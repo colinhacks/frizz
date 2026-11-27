@@ -639,8 +639,11 @@ function TranscriptReadFailed({ error, retry }: { error: unknown; retry: () => P
     </div>
   )
 }
-// The row "load earlier" keeps under the reader's eye (see VirtualizedThreadTranscript's prepend restore).
-type PrependAnchor = { rowKey: string; viewportTop: number; index: number }
+// The row "load earlier" keeps under the reader's eye (see VirtualizedThreadTranscript's prepend restore),
+// and the message rows mounted under it, each with its place and its index at the last reading: they stand
+// in for it if a live trim takes the anchored row itself while the page is on its way.
+type RowPlace = { rowKey: string; viewportTop: number }
+type PrependAnchor = RowPlace & { index: number; under: (RowPlace & { index: number })[] }
 
 // WHETHER THE EARLIER PAGE IS IN, read off the anchored row itself. A page lands ABOVE it, so its index
 // grows; a live push only trims the head, which shrinks it. The head row's key cannot tell the two apart:
@@ -1212,10 +1215,16 @@ function VirtualizedThreadTranscript({
     // offset, near 0) holds the new page's first rows and not theirs. Rendering the anchored row and the
     // rows under it as well lets the prepend's layout effect find it in the DOM and put it back under
     // the reader's eye before that commit paints — instead of a frame of the wrong page, or of nothing.
+    // A live trim can take the anchored row in that same commit, so the first row under it that is left,
+    // which the head-trim restore anchors on instead, is the one kept.
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range)
-      const anchorKey = pendingPrependAnchorRef.current?.rowKey
-      const anchor = anchorKey ? rows.findIndex((row) => row.key === anchorKey) : -1
+      const pending = pendingPrependAnchorRef.current
+      let anchor = -1
+      for (const key of pending ? [pending.rowKey, ...pending.under.map((place) => place.rowKey)] : []) {
+        anchor = rows.findIndex((row) => row.key === key)
+        if (anchor >= 0) break
+      }
       if (anchor < 0) return indexes
       const extra: number[] = []
       for (let i = Math.max(0, anchor - 2); i <= Math.min(rows.length - 1, anchor + 24); i++) extra.push(i)
@@ -1308,6 +1317,25 @@ function VirtualizedThreadTranscript({
     }
   }, [])
 
+  // Where a message row stands in the pane, and the next few mounted under it (see PrependAnchor).
+  const readPrependAnchor = useCallback((rowKey: string): Omit<PrependAnchor, "index"> | null => {
+    const scroller = transcriptRef.current
+    if (!scroller) return null
+    const scrollerTop = scroller.getBoundingClientRect().top
+    const messages = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-source-id]"))
+    const at = messages.findIndex((element) => element.dataset.transcriptRowKey === rowKey)
+    if (at < 0) return null
+    const place = (element: HTMLElement): RowPlace => ({
+      rowKey: element.dataset.transcriptRowKey ?? "",
+      viewportTop: element.getBoundingClientRect().top - scrollerTop,
+    })
+    const under = messages.slice(at + 1, at + 9).map((element) => {
+      const below = place(element)
+      return { ...below, index: rowsRef.current.findIndex((row) => row.key === below.rowKey) }
+    })
+    return { ...place(messages[at]), under }
+  }, [transcriptRef])
+
   const requestEarlier = useCallback(() => {
     const scroller = transcriptRef.current
     if (scroller) {
@@ -1315,16 +1343,13 @@ function VirtualizedThreadTranscript({
       const firstVisible = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-source-id]"))
         .find((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
       const rowKey = firstVisible?.dataset.transcriptRowKey
-      if (firstVisible && rowKey) {
-        pendingPrependAnchorRef.current = {
-          rowKey,
-          viewportTop: firstVisible.getBoundingClientRect().top - scrollerTop,
-          index: rowsRef.current.findIndex((row) => row.key === rowKey),
-        }
+      const place = rowKey ? readPrependAnchor(rowKey) : null
+      if (rowKey && place) {
+        pendingPrependAnchorRef.current = { ...place, index: rowsRef.current.findIndex((row) => row.key === rowKey) }
       }
     }
     loadEarlier()
-  }, [loadEarlier, transcriptRef])
+  }, [loadEarlier, readPrependAnchor, transcriptRef])
 
   // Put a message back at a given HEIGHT ON SCREEN — window coordinates, not an offset within the
   // scroller, because the hand-off measured the reader's place in a surface whose scroller starts
@@ -1588,7 +1613,25 @@ function VirtualizedThreadTranscript({
     // prepend restore's.
     const pending = pendingPrependAnchorRef.current
     if (pending) {
-      if (!prependPageLanded(pending, rowsRef.current)) alignToAnchor(pending)
+      // The trim can take the anchored row itself: it is the first message the reader could see, and at the
+      // top of the window that is the head. Nothing then held the landing at all, and the page went in above
+      // a reader left at the top: what they were reading pushed a whole page down (the live case of
+      // transcriptScrollBack.e2e.test.ts, 4 runs in 4 before this). The first row under it that is left
+      // takes its place, at the height the reader had it.
+      const keys = new Set(rowsRef.current.map((row) => row.key))
+      if (!keys.has(pending.rowKey)) {
+        const next = pending.under.find(({ rowKey }) => keys.has(rowKey))
+        if (!next) return
+        // With its index from BEFORE the trim, so a page that lands in this same commit still reads as
+        // growth past it and the prepend restore below puts it back.
+        Object.assign(pending, { rowKey: next.rowKey, viewportTop: next.viewportTop, index: next.index })
+      }
+      if (prependPageLanded(pending, rowsRef.current)) return
+      alignToAnchor(pending)
+      // Then read where it ended up. With too little above the reader to scroll into, the hold falls short,
+      // and the landing must not put back a place there was no room to reach: that came in as a jump.
+      const place = readPrependAnchor(pending.rowKey)
+      if (place) Object.assign(pending, place)
       return
     }
     const anchor = readerAnchorRef.current
@@ -1616,7 +1659,7 @@ function VirtualizedThreadTranscript({
       cancelAnimationFrame(firstFrame)
       cancelAnimationFrame(secondFrame)
     }
-  }, [alignToAnchor, firstMessageKey])
+  }, [alignToAnchor, firstMessageKey, readPrependAnchor])
 
   // TAIL FOLLOW — keep a reader who is AT the bottom at the bottom as the conversation grows.
   //
@@ -1859,8 +1902,8 @@ function VirtualizedThreadTranscript({
       // them back where they asked from: every notch wheeled during the fetch, undone in one jump.
       const pending = pendingPrependAnchorRef.current
       if (pending && !prependPageLanded(pending, rowsRef.current)) {
-        const row = scroller.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(pending.rowKey)}"]`)
-        if (row) pending.viewportTop = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        const place = readPrependAnchor(pending.rowKey)
+        if (place) Object.assign(pending, place)
       }
       syncTailFollow()
       const gate = earlierLoadGate({
@@ -1915,7 +1958,7 @@ function VirtualizedThreadTranscript({
       scroller.removeEventListener("pointerdown", markPointerIntent)
       scroller.removeEventListener("keydown", markKeyboardIntent)
     }
-  }, [hasEarlier, loadingEarlier, requestEarlier, syncTailFollow, transcriptRef, windowStart])
+  }, [hasEarlier, loadingEarlier, readPrependAnchor, requestEarlier, syncTailFollow, transcriptRef, windowStart])
 
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()

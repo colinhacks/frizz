@@ -16,9 +16,17 @@ import test from "node:test"
 // landing: it stopped following the reader, and a trim moved the transcript up under them unheld. The row
 // under the reader is read on every frame, except, on the live thread, a frame that leaves the scroller at
 // its very top: a trim there cannot be held by any write. With the wheel going up, content only ever moves DOWN
-// the screen, with one allowance: the frame a page lands on may lose the one notch the compositor applied
-// since the last frame, which no main-thread scroll write can carry (the virtualizer's own corrections
-// lose it the same way). More than one such frame per landing, or a larger move, is the stutter.
+// the screen, with one allowance: the frame a page lands on, or the restore's first frame after it, may lose
+// the one notch the compositor applied since the last frame, which no main-thread scroll write can carry
+// (the virtualizer's own corrections lose it the same way). Such a frame anywhere else, more than one per
+// landing, or a larger move, is the stutter. On the live thread a held trim can lose that notch as well, so
+// there the frames are counted rather than placed.
+//
+// And at every landing the reader stays on what they were reading: the scroller moves down by the page it
+// took in. A reader at the top of a live window was left there instead, shown the new page with their row a
+// page further down, because the trim had taken the very row the restore was anchored on (the window's head)
+// and nothing held the landing at all. The appends stop a few frames before the page arrives: a push that
+// commits in the same render as the page is a race of its own, and not what this case covers.
 //
 // Skipped unless a Vite URL serving the fixtures is provided: start `vite` in packages/web and set
 // FRIZZ_TRANSCRIPT_SCROLL_BACK_E2E_URL to its origin (or let `nub run test:e2e` do both).
@@ -28,7 +36,7 @@ const NOTCH = 20
 const EVERY_MS = 8
 const PAGES = 2
 
-interface Frame { key: string | null; y: number | null; repicked: boolean; scrollTop: number }
+interface Frame { key: string | null; y: number | null; repicked: boolean; scrollTop: number; height: number }
 
 const CASES = [
   { earlierDelay: 0, live: false, name: "earlier pages that arrive at once" },
@@ -67,19 +75,28 @@ for (const { earlierDelay, live, name } of CASES) {
             key = row?.dataset.transcriptRowKey ?? null
             repicked = true
           }
-          state.__frames.push({ key, y: row ? row.getBoundingClientRect().top : null, repicked, scrollTop: scroller.scrollTop })
+          state.__frames.push({ key, y: row ? row.getBoundingClientRect().top : null, repicked, scrollTop: scroller.scrollTop, height: scroller.scrollHeight })
           if (!state.__stop) requestAnimationFrame(loop)
         }
         requestAnimationFrame(loop)
         const box = scroller.getBoundingClientRect()
         return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
       })
-      // The turn going on: a message every 60ms for as long as an earlier page is in flight.
+      // The turn going on: a message every 60ms while an earlier page is in flight, until 60ms before it arrives.
       if (live) {
-        await page.evaluate(() => {
+        await page.evaluate((delay) => {
           const fixture = (window as unknown as { __scrollBack: { earlierPagesRequested(): number; earlierPagesServed(): number; append(): void } }).__scrollBack
-          setInterval(() => { if (fixture.earlierPagesRequested() > fixture.earlierPagesServed()) fixture.append() }, 60)
-        })
+          let requested = 0
+          let since = 0
+          setInterval(() => {
+            if (fixture.earlierPagesRequested() === requested) return
+            requested = fixture.earlierPagesRequested()
+            since = performance.now()
+          }, 5)
+          setInterval(() => {
+            if (fixture.earlierPagesRequested() > fixture.earlierPagesServed() && performance.now() - since < delay - 60) fixture.append()
+          }, 60)
+        }, earlierDelay)
       }
       await page.mouse.move(center.x, center.y)
       const cdp = await page.createCDPSession()
@@ -103,6 +120,17 @@ for (const { earlierDelay, live, name } of CASES) {
       })
       assert.ok((await served()) >= PAGES, `the reader wheeled across ${PAGES} earlier pages (${await served()} served)`)
 
+      // A landing is the frame the page's rows commit in: the scroller grows by a whole page of estimates at
+      // once (40 rows, ~4,800px), which no single row correcting from its estimate comes near.
+      const landings = frames.flatMap((frame, i) => (i > 0 && frame.height - frames[i - 1].height > 2000 ? [i] : []))
+      assert.ok(landings.length >= PAGES, `each page's landing is seen: landings at frames ${JSON.stringify(landings)}`)
+      for (const landing of landings) {
+        const [a, b] = [frames[landing - 1], frames[landing]]
+        const followed = Math.round(b.scrollTop - a.scrollTop)
+        const grew = b.height - a.height
+        assert.ok(Math.abs(followed - grew) <= 5 * NOTCH, `the reader stays on their row as the page lands at frame ${landing}: the scroller moved ${followed}px for a ${grew}px page`)
+      }
+
       const against: { frame: number; moved: number }[] = []
       for (let i = 1; i < frames.length; i++) {
         const [a, b] = [frames[i - 1], frames[i]]
@@ -112,8 +140,14 @@ for (const { earlierDelay, live, name } of CASES) {
         if (live && b.scrollTop <= 1) continue
         if (b.y - a.y < -1) against.push({ frame: i, moved: Math.round(b.y - a.y) })
       }
-      const detail = `${JSON.stringify(against)} over ${frames.length} frames`
-      assert.ok(against.length <= PAGES, `at most one frame per landing moves against the wheel: ${detail}`)
+      const detail = `${JSON.stringify(against)} over ${frames.length} frames, landings at ${JSON.stringify(landings)}`
+      if (live) {
+        assert.ok(against.length <= PAGES, `at most ${PAGES} frames move against the wheel: ${detail}`)
+      } else {
+        const landingOf = (frame: number) => landings.find((landing) => frame === landing || frame === landing + 1)
+        assert.ok(against.every(({ frame }) => landingOf(frame) !== undefined), `no frame away from a landing moves against the wheel: ${detail}`)
+        assert.equal(new Set(against.map(({ frame }) => landingOf(frame))).size, against.length, `at most one frame per landing moves against the wheel: ${detail}`)
+      }
       assert.ok(against.every(({ moved }) => moved >= -(NOTCH + 2)), `no frame moves against the wheel by more than the notch it lost: ${detail}`)
       assert.deepEqual(errors, [])
     } finally {
