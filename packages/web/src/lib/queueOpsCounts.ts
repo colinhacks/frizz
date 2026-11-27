@@ -3,7 +3,7 @@ import type { TranscriptShellRecord } from "./childOps.ts"
 import { threadOps } from "./threadOps.ts"
 import { childThreadState } from "./childThreads.ts"
 
-export type QueueOpsKind = "todo" | "agent" | "child" | "shell" | "pr" | "issue" | "command" | "timer" | "file" | "link"
+export type QueueOpsKind = "todo" | "agent" | "child" | "shell" | "pr" | "issue" | "run" | "command" | "timer" | "file" | "link"
 
 export interface QueueOpsCount {
   readonly key: QueueOpsKind
@@ -30,7 +30,7 @@ export function queueOpsCounts(
   transcriptShells: readonly (BgShellView & TranscriptShellRecord)[] = [],
   childThreads: readonly ThreadView[] = [],
 ): QueueOpsCount[] {
-  const { todos, agents, children, shells, prs, issues, commands, timers, files, links } = threadOps(thread, transcriptShells, childThreads)
+  const { todos, agents, children, shells, prs, issues, runs, commands, timers, files, links } = threadOps(thread, transcriptShells, childThreads)
   const open = todos.filter((todo) => !todo.done).length
   // A thread resting on `steps:` has the list on its card already, so it is not counted a second time.
   const onCard = thread.runtime === "turn-idle" && thread.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0
@@ -46,6 +46,7 @@ export function queueOpsCounts(
     { key: "shell", n: shells.length, one: "shell", many: "shells", states: shells.map((shell) => shell.state) },
     { key: "pr", n: prs.length, one: "PR", many: "PRs", states: ["running"] },
     { key: "issue", n: issues.length, one: "issue", many: "issues", states: ["running"] },
+    { key: "run", n: runs.length, one: "run", many: "runs", states: ["running"] },
     // Parked waits, live as a PR watch is, and drawn in its hue (ChildOpRow). A persistent command watch
     // counts here too: it had a count of its own from 2026-11-03, when every surface called it a monitor,
     // and rejoined this one when the two became one command (2026-11-06). Its row tells it apart.

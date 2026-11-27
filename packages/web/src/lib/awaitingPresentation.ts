@@ -1,5 +1,6 @@
 import { awaitingQuestions, awaitingSteps, RETIRED_AWAITING_KINDS, type AwaitingHint, type ThreadWatchView } from "@frizz/shared"
 import { githubRefUrl } from "./githubRef.ts"
+import { runRefUrl } from "./runWatch.ts"
 
 /** AN ```awaiting FENCE THAT NAMES QUESTIONS DRAWS NO CARD (maintainer 2026-10-08: "if there are
  *  questions that are getting rendered, we don't even need to bother rendering the awaiting card").
@@ -62,12 +63,22 @@ export function prWatchRefs(hints: readonly AwaitingHint[]): { ref: string; url:
   return hints.flatMap((hint) => {
     // An `issues:` entry is the same chip with the issue path — the card is about it in exactly the
     // way it is about a `prs:` entry, and the ref exists nowhere else on the card either.
-    if (hint.kind !== "pr" && hint.kind !== "issue") return []
-    const ref = hint.value.trim()
+    // A `runs:` entry too (2026-11-27): a run's URL is shortened to the `owner/repo/actions/runs/N` the
+    // tool takes, and a commit (`owner/repo@sha`) links to the commit.
+    if (hint.kind !== "pr" && hint.kind !== "issue" && hint.kind !== "run") return []
+    const ref = hint.kind === "run" ? runHintRef(hint.value) : hint.value.trim()
     if (!ref || seen.has(`${hint.kind}:${ref}`)) return []
     seen.add(`${hint.kind}:${ref}`)
-    return [{ ref, url: githubRefUrl(ref, hint.kind === "issue" ? "issue" : "pull") }]
+    return [{ ref, url: hint.kind === "run" ? runRefUrl(ref) : githubRefUrl(ref, hint.kind === "issue" ? "issue" : "pull") }]
   })
+}
+
+/** A `runs:` value as the tool's own target: `https://github.com/o/r/actions/runs/N/job/J` reads as
+ *  `o/r/actions/runs/N`. */
+function runHintRef(value: string): string {
+  const v = value.trim().replace(/^https?:\/\/github\.com\//i, "")
+  const m = /^([^/\s]+\/[^/\s]+\/actions\/runs\/\d+)/.exec(v)
+  return m ? m[1] : v
 }
 
 /** THE WORKER'S OWN PROSE for a hover popover — the fence's Markdown BODY, else its legacy `reason:`.
@@ -160,7 +171,7 @@ export function awaitingProseBlock(body: string | undefined): string | null {
  *  keyed on "has a colon" would eat it. */
 // The answer lines are machinery too: `status:` (2026-10-05) and the `needs_input:` it replaced, in both
 // spellings the parser reads.
-const FENCE_SYNTAX_KEYS = new Set<string>([...RETIRED_AWAITING_KINDS, "shells", "agents", "timers", "prs", "issues", "monitors", "commands", "for", "title", "status", "needs_input", "needs-input"])
+const FENCE_SYNTAX_KEYS = new Set<string>([...RETIRED_AWAITING_KINDS, "shells", "agents", "timers", "prs", "issues", "runs", "monitors", "commands", "for", "title", "status", "needs_input", "needs-input"])
 function stripFenceSyntax(body: string): string {
   return body
     .split("\n")
@@ -255,6 +266,8 @@ export function hintGloss(hints: readonly AwaitingHint[], watches: readonly Thre
   if (pr) return `PR ${pr.value}`
   const issue = hints.find((h) => h.kind === "issue")
   if (issue) return `Issue ${issue.value}`
+  const run = hints.find((h) => h.kind === "run")
+  if (run) return `Run ${runHintRef(run.value)}`
   const monitor = fenceMonitors(hints, watches)[0]
   return monitor ? `Monitor: ${monitorDescription(monitor)}` : null
 }

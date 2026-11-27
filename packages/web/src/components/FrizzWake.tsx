@@ -31,7 +31,7 @@
 // accent ref, the corner glyph) with no hierarchy between them.
 import { Fragment, useId, useRef, useState, type ReactNode } from "react"
 import { AlarmClock, Bell, Bot, Github, Hourglass, MessageCircleOff, Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
+import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
@@ -39,6 +39,7 @@ import { RecurringPromptLine } from "./RecurringPromptLine.tsx"
 import { VSpace } from "./rhythm.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_NARROW_ONLY, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
 import { githubRefUrl } from "../lib/githubRef.ts"
+import { runRefUrl } from "../lib/runWatch.ts"
 import { wakeCardTitle } from "../lib/githubWakeCard.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { useInnerHtml } from "../lib/innerHtml.ts"
@@ -100,6 +101,8 @@ export function FrizzWake({ steer: served, text, sourceId, at }: { steer?: Githu
   if (lapsed) return <PrWatchExpiredDivider watchRef={lapsed.ref} sourceId={sourceId} at={at} />
   const gone = parsePrWatchGoneWake(text)
   if (gone) return <PrWatchExpiredDivider watchRef={gone.ref} sentence="Not found — watcher ended" sourceId={sourceId} at={at} />
+  const run = parseRunWatchWake(text)
+  if (run) return <RunWatchDividers wake={run} sourceId={sourceId} at={at} />
   const ownLapsed = parseOwnWatchExpiredWake(text)
   if (ownLapsed) return <OwnWatchExpiredDivider kind={ownLapsed.kind} sourceId={sourceId} at={at} />
   const command = parseCommandWatchWake(text)
@@ -378,7 +381,7 @@ function ParkDivider({ wake, sourceId, at }: { wake: ParkWake; sourceId?: string
 // nubjs/nub#777 expired" until 2026-10-11, which put the one word of news at the end of a label that
 // clips from the right: on a narrow row it said a watcher existed and stopped before saying it had lapsed.
 function PrWatchExpiredDivider({ watchRef, sentence = "Watcher expired", sourceId, at }: { watchRef: string; sentence?: string; sourceId?: string; at?: string }) {
-  const url = githubRefUrl(watchRef)
+  const url = githubRefUrl(watchRef) ?? runRefUrl(watchRef)
   const label = `${sentence} on ${watchRef}`
   return (
     <WakeDivider icon={Github} sourceId={sourceId} marker="event" ariaLabel={label} at={at}>
@@ -388,6 +391,26 @@ function PrWatchExpiredDivider({ watchRef, sentence = "Watcher expired", sourceI
           : <RefText value={watchRef} />}
       </DividerSentenceOnRef>
     </WakeDivider>
+  )
+}
+
+// ---- THE WORKFLOW RUN HAIRLINES (`frizzctl watch-run`, 2026-11-27) ----------------------------------
+// One per part of the wake, in the order the scheduler wrote them (a hold, then red jobs, or the end),
+// each the wake's own header detail ("CI #41 PASSED", "Release on npm #20 is WAITING on the npm
+// environment for a reviewer's approval"), linked to the run. The detail already names the workflow and
+// run number, so the ref, which is long and says less, is left to the link.
+function RunWatchDividers({ wake, sourceId, at }: { wake: RunWatchWake; sourceId?: string; at?: string }) {
+  const url = runRefUrl(wake.ref)
+  return (
+    <>
+      {wake.parts.map((part, i) => (
+        <WakeDivider key={i} icon={Github} sourceId={i === 0 ? sourceId : undefined} marker="github" at={at} ariaLabel={url ? undefined : `${part.detail} — ${wake.ref}`}>
+          <span className="min-w-0 truncate">
+            {url ? <a href={url} target="_blank" rel="noreferrer noopener" className={DIVIDER_LINK}>{part.detail}</a> : part.detail}
+          </span>
+        </WakeDivider>
+      ))}
+    </>
   )
 }
 

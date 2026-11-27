@@ -299,7 +299,7 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
   const transcriptShells = useMemo(() => transcriptBackgroundShells(transcript.data?.messages ?? []), [transcript.data?.messages])
   // The thread's CHILD THREADS, the same list its rail rows and the counts over its prompt box draw.
   const childThreads = useChildThreads(thread.id)
-  const { agents: unresolved, children, shells, prs, issues, commands, timers } = threadOps(thread, transcriptShells, childThreads)
+  const { agents: unresolved, children, shells, prs, issues, runs, commands, timers } = threadOps(thread, transcriptShells, childThreads)
   const isWatched = shellWatched(thread)
   // ONE LEVEL of children: the rail's rows are the awaiting card's table (AgentRow), which draws no tree,
   // where the panel over a prompt box indents a child's own children under it (ChildOpRow `depth`). A
@@ -318,6 +318,7 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
     { head: "Background shells", rows: shells.map((s) => <BgShellRow key={s.id ?? s.label} shell={s} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, s, "SHELL")} watched={isWatched(s)} />) },
     { head: "Pull requests", rows: prs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
     { head: "Issues", rows: issues.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
+    { head: "Workflow runs", rows: runs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
     { head: "Monitors", rows: commands.map((w) => <CommandWatchRow key={w.id} watch={w} slug={thread.id} now={now} />) },
     { head: "Timers", rows: timers.map((w) => <TimerRow key={w.id} watch={w} slug={thread.id} now={now} />) },
     // Saved references, not waits, so they follow every live row. Ahead of the edited files, though:

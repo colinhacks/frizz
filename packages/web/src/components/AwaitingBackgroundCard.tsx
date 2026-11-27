@@ -30,6 +30,7 @@ import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, C
 import { githubReadingStale, shortCommit, type AwaitingHint, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
 import { githubRefUrl } from "../lib/githubRef.ts"
+import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runVerdict, runWatchName } from "../lib/runWatch.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { noteGithubRefs } from "../lib/githubHovercards.ts"
 import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingDefersToQuestions, awaitingProseBlock, prWatchRefs, SHELLS_KIND, STEPS_KIND } from "../lib/awaitingPresentation.ts"
@@ -216,12 +217,14 @@ function unrowedWatchRefs(thread: Pick<ThreadView, "watches">, hints: readonly A
  *  the card is what tells the reader which PR that is without leaving. Pre-noted at render, as prose
  *  is, so the first hover is never blank. */
 function WatchedRef({ watch }: { watch: { ref: string; url: string | null } }) {
+  // Only an `owner/repo#N` has a hovercard. A run's ref links to the run and opens no card.
+  const card = githubRefUrl(watch.ref) ? watch.ref : undefined
   useEffect(() => {
-    if (watch.url) noteGithubRefs([watch.ref])
-  }, [watch.url, watch.ref])
+    if (card) noteGithubRefs([card])
+  }, [card])
   if (!watch.url) return <span className="text-[12px] text-muted">{watch.ref}</span>
   return (
-    <a href={watch.url} target="_blank" rel="noreferrer noopener" data-gh-ref={watch.ref} className={`${CARD_LINK} text-[12px]`}>
+    <a href={watch.url} target="_blank" rel="noreferrer noopener" data-gh-ref={card} className={`${CARD_LINK} text-[12px]`}>
       {watch.ref}
     </a>
   )
@@ -659,6 +662,8 @@ export function GithubWatchRow({ watch }: { watch: ThreadWatchView }) {
   // its subject has no checks, and a "No checks" reading off it would be a PR fact stated about a thing
   // that has none.
   if (watch.subject === "issue") return <GithubIssueWatchRow watch={watch} />
+  // A WORKFLOW RUN keeps the same four cells, with the run's own reading in them (lib/runWatch).
+  if (watch.subject === "run") return <GithubRunWatchRow watch={watch} />
   const status = watch.github
   const url = githubRefUrl(watch.target)
   // The clock is what ages a reading: when polling stops, no board update will ever redraw this row.
@@ -700,6 +705,34 @@ export function GithubWatchRow({ watch }: { watch: ThreadWatchView }) {
           )
           : watchCounterLine(status, now)
       }
+    />
+  )
+}
+
+/** A run's mark is the PR row's, by the run's verdict. Held and waiting both use the static attention
+ *  circle: neither is moving, and GitHub draws "waiting" in that colour. */
+function RunGlyph({ watch, now }: { watch: ThreadWatchView; now: number }) {
+  const verdict = runVerdict(watch.run, now)
+  if (verdict === "failed") return <CircleX size={12} className={ON_CAP} style={{ color: PRIMER.fgDanger }} />
+  if (verdict === "passed") return <CircleCheck size={12} className={ON_CAP} style={{ color: PRIMER.fgSuccess }} />
+  if (verdict === "held" || verdict === "waiting") return <CircleAlert size={12} className={ON_CAP} style={{ color: PRIMER.fgAttention }} />
+  if (verdict === "running" || verdict === "queued") return <ChecksInProgress />
+  return <CircleDashed size={12} className={`${ON_CAP} text-muted-60`} />
+}
+
+function GithubRunWatchRow({ watch }: { watch: ThreadWatchView }) {
+  const now = useNowMs()
+  const url = watch.run?.url ?? runRefUrl(watch.target)
+  const counter = runCounterLabel(watch, now) ?? "Checking…"
+  return (
+    <WaitRow
+      testKind="github"
+      testId={`run:${watch.target}`}
+      mark={<RunGlyph watch={watch} now={now} />}
+      name={runWatchName(watch)}
+      href={url ?? undefined}
+      title={runStatusLine(watch, now)}
+      status={runCounterDanger(watch.run, now) ? <span style={{ color: PRIMER.fgDanger }}>{counter}</span> : counter}
     />
   )
 }
@@ -1094,8 +1127,9 @@ function hintedShellWatches(thread: Pick<ThreadView, "id" | "bgShells">, hints: 
  *  rendering one. */
 function awaitingWaitItems(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, opts: AwaitingWaitOptions = {}) {
   const github = (thread.watches ?? []).filter((w) => w.kind === "github" && w.state === "armed")
-  const prs = github.filter((w) => w.subject !== "issue")
+  const prs = github.filter((w) => w.subject !== "issue" && w.subject !== "run")
   const issues = github.filter((w) => w.subject === "issue")
+  const runs = github.filter((w) => w.subject === "run")
   const declared = declaredShellWatches(thread)
   const shells = [...declared, ...hintedShellWatches(thread, opts.hints ?? [], declared)]
   const agents = liveAgents(thread)
@@ -1103,18 +1137,18 @@ function awaitingWaitItems(thread: Pick<ThreadView, "id" | "subAgents" | "bgShel
   const children = (opts.childThreads ?? []).filter((c) => childThreadState(c) === "running" || named.has(c.id))
   const timers = armedTimerWatches(thread)
   const commands = armedCommandWatches(thread)
-  return { prs, issues, shells, agents, children, timers, commands }
+  return { prs, issues, runs, shells, agents, children, timers, commands }
 }
 
 /** Would the wait table draw at least one row for this thread? A card with a heading and no rows says
  *  less than nothing, so a caller asks first. */
 export function hasAwaitingWaitRows(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, opts: AwaitingWaitOptions = {}): boolean {
   const items = awaitingWaitItems(thread, opts)
-  return items.prs.length + items.issues.length + items.shells.length + items.agents.length + items.children.length + items.timers.length + items.commands.length > 0
+  return items.prs.length + items.issues.length + items.runs.length + items.shells.length + items.agents.length + items.children.length + items.timers.length + items.commands.length > 0
 }
 
 function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, now: number, opts: AwaitingWaitOptions = {}): Array<{ head: string; rows: ReactNode[] }> {
-  const { prs, issues, shells, agents, children, timers, commands } = awaitingWaitItems(thread, opts)
+  const { prs, issues, runs, shells, agents, children, timers, commands } = awaitingWaitItems(thread, opts)
   // GROUPED BY KIND (maintainer 2026-08-15: "Definitely group them by kind"), and the order is the one
   // the ops strip already settled, for the same reason: a sub-agent and a shell are running RIGHT NOW,
   // a watched PR is waiting on somebody else, and a timer is waiting on nothing but the clock. Read
@@ -1128,6 +1162,7 @@ function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShe
     // Its own group, under GitHub's own noun — an issue beside a PR under "Pull requests" would be the
     // one row on the card whose heading lied about it.
     { head: "Issues", rows: issues.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
+    { head: "Workflow runs", rows: runs.map((w) => <GithubWatchRow key={w.id} watch={w} />) },
     // Waiting on the world, as a PR is, so it reads after them — and ahead of the timers, which wait on
     // nothing but the clock.
     { head: "Monitors", rows: commands.map((w) => <CommandWatchRow key={w.id} watch={w} slug={thread.id} now={now} />) },

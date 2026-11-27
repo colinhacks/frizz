@@ -94,6 +94,7 @@ import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { FOREGROUND_MARK_AFTER_MS, foregroundToolIsRunning, hasRunningToolIndicator, isPendingForegroundTool, liveBackgroundOperationState } from "../lib/operationIndicators.ts"
 import { formatRuntimeElapsed, formatToolDuration } from "../lib/durationLabels.ts"
 import { githubRefUrl } from "../lib/githubRef.ts"
+import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runWatchName } from "../lib/runWatch.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, checksCounterLabel, childOpSubtree, issueCounterLabel, monitorEventsLabel, shellLinesLabel, visibleChildOps, type TranscriptShellRecord } from "../lib/childOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
@@ -4933,8 +4934,11 @@ export function BackgroundOpsStrip({
   // drawer's scoped reading ("the ops running underneath THIS child") has none by construction, and
   // listing the parent's here would credit the child with its parent's wait.
   const watchers = !ops || (only && only !== "pr" && only !== "issue") ? [] : only === "pr" ? ops.prs : only === "issue" ? ops.issues : [...ops.prs, ...ops.issues]
+  // WORKFLOW RUNS (`frizzctl watch-run`), after the PRs and issues: the PR row, with a run's reading in it
+  // (lib/runWatch).
+  const runs = !ops || (only && only !== "run") ? [] : ops.runs
   const links = !ops ? [] : only === "file" ? ops.files : only === "link" ? ops.links : only ? [] : (thread?.links ?? [])
-  const total = agents.length + shells.length + watchers.length
+  const total = agents.length + shells.length + watchers.length + runs.length
   // IS A WATCHER ARMED ON THIS SHELL? A `shell` watch gets NO row of its own — it is not a second thing
   // running, it is a property of the row already here, and drawing both listed one object twice
   // (maintainer 2026-08-14: "we do not need to redundantly list out background shells inside of the
@@ -5040,6 +5044,23 @@ export function BackgroundOpsStrip({
           // that IS `owner/repo#N`: a worker writes the target by hand, and the card has nothing to show
           // for anything else. QueueOpsSummary asks for the cards before a panel opens.
           ghRef={githubRefUrl(w.target, "issue") ? w.target : undefined}
+        />
+      ))}
+      {runs.map((w) => (
+        <ChildOpRow
+          key={w.id}
+          kind="GITHUB"
+          label={runWatchName(w)}
+          state="running"
+          density={density}
+          startedAt={w.createdAt}
+          counter={runCounterLabel(w)}
+          counterTone={runCounterDanger(w.run) ? "danger" : undefined}
+          counterTitle={runStatusLine(w)}
+          onOpen={() => {
+            const url = w.run?.url ?? runRefUrl(w.target)
+            if (url) window.open(url, "_blank", "noreferrer,noopener")
+          }}
         />
       ))}
       <ThreadLinks links={links} panel={density === "panel"} />

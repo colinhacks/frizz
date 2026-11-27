@@ -107,6 +107,7 @@ const PANEL_LABEL: Record<QueueOpsKind, string> = {
   shell: "Background shells running for this thread",
   pr: "Pull requests this thread is watching",
   issue: "Issues this thread is watching",
+  run: "Workflow runs this thread is watching",
   command: "Monitors this thread is waiting on",
   timer: "Timers this thread has set",
   file: "Files saved for this thread",
@@ -444,7 +445,8 @@ function CountMark({ kind, states }: { kind: QueueOpsKind; states: readonly (str
     case "child": return <Dot hue="agent" states={states} />
     case "shell": return <Dot hue="shell" states={states} />
     case "pr":
-    case "issue": return <Dot hue="github" states={states} />
+    case "issue":
+    case "run": return <Dot hue="github" states={states} />
     case "command":
     case "timer": return <Dot hue="github" states={states} />
     case "file": return <FileText aria-hidden className="h-[1em] w-[1em] text-muted-45" />
