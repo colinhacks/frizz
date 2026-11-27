@@ -592,6 +592,8 @@ export function parseAskUserQuestionAnswers(result: unknown, questions: readonly
 //   agents: [<runtime agent id>, …]  sub-agents it dispatched        → checked against live telemetry
 //   timers: [tmr_…, …]               timers it set                   → checked against thread_timer
 //   prs:    [owner/repo#123, …]      PR watchers it registered       → checked against its PR registry
+//   runs:   [owner/repo/actions/runs/N, owner/repo@<sha>, …]
+//                                    workflow runs it registered     → checked against the same registry
 //   for:    2h                       REQUIRED. How long the park may stand (parseAwaitingDurationRaw).
 //                                    Capped at a day — or at PR_WATCH_FOR_MAX_MS when every item is a
 //                                    `prs:` entry, because an external PR does not move on a day's clock.
@@ -669,7 +671,7 @@ export function parseAskUserQuestionAnswers(result: unknown, questions: readonly
 //   prose bodies       narrowed to `reason:` so the fence is machine-checkable — then given back in full
 //                      below the `---` delimiter, where prose cannot be mistaken for structure.
 export const AwaitingHint = z.object({
-  kind: z.enum(["shell", "agent", "timer", "pr", "issue", "command", "thread", "for", "title", "status", "needs_input", "step", "question"]),
+  kind: z.enum(["shell", "agent", "timer", "pr", "issue", "run", "command", "thread", "for", "title", "status", "needs_input", "step", "question"]),
   value: z.string(),
   /** A step's Markdown body, drawn under its title (splitAwaitingFrontmatter). No other kind has one. */
   body: z.string().optional(),
@@ -756,7 +758,7 @@ const AWAITING_KEY_RE = /^([a-z][a-z_-]*):\s*(\S.*)?$/i
  *  recognised here so they never fall to the body, but are read verbatim rather than as YAML (see
  *  splitAwaitingFrontmatter). Anything else falls through to the body. `needs-input` is the same key
  *  spelled the way the other hyphenated kinds are. */
-const AWAITING_YAML_KEYS = new Set(["shells", "agents", "timers", "prs", "issues", "monitors", "commands", "threads", "questions", "for", "title", "steps", "status", "needs_input", "needs-input"])
+const AWAITING_YAML_KEYS = new Set(["shells", "agents", "timers", "prs", "issues", "runs", "monitors", "commands", "threads", "questions", "for", "title", "steps", "status", "needs_input", "needs-input"])
 
 /** Which singular hint kind each plural sequence key produces. The WIRE SHAPE is unchanged by the
  *  2026-08-24 cutover — every consumer still reads a flat `{kind, value}` list with SINGULAR kinds — so
@@ -770,6 +772,11 @@ const AWAITING_SEQUENCE_KEYS: { [key: string]: AwaitingItemKind | undefined } = 
   // rather than a second spelling under `prs:`, because the two are different registrations: an issue
   // has no CI and no merge, and the correction for an unregistered one names a different command.
   issues: "issue",
+  // `runs:` (2026-11-27) names a GitHub Actions WORKFLOW RUN registered with `frizzctl watch-run`:
+  // `owner/repo/actions/runs/<id>`, a run URL, or `owner/repo@<sha>` for a run followed by commit. Its
+  // own key for the reason `issues:` has one: a run has jobs and environments, no reviews, and the
+  // correction for an unregistered one names a different command.
+  runs: "run",
   // `monitors:` names a monitor registered with `frizzctl monitor`, by its `cmw_…` id. Checked like a
   // timer: the row must be armed on THIS thread. It was `commands:` from 2026-10-11, when the command was
   // `frizzctl monitor`, until the name became "monitor" on 2026-11-06; a resumed worker keeps the
@@ -1277,7 +1284,7 @@ export function awaitingNeedsInput(hints: readonly AwaitingHint[] | undefined): 
   return needsInput
 }
 
-export const AWAITING_ITEM_KINDS = ["shell", "agent", "timer", "pr", "issue", "command", "thread"] as const
+export const AWAITING_ITEM_KINDS = ["shell", "agent", "timer", "pr", "issue", "run", "command", "thread"] as const
 export type AwaitingItemKind = (typeof AWAITING_ITEM_KINDS)[number]
 export function isAwaitingItemKind(kind: string): kind is AwaitingItemKind {
   return (AWAITING_ITEM_KINDS as readonly string[]).includes(kind)
@@ -1698,6 +1705,10 @@ export const ISSUE_WATCH_SPENT_TRAILER = "(This watcher is spent — there is no
 export const ISSUE_WATCH_ARMED_TRAILER = "(Registered issue watcher — STILL ARMED. It reports again on the next comment, label or"
   + " assignee change, and once more when the issue closes. Drop it with `frizzctl watch-issue drop <id>` when"
   + " it stops mattering.)"
+export const RUN_WATCH_SPENT_TRAILER = "(This watcher is spent — the run passed, and there is nothing further to report.)"
+export const RUN_WATCH_ARMED_TRAILER = "(Registered run watcher — STILL ARMED. It reports again when a job fails, when the run waits on"
+  + " an environment's approval, and when the run ends. Drop it with `frizzctl watch-run drop <id>` when it stops"
+  + " mattering.)"
 // THE TWO ARMED TRAILERS AS THEY WERE WRITTEN UNTIL 2026-10-11, when the drop verb they name was an MCP
 // tool. Nothing composes them any more, but every transcript written before that date ends its watcher
 // wakes with these exact bytes, and `stripWakeTrailer` matches exact strings — so they stay in its list,
@@ -1878,6 +1889,137 @@ export function issueWatchWakeMessage(input: {
   return lines.join("\n")
 }
 
+/** One red job of a watched workflow run, as its wake names it. `id` is the job's id (a check run's
+ *  `databaseId`, which for GitHub Actions is the job id `gh run view --job` takes); `step` is the step that
+ *  failed, read at report time and absent when GitHub did not say. */
+export interface RunWakeJob { id: number; name: string; conclusion: string; step?: string; url?: string }
+
+/** One environment a watched run is held on for a reviewer's approval. `canApprove` is GitHub's
+ *  `currentUserCanApprove` for the account Frizz reads GitHub with. */
+export interface RunWakeHold { environment: string; environmentId?: number; reviewers: string[]; canApprove: boolean }
+
+/** What a watched workflow run's wake opens with: the run's ref, then the workflow and run number. */
+function runWakeLabel(input: { workflow?: string; runNumber?: number }): string {
+  return `${input.workflow?.trim() || "The run"}${input.runNumber ? ` #${input.runNumber}` : ""}`
+}
+
+/** A red job's verb, from GitHub's conclusion (`failure`, `cancelled`, `timed_out`, `startup_failure`). */
+function runJobVerb(conclusion: string): string {
+  const c = conclusion.toLowerCase()
+  return c === "failure" ? "failed" : c === "cancelled" ? "was cancelled" : c === "timed_out" ? "timed out"
+    : c === "startup_failure" ? "failed to start" : c.replace(/_/g, " ")
+}
+
+/** The run's verdict as its end line says it: PASSED, FAILED, was CANCELLED, TIMED OUT, … */
+function runEndVerb(conclusion: string): string {
+  const c = conclusion.toLowerCase()
+  return c === "success" ? "PASSED" : c === "failure" ? "FAILED" : c === "cancelled" ? "was CANCELLED"
+    : c === "timed_out" ? "TIMED OUT" : c === "startup_failure" ? "FAILED TO START"
+    : c === "action_required" ? "NEEDS APPROVAL TO RUN" : `ended: ${c.toUpperCase().replace(/_/g, " ")}`
+}
+
+/** A run's conclusion that is not a failure: the watch settles on it, since nothing is left to re-run. */
+export function runConclusionGreen(conclusion: string | undefined): boolean {
+  const c = conclusion?.toLowerCase()
+  return c === "success" || c === "neutral" || c === "skipped"
+}
+
+function runJobLines(input: { owner: string; repo: string; runId: number }, jobs: readonly RunWakeJob[], more: number): string[] {
+  const lines = jobs.flatMap((j) => [
+    `- \`${j.name}\` ${runJobVerb(j.conclusion)}${j.step ? ` at step "${j.step}"` : ""}${j.url ? `: ${j.url}` : ""}`,
+    `  \`gh run view ${input.runId} -R ${input.owner}/${input.repo} --log-failed --job ${j.id}\``,
+  ])
+  if (more > 0) lines.push(`- and ${more} more`)
+  return lines
+}
+
+/** What frizz delivers when a REGISTERED WORKFLOW RUN WATCHER (`frizzctl watch-run`, 2026-11-27) has
+ *  something to report — scheduler SOURCE 11's run half. Each part opens on its own line in one shape,
+ *  `<emoji> <ref> — <what happened>.`, which `parseRunWatchWake` reads back for the chat's divider:
+ *
+ *  - `jobsFailed`: red jobs while the run is still going, each with its failed step, its log link and the
+ *    `gh run view … --log-failed` that prints the failure, and how many jobs still run.
+ *  - `holds`: the run waiting on an environment with required reviewers. Each names its reviewers, whether
+ *    the account Frizz reads GitHub with may approve it, and a ready approve command with the environment
+ *    id filled in. This goes to the WORKER, not the human's queue (maintainer 2026-11-27): the worker
+ *    approves it with a credential that can write, or asks a reviewer.
+ *  - `end`: the run's own verdict and, when red, every failed job. A pass settles the watch; anything red
+ *    leaves it armed so a re-run of the failed jobs is followed with no new registration.
+ *  - `noRun`: a commit-form watch whose workflow has not started on that commit within RUN_WATCH_NO_RUN_MS. */
+export function runWatchWakeMessage(input: {
+  /** `owner/repo/actions/runs/N`, or `owner/repo@<sha>` for a commit-form watch with no run yet. */
+  target: string
+  owner: string
+  repo: string
+  runId: number
+  watchId: string
+  workflow?: string
+  runNumber?: number
+  jobsFailed?: { jobs: RunWakeJob[]; running: number; more?: number }
+  holds?: RunWakeHold[]
+  end?: { conclusion: string; jobs: RunWakeJob[]; total: number; more?: number; expiresAt?: string }
+  noRun?: { workflow: string; sha: string; minutes: number }
+}): string {
+  const label = runWakeLabel(input)
+  const drop = `\`frizzctl watch-run drop ${input.watchId}\``
+  if (input.noRun) {
+    return [
+      `\u23f3 ${input.target} — no ${input.noRun.workflow} run has started on ${shortCommit(input.noRun.sha)} in ${input.noRun.minutes}m.`,
+      "",
+      "A path filter or an `if:` on the workflow may have skipped it. The watcher keeps looking until it " +
+      `expires; drop it with ${drop} if no run is coming.`,
+    ].join("\n")
+  }
+  if (input.end) {
+    const red = input.end.jobs.length + (input.end.more ?? 0)
+    if (runConclusionGreen(input.end.conclusion)) {
+      return [`\u2705 ${input.target} — ${label} ${runEndVerb(input.end.conclusion)}.`, "", RUN_WATCH_SPENT_TRAILER].join("\n")
+    }
+    const lines = [
+      `\u274c ${input.target} — ${label} ${runEndVerb(input.end.conclusion)}${red > 0 ? `: ${red} of ${input.end.total} job${input.end.total === 1 ? "" : "s"} red` : ""}.`,
+    ]
+    if (input.end.jobs.length) lines.push("", ...runJobLines(input, input.end.jobs, input.end.more ?? 0))
+    lines.push(
+      "",
+      `The watcher stays armed${input.end.expiresAt ? ` until ${input.end.expiresAt}` : ""}, so a re-run of the failed jobs is ` +
+      `followed with no new registration. Drop it with ${drop} if nobody will re-run it.`,
+    )
+    return lines.join("\n")
+  }
+  const lines: string[] = []
+  const holds = input.holds ?? []
+  if (holds.length) {
+    const names = holds.map((h) => h.environment)
+    lines.push(`\u23f8\ufe0f ${input.target} — ${label} is WAITING on the ${names.join(", ")} environment${names.length === 1 ? "" : "s"} for a reviewer's approval.`, "")
+    for (const h of holds) {
+      const who = h.reviewers.length ? h.reviewers.join(", ") : "its reviewers"
+      if (h.canApprove && h.environmentId !== undefined) {
+        lines.push(
+          `- \`${h.environment}\` (reviewers: ${who}). The GitHub account Frizz reads with can approve it:`,
+          `  \`gh api -X POST repos/${input.owner}/${input.repo}/actions/runs/${input.runId}/pending_deployments -F 'environment_ids[]=${h.environmentId}' -f state=approved -f comment='Approved'\``,
+        )
+      } else {
+        lines.push(`- \`${h.environment}\` (reviewers: ${who}). The GitHub account Frizz reads with cannot approve it: ask a reviewer (${who}) to approve it.`)
+      }
+    }
+    if (holds.some((h) => h.canApprove && h.environmentId !== undefined)) {
+      lines.push("", "That command needs a GitHub credential that can write; Frizz's own sign-in only reads.")
+    }
+  }
+  if (input.jobsFailed && input.jobsFailed.jobs.length) {
+    if (lines.length) lines.push("")
+    const n = input.jobsFailed.jobs.length + (input.jobsFailed.more ?? 0)
+    const running = input.jobsFailed.running
+    lines.push(
+      `\u274c ${input.target} — ${label}: ${n} job${n === 1 ? "" : "s"} red while the run continues (${running} still running).`,
+      "",
+      ...runJobLines(input, input.jobsFailed.jobs, input.jobsFailed.more ?? 0),
+    )
+  }
+  lines.push("", RUN_WATCH_ARMED_TRAILER)
+  return lines.join("\n")
+}
+
 export function shellDoneMessage(shell: { taskId?: string; label: string; status: "completed" | "failed" | "killed" }): string {
   const what = shell.taskId ? `\`${shell.taskId}\` — ${shell.label}` : shell.label
   const verb = shell.status === "failed" ? "FAILED" : shell.status === "killed" ? "was STOPPED" : "finished"
@@ -2025,6 +2167,9 @@ export interface SignoffLiveOps {
   prs?: { id?: string; label: string }[]
   /** Registered GitHub issues, by ref (`owner/repo#N`) — what an `issues:` entry names. */
   issues?: { id?: string; label: string }[]
+  /** Registered workflow runs (`owner/repo/actions/runs/N`, or `owner/repo@<sha>` before a commit-form
+   *  watch has found its run) — what a `runs:` entry names. */
+  runs?: { id?: string; label: string }[]
   /** Armed command watches, by row id (`cmw_…`) — what a `commands:` entry names. */
   commands?: { id?: string; label: string }[]
 }
@@ -2061,6 +2206,7 @@ export function liveOpsLines(ops?: SignoffLiveOps, needsInput = false): string[]
   section("Timers you have armed:", "timers", ops?.timers ?? [])
   section("Pull requests you registered:", "prs", ops?.prs ?? [])
   section("Issues you registered:", "issues", ops?.issues ?? [])
+  section("Workflow runs you registered:", "runs", ops?.runs ?? [])
   section("Monitors you registered:", "monitors", ops?.commands ?? [])
   return lines
 }
@@ -2491,11 +2637,11 @@ export function parkFinishedWakeMessage(status: readonly string[], several: bool
 }
 
 /** Scheduler SOURCE 11: a registered PR watcher whose own `for:` ran out. */
-export function prWatchExpiredWakeMessage(ref: string, kind: "pull" | "issue" = "pull"): string {
-  // The head keeps its exact wording for either subject — `PR_WATCH_EXPIRED_HEAD` reads it — and only
+export function prWatchExpiredWakeMessage(ref: string, kind: "pull" | "issue" | "run" = "pull"): string {
+  // The head keeps its exact wording for every subject — `PR_WATCH_EXPIRED_HEAD` reads it — and only
   // the noun and the command it points back at change.
-  const noun = kind === "issue" ? "issue" : "PR"
-  const command = kind === "issue" ? "frizzctl watch-issue add" : "frizzctl watch-pr add"
+  const noun = kind === "issue" ? "issue" : kind === "run" ? "run" : "PR"
+  const command = kind === "issue" ? "frizzctl watch-issue add" : kind === "run" ? "frizzctl watch-run add" : "frizzctl watch-pr add"
   return (
     `⏰ Your watcher on ${ref} has expired and is no longer armed — nothing on that ${noun} will wake ` +
     `you now.\n\nIf you still care about it, register it again with \`${command}\` and a ` +
@@ -2508,9 +2654,9 @@ export function prWatchExpiredWakeMessage(ref: string, kind: "pull" | "issue" = 
  *  another repository, or out of sight of this machine's `gh` login. The watcher settles with it: every
  *  poll after this would fail the same way, and the thread parked on it would wait out its whole `for:`,
  *  which on a PR or issue runs to a year. */
-export function prWatchGoneWakeMessage(ref: string, kind: "pull" | "issue", forMinutes: number): string {
-  const noun = kind === "issue" ? "issue" : "PR"
-  const tool = kind === "issue" ? "frizzctl watch-issue add" : "frizzctl watch-pr add"
+export function prWatchGoneWakeMessage(ref: string, kind: "pull" | "issue" | "run", forMinutes: number): string {
+  const noun = kind === "issue" ? "issue" : kind === "run" ? "run" : "PR"
+  const tool = kind === "issue" ? "frizzctl watch-issue add" : kind === "run" ? "frizzctl watch-run add" : "frizzctl watch-pr add"
   return (
     `⏰ ${ref} can no longer be read — GitHub has answered that it does not exist for ${forMinutes}m. ` +
     `It was deleted, transferred to another repository, or this machine's \`gh\` login lost access to it.` +
@@ -2719,6 +2865,50 @@ export const GithubIssueStatus = z.object({
 }).strict()
 export type GithubIssueStatus = z.infer<typeof GithubIssueStatus>
 
+/** How a watched GitHub Actions WORKFLOW RUN stands right now (`frizzctl watch-run`, 2026-11-27) — the run
+ *  twin of `GithubWatchStatus`, its own shape for the reason the issue's is: a run has jobs and
+ *  environments, no reviews and no merge. Written by the poller into its own book (awaiting.ts
+ *  GITHUB_RUN_STATUS_SETTING), read by the board's chip and the worker's `watch-run list`.
+ *
+ *  `status` is the run's check suite's, lowercased. GitHub's GraphQL `WorkflowRun` carries no status of
+ *  its own (measured 2026-11-27 against the schema: only `checkSuite { status conclusion }`), and its
+ *  `WAITING` is the REST run's `waiting`: held on an environment. `REQUESTED`/`PENDING` read as queued. */
+export const GithubRunStatus = z.object({
+  status: z.enum(["queued", "in_progress", "waiting", "completed"]),
+  /** The run's own verdict, lowercased (`success`, `failure`, `cancelled`, `timed_out`, …). Present once
+   *  the run has completed. The verdict is GitHub's, never one added up from the job list below. */
+  conclusion: z.string().optional(),
+  /** The workflow's name (`Release on npm`), its run number and which attempt this is. */
+  workflow: z.string().optional(),
+  runNumber: z.number().int().nonnegative().optional(),
+  attempt: z.number().int().nonnegative().optional(),
+  /** The run's page on GitHub. */
+  url: z.string().optional(),
+  /** The commit the run is on. */
+  head: z.string().optional(),
+  /** Jobs in this attempt (GitHub's `totalCount`), and how many of those read have finished. The poll
+   *  reads the first 100, so on a bigger run `done` counts within those. */
+  jobs: z.number().int().nonnegative(),
+  done: z.number().int().nonnegative(),
+  /** The red job NAMES (failed, cancelled, timed out), capped. */
+  failing: z.array(z.string()).max(8).default([]),
+  /** Environments the run is held on for a reviewer's approval, by name. A pure wait timer is not here: it
+   *  ends by itself. */
+  held: z.array(z.string()).max(8).default([]),
+  /** When frizz last heard from GitHub. */
+  polledAt: z.string(),
+}).strict()
+export type GithubRunStatus = z.infer<typeof GithubRunStatus>
+
+/** A run watcher's own ceiling: 30 days. GitHub cancels a run that has waited on an environment for 30
+ *  days, and a run that has not ended in that time will not. */
+export const RUN_WATCH_FOR_MAX_MS = 30 * 24 * 60 * 60 * 1000
+
+/** How long a commit-form run watch (`owner/repo@<sha> --workflow …`) waits for its run to appear before
+ *  it tells the worker none has: CI on a merge commit starts within seconds, so 15m with nothing usually
+ *  means a path filter or an `if:` skipped the workflow. It keeps looking afterwards, until it expires. */
+export const RUN_WATCH_NO_RUN_MS = 15 * 60 * 1000
+
 /** One wait the thread has out, as the board states it.
  *
  *  A `shell` row is DERIVED FROM THE FENCE — a `shells:` entry checked against live telemetry — and has
@@ -2764,10 +2954,15 @@ export const ThreadWatchView = z.object({
    *  differ in what the poll can read off them, which is what this field lets a card branch on.
    *  Optional, and absent means a pull request — a row from a server that predates issues reads as the
    *  PR it always was, and the non-github kinds never carry it. */
-  subject: z.enum(["pull", "issue"]).optional(),
+  subject: z.enum(["pull", "issue", "run"]).optional(),
   /** `github` rows watching an ISSUE only, and absent until the first successful poll — the twin of the
    *  `github` half above, for the rows whose subject has no checks to report. */
   issue: GithubIssueStatus.optional(),
+  /** `github` rows watching a WORKFLOW RUN only (`subject: "run"`, 2026-11-27), absent until polled. The
+   *  row's `target` is `owner/repo/actions/runs/N`, or `owner/repo@<sha>` while a commit-form watch has
+   *  not found its run yet; `workflow` is then the workflow it waits for. */
+  run: GithubRunStatus.optional(),
+  workflow: z.string().optional(),
   /** `timer` rows only: the armed timer's own registration, which is everything the row renders — the
    *  worker's prompt is the row's NAME (a `tmr_…` id names nothing to a human) and the fire instant is
    *  its status. Unlike `github` there is no polled half to be absent: a timer that exists is fully
@@ -2830,13 +3025,19 @@ export const PrWatchView = z.object({
   target: z.string(),
   /** A pull request or an issue. Both live in one registry (`pr_watch`) and answer to one drop verb;
    *  `watch_pr` and `watch_issue` each list only their own. Defaulted for a row an older server sends. */
-  kind: z.enum(["pull", "issue"]).default("pull"),
+  kind: z.enum(["pull", "issue", "run"]).default("pull"),
   state: z.enum(["armed", "dropped", "settled"]),
   createdAt: z.string(),
+  /** When this watcher runs out. Absent from a server that predates it. */
+  expiresAt: z.string().optional(),
   /** The PR's checks/mergeability as the poller last saw it. Absent until the first successful poll. */
   github: GithubWatchStatus.optional(),
   /** An ISSUE's state as the poller last saw it — `kind: "issue"` rows only, absent until polled. */
   issue: GithubIssueStatus.optional(),
+  /** A WORKFLOW RUN's state as the poller last saw it — `kind: "run"` rows only, absent until polled. */
+  run: GithubRunStatus.optional(),
+  /** `kind: "run"` rows registered by commit: the workflow whose run on that commit the watcher follows. */
+  workflow: z.string().optional(),
 }).strict()
 export type PrWatchView = z.infer<typeof PrWatchView>
 
@@ -2869,7 +3070,10 @@ export const AddOwnPrWatchInput = z.object({
    *  view`), a different GraphQL fragment and a report with no CI in it. ABSENT MEANS A PULL REQUEST,
    *  for the same reason `for` is optional on the wire: every `watch_pr` binary dispatched before this
    *  field existed sends nothing here and must go on meaning what it always did. */
-  kind: z.enum(["pull", "issue"]).optional(),
+  kind: z.enum(["pull", "issue", "run"]).optional(),
+  /** `kind: "run"` with an `owner/repo@<sha>` target only (`frizzctl watch-run add … --workflow test.yml`):
+   *  the workflow, by file name or name, whose run on that commit to follow. Required for that form. */
+  workflow: z.string().trim().min(1).max(200).optional(),
 }).strict()
 export type AddOwnPrWatchInput = z.infer<typeof AddOwnPrWatchInput>
 
@@ -6055,7 +6259,7 @@ export type OwnThreadTimersResult = z.infer<typeof OwnThreadTimersResult>
 // compaction, a long turn, a wake it did not expect) cannot write a correct fence at all. This is how it
 // gets them back, and it is the same list the sign-off nudge prints, so the two can never disagree.
 export const ThreadActivityItem = z.object({
-  kind: z.enum(["shell", "agent", "timer", "pr", "issue", "command", "thread"]),
+  kind: z.enum(["shell", "agent", "timer", "pr", "issue", "run", "command", "thread"]),
   /** The string a `<kind>:` fence line must carry. For a shell that is the runtime task id the worker
    *  was shown; for a PR, `owner/repo#N`; for a timer, its `tmr_…` row id. */
   id: z.string(),
@@ -6579,7 +6783,7 @@ export function stripWakeTimeHeader(text: string): string {
 // worker's own arbitrary prose, and that parenthetical is the only anchor saying which timer this was —
 // so stripping it upstream would cost the divider it is there to draw. It comes off in the parser
 // instead, which is the same outcome by the other route.
-const WAKE_TRAILERS = [PR_WATCH_ARMED_TRAILER, PR_WATCH_SPENT_TRAILER, ISSUE_WATCH_ARMED_TRAILER, ISSUE_WATCH_SPENT_TRAILER, SHELL_DONE_TRAILER, LEGACY_PR_WATCH_ARMED_TRAILER, LEGACY_ISSUE_WATCH_ARMED_TRAILER]
+const WAKE_TRAILERS = [PR_WATCH_ARMED_TRAILER, PR_WATCH_SPENT_TRAILER, ISSUE_WATCH_ARMED_TRAILER, ISSUE_WATCH_SPENT_TRAILER, RUN_WATCH_ARMED_TRAILER, RUN_WATCH_SPENT_TRAILER, SHELL_DONE_TRAILER, LEGACY_PR_WATCH_ARMED_TRAILER, LEGACY_ISSUE_WATCH_ARMED_TRAILER]
 
 /** Display projection: a frizz wake without the agent-facing trailer frizz appended for the worker.
  *
@@ -7355,6 +7559,32 @@ export function parsePrWatchWake(text: string): PrWatchWake | null {
     if (failed) return { ref: failed[1], kind: "ci", verdict: "failing", ...(failed[2] ? { commit: failed[2] } : {}), failing: failed[3] ? failed[3].split(", ") : [] }
   }
   return null
+}
+
+// ---- THE RUN-WATCH STATUS LINES ----------------------------------------------------------------------
+// The read-back of `runWatchWakeMessage`, for the chat's hairline: each part of a run watcher's wake opens
+// with `<emoji> <ref> — <what happened>.`, and the round-trip is pinned in github-wake.test.ts so a wording
+// change on the producer cannot quietly drop every run wake to the raw-text card.
+const RUN_REF = String.raw`[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*(?:\/actions\/runs\/\d+|@[0-9a-f]{7,40})`
+const RUN_WATCH_LINE = new RegExp(String.raw`^(❌|⏸️|✅|⏳) (${RUN_REF}) — (.+?)\.$`)
+
+/** One part of a run watcher's wake: what it says (`failing` — red jobs or a red end; `held` — waiting on
+ *  an environment's approval; `passed`; `no-run` — a commit-form watch whose workflow has not started),
+ *  and the clause after the dash, verbatim. */
+export interface RunWatchWakePart { verdict: "failing" | "held" | "passed" | "no-run"; detail: string }
+export interface RunWatchWake { ref: string; parts: RunWatchWakePart[] }
+
+export function parseRunWatchWake(text: string): RunWatchWake | null {
+  let ref: string | undefined
+  const parts: RunWatchWakePart[] = []
+  for (const raw of text.split("\n")) {
+    const m = RUN_WATCH_LINE.exec(raw.trim())
+    if (!m || (ref !== undefined && m[2] !== ref)) continue
+    ref = m[2]
+    const verdict = m[1] === "✅" ? "passed" : m[1] === "⏸️" ? "held" : m[1] === "⏳" ? "no-run" : "failing"
+    parts.push({ verdict, detail: m[3] })
+  }
+  return ref ? { ref, parts } : null
 }
 
 // The server's GitHub availability signal. `installed`/`inRepo`/`nameWithOwner` are resolved at boot,

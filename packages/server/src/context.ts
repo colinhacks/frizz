@@ -31,6 +31,7 @@ import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts
 import { createTailer, defaultLogDir, hookFailureLine, type Tailer } from "./tailer.ts"
 import { createDispatcher, acpWorkerContract, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
 import { createScheduler, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
+import { probeRunReadable, type RunProbe, type RunRef } from "./github-run.ts"
 import {
 resumeThread,
 } from "./resume.ts"
@@ -227,6 +228,8 @@ export interface AppContext {
   probePr: (ref: PrRef) => Promise<PrProbe>
   /** The issue twin, for `frizzctl watch-issue` — `probeIssueReadable` (one `gh issue view`). */
   probeIssue: (ref: PrRef) => Promise<PrProbe>
+  /** The workflow-run twin, for `frizzctl watch-run` — `probeRunReadable` (REST, github-run.ts). */
+  probeRun: (ref: RunRef, workflow?: string) => Promise<RunProbe>
   /** `frizzctl monitor`'s gate and runner, bound to this project (command-watch.ts). Shared with the
    *  scheduler, so registration and every later check ask the same gate. */
   commandWatches: CommandWatchService
@@ -1476,6 +1479,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     scheduler,
     probePr: probePrReadable,
     probeIssue: probeIssueReadable,
+    probeRun: probeRunReadable,
     commandWatches,
     stopSubscriptions,
     endWithContext: (end) => {

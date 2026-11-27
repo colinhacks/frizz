@@ -457,10 +457,21 @@ export interface PrWatchRow {
   /** A pull request or an issue (2026-09-14). One table for both because they are one act — "wake me
    *  when this thing on GitHub moves" — with one ref grammar, one expiry rule and one drop verb; the
    *  poll branches on this to ask GitHub a different question and to say different things back. */
-  kind: "pull" | "issue"
+  kind: "pull" | "issue" | "run"
   owner: string
   repo: string
+  /** The PR or issue number, or for a `run` row the workflow run's id (≤ 2^53, so an INTEGER holds it).
+   *  0 on a commit-form run watch until its run is found (see `run_sha`). */
   number: number
+  /** A `run` row registered by COMMIT (`owner/repo@<sha> --workflow test.yml`, 2026-11-27): the full sha
+   *  and the workflow (file or name) whose run on it the watcher follows. The run may not exist yet at
+   *  registration, a merge commit's CI starting seconds later, so the poll looks it up until it appears
+   *  and then fills `number` and `run_node_id` in. Null on every other row. */
+  run_sha?: string | null
+  run_workflow?: string | null
+  /** A `run` row's GraphQL node id (`WFR_…`), which is how the batched poll addresses a workflow run —
+   *  it has no `repository { … }` path the way a PR or issue does. Null until the run is known. */
+  run_node_id?: string | null
   /** Epoch ms after which this watcher settles itself. Null only on a row written before it was
    *  required — the registration path rejects a missing one. */
   expires_at: number | null
@@ -863,7 +874,13 @@ export interface Storage {
   // identity, so the record of intent is a TABLE. `id` is minted by the caller so the row and the
   // scheduler's delivery ids agree without a read-back.
   /** `kind` defaults to `pull` — the registry was PR-only until 2026-09-14 and every older caller means that. */
-  armPrWatch(watch: { id: string; slug: string; kind?: "pull" | "issue"; owner: string; repo: string; number: number; createdAtMs: number; expiresAtMs: number }): void
+  armPrWatch(watch: {
+    id: string; slug: string; kind?: "pull" | "issue" | "run"; owner: string; repo: string; number: number; createdAtMs: number; expiresAtMs: number
+    /** `run` rows only — see PrWatchRow. `cursor` seeds what the registration already told the worker. */
+    runSha?: string | null; runWorkflow?: string | null; runNodeId?: string | null; cursor?: string | null
+  }): void
+  /** A commit-form run watch found its run: from now on it is an ordinary run watch. Guarded on `armed`. */
+  resolveRunWatch(id: string, runId: number, nodeId: string): boolean
   /** Every armed watcher whose expiry has passed — settled by the scheduler, not polled again. */
   expiredPrWatches(nowMs: number): PrWatchRow[]
   // A thread's watchers, oldest first. `armedOnly` is what the worker's tool reads back and what the
@@ -1404,6 +1421,11 @@ export const STORAGE_SCHEMA = `
       -- 'pull' or 'issue' (2026-09-14). Defaulted so every row written before issues existed reads as
       -- the pull request it was; added to a live file by the ALTER in ensureStorageSchema.
       kind        TEXT NOT NULL DEFAULT 'pull',
+      -- A 'run' row (2026-11-27, frizzctl watch-run): the commit and workflow a commit-form watch
+      -- follows, and the run's GraphQL node id once known. Null on a PR or issue row.
+      run_sha     TEXT,
+      run_workflow TEXT,
+      run_node_id TEXT,
       -- When this watcher stops polling by itself. REQUIRED at registration (2026-08-15): a PR nobody
       -- ever touches would otherwise be polled forever, and the thread parked on it would wait forever
       -- with it. Nullable in the column only so an imported older row reads; the tool refuses to arm
@@ -1620,6 +1642,9 @@ export function ensureStorageSchema(db: Database): void {
     // `thread_timer.description` (2026-11-12): a timer's name for the human, which its prompt (written
     // to the worker's future self) is not.
     ["thread_timer", "description TEXT"],
+    // `pr_watch.run_*` (2026-11-27): a workflow run watcher is a row in the PR watcher's table, and
+    // every live file predates the columns. See PrWatchRow.
+    ["pr_watch", "run_sha TEXT"], ["pr_watch", "run_workflow TEXT"], ["pr_watch", "run_node_id TEXT"],
   ] as const) {
     try {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`)
@@ -2201,9 +2226,12 @@ export function createStorage(source: string | Database, projectId: string): Sto
     WHERE project_id = @project_id AND slug = ? AND park_bumps > 0
   `)
   const armPrWatchStmt = scope.prepare(`
-    INSERT INTO pr_watch (project_id, id, thread_slug, kind, owner, repo, number, state, created_at, settled_at, cursor, expires_at)
-    VALUES (@project_id, @id, @slug, @kind, @owner, @repo, @number, 'armed', @createdAtMs, NULL, NULL, @expiresAtMs)
+    INSERT INTO pr_watch (project_id, id, thread_slug, kind, owner, repo, number, state, created_at, settled_at, cursor, expires_at, run_sha, run_workflow, run_node_id)
+    VALUES (@project_id, @id, @slug, @kind, @owner, @repo, @number, 'armed', @createdAtMs, NULL, @cursor, @expiresAtMs, @runSha, @runWorkflow, @runNodeId)
   `)
+  const resolveRunWatchStmt = scope.prepare(
+    "UPDATE pr_watch SET number = ?, run_node_id = ? WHERE project_id = @project_id AND id = ? AND state = 'armed' AND kind = 'run'",
+  )
   const expiredPrWatchesStmt = scope.prepare<[number], PrWatchRow>(
     "SELECT * FROM pr_watch WHERE project_id = @project_id AND state = 'armed' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id",
   )
@@ -3143,7 +3171,12 @@ export function createStorage(source: string | Database, projectId: string): Sto
     resetSignoffNudges: (slug) => void resetNudgesStmt.run(slug),
     countParkBump: (slug, anchor) => void countParkBumpStmt.run(anchor, slug, anchor),
     resetParkBumps: (slug) => void resetParkBumpsStmt.run(slug),
-    armPrWatch: (watch) => void armPrWatchStmt.run({ ...watch, kind: watch.kind ?? "pull" }),
+    armPrWatch: (watch) => void armPrWatchStmt.run({
+      id: watch.id, slug: watch.slug, owner: watch.owner, repo: watch.repo, number: watch.number,
+      createdAtMs: watch.createdAtMs, expiresAtMs: watch.expiresAtMs, kind: watch.kind ?? "pull",
+      cursor: watch.cursor ?? null, runSha: watch.runSha ?? null, runWorkflow: watch.runWorkflow ?? null, runNodeId: watch.runNodeId ?? null,
+    }),
+    resolveRunWatch: (id, runId, nodeId) => resolveRunWatchStmt.run(runId, nodeId, id).changes === 1,
     listPrWatches: (slug, opts) =>
       (opts?.armedOnly ? armedPrWatchesBySlugStmt : prWatchesBySlugStmt).all(slug),
     // Grouped off `armedPrWatchesStmt` — the scheduler's own whole-project read, which already carries

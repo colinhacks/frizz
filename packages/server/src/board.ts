@@ -24,7 +24,8 @@ import { firstTextLine } from "./tailer.ts"
 import type { InteractionChange } from "./interaction-store.ts"
 import { frizzDirExists } from "./frizz.ts"
 import { isHomeDirectory } from "./project-root.ts"
-import { githubStatusKey, idlePrsOf, liveActivityOf, needsInputParkHolds, parseIssueRef, parsePrRef, readAwaitingPark, readGithubIssueStatusBook, readGithubStatusBook, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, type GithubIssueStatusBook, type GithubStatusBook } from "./awaiting.ts"
+import { githubStatusKey, idlePrsOf, liveActivityOf, needsInputParkHolds, parseIssueRef, parsePrRef, readAwaitingPark, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, runEntryLive, runReadingAsCi, runWatchKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING, type GithubIssueStatusBook, type GithubRunStatusBook, type GithubStatusBook } from "./awaiting.ts"
+import { runCommitTarget, runTarget } from "./github-run-ref.ts"
 import { findByPathCached } from "./project-registry.ts"
 import { jsonEqual } from "./json-value.ts"
 import { parseDeliveryLedger, ticksOnTheirWay } from "./delivery-ledger.ts"
@@ -846,6 +847,8 @@ function hasParkedPrWatch(tele: SessionTelemetry | undefined, registered: Readon
   // `registered` holds BOTH kinds' refs (see the board's armedPrWatches): an `issues:` entry is the same
   // declared-and-registered check with the issue ref grammar.
   return tele.lastFence.hints.some((hint) => {
+    // A `runs:` entry against the run watches' keys, which the same set carries (sessionThreadView).
+    if (hint.kind === "run") return runEntryLive(hint.value, registered)
     if (hint.kind !== "pr" && hint.kind !== "issue") return false
     const ref = hint.kind === "pr" ? parsePrRef(hint.value) : parseIssueRef(hint.value)
     return ref !== undefined && registered.has(githubStatusKey(ref))
@@ -939,7 +942,7 @@ export function fenceWatchViews(
    *  get a row whether or not the fence mentions them: a registration is live work the thread has out,
    *  and the strip's job is to list what will actually wake it. The fence's `prs:` entry is a separate
    *  thing — it states a WAIT, and it is checked against this set elsewhere (heldByRunningChecks). */
-  registered: readonly { target: string; kind?: "pull" | "issue"; createdAt: string }[] = [],
+  registered: readonly { target: string; kind?: "pull" | "issue" | "run"; createdAt: string; bookKey?: string; workflow?: string }[] = [],
   /** This thread's ARMED TIMERS — the `thread_timer` rows a `timers:` fence entry is checked against.
    *  Rows for the same reason the PR registrations above get them, fence or no fence: an armed timer
    *  WILL fire and wake the thread, so it is live work the strip must list. */
@@ -961,6 +964,9 @@ export function fenceWatchViews(
    *  A park on one alone had no row until 2026-10-13, and its card fell through to "Waiting for an
    *  external update." — true of every park and specific to none. */
   armedCommands: readonly CommandWatchRow[] = [],
+  /** The WORKFLOW RUN readings (`frizzctl watch-run`), from their own book, keyed by each registered run
+   *  row's `bookKey`. */
+  runBook: GithubRunStatusBook = {},
 ): ThreadView["watches"] {
   const seen = new Set<string>()
   const out: ThreadView["watches"] = []
@@ -1005,6 +1011,23 @@ export function fenceWatchViews(
     })
   }
   for (const w of registered) {
+    if (w.kind === "run") {
+      const dedupe = `github:run:${w.target}`
+      if (seen.has(dedupe)) continue
+      seen.add(dedupe)
+      const reading = w.bookKey ? runBook[w.bookKey] : undefined
+      out.push({
+        id: `github:${slug}:run:${w.target}`,
+        kind: "github" as const,
+        target: w.target,
+        state: "armed" as const,
+        createdAt: w.createdAt,
+        subject: "run" as const,
+        ...(reading ? { run: reading } : {}),
+        ...(w.workflow ? { workflow: w.workflow } : {}),
+      })
+      continue
+    }
     const subject = w.kind === "issue" ? "issue" as const : "pull" as const
     // The dedupe key carries the subject, as the poll's own key does: a PR and an issue registered under
     // one number are two rows, because they are two registrations that wake on different things.
@@ -1480,6 +1503,8 @@ function quietParkHolds(
         new Set([...armedTimerIds].filter(isCommandWatchId)),
         idlePrsOf(github, Date.parse(tele?.lastAssistantAt ?? "")),
         liveChildren,
+        // …and for `runs:` (2026-11-27), whose keys ride the same set (runWatchKeys).
+        registeredPrWatches,
       ),
       Date.parse(tele?.lastAssistantAt ?? ""),
       nowMs,
@@ -2073,6 +2098,8 @@ function sessionThreadView(
   // CHILD THREADS this thread may still be waiting on (child-threads.ts liveChildThreads), computed by the
   // caller from every row in the build.
   liveChildren: ReadonlySet<string> = new Set(),
+  // The watched-RUN readings (`frizzctl watch-run`), the same way, in their own book.
+  runBook: GithubRunStatusBook = {},
 ): ThreadView {
   // A REGISTERED completion is presented to everything below as the ```done fence it replaces — same
   // shape, same three predicates, same card — so the two cannot render as two different endings while
@@ -2088,17 +2115,39 @@ function sessionThreadView(
   // every predicate below on a shape none of them was written for.
   // The PRs this thread has actually REGISTERED, by `owner/repo#N` — what a `prs:` declaration is
   // checked against. Looked up per thread, but READ once for the whole project (ThreadRegistries).
-  const armedPrWatches = (registries.prWatches.get(row.slug) ?? []).map((w) => ({
-    target: `${w.owner}/${w.repo}#${w.number}`,
-    kind: w.kind,
-    createdAt: new Date(w.created_at).toISOString(),
-  }))
+  const prWatchRows = registries.prWatches.get(row.slug) ?? []
+  const armedPrWatches = prWatchRows.map((w) => w.kind === "run"
+    // A WORKFLOW RUN (2026-11-27): its canonical target, or its commit before a commit-form watch has
+    // found the run, and the run book's key for its reading.
+    ? {
+      target: w.number > 0 ? runTarget(w.owner, w.repo, w.number) : runCommitTarget(w.owner, w.repo, w.run_sha ?? ""),
+      kind: w.kind,
+      createdAt: new Date(w.created_at).toISOString(),
+      ...(w.number > 0 ? { bookKey: runBookKey(w.owner, w.repo, w.number) } : {}),
+      ...(w.run_workflow ? { workflow: w.run_workflow } : {}),
+    }
+    : {
+      target: `${w.owner}/${w.repo}#${w.number}`,
+      kind: w.kind,
+      createdAt: new Date(w.created_at).toISOString(),
+    })
   // BOTH KINDS, by ref. Every reader of this set asks "is there a registration behind this declared
   // wait" (hasParkedPrWatch) or "is CI running on every registered PR" (heldByRunningChecks, which since
   // 2026-09-20 reads this set directly and looks each up in the PR book — an issue ref is never in that
   // book, so an issue watch cannot hold a thread, and beside a running PR it releases one: the human has
   // an issue to look at).
-  const registeredPrWatches = new Set(armedPrWatches.map((w) => w.target))
+  // A RUN is in the set by its keys (awaiting.runWatchKeys) rather than its target: the run's own key, which
+  // `runs:` entries and the run's reading below go by, and a commit-form watch's `owner/repo@<sha>`.
+  const registeredPrWatches = new Set(prWatchRows.flatMap((w) => w.kind === "run" ? runWatchKeys(w) : [`${w.owner}/${w.repo}#${w.number}`]))
+  // …and each run's reading, in the PR book's shape under those keys, so the queue and band rules asking
+  // "is CI moving?" of every registered watch (heldByRunningChecks, deriveWaitStatus) read a queued or
+  // running run as moving, a held one as the approval gate and a finished one as settled. The thread's
+  // own runs only; a thread watching none reads the book it was given.
+  const runReadings = prWatchRows.flatMap((w) => {
+    const reading = w.kind === "run" && w.number > 0 ? runBook[runBookKey(w.owner, w.repo, w.number)] : undefined
+    return reading ? runWatchKeys(w).map((key) => [key, runReadingAsCi(reading)] as const) : []
+  })
+  if (runReadings.length) github = { ...github, ...Object.fromEntries(runReadings) }
   // This thread's ARMED TIMERS — what a `timers:` declaration is checked against, and rows on the
   // resting card's table beside the PRs and shells (maintainer 2026-08-24). Same per-thread lookup,
   // same ms→ISO mapping as the worker's own tool (router.armedTimerViews).
@@ -2315,7 +2364,7 @@ function sessionThreadView(
     // become the github rows, `watch:` lines the shell rows — so this strip lists exactly what will
     // actually wake the thread, and the two cannot drift into claiming different things. There is no
     // registry behind either any more (`thread_watch`, retired 2026-08-14).
-    watches: fenceWatchViews(row.slug, tele, tele?.lastAssistantAt, github, armedPrWatches, armedTimers, armedWatches, issueBook, armedCommandWatches),
+    watches: fenceWatchViews(row.slug, tele, tele?.lastAssistantAt, github, armedPrWatches, armedTimers, armedWatches, issueBook, armedCommandWatches, runBook),
     pendingAsk: tele?.pendingAsk ? { questions: tele.pendingAsk.questions } : undefined,
     pendingQuestion: tele?.pendingQuestion ?? false,
     questions,
@@ -2548,6 +2597,7 @@ interface ArchivedViewInputs {
   confirmedIn: ThreadRegistries
   github: GithubStatusBook
   issueBook: GithubIssueStatusBook
+  runBook: GithubRunStatusBook
   catalogue: readonly ClaudeModel[] | undefined
   faults: readonly QuestionFenceFault[] | undefined
 }
@@ -2561,6 +2611,7 @@ function archivedViewInputs(
   registries: ThreadRegistries,
   github: GithubStatusBook,
   issueBook: GithubIssueStatusBook,
+  runBook: GithubRunStatusBook,
   catalogue: readonly ClaudeModel[] | undefined,
   faults: readonly QuestionFenceFault[] | undefined,
 ): ArchivedViewInputs | undefined {
@@ -2590,6 +2641,7 @@ function archivedViewInputs(
     confirmedIn: registries,
     github,
     issueBook,
+    runBook,
     catalogue,
     faults,
   }
@@ -2608,6 +2660,7 @@ function memoStillHolds(
   registries: ThreadRegistries,
   github: GithubStatusBook,
   issueBook: GithubIssueStatusBook,
+  runBook: GithubRunStatusBook,
   catalogue: readonly ClaudeModel[] | undefined,
   faults: readonly QuestionFenceFault[] | undefined,
 ): boolean {
@@ -2618,6 +2671,7 @@ function memoStillHolds(
     m.presence !== presence ||
     m.github !== github ||
     m.issueBook !== issueBook ||
+    m.runBook !== runBook ||
     m.catalogue !== catalogue ||
     m.faults !== faults
   ) return false
@@ -2953,6 +3007,7 @@ export function createBoard(
   let lastRegistries: ThreadRegistries | undefined
   const githubBook = parsedSetting(readGithubStatusBook)
   const issueStatusBook = parsedSetting(readGithubIssueStatusBook)
+  const runStatusBook = parsedSetting(readGithubRunStatusBook)
   // The last view derived for each ARCHIVED thread, with everything it was derived from.
   const archivedViews = new Map<string, { inputs: ArchivedViewInputs; view: ThreadView }>()
   // THE VIEW EACH THREAD LAST SHIPPED, so a thread derived afresh that came out the same hands back that
@@ -2986,6 +3041,7 @@ export function createBoard(
     // book is the same object build to build (the archived-view memo keys on it).
     const github = githubBook.read(storage.getSetting(GITHUB_STATUS_SETTING))
     const issueBook = issueStatusBook.read(storage.getSetting(GITHUB_ISSUE_STATUS_SETTING))
+    const runBook = runStatusBook.read(storage.getSetting(GITHUB_RUN_STATUS_SETTING))
     // The same rule, applied to the five per-thread registries: five statements for the whole project
     // instead of five per row. On the maintainer's 558-thread board that is 2,794 statements per
     // rebuild down to 9, all of it on the event loop — see ThreadRegistries.
@@ -3027,11 +3083,11 @@ export function createBoard(
       // thread outside it is always derived afresh. A memo is only ever stored for an eligible thread,
       // so identical inputs are an eligible thread: the hit path is identity checks and nothing else.
       const memo = archivedViews.get(row.slug)
-      if (memo && memoStillHolds(memo.inputs, row, tele, legacyTerminal, interactionPresence, brokerAlive, registries, github, issueBook, catalogue, faults)) {
+      if (memo && memoStillHolds(memo.inputs, row, tele, legacyTerminal, interactionPresence, brokerAlive, registries, github, issueBook, runBook, catalogue, faults)) {
         out.push(memo.view)
         continue
       }
-      const inputs = archivedViewInputs(row, tele, legacyTerminal, interactionPresence, brokerAlive, registries, github, issueBook, catalogue, faults)
+      const inputs = archivedViewInputs(row, tele, legacyTerminal, interactionPresence, brokerAlive, registries, github, issueBook, runBook, catalogue, faults)
       const view = shippedViewOr(sessionThreadView(
         project.dir,
         storage,
@@ -3048,6 +3104,7 @@ export function createBoard(
         catalogue,
         faults,
         liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)),
+        runBook,
       ))
       if (inputs) archivedViews.set(row.slug, { inputs, view })
       else archivedViews.delete(row.slug)

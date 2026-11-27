@@ -163,6 +163,8 @@ import {
   PR_WATCH_MAX_ARMED,
   PR_WATCH_DEFAULT_FOR_MS,
   PR_WATCH_FOR_MAX_MS,
+  RUN_WATCH_FOR_MAX_MS,
+  type GithubRunStatus,
   type PrWatchView,
   AddOwnWatchInput,
   AddOwnWatchResult,
@@ -269,7 +271,8 @@ import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
 import { threadProfileOptions, validateThreadProfile } from "./backend/thread-profiles.ts"
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
-import { parseIssueRef, parsePrRef, readGithubIssueStatusBook, readGithubStatusBook, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
+import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
+import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
 import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads } from "./child-threads.ts"
@@ -2193,10 +2196,120 @@ export function createRouter(ctx: AppContext) {
     return ctx.storage.listCommandWatches(slug, { armedOnly: true }).map(commandWatchView)
   }
 
+  /** `frizzctl watch-run add` (2026-11-27): a workflow run by id or URL, or by commit and workflow. The
+   *  rules are the PR watcher's — refuse what cannot be parsed or read, idempotent per run, a REQUIRED
+   *  `for` clamped and the clamp reported, one shared cap — and three are its own: a run that already
+   *  PASSED is refused (there is nothing left to wait for), one that already ended red is armed with its
+   *  end recorded as told (a re-run may follow, and the answer says how it ended), and the ceiling is
+   *  30 days, after which GitHub cancels a run still waiting on an environment. */
+  async function addOwnRunWatch(input: { slug: string; target: string; for?: string; workflow?: string }) {
+    const ref = parseRunRef(input.target)
+    if (!ref) {
+      throw new RpcRefusal(`\`${input.target}\` is not a workflow run I can watch — give owner/repo/actions/runs/123, a run URL, or owner/repo@<sha> with --workflow <file or name>`)
+    }
+    if (isRunIdRef(ref) && input.workflow) {
+      throw new RpcRefusal(`\`--workflow\` goes with a commit target (owner/repo@<sha>); \`${input.target}\` already names its run, so drop \`--workflow\``)
+    }
+    if (!isRunIdRef(ref) && !input.workflow) {
+      throw new RpcRefusal(`\`${input.target}\` names a commit, which several workflows run on — say which with \`--workflow <file or name>\` (e.g. \`--workflow test.yml\`)`)
+    }
+    if (input.for === undefined) throw new RpcRefusal("`--for` is required — a duration like `30m`, `6h` or `3d` (max 30d)")
+    const asked = parseAwaitingDurationRaw(input.for)
+    if (asked === null) throw new RpcRefusal(`\`for: ${input.for}\` is not a duration — give one like \`30m\`, \`6h\` or \`3d\` (max 30d)`)
+    const forMs = Math.min(asked, RUN_WATCH_FOR_MAX_MS)
+    const clampedFrom = asked > RUN_WATCH_FOR_MAX_MS ? { clampedFrom: input.for } : {}
+    const armed = ctx.storage.listPrWatches(input.slug, { armedOnly: true })
+    const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+    // IDEMPOTENT PER RUN, and per (commit, workflow) for the commit form — case-blind on owner and repo
+    // as the PR watcher is. Asked before the probe, so a re-registration during a GitHub blip still
+    // answers, and again after it with the commit and workflow resolved (a short sha, a workflow named
+    // by its `name:`).
+    const findExisting = (runId: number | undefined, sha: string | undefined, workflow: string | undefined) => armed.find((w) =>
+      w.kind === "run" && sameName(w.owner, ref.owner) && sameName(w.repo, ref.repo) && (
+        (runId !== undefined && w.number === runId) ||
+        (sha !== undefined && workflow !== undefined && !!w.run_sha && w.run_sha.startsWith(sha.toLowerCase()) && sameName(w.run_workflow ?? "", workflowFileName(workflow)))
+      ))
+    const answer = (w: { id: string; owner: string; repo: string; number: number; run_sha?: string | null; expires_at: number | null }, alreadyArmed: boolean, extra: object = {}) => ({
+      id: w.id,
+      target: w.number > 0 ? runTarget(w.owner, w.repo, w.number) : runCommitTarget(w.owner, w.repo, w.run_sha ?? ""),
+      alreadyArmed,
+      expiresAt: new Date(w.expires_at ?? Date.now()).toISOString(),
+      ...extra,
+      watches: armedPrWatchViews(input.slug),
+    })
+    const early = isRunIdRef(ref) ? findExisting(ref.runId, undefined, undefined) : findExisting(undefined, ref.sha, input.workflow)
+    if (early) return answer(early, true)
+    if (armed.length >= PR_WATCH_MAX_ARMED) {
+      throw new RpcRefusal(`this thread already watches ${armed.length} pull requests, issues and runs (the limit is ${PR_WATCH_MAX_ARMED}) — drop one first`)
+    }
+    const probe = await ctx.probeRun(ref, input.workflow)
+    if (!probe.ok) {
+      throw new RpcRefusal(
+        `\`${input.target}\` cannot be watched as a workflow run — Frizz could not read it: ${probe.reason}. ` +
+        "Frizz polls with its OWN read-only GitHub sign-in (Settings → GitHub), not yours or the `gh` CLI's, so a private " +
+        "repo is readable only where that sign-in can see it. Check that, and that the run exists, then register again. " +
+        "If GitHub itself was briefly down, registering again in a minute is enough.",
+      )
+    }
+    const run = probe.run
+    const late = run ? findExisting(run.id, probe.sha, probe.workflow) : probe.sha ? findExisting(undefined, probe.sha, probe.workflow) : undefined
+    if (late) return answer(late, true)
+    const conclusion = run?.status === "completed" ? run.conclusion?.toLowerCase() : undefined
+    if (run && (conclusion === "success" || conclusion === "neutral" || conclusion === "skipped")) {
+      throw new RpcRefusal(`${runTarget(ref.owner, ref.repo, run.id)}${run.name ? ` (${run.name}${run.runNumber ? ` #${run.runNumber}` : ""})` : ""} already passed — there is nothing left to wait for, so no watcher was armed`)
+    }
+    const now = Date.now()
+    const id = `rnw_${randomUUID().replace(/-/g, "").slice(0, 12)}`
+    ctx.storage.clearThreadDone(input.slug)
+    ctx.storage.armPrWatch({
+      id, slug: input.slug, kind: "run", owner: ref.owner, repo: ref.repo, number: run?.id ?? 0,
+      createdAtMs: now, expiresAtMs: now + forMs,
+      runSha: probe.sha ?? null, runWorkflow: probe.workflow ?? null, runNodeId: run?.nodeId ?? null,
+      // A run that already ENDED RED was just told in this answer: its end is recorded as said, so the
+      // first poll does not wake the worker to say it again. A re-run starts a new attempt and is followed.
+      ...(run && conclusion ? { cursor: JSON.stringify({ report: 0, attempt: run.attempt ?? 1, red: [], holds: [], ended: `${run.attempt ?? 1}:${conclusion}` }) } : {}),
+    })
+    // The REST reading, so the read-back and the board say where the run stands before the first poll.
+    if (run) publishGithubRunStatus(ctx.storage, runBookKey(ref.owner, ref.repo, run.id), restRunReading(run, now))
+    ctx.board.refresh()
+    const row = ctx.storage.getPrWatch(id)!
+    return answer(row, false, clampedFrom)
+  }
+
+  /** A REST run (registration's probe) as a run book reading; the poll replaces it with the full one. */
+  function restRunReading(run: RunProbeRun, nowMs: number): GithubRunStatus {
+    const status = run.status === "completed" ? "completed" : run.status === "in_progress" ? "in_progress" : run.status === "waiting" ? "waiting" : "queued"
+    return {
+      status,
+      ...(status === "completed" && run.conclusion ? { conclusion: run.conclusion.toLowerCase() } : {}),
+      ...(run.name ? { workflow: run.name } : {}),
+      ...(run.runNumber !== undefined ? { runNumber: run.runNumber } : {}),
+      ...(run.attempt !== undefined ? { attempt: run.attempt } : {}),
+      ...(run.url ? { url: run.url } : {}),
+      ...(run.head ? { head: run.head } : {}),
+      jobs: 0, done: 0, failing: [], held: [],
+      polledAt: new Date(nowMs).toISOString(),
+    }
+  }
+
   function armedPrWatchViews(slug: string): PrWatchView[] {
     const github = readGithubStatusBook(ctx.storage.getSetting(GITHUB_STATUS_SETTING))
     const issues = readGithubIssueStatusBook(ctx.storage.getSetting(GITHUB_ISSUE_STATUS_SETTING))
+    const runs = readGithubRunStatusBook(ctx.storage.getSetting(GITHUB_RUN_STATUS_SETTING))
     return ctx.storage.listPrWatches(slug, { armedOnly: true }).map((w) => {
+      if (w.kind === "run") {
+        const reading = w.number > 0 ? runs[runBookKey(w.owner, w.repo, w.number)] : undefined
+        return {
+          id: w.id,
+          target: w.number > 0 ? runTarget(w.owner, w.repo, w.number) : runCommitTarget(w.owner, w.repo, w.run_sha ?? ""),
+          kind: "run" as const,
+          state: w.state,
+          createdAt: new Date(w.created_at).toISOString(),
+          ...(w.expires_at ? { expiresAt: new Date(w.expires_at).toISOString() } : {}),
+          ...(reading ? { run: reading } : {}),
+          ...(w.run_workflow ? { workflow: w.run_workflow } : {}),
+        }
+      }
       const target = `${w.owner}/${w.repo}#${w.number}`
       const kind = w.kind === "issue" ? "issue" as const : "pull" as const
       return {
@@ -2205,6 +2318,7 @@ export function createRouter(ctx: AppContext) {
         kind,
         state: w.state,
         createdAt: new Date(w.created_at).toISOString(),
+        ...(w.expires_at ? { expiresAt: new Date(w.expires_at).toISOString() } : {}),
         ...(kind === "pull" && github[target] ? { github: github[target] } : {}),
         ...(kind === "issue" && issues[target] ? { issue: issues[target] } : {}),
       }
@@ -4462,6 +4576,16 @@ export function createRouter(ctx: AppContext) {
           })
         }
         for (const w of ctx.storage.listPrWatches(input.slug, { armedOnly: true })) {
+          if (w.kind === "run") {
+            // By the string a `runs:` entry takes: the run, or the commit a commit-form watch follows.
+            const id = w.number > 0 ? runTarget(w.owner, w.repo, w.number) : runCommitTarget(w.owner, w.repo, w.run_sha ?? "")
+            activity.push({
+              kind: "run", id, label: w.run_workflow ? `${w.run_workflow} on ${runCommitTarget(w.owner, w.repo, w.run_sha ?? "")} (${w.id})` : `${id} (${w.id})`,
+              since: new Date(w.created_at).toISOString(),
+              ...(w.expires_at ? { until: new Date(w.expires_at).toISOString() } : {}),
+            })
+            continue
+          }
           activity.push({
             kind: w.kind === "issue" ? "issue" : "pr", id: `${w.owner}/${w.repo}#${w.number}`, label: `${w.owner}/${w.repo}#${w.number}`,
             since: new Date(w.created_at).toISOString(),
@@ -4617,6 +4741,9 @@ export function createRouter(ctx: AppContext) {
         if (row.state === "archived" || row.archived === 1) {
           throw new RpcRefusal("Reopen this thread before registering a watcher on it")
         }
+        // A WORKFLOW RUN (2026-11-27, `frizzctl watch-run`) has its own ref grammar, probe and ceiling,
+        // so it registers through its own path into the same registry.
+        if (input.kind === "run") return await addOwnRunWatch(input)
         // A PULL REQUEST unless the caller says `issue` (2026-09-14, `frizzctl watch-issue`). Same
         // registry and same rules below; the ref grammar, the probe and the refusal wording branch.
         const kind = input.kind ?? "pull"
@@ -5270,7 +5397,7 @@ export function createRouter(ctx: AppContext) {
             id: w.id,
             what: `${w.kind === "agent" ? "sub-agent" : "shell"}: ${w.label ? `${w.label} (${w.target})` : w.target}`,
           })),
-          ...armedPrWatchViews(input.slug).map((w) => ({ id: w.id, what: `${w.kind === "issue" ? "issue" : "pull request"}: ${w.target}` })),
+          ...armedPrWatchViews(input.slug).map((w) => ({ id: w.id, what: `${w.kind === "issue" ? "issue" : w.kind === "run" ? "workflow run" : "pull request"}: ${w.target}` })),
           ...ctx.storage
             .listThreadTimers(input.slug, { armedOnly: true })
             .map((t) => ({ id: t.id, what: `timer, fires ${new Date(t.fire_at).toISOString()}` })),

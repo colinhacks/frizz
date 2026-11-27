@@ -36,10 +36,19 @@ export interface GithubReviewRef {
    *  test fetcher that predates issues sends none. An `issue` ref rides the SAME batched query as the
    *  PRs beside it (one request, however many of each), asks for `issue(number:)` instead of
    *  `pullRequest(number:)`, and answers with `issue` rather than `pr` on its result. */
-  kind?: "pull" | "issue"
+  kind?: "pull" | "issue" | "run"
+  /** A `run` ref's GraphQL node id (`WFR_…`), which is how it is asked for: a workflow run has no
+   *  `repository { … }` field to reach it by number, so it rides the batch as an aliased `node(id:)`.
+   *  `number` is the run's id, for the key and for the commands a wake prints. */
+  nodeId?: string
 }
 
 const ASSIGNEE_CAP = 20
+// A RUN'S JOBS, FIRST PAGE ONLY (2026-11-27). They are read to NAME failures, never to decide the verdict,
+// which is the run's own `conclusion`; a run past 100 jobs names those it read and says how many more.
+const RUN_JOB_CAP = 100
+const RUN_DEPLOYMENT_CAP = 10
+const RUN_REVIEWER_CAP = 10
 
 export interface GithubReviewActivity {
   id: string
@@ -150,6 +159,39 @@ export interface GithubIssueSnapshot {
   comments: number
 }
 
+/** One job of a watched workflow run, from its check suite's check runs (the GitHub Actions job is the
+ *  check run, one id for both). Status and conclusion as GitHub spells them, uppercase. */
+export interface GithubRunJob { id: number; name: string; status: string; conclusion?: string; url?: string }
+
+/** One environment a run waits on (`pendingDeploymentRequests`): its name and id, who may approve it,
+ *  whether the account Frizz reads with can, and a wait timer in minutes (0 for none). */
+export interface GithubRunDeployment {
+  environment: string
+  environmentId?: number
+  reviewers: string[]
+  canApprove: boolean
+  waitTimer: number
+}
+
+/** THE WORKFLOW RUN ITSELF (2026-11-27), from one aliased `node(id:)` in the same batched query as the PRs
+ *  and issues. Measured against reylosql/reylo run 45656829814: the whole fragment prices at 1 point.
+ *  `status`/`conclusion` are the check suite's, the only place GraphQL keeps them. */
+export interface GithubRunSnapshot {
+  status: string
+  conclusion?: string
+  runId?: number
+  runNumber?: number
+  attempt?: number
+  url?: string
+  event?: string
+  workflow?: string
+  head?: string
+  jobs: GithubRunJob[]
+  /** GitHub's count of this attempt's jobs, which can exceed `jobs` past the first page. */
+  jobTotal: number
+  deployments: GithubRunDeployment[]
+}
+
 export type GithubReviewFetchResult =
   // `pr` is absent only when the caller injected a fetcher that does not produce one (every test seam
   // that predates 2026-09-04 does). The poll falls back to its own `gh` fetch in exactly that case, so an
@@ -157,7 +199,7 @@ export type GithubReviewFetchResult =
   //
   // `issue` is present on an `issue` ref's result and nothing else; there is no `gh` fallback for it,
   // because the issue watcher was born with the batched query and has no older path to fall back to.
-  | { status: "ok"; activity: GithubReviewActivity[]; pr?: GithubPrSnapshot; issue?: GithubIssueSnapshot }
+  | { status: "ok"; activity: GithubReviewActivity[]; pr?: GithubPrSnapshot; issue?: GithubIssueSnapshot; run?: GithubRunSnapshot }
   | { status: "deferred" }
   | { status: "error"; failure: GithubReviewFailure }
 
@@ -186,6 +228,7 @@ interface RateLimitShape {
 // The kind is IN the key: a PR and an issue never share a number in one repo, but the two are different
 // queries with different results, and a caller that registered #7 both ways must get each answer.
 function refKey(ref: GithubReviewRef): string {
+  if (ref.kind === "run") return `run:${ref.owner}/${ref.repo}#${ref.number}`
   return `${ref.kind === "issue" ? "issue:" : ""}${ref.owner}/${ref.repo}#${ref.number}`
 }
 
@@ -377,6 +420,59 @@ export function parseGithubIssueSnapshot(issue: unknown): GithubIssueSnapshot | 
   }
 }
 
+/** Pure shape normalizer for a workflow run (`node(id:) { ... on WorkflowRun }`), held to the PR and issue
+ *  snapshots' standard: no string check-suite `status` means indeterminate, never "queued"; a malformed job
+ *  or environment is dropped, not invented. */
+export function parseGithubRunSnapshot(node: unknown): GithubRunSnapshot | undefined {
+  if (!node || typeof node !== "object") return undefined
+  const n = node as Record<string, any>
+  const suite = n.checkSuite
+  if (typeof suite?.status !== "string" || !suite.status) return undefined
+  const runs = suite.checkRuns
+  const jobs = (Array.isArray(runs?.nodes) ? runs.nodes : []).flatMap((j: unknown): GithubRunJob[] => {
+    if (!j || typeof j !== "object") return []
+    const r = j as Record<string, any>
+    if (!Number.isSafeInteger(r.databaseId) || typeof r.name !== "string" || typeof r.status !== "string") return []
+    return [{
+      id: r.databaseId as number,
+      name: r.name,
+      status: r.status,
+      ...(typeof r.conclusion === "string" && r.conclusion ? { conclusion: r.conclusion as string } : {}),
+      ...(typeof r.detailsUrl === "string" && r.detailsUrl ? { url: r.detailsUrl as string } : {}),
+    }]
+  })
+  const total = Number(runs?.totalCount)
+  const deployments = (Array.isArray(n.pendingDeploymentRequests?.nodes) ? n.pendingDeploymentRequests.nodes : [])
+    .flatMap((d: unknown): GithubRunDeployment[] => {
+      if (!d || typeof d !== "object") return []
+      const r = d as Record<string, any>
+      const name = r.environment?.name
+      if (typeof name !== "string" || !name) return []
+      return [{
+        environment: name,
+        ...(Number.isSafeInteger(r.environment?.databaseId) ? { environmentId: r.environment.databaseId as number } : {}),
+        // A User or a Bot answers to `login`, a Team to `name` — the reviewer either way.
+        reviewers: strings(r.reviewers?.nodes, (v) => v.login ?? v.name),
+        canApprove: r.currentUserCanApprove === true,
+        waitTimer: Number.isFinite(r.waitTimer) ? r.waitTimer as number : 0,
+      }]
+    })
+  return {
+    status: suite.status,
+    ...(typeof suite.conclusion === "string" && suite.conclusion ? { conclusion: suite.conclusion as string } : {}),
+    ...(Number.isSafeInteger(n.databaseId) ? { runId: n.databaseId as number } : {}),
+    ...(Number.isSafeInteger(n.runNumber) ? { runNumber: n.runNumber as number } : {}),
+    ...(Number.isSafeInteger(n.runAttempt) ? { attempt: n.runAttempt as number } : {}),
+    ...(typeof n.url === "string" && n.url ? { url: n.url as string } : {}),
+    ...(typeof n.event === "string" && n.event ? { event: n.event as string } : {}),
+    ...(typeof n.workflow?.name === "string" && n.workflow.name ? { workflow: n.workflow.name as string } : {}),
+    ...(typeof suite.commit?.oid === "string" && suite.commit.oid ? { head: suite.commit.oid as string } : {}),
+    jobs,
+    jobTotal: Number.isFinite(total) && total >= jobs.length ? total : jobs.length,
+    deployments,
+  }
+}
+
 // Every new review and comment wakes the watcher, whoever filed it. Most PR review today arrives from
 // an app — Pullfrog, Copilot, CodeRabbit, Greptile — and the ones that post their findings as a
 // CONVERSATION COMMENT rather than a formal review were exactly what an actor-type filter swallowed.
@@ -393,6 +489,30 @@ function buildQuery(refs: GithubReviewRef[]): { query: string; variables: Record
   const declarations: string[] = []
   const fields: string[] = []
   refs.forEach((ref, index) => {
+    if (ref.kind === "run") {
+      // A WORKFLOW RUN, by node id (2026-11-27). The run's own fields, its check suite (status, verdict,
+      // commit and this attempt's jobs — `LATEST`, so an earlier attempt's red job is not re-read as this
+      // one's) and the environments it is held on. No `steps`: nesting them under 100 jobs multiplies the
+      // node count, and the failed step is read only when a wake names it.
+      declarations.push(`$node${index}: ID!`)
+      variables[`node${index}`] = ref.nodeId ?? ""
+      fields.push(`
+      ref${index}: node(id: $node${index}) {
+        ... on WorkflowRun {
+          databaseId runNumber runAttempt url event
+          workflow { name }
+          pendingDeploymentRequests(first: ${RUN_DEPLOYMENT_CAP}) { nodes {
+            environment { name databaseId } currentUserCanApprove waitTimer
+            reviewers(first: ${RUN_REVIEWER_CAP}) { nodes { __typename ... on User { login } ... on Team { name } } }
+          } }
+          checkSuite {
+            status conclusion commit { oid }
+            checkRuns(first: ${RUN_JOB_CAP}, filterBy: { checkType: LATEST }) { totalCount nodes { databaseId name status conclusion detailsUrl } }
+          }
+        }
+      }`)
+      return
+    }
     declarations.push(`$owner${index}: String!`, `$repo${index}: String!`, `$number${index}: Int!`)
     variables[`owner${index}`] = ref.owner
     variables[`repo${index}`] = ref.repo
@@ -720,6 +840,32 @@ export function createGithubReviewFetcher(deps: GithubReviewFetcherDeps = {}): G
       if (error?.type === "NOT_FOUND" && typeof alias === "string") notFound.set(alias, typeof error.message === "string" ? error.message : "not found")
     }
     refs.forEach((ref, index) => {
+      if (ref.kind === "run") {
+        const node = (body as any)?.data?.[`ref${index}`]
+        const missingRun = notFound.get(`ref${index}`)
+        if (missingRun && !node) {
+          results.set(refKey(ref), { status: "error", failure: { kind: "not-found", message: `GitHub: ${missingRun}` } })
+          return
+        }
+        const run = parseGithubRunSnapshot(node)
+        if (!run) {
+          results.set(refKey(ref), {
+            status: "error",
+            failure: {
+              kind: graphRateLimited ? "rate-limit" : genericGraphError ? "graphql" : "shape",
+              message: graphRateLimited
+                ? `GitHub API rate limit exhausted${graphResetAt ? `; resets at ${graphResetAt}` : ""}`
+                : genericGraphError
+                  ? `GitHub GraphQL error: ${genericGraphError}`
+                  : `GitHub returned no readable workflow run for ${refKey(ref)}`,
+              ...(graphRateLimited && graphResetAt ? { retryAt: graphResetAt } : {}),
+            },
+          })
+          return
+        }
+        results.set(refKey(ref), { status: "ok", activity: [], run })
+        return
+      }
       const repository = (body as any)?.data?.[`ref${index}`]
       const missing = notFound.get(`ref${index}`)
       if (missing && !(ref.kind === "issue" ? repository?.issue : repository?.pullRequest)) {
