@@ -2975,8 +2975,11 @@ async function watchRun(args) {
   const clamped = result?.clampedFrom
     ? `\n\nYOUR \`--for ${result.clampedFrom}\` WAS CAPPED at the 30d ceiling — the expiry above is what you actually hold.`
     : ""
+  // The fence names the run as the tool's own target, so a URL the worker pasted is shortened to
+  // `owner/repo/actions/runs/N`. A commit-form watch keeps `owner/repo@<sha>`, the string it was registered by.
+  const fenceName = /^https?:\/\//i.test(target) && result?.target ? result.target : target
   return (
-    `${head}${clamped}\n\nNAME IT IN YOUR \`\`\`awaiting FENCE TOO (\`runs: [${target}]\`) — the watcher does the ` +
+    `${head}${clamped}\n\nNAME IT IN YOUR \`\`\`awaiting FENCE TOO (\`runs: [${fenceName}]\`) — the watcher does the ` +
     `waking, the fence is what lets you come to rest and shows the human what you are waiting for.\n\n` +
     `DROP IT when it stops mattering (\`frizzctl watch-run drop ${id}\`).\n\n${armedRunWatchList(result)}`
   )

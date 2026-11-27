@@ -1692,3 +1692,69 @@ test("`watch_issue` registers, lists and drops against the CALLING thread, and l
     http.close()
   }
 })
+
+// `watch_run` OVER THE REAL STDIO TRANSPORT (2026-11-27): the add carries `kind: "run"` and the workflow,
+// a pasted run URL is named in the fence hint by the tool's own target, a red run already ended says so,
+// and `list` reads back ONLY the runs.
+test("`watch_run` registers, names the canonical target, lists only runs and drops", async () => {
+  const seen: Array<{ url: string; body: any }> = []
+  const run = { id: "rnw_abc123", target: "acme/app/actions/runs/900", kind: "run", state: "armed", createdAt: "2026-11-27T00:00:00.000Z",
+    run: { status: "completed", conclusion: "failure", workflow: "CI", runNumber: 41, jobs: 46, done: 46, failing: ["crates"], held: [], polledAt: "2026-11-27T00:00:00.000Z" } }
+  const replies: any[] = [
+    { id: "rnw_abc123", target: "acme/app/actions/runs/900", alreadyArmed: false, expiresAt: "2026-11-27T06:00:00.000Z", watches: [run] },
+    { id: "rnw_def456", target: "acme/app/actions/runs/901", alreadyArmed: false, expiresAt: "2026-11-27T02:00:00.000Z",
+      watches: [run, { id: "rnw_def456", target: "acme/app@3f9e2c1", kind: "run", state: "armed", createdAt: "2026-11-27T00:00:00.000Z", workflow: "test.yml" }] },
+    { watches: [{ id: "prw_zzz", target: "acme/app#391", kind: "pull", state: "armed", createdAt: "2026-11-27T00:00:00.000Z" }, run] },
+    { dropped: true, watches: [{ id: "prw_zzz", target: "acme/app#391", kind: "pull", state: "armed", createdAt: "2026-11-27T00:00:00.000Z" }] },
+  ]
+  const http = createServer((req, res) => {
+    let body = ""
+    req.on("data", (c) => (body += c))
+    req.on("end", () => {
+      seen.push({ url: req.url ?? "", body: JSON.parse(body) })
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ result: replies.shift() ?? null }))
+    })
+  })
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve))
+  const port = (http.address() as { port: number }).port
+  const stateDir = mkdtempSync(join(tmpdir(), "frizz-mcp-"))
+  writeFileSync(join(stateDir, "server.lock"), JSON.stringify({ port }))
+  const rpc = startServer({ FRIZZ_STATE_DIR: stateDir, FRIZZ_THREAD_SLUG: "watching-thread" })
+  try {
+    rpc.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })
+    await rpc.next(1)
+
+    rpc.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "watch_run", arguments: { action: "add", target: "https://github.com/acme/app/actions/runs/900/job/7", for: "6h" } } })
+    const added = await rpc.next(2)
+    assert.equal(added.result.isError, undefined)
+    assert.deepEqual(seen[0], { url: "/_frizz/rpc/addOwnPrWatch", body: { slug: "watching-thread", target: "https://github.com/acme/app/actions/runs/900/job/7", for: "6h", kind: "run" } })
+    assert.match(added.result.content[0].text, /It has ALREADY ENDED: failure/)
+    assert.match(added.result.content[0].text, /runs: \[acme\/app\/actions\/runs\/900\]/, "the fence hint names the run, not the pasted URL")
+
+    rpc.send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "watch_run", arguments: { action: "add", target: "acme/app@3f9e2c1", workflow: "test.yml", for: "2h" } } })
+    const byCommit = await rpc.next(3)
+    assert.deepEqual(seen[1].body, { slug: "watching-thread", target: "acme/app@3f9e2c1", for: "2h", kind: "run", workflow: "test.yml" })
+    assert.match(byCommit.result.content[0].text, /runs: \[acme\/app@3f9e2c1\]/, "a commit-form watch is named by its commit")
+
+    rpc.send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "watch_run", arguments: { action: "list" } } })
+    const listed = await rpc.next(4)
+    assert.match(listed.result.content[0].text, /rnw_abc123  acme\/app\/actions\/runs\/900  "CI #41"  —  ended: failure \(red: crates\)/)
+    assert.doesNotMatch(listed.result.content[0].text, /prw_zzz/, "a PR is not listed by the run tool")
+
+    rpc.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "watch_run", arguments: { action: "drop", id: "rnw_abc123" } } })
+    const dropped = await rpc.next(5)
+    assert.deepEqual(seen[3], { url: "/_frizz/rpc/dropOwnPrWatch", body: { slug: "watching-thread", id: "rnw_abc123" } })
+    assert.match(dropped.result.content[0].text, /No workflow runs are watched/)
+
+    const before = seen.length
+    rpc.send({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "watch_run", arguments: { action: "add", target: "acme/app/actions/runs/900" } } })
+    const noFor = await rpc.next(6)
+    assert.equal(noFor.result.isError, true)
+    assert.match(noFor.result.content[0].text, /`for` is required/)
+    assert.equal(seen.length, before)
+  } finally {
+    rpc.kill()
+    http.close()
+  }
+})

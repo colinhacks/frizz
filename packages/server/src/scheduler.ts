@@ -2982,7 +2982,28 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         const at = finishedUnderRest.get(i.value)
         return at !== undefined && nowMs - at < OWN_COMPLETION_NOTICE_GRACE_MS
       }
-      const dead = deadAll.filter((i) => !ownWakeInFlight(i) && !ownNoticeInFlight(i))
+      // A GITHUB WATCH THAT SETTLED UNDER THIS REST is the command watch's case again (2026-11-27): a run
+      // that passed, a PR merged or closed, an issue closed. The watcher settles the row and enqueues its
+      // report in the same pass, and a correction then went out merged with that report. Measured on a
+      // real stack: "✅ … build-and-test #142185 PASSED" and, beside it in one delivery, "`runs: […]` —
+      // NOT REGISTERED". So a `prs:`, `issues:` or `runs:` entry answered by a settled row whose report is
+      // still in flight counts as accounted, and the next fence naming it is corrected as usual.
+      const reportInFlight = deps.storage.listPrWatches(row.slug).filter((w) => w.state === "settled" && outbox.listOpen().some(
+        (d) => d.slug === row.slug && d.fenceId.startsWith(`${PR_WATCH_FENCE_PREFIX}:${w.id}:`),
+      ))
+      const settledLive = reportInFlight.length === 0 ? undefined : liveActivityOf(
+        undefined,
+        new Set(reportInFlight.filter((w) => w.kind === "pull").map((w) => `${w.owner}/${w.repo}#${w.number}`)),
+        new Set(),
+        new Set(reportInFlight.filter((w) => w.kind === "issue").map((w) => `${w.owner}/${w.repo}#${w.number}`)),
+        new Set(),
+        undefined,
+        new Set(),
+        runWatchLiveKeys(reportInFlight),
+      )
+      const ownReportInFlight = (i: AwaitingPark["items"][number]): boolean =>
+        settledLive !== undefined && (i.kind === "pr" || i.kind === "issue" || i.kind === "run") && unaccountedItems([i], settledLive).length === 0
+      const dead = deadAll.filter((i) => !ownWakeInFlight(i) && !ownNoticeInFlight(i) && !ownReportInFlight(i))
       const expiresAt = parkExpiresAt(park, Date.parse(spokeAt))
       const expired = expiresAt !== null && nowMs >= expiresAt
       // NAMES NOTHING — the loudest case, and it was the silent one. A fence carrying only `for:` and

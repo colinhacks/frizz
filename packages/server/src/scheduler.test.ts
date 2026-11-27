@@ -3694,3 +3694,44 @@ test("run-watch: a run row is never read as a PR — no gh fallback, no PR statu
   assert.equal(h.pr.calls.length, 0)
   assert.equal(h.review.calls.every((c) => c.kind === "run"), true)
 })
+
+test("run-watch: a pass held by the quiet window under a `runs:` park is not joined by a correction naming the spent run", async () => {
+  // Measured on a real stack (2026-11-27): one run's pass went out, the worker rested again naming the
+  // other runs, and the next run's pass landed inside the quiet window. While it was held, the park check
+  // saw a `runs:` entry no armed watch answered any more and queued a correction, which went out in the
+  // SAME delivery as the pass: "✅ … PASSED" and "`runs: […]` — NOT REGISTERED" in one breath.
+  const h = coalesceHarness()
+  armRun(h, "r")
+  const fence = awaiting([{ kind: "run", value: "acme/app/actions/runs/900" }, { kind: "for", value: "2h" }])
+  const rest = (userMs: number | undefined, assistantMs: number) =>
+    h.tele.set("r", { ...tele(fence), ...(userMs !== undefined ? { lastUserAt: iso(userMs) } : {}), lastAssistantAt: iso(assistantMs), lastActivityAt: iso(assistantMs) })
+  const t0 = h.clock.ms
+  rest(undefined, t0 - 30_000)
+  const s = h.make({ wakeQuietWindowMs: WAKE_QUIET_WINDOW_MS })
+  // An earlier wake goes out at once and opens the window; the worker reads it and rests on the same run.
+  armTimer(h, "r", t0, "first")
+  h.review.result = { status: "ok", activity: [], run: runSnap() }
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  rest(t0, t0 + 10_000)
+  // The run passes inside the window: its report is held, and the park check runs beside it.
+  h.clock.ms = t0 + 61_000
+  h.review.result = { status: "ok", activity: [], run: runSnap({ status: "COMPLETED", conclusion: "SUCCESS", jobs: [runJob(11, "lint", "COMPLETED", "SUCCESS")], jobTotal: 1 }) }
+  await s.tick()
+  await s.tick()
+  const corrections = () => (h.storage.db.prepare("SELECT message FROM wake_delivery WHERE thread_slug = 'r'").all() as { message: string }[]).filter((r) => r.message.includes("NOT REGISTERED"))
+  assert.equal(h.resumes.length, 1, "the pass is held by the window")
+  assert.deepEqual(corrections(), [], "and no correction is queued beside it")
+  h.clock.ms = t0 + WAKE_QUIET_WINDOW_MS
+  await s.tick()
+  assert.equal(h.resumes.length, 2)
+  assert.match(h.resumes[1].message, /CI #41 PASSED/)
+  assert.doesNotMatch(h.resumes[1].message, /NOT REGISTERED/)
+  // NEGATIVE CONTROL: the worker reads the pass and rests AGAIN naming the spent run. Nothing of the
+  // watcher's is in flight now, and that rest is corrected.
+  rest(h.clock.ms, h.clock.ms + 10_000)
+  h.clock.ms += 30_000
+  await s.tick()
+  assert.equal(corrections().length, 1)
+  assert.match(corrections()[0].message, /`runs: \[acme\/app\/actions\/runs\/900\]` — NOT REGISTERED/)
+})
