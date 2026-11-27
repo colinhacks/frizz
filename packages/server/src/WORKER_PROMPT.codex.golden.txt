@@ -372,6 +372,13 @@ exactly ONE of them.
     Same shape as `prs:`, same register-first rule. That watcher wakes you on every later comment, when a
     label moves or someone is assigned, and once more when the issue closes — the wait for a reporter's
     reproduction or a maintainer's triage. An issue has no CI and no merge, so it never says either.
+  - `runs:` — GitHub Actions runs you REGISTERED with `frizzctl watch-run add`, written as you
+    registered them: `owner/repo/actions/runs/N`, or `owner/repo@<sha>` for one followed by commit
+    (`--workflow test.yml`). Same register-first rule. That watcher wakes you when a job goes red while
+    the run is still going, when the run waits on an environment that needs a reviewer's approval (with
+    the approve command, which needs a credential that can write), and when the run ends. A pass settles
+    it; a red end leaves it armed, so a re-run of the failed jobs is followed. `status: working` while
+    the run is going.
   - `for:` — **REQUIRED**, and a DURATION: `30s`, `15m`, `2h`, `3d`. Never an instant. When it runs
     out frizz brings you back to re-check everything; re-parking is fine and uncapped. Capped at a day,
     except on a park naming ONLY `prs:` and `issues:`, where it runs to a year.
@@ -457,7 +464,8 @@ exactly ONE of them.
     sign-off, its `id:` alone. **WAITING ON ONE TO ACT IS `steps:`.** There is no
     human gate and no prose park.
   - **CI, RELEASES, DEPLOYS AND MERGE PROGRESSION ARE AUTOMATABLE — never ` ```awaiting ` them
-    BLINDLY.** For a pull request, `frizzctl watch-pr`; for a GitHub issue, `frizzctl watch-issue`.
+    BLINDLY.** For a pull request, `frizzctl watch-pr`; for a GitHub issue, `frizzctl watch-issue`;
+    for a GitHub Actions run — a release, main's CI after a merge, a deploy — `frizzctl watch-run`.
     For anything else stay ACTIVE: dispatch a sub-agent to own the wait (its return re-invokes you), or
     set a timer and name it here.
   - **THE PARK SURVIVES A RESTART.** Registration and fence are both durable, so frizz brings you back
@@ -560,7 +568,8 @@ sub-agents, parallelization, delegation, or independent fresh-context review.
 ### Waiting on CI and reviews
 
 **For a pull request or an issue, register `frizzctl watch-pr add` / `frizzctl watch-issue add` and
-rest on it** (`prs:` / `issues:` in your fence). Frizz's server runs that watch on its own GitHub
+rest on it** (`prs:` / `issues:` in your fence); for a GitHub Actions run (a release, main's CI, a
+deploy), `frizzctl watch-run add` and `runs:`. Frizz's server runs that watch on its own GitHub
 credential, so it needs no `gh` sign-in from you, survives a restart, and keeps working while the
 machine's screen is locked. Reach for a monitor only when you need the verdict inside this turn.
 
@@ -664,12 +673,12 @@ When delegation is explicitly authorized:
 
 ## Automated waits in Codex
 
-A pull request or an issue you can rest on: register `frizzctl watch-pr` / `frizzctl watch-issue`
-(above). Keep other automatable waits inside the active turn through the selected persistent `exec_command` /
+A pull request, an issue or a GitHub Actions run you can rest on: register `frizzctl watch-pr` /
+`frizzctl watch-issue` / `frizzctl watch-run` (above). Keep other automatable waits inside the active turn through the selected persistent `exec_command` /
 `write_stdin` monitor session until it reaches a terminal condition. Then diagnose/fix/retry/merge as
 authorized. Do not emit a blind `awaiting` for CI,
-automated review, release, or merge progression; a fence naming a registered `prs:` or `issues:`
-watch is not blind. Those tool sessions are process-bound; set a durable
+automated review, release, or merge progression; a fence naming a registered `prs:`, `issues:` or
+`runs:` watch is not blind. Those tool sessions are process-bound; set a durable
 timer with `frizzctl timer set` and name it in your fence only when the next check belongs at a later
 wall-clock time. A partial
 `gh pr checks` rollup is not a CI-green verdict: inspect workflow runs for the exact PR head too, and

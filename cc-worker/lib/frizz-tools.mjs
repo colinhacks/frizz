@@ -451,6 +451,68 @@ const WATCH_ISSUE = {
   },
 }
 
+const WATCH_RUN = {
+  name: "watch_run",
+  description:
+    "REGISTER A GITHUB ACTIONS WORKFLOW RUN and Frizz brings you back when it needs you — a job going red " +
+    "while the run is still going, the run holding on an environment that needs a reviewer's approval, and " +
+    "the run ending. Register it, come to rest, and you are woken. This is how you wait on a release run, " +
+    "main's CI after a merge, or a deploy: Frizz's server polls GitHub with its own read-only sign-in, so " +
+    "nothing of yours keeps running and your thread can rest.\n\n" +
+    "NAME THE RUN, OR THE COMMIT AND ITS WORKFLOW. `owner/repo/actions/runs/<id>` or the run's URL follows " +
+    "that run. `owner/repo@<sha> --workflow test.yml` follows that workflow's run on that commit, and the run " +
+    "need not exist yet: a merge commit's CI starts seconds later, and Frizz finds it. If none has started " +
+    "after 15m, you are told once (a path filter or an `if:` may have skipped it).\n\n" +
+    "A HOLD ON AN ENVIRONMENT WAKES YOU, with its reviewers, whether the account Frizz reads GitHub with can " +
+    "approve it, and the approve command with the id filled in. That command needs a credential that can " +
+    "write; if you cannot approve it, ask a reviewer.\n\n" +
+    "IT FOLLOWS RE-RUNS. A pass settles it. A red end (failed, cancelled, timed out) leaves it ARMED until its " +
+    "`--for` runs out, so re-running the failed jobs is followed with no new registration; drop it when nobody " +
+    "will re-run. A run that has already passed is refused: there is nothing left to wait for.\n\n" +
+    "NAME IT IN YOUR ```awaiting FENCE TOO, under `runs:` (the same string you registered), with `status: " +
+    "working` while the run is going. REGISTERING IS IDEMPOTENT per run (and per commit and workflow), so " +
+    "re-registering after a compaction is safe. `frizzctl watch-run list` reads back what you hold, with each " +
+    "run's state. You can only ever watch a run on your OWN thread.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: {
+        type: "string",
+        enum: ["add", "list", "drop"],
+        description:
+          "`add` registers a watcher (idempotent per run); `drop` withdraws one by id; `list` reads back every " +
+          "run watched on this thread, with its latest state, without changing anything.",
+      },
+      target: {
+        type: "string",
+        description:
+          "Required for `add`. The run, as `owner/repo/actions/runs/<id>` or a run URL, or a commit as " +
+          "`owner/repo@<sha>` (full or at least 7 characters) together with `workflow`. A target that cannot be " +
+          "parsed, or a run Frizz's own GitHub sign-in cannot read, is REFUSED rather than stored, with the reason.",
+      },
+      workflow: {
+        type: "string",
+        description:
+          "Required with an `owner/repo@<sha>` target, and only there. The workflow whose run on that commit to " +
+          "follow, by file name (`test.yml`) or by its `name:` (`Test Linux`).",
+      },
+      for: {
+        type: "string",
+        description:
+          "REQUIRED for `add`. How long to watch, as a DURATION — `30m`, `6h`, `3d` (max 30d, after which GitHub " +
+          "cancels a run still waiting on an environment). The watcher settles itself when this runs out and " +
+          "tells you. Give it the run's length plus slack: a CI run, an hour or two; a release that waits on a " +
+          "human's approval, a day or more.",
+      },
+      id: {
+        type: "string",
+        description: "Required for `drop`. The watcher id returned by `add` (or listed by `list`).",
+      },
+    },
+    required: ["action"],
+  },
+}
+
 // The registry that replaces a ```awaiting fence's `shells:` line: a wait the worker CREATES rather
 // than one it restates at every rest. Two commands rather than one action-switch, because they are two
 // verbs and a worker reaching for `unwatch` should find `unwatch`. See plans/rest-by-registration.md.
@@ -525,8 +587,8 @@ const UNWATCH = {
     "you are about to end the thread. A watch you no longer care about still wakes you for nothing, and " +
     "it blocks `done` until it is withdrawn.\n\n" +
     "You do NOT need this when the work simply finishes: frizz settles the row itself and wakes you. " +
-    "`frizzctl activity` prints the id of everything you hold. A `watch-pr` / `watch-issue` id (`prw_…` / " +
-    "`isw_…`), a `timer` id (`tmr_…`) or a `monitor` id (`cmw_…`) is withdrawn here too.",
+    "`frizzctl activity` prints the id of everything you hold. A `watch-pr` / `watch-issue` / `watch-run` id " +
+    "(`prw_…` / `isw_…` / `rnw_…`), a `timer` id (`tmr_…`) or a `monitor` id (`cmw_…`) is withdrawn here too.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1144,7 +1206,7 @@ const MODELS = {
 // WATCH_ISSUE rides at the END (2026-09-14), and SECRET, STEER, WATCH_COMMAND, MONITOR and THREADS after it: the tool list is
 // read by position in frizz-mcp.test.ts, and a worker's runtime reads it by name, so the order costs nothing and appending
 // breaks nothing.
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1154,6 +1216,7 @@ const HANDLERS = {
   [TIMER.name]: timer,
   [WATCH_PR.name]: watchPr,
   [WATCH_ISSUE.name]: watchIssue,
+  [WATCH_RUN.name]: watchRun,
   [WATCH.name]: watch,
   [ASK.name]: ask,
   [UNASK.name]: unask,
@@ -1540,14 +1603,15 @@ async function activity() {
   // keys are PLURAL sequences, so an id printed on its own line is no longer something a worker can copy
   // into a fence — it has to see the shape. This command is where the contract sends a worker that has lost
   // an id, so printing the retired one-line-per-item form would teach the very grammar frizz refuses.
-  const byKind = { shell: [], agent: [], timer: [], pr: [], issue: [], command: [], thread: [] }
+  const byKind = { shell: [], agent: [], timer: [], pr: [], issue: [], run: [], command: [], thread: [] }
   for (const i of items) if (byKind[i.kind] && i.id) byKind[i.kind].push(i.id)
-  const block = Object.entries({ shells: byKind.shell, agents: byKind.agent, timers: byKind.timer, prs: byKind.pr, issues: byKind.issue, commands: byKind.command, threads: byKind.thread })
+  const block = Object.entries({ shells: byKind.shell, agents: byKind.agent, timers: byKind.timer, prs: byKind.pr, issues: byKind.issue, runs: byKind.run, commands: byKind.command, threads: byKind.thread })
     .filter(([, ids]) => ids.length > 0)
     .map(([key, ids]) => `  ${key}: [${ids.join(", ")}]`)
   // The template guesses `status:` from the kinds — a shell or a sub-agent is usually work that finishes
   // by itself, a PR, an issue or a timer a watch — and the prose tells the worker to correct it.
-  const status = byKind.shell.length + byKind.agent.length + byKind.thread.length > 0 ? "working" : "watching"
+  // A workflow run finishes by itself too, so it guesses `working`.
+  const status = byKind.shell.length + byKind.agent.length + byKind.thread.length + byKind.run.length > 0 ? "working" : "watching"
   return (
     `${items.length} thing${items.length === 1 ? "" : "s"} running on this thread:\n\n${lines.join("\n")}\n\n` +
     "Name the ones you are ACTUALLY waiting on in your ```awaiting fence. The frontmatter is YAML — one " +
@@ -2494,7 +2558,8 @@ async function timer(args) {
 function armedPrWatchList(result) {
   // Only the PULL REQUESTS: the registry holds issues too (`watch_issue`), and each command reads back its
   // own kind so a worker asking where its PRs stand is not told about an issue it registered elsewhere.
-  const watches = (Array.isArray(result?.watches) ? result.watches : []).filter((w) => w.kind !== "issue")
+  // `kind` absent is a server from before issues, whose every row is a pull request.
+  const watches = (Array.isArray(result?.watches) ? result.watches : []).filter((w) => (w.kind ?? "pull") === "pull")
   if (!watches.length) return "No pull requests are watched on this thread — nothing will wake you."
   const lines = watches.map((w) => {
     const g = w.github
@@ -2528,6 +2593,27 @@ function armedIssueWatchList(result) {
     return `  ${w.id}  ${w.target}${i?.title ? `  "${i.title}"` : ""}  —  ${state}`
   })
   return `Issues watched on this thread now:\n${lines.join("\n")}`
+}
+
+/** The run twin of armedPrWatchList: the WORKFLOW RUNS watched on this thread, with each one's last-polled state.
+ * @param {{ watches?: Array<{id: string, kind?: string, target: string, workflow?: string, expiresAt?: string, run?: {status: string, conclusion?: string, workflow?: string, runNumber?: number, attempt?: number, jobs: number, done: number, failing: string[], held: string[]}}> }|undefined} result */
+function armedRunWatchList(result) {
+  const watches = (Array.isArray(result?.watches) ? result.watches : []).filter((w) => w.kind === "run")
+  if (!watches.length) return "No workflow runs are watched on this thread — nothing will wake you."
+  const lines = watches.map((w) => {
+    const r = w.run
+    const name = r?.workflow ? `${r.workflow}${r.runNumber ? ` #${r.runNumber}` : ""}${r.attempt && r.attempt > 1 ? ` (attempt ${r.attempt})` : ""}` : w.workflow ? `${w.workflow}, run not started yet` : ""
+    const jobs = r && r.jobs > 0 ? `, ${r.done}/${r.jobs} jobs done` : ""
+    const state = !r
+      ? (w.workflow ? "waiting for its run to start" : "not polled yet")
+      : r.status === "completed"
+        ? `ended: ${r.conclusion ?? "unknown"}${r.failing.length ? ` (red: ${r.failing.join(", ")})` : ""}`
+        : r.status === "waiting"
+          ? `waiting${r.held.length ? ` on the ${r.held.join(", ")} environment${r.held.length === 1 ? "" : "s"}` : ""}${jobs}`
+          : `${r.status === "queued" ? "queued" : "running"}${jobs}${r.failing.length ? `, red: ${r.failing.join(", ")}` : ""}`
+    return `  ${w.id}  ${w.target}${name ? `  "${name}"` : ""}  —  ${state}${w.expiresAt ? `  (until ${w.expiresAt})` : ""}`
+  })
+  return `Workflow runs watched on this thread now:\n${lines.join("\n")}`
 }
 
 /** The armed watches on this thread, as the read-back prints them. */
@@ -2581,13 +2667,14 @@ async function unwatch(args) {
   // A PR, issue or timer id is not a `watch` row, and dropOwnWatch would report it "already settled"
   // while it stayed armed. The id prefix names its kind, so the one verb a worker reaches for routes it
   // to the call that really withdraws it.
-  if (id.startsWith("prw_") || id.startsWith("isw_")) {
+  if (id.startsWith("prw_") || id.startsWith("isw_") || id.startsWith("rnw_")) {
     const dropped = (await callRpc("dropOwnPrWatch", { slug, id }))?.result
-    const kind = id.startsWith("isw_") ? "issue" : "pull request"
+    const kind = id.startsWith("isw_") ? "issue" : id.startsWith("rnw_") ? "workflow run" : "pull request"
     const head = dropped?.dropped
       ? `Watcher ${id} dropped. It will not wake you.`
       : `No ARMED ${kind} watcher ${id} on this thread — it was already settled, or the id is not one of yours.`
-    return `${head}\n\n${id.startsWith("isw_") ? armedIssueWatchList(dropped) : armedPrWatchList(dropped)}`
+    const list = id.startsWith("isw_") ? armedIssueWatchList(dropped) : id.startsWith("rnw_") ? armedRunWatchList(dropped) : armedPrWatchList(dropped)
+    return `${head}\n\n${list}`
   }
   if (id.startsWith("cmw_")) {
     const dropped = (await callRpc("dropOwnCommandWatch", { slug, id }))?.result
@@ -2736,7 +2823,7 @@ async function done(args) {
     parts.push(
       `${watches.length} registration${watches.length === 1 ? "" : "s"} still armed:\n${watches.join("\n")}\n` +
       "A live wait means the thing you were waiting for has not happened. Wait for it, or drop the ones " +
-      "that stopped mattering (`frizzctl unwatch <id>` takes a watch, a PR or issue watcher, a timer, or a monitor).",
+      "that stopped mattering (`frizzctl unwatch <id>` takes a watch, a PR, issue or run watcher, a timer, or a monitor).",
     )
   }
   parts.push("There is no force flag. Resolve them and run `frizzctl done` again.")
@@ -2839,6 +2926,59 @@ async function watchIssue(args) {
     `${head}${clamped}\n\nNAME IT IN YOUR \`\`\`awaiting FENCE TOO (\`issues: [${ref}]\`) — the watcher does the ` +
     `waking, the fence is what lets you come to rest and shows the human what you are waiting for.\n\n` +
     `DROP IT when it stops mattering (\`frizzctl watch-issue drop ${id}\`).\n\n${armedIssueWatchList(result)}`
+  )
+}
+
+/** The `watch_run` handler: register, withdraw, or read back this thread's workflow run watchers. The same
+ * three RPCs as `watchPr` — one registry — with `kind: "run"` (and `workflow`, for a commit target) on the add.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function watchRun(args) {
+  const slug = threadSlug()
+  const action = actionOf("watch_run", args.action)
+  if (action !== "add" && action !== "list" && action !== "drop") {
+    throw new Error("`action` must be one of \"add\", \"list\" or \"drop\"")
+  }
+  if (action === "list") {
+    return armedRunWatchList((await callRpc("listOwnPrWatches", { slug }))?.result)
+  }
+  if (action === "drop") {
+    const id = typeof args.id === "string" ? args.id.trim() : ""
+    if (!id) throw new Error("`id` is required to drop a watcher — take it from `add` or from `list`")
+    const result = (await callRpc("dropOwnPrWatch", { slug, id }))?.result
+    const head = result?.dropped
+      ? `Watcher ${id} dropped. It will not wake you.`
+      : `No ARMED watcher ${id} on this thread — it was already settled, or the id is not one of yours.`
+    return `${head}\n\n${armedRunWatchList(result)}`
+  }
+  const target = typeof args.target === "string" ? args.target.trim() : ""
+  if (!target) throw new Error("`target` is required — the run, as `owner/repo/actions/runs/<id>` or a run URL, or `owner/repo@<sha>` with `--workflow`")
+  const forValue = typeof args.for === "string" ? args.for.trim() : ""
+  if (!forValue) throw new Error("`for` is required — a DURATION like `30m`, `6h` or `3d` (max 30d), never an instant")
+  const workflow = typeof args.workflow === "string" && args.workflow.trim() ? args.workflow.trim() : undefined
+  const result = (await callRpc("addOwnPrWatch", { slug, target, for: forValue, kind: "run", ...(workflow ? { workflow } : {}) }))?.result
+  const id = result?.id ?? "(unknown)"
+  const ref = result?.target ?? target
+  const until = result?.expiresAt ? ` until ${result.expiresAt}` : ""
+  const view = (Array.isArray(result?.watches) ? result.watches : []).find((w) => w.id === id)
+  const r = view?.run
+  // WHERE THE RUN STANDS NOW, from GitHub's own answer at registration — above all a run that has already
+  // ended red, which is armed (a re-run may follow) and would otherwise read as one still going.
+  const now = !r
+    ? (view?.workflow ? ` No ${view.workflow} run has started on that commit yet; Frizz looks for it every minute.` : "")
+    : r.status === "completed"
+      ? ` It has ALREADY ENDED: ${r.conclusion ?? "unknown"}. The watcher stays armed in case its failed jobs are re-run; drop it if they will not be.`
+      : ` It is ${r.status === "in_progress" ? "running" : r.status === "waiting" ? "waiting on an environment" : "queued"} now.`
+  const head = result?.alreadyArmed
+    ? `Already watching ${ref} as ${id}${until} — nothing new was registered, and its original expiry stands.`
+    : `Watching ${ref} as ${id}${until}.${now} Frizz wakes you when a job goes red, when the run waits on an ` +
+      "environment's approval, and when it ends; the registration survives your turn ending, a compaction and a frizz restart."
+  const clamped = result?.clampedFrom
+    ? `\n\nYOUR \`--for ${result.clampedFrom}\` WAS CAPPED at the 30d ceiling — the expiry above is what you actually hold.`
+    : ""
+  return (
+    `${head}${clamped}\n\nNAME IT IN YOUR \`\`\`awaiting FENCE TOO (\`runs: [${target}]\`) — the watcher does the ` +
+    `waking, the fence is what lets you come to rest and shows the human what you are waiting for.\n\n` +
+    `DROP IT when it stops mattering (\`frizzctl watch-run drop ${id}\`).\n\n${armedRunWatchList(result)}`
   )
 }
 
@@ -3098,6 +3238,19 @@ const CLI = {
     alias: { remove: "drop", rm: "drop", cancel: "drop" },
     then: { add: ["target"], drop: ["id"] },
     examples: ["frizzctl watch-issue add acme/app#482 --for 30d", "frizzctl watch-issue list", "frizzctl watch-issue drop isw_ab12cd34"],
+  },
+  watch_run: {
+    group: "Waiting",
+    summary: "Wake on a GitHub Actions run: a job going red, an environment's approval, the run ending",
+    positional: ["action"],
+    alias: { remove: "drop", rm: "drop", cancel: "drop" },
+    then: { add: ["target"], drop: ["id"] },
+    examples: [
+      "frizzctl watch-run add reylosql/reylo/actions/runs/45656829814 --for 6h",
+      "frizzctl watch-run add acme/app@3f9e2c1 --workflow test.yml --for 2h",
+      "frizzctl watch-run list",
+      "frizzctl watch-run drop rnw_ab12cd34ef56",
+    ],
   },
   monitor: {
     group: "Waiting",
