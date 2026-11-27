@@ -1,0 +1,192 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import type { Page } from "puppeteer"
+
+// A FOLLOW-UP OPENS UNDER THE PICK THAT ASKED IT, AND CLOSES WHEN THE PICK GOES (RegisteredQuestionCards
+// FollowUpBranch, lib/presence; maintainer 2026-11-27: "conditional questions should animate in when an
+// answer is selected. expand/collapse animation"). Until then a follow-up popped in and out with the pick.
+// Driven on the fixture's ?tree=1 question, whose "Land it" opens two follow-ups and "Hold it" one, with
+// the page's animations slowed so every frame of the motion can be read.
+//
+//   cd packages/web && nubx vite --port 5235 --strictPort &
+//   FRIZZ_QUESTION_FOLLOW_UP_MOTION_E2E_URL=http://localhost:5235 nub run test packages/web/src/components/questionFollowUpMotion.e2e.test.ts
+const baseUrl = process.env.FRIZZ_QUESTION_FOLLOW_UP_MOTION_E2E_URL
+
+const CARD = "[data-question-id='qst_0002bbbb']"
+/** Every transition runs at a fifth of its speed: 1.1s to open, 0.9s to close. */
+const SLOW = 0.2
+
+type Row = { phase: string; h: number; natural: number; opacity: number; blocked: boolean; text: string }
+type Frame = { t: number; rows: Row[]; branch: boolean; rootTop: number }
+
+/** Click the option reading `label` and record every frame until every follow-up is at rest (or `ms`). */
+function pick(page: Page, label: string, ms = 3000): Promise<Frame[]> {
+  return page.evaluate(
+    async (card, l, limit) => {
+      const root = document.querySelector(card)!
+      const option = [...root.querySelectorAll("[data-question-option]")].find((o) => o.textContent?.includes(l))
+      if (!option) throw new Error(`no option ${l}`)
+      option.querySelector("button")!.click()
+      const frames: Frame[] = []
+      const t0 = performance.now()
+      await new Promise<void>((done) => {
+        const tick = () => {
+          const rows = [...root.querySelectorAll<HTMLElement>("[data-question-followup]")].map((r) => ({
+            phase: r.dataset.questionFollowup ?? "",
+            h: r.getBoundingClientRect().height,
+            natural: (r.firstElementChild as HTMLElement).scrollHeight,
+            opacity: Number(getComputedStyle(r).opacity),
+            blocked: getComputedStyle(r).pointerEvents === "none" && r.getAttribute("aria-hidden") === "true",
+            text: (r.textContent ?? "").slice(0, 40),
+          }))
+          frames.push({ t: performance.now() - t0, rows, branch: !!root.querySelector("[data-question-branch]"), rootTop: root.getBoundingClientRect().top })
+          const settled = frames.length > 2 && rows.every((r) => r.phase === "static")
+          if (settled || performance.now() - t0 > limit) done()
+          else requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      })
+      return frames
+    },
+    CARD,
+    label,
+    ms,
+  )
+}
+
+const named = (frame: Frame, text: string) => frame.rows.filter((r) => r.text.includes(text))
+
+async function launch(reduced = false) {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on("console", (m) => { if (m.type() === "error" && !/404|favicon/i.test(m.text())) errors.push(m.text()) })
+  page.on("pageerror", (e) => errors.push(String(e)))
+  await page.setViewport({ width: 900, height: 1600 })
+  // Staged picks live in the draft store, which mirrors into localStorage: clear it once per tab, so a
+  // reload keeps the pick it is testing.
+  await page.evaluateOnNewDocument(() => {
+    if (!sessionStorage.getItem("cleared")) {
+      localStorage.clear()
+      sessionStorage.setItem("cleared", "1")
+    }
+  })
+  if (reduced) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
+  const cdp = await page.createCDPSession()
+  await cdp.send("Animation.enable")
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: SLOW })
+  await page.goto(`${baseUrl}/registered-question-fixture.html?tree=1&font=sans`, { waitUntil: "networkidle0" })
+  await page.waitForSelector(`${CARD} [data-question-option]`)
+  return { browser, page, errors }
+}
+
+test("a pick opens its follow-ups, a switch trades them, and taking the pick back closes them", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { browser, page, errors } = await launch()
+  try {
+    // ── Open: both follow-ups grow from nothing to their full height, fading in, and the card above stays put ──
+    const open = await pick(page, "Land it")
+    const last = open.at(-1)!
+    assert.equal(last.rows.length, 2, "two follow-ups under Land it")
+    for (const row of last.rows) {
+      assert.equal(row.phase, "static", "each comes to rest")
+      assert.ok(Math.abs(row.h - row.natural) < 0.5, `at its full height (${row.h} of ${row.natural})`)
+      assert.equal(row.opacity, 1)
+    }
+    const first = open.find((f) => f.rows.length > 0)!
+    assert.ok(first.rows.every((r) => r.phase === "entering"), "they arrive entering")
+    assert.ok(first.rows.every((r) => r.h < r.natural * 0.25), `and start near nothing (${first.rows.map((r) => r.h.toFixed(1))})`)
+    const mid = open.filter((f) => f.rows.some((r) => r.h > 4 && r.h < r.natural - 4))
+    assert.ok(mid.length >= 5, `the height is drawn in between, not snapped (${mid.length} frames mid-way)`)
+    for (let i = 1; i < open.length; i++) {
+      for (let j = 0; j < open[i].rows.length; j++) {
+        assert.ok(open[i].rows[j].h >= (open[i - 1].rows[j]?.h ?? 0) - 0.5, "and it only grows")
+      }
+    }
+    assert.ok(open.every((f) => f.rootTop === open[0].rootTop), "the question above does not move")
+
+    // At rest the branch is laid out as the gap-and-border branch was: 8px under the root card, the rule
+    // 12px in and level with the first follow-up's top, the cards 13px past it.
+    const geometry = await page.evaluate((card) => {
+      const article = document.querySelector(card)!
+      const cards = [article.firstElementChild!, ...article.querySelectorAll("[data-question-followup] > div > div > div")].map((n) => n.getBoundingClientRect())
+      const rule = article.querySelector("[data-question-branch] > span")!.getBoundingClientRect()
+      const a = article.getBoundingClientRect()
+      return { rootBottom: cards[0].bottom, firstTop: cards[1].top, ruleTop: rule.top, ruleLeft: rule.left - a.left, ruleWidth: rule.width, cardLeft: cards[1].left - a.left, lastBottom: cards.at(-1)!.bottom, ruleBottom: rule.bottom, gap: cards[2].top - cards[1].bottom }
+    }, CARD)
+    assert.equal(geometry.firstTop - geometry.rootBottom, 8, "8px under the root card")
+    assert.equal(geometry.gap, 8, "8px between follow-ups")
+    assert.equal(geometry.ruleTop, geometry.firstTop, "the rule starts level with the first follow-up")
+    assert.equal(geometry.ruleBottom, geometry.lastBottom, "and ends with the last")
+    assert.deepEqual([geometry.ruleLeft, geometry.ruleWidth, geometry.cardLeft], [12, 1, 25], "12px in, 1px wide, cards at 25px")
+
+    // ── Switch: the two old follow-ups close where they were, inert, while the new one opens below ──
+    const swap = await pick(page, "Hold it")
+    const during = swap.find((f) => f.rows.length === 3)
+    assert.ok(during, "the old rows are still drawn while the new one opens")
+    assert.deepEqual(during.rows.map((r) => r.phase), ["leaving", "leaving", "entering"])
+    assert.deepEqual(during.rows.map((r) => r.blocked), [true, true, false], "a closing question takes no clicks and leaves the accessibility tree")
+    // It closes from the height it rested at. An `inert` row grew 4.5px on its first frame here: Chrome
+    // gives an inert textarea no baseline, which stretched the free-text row beside its letter.
+    const rested = last.rows.map((r) => r.h)
+    const firstLeaving = swap.find((f) => f.rows.some((r) => r.phase === "leaving"))!
+    firstLeaving.rows.filter((r) => r.phase === "leaving").forEach((r, i) => assert.ok(r.h <= rested[i] + 0.5, `a closing row never grows (${r.h} after ${rested[i]})`))
+    assert.match(during.rows[2].text, /What is blocking it/)
+    const shrinking = named(swap.find((f) => named(f, "Tag a release")[0]?.h < named(swap[0], "Tag a release")[0]?.h - 4) ?? swap[0], "Tag a release")
+    assert.ok(shrinking.length === 1, "the old follow-up shrinks before it goes")
+    const done = swap.at(-1)!
+    assert.deepEqual(done.rows.map((r) => [r.phase, r.text.includes("What is blocking it")]), [["static", true]], "and then only the new one is left")
+
+    // ── Take the pick back: the follow-up closes, then the branch and its rule go ──
+    const close = await pick(page, "Hold it")
+    assert.ok(close.some((f) => f.rows.length === 1 && f.rows[0].phase === "leaving" && f.rows[0].h > 4), "it closes rather than vanishing")
+    assert.equal(close.at(-1)!.rows.length, 0)
+    assert.equal(close.at(-1)!.branch, false, "the branch and its rule go with the last follow-up")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("a card that opens with the pick already staged draws its follow-ups in place", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { browser, page, errors } = await launch()
+  try {
+    await pick(page, "Land it")
+    // Every follow-up the page ever inserts, with the phase it was inserted in.
+    await page.evaluateOnNewDocument(() => {
+      const w = window as unknown as { __inserted: string[] }
+      w.__inserted = []
+      new MutationObserver((records) => {
+        for (const r of records) for (const n of r.addedNodes) {
+          if (!(n instanceof HTMLElement)) continue
+          for (const row of [n, ...n.querySelectorAll<HTMLElement>("[data-question-followup]")]) {
+            if (row.dataset.questionFollowup) w.__inserted.push(row.dataset.questionFollowup)
+          }
+        }
+      }).observe(document, { childList: true, subtree: true })
+    })
+    await page.reload({ waitUntil: "networkidle0" })
+    await page.waitForSelector(`${CARD} [data-question-followup]`)
+    const inserted = await page.evaluate(() => (window as unknown as { __inserted: string[] }).__inserted)
+    assert.ok(inserted.length >= 2, "the staged pick's follow-ups render on load")
+    assert.ok(inserted.every((phase) => phase === "static"), `none replays its entrance (${inserted})`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("under reduced motion a follow-up appears and goes at once", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { browser, page, errors } = await launch(true)
+  try {
+    const open = await pick(page, "Land it")
+    const first = open.find((f) => f.rows.length > 0)!
+    assert.ok(first.rows.every((r) => Math.abs(r.h - r.natural) < 0.5 && r.opacity === 1), "full height and opacity on the first frame")
+    const close = await pick(page, "Land it")
+    assert.ok(close.every((f) => f.rows.every((r) => r.h === 0 || r.phase !== "leaving")), "a leaving row takes no room")
+    assert.equal(close.at(-1)!.rows.length, 0)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

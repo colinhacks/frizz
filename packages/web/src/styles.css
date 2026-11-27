@@ -879,6 +879,51 @@ a[href] {
   animation: overlay-in 0.12s ease-out;
 }
 
+/* A FOLLOW-UP QUESTION OPENING UNDER THE PICK THAT ASKED IT, and closing when the pick is taken back or
+   changed (RegisteredQuestionCards FollowUpRow, lib/presence). They popped in and out until 2026-11-27,
+   so switching an answer jumped everything below it (maintainer: "conditional questions should animate
+   in when an answer is selected. expand/collapse animation").
+   A one-row grid whose track runs 0fr ↔ 1fr animates a height nobody has to measure; the row inside
+   needs `min-height: 0` to be allowed below its content. It clips only while it moves, so nothing at
+   rest is ever cut off. The fade trails the height on the way in, so the card is not read through a
+   sliver, and leads it on the way out. `data-question-followup` is the row's phase: a row present on the
+   card's first render is "static" and draws in place, so only a pick opens one. */
+.question-followup {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 160ms ease-out 60ms;
+}
+.question-followup > * {
+  min-height: 0;
+}
+.question-followup:not([data-question-followup="static"]) > * {
+  overflow: hidden;
+}
+.question-followup[data-question-followup="leaving"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 100ms ease-out;
+}
+@starting-style {
+  .question-followup[data-question-followup="entering"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+/* Both selectors, or the leaving rule's own transition outranks this one and the close still runs. */
+@media (prefers-reduced-motion: reduce) {
+  .question-followup,
+  .question-followup[data-question-followup] {
+    transition: none;
+  }
+}
+
 /* Rendered thread-file / transcript markdown — the assistant's PROSE reading surface. 14px (was 13):
    the transcript is what you actually read, so it gets the larger of the two type sizes; UI chrome
    (tool lines, labels, headers) stays smaller.

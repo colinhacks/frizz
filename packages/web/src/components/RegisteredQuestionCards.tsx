@@ -43,6 +43,7 @@ import { QueueDismissContext } from "../lib/threadContexts.ts"
 import { QuestionBlockCard } from "./QuestionBlockCard.tsx"
 import { CompactQuestionList, usePhoneQuestions } from "./PhoneQuestionCards.tsx"
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
+import { usePresence, type PresencePhase } from "../lib/presence.ts"
 
 function errorText(error: unknown): string {
   const message = error instanceof Error ? error.message : "The answer could not be sent."
@@ -691,25 +692,75 @@ export function RegisteredQuestionCard({ q, answering: given }: { q: RegisteredQ
       }}
     />
   )
-  // THE WHOLE BRANCH SITS BEHIND ONE CONTINUOUS RULE, opened by the first follow-up and closed by the
-  // last — everything below the root belongs to the single option that was taken. A rule per card (the
-  // first cut) drew that one branch as a stack of unrelated indents, because the article's own gap broke
-  // the line between every pair. Depth 3 nests its own rule inside this one, which is where the tree
-  // stops (ASK_MAX_DEPTH).
-  const branch = nodes.slice(1)
   return (
-    <article data-question-id={q.id} className="flex min-w-0 flex-col gap-2">
+    <article data-question-id={q.id} className="flex min-w-0 flex-col">
       {card(nodes[0])}
-      {branch.length > 0 && (
-        <div className="ml-3 flex flex-col gap-2 border-l border-border pl-3">
-          {branch.map((node) => (
-            <div key={node.path} className={node.depth > 2 ? "ml-3 border-l border-border pl-3" : undefined}>
-              {card(node)}
-            </div>
-          ))}
-        </div>
-      )}
+      <FollowUpBranch nodes={nodes.slice(1)} card={card} />
     </article>
+  )
+}
+
+const nodePath = (node: { path: string }) => node.path
+
+/** The follow-ups the staged answer opened under a live question, each one opening and closing with the
+ *  pick rather than popping in and out (lib/presence). Its own component so the hook sits below every
+ *  early return of the card.
+ *
+ *  THE WHOLE BRANCH SITS BEHIND ONE CONTINUOUS RULE, opened by the first follow-up and closed by the
+ *  last — everything below the root belongs to the single option that was taken. A rule per card (the
+ *  first cut) drew that one branch as a stack of unrelated indents, because the article's own gap broke
+ *  the line between every pair. Depth 3 nests its own rule inside this one, which is where the tree
+ *  stops (ASK_MAX_DEPTH).
+ *
+ *  THE SPACING RIDES INSIDE EACH ROW, as an 8px top pad, rather than a `gap`: a gap would appear and
+ *  vanish whole while the row it separates grows from nothing. So the rule is drawn rather than a
+ *  border, inset 8px from the top so it still starts level with the first card, and ending with the
+ *  branch, so it grows and shrinks with the rows. Laid out to the pixel as the `gap-2` + `border-l`
+ *  branch was, which the answered card (SettledQuestionCard) still draws: 12px, the 1px rule, 12px. */
+function FollowUpBranch<N extends { path: string; depth: number }>({ nodes, card }: { nodes: readonly N[]; card: (node: N) => ReactNode }) {
+  const { entries, settle } = usePresence(nodes, nodePath)
+  if (entries.length === 0) return null
+  return (
+    <div data-question-branch className="relative ml-3 pl-[13px]">
+      <span aria-hidden className="absolute bottom-0 left-0 top-2 w-px bg-border" />
+      {entries.map(({ key, item: node, phase }) => (
+        <FollowUpRow key={key} rowKey={key} phase={phase} settle={settle}>
+          <div className="pt-2">{node.depth > 2 ? <div className="ml-3 border-l border-border pl-3">{card(node)}</div> : card(node)}</div>
+        </FollowUpRow>
+      ))}
+    </div>
+  )
+}
+
+/** ONE follow-up, in the frame that opens and closes it: a one-row grid whose track runs between `0fr` and
+ *  `1fr`, which is how CSS animates a height it does not know (styles.css `.question-followup`). A leaving
+ *  row takes no clicks (styles.css) and is hidden from assistive tech. NOT `inert`, which would also keep
+ *  the focus out: Chrome gives an inert textarea no baseline, so the free-text row of every follow-up
+ *  with options stretched 4.5px the moment it started to close (QuestionBlockCard's pending row has the
+ *  same note), and the collapse began with a jump. */
+function FollowUpRow({ rowKey, phase, settle, children }: { rowKey: string; phase: PresencePhase; settle: (key: string) => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // Settled when the frame's OWN transitions finish (not the subtree's: the cards inside run transitions
+  // of their own), and at once when there are none, which is what reduced motion leaves. Read off the
+  // animations rather than a `transitionend` and a timer, so it holds at any playback rate. A phase that
+  // changes mid-flight cancels them, and the next run of this effect waits on the reversed ones instead.
+  useEffect(() => {
+    const el = ref.current
+    if (phase === "static" || !el) return
+    let current = true
+    const running = typeof el.getAnimations === "function" ? el.getAnimations() : []
+    void Promise.all(running.map((animation) => animation.finished)).then(
+      () => current && settle(rowKey),
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [phase, rowKey, settle])
+  return (
+    <div ref={ref} data-question-followup={phase} className="question-followup" aria-hidden={phase === "leaving" || undefined}>
+      <div>{children}</div>
+    </div>
   )
 }
 
