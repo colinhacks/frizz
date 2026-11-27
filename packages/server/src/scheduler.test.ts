@@ -3451,3 +3451,246 @@ test("interrupt note: delivered into the busy turn on the next tick, never held"
   assert.equal(createWakeDeliveryStore(h.storage.scope).list()[0]?.state, "delivered")
   h.storage.close()
 })
+
+// ---- WORKFLOW RUN WATCHERS (`frizzctl watch-run`, 2026-11-27) ---------------------------------------------
+// A `run` row in the same registry, read by node id through the same batched fetcher. What wakes: a job going
+// red while the run is still going, a hold on an environment with reviewers, the end. A pass settles; a red end
+// stays armed for a re-run, which is followed quietly. A commit-form watch looks its run up and says once if
+// none started in 15m. The snapshots below are shaped like the real GraphQL readings the harness in
+// scripts/verify-run-watch-github.mjs checked against REST.
+type RunSnap = NonNullable<Extract<GithubReviewFetchResult, { status: "ok" }>["run"]>
+const runJob = (id: number, name: string, status = "IN_PROGRESS", conclusion?: string) =>
+  ({ id, name, status, ...(conclusion ? { conclusion } : {}), url: `https://github.com/acme/app/actions/runs/900/job/${id}` })
+const runSnap = (over: Partial<RunSnap> = {}): RunSnap => ({
+  status: "IN_PROGRESS", runId: 900, runNumber: 41, attempt: 1, url: "https://github.com/acme/app/actions/runs/900",
+  event: "push", workflow: "CI", head: "3f9e2c1aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5",
+  jobs: [runJob(11, "lint"), runJob(12, "crates"), runJob(13, "web")], jobTotal: 3, deployments: [], ...over,
+})
+const npmHold = { environment: "npm", environmentId: 24971536236, reviewers: ["colinhacks"], canApprove: true, waitTimer: 0 }
+
+function armRun(h: Harness, slug: string, over: Partial<Parameters<Storage["armPrWatch"]>[0]> = {}): void {
+  h.storage.armPrWatch({
+    id: "rnw_1", slug, kind: "run", owner: "acme", repo: "app", number: 900, runNodeId: "WFR_kwLOtest",
+    createdAtMs: h.clock.ms - 60_000, expiresAtMs: h.clock.ms + 24 * 3600_000, ...over,
+  })
+  h.storage.upsertSession(row(slug))
+  h.tele.set(slug, { ...tele(awaiting([{ kind: "run", value: "acme/app/actions/runs/900" }])), lastActivityAt: iso(h.clock.ms) })
+}
+
+async function pollRun(h: Harness, s: ReturnType<typeof createScheduler>, snap: RunSnap): Promise<void> {
+  h.clock.ms += 61_000
+  h.review.result = { status: "ok", activity: [], run: snap }
+  await s.tick()
+  await s.tick()
+}
+
+test("run-watch: asks for the run by node id, then wakes once per newly red job with its step, log and gh run view", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const steps: number[] = []
+  const s = h.make({ fetchFailedStep: async (_o, _r, id) => { steps.push(id); return id === 12 ? "Run cargo test" : undefined } })
+  await pollRun(h, s, runSnap())
+  assert.equal(h.resumes.length, 0, "progress is quiet")
+  assert.deepEqual(h.review.calls[0], { owner: "acme", repo: "app", number: 900, kind: "run", nodeId: "WFR_kwLOtest" })
+
+  await pollRun(h, s, runSnap({ jobs: [runJob(11, "lint", "COMPLETED", "SUCCESS"), runJob(12, "crates", "COMPLETED", "FAILURE"), runJob(13, "web")] }))
+  assert.equal(h.resumes.length, 1)
+  const msg = h.resumes[0].message
+  assert.match(msg, /^❌ acme\/app\/actions\/runs\/900 — CI #41: 1 job red while the run continues \(1 still running\)\.$/m)
+  assert.match(msg, /^- `crates` failed at step "Run cargo test": https:\/\/github\.com\/acme\/app\/actions\/runs\/900\/job\/12$/m)
+  assert.match(msg, /`gh run view 900 -R acme\/app --log-failed --job 12`/)
+  assert.match(msg, /Registered run watcher — STILL ARMED/)
+  assert.deepEqual(steps, [12], "the failed step is read only for the job being reported")
+
+  await pollRun(h, s, runSnap({ jobs: [runJob(11, "lint", "COMPLETED", "SUCCESS"), runJob(12, "crates", "COMPLETED", "FAILURE"), runJob(13, "web")] }))
+  assert.equal(h.resumes.length, 1, "the same red job is not news twice")
+
+  await pollRun(h, s, runSnap({ status: "IN_PROGRESS", jobs: [runJob(11, "lint", "COMPLETED", "SUCCESS"), runJob(12, "crates", "COMPLETED", "FAILURE"), runJob(13, "web", "COMPLETED", "TIMED_OUT")], jobTotal: 4 }))
+  assert.equal(h.resumes.length, 2)
+  assert.match(h.resumes[1].message, /^- `web` timed out/m)
+  assert.doesNotMatch(h.resumes[1].message, /`crates`/, "only the newly red job is named")
+})
+
+test("run-watch: an environment hold wakes the WORKER with the approve command, or names the reviewers when it cannot approve", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const s = h.make({ fetchFailedStep: async () => undefined })
+  await pollRun(h, s, runSnap({ status: "WAITING", deployments: [npmHold] }))
+  assert.equal(h.resumes.length, 1)
+  const msg = h.resumes[0].message
+  assert.match(msg, /^⏸️ acme\/app\/actions\/runs\/900 — CI #41 is WAITING on the npm environment for a reviewer's approval\.$/m)
+  assert.match(msg, /`gh api -X POST repos\/acme\/app\/actions\/runs\/900\/pending_deployments -F 'environment_ids\[\]=24971536236' -f state=approved -f comment='Approved'`/)
+  assert.match(msg, /needs a GitHub credential that can write/)
+  assert.doesNotMatch(msg, /keyward|lowkey/i, "product copy names no machine-specific tool")
+
+  await pollRun(h, s, runSnap({ status: "WAITING", deployments: [npmHold] }))
+  assert.equal(h.resumes.length, 1, "the same hold is not news twice")
+
+  await pollRun(h, s, runSnap({ status: "WAITING", deployments: [npmHold, { environment: "prod", environmentId: 7, reviewers: ["alice", "release-team"], canApprove: false, waitTimer: 0 }] }))
+  assert.equal(h.resumes.length, 2)
+  assert.match(h.resumes[1].message, /`prod` \(reviewers: alice, release-team\)\. The GitHub account Frizz reads with cannot approve it: ask a reviewer \(alice, release-team\) to approve it\./)
+  assert.doesNotMatch(h.resumes[1].message, /environment_ids\[\]=24971536236/, "the hold already reported is not repeated")
+})
+
+test("run-watch: a pure wait timer is quiet; it ends by itself", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const s = h.make()
+  await pollRun(h, s, runSnap({ status: "WAITING", deployments: [{ environment: "staging", environmentId: 3, reviewers: [], canApprove: false, waitTimer: 10 }] }))
+  assert.equal(h.resumes.length, 0)
+})
+
+test("run-watch: a pass settles the watch and is never polled again", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const s = h.make()
+  await pollRun(h, s, runSnap({ status: "COMPLETED", conclusion: "SUCCESS", jobs: [runJob(11, "lint", "COMPLETED", "SUCCESS")], jobTotal: 1 }))
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /^✅ acme\/app\/actions\/runs\/900 — CI #41 PASSED\.$/m)
+  assert.match(h.resumes[0].message, /This watcher is spent/)
+  assert.equal(h.storage.listPrWatches("r", { armedOnly: true }).length, 0)
+  h.review.calls.length = 0
+  h.clock.ms += 61_000
+  await s.tick()
+  assert.equal(h.review.calls.length, 0)
+})
+
+test("run-watch: a red end stays armed; a re-run is followed quietly and reports again", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const s = h.make({ fetchFailedStep: async () => "Run tests" })
+  const red = [runJob(11, "lint", "COMPLETED", "SUCCESS"), runJob(12, "crates", "COMPLETED", "FAILURE"), runJob(13, "web", "COMPLETED", "CANCELLED")]
+  await pollRun(h, s, runSnap({ status: "COMPLETED", conclusion: "FAILURE", jobs: red }))
+  assert.equal(h.resumes.length, 1)
+  const end = h.resumes[0].message
+  assert.match(end, /^❌ acme\/app\/actions\/runs\/900 — CI #41 FAILED: 2 of 3 jobs red\.$/m)
+  assert.match(end, /^- `crates` failed at step "Run tests"/m)
+  assert.match(end, /^- `web` was cancelled/m)
+  assert.match(end, /stays armed until .+ re-run of the failed jobs is followed/)
+  assert.match(end, /`frizzctl watch-run drop rnw_1`/)
+  assert.equal(h.storage.listPrWatches("r", { armedOnly: true }).length, 1, "a red end does not settle")
+
+  await pollRun(h, s, runSnap({ status: "COMPLETED", conclusion: "FAILURE", jobs: red }))
+  assert.equal(h.resumes.length, 1, "the same end is not news twice")
+
+  await pollRun(h, s, runSnap({ attempt: 2, status: "IN_PROGRESS", jobs: [runJob(21, "crates")], jobTotal: 1 }))
+  assert.equal(h.resumes.length, 1, "a re-run starting is quiet")
+  await pollRun(h, s, runSnap({ attempt: 2, status: "IN_PROGRESS", jobs: [runJob(21, "crates", "COMPLETED", "FAILURE"), runJob(22, "web")], jobTotal: 2 }))
+  assert.equal(h.resumes.length, 2, "attempt 2's red job is news")
+  await pollRun(h, s, runSnap({ attempt: 2, status: "COMPLETED", conclusion: "SUCCESS", jobs: [runJob(21, "crates", "COMPLETED", "SUCCESS")], jobTotal: 1 }))
+  assert.equal(h.resumes.length, 3)
+  assert.match(h.resumes[2].message, /PASSED/)
+  assert.equal(h.storage.listPrWatches("r", { armedOnly: true }).length, 0)
+})
+
+test("run-watch: a run that already ended red at registration is not told again on the first poll", async () => {
+  const h = harness()
+  armRun(h, "r", { cursor: JSON.stringify({ report: 0, attempt: 1, red: [], holds: [], ended: "1:failure" }) })
+  const s = h.make()
+  await pollRun(h, s, runSnap({ status: "COMPLETED", conclusion: "FAILURE", jobs: [runJob(12, "crates", "COMPLETED", "FAILURE")], jobTotal: 1 }))
+  assert.equal(h.resumes.length, 0)
+})
+
+test("run-watch: news while a report waits is folded into one report; a hold approved meanwhile comes off", async () => {
+  const h = harness()
+  armRun(h, "r")
+  h.tele.set("r", { ...tele(awaiting([{ kind: "run", value: "acme/app/actions/runs/900" }]), "in-flight"), lastActivityAt: iso(h.clock.ms) })
+  const s = h.make({ fetchFailedStep: async () => undefined })
+  await pollRun(h, s, runSnap({ status: "WAITING", deployments: [npmHold] }))
+  await pollRun(h, s, runSnap({ status: "WAITING", deployments: [npmHold], jobs: [runJob(11, "lint", "COMPLETED", "FAILURE"), runJob(12, "crates")] }))
+  assert.equal(h.resumes.length, 0, "a busy thread holds the report")
+  h.tele.set("r", { ...tele(awaiting([{ kind: "run", value: "acme/app/actions/runs/900" }])), lastActivityAt: iso(h.clock.ms) })
+  h.clock.ms += 31_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "one report, not two")
+  assert.match(h.resumes[0].message, /WAITING on the npm environment/)
+  assert.match(h.resumes[0].message, /`lint` failed/)
+
+  // The other way round: a hold reported while the thread is busy, approved before it rests.
+  const h2 = harness()
+  armRun(h2, "r")
+  h2.tele.set("r", { ...tele(undefined, "in-flight"), lastActivityAt: iso(h2.clock.ms) })
+  const s2 = h2.make()
+  await pollRun(h2, s2, runSnap({ status: "WAITING", deployments: [npmHold] }))
+  await pollRun(h2, s2, runSnap({ status: "IN_PROGRESS" }))
+  h2.tele.set("r", { ...tele(), lastActivityAt: iso(h2.clock.ms) })
+  h2.clock.ms += 31_000
+  await s2.tick()
+  await s2.tick()
+  assert.equal(h2.resumes.length, 0, "an approve command for a gate already open is never sent")
+})
+
+test("run-watch: a report about an attempt the run has left is taken back", async () => {
+  const h = harness()
+  armRun(h, "r")
+  h.tele.set("r", { ...tele(undefined, "in-flight"), lastActivityAt: iso(h.clock.ms) })
+  const s = h.make({ fetchFailedStep: async () => undefined })
+  await pollRun(h, s, runSnap({ status: "COMPLETED", conclusion: "FAILURE", jobs: [runJob(12, "crates", "COMPLETED", "FAILURE")], jobTotal: 1 }))
+  await pollRun(h, s, runSnap({ attempt: 2, status: "IN_PROGRESS", jobs: [runJob(21, "crates")], jobTotal: 1 }))
+  h.tele.set("r", { ...tele(), lastActivityAt: iso(h.clock.ms) })
+  h.clock.ms += 31_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the worker re-ran it; attempt 1's red end is old news")
+})
+
+test("run-watch: a commit-form watch finds its run, says once if none started in 15m, then follows it", async () => {
+  const h = harness()
+  const sha = "3f9e2c1aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5"
+  armRun(h, "r", { number: 0, runNodeId: null, runSha: sha, runWorkflow: "test.yml", createdAtMs: h.clock.ms })
+  h.tele.set("r", { ...tele(awaiting([{ kind: "run", value: "acme/app@3f9e2c1" }])), lastActivityAt: iso(h.clock.ms) })
+  const lookups: string[] = []
+  let found: { id: number; nodeId: string; status: string } | undefined
+  const s = h.make({ findWorkflowRun: async (o, r, wf, at) => { lookups.push(`${o}/${r} ${wf} ${at}`); return found } })
+  for (let i = 0; i < 14; i++) await pollRun(h, s, runSnap())
+  assert.equal(h.resumes.length, 0, "under 15m with no run is quiet")
+  assert.equal(h.review.calls.length, 0, "nothing to ask GraphQL for until the run exists")
+  assert.equal(lookups[0], `acme/app test.yml ${sha}`)
+  await pollRun(h, s, runSnap())
+  await pollRun(h, s, runSnap())
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /^⏳ acme\/app@3f9e2c1 — no test\.yml run has started on 3f9e2c1 in 15m\.$/m)
+  assert.match(h.resumes[0].message, /path filter or an `if:`/)
+
+  found = { id: 900, nodeId: "WFR_found", status: "in_progress" }
+  await pollRun(h, s, runSnap({ status: "COMPLETED", conclusion: "SUCCESS", jobs: [], jobTotal: 0 }))
+  assert.deepEqual(h.review.calls.at(-1), { owner: "acme", repo: "app", number: 900, kind: "run", nodeId: "WFR_found" }, "read in the same tick it was found")
+  assert.equal(h.resumes.length, 2)
+  assert.match(h.resumes[1].message, /^✅ acme\/app\/actions\/runs\/900 — CI #41 PASSED\.$/m)
+})
+
+test("run-watch: expiry and a run GitHub stops resolving each name the run tool", async () => {
+  const h = harness()
+  armRun(h, "r", { expiresAtMs: h.clock.ms - 1 })
+  const s = h.make()
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /^⏰ Your watcher on acme\/app\/actions\/runs\/900 has expired/)
+  assert.match(h.resumes[0].message, /nothing on that run will wake you now/)
+  assert.match(h.resumes[0].message, /`frizzctl watch-run add`/)
+
+  const g = harness()
+  armRun(g, "r")
+  const sg = g.make()
+  g.review.result = { status: "error", failure: { kind: "not-found", message: "GitHub: Could not resolve to a node" } }
+  for (let i = 0; i < 31; i++) {
+    g.clock.ms += 61_000
+    await sg.tick()
+  }
+  await sg.tick()
+  assert.equal(g.resumes.length, 1)
+  assert.match(g.resumes[0].message, /^⏰ acme\/app\/actions\/runs\/900 can no longer be read/)
+  assert.match(g.resumes[0].message, /`frizzctl watch-run add`/)
+  assert.equal(g.storage.listPrWatches("r", { armedOnly: true }).length, 0)
+})
+
+test("run-watch: a run row is never read as a PR — no gh fallback, no PR status, and `prs:` does not name it", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const s = h.make()
+  await pollRun(h, s, runSnap())
+  assert.equal(h.pr.calls.length, 0)
+  assert.equal(h.review.calls.every((c) => c.kind === "run"), true)
+})

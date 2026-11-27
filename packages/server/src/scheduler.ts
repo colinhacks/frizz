@@ -4279,8 +4279,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
     const redJobs = snap.jobs.filter(isRedRunJob)
     const seenRed = new Set(base.red)
-    const newRed = redJobs.filter((j) => !seenRed.has(j.id))
-    const pendingHolds = snap.deployments.filter((d) => d.reviewers.length > 0)
+    // Red jobs and holds are MID-RUN news only: once the run has completed its end says them, and an end
+    // already reported (or told at registration) means there is nothing left to add.
+    const newRed = completed ? [] : redJobs.filter((j) => !seenRed.has(j.id))
+    const pendingHolds = completed ? [] : snap.deployments.filter((d) => d.reviewers.length > 0)
     const seenHolds = new Set(base.holds)
     const newHolds = pendingHolds.filter((d) => !seenHolds.has(holdKey(d)))
     const endStamp = conclusion ? `${attempt}:${conclusion}` : undefined

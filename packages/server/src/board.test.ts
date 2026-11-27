@@ -4,6 +4,8 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, w
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { questionAnswerMessage, questionsCancelledWakeMessage, type InteractionRequest } from "@frizz/shared"
+import { deriveWaitStatus, githubWithRunReadings } from "./board.ts"
+import { runWatchLiveKeys } from "./awaiting.ts"
 import { ANSWER_IN_FLIGHT_EXCUSAL_MS, DELIVERY_IN_FLIGHT_SPIN_MS, answerAwaitingDelivery, deriveDeliveryInFlight, answersInFlight, answersReceivedAt, wakeQuestionAnswer, appServerTurnStalled, createBoard, deriveAwaitingBackground, deriveNeedsYou, degradeIfAwaitingAnswer, degradeIfNoTranscript, fenceWatchViews, hasDeclaredWait, hasParkedTimerWatch, hasRegisteredBackgroundPark, isBoardRelevantFrizzPath, registeredDoneFence, resolveLimitPause, resolveSessionPermission, resolveSessionProfile, resolveSessionTitle, wakesOnItsOwn, type RegisteredWatch } from "./board.ts"
 import { Bus } from "./bus.ts"
 import { captureLogRecords } from "./logging.ts"
@@ -2906,4 +2908,42 @@ test("an armed monitor's row carries its description and events, not a cadence",
     lastEvent: { at: "2026-08-12T23:30:00.000Z", text: "ERROR disk full" },
   })
   assert.equal(view.command?.lastRun, undefined)
+})
+
+// A WORKFLOW RUN REGISTRATION IS A GITHUB ROW WITH SUBJECT "run" (2026-11-27), read from the run book by the
+// row's book key, named by its run (or its commit before a commit-form watch has found its run).
+test("a registered run watcher gets a github row with subject run, its reading and its workflow", () => {
+  const reading = { status: "in_progress" as const, workflow: "CI", runNumber: 41, attempt: 1, jobs: 46, done: 41, failing: [], held: [], polledAt: FENCE_AT }
+  const views = fenceWatchViews(
+    "t", parked({ kind: "run", value: "acme/app/actions/runs/900" }), FENCE_AT, {},
+    [
+      { target: "acme/app/actions/runs/900", kind: "run", createdAt: FENCE_AT, bookKey: "acme/app/actions/runs/900" },
+      { target: "acme/app@3f9e2c1", kind: "run", createdAt: FENCE_AT, workflow: "test.yml" },
+    ],
+    [], [], {}, [], { "acme/app/actions/runs/900": reading },
+  )
+  assert.deepEqual(views.map((v) => [v.id, v.subject, v.run?.done, v.workflow]), [
+    ["github:t:run:acme/app/actions/runs/900", "run", 41, undefined],
+    ["github:t:run:acme/app@3f9e2c1", "run", undefined, "test.yml"],
+  ])
+})
+
+// `status: working` counts a run as MOVING while it is queued or in progress — not while held on an
+// environment, not once completed — exactly as a PR's running CI counts and its approval gate does not.
+test("a running run spins a working park; a held or finished one does not", () => {
+  const rows = [{ kind: "run" as const, owner: "acme", repo: "app", number: 900, run_sha: null }]
+  const keys = runWatchLiveKeys(rows)
+  const nowMs = Date.parse(FENCE_AT) + 60_000
+  const fence = parked({ kind: "run", value: "acme/app/actions/runs/900" }, { kind: "status", value: "working" }, { kind: "for", value: "2h" })
+  const band = (status: "queued" | "in_progress" | "waiting" | "completed", over = {}) => deriveWaitStatus(
+    fence, "turn-idle", false, true, false, nowMs,
+    githubWithRunReadings({}, rows, { "acme/app/actions/runs/900": { status, jobs: 3, done: 1, failing: [], held: status === "waiting" ? ["npm"] : [], polledAt: FENCE_AT, ...over } }),
+    keys,
+  )
+  assert.equal(band("queued"), "working")
+  assert.equal(band("in_progress"), "working")
+  assert.equal(band("waiting"), "watching", "a hold does not move by itself")
+  assert.equal(band("completed", { conclusion: "failure" }), "watching")
+  const book = {}
+  assert.equal(githubWithRunReadings(book, rows, {}), book, "no reading leaves the book as it was, by identity")
 })

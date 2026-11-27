@@ -17,13 +17,15 @@ import type { BoardSnapshot, Settings } from "@frizz/shared"
 import { PR_WATCH_DEFAULT_FOR_MS, PR_WATCH_FOR_MAX_MS, PR_WATCH_MAX_ARMED } from "@frizz/shared"
 import type { BoardManager } from "./board.ts"
 import type { PrRef, PrProbe } from "./scheduler.ts"
+import type { RunProbe, RunRef } from "./github-run.ts"
+import { RUN_WATCH_FOR_MAX_MS } from "@frizz/shared"
 import { createRouter } from "./router.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
 import type { AppContext } from "./context.ts"
 import type { Project } from "./project.ts"
 import type { Tailer } from "./tailer.ts"
 
-function harness(opts: { probe?: (ref: PrRef) => PrProbe; probeIssue?: (ref: PrRef) => PrProbe } = {}) {
+function harness(opts: { probe?: (ref: PrRef) => PrProbe; probeIssue?: (ref: PrRef) => PrProbe; probeRun?: (ref: RunRef, workflow?: string) => RunProbe } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "frizz-pr-watch-rpc-"))
   const project: Project = { dir, id: "prw", name: "test", label: "test", stateDir: dir, cwdSlug: "test" }
   const storage = createStorage(join(dir, "ui.db"), "p")
@@ -48,6 +50,7 @@ function harness(opts: { probe?: (ref: PrRef) => PrProbe; probeIssue?: (ref: PrR
     // fictional, and the real probe would ask GitHub about it.
     probePr: async (ref: PrRef) => opts.probe?.(ref) ?? { ok: true as const },
     probeIssue: async (ref: PrRef) => opts.probeIssue?.(ref) ?? { ok: true as const },
+    probeRun: async (ref: RunRef, workflow?: string) => opts.probeRun?.(ref, workflow) ?? { ok: false as const, reason: "no probe in this test" },
   } as unknown as AppContext
   return {
     storage,
@@ -385,4 +388,111 @@ test("setting and cancelling a timer each refresh the board; a cancel that match
     await h.router.cancelOwnThreadTimer.handler({ input: { slug: "t", id: set.id } })
     assert.equal(h.refreshes(), before + 2)
   } finally { h.close() }
+})
+
+// ---- WORKFLOW RUN WATCHERS (`frizzctl watch-run`, 2026-11-27) ------------------------------------------
+const inProgress = (id = 900) => ({ id, nodeId: `WFR_${id}`, status: "in_progress", name: "CI", runNumber: 41, attempt: 1, url: `https://github.com/acme/app/actions/runs/${id}`, head: "3f9e2c1aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5" })
+
+test("run add: a run URL registers a run row under rnw_ with its node id, seeds its state, and is idempotent case-blind", async () => {
+  const asked: RunRef[] = []
+  const h = harness({ probeRun: (ref) => { asked.push(ref); return { ok: true, run: inProgress() } } })
+  try {
+    h.storage.upsertSession(row("t"))
+    const added = await h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "https://github.com/acme/app/actions/runs/900/job/5", for: "6h", kind: "run" } })
+    assert.equal(added.target, "acme/app/actions/runs/900")
+    assert.match(added.id, /^rnw_[0-9a-f]{12}$/)
+    assert.equal(added.alreadyArmed, false)
+    const [stored] = h.storage.listPrWatches("t", { armedOnly: true })
+    assert.deepEqual([stored.kind, stored.number, stored.run_node_id, stored.run_sha], ["run", 900, "WFR_900", null])
+    const view = added.watches.find((w) => w.id === added.id)!
+    assert.equal(view.kind, "run")
+    assert.equal(view.run?.status, "in_progress", "the registration's own reading is in the read-back before the first poll")
+    assert.equal(view.run?.workflow, "CI")
+    const again = await h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "ACME/App/actions/runs/900", for: "1h", kind: "run" } })
+    assert.equal(again.alreadyArmed, true)
+    assert.equal(again.id, added.id)
+    assert.equal(asked.length, 1, "a re-registration asks GitHub nothing")
+    assert.equal(h.storage.listPrWatches("t", { armedOnly: true }).length, 1)
+  } finally {
+    h.close()
+  }
+})
+
+test("run add: a run that already PASSED is refused; one that ended red is armed with its end recorded as told", async () => {
+  let run: ReturnType<typeof inProgress> & { conclusion?: string } = { ...inProgress(), status: "completed", conclusion: "success" }
+  const h = harness({ probeRun: () => ({ ok: true, run }) })
+  try {
+    h.storage.upsertSession(row("t"))
+    await assert.rejects(
+      h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app/actions/runs/900", for: "6h", kind: "run" } }),
+      /acme\/app\/actions\/runs\/900 \(CI #41\) already passed — there is nothing left to wait for/,
+    )
+    assert.equal(h.storage.listPrWatches("t", { armedOnly: true }).length, 0)
+    run = { ...inProgress(), status: "completed", conclusion: "failure" }
+    const added = await h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app/actions/runs/900", for: "6h", kind: "run" } })
+    const [stored] = h.storage.listPrWatches("t", { armedOnly: true })
+    assert.equal(JSON.parse(stored.cursor!).ended, "1:failure")
+    assert.equal(added.watches[0].run?.conclusion, "failure")
+  } finally {
+    h.close()
+  }
+})
+
+test("run add: a commit target needs --workflow, a run target refuses it, and the commit form stores the resolved sha and file", async () => {
+  const asked: { ref: RunRef; workflow?: string }[] = []
+  const h = harness({ probeRun: (ref, workflow) => { asked.push({ ref, workflow }); return { ok: true, sha: "3f9e2c1aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5", workflow: "test.yml" } } })
+  try {
+    h.storage.upsertSession(row("t"))
+    await assert.rejects(h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app@3f9e2c1", for: "2h", kind: "run" } }), /say which with `--workflow <file or name>`/)
+    await assert.rejects(h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app/actions/runs/900", for: "2h", kind: "run", workflow: "test.yml" } }), /`--workflow` goes with a commit target/)
+    await assert.rejects(h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app#391", for: "2h", kind: "run" } }), /is not a workflow run I can watch/)
+    await assert.rejects(h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app@3f9e2c1", kind: "run", workflow: "test.yml" } }), /`--for` is required/)
+    const added = await h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app@3f9e2c1", for: "2h", kind: "run", workflow: ".github/workflows/test.yml" } })
+    assert.equal(added.target, "acme/app@3f9e2c1", "named by its commit until the run is found")
+    const [stored] = h.storage.listPrWatches("t", { armedOnly: true })
+    assert.deepEqual([stored.number, stored.run_sha, stored.run_workflow, stored.run_node_id], [0, "3f9e2c1aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5", "test.yml", null])
+    assert.equal(added.watches[0].workflow, "test.yml")
+    const again = await h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app@3f9e2c1aa0", for: "2h", kind: "run", workflow: "test.yml" } })
+    assert.equal(again.alreadyArmed, true, "idempotent per commit and workflow, by any abbreviation")
+    assert.equal(asked.length, 1)
+    const other = await h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app@3f9e2c1", for: "2h", kind: "run", workflow: "lint.yml" } })
+    assert.equal(other.alreadyArmed, true, "the probe resolved lint.yml to test.yml here, so the late check finds the same watch")
+  } finally {
+    h.close()
+  }
+})
+
+test("run add: --for is clamped at 30d and the clamp reported; a probe failure is refused with the reason", async () => {
+  const h = harness({ probeRun: (ref) => "runId" in ref && ref.runId === 1 ? { ok: false, reason: "gh: Not Found (HTTP 404)" } : { ok: true, run: inProgress() } })
+  try {
+    h.storage.upsertSession(row("t"))
+    const before = Date.now()
+    const added = await h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app/actions/runs/900", for: "90d", kind: "run" } })
+    assert.equal(added.clampedFrom, "90d")
+    assert.ok(Date.parse(added.expiresAt) - before <= RUN_WATCH_FOR_MAX_MS + 5_000)
+    await assert.rejects(
+      h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app/actions/runs/1", for: "1h", kind: "run" } }),
+      /cannot be watched as a workflow run — Frizz could not read it: gh: Not Found \(HTTP 404\)\. Frizz polls with its OWN read-only GitHub sign-in/,
+    )
+  } finally {
+    h.close()
+  }
+})
+
+test("run watchers read back through activity by the string runs: takes, block done as a workflow run, and drop", async () => {
+  const h = harness({ probeRun: () => ({ ok: true, run: inProgress() }) })
+  try {
+    h.storage.upsertSession(row("t"))
+    const added = await h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app/actions/runs/900", for: "6h", kind: "run" } })
+    await h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "acme/app#391", for: "2h" } })
+    const activity = await h.router.listOwnThreadActivity.handler({ input: { slug: "t" } })
+    assert.deepEqual(activity.activity.map((a) => [a.kind, a.id]).sort(), [["pr", "acme/app#391"], ["run", "acme/app/actions/runs/900"]])
+    const done = await h.router.markOwnDone.handler({ input: { slug: "t", body: "- did it" } })
+    assert.deepEqual(done.blockingWatches.map((b) => b.what).sort(), ["pull request: acme/app#391", "workflow run: acme/app/actions/runs/900"])
+    const dropped = await h.router.dropOwnPrWatch.handler({ input: { slug: "t", id: added.id } })
+    assert.equal(dropped.dropped, true)
+    assert.deepEqual(dropped.watches.map((w) => w.kind), ["pull"])
+  } finally {
+    h.close()
+  }
 })

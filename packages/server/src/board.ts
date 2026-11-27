@@ -855,6 +855,22 @@ function hasParkedPrWatch(tele: SessionTelemetry | undefined, registered: Readon
   })
 }
 
+/** The PR book with this thread's own WORKFLOW RUNS added under their keys (awaiting.runWatchKeys), each in
+ *  the PR book's shape (awaiting.runReadingAsCi), so every rule that asks "is CI moving?" of a registered
+ *  watch reads a queued or running run as moving, a held one as the approval gate, and a finished one as
+ *  settled. The book itself when the thread watches no run with a reading. */
+export function githubWithRunReadings(
+  github: GithubStatusBook,
+  rows: readonly Pick<PrWatchRow, "kind" | "owner" | "repo" | "number" | "run_sha">[],
+  runBook: GithubRunStatusBook,
+): GithubStatusBook {
+  const entries = rows.flatMap((w) => {
+    const reading = w.kind === "run" && w.number > 0 ? runBook[runBookKey(w.owner, w.repo, w.number)] : undefined
+    return reading ? runWatchKeys(w).map((key) => [key, runReadingAsCi(reading)] as const) : []
+  })
+  return entries.length ? { ...github, ...Object.fromEntries(entries) } : github
+}
+
 // The awaiting-background event-snooze is armed for the CURRENT rest iff the captured rested_at still
 // equals the row's rested_at. rested_at only advances when the top-level turn comes to a NEW rest, so
 // any advance — the exact event of a sub-agent/shell returning and the worker acting on it — auto-clears
@@ -2143,11 +2159,7 @@ function sessionThreadView(
   // "is CI moving?" of every registered watch (heldByRunningChecks, deriveWaitStatus) read a queued or
   // running run as moving, a held one as the approval gate and a finished one as settled. The thread's
   // own runs only; a thread watching none reads the book it was given.
-  const runReadings = prWatchRows.flatMap((w) => {
-    const reading = w.kind === "run" && w.number > 0 ? runBook[runBookKey(w.owner, w.repo, w.number)] : undefined
-    return reading ? runWatchKeys(w).map((key) => [key, runReadingAsCi(reading)] as const) : []
-  })
-  if (runReadings.length) github = { ...github, ...Object.fromEntries(runReadings) }
+  github = githubWithRunReadings(github, prWatchRows, runBook)
   // This thread's ARMED TIMERS — what a `timers:` declaration is checked against, and rows on the
   // resting card's table beside the PRs and shells (maintainer 2026-08-24). Same per-thread lookup,
   // same ms→ISO mapping as the worker's own tool (router.armedTimerViews).

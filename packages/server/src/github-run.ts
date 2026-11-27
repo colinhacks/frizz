@@ -116,7 +116,7 @@ async function resolveWorkflowFile(owner: string, repo: string, workflow: string
   const all = Array.isArray(body?.workflows) ? body.workflows : []
   const hit = all.find((w) => typeof w.name === "string" && w.name.toLowerCase() === workflow.trim().toLowerCase())
   if (hit && typeof hit.path === "string") return { ok: true, file: workflowFileName(hit.path) }
-  const names = all.flatMap((w) => typeof w.path === "string" ? [workflowFileName(w.path)] : []).slice(0, 12)
+  const names = all.flatMap((w) => typeof w.path === "string" && workflowFileName(w.path) ? [workflowFileName(w.path)] : []).slice(0, 12)
   return { ok: false, reason: `no workflow named \`${workflow}\` in ${owner}/${repo}${names.length ? ` (its workflow files: ${names.join(", ")})` : ""}` }
 }
 
