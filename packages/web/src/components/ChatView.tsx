@@ -1301,22 +1301,6 @@ function VirtualizedThreadTranscript({
   const firstMessageKeyRef = useRef<string | undefined>(undefined)
   const anchorRestoreUntilRef = useRef(0)
   const openHoldFrameRef = useRef(0)
-  // A TRANSCRIPT THAT HAS UNMOUNTED NEVER TOUCHES THE SCROLLER AGAIN. The scroller is ThreadView's, and the
-  // phone's full-screen page keeps it for the next thread's transcript, which mounts in the same commit; this
-  // one's observers and listener are let go only after that commit, and in the gap they read the next
-  // thread's rows as this one's. Tail-follow then recorded the next thread's tail as this one's place:
-  // back on a thread left mid-way, the reader found its tail, 3 times in 6 on a stack (2026-11-27). Set
-  // in a layout effect, whose cleanup runs inside the commit, before any of those callbacks can; the
-  // opening's frames, which write the scroller too, are cancelled there for the same reason.
-  const aliveRef = useRef(true)
-  useLayoutEffect(() => {
-    aliveRef.current = true
-    return () => {
-      aliveRef.current = false
-      cancelAnimationFrame(openHoldFrameRef.current)
-    }
-  }, [])
-
   // Where a message row stands in the pane, and the next few mounted under it (see PrependAnchor).
   const readPrependAnchor = useCallback((rowKey: string): Omit<PrependAnchor, "index"> | null => {
     const scroller = transcriptRef.current
@@ -1335,6 +1319,22 @@ function VirtualizedThreadTranscript({
     })
     return { ...place(messages[at]), under }
   }, [transcriptRef])
+
+  // A TRANSCRIPT THAT HAS UNMOUNTED NEVER TOUCHES THE SCROLLER AGAIN. The scroller is ThreadView's, and the
+  // phone's full-screen page keeps it for the next thread's transcript, which mounts in the same commit; this
+  // one's observers and listener are let go only after that commit, and in the gap they read the next
+  // thread's rows as this one's. Tail-follow then recorded the next thread's tail as this one's place:
+  // back on a thread left mid-way, the reader found its tail, 3 times in 6 on a stack (2026-11-27). Set
+  // in a layout effect, whose cleanup runs inside the commit, before any of those callbacks can; the
+  // opening's frames, which write the scroller too, are cancelled there for the same reason.
+  const aliveRef = useRef(true)
+  useLayoutEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+      cancelAnimationFrame(openHoldFrameRef.current)
+    }
+  }, [])
 
   const requestEarlier = useCallback(() => {
     const scroller = transcriptRef.current
