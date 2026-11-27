@@ -16,7 +16,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { createGithubReviewFetcher } from "../packages/server/src/github-review.ts"
-import { failedJobStep, newestWorkflowRun, probeRunReadable } from "../packages/server/src/github-run.ts"
+import { failedJobStep, newestWorkflowRun, probeRunReadable, runAttemptStart } from "../packages/server/src/github-run.ts"
 import { runFrizzGh } from "../packages/server/src/github-credential.ts"
 
 const args = process.argv.slice(2)
@@ -88,6 +88,8 @@ for (const r of runs) {
   if (settled) check(JSON.stringify(restRed) === JSON.stringify(snapRed), "red jobs (by job id) agree with REST", `${snapRed.length} vs ${restRed.length}`)
   else check(snapRed.every((id) => restRed.includes(id)), "every red job the poll saw is red in REST", `${snapRed.length} seen`)
   check(snap.jobs.every((j) => Number.isSafeInteger(j.id) && j.name && j.url?.includes(`/actions/runs/${r.id}/job/${j.id}`)), "every job carries its id and its log link", `${snap.jobs.length} jobs`)
+  const restStarted = new Map(jobs.jobs.map((j) => [j.id, j.started_at]))
+  check(snap.jobs.every((j) => j.status === "QUEUED" || j.status === "PENDING" || j.status === "WAITING" || (j.startedAt && Date.parse(j.startedAt) === Date.parse(restStarted.get(j.id) ?? ""))), "every started job carries REST's started_at", `${snap.jobs.filter((j) => j.startedAt).length} with startedAt`)
   console.log(`      reading: ${snap.workflow} #${snap.runNumber} attempt ${snap.attempt}, ${snap.status}${snap.conclusion ? `/${snap.conclusion}` : ""}, ${snap.jobs.filter((j) => j.status === "COMPLETED").length}/${snap.jobTotal} done, ${snapRed.length} red, ${snap.deployments.length} held`)
   // The failed step a wake names, read the way the wake reads it, against REST's own step list.
   const red = jobs.jobs.find((j) => j.conclusion === "failure")
@@ -96,6 +98,31 @@ for (const r of runs) {
     const expected = red.steps?.find((s) => s.conclusion === "failure")?.name
     check(step === expected, "failed step of a red job matches REST", `${step} vs ${expected}`)
   }
+}
+
+// RE-RUNS: the attempt's own start, and attempt 1's check runs still listed under LATEST (2026-11-27).
+// denoland/deno 45975057189 is two attempts on one check suite; microsoft/vscode 46057412206 is a "re-run
+// failed jobs" whose LATEST list carries attempt 1's passed jobs.
+for (const [owner, repo, id] of [["denoland", "deno", 45975057189], ["microsoft", "vscode", 46057412206]]) {
+  console.log(`\n# re-run: ${owner}/${repo}/actions/runs/${id}`)
+  const restRun = await rest(`repos/${owner}/${repo}/actions/runs/${id}`)
+  const start = await runAttemptStart(owner, repo, id)
+  check(start?.attempt === restRun.run_attempt && start?.startedAtMs === Date.parse(restRun.run_started_at), "runAttemptStart is REST's run_attempt and run_started_at", start ? `${start.attempt} ${new Date(start.startedAtMs).toISOString()}` : "undefined")
+  check((start?.attempt ?? 0) > 1, "the run is past its first attempt")
+  const probe = await probeRunReadable({ owner, repo, runId: id })
+  const result = probe.ok ? await fetcher({ owner, repo, number: id, kind: "run", nodeId: probe.run.nodeId }) : undefined
+  const snap = result?.status === "ok" ? result.run : undefined
+  check(!!snap, "the batched fetcher reads it")
+  if (!snap || !start) continue
+  const earlier = snap.jobs.filter((j) => j.startedAt && Date.parse(j.startedAt) < start.startedAtMs)
+  const thisAttempt = await rest(`repos/${owner}/${repo}/actions/runs/${id}/attempts/${start.attempt}/jobs?per_page=100`)
+  const thisIds = new Set(thisAttempt.jobs.map((j) => j.id))
+  // A "re-run failed jobs" attempt keeps attempt 1's passed jobs: REST lists them under the new attempt with
+  // their old ids and start times. They are green, since every red job is re-run, and the poll's filter
+  // (scheduler.ts ofThisAttempt) drops only RED check runs that started before the attempt.
+  check(earlier.every((j) => !["FAILURE", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE"].includes((j.conclusion ?? "").toUpperCase())), "every check run that started before the attempt is green: a carried-over pass, never a red job", `${earlier.length} earlier`)
+  const own = snap.jobs.filter((j) => !(j.startedAt && Date.parse(j.startedAt) < start.startedAtMs))
+  check(own.every((j) => thisIds.has(j.id)), "every check run from the attempt's start on is one of its own jobs", `${own.length} of ${snap.jobs.length}`)
 }
 
 console.log("\n# commit form")

@@ -133,3 +133,20 @@ export async function failedJobStep(owner: string, repo: string, jobId: number):
     return undefined
   }
 }
+
+/** WHEN THE RUN'S CURRENT ATTEMPT STARTED — REST's `run_started_at`, with the attempt it belongs to. GraphQL
+ *  has no such field: `WorkflowRun.createdAt` is attempt 1's, and so is the check suite's. Measured
+ *  2026-11-27 on denoland/deno run 45975057189 (attempt 2: `run_started_at` 12:28:11Z, `createdAt` 09:36:03Z)
+ *  and microsoft/vscode run 46057412206 (attempt 2 of "re-run failed jobs": 92 check runs on the suite, 46
+ *  under LATEST, 18 of those started before `run_started_at`: attempt 1's passed jobs, which REST lists
+ *  under attempt 2 with their old ids, and all green, since every red job is re-run). Read once per
+ *  attempt change, never in the batched poll. Undefined when the read fails. */
+export async function runAttemptStart(owner: string, repo: string, runId: number): Promise<{ attempt: number; startedAtMs: number } | undefined> {
+  try {
+    const body = await ghApi(`repos/${owner}/${repo}/actions/runs/${runId}`) as { run_attempt?: unknown; run_started_at?: unknown }
+    const startedAtMs = Date.parse(String(body?.run_started_at ?? ""))
+    return Number.isSafeInteger(body?.run_attempt) && Number.isFinite(startedAtMs) ? { attempt: body.run_attempt as number, startedAtMs } : undefined
+  } catch {
+    return undefined
+  }
+}

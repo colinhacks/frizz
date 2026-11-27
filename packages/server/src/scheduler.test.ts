@@ -9,6 +9,7 @@ import { ANSWER_REOFFER_BACKOFF_MS, createScheduler, enqueueInterruptEndedWake, 
 import { createGithubReviewFetcher, type GithubReviewFetchResult } from "./github-review.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS } from "./wake-store.ts"
 import { applyRecord, newTailState, type Tailer, type SessionTelemetry, type FenceView, type TurnState, type BgShellView } from "./tailer.ts"
+import { GITHUB_RUN_STATUS_SETTING, readGithubRunStatusBook } from "./awaiting.ts"
 
 // ---- pure helpers ----
 
@@ -181,6 +182,9 @@ function harness(): Harness {
         // or three wakes to one thread inside a few clock minutes. The window and the merge have their
         // own cases, which set this explicitly — and one of them pins that production takes the constant.
         wakeQuietWindowMs: 0,
+        // A run watch's REST reads, inert unless a case gives its own: nothing here reaches GitHub.
+        fetchFailedStep: async () => undefined,
+        fetchAttemptStart: async () => undefined,
         ...over,
       })
     },
@@ -3734,4 +3738,62 @@ test("run-watch: a pass held by the quiet window under a `runs:` park is not joi
   await s.tick()
   assert.equal(corrections().length, 1)
   assert.match(corrections()[0].message, /`runs: \[acme\/app\/actions\/runs\/900\]` — NOT REGISTERED/)
+})
+
+// ---- review fixes (2026-11-27) ---------------------------------------------------------------------
+// `checkType: LATEST` is the newest check run per job NAME across attempts, and a re-run creates a job's
+// check run only once its `needs:` resolve. So after "Re-run all jobs" on a run whose `test` (needing
+// `build`) failed, attempt 2 reads `build` re-running beside attempt 1's red `test`, same id and all.
+test("run-watch: a re-run does not report the previous attempt's red job, still listed under LATEST, as newly red", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const s = h.make()
+  await pollRun(h, s, runSnap({ status: "COMPLETED", conclusion: "FAILURE", jobs: [runJob(11, "build", "COMPLETED", "SUCCESS"), runJob(12, "test", "COMPLETED", "FAILURE")], jobTotal: 2 }))
+  assert.equal(h.resumes.length, 1, "the red end")
+  // Re-run all: attempt 2 has a new `build`; `test` is still attempt 1's red check run.
+  await pollRun(h, s, runSnap({ attempt: 2, jobs: [runJob(21, "build"), runJob(12, "test", "COMPLETED", "FAILURE")], jobTotal: 2 }))
+  assert.equal(h.resumes.length, 1, "the stale red `test` is not news")
+  // `test` re-runs and fails again: a NEW check run, and that is news.
+  await pollRun(h, s, runSnap({ attempt: 2, jobs: [runJob(21, "build", "COMPLETED", "SUCCESS"), runJob(22, "test", "COMPLETED", "FAILURE"), runJob(23, "e2e")], jobTotal: 3 }))
+  assert.equal(h.resumes.length, 2)
+  assert.match(h.resumes[1].message, /1 job red while the run continues/)
+  assert.match(h.resumes[1].message, /job\/22/)
+  assert.doesNotMatch(h.resumes[1].message, /job\/12/)
+})
+
+// The same stale entry on a watch registered DURING attempt 2, which never saw attempt 1: only the
+// attempt's own start (REST `run_started_at`) tells the two apart.
+test("run-watch: registered on a later attempt, a red check run that started before the attempt is not reported, nor shown failing", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const start = h.clock.ms - 5 * 60_000
+  const asked: number[] = []
+  const s = h.make({ fetchAttemptStart: async (_o, _r, id) => { asked.push(id); return { attempt: 2, startedAtMs: start } } })
+  const stale = { ...runJob(12, "test", "COMPLETED", "FAILURE"), startedAt: iso(start - 3600_000) }
+  await pollRun(h, s, runSnap({ attempt: 2, jobs: [{ ...runJob(21, "build"), startedAt: iso(start + 10_000) }, stale], jobTotal: 2 }))
+  assert.equal(h.resumes.length, 0, "attempt 1's red `test` is not this attempt's news")
+  const book = readGithubRunStatusBook(h.storage.getSetting(GITHUB_RUN_STATUS_SETTING))
+  assert.deepEqual(Object.values(book).map((r) => r.failing), [[]], "and the chip does not show it failing")
+  await pollRun(h, s, runSnap({ attempt: 2, jobs: [{ ...runJob(21, "build", "COMPLETED", "FAILURE"), startedAt: iso(start + 10_000) }, stale], jobTotal: 2 }))
+  assert.equal(h.resumes.length, 1, "a red job of this attempt is")
+  assert.match(h.resumes[0].message, /job\/21/)
+  assert.doesNotMatch(h.resumes[0].message, /job\/12/)
+  assert.deepEqual(asked, [900], "the attempt's start is read once, not every poll")
+})
+
+// Two jobs that both declare `environment: production` in sequence (deploy, then smoke) hold on ONE
+// environment id twice in one attempt.
+test("run-watch: the same environment holding again after it was approved wakes again; a hold that stays pending does not", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const s = h.make()
+  await pollRun(h, s, runSnap({ status: "WAITING", deployments: [npmHold] }))
+  assert.equal(h.resumes.length, 1)
+  await pollRun(h, s, runSnap({ status: "WAITING", deployments: [npmHold] }))
+  assert.equal(h.resumes.length, 1, "still the same hold: not news")
+  await pollRun(h, s, runSnap({ status: "IN_PROGRESS", deployments: [] }))
+  assert.equal(h.resumes.length, 1, "approved: quiet")
+  await pollRun(h, s, runSnap({ status: "WAITING", deployments: [npmHold] }))
+  assert.equal(h.resumes.length, 2, "the next job holds on the same environment: a second wake")
+  assert.match(h.resumes[1].message, /is WAITING on the npm environment/)
 })

@@ -161,7 +161,9 @@ export interface GithubIssueSnapshot {
 
 /** One job of a watched workflow run, from its check suite's check runs (the GitHub Actions job is the
  *  check run, one id for both). Status and conclusion as GitHub spells them, uppercase. */
-export interface GithubRunJob { id: number; name: string; status: string; conclusion?: string; url?: string }
+/** One job, as its check run. `startedAt` is what tells a job of THIS attempt from one GitHub still lists
+ *  under `checkType: LATEST` from an earlier attempt (see scheduler.ts evalRunWatch). */
+export interface GithubRunJob { id: number; name: string; status: string; conclusion?: string; url?: string; startedAt?: string }
 
 /** One environment a run waits on (`pendingDeploymentRequests`): its name and id, who may approve it,
  *  whether the account Frizz reads with can, and a wait timer in minutes (0 for none). */
@@ -439,6 +441,7 @@ export function parseGithubRunSnapshot(node: unknown): GithubRunSnapshot | undef
       status: r.status,
       ...(typeof r.conclusion === "string" && r.conclusion ? { conclusion: r.conclusion as string } : {}),
       ...(typeof r.detailsUrl === "string" && r.detailsUrl ? { url: r.detailsUrl as string } : {}),
+      ...(typeof r.startedAt === "string" && r.startedAt ? { startedAt: r.startedAt as string } : {}),
     }]
   })
   const total = Number(runs?.totalCount)
@@ -507,7 +510,7 @@ function buildQuery(refs: GithubReviewRef[]): { query: string; variables: Record
           } }
           checkSuite {
             status conclusion commit { oid }
-            checkRuns(first: ${RUN_JOB_CAP}, filterBy: { checkType: LATEST }) { totalCount nodes { databaseId name status conclusion detailsUrl } }
+            checkRuns(first: ${RUN_JOB_CAP}, filterBy: { checkType: LATEST }) { totalCount nodes { databaseId name status conclusion detailsUrl startedAt } }
           }
         }
       }`)

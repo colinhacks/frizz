@@ -103,6 +103,7 @@ test("the batched fetcher asks for a run by node id beside a PR in ONE request, 
   assert.match(sent[0].query, /ref0: node\(id: \$node0\)/)
   assert.match(sent[0].query, /checkRuns\(first: 100, filterBy: \{ checkType: LATEST \}\)/)
   assert.doesNotMatch(sent[0].query, /steps/, "no steps in the batched query")
+  assert.match(sent[0].query, /detailsUrl startedAt/, "each job's start, which tells an earlier attempt's job from this one's")
   assert.equal(sent[0].variables.node0, "WFR_kwLOAZ7xs88AAAAKuNiFPA")
   assert.equal(run.status, "ok")
   assert.equal(run.status === "ok" && run.run?.conclusion, "FAILURE")

@@ -32,7 +32,7 @@ import {
   type GithubRunSnapshot,
 } from "./github-review.ts"
 import { isNoisePrActivity } from "./pr-watch-noise.ts"
-import { failedJobStep, newestWorkflowRun, runCommitTarget, runTarget, type RunProbeRun } from "./github-run.ts"
+import { failedJobStep, newestWorkflowRun, runAttemptStart, runCommitTarget, runTarget, type RunProbeRun } from "./github-run.ts"
 
 import { githubSignedIn, runFrizzGh } from "./github-credential.ts"
 
@@ -1474,6 +1474,9 @@ export interface SchedulerDeps {
   findWorkflowRun?: (owner: string, repo: string, workflow: string, sha: string) => Promise<RunProbeRun | undefined>
   /** The step a red job failed at, read when a run wake names the job (github-run.failedJobStep). */
   fetchFailedStep?: (owner: string, repo: string, jobId: number) => Promise<string | undefined>
+  /** When a run's current attempt started, with that attempt's number (github-run.runAttemptStart). Read
+   *  once per attempt past the first; undefined when the read fails. */
+  fetchAttemptStart?: (owner: string, repo: string, runId: number) => Promise<{ attempt: number; startedAtMs: number } | undefined>
   // SOURCE 13's runner and gate (command-watch.ts), bound to this project. Absent ⇒ no command watch is
   // ever RUN (expiry still settles and wakes), which is what a test that is not about them wants.
   commandWatches?: CommandWatchService
@@ -1589,6 +1592,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const fetchGithubReview = deps.fetchGithubReview ?? createGithubReviewFetcher({ now })
   const findWorkflowRun = deps.findWorkflowRun ?? newestWorkflowRun
   const fetchFailedStep = deps.fetchFailedStep ?? failedJobStep
+  const fetchAttemptStart = deps.fetchAttemptStart ?? runAttemptStart
   const log = deps.log ?? ((m: string) => frizzLog.info("scheduler", m))
   const tickMs = deps.tickMs ?? 10_000
   const deliveryLeaseMs = Math.max(1, deps.deliveryLeaseMs ?? 30_000)
@@ -4181,10 +4185,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     report: number
     /** The attempt the stamps below belong to. */
     attempt?: number
-    /** Red job ids already reported in this attempt. */
+    /** Red check-run ids already seen, across every attempt: a re-run job is a NEW check run, so an id seen
+     *  red once is never news again, even when GitHub still lists it under the next attempt. */
     red: number[]
-    /** Environments (id, or name when GitHub gave none) whose hold was already reported in this attempt. */
+    /** Environments (id, or name when GitHub gave none) holding NOW whose hold was already reported. A key
+     *  leaves once GitHub stops listing it as pending, so the same environment holding again wakes again. */
     holds: string[]
+    /** When `attempt` started (REST `run_started_at`, epoch ms), read once for an attempt past the first;
+     *  `null` when that read failed, so it is not asked again every minute. */
+    attemptStart?: number | null
     /** `<attempt>:<conclusion>` of the end already reported — or, seeded at registration, already told. */
     ended?: string
     /** A commit-form watch already said no run has started. */
@@ -4215,6 +4224,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         ...(Number.isFinite(c.attempt) ? { attempt: Number(c.attempt) } : {}),
         red: Array.isArray(c.red) ? c.red.filter((x: unknown): x is number => Number.isFinite(x)) : [],
         holds: Array.isArray(c.holds) ? c.holds.filter((x: unknown): x is string => typeof x === "string") : [],
+        ...(Number.isFinite(c.attemptStart) || c.attemptStart === null ? { attemptStart: c.attemptStart as number | null } : {}),
         ...(typeof c.ended === "string" ? { ended: c.ended } : {}),
         ...(c.noRun === true ? { noRun: true } : {}),
         ...(held ? { held } : {}),
@@ -4225,7 +4235,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   /** The run book's reading of one snapshot — what the chip and `watch-run list` show. */
-  function runReading(snap: GithubRunSnapshot, nowMs: number): GithubRunStatus {
+  function runReading(snap: GithubRunSnapshot, nowMs: number, attemptStartMs?: number | null): GithubRunStatus {
     const status = snap.status === "COMPLETED" ? "completed" : snap.status === "IN_PROGRESS" ? "in_progress"
       : snap.status === "WAITING" ? "waiting" : "queued"
     return {
@@ -4238,7 +4248,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       ...(snap.head ? { head: snap.head } : {}),
       jobs: snap.jobTotal,
       done: snap.jobs.filter((j) => j.status === "COMPLETED").length,
-      failing: snap.jobs.filter(isRedRunJob).map((j) => j.name).slice(0, 8),
+      failing: snap.jobs.filter((j) => isRedRunJob(j) && ofThisAttempt(j, attemptStartMs)).map((j) => j.name).slice(0, 8),
       held: snap.deployments.filter((d) => d.reviewers.length > 0).map((d) => d.environment).slice(0, 8),
       polledAt: new Date(nowMs).toISOString(),
     }
@@ -4246,6 +4256,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   function isRedRunJob(j: GithubRunJob): boolean {
     return j.status === "COMPLETED" && RED_RUN_JOB.has((j.conclusion ?? "").toUpperCase())
+  }
+
+  /** A JOB OF THE CURRENT ATTEMPT, as far as the poll can tell. `checkType: LATEST` is the newest check run
+   *  per job NAME across attempts, and a re-run creates a job's check run only once its `needs:` resolve, so
+   *  until then the previous attempt's run of it is still listed: after "Re-run all jobs" on a run whose
+   *  `test` (needing `build`) failed, attempt 2 reads `build` re-running beside attempt 1's red `test`. A
+   *  check run that started before the attempt did belongs to an earlier one. */
+  function ofThisAttempt(j: GithubRunJob, attemptStartMs: number | null | undefined): boolean {
+    if (!attemptStartMs || !j.startedAt) return true
+    const started = Date.parse(j.startedAt)
+    return !Number.isFinite(started) || started >= attemptStartMs
   }
 
   const holdKey = (h: { environmentId?: number; environment: string }): string => String(h.environmentId ?? h.environment)
@@ -4287,7 +4308,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // A RE-RUN STARTS OVER, QUIETLY: a new attempt, or the run leaving COMPLETED on the same one (an
     // approved `action_required` run). The per-attempt stamps reset and nothing is said.
     const restarted = cursor.attempt !== undefined && (cursor.attempt !== attempt || (cursor.ended !== undefined && !completed))
-    const base = restarted || cursor.attempt === undefined ? { red: [] as number[], holds: [] as string[], ended: undefined as string | undefined } : cursor
+    // The red ids carry over a restart (see RunWatchCursor.red); the holds and the end belong to the attempt.
+    const base = restarted || cursor.attempt === undefined ? { red: cursor.red, holds: [] as string[], ended: undefined as string | undefined } : cursor
+    // WHEN THIS ATTEMPT STARTED, for an attempt past the first: what tells its jobs from the ones GitHub still
+    // lists from the attempt before (ofThisAttempt). Kept for the attempt it was read for.
+    let attemptStart = cursor.attempt === attempt ? cursor.attemptStart : undefined
+    if (attempt > 1 && attemptStart === undefined) {
+      const read = await fetchAttemptStart(w.owner, w.repo, w.number).catch(() => undefined)
+      attemptStart = read && read.attempt === attempt ? read.startedAtMs : null
+    }
+    if (attemptStart !== undefined) publishGithubRunStatus(deps.storage, runBookKey(w.owner, w.repo, w.number), runReading(snap, nowMs, attemptStart))
     let waiting = undeliveredPrWatchReport(row.slug, w.id)
     let held = waiting ? cursor.held : undefined
     // A WAITING REPORT ABOUT AN ATTEMPT THE RUN HAS LEFT comes off, as a PR's verdict on a replaced commit
@@ -4298,7 +4328,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       waiting = undefined
       held = undefined
     }
-    const redJobs = snap.jobs.filter(isRedRunJob)
+    const redJobs = snap.jobs.filter((j) => isRedRunJob(j) && ofThisAttempt(j, attemptStart))
     const seenRed = new Set(base.red)
     // Red jobs and holds are MID-RUN news only: once the run has completed its end says them, and an end
     // already reported (or told at registration) means there is nothing left to add.
@@ -4310,7 +4340,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const stamps = {
       attempt,
       red: [...new Set([...base.red, ...redJobs.map((j) => j.id)])],
-      holds: [...new Set([...base.holds, ...pendingHolds.map(holdKey)])],
+      // Only what is pending NOW: an environment GitHub no longer lists is forgotten, so a second hold on it
+      // (a deploy job, then a smoke job, both `environment: production`) wakes the worker again.
+      holds: pendingHolds.map(holdKey),
+      ...(attemptStart !== undefined ? { attemptStart } : {}),
     }
     const common = { owner: w.owner, repo: w.repo, runId: w.number, watchId: w.id, ...(snap.workflow ? { workflow: snap.workflow } : {}), ...(snap.runNumber !== undefined ? { runNumber: snap.runNumber } : {}) }
 
