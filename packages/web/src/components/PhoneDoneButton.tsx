@@ -4,7 +4,7 @@ import type { CompletionHold, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
 import { leaveFiledThread, markDoneAndAdvance } from "../lib/mobileTriage.ts"
-import { completionHoldCanKeepRunning } from "../lib/threadLifecycle.ts"
+import { completionHoldCanSnooze } from "../lib/threadLifecycle.ts"
 import { CompletionHoldBody } from "./CompletionHoldBody.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 
@@ -34,8 +34,8 @@ export function PhoneDoneButton({ thread, compact }: { thread: ThreadView; compa
     if (outcome.kind !== "done") setPending(false)
   }
 
-  const canKeepRunning = completionHoldCanKeepRunning(hold?.hold, thread)
-  async function keepRunning() {
+  const canSnooze = completionHoldCanSnooze(hold?.hold, thread)
+  async function snoozeUntilActivity() {
     setPending(true)
     try {
       await rpc.snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
@@ -78,25 +78,17 @@ export function PhoneDoneButton({ thread, compact }: { thread: ThreadView; compa
         className="w-[390px] max-w-[92vw]"
         footer={
           <>
-            {canKeepRunning ? (
+            {/* No Cancel, as on the desktop's dialog (ThreadLifecycle StateButton): the × closes it. */}
+            {canSnooze && (
               <button
                 type="button"
-                data-hold-keep-running
+                data-hold-snooze
                 disabled={pending}
-                onClick={() => void keepRunning()}
+                onClick={() => void snoozeUntilActivity()}
+                // `pb-0.5` on both: the 14px label sat 0.81px below the 40px box's centre (ink-align, 2026-11-24).
                 className="button-outline h-[40px] rounded-md px-4 pb-0.5 text-[14px] text-fg/80 outline-none transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-45"
               >
-                Keep running
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={pending}
-                onClick={() => setHold(null)}
-                // `pb-0.5` on both: the 14px label sat 0.81px below the 40px box's centre (ink-align, 2026-11-24).
-                className="button-outline h-[40px] rounded-md px-4 pb-0.5 text-[14px] text-muted outline-none disabled:opacity-45"
-              >
-                Cancel
+                Snooze until activity
               </button>
             )}
             <button

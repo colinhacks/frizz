@@ -151,7 +151,7 @@ export function completionHoldSummary(hold: CompletionHold | undefined): Complet
 // server's `snoozeAwaitingBackground` can take the thread out of the queue while that background work
 // keeps running. False while the parent turn itself is executing, cut off, unobservable, or already
 // event-snoozed.
-export function completionHoldCanKeepRunning(
+export function completionHoldCanSnooze(
   hold: CompletionHold | undefined,
   thread?: Pick<ThreadView, "bgSnoozed">,
 ): boolean {

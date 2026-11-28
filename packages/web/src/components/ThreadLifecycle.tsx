@@ -3,7 +3,7 @@ import { Check, Loader2 } from "lucide-react"
 import type { CompletionHold, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
-import { threadLifecycleAvailability, completionArchivesImmediately, completionHoldCanKeepRunning } from "../lib/threadLifecycle.ts"
+import { threadLifecycleAvailability, completionArchivesImmediately, completionHoldCanSnooze } from "../lib/threadLifecycle.ts"
 import { markArchived, clearArchived } from "../lib/optimisticArchive.ts"
 import { isPinned, settleCompletion } from "../lib/completionPins.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
@@ -227,8 +227,8 @@ export function StateButton({
     setUnpinAskOpen(false)
     complete(false, canOptimistic)
   }
-  const canKeepRunning = completionHoldCanKeepRunning(hold, thread)
-  const keepRunning = () => {
+  const canSnooze = completionHoldCanSnooze(hold, thread)
+  const snoozeUntilActivity = () => {
     setPending(true)
     rpc
       .snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
@@ -283,26 +283,22 @@ export function StateButton({
         // should be filed as done at all (lib/threadLifecycle.ts completionHoldSummary).
         title={hold?.cutOff ? "Mark an unfinished thread done?" : "End this session?"}
         className="w-[390px] max-w-[92vw]"
+        // No Cancel: the × beside the title already closes it (maintainer 2026-11-24: "You don't need
+        // 'Cancel' when the X is right there"). A resting thread whose own sub-agents or shells still run
+        // is offered the other real answer, the Snooze menu's "Until activity" park, so it can leave the
+        // queue without ending that work. Mark as done stays the default either way: Enter answers the
+        // question the title asks, whichever buttons sit beside it.
         footer={
           <>
-            {canKeepRunning ? (
+            {canSnooze && (
               <button
                 type="button"
-                data-hold-keep-running
+                data-hold-snooze
                 disabled={pending}
-                onClick={keepRunning}
+                onClick={snoozeUntilActivity}
                 className="button-outline rounded-md px-3 py-1.5 text-[12px] text-fg/80 outline-none transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-45"
               >
-                Keep running
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={pending}
-                onClick={() => setConfirmOpen(false)}
-                className="button-outline rounded-md px-3 py-1.5 text-[12px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-45"
-              >
-                Cancel
+                Snooze until activity
               </button>
             )}
             <button
