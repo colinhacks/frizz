@@ -662,6 +662,39 @@ type VirtualThreadRow =
   | { key: string; kind: "queued"; message: ChatMessage; messageIndex: number; gap: number }
   | { key: "queued-send-now"; kind: "queued-send-now" }
 
+// THE GAP UNDER A ROW THAT IS NOT A MESSAGE. A message or fold row's gap is measured against the MESSAGE
+// above it (messageGap), and the first row of the list, with no message above it, opens at 0. But this list
+// also draws rows of its own between messages, and they pad only their top: a stack of question cards, the
+// sync banner. Under one of those the message seam is the wrong measure, and at the head of a window it was
+// none at all. The board's one-thread pane opens a queued thread at the human's last message, so a question
+// asked above that cut is drawn at the head, over the human's Answers card, and the two cards sat flush
+// against each other (maintainer 2026-11-29: "overlapping card error"). So every row kind says whether it
+// ends in a block of its own, and a row under one opens at least STEP below it. A Record over the kinds,
+// so a new kind of row has to answer before it compiles.
+const ENDS_IN_BLOCK: { [K in VirtualThreadRow["kind"]]: (row: Extract<VirtualThreadRow, { kind: K }>) => boolean } = {
+  // Cards, unless the stack holds none: it is mounted only to carry a Send, which a prompt box usually
+  // takes over, and then it draws nothing (RegisteredQuestionStack).
+  questions: (row) => row.questions.length > 0,
+  "settled-questions": (row) => row.questions.length > 0,
+  "transport-fallback": () => true,
+  // Its 40px band centres the Load earlier button, so the space under the button is part of the row.
+  "earlier-history": () => false,
+  // The rows below are measured against these by messageGap already, or come after every message and
+  // fold row and charge their own gaps (the runtime slot, the queued tail).
+  message: () => false,
+  fold: () => false,
+  "head-anchor": () => false,
+  interactions: () => false,
+  "runtime-status": () => false,
+  queued: () => false,
+  "queued-send-now": () => false,
+}
+function rowGapUnder(above: VirtualThreadRow | undefined, gap: number): number {
+  if (!above) return gap
+  const endsInBlock = ENDS_IN_BLOCK[above.kind] as (row: VirtualThreadRow) => boolean
+  return endsInBlock(above) ? Math.max(gap, STEP) : gap
+}
+
 // THE RUNTIME-STATUS LADDER — ONE slot at the transcript's end, nine mutually exclusive rungs, hardest
 // reading first, and ONE renderer for all of it.
 //
@@ -1062,9 +1095,11 @@ function VirtualizedThreadTranscript({
     }
     const before = questionGroups.byRow.get(-1)
     if (before) next.push({ key: "questions:head", kind: "questions", questions: before, send: questionGroups.sendRows.has(-1) })
+    // The gap a message or fold row opens with, against the ROW above it (rowGapUnder).
+    const under = (gap: number) => rowGapUnder(next[next.length - 1], gap)
     const pushMessage = (i: number, gap: number, message = messageRows[i].message) => {
       const row = messageRows[i]
-      next.push({ ...row, message, gap, kind: "message" as const })
+      next.push({ ...row, message, gap: under(gap), kind: "message" as const })
       // Answered before anything still open at the same slot was, so drawn above it.
       const settledGroup = settledByRow.get(i)
       if (settledGroup) next.push({ key: `settled-questions:${row.key}`, kind: "settled-questions", questions: settledGroup })
@@ -1119,7 +1154,7 @@ function VirtualizedThreadTranscript({
         continue
       }
       const counts = foldCounts(messages, { from: messageRows[i].messageIndex, to: fold.to, lead: leads.has(i - 1) ? fold.range.lead : undefined })
-      next.push({ key: fold.key, kind: "fold", ...counts, gap: i === 0 ? 0 : messageGap(messageRows[i - 1].message, FOLD_PROBE) })
+      next.push({ key: fold.key, kind: "fold", ...counts, gap: under(i === 0 ? 0 : messageGap(messageRows[i - 1].message, FOLD_PROBE)) })
       afterFold = true
       i = fold.end
     }
