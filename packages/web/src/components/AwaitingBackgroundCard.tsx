@@ -1482,6 +1482,13 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   const restVerbs = thread !== undefined && fence === undefined && steps.length === 0 && showsRestingCard(thread) && threadLifecycleAvailability(thread).snooze
   const parkedByWorker = restVerbs && thread.waitStatus === "watching"
   const snoozable = restVerbs && !parkedByWorker
+  // A CARD WHOSE `title:` IS ALL IT HAS DRAWS THAT HEADING ALONE, as a Done card with no body does: the
+  // title already says what the rest is, so AWAITING_NO_PROSE under it said less, and wrongly for the
+  // `needs_input` rest this usually is, which waits on the reader (maintainer 2026-11-29: "The waiting
+  // for an external update thing should show up a lot less").
+  if (title && !prose && steps.length === 0 && unrowed.length === 0 && groups.length === 0 && !hasUnrowedWork(work) && !restVerbs) {
+    return <TranscriptCard data-awaiting-background icon={Hourglass} kind={awaitingBackgroundKind(work, hints)} label={<span className="[overflow-wrap:anywhere]">{title}</span>} ruled={false} />
+  }
   return (
     // The SAME shell as every transcript card (TranscriptCard). This card stacks directly under an
     // awaiting fence card on a queue card, and it used to be a visibly different object there —
@@ -1523,7 +1530,8 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
         // lines, which never reach the reader — has no handoff to open on, and if it has no rows either
         // the card would be a bare heading. That is reachable only with nothing live to row — a
         // sub-agent's own transcript, or a park whose names have all just settled while their wake is on
-        // its way (AWAITING_NO_PROSE) — and the sentence below is what it says instead.
+        // its way (AWAITING_NO_PROSE) — and the sentence below is what it says instead. With a `title:` it
+        // never reaches here: the heading alone is that card (above).
         : groups.length === 0 && !hasUnrowedWork(work) && steps.length === 0 ? <p className={CARD_BODY}>{AWAITING_NO_PROSE}</p>
         : null}
       {steps.length > 0 && (stepsLive

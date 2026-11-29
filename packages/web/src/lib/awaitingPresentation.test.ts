@@ -6,6 +6,7 @@ import {
   AWAITING_NO_PROSE,
   awaitingDefersToQuestions,
   awaitingProseBlock,
+  awaitingStatesNothing,
   prWatchRefs,
   awaitingWaitClause,
   reasonSentence,
@@ -86,6 +87,20 @@ test("a fence with no reason still shows its body rather than carding blank", ()
   assert.equal(awaitingProseBlock(""), null)
   assert.equal(awaitingProseBlock("   "), null)
   assert.equal(AWAITING_NO_PROSE, "Waiting for an external update.")
+})
+
+// A FENCE THAT STATES NOTHING: no prose, no `title:`, no steps, no name of anything to wait on. Only those
+// three keys say nothing, and a machinery line left in the body is not prose either.
+test("a fence states nothing only when no line of it reaches the reader", () => {
+  const status = { kind: "status" as const, value: "needs_input" }
+  assert.equal(awaitingStatesNothing({ body: "", hints: [status] }), true)
+  assert.equal(awaitingStatesNothing({ body: "", hints: [status, { kind: "for", value: "1d" }] }), true)
+  assert.equal(awaitingStatesNothing({ body: "for: 2h", hints: [{ kind: "needs_input", value: "true" }] }), true)
+  assert.equal(awaitingStatesNothing({ body: "", hints: [] }), true)
+  assert.equal(awaitingStatesNothing({ body: "Three of five audits are in `audits/`.", hints: [status] }), false)
+  for (const kind of ["title", "step", "question", "shell", "agent", "timer", "pr", "issue", "run", "command", "thread"] as const) {
+    assert.equal(awaitingStatesNothing({ body: "", hints: [status, { kind, value: "x" }] }), false, `a \`${kind}\` hint states something`)
+  }
 })
 
 // THE RAIL'S WAIT CLAUSE. The sidebar row is a TITLE and nothing else (maintainer 2026-08-19), so what
