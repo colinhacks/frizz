@@ -1309,10 +1309,13 @@ function VirtualizedThreadTranscript({
   // fling, and drops a trackpad's momentum events for as long as they arrive, so the jump holds it with
   // `overflow-y: hidden` until the momentum is spent. The gutter stays reserved
   // (styles.css, `scrollbar-gutter: stable`), so nothing reflows, and a write of our own still scrolls it.
+  // And `overscroll-behavior-y: none` for as long: a wheel that starts while the scroller cannot scroll
+  // passes it by for the page, and macOS rubber-banded the whole app with every one (up to 8px down and
+  // back, replayed wheel events in headless Chromium, 2026-11-27).
   // A new gesture ends the hold at once: a touch, a press, or a wheel that turns or picks up again.
   const holdAgainstMomentum = useCallback((scroller: HTMLElement) => {
     momentumHoldRef.current?.()
-    const overflowY = scroller.style.overflowY
+    const { overflowY, overscrollBehaviorY } = scroller.style
     const started = performance.now()
     let lastWheel = started
     let lastDelta = Infinity
@@ -1323,6 +1326,7 @@ function VirtualizedThreadTranscript({
       scroller.removeEventListener("touchstart", release)
       scroller.removeEventListener("pointerdown", release)
       scroller.style.overflowY = overflowY
+      scroller.style.overscrollBehaviorY = overscrollBehaviorY
       if (momentumHoldRef.current === release) momentumHoldRef.current = null
     }
     const onWheel = (event: WheelEvent) => {
@@ -1344,6 +1348,7 @@ function VirtualizedThreadTranscript({
       } else timer = window.setTimeout(check, 16)
     }
     scroller.style.overflowY = "hidden"
+    scroller.style.overscrollBehaviorY = "none"
     scroller.addEventListener("wheel", onWheel, { passive: true })
     scroller.addEventListener("touchstart", release, { passive: true })
     scroller.addEventListener("pointerdown", release, { passive: true })
