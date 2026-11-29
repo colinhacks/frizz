@@ -100,7 +100,7 @@ import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STA
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { agentCompletionCall, subAgentCompletionOutcome } from "../lib/subAgentCompletion.ts"
 import { agentReading } from "../lib/agentReading.ts"
-import { awaitingDefersToQuestions, awaitingProseBlock } from "../lib/awaitingPresentation.ts"
+import { awaitingDefersToQuestions, awaitingProseBlock, awaitingStatesNothing } from "../lib/awaitingPresentation.ts"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ThreadLinks } from "./ThreadLinks.tsx"
 import { TRANSCRIPT_META_LABEL_CLASS, transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
@@ -2408,7 +2408,7 @@ const NONE_RESTATED: ReadonlySet<number> = new Set()
 function blankText(m: ChatMessage, text: string, staleAwaiting?: boolean, restingCardShown?: boolean): boolean {
   if (!m.fenceRefused && !staleAwaiting && !restingCardShown) {
     if (!text.includes("```awaiting")) return !text.trim()
-    return splitFenceBlocks(text).every((s) => s.kind === "fence" && s.fenceKind === "awaiting" && awaitingDefersToQuestions(s.hints) && !awaitingProseBlock(s.body))
+    return splitFenceBlocks(text).every((s) => s.kind === "fence" && s.fenceKind === "awaiting" && ((awaitingDefersToQuestions(s.hints) && !awaitingProseBlock(s.body)) || awaitingStatesNothing(s)))
   }
   // splitFenceBlocks already drops whitespace-only prose runs, so "every segment is an awaiting fence"
   // is the whole test. A ```done fence still draws its card and keeps the message visible.
@@ -2423,7 +2423,7 @@ function settledFenceDraws(hints: readonly AwaitingHint[]): boolean {
 // park draws only its prose (renderText).
 function signOffFenceDraws(m: ChatMessage, fence: { hints: readonly AwaitingHint[]; body: string }): boolean {
   if (!m.keptSignOff) return false
-  return (m.keptSignOff === "newest" && !(awaitingDefersToQuestions(fence.hints) || quietPark(fence.hints))) || awaitingProseBlock(fence.body) !== null
+  return (m.keptSignOff === "newest" && !(awaitingDefersToQuestions(fence.hints) || quietPark(fence.hints) || awaitingStatesNothing(fence))) || awaitingProseBlock(fence.body) !== null
 }
 // A `status: working` or `watching` fence: the server keeps such a rest in view only for the words it carries
 // (server sign-offs.ts), and its wait was never the human's to read, so a kept one draws its prose alone.
@@ -4315,7 +4315,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
         // awaiting card. A fence that names questions keeps only its prose, which is all it draws when it
         // is live, and so does a quiet park, kept since 2026-11-17 for its words alone (server sign-offs.ts).
         if (fseg.fenceKind === "awaiting" && staleAwaiting && !m.fenceRefused && !restingCardShown && m.keptSignOff) {
-          if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints)) {
+          if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingStatesNothing(fseg)) {
             const prose = awaitingProseBlock(fseg.body)
             if (prose) push(<ProseHtml key={`${keyBase}-f${fi}`} md={prose} />)
           } else push(<AwaitingBackgroundCard key={`${keyBase}-f${fi}`} fence={{ body: fseg.body, hints: fseg.hints }} />)
@@ -4330,6 +4330,9 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
           if (prose) push(<ProseHtml key={`${keyBase}-f${fi}`} md={prose} />)
           continue
         }
+        // …AND NEITHER DOES ONE THAT STATES NOTHING — `status: needs_input` alone, under a handoff written
+        // above it or beside a question still open (lib/awaitingPresentation awaitingStatesNothing).
+        if (fseg.fenceKind === "awaiting" && awaitingStatesNothing(fseg)) continue
         push(
           <FenceCard
             key={`${keyBase}-f${fi}`}

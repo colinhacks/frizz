@@ -176,13 +176,18 @@ test("the fence is a PARAMETER, so one card states a fence the board no longer h
 // A SUB-AGENT'S OWN TRANSCRIPT has no owning thread — no board row, so no rows and no verb — and a fence
 // still has to card there. It is one of the two places the card can have neither prose nor rows (the
 // other is a park whose names have all just settled), which is what the placeholder sentence is for: a
-// bare heading says less than a sentence does.
+// bare "Awaiting" says less than a sentence does. A worker's `title:` says more than either, so it alone
+// heads a card with nothing else to say.
 test("a card with no thread is still the card: its heading, no rows, no verb", () => {
   const bare = renderToStaticMarkup(createElement(AwaitingBackgroundCard, { fence: { body: "", hints: [{ kind: "title", value: "Three-platform CI run" }] } }))
   assert.match(bare.replace(/<[^>]+>/g, ""), /Three-platform CI run/)
   assert.match(bare, /data-awaiting-background/)
   assert.doesNotMatch(bare, /data-wait-kind/, "no thread, no live work, no rows")
   assert.doesNotMatch(bare, /Snooze/, "…and nothing to park")
+  // A `title:` that is all the card has is its heading alone, with no rule over an empty body
+  // (2026-11-29: the sentence said less than the title, and was wrong for a rest waiting on the reader).
+  assert.doesNotMatch(bare, /Waiting for an external update/)
+  assert.doesNotMatch(bare, /data-card-rule|card-md/, "no rule and no body under the heading")
   // Neither shape may card as blank.
   const empty = renderToStaticMarkup(createElement(AwaitingBackgroundCard, { fence: { body: "", hints: [] } })).replace(/<[^>]+>/g, "")
   assert.match(empty, /Awaiting/)

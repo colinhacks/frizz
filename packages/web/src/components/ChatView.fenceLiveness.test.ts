@@ -114,7 +114,7 @@ test("the empty-message predicates take the settled case", () => {
   const code = blank.replace(/^\s*\/\/.*$/gm, "")
   assert.match(code, /if \(!m\.fenceRefused && !staleAwaiting && !restingCardShown\) \{\n\s*if \(!text\.includes\("```awaiting"\)\) return !text\.trim\(\)/, "a settled fence must be stripped exactly as a refused one is")
   // …and a LIVE fence that names questions with no prose is as empty: renderText draws nothing for it.
-  assert.match(code, /awaitingDefersToQuestions\(s\.hints\) && !awaitingProseBlock\(s\.body\)/)
+  assert.match(code, /awaitingDefersToQuestions\(s\.hints\) && !awaitingProseBlock\(s\.body\)\) \|\| awaitingStatesNothing\(s\)/)
   // …except a settled fence that handed the human steps, or the newest sign-off's, which keeps its card
   // (renderText) — and is stripped again only when it is refused or the resting card states it.
   assert.match(code, /\(m\.fenceRefused \|\| restingCardShown \|\| !\(settledFenceDraws\(s\.hints\) \|\| signOffFenceDraws\(m, s\)\)\)/)
@@ -129,6 +129,18 @@ test("a fence that names questions renders its prose and no card", () => {
   assert.ok(branch >= 0, "the branch must exist")
   assert.ok(branch < render.indexOf("<FenceCard"), "it must come before the card push")
   assert.match(render.slice(branch), /^[^]*?const prose = awaitingProseBlock\(fseg\.body\)\n\s*if \(prose\) push\(<ProseHtml [^\n]*\/>\)\n\s*continue/)
+})
+
+// A FENCE THAT STATES NOTHING DRAWS NOTHING (maintainer 2026-11-29: "The waiting for an external update
+// thing should show up a lot less"). `status: needs_input` alone is the contract's own rest once the handoff
+// is written above the fence or a question is open, and it drew a heading over "Waiting for an external
+// update." — every such card on the boards that day. Skipped before the card push, as the questions case is.
+test("a fence that states nothing draws no card", () => {
+  const render = renderText()
+  const branch = render.indexOf('if (fseg.fenceKind === "awaiting" && awaitingStatesNothing(fseg)) continue')
+  assert.ok(branch >= 0, "the branch must exist")
+  assert.ok(branch > render.indexOf("(m.fenceRefused || staleAwaiting || restingCardShown)) continue"), "…after the settled skip, so it judges only a live fence")
+  assert.ok(branch < render.indexOf("<FenceCard"), "…and before the card push, so no slot is spent on it")
 })
 
 // A SETTLED STEPS FENCE KEEPS ITS CARD (2026-10-08, maintainer: "We need to continue showing the to do
@@ -159,9 +171,9 @@ test("the newest sign-off's settled fence keeps its card, with no thread behind 
   const branch = render.slice(keep, render.indexOf("continue", keep + render.slice(keep).indexOf("} else push(")))
   // …and so does a quiet park, which the server keeps only for its words (server sign-offs.ts).
   // An EARLIER sign-off's wait is over: it keeps its words and no card, so one rest draws one card.
-  assert.match(branch, /if \(m\.keptSignOff === "earlier" \|\| awaitingDefersToQuestions\(fseg\.hints\) \|\| quietPark\(fseg\.hints\)\) \{\n\s*const prose = awaitingProseBlock\(fseg\.body\)\n\s*if \(prose\) push\(<ProseHtml /)
+  assert.match(branch, /if \(m\.keptSignOff === "earlier" \|\| awaitingDefersToQuestions\(fseg\.hints\) \|\| quietPark\(fseg\.hints\) \|\| awaitingStatesNothing\(fseg\)\) \{\n\s*const prose = awaitingProseBlock\(fseg\.body\)\n\s*if \(prose\) push\(<ProseHtml /)
   assert.match(branch, /\} else push\(<AwaitingBackgroundCard key=\{`[^`]+`\} fence=\{\{ body: fseg\.body, hints: fseg\.hints \}\} \/>\)/, "no `thread`, so no rows and no verb")
-  assert.match(source, /function signOffFenceDraws\(m: ChatMessage, fence: \{ hints: readonly AwaitingHint\[\]; body: string \}\): boolean \{\n\s*if \(!m\.keptSignOff\) return false\n\s*return \(m\.keptSignOff === "newest" && !\(awaitingDefersToQuestions\(fence\.hints\) \|\| quietPark\(fence\.hints\)\)\) \|\| awaitingProseBlock\(fence\.body\) !== null\n\}/)
+  assert.match(source, /function signOffFenceDraws\(m: ChatMessage, fence: \{ hints: readonly AwaitingHint\[\]; body: string \}\): boolean \{\n\s*if \(!m\.keptSignOff\) return false\n\s*return \(m\.keptSignOff === "newest" && !\(awaitingDefersToQuestions\(fence\.hints\) \|\| quietPark\(fence\.hints\) \|\| awaitingStatesNothing\(fence\)\)\) \|\| awaitingProseBlock\(fence\.body\) !== null\n\}/)
   assert.match(source, /function quietPark\(hints: readonly AwaitingHint\[\]\): boolean \{\n\s*const status = awaitingStatus\(hints\)\n\s*return status === "working" \|\| status === "watching"\n\}/)
 })
 
