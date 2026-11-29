@@ -560,6 +560,14 @@ const ANCHOR_RESTORE_MS = 250
 // estimate, and markdown, code and images keep settling for several frames after mount.
 const OPEN_AT_MESSAGE_HOLD_MS = 900
 
+// How long "Jump to latest" holds the scroller against the momentum of the scroll it interrupted (see
+// holdAgainstMomentum): at least MIN, until the wheel has been quiet for QUIET, and never past MAX. A fling
+// whose scroller cannot scroll for 100ms has ended; a trackpad's momentum keeps arriving as wheel events
+// for as long as it lasts, a second or two on a hard flick.
+const JUMP_MOMENTUM_MIN_MS = 150
+const JUMP_MOMENTUM_QUIET_MS = 100
+const JUMP_MOMENTUM_MAX_MS = 2000
+
 // The air the virtualized transcript keeps above its first row and under its last.
 const TRANSCRIPT_PAD_PX = 20
 
@@ -1281,12 +1289,71 @@ function VirtualizedThreadTranscript({
   // in a layout effect, whose cleanup runs inside the commit, before any of those callbacks can; the
   // opening's frames, which write the scroller too, are cancelled there for the same reason.
   const aliveRef = useRef(true)
+  // The hold "Jump to latest" keeps against a scroll's leftover momentum, as the function that ends it.
+  // Ended with the transcript too: the scroller it froze is the one the next thread's transcript gets.
+  const momentumHoldRef = useRef<(() => void) | null>(null)
   useLayoutEffect(() => {
     aliveRef.current = true
     return () => {
       aliveRef.current = false
       cancelAnimationFrame(openHoldFrameRef.current)
+      momentumHoldRef.current?.()
     }
+  }, [])
+
+  // THE JUMP STOPS THE SCROLL IT INTERRUPTED. "Jump to latest" pressed while a trackpad flick or a touch
+  // fling is still carrying the reader up put them on the tail, and the momentum carried on from there: it
+  // is the browser's, not ours, and a programmatic scroll does not end it, so the reader landed on the tail
+  // and was carried straight back up (a headless touch fling jumped to the tail mid-flight came to rest
+  // 1,092px above it, 2026-11-28; jumpToLatestMomentum.e2e.test.ts). A scroller that cannot scroll ends a
+  // fling, and drops a trackpad's momentum events for as long as they arrive, so the jump holds it with
+  // `overflow-y: hidden` until the momentum is spent. The gutter stays reserved
+  // (styles.css, `scrollbar-gutter: stable`), so nothing reflows, and a write of our own still scrolls it.
+  // And `overscroll-behavior-y: none` for as long: a wheel that starts while the scroller cannot scroll
+  // passes it by for the page, and macOS rubber-banded the whole app with every one (up to 8px down and
+  // back, replayed wheel events in headless Chromium, 2026-11-27).
+  // A new gesture ends the hold at once: a touch, a press, or a wheel that turns or picks up again.
+  const holdAgainstMomentum = useCallback((scroller: HTMLElement) => {
+    momentumHoldRef.current?.()
+    const { overflowY, overscrollBehaviorY } = scroller.style
+    const started = performance.now()
+    let lastWheel = started
+    let lastDelta = Infinity
+    let timer = 0
+    const release = () => {
+      window.clearTimeout(timer)
+      scroller.removeEventListener("wheel", onWheel)
+      scroller.removeEventListener("touchstart", release)
+      scroller.removeEventListener("pointerdown", release)
+      scroller.style.overflowY = overflowY
+      scroller.style.overscrollBehaviorY = overscrollBehaviorY
+      if (momentumHoldRef.current === release) momentumHoldRef.current = null
+    }
+    const onWheel = (event: WheelEvent) => {
+      const delta = Math.abs(event.deltaY)
+      if (event.deltaY > 0 || delta > lastDelta * 1.5 + 2) return release()
+      lastWheel = performance.now()
+      lastDelta = delta
+    }
+    // A hold that runs out on its own leaves no reader gesture behind. Each wheel it dropped still reached
+    // the reader-intent listener, which opened the 700ms window that tells tail-follow the reader moved,
+    // so a running thread that grew in the ~600ms after the hold detached a reader sitting on the tail and
+    // brought "Jump to latest" back. The jump cleared that window for this reason, and the dropped
+    // momentum must not reopen it. A hold a new gesture ends keeps it: that gesture is the reader's.
+    const check = () => {
+      const now = performance.now()
+      if (now - started >= JUMP_MOMENTUM_MAX_MS || (now - started >= JUMP_MOMENTUM_MIN_MS && now - lastWheel >= JUMP_MOMENTUM_QUIET_MS)) {
+        readerScrollUntilRef.current = 0
+        release()
+      } else timer = window.setTimeout(check, 16)
+    }
+    scroller.style.overflowY = "hidden"
+    scroller.style.overscrollBehaviorY = "none"
+    scroller.addEventListener("wheel", onWheel, { passive: true })
+    scroller.addEventListener("touchstart", release, { passive: true })
+    scroller.addEventListener("pointerdown", release, { passive: true })
+    timer = window.setTimeout(check, 16)
+    momentumHoldRef.current = release
   }, [])
 
   const requestEarlier = useCallback(() => {
@@ -1489,19 +1556,42 @@ function VirtualizedThreadTranscript({
     })
   }, [alignToScreenTop, rows.length, slug, transcriptKey, virtualizer])
 
+  // A MOVE TO THE TAIL OUTRANKS EVERY HOLD IN FLIGHT: the opening landing, an anchor restore, and a "Load
+  // earlier" page still landing, whose restore would otherwise put the reader back on the row they had at the
+  // top once it arrived. "Jump to latest" and a reply's send both let go of them here, through one list, so a
+  // hold added later is let go for both or for neither. Each kept its own list until 2026-11-29, and the
+  // send's named the anchor restore alone: a reply sent inside a thread's 900ms opening hold was put back on
+  // the landing, 1,012px above it, under "Jump to latest" (a scripted worker on a stack; colinhacks/frizz#85
+  // had fixed the same for the button). The two still move the scroller their own ways, said at each.
+  const releaseHoldsForTail = useCallback(() => {
+    cancelAnimationFrame(openHoldFrameRef.current)
+    openHoldFrameRef.current = 0
+    openLandRef.current = null
+    pendingPrependAnchorRef.current = null
+    if (prependSettleRef.current) {
+      cancelAnimationFrame(prependSettleRef.current.frame)
+      prependSettleRef.current = null
+    }
+    anchorRestoreUntilRef.current = 0
+    readerScrollUntilRef.current = 0
+    setOpening(false)
+    followingTailRef.current = true
+    setAtEnd(true)
+  }, [])
+
   // A reply sent from the top of the queue's window lands below everything the reader has not scrolled to,
   // so the send takes them there. The stamp already standing when the thread opened is someone's old send.
+  // By the scroller's own height, never `scrollToEnd`: a send starts a turn, and that rows insert above
+  // the last one is what leaves the library's index-aimed reconcile on a stale row (see `anchorTo` above).
   const sentAtRef = useRef(sentAt)
   useEffect(() => {
     const changed = sentAt !== sentAtRef.current
     sentAtRef.current = sentAt
     const scroller = transcriptRef.current
     if (!changed || sentAt === undefined || !scroller) return
-    anchorRestoreUntilRef.current = 0
-    followingTailRef.current = true
-    setAtEnd(true)
+    releaseHoldsForTail()
     scroller.scrollTop = scroller.scrollHeight
-  }, [sentAt, transcriptRef])
+  }, [releaseHoldsForTail, sentAt, transcriptRef])
 
   // Where the reader is actually looking: the first row whose box reaches the pane top, and the offset
   // it sits at.
@@ -1611,6 +1701,14 @@ function VirtualizedThreadTranscript({
     // the scroll height this would reconcile against is a value in transit. Let the restore land, then
     // resume — and do NOT refresh the reader anchor from a position it is still correcting.
     if (performance.now() < anchorRestoreUntilRef.current) return
+    // A scroller "Jump to latest" holds is not the reader's to move (holdAgainstMomentum): what moves it is
+    // the momentum the jump interrupted, in the frame before the hold reaches the compositor. That frame
+    // read as the reader leaving the tail and left them under "Jump to latest", 44-116px up. Put it back.
+    if (momentumHoldRef.current) {
+      followingTailRef.current = true
+      const max = scroller.scrollHeight - scroller.clientHeight
+      if (max - scroller.scrollTop > 1) scroller.scrollTop = max
+    }
     const next = nextTailFollow({
       scrollTop: scroller.scrollTop,
       scrollHeight: scroller.scrollHeight,
@@ -1951,30 +2049,19 @@ function VirtualizedThreadTranscript({
         overlay={jumpOverlay}
         hidden={atEnd}
         onJump={() => {
-          // JUMP TO LATEST TAKES THE READER THERE AT ONCE, and outranks any hold in flight: the opening landing,
-          // an anchor restore, and a "Load earlier" page still landing, whose restore would otherwise put the
-          // reader back on the row they had at the top once it arrived. The button is
-          // portalled outside the scroller, so no reader-intent listener sees the press, and the opening
-          // landing's 900ms hold put the scroller back on the landing the next frame: a press while a thread
-          // at rest was opening did nothing. It was a SMOOTH jump until 2026-11-27, and a smooth scroll across
-          // rows still at their estimates restarts from rest each time one measures, because virtual-core's
-          // reconcile re-aims at the new end with another smooth `scrollTo`: 59-65 restarts and 5.5-6s to
-          // cross a 16,000px folded thread on a stack (colinhacks/frizz#85; openLanding.e2e.test.ts pins both).
-          cancelAnimationFrame(openHoldFrameRef.current)
-          openHoldFrameRef.current = 0
-          openLandRef.current = null
-          pendingPrependAnchorRef.current = null
-          if (prependSettleRef.current) {
-            cancelAnimationFrame(prependSettleRef.current.frame)
-            prependSettleRef.current = null
-          }
-          anchorRestoreUntilRef.current = 0
-          readerScrollUntilRef.current = 0
-          setOpening(false)
+          // JUMP TO LATEST TAKES THE READER THERE AT ONCE, and outranks any hold in flight (releaseHoldsForTail).
+          // The button is portalled outside the scroller, so no reader-intent listener sees the press, and the
+          // opening landing's 900ms hold put the scroller back on the landing the next frame: a press while a
+          // thread at rest was opening did nothing. It was a SMOOTH jump until 2026-11-27, and a smooth scroll
+          // across rows still at their estimates restarts from rest each time one measures, because
+          // virtual-core's reconcile re-aims at the new end with another smooth `scrollTo`: 59-65 restarts and
+          // 5.5-6s to cross a 16,000px folded thread on a stack (colinhacks/frizz#85; openLanding.e2e.test.ts
+          // pins both).
+          releaseHoldsForTail()
           readerMovedRef.current = true
-          followingTailRef.current = true
           tailHeightRef.current = -1
-          setAtEnd(true)
+          const scroller = transcriptRef.current
+          if (scroller) holdAgainstMomentum(scroller)
           virtualizer.scrollToEnd({ behavior: "instant" })
         }}
       />
