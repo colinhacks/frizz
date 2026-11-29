@@ -550,7 +550,7 @@ function onTranscriptControl(event: Event): boolean {
   return event.target instanceof Element && event.target.closest(TRANSCRIPT_CONTROL) !== null
 }
 
-// How long an anchor restore (a pin move, a head trim) owns the scroller while the rows it disturbed
+// How long the full-screen hand-off and a fold opening hold the reader's row while the rows they disturbed
 // settle. The settling lands on a ResizeObserver pass one or more frames after the commit, so the restore
 // has to outlive the commit — but it must stay far under READER_GESTURE_MS, since a reader who scrolls
 // during it should win the moment it ends.
@@ -664,6 +664,23 @@ function prependPageLanded(anchor: PrependAnchor, rows: readonly { key: string }
   if (at < 0) return false
   if (anchor.index < 0 || at < anchor.index) anchor.index = at
   return at > anchor.index
+}
+
+// One hold on the transcript's scroller (see claimScroller in VirtualizedThreadTranscript).
+type ScrollClaim = {
+  // What tail-follow does while it holds: stand ASIDE for a hold that is putting the reader somewhere, since
+  // the height it would reconcile against is in transit, or PIN the reader to the tail for one taking them there.
+  // A move to the tail ends an ASIDE hold and leaves a PIN one (releaseHoldsForTail).
+  tail: "aside" | "pin"
+  // Stops the hold: its frames, its listeners, and whatever it set on the scroller. Run once, by whichever
+  // comes first: the hold letting go, a newer claim, a move to the tail, or the unmount.
+  end: () => void
+  // Run on every commit while it holds, after the measuring pass (the opening landing).
+  onCommit?: () => void
+  // An earlier page's: the row kept under the reader's eye from the ask until it has settled…
+  prepend?: PrependAnchor
+  // …and the frames that hold it there once the page is in. `landedAt` is when the restore first saw the page.
+  settle?: { frame: number; landedAt: number | null }
 }
 
 type VirtualThreadRow =
@@ -1205,10 +1222,27 @@ function VirtualizedThreadTranscript({
     return next
   }, [beforeCursor, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, settledByRow, transportFallback, windowStart])
 
-  // The row a "load earlier" must keep under the reader's eye, from the moment it is asked for until the
-  // prepend's layout effect has put it back (see rangeExtractor below and the effect that consumes it).
-  // `index` is where that row stands in the list while the page is on its way (see prependPageLanded).
-  const pendingPrependAnchorRef = useRef<PrependAnchor | null>(null)
+  // THE SCROLLER HAS ONE OWNER AT A TIME. Every hold that writes the scroller across frames claims it here: a
+  // thread opening on its landing or its full-screen hand-off, a fold opening, an earlier page landing, and
+  // "Jump to latest" holding against momentum. A claim ends the one before it, and a move to the tail ends any
+  // that would keep the reader elsewhere (releaseHoldsForTail), so two holds never write the scroller at once
+  // and tail-follow has one thing to ask. Until 2026-11-29 each hold kept refs of its own, tail-follow checked
+  // three of them, and each move to the tail kept its own list of which to cancel: the send's named the anchor
+  // restore alone, so a reply sent inside a thread's 900ms opening hold was put back on the landing, 1,012px
+  // above it (colinhacks/frizz#90). The head trim's restore is the one writer that claims nothing (see there).
+  const claimRef = useRef<ScrollClaim | null>(null)
+  const claimScroller = useCallback((claim: ScrollClaim): ScrollClaim => {
+    const previous = claimRef.current
+    claimRef.current = claim
+    previous?.end()
+    return claim
+  }, [])
+  // Lets go of a claim if it still holds the scroller: one a newer claim replaced is over already.
+  const releaseClaim = useCallback((claim: ScrollClaim | null) => {
+    if (!claim || claimRef.current !== claim) return
+    claimRef.current = null
+    claim.end()
+  }, [])
   // WHERE THE READER LEFT THIS THREAD, if they moved in it and it has not moved since (lib/transcriptScrollMemory).
   // Only a thread at rest opens there: one whose turn is in flight opens on its tail, where the live line or
   // the prompt waiting on the human is, wherever the reader was.
@@ -1263,7 +1297,7 @@ function VirtualizedThreadTranscript({
     // which the head-trim restore anchors on instead, is the one kept.
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range)
-      const pending = pendingPrependAnchorRef.current
+      const pending = claimRef.current?.prepend
       let anchor = -1
       for (const key of pending ? [pending.rowKey, ...pending.under.map((place) => place.rowKey)] : []) {
         anchor = rows.findIndex((row) => row.key === key)
@@ -1343,8 +1377,6 @@ function VirtualizedThreadTranscript({
   // position — which is exactly the place a head trim has to put the reader back.
   const readerAnchorRef = useRef<{ rowKey: string; viewportTop: number } | null>(null)
   const firstMessageKeyRef = useRef<string | undefined>(undefined)
-  const anchorRestoreUntilRef = useRef(0)
-  const openHoldFrameRef = useRef(0)
   // Where a message row stands in the pane, and the next few mounted under it (see PrependAnchor).
   const readPrependAnchor = useCallback((rowKey: string): Omit<PrependAnchor, "index"> | null => {
     const scroller = transcriptRef.current
@@ -1369,20 +1401,17 @@ function VirtualizedThreadTranscript({
   // one's observers and listener are let go only after that commit, and in the gap they read the next
   // thread's rows as this one's. Tail-follow then recorded the next thread's tail as this one's place:
   // back on a thread left mid-way, the reader found its tail, 3 times in 6 on a stack (2026-11-27). Set
-  // in a layout effect, whose cleanup runs inside the commit, before any of those callbacks can; the
-  // opening's frames, which write the scroller too, are cancelled there for the same reason.
+  // in a layout effect, whose cleanup runs inside the commit, before any of those callbacks can; a hold's
+  // frames, which write the scroller too, end there for the same reason, and so does "Jump to latest"'s hold
+  // against momentum, since the scroller it froze is the one the next thread's transcript gets.
   const aliveRef = useRef(true)
-  // The hold "Jump to latest" keeps against a scroll's leftover momentum, as the function that ends it.
-  // Ended with the transcript too: the scroller it froze is the one the next thread's transcript gets.
-  const momentumHoldRef = useRef<(() => void) | null>(null)
   useLayoutEffect(() => {
     aliveRef.current = true
     return () => {
       aliveRef.current = false
-      cancelAnimationFrame(openHoldFrameRef.current)
-      momentumHoldRef.current?.()
+      releaseClaim(claimRef.current)
     }
-  }, [])
+  }, [releaseClaim])
 
   // THE JUMP STOPS THE SCROLL IT INTERRUPTED. "Jump to latest" pressed while a trackpad flick or a touch
   // fling is still carrying the reader up put them on the tail, and the momentum carried on from there: it
@@ -1397,21 +1426,24 @@ function VirtualizedThreadTranscript({
   // back, replayed wheel events in headless Chromium, 2026-11-27).
   // A new gesture ends the hold at once: a touch, a press, or a wheel that turns or picks up again.
   const holdAgainstMomentum = useCallback((scroller: HTMLElement) => {
-    momentumHoldRef.current?.()
+    let timer = 0
+    const claim = claimScroller({
+      tail: "pin",
+      end: () => {
+        window.clearTimeout(timer)
+        scroller.removeEventListener("wheel", onWheel)
+        scroller.removeEventListener("touchstart", release)
+        scroller.removeEventListener("pointerdown", release)
+        scroller.style.overflowY = overflowY
+        scroller.style.overscrollBehaviorY = overscrollBehaviorY
+      },
+    })
+    // Read once the claim is in: a hold from an earlier press has put back what it set.
     const { overflowY, overscrollBehaviorY } = scroller.style
+    const release = () => releaseClaim(claim)
     const started = performance.now()
     let lastWheel = started
     let lastDelta = Infinity
-    let timer = 0
-    const release = () => {
-      window.clearTimeout(timer)
-      scroller.removeEventListener("wheel", onWheel)
-      scroller.removeEventListener("touchstart", release)
-      scroller.removeEventListener("pointerdown", release)
-      scroller.style.overflowY = overflowY
-      scroller.style.overscrollBehaviorY = overscrollBehaviorY
-      if (momentumHoldRef.current === release) momentumHoldRef.current = null
-    }
     const onWheel = (event: WheelEvent) => {
       const delta = Math.abs(event.deltaY)
       if (event.deltaY > 0 || delta > lastDelta * 1.5 + 2) return release()
@@ -1436,8 +1468,7 @@ function VirtualizedThreadTranscript({
     scroller.addEventListener("touchstart", release, { passive: true })
     scroller.addEventListener("pointerdown", release, { passive: true })
     timer = window.setTimeout(check, 16)
-    momentumHoldRef.current = release
-  }, [])
+  }, [claimScroller, releaseClaim])
 
   const requestEarlier = useCallback(() => {
     const scroller = transcriptRef.current
@@ -1448,11 +1479,17 @@ function VirtualizedThreadTranscript({
       const rowKey = firstVisible?.dataset.transcriptRowKey
       const place = rowKey ? readPrependAnchor(rowKey) : null
       if (rowKey && place) {
-        pendingPrependAnchorRef.current = { ...place, index: rowsRef.current.findIndex((row) => row.key === rowKey) }
+        // Claimed from the ask, not the landing: `index` is where the row stands while the page is on its way
+        // (see prependPageLanded), and tail-follow must not reconcile a height the page is about to change.
+        const claim: ScrollClaim = claimScroller({
+          tail: "aside",
+          prepend: { ...place, index: rowsRef.current.findIndex((row) => row.key === rowKey) },
+          end: () => { if (claim.settle) cancelAnimationFrame(claim.settle.frame) },
+        })
       }
     }
     loadEarlier()
-  }, [loadEarlier, readPrependAnchor, transcriptRef])
+  }, [claimScroller, loadEarlier, readPrependAnchor, transcriptRef])
 
   // Put a message back at a given HEIGHT ON SCREEN — window coordinates, not an offset within the
   // scroller, because the hand-off measured the reader's place in a surface whose scroller starts
@@ -1476,8 +1513,6 @@ function VirtualizedThreadTranscript({
   // The rows as the newest commit has them: the opening landing outlives the render it began in.
   const rowsRef = useRef(rows)
   useLayoutEffect(() => { rowsRef.current = rows })
-  // The landing while it holds, for the commits in between its frames (see the pass after the measuring one).
-  const openLandRef = useRef<(() => void) | null>(null)
 
   useLayoutEffect(() => {
     if (!transcriptKey || rows.length === 0 || initialTranscriptKeyRef.current === transcriptKey) return
@@ -1489,9 +1524,8 @@ function VirtualizedThreadTranscript({
     // count moves (the status row, a question's card) and returns at once, because the key is the same. So
     // it has no cleanup: until 2026-11-18 the landing waited a frame and the cleanup cancelled that frame,
     // which left a thread whose row count moved inside it with no landing at all, on its tail (read off
-    // the code, never caught on a stack).
-    cancelAnimationFrame(openHoldFrameRef.current)
-    openHoldFrameRef.current = 0
+    // the code, never caught on a stack). Each hold below claims the scroller, which ends a hold from the
+    // transcript before.
     // THE FULLSCREEN HAND-OFF. The door records which message the reader had at the top of the card or
     // drawer it was pressed in (lib/fullscreenHandoff); land on THAT instead of the tail, so expanding a
     // thread reads as the same page getting bigger rather than a jump to the end of a conversation the
@@ -1528,7 +1562,6 @@ function VirtualizedThreadTranscript({
       tailReadyRef.current = true
       if (placed) readerAnchorRef.current = placed
       const until = performance.now() + OPEN_AT_MESSAGE_HOLD_MS
-      anchorRestoreUntilRef.current = until
       // Where a row is now, as an offset into the content: null while the virtualizer has not mounted it.
       const topOf = (scroller: HTMLElement, key: string | undefined) => {
         if (key === undefined) return undefined
@@ -1569,14 +1602,26 @@ function VirtualizedThreadTranscript({
         setAtEnd(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= TAIL_FOLLOW_PX)
       }
       // Then every frame while the rows around the landing correct from their estimates: nothing above it
-      // has ever been measured on a cold open. A touch on the scroller ends the hold at once.
+      // has ever been measured on a cold open. A touch on the scroller ends the hold at once. And on every
+      // commit in between its frames too (see the pass after the measuring one).
+      let frame = 0
+      const claim = claimScroller({
+        tail: "aside",
+        onCommit: () => {
+          const scroller = transcriptRef.current
+          if (scroller) land(scroller)
+        },
+        end: () => {
+          cancelAnimationFrame(frame)
+          setOpening(false)
+        },
+      })
+      // Again, when this claim has just ended a landing from the transcript before.
+      setOpening(true)
       const hold = () => {
         const scroller = transcriptRef.current
         if (performance.now() >= until || performance.now() < readerScrollUntilRef.current) {
-          if (anchorRestoreUntilRef.current === until) anchorRestoreUntilRef.current = 0
-          openHoldFrameRef.current = 0
-          openLandRef.current = null
-          setOpening(false)
+          releaseClaim(claim)
           // A thread shorter than the pane, or one whose landing clamps at the bottom, IS at its tail — so
           // say so, or "Jump to latest" would sit over a reader who is already there until something else
           // happened to re-run the tail reconciliation.
@@ -1591,18 +1636,24 @@ function VirtualizedThreadTranscript({
         // transcript was already loaded): its ref is set after this effect has run, so the hold waits for
         // it rather than ending. Ending there handed such a thread to tail-follow.
         if (scroller) land(scroller)
-        openHoldFrameRef.current = requestAnimationFrame(hold)
-      }
-      openLandRef.current = () => {
-        const scroller = transcriptRef.current
-        if (scroller) land(scroller)
+        frame = requestAnimationFrame(hold)
       }
       hold()
       return
     }
     setOpening(false)
-    openHoldFrameRef.current = requestAnimationFrame(() => {
-      openHoldFrameRef.current = 0
+    // Until its first frame the transcript is on its tail, where every transcript starts. A claim that ends
+    // this one before that frame still leaves the transcript past its opening.
+    let frame = 0
+    const start = claimScroller({
+      tail: "pin",
+      end: () => {
+        cancelAnimationFrame(frame)
+        tailReadyRef.current = true
+      },
+    })
+    frame = requestAnimationFrame(() => {
+      releaseClaim(start)
       if (!anchor) {
         virtualizer.scrollToEnd({ behavior: "instant" })
         setAtEnd(true)
@@ -1624,41 +1675,29 @@ function VirtualizedThreadTranscript({
       // span so syncTailFollow reconciles against a settled height rather than one in transit, and
       // stop the moment the reader touches it — their gesture outranks the restore.
       const until = performance.now() + ANCHOR_RESTORE_MS
-      anchorRestoreUntilRef.current = until
+      const claim = claimScroller({ tail: "aside", end: () => cancelAnimationFrame(frame) })
       const hold = () => {
-        if (performance.now() >= until || performance.now() < readerScrollUntilRef.current) {
-          openHoldFrameRef.current = 0
-          return
-        }
+        if (performance.now() >= until || performance.now() < readerScrollUntilRef.current) return releaseClaim(claim)
         alignToScreenTop(anchor.candidate.sourceId, anchor.candidate.screenTop)
-        openHoldFrameRef.current = requestAnimationFrame(hold)
+        frame = requestAnimationFrame(hold)
       }
       hold()
     })
-  }, [alignToScreenTop, rows.length, slug, transcriptKey, virtualizer])
+  }, [alignToScreenTop, claimScroller, releaseClaim, rows.length, slug, transcriptKey, virtualizer])
 
-  // A MOVE TO THE TAIL OUTRANKS EVERY HOLD IN FLIGHT: the opening landing, an anchor restore, and a "Load
-  // earlier" page still landing, whose restore would otherwise put the reader back on the row they had at the
-  // top once it arrived. "Jump to latest" and a reply's send both let go of them here, through one list, so a
-  // hold added later is let go for both or for neither. Each kept its own list until 2026-11-29, and the
-  // send's named the anchor restore alone: a reply sent inside a thread's 900ms opening hold was put back on
-  // the landing, 1,012px above it, under "Jump to latest" (a scripted worker on a stack; colinhacks/frizz#85
-  // had fixed the same for the button). The two still move the scroller their own ways, said at each.
+  // A MOVE TO THE TAIL OUTRANKS A HOLD KEEPING THE READER ELSEWHERE: the opening landing, the full-screen
+  // hand-off, a fold opening, or an earlier page still landing, whose restore would otherwise put them back on
+  // the row they had at the top once it arrived. "Jump to latest" and a reply's send both let go of it here. A
+  // hold already keeping them on the tail is left to finish: the send would otherwise hand the momentum a
+  // press of "Jump to latest" is holding off straight back to the browser. The two still move the scroller
+  // their own ways, said at each.
   const releaseHoldsForTail = useCallback(() => {
-    cancelAnimationFrame(openHoldFrameRef.current)
-    openHoldFrameRef.current = 0
-    openLandRef.current = null
-    pendingPrependAnchorRef.current = null
-    if (prependSettleRef.current) {
-      cancelAnimationFrame(prependSettleRef.current.frame)
-      prependSettleRef.current = null
-    }
-    anchorRestoreUntilRef.current = 0
+    const claim = claimRef.current
+    if (claim?.tail === "aside") releaseClaim(claim)
     readerScrollUntilRef.current = 0
-    setOpening(false)
     followingTailRef.current = true
     setAtEnd(true)
-  }, [])
+  }, [releaseClaim])
 
   // A reply sent from the top of the queue's window lands below everything the reader has not scrolled to,
   // so the send takes them there. The stamp already standing when the thread opened is someone's old send.
@@ -1714,7 +1753,7 @@ function VirtualizedThreadTranscript({
   // always the fixed-key `head-anchor` row, the last row is always the runtime-status row, and `count` is
   // pinned by the cap. A trim is therefore entirely interior to the key list, so the library sees nothing,
   // rebuilds no measurements and adjusts no offset. Every other surface that changes the rows above the
-  // reader (a prepend, a pin move) already restores the reader explicitly; this one simply never was.
+  // reader (a prepend, a fold opening) already restores the reader explicitly; this one simply never was.
   //
   // That head sentinel exists FOR this invariant. Row 0 used to be the interactions row, which happened to
   // be a constant key; when the ask moved to the tail (2026-08-02) row 0 would otherwise have become
@@ -1737,7 +1776,7 @@ function VirtualizedThreadTranscript({
     // until 2026-11-28: the prepend owned the scroller from the moment the page was asked for, so each
     // append during the fetch slid the transcript up under the reader. Once the page is in, it is the
     // prepend restore's.
-    const pending = pendingPrependAnchorRef.current
+    const pending = claimRef.current?.prepend
     if (pending) {
       // The trim can take the anchored row itself: it is the first message the reader could see, and at the
       // top of the window that is the head. Nothing then held the landing at all, and the page went in above
@@ -1762,7 +1801,7 @@ function VirtualizedThreadTranscript({
     }
     const anchor = readerAnchorRef.current
     if (!anchor) return
-    // Deliberately NO scroller claim here, unlike the pin move. A trim lands on EVERY append once the
+    // Deliberately NO claim on the scroller here (claimScroller). A trim lands on EVERY append once the
     // window is full — several times a second on a live turn — and a 250ms claim that often would keep
     // syncTailFollow from refreshing the reader anchor at all, so a reader who scrolled mid-stream would be
     // realigned to where they were BEFORE they moved: their own scroll undone by the next append. Letting
@@ -1803,17 +1842,19 @@ function VirtualizedThreadTranscript({
   // commit, and every resize of the virtualizer's total-size box.
   const syncTailFollow = useCallback(() => {
     const scroller = transcriptRef.current
-    // A prepend in flight owns the scroller: "load earlier" grows the content by a whole page and
-    // restores the reader's anchor across the next two frames. Following that growth would race it.
-    if (!aliveRef.current || !scroller || pendingPrependAnchorRef.current) return
-    // Same for an anchor restore (a pin move, a head trim): the rows above the reader are mid-settle, so
-    // the scroll height this would reconcile against is a value in transit. Let the restore land, then
-    // resume — and do NOT refresh the reader anchor from a position it is still correcting.
-    if (performance.now() < anchorRestoreUntilRef.current) return
-    // A scroller "Jump to latest" holds is not the reader's to move (holdAgainstMomentum): what moves it is
-    // the momentum the jump interrupted, in the frame before the hold reaches the compositor. That frame
-    // read as the reader leaving the tail and left them under "Jump to latest", 44-116px up. Put it back.
-    if (momentumHoldRef.current) {
+    if (!aliveRef.current || !scroller) return
+    // A HOLD THAT HAS THE SCROLLER (claimScroller) OUTRANKS THIS PASS. One putting the reader somewhere — a
+    // thread opening on its landing, a fold opening, an earlier page landing — has the rows around them
+    // mid-settle, so the scroll height this would reconcile against is a value in transit, and following that
+    // growth would race it. Let the hold land, then resume — and do NOT refresh the reader anchor from a
+    // position it is still correcting.
+    const claim = claimRef.current
+    if (claim?.tail === "aside") return
+    // One taking the reader to the tail keeps them there. A scroller "Jump to latest" holds is not the
+    // reader's to move (holdAgainstMomentum): what moves it is the momentum the jump interrupted, in the
+    // frame before the hold reaches the compositor. That frame read as the reader leaving the tail and left
+    // them under "Jump to latest", 44-116px up. Put it back.
+    if (claim?.tail === "pin") {
       followingTailRef.current = true
       const max = scroller.scrollHeight - scroller.clientHeight
       if (max - scroller.scrollTop > 1) scroller.scrollTop = max
@@ -1845,8 +1886,8 @@ function VirtualizedThreadTranscript({
       }
     }
     // LAST: refresh where the reader is looking. This runs on every commit, every settle and every
-    // scroll, so the pin-move effect above — which is declared EARLIER and therefore runs before this
-    // pass — always reads the position from before the pin moved.
+    // scroll, so the head-trim effect above — which is declared EARLIER and therefore runs before this
+    // pass — always reads the position from before the trim.
     readerAnchorRef.current = captureReaderAnchor() ?? readerAnchorRef.current
     // And keep it for when they come back to this thread, once they have moved in it themselves: a scroll,
     // "Jump to latest", a fold opened (lib/transcriptScrollMemory). A place the landing alone put them in
@@ -1864,8 +1905,8 @@ function VirtualizedThreadTranscript({
   // OPENING A FOLD KEEPS THE PAGE WHERE IT WAS. The rows it stood for mount under the row above it, and a
   // reader at the tail is otherwise tail-follow's: the growth read as content arriving under them, the
   // bottom stayed put, and what they had been reading went up past the top of the pane (measured on a stack,
-  // 2026-11-11: the clicked row from 84px to -597px). So the click claims the scroller the way a pin move
-  // does and holds the row ABOVE the hairline at its height while the new rows measure — the hairline itself
+  // 2026-11-11: the clicked row from 84px to -597px). So the click claims the scroller (claimScroller) and
+  // holds the row ABOVE the hairline at its height while the new rows measure — the hairline itself
   // unmounts, one way, as the queue card's did; tail-follow reconciles once the hold ends.
   const openFold = useCallback((key: string) => {
     readerMovedRef.current = true
@@ -1873,24 +1914,28 @@ function VirtualizedThreadTranscript({
     const at = rows.findIndex((row) => row.key === key)
     const above = at > 0 ? rows[at - 1].key : null
     const row = above ? scroller?.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(above)}"]`) : null
-    if (scroller && above && row) {
+    // An earlier page on its way or still settling holds the reader's row already, and keeps tail-follow aside.
+    // A hold of the fold's own would end that one (claimScroller), and the page would go in with nothing
+    // holding the reader.
+    if (scroller && above && row) followingTailRef.current = false
+    if (scroller && above && row && !claimRef.current?.prepend) {
       const anchor = { rowKey: above, viewportTop: row.getBoundingClientRect().top - scroller.getBoundingClientRect().top }
-      followingTailRef.current = false
       const until = performance.now() + ANCHOR_RESTORE_MS
-      anchorRestoreUntilRef.current = until
+      let frame = 0
+      const claim = claimScroller({ tail: "aside", end: () => cancelAnimationFrame(frame) })
       const hold = () => {
         if (performance.now() >= until || performance.now() < readerScrollUntilRef.current) {
-          if (anchorRestoreUntilRef.current === until) anchorRestoreUntilRef.current = 0
+          releaseClaim(claim)
           syncTailFollow()
           return
         }
         alignToAnchor(anchor)
-        requestAnimationFrame(hold)
+        frame = requestAnimationFrame(hold)
       }
-      requestAnimationFrame(hold)
+      frame = requestAnimationFrame(hold)
     }
     setOpenFolds((open) => new Set(open).add(key))
-  }, [alignToAnchor, rows, syncTailFollow, transcriptRef])
+  }, [alignToAnchor, claimScroller, releaseClaim, rows, syncTailFollow, transcriptRef])
 
   // THE STALE FRAME. A row that is already mounted and changes height in a commit — the resting card
   // folding into its message the moment the worker picks up a Done, an answered question greying in
@@ -1940,7 +1985,7 @@ function VirtualizedThreadTranscript({
   // THE OPENING LANDING, ON EVERY COMMIT WHILE IT HOLDS, and declared after the measuring pass above for
   // the prepend restore's reason: that pass resizes the rows that just mounted and re-renders before
   // paint, so a place taken against their estimates is off by the time the frame is drawn.
-  useLayoutEffect(() => { openLandRef.current?.() })
+  useLayoutEffect(() => { claimRef.current?.onCommit?.() })
 
   // THE PREPEND RESTORE: "load earlier" put a page above the reader, so put the row they were reading
   // back where it was. On EVERY commit while one is pending, and declared after the measuring pass
@@ -1954,21 +1999,15 @@ function VirtualizedThreadTranscript({
   // was, so each notch they wheeled was taken back on the next frame: the transcript stuttered 20px down
   // and up for ten frames at every page boundary (transcriptScrollBack.e2e.test.ts, 2026-11-28). Once
   // the page is in and the reader has moved since, the virtualizer's own correction keeps the rows above
-  // them in place as they measure, so the hold lets go. `landedAt` is when the restore first saw the page.
-  const prependSettleRef = useRef<{ anchor: { rowKey: string; viewportTop: number }; frame: number; landedAt: number | null } | null>(null)
-  const releasePrepend = useCallback((anchor: { rowKey: string; viewportTop: number }) => {
-    if (pendingPrependAnchorRef.current === anchor) pendingPrependAnchorRef.current = null
-    if (prependSettleRef.current) cancelAnimationFrame(prependSettleRef.current.frame)
-    prependSettleRef.current = null
-  }, [])
+  // them in place as they measure, so the hold lets go.
   useLayoutEffect(() => {
-    const anchor = pendingPrependAnchorRef.current
+    const claim = claimRef.current
+    const anchor = claim?.prepend
     const scroller = transcriptRef.current
-    if (!anchor || !scroller || loadingEarlier) return
+    if (!claim || !anchor || !scroller || loadingEarlier) return
     const landed = prependPageLanded(anchor, rows)
-    const settling = prependSettleRef.current?.anchor === anchor ? prependSettleRef.current : null
     const readerMovedSince = (since: number | null | undefined) => since != null && readerInputAtRef.current > since
-    if (readerMovedSince(settling?.landedAt)) return releasePrepend(anchor)
+    if (readerMovedSince(claim.settle?.landedAt)) return releaseClaim(claim)
     // Whether the anchored row was on screen and needed no correction.
     const alignAnchor = (): boolean => {
       const anchoredRow = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]"))
@@ -1987,8 +2026,8 @@ function VirtualizedThreadTranscript({
       return false
     }
     alignAnchor()
-    if (settling) {
-      if (landed && settling.landedAt === null) settling.landedAt = performance.now()
+    if (claim.settle) {
+      if (landed && claim.settle.landedAt === null) claim.settle.landedAt = performance.now()
       return
     }
     // Then every frame until the row has held still for two frames running (at most ten), counting only
@@ -1996,17 +2035,15 @@ function VirtualizedThreadTranscript({
     let steady = 0
     let frames = 0
     const settle = () => {
-      if (!aliveRef.current) return
-      const landedAt = prependSettleRef.current?.landedAt
-      if (readerMovedSince(landedAt)) return releasePrepend(anchor)
+      const landedAt = claim.settle?.landedAt
+      if (readerMovedSince(landedAt)) return releaseClaim(claim)
       steady = alignAnchor() && landedAt != null ? steady + 1 : 0
       frames++
-      if (steady >= 2 || frames >= 10) return releasePrepend(anchor)
-      if (prependSettleRef.current) prependSettleRef.current.frame = requestAnimationFrame(settle)
+      if (steady >= 2 || frames >= 10) return releaseClaim(claim)
+      if (claim.settle) claim.settle.frame = requestAnimationFrame(settle)
     }
-    prependSettleRef.current = { anchor, frame: requestAnimationFrame(settle), landedAt: landed ? performance.now() : null }
+    claim.settle = { frame: requestAnimationFrame(settle), landedAt: landed ? performance.now() : null }
   })
-  useEffect(() => () => { if (prependSettleRef.current) cancelAnimationFrame(prependSettleRef.current.frame) }, [])
 
   // Every commit: a row that just mounted at its ESTIMATED height has already pushed the bottom away.
   // A layout effect (not an effect) so the correction lands in the same frame — no visible slip.
@@ -2034,7 +2071,7 @@ function VirtualizedThreadTranscript({
       // WHILE THE PAGE IS ON ITS WAY, THE ANCHOR MOVES WITH THE READER. It was read when the load was asked
       // for, and the reader keeps wheeling for as long as the fetch takes, so restoring that reading put
       // them back where they asked from: every notch wheeled during the fetch, undone in one jump.
-      const pending = pendingPrependAnchorRef.current
+      const pending = claimRef.current?.prepend
       if (pending && !prependPageLanded(pending, rowsRef.current)) {
         const place = readPrependAnchor(pending.rowKey)
         if (place) Object.assign(pending, place)
@@ -2046,7 +2083,10 @@ function VirtualizedThreadTranscript({
         readerMoved: tailReadyRef.current && readerMovedRef.current,
         // While the queue's window is cut, more of the thread is the reader's to ask for.
         hasEarlier: hasEarlier && windowStart === 0,
-        loading: loadingEarlier,
+        // And not while a hold has the scroller (claimScroller): where it is then is the hold's doing, not the
+        // reader reaching the top, and a page asked for then would end the hold: a thread reopened near its
+        // top would lose its landing on the first frame.
+        loading: loadingEarlier || claimRef.current !== null,
       })
       nearTopLoadArmedRef.current = gate.armed
       if (gate.shouldLoad) requestEarlier()
