@@ -1556,19 +1556,42 @@ function VirtualizedThreadTranscript({
     })
   }, [alignToScreenTop, rows.length, slug, transcriptKey, virtualizer])
 
+  // A MOVE TO THE TAIL OUTRANKS EVERY HOLD IN FLIGHT: the opening landing, an anchor restore, and a "Load
+  // earlier" page still landing, whose restore would otherwise put the reader back on the row they had at the
+  // top once it arrived. "Jump to latest" and a reply's send both let go of them here, through one list, so a
+  // hold added later is let go for both or for neither. Each kept its own list until 2026-11-29, and the
+  // send's named the anchor restore alone: a reply sent inside a thread's 900ms opening hold was put back on
+  // the landing, 1,012px above it, under "Jump to latest" (a scripted worker on a stack; colinhacks/frizz#85
+  // had fixed the same for the button). The two still move the scroller their own ways, said at each.
+  const releaseHoldsForTail = useCallback(() => {
+    cancelAnimationFrame(openHoldFrameRef.current)
+    openHoldFrameRef.current = 0
+    openLandRef.current = null
+    pendingPrependAnchorRef.current = null
+    if (prependSettleRef.current) {
+      cancelAnimationFrame(prependSettleRef.current.frame)
+      prependSettleRef.current = null
+    }
+    anchorRestoreUntilRef.current = 0
+    readerScrollUntilRef.current = 0
+    setOpening(false)
+    followingTailRef.current = true
+    setAtEnd(true)
+  }, [])
+
   // A reply sent from the top of the queue's window lands below everything the reader has not scrolled to,
   // so the send takes them there. The stamp already standing when the thread opened is someone's old send.
+  // By the scroller's own height, never `scrollToEnd`: a send starts a turn, and that rows insert above
+  // the last one is what leaves the library's index-aimed reconcile on a stale row (see `anchorTo` above).
   const sentAtRef = useRef(sentAt)
   useEffect(() => {
     const changed = sentAt !== sentAtRef.current
     sentAtRef.current = sentAt
     const scroller = transcriptRef.current
     if (!changed || sentAt === undefined || !scroller) return
-    anchorRestoreUntilRef.current = 0
-    followingTailRef.current = true
-    setAtEnd(true)
+    releaseHoldsForTail()
     scroller.scrollTop = scroller.scrollHeight
-  }, [sentAt, transcriptRef])
+  }, [releaseHoldsForTail, sentAt, transcriptRef])
 
   // Where the reader is actually looking: the first row whose box reaches the pane top, and the offset
   // it sits at.
@@ -2026,30 +2049,17 @@ function VirtualizedThreadTranscript({
         overlay={jumpOverlay}
         hidden={atEnd}
         onJump={() => {
-          // JUMP TO LATEST TAKES THE READER THERE AT ONCE, and outranks any hold in flight: the opening landing,
-          // an anchor restore, and a "Load earlier" page still landing, whose restore would otherwise put the
-          // reader back on the row they had at the top once it arrived. The button is
-          // portalled outside the scroller, so no reader-intent listener sees the press, and the opening
-          // landing's 900ms hold put the scroller back on the landing the next frame: a press while a thread
-          // at rest was opening did nothing. It was a SMOOTH jump until 2026-11-27, and a smooth scroll across
-          // rows still at their estimates restarts from rest each time one measures, because virtual-core's
-          // reconcile re-aims at the new end with another smooth `scrollTo`: 59-65 restarts and 5.5-6s to
-          // cross a 16,000px folded thread on a stack (colinhacks/frizz#85; openLanding.e2e.test.ts pins both).
-          cancelAnimationFrame(openHoldFrameRef.current)
-          openHoldFrameRef.current = 0
-          openLandRef.current = null
-          pendingPrependAnchorRef.current = null
-          if (prependSettleRef.current) {
-            cancelAnimationFrame(prependSettleRef.current.frame)
-            prependSettleRef.current = null
-          }
-          anchorRestoreUntilRef.current = 0
-          readerScrollUntilRef.current = 0
-          setOpening(false)
+          // JUMP TO LATEST TAKES THE READER THERE AT ONCE, and outranks any hold in flight (releaseHoldsForTail).
+          // The button is portalled outside the scroller, so no reader-intent listener sees the press, and the
+          // opening landing's 900ms hold put the scroller back on the landing the next frame: a press while a
+          // thread at rest was opening did nothing. It was a SMOOTH jump until 2026-11-27, and a smooth scroll
+          // across rows still at their estimates restarts from rest each time one measures, because
+          // virtual-core's reconcile re-aims at the new end with another smooth `scrollTo`: 59-65 restarts and
+          // 5.5-6s to cross a 16,000px folded thread on a stack (colinhacks/frizz#85; openLanding.e2e.test.ts
+          // pins both).
+          releaseHoldsForTail()
           readerMovedRef.current = true
-          followingTailRef.current = true
           tailHeightRef.current = -1
-          setAtEnd(true)
           const scroller = transcriptRef.current
           if (scroller) holdAgainstMomentum(scroller)
           virtualizer.scrollToEnd({ behavior: "instant" })
