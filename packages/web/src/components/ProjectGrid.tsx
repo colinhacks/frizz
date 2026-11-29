@@ -33,6 +33,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Me
 import { ProjectSquare, projectSquareLabel, railCountsLabel, useProjectIconChange, warmProjectPicker } from "./ProjectRail.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
+import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath, useProjectCounts } from "./MobileProjectRows.tsx"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -43,19 +44,9 @@ import { SettingsDrawer } from "./SettingsDrawer.tsx"
  */
 const MARK_PX = 76
 
-/** `/Users/me/code/nub` → `~/code/nub`, `/Users/me` → `~`. The home prefix is noise on every row. */
-function shortPath(path: string, home: string | undefined): string {
-  if (!home) return path
-  if (path === home) return "~"
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
-}
-
 // The empty page's "Add a project" card: the one card left on this page, drawn only on an empty machine.
 const CARD_BASE =
   "flex flex-col gap-1 rounded-lg border px-3 py-2.5 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-focus-ink-60"
-
-/** The phone list's icon, the rail's square at list-row size. */
-const CARD_ICON = 34
 
 /** A tile's square: the rail's square at the size where a project's own logo reads as one. */
 const TILE_ICON = 64
@@ -325,9 +316,6 @@ function AddTile({ pending, onClick }: { pending: boolean; onClick: () => void }
     </button>
   )
 }
-
-/** How many projects the All projects folder shows, two by two. */
-const FOLDER_PROJECTS = 4
 
 /**
  * The folder's insides: a 1px border, 6px in from it, and 22px icons 6px apart — 1 + 6 + 22 + 6 + 22 + 6 + 1
@@ -657,29 +645,20 @@ function PhantomCard({
 }
 
 /**
- * THE PHONE'S PROJECTS PAGE — a plain list, one row per project (phone design 2026-09-30, § 6).
+ * THE PHONE'S PROJECTS PAGE — a plain list, one row per project (phone design 2026-09-30, § 6), the rows
+ * the board's Projects tab draws too (MobileProjectRows).
  *
- * The board's ← comes here, so each row answers "where should I go": the project's own square (the
- * grid's icon, a monogram when it has none), its name, its path, and at the right the project's queue in
- * the accent and its Active band in muted. Adding, renaming and removing a project stay on the desktop —
- * the list has no menus, and the phantom "Add a project" card does not render.
- *
- * THE COUNTS RIDE THE DESKTOP RAIL'S QUERY (`projectsRailCounts`, the same key the rail polls), but the
- * accent number is `asks`, not the rail's `queued`: the threads waiting on a human answer, counted with
- * `boardAskThread` — the rule behind the board header's "3 need you" — so tapping a row lands on a board
- * whose header repeats it. `queued` would also count rested handoffs that ask nothing, and the accent
- * means "awaiting you". `running` is the Active band, as on the rail.
+ * A phone reaches it only when a bare `/` has no board to forward to (lib/phoneScope.ts), or through an
+ * address that says it was asked for: PROJECTS_HREF, the launcher's `?add=`, the server's `?unknown=`.
+ * Adding, renaming and removing a project stay on the desktop — the list has no menus, and the phantom
+ * "Add a project" card does not render.
  *
  * The gear opens Settings, which is mounted HERE on this page: the board's <App/> is what normally hosts
  * it, and <App/> does not render on `/`.
  */
 function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[]; home: string | undefined }) {
   const { showSettings } = useSnapshot(store)
-  const counts = useQuery({
-    queryKey: ["projectsRailCounts"],
-    queryFn: () => rpc.projectsRailCounts(),
-    refetchInterval: 5_000,
-  })
+  const counts = useProjectCounts()
   return (
     <div data-mobile-projects-page className="min-h-dvh bg-bg">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]">
@@ -698,94 +677,12 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
       {projects.length === 0 ? (
         <p className="m-0 px-10 pt-24 text-center text-[15px] text-muted">No projects yet. Add one from Frizz on a computer.</p>
       ) : (
-        <ul className="m-0 list-none p-0 pb-[env(safe-area-inset-bottom)]">
-          <MobileAllProjectsRow projects={projects} counts={counts.data} />
-          {projects.map((project) => {
-            const c = counts.data?.[project.id]
-            return (
-              <li key={project.id}>
-                <Link
-                  to={projectHref(project.slug)}
-                  data-mobile-project-row={project.slug}
-                  className={`flex min-h-[62px] items-center gap-3 border-b border-border/70 px-[18px] py-2 active:bg-hover ${project.stale ? "opacity-60" : ""}`}
-                >
-                  <span className={`shrink-0 ${project.stale ? "grayscale" : ""}`}>
-                    <ProjectSquare project={project} size={CARD_ICON} />
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[15.5px] font-medium leading-[20px] text-fg">{project.name}</span>
-                    {/* A path keeps its END, the folder that tells it from its neighbours: the box runs right
-                        to left so the ellipsis lands on the left, and the isolate keeps the path itself
-                        left to right. Cut at the end, five projects under one parent read as one line. */}
-                    <span className={`truncate font-mono-keep text-[12.5px] leading-[17px] text-muted ${project.stale ? "" : "text-left [direction:rtl]"}`} title={project.path}>
-                      {project.stale ? "Directory is missing" : <bdi>{shortPath(project.path, home)}</bdi>}
-                    </span>
-                  </span>
-                  {c && (c.asks > 0 || c.running > 0) ? (
-                    <span data-mobile-project-counts className="flex shrink-0 items-baseline gap-2.5 whitespace-nowrap text-[13px] text-muted">
-                      {c.asks > 0 ? <span className="font-bold tabular-nums text-accent">{c.asks}</span> : null}
-                      {c.running > 0 ? <span className="tabular-nums">{c.running} working</span> : null}
-                    </span>
-                  ) : null}
-                </Link>
-              </li>
-            )
-          })}
-        </ul>
+        <div className="pb-[env(safe-area-inset-bottom)]">
+          <MobileProjectRows projects={projects} home={home} counts={counts.data} />
+        </div>
       )}
       {showSettings ? <SettingsDrawer /> : null}
     </div>
-  )
-}
-
-/** The phone folder's insides, the tile's at the list's 34px: 1 + 3 + 11.5 + 3 + 11.5 + 3 + 1. */
-const ROW_FOLDER_ICON = 11.5
-const ROW_FOLDER_INSET = 3
-
-/**
- * THE PHONE'S WAY TO THE CONSOLE: the list's first row, the grid's "All projects" tile as a row
- * (AllProjectsTile has the folder's and the two-projects rules). The phone had no way there but a typed
- * address until 2026-11-19, though its board draws the Console and that board's ← comes back to this list:
- * the page that answers "what needs me" across every project, which is what a phone is opened for. Its
- * numbers are the rows' own, summed: what awaits an answer in the accent, what is running beside it.
- */
-function MobileAllProjectsRow({ projects, counts }: { projects: readonly ProjectCard[]; counts: Record<string, ProjectRailCounts> | undefined }) {
-  const open = projects.filter((p) => !p.stale)
-  if (open.length < 2) return null
-  let asks = 0
-  let running = 0
-  for (const p of open) {
-    asks += counts?.[p.id]?.asks ?? 0
-    running += counts?.[p.id]?.running ?? 0
-  }
-  const inPlay = (p: ProjectCard) => (counts?.[p.id]?.queued ?? 0) + (counts?.[p.id]?.running ?? 0)
-  const shown = [...open].sort((a, b) => inPlay(b) - inPlay(a)).slice(0, FOLDER_PROJECTS)
-  return (
-    <li>
-      <Link to={CONSOLE_PATH} data-mobile-console-row className="flex min-h-[62px] items-center gap-3 border-b border-border/70 px-[18px] py-2 active:bg-hover">
-        <span
-          aria-hidden
-          className="grid shrink-0 content-start rounded-[30%] border border-border bg-elevated"
-          style={{ width: CARD_ICON, height: CARD_ICON, padding: ROW_FOLDER_INSET, gap: ROW_FOLDER_INSET, gridTemplateColumns: `repeat(2, ${ROW_FOLDER_ICON}px)` }}
-        >
-          {shown.map((project) => (
-            <ProjectSquare key={project.id} project={project} size={ROW_FOLDER_ICON} />
-          ))}
-        </span>
-        {/* One line of text, so the numbers share the name's BASELINE. Centred as two boxes, the way a
-            project's row centres its numbers on a name and a path, they rode 1.75px above it (measured
-            2026-11-19, 393px wide: 91.75 against 93.5). */}
-        <span className="flex min-w-0 flex-1 items-baseline gap-3">
-          <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-fg">All projects</span>
-          {asks > 0 || running > 0 ? (
-            <span data-mobile-project-counts className="flex shrink-0 items-baseline gap-2.5 whitespace-nowrap text-[13px] text-muted">
-              {asks > 0 ? <span className="font-bold tabular-nums text-accent">{asks}</span> : null}
-              {running > 0 ? <span className="tabular-nums">{running} working</span> : null}
-            </span>
-          ) : null}
-        </span>
-      </Link>
-    </li>
   )
 }
 
@@ -1021,15 +918,8 @@ export function ProjectGrid() {
   })
   // The rail's poll, under the rail's key: one request feeds the rail on a board, every tile here and the
   // All projects tile's total.
-  const counts = useQuery({
-    queryKey: ["projectsRailCounts"],
-    queryFn: () => rpc.projectsRailCounts(),
-    refetchInterval: 5_000,
-  })
-  // The home directory is only ever used to shorten a path for display, so a miss costs a longer row.
-  const home =
-    data?.find((p) => p.builtin === "home")?.path
-    ?? data?.map((p) => p.path.match(/^(\/(?:Users|home)\/[^/]+)\//u)?.[1]).find(Boolean)
+  const counts = useProjectCounts()
+  const home = homeDirOf(data)
   const empty = data !== undefined && data.length === 0
   const isMobile = useIsMobile()
   const gridRef = useRef<HTMLDivElement>(null)

@@ -32,7 +32,7 @@
 
 export const LAYER = {
   /** Persistent fixed chrome: the project rail, the phone board's header and its
-   *  new-thread button. Above the page's own sticky headers (≤ 20), under every drawer, modal and scrim
+   *  bottom bar. Above the page's own sticky headers (≤ 20), under every drawer, modal and scrim
    *  — a modal's scrim has to cover it. The rail sat at 60 and punched through the Settings scrim. */
   chrome: 30,
   /** The drawer band's floor: thread, sub-agent and document sheets (DrawerStack). A layer takes

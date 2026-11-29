@@ -1,13 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
-import { SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
+import { AlarmClock, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
+import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
 import type { BoardSnapshot } from "@frizz/shared"
-import { futureSnoozedUntil, offersRetry } from "../groups.ts"
+import { futureSnoozedUntil, isPinned, offersRetry } from "../groups.ts"
 import { renameThread, useShownTitle } from "../lib/pendingRename.ts"
+import { setPinned } from "../lib/optimisticPin.ts"
 import { prefs } from "../lib/prefs.ts"
 import {
   SNOOZE_PRESETS,
@@ -42,13 +43,14 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 // THE PHONE'S ⋯ SHEET — everything a thread can do that is not the bottom bar's one verb.
 //
 // What the desktop keeps in two places — the header (its icon strip, the context reading, snooze and mark
-// as done) and the prompt box's rail (the Goal) — is ONE list here (mockup v2 §4): Snooze, Goal, Files and links, a rule, then Rename, Copy link and the conditional
-// recovery verbs. A row that does not apply to this thread is not drawn, rather than drawn disabled: a
+// as done) and the prompt box's rail (the Goal) — is ONE list here (mockup v2 §4): Snooze, Goal, Files and links, a rule, then Pin, Rename, Copy link and the conditional
+// recovery verbs. Pin joined it on 2026-11-29, when the board's bottom bar gave the Pinned shelf a tab of
+// its own (colinhacks/frizz#91): a tab the phone could not fill would have been a dead end. A row that does not apply to this thread is not drawn, rather than drawn disabled: a
 // phone list has no room for things you cannot do.
 //
-// It is built to be opened from TWO places, which is why it takes a slug rather than a thread and owns
-// its whole lifecycle: the thread page's ⋯ (MobileThreadHeader) today, and a long-press on a board row
-// later. Neither caller needs a drawer underneath it.
+// It is opened from TWO places, which is why it takes a slug rather than a thread and owns its whole
+// lifecycle: the thread page's ⋯ (MobileThreadHeader), and a long-press on a board row (MobileBoard).
+// Neither caller needs a drawer underneath it.
 //
 //   <ThreadActionsSheet slug={t.id} onClose={() => setOpen(false)} />
 //
@@ -122,6 +124,9 @@ function ActionsList({ thread, title, setView, dismiss, onArchived }: {
   const snoozePreset = useSnapshot(prefs).snoozePreset
   const lifecycle = threadLifecycleAvailability(thread)
   const owned = thread.kind === "session" && thread.foreign !== true
+  const pinned = isPinned(thread)
+  // A child thread drawn under its parent is a row of no band, so the shelf could never show it.
+  const pinnable = owned && !drawnUnderParent(thread)
   const snoozedUntil = futureSnoozedUntil(thread)
   const goalOn = thread.recurringPrompt?.stopHook === true || thread.recurringPrompt?.heartbeat === true || thread.recurringPrompt?.postCompaction === true
   const links = thread.links ?? []
@@ -187,6 +192,21 @@ function ActionsList({ thread, title, setView, dismiss, onArchived }: {
         />
       )}
       <div className="my-1 h-px bg-border" />
+      {/* The project board's shelf, the one the phone's Pinned tab draws, on the Console too: the desktop
+          Console's own "By status" shelf (setThreadConsolePinned) is a desktop arrangement the phone does
+          not show. The row moves at once (lib/optimisticPin), so the sheet closes onto the list it went to. */}
+      {pinnable && (
+        <ActionRow
+          data={pinned ? "unpin" : "pin"}
+          icon={pinned ? <PinOff size={19} /> : <Pin size={19} />}
+          label={pinned ? "Unpin" : "Pin"}
+          onClick={() => dismiss(() => {
+            setPinned(thread, "board", !pinned)
+              .then(() => showToast(pinned ? "Unpinned" : "Pinned"))
+              .catch((error: unknown) => showToast(`${pinned ? "Unpin" : "Pin"} failed: ${String(error instanceof Error ? error.message : error).slice(0, 80)}`))
+          })}
+        />
+      )}
       {owned && <ActionRow data="rename" icon={<Pencil size={19} />} label="Rename" onClick={() => setView("rename")} />}
       <ActionRow data="copy-link" icon={<Copy size={19} />} label="Copy link" onClick={copyLink} />
       {retry && (

@@ -65,15 +65,17 @@ const ITEMS: readonly { attr: string; select: string }[] = [
 
 /**
  * The item the reader is in on this page, and where its top sits now — or null when no row is on
- * screen. The phone's fixed header covers the top of its list, so what the reader sees starts below it.
+ * screen. The phone's fixed header covers the top of its list and its bottom bar the bottom, so what the
+ * reader sees is the band between them.
  */
 export function captureReaderPin(): ReaderPin | null {
   if (typeof document === "undefined") return null
   const readingTop = document.querySelector("[data-mobile-board-header]")?.getBoundingClientRect().bottom ?? 0
+  const readingBottom = document.querySelector("[data-mobile-bottom-bar]")?.getBoundingClientRect().top ?? window.innerHeight
   for (const { attr, select } of ITEMS) {
     const items = [...document.querySelectorAll<HTMLElement>(select)].map((el) => ({ el, rect: el.getBoundingClientRect() }))
     if (items.length === 0) continue
-    const i = readerPinIndex(items.map(({ rect }) => rect), readingTop, window.innerHeight)
+    const i = readerPinIndex(items.map(({ rect }) => rect), readingTop, readingBottom)
     if (i < 0) return null
     return { selector: `[${attr}="${CSS.escape(items[i].el.getAttribute(attr) ?? "")}"]`, top: items[i].rect.top }
   }

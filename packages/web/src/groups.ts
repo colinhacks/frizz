@@ -135,8 +135,9 @@ function runningAt(t: ThreadView): number {
 // write), so the thread marked done most recently is at the top (maintainer 2026-10-23). A thread
 // archived before that stamp existed falls back to its rest time, which a later archive always passes:
 // a thread is marked done after it last rested. Reads only the thread itself, never the clock — the
-// Done band's order memo (orderDone) depends on that.
-function doneAt(t: ThreadView): number {
+// Done band's order memo (orderDone) depends on that. The phone's Done column reads this same instant
+// (lib/phoneLists.ts), so the time on each row and the order of the rows cannot disagree.
+export function doneAt(t: ThreadView): number {
   const at = Date.parse(t.archivedAt ?? "")
   return Number.isFinite(at) ? at : lastActiveAt(t)
 }

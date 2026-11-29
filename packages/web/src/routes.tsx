@@ -19,6 +19,7 @@ import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useIsMobile } from "./lib/mobile.ts"
+import { phoneHome, rememberedPhoneScope } from "./lib/phoneScope.ts"
 import { rpc } from "./api/rpc.ts"
 
 // THE ROUTE TREE — and, more to the point, the LAYOUT that outlives a navigation.
@@ -209,8 +210,8 @@ function RootRoute() {
 function GridRoute() {
   // `/` is the home the operator KEEPS: while that is the Console, the grid forwards to it. The houses link
   // to the grid's own address (lib/homeView.ts PROJECTS_HREF), which never forwards, so the grid is always
-  // one click away. Not on a phone: its board's back arrow comes HERE for the projects list — forwarding
-  // would send that arrow straight back to the Console it was leaving.
+  // one click away. A phone forwards by its own rule instead (PhoneHome): its board carries Projects as a
+  // tab of its bottom bar, so it opens on the board it last showed.
   //
   // Only a BARE `/` forwards. Anything after it is for the grid to read — PROJECTS_HREF's marker, the
   // launcher's `?add=<dir>`, the server's `?unknown=<slug>` (ProjectGrid) — and the forward dropped it: run
@@ -224,10 +225,25 @@ function GridRoute() {
   const { search } = useLocation()
   const [arrival] = useState(() => ({
     forward: homeView === "console" && !isMobile && search === "",
+    phone: isMobile && search === "",
     chose: choseProjects(search),
   }))
   if (arrival.forward) return <Navigate to={CONSOLE_PATH} replace />
+  if (arrival.phone) return <PhoneHome />
   return <GridPage chose={arrival.chose} />
+}
+
+/**
+ * A phone's bare `/`: the board it last showed, on its Queue (lib/phoneScope.ts, colinhacks/frizz#91), or
+ * the Projects page when there is no board to go to. It waits for the registry rather than guessing, so a
+ * project removed since it was remembered falls back instead of opening a board that is not there.
+ */
+function PhoneHome() {
+  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const [remembered] = useState(rememberedPhoneScope)
+  if (registry.data === undefined && !registry.isError) return null
+  const to = registry.data ? phoneHome(registry.data, remembered) : null
+  return to ? <Navigate to={to} replace /> : <GridPage chose={false} />
 }
 
 /**

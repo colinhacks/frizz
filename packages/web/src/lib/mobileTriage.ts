@@ -17,9 +17,9 @@ import { completionArchivesImmediately } from "./threadLifecycle.ts"
 // ⋯ sheet. Both must pick the same next thread and restore the same way, so neither owns a copy.
 
 /**
- * The phone board's Pinned, Queue and Running tabs, cut from the rail's own bands (`sectionThreads`'s
- * pinned shelf, then `partitionActive`'s Queue/Running split), so a row sits in the same band on both
- * shells.
+ * The phone board's Pinned and Queue tabs and its Working tab's Running section, cut from the rail's own
+ * bands (`sectionThreads`'s pinned shelf, then `partitionActive`'s Queue/Running split), so a row sits in
+ * the same band on both shells. lib/phoneLists.ts adds Snoozed and Done, and the column each list reads.
  *
  * Pinned is the rail's Pinned shelf, in its order (oldest pin first). It was folded into the top of the
  * Queue until 2026-11-19 (maintainer: "pinned threads show up in the queue tab, which I hate. It should
@@ -31,7 +31,7 @@ import { completionArchivesImmediately } from "./threadLifecycle.ts"
  * apart by its "?" mark and the header's "N need you", not by its place. (Asks led the Queue until
  * colinhacks/frizz#78: the desktop cue dropped its own attention band on 2026-07-21, and since the
  * Running tab split off on 2026-11-11 the phone's Queue holds the cue's rows.) Running is the rail's
- * Running band, newest entry first.
+ * Running band, newest entry first: a tab until 2026-11-29, the Working tab's first section since.
  *
  * ONE DEPARTURE FROM THE RAIL: every ask is in the Queue, whichever band the server's queue bit puts it
  * in. The header's "N need you" counts every ask on the board (`boardAskThread`), and a phone shows one
@@ -51,8 +51,8 @@ export function phoneBands(sections: SectionedThreads, direction: QueueDirection
 }
 
 /**
- * The triage loop's order: the Pinned tab, then the Queue tab, the order the tabs sit in, as the desktop
- * pane steps through the pinned band before the queue (ThreadPane usePaneQueue). Built from the SAME bands
+ * The triage loop's order: the Pinned tab, then the Queue tab, as the desktop pane steps through the
+ * pinned band before the queue (ThreadPane usePaneQueue). Built from the SAME bands
  * MobileBoard renders (`phoneBands`): Done advancing to a row the board would not have put next would make
  * the loop feel random. Only a row holding a queue card takes a turn (`nextThreadNeedingYou`), and a
  * pinned thread queues only its asks (maintainer 2026-11-06), so the loop stops at a pinned thread's
@@ -66,7 +66,7 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
 /**
  * The next thread that needs you after `fromSlug`: the first row of the phone queue holding a queue card
  * (an ask, or a rested handoff waiting to be read), other than the one being filed. A running row is in
- * the Running tab, so the loop never lands on one, and neither is a pinned thread's plain report a turn in
+ * the Working tab, so the loop never lands on one, and neither is a pinned thread's plain report a turn in
  * it: it waits on the row, on the phone as on the desktop. A thread the operator marked done a
  * moment ago whose archive the board has not echoed yet is folded through the same optimistic overlay
  * the board uses, so the loop cannot bounce back onto it.
@@ -146,8 +146,8 @@ export async function markDoneAndAdvance(thread: ThreadView, opts: { terminateLi
     leaveFiledThread(slug)
     // No "Unpin" here, unlike every other completion toast (lib/completionPins.ts): a toast holds one
     // action, and on the triage loop's Done that slot is Undo, the loop's only way back to a thread it
-    // has already moved past. Nothing is lost: Done keeps the pin, and lifting it stays a desktop act,
-    // as pinning already is (the phone has no pin control; it only folds the pinned rows into its list).
+    // has already moved past. Nothing is lost: Done keeps the pin, and lifting it is the thread's ⋯ sheet's
+    // Unpin (MobileThreadActionsSheet).
     showToast(`“${title}” marked done`, { action: { label: "Undo", run: () => void undoMarkDone(slug) } })
   }
   if (optimistic) filed()
