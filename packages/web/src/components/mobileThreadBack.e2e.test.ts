@@ -45,8 +45,10 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
       await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), {}, boardPath)
       assert.ok(await page.$("[data-mobile-board]"))
     }
+    // The seed marks the thread done as it runs, so it is in the Working tab's Done section, which shows
+    // the last day's.
     const openFromBoard = async () => {
-      await page.click('[data-mobile-tab="done"]')
+      await page.click('[data-mobile-tab="working"]')
       await page.waitForSelector('[data-mobile-thread-row="done-thread"]')
       await page.click('[data-mobile-thread-row="done-thread"]')
       await waitForThread()
@@ -63,9 +65,10 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     await page.goto(threadUrl, { waitUntil: "networkidle2" })
     await waitForThread()
     await backToBoard()
-    await page.click("[data-mobile-projects]")
-    await page.waitForFunction(() => location.pathname === "/")
-    await page.waitForSelector("[data-mobile-projects-page]")
+    // The projects list is the board's Projects tab, on the board's own address.
+    await page.click('[data-mobile-tab="projects"]')
+    await page.waitForSelector("[data-mobile-project-current]")
+    assert.equal(new URL(page.url()).pathname, boardPath)
 
     // A live push pops, rather than rewriting a second board entry into the history stack.
     await page.goto(outside)

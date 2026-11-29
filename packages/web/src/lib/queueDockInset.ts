@@ -12,9 +12,9 @@
 // textarea grows to its 220px cap while the operator types, which is why this observes rather than
 // reading the height once. No card, no dock: the inset is 0.
 //
-// The phone never renders a queue card, but its board's floating "New thread" button holds the same
-// corner (MobileBoard, trackBottomFloat below). A toast there covered 59-69% of the button, and an Undo
-// toast's pill took a tap meant for it (2026-11-01).
+// The phone never renders a queue card, but its board's bottom bar holds the same edge (MobileBoard,
+// trackBottomFloat below). The floating "New thread" button it replaced (2026-11-29) did too: a toast
+// there covered 59-69% of the button, and an Undo toast's pill took a tap meant for it (2026-11-01).
 const heights = new Map<string, number>()
 
 function publish(): void {
