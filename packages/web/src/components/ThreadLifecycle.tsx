@@ -3,7 +3,7 @@ import { Check, Loader2 } from "lucide-react"
 import type { CompletionHold, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
-import { threadLifecycleAvailability, completionArchivesImmediately } from "../lib/threadLifecycle.ts"
+import { threadLifecycleAvailability, completionArchivesImmediately, completionHoldCanSnooze } from "../lib/threadLifecycle.ts"
 import { markArchived, clearArchived } from "../lib/optimisticArchive.ts"
 import { isPinned, settleCompletion } from "../lib/completionPins.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
@@ -63,7 +63,7 @@ export function ThreadLifecycleActions({
       ) : (
         <>
           {available.snooze && <SnoozeMenu thread={thread} onSnoozed={onSnoozed} />}
-          <StateButton thread={thread} onArchived={onArchived} onDismissCancel={onDismissCancel} iconOnly />
+          <StateButton thread={thread} onArchived={onArchived} onDismissCancel={onDismissCancel} onSnoozed={onSnoozed} iconOnly />
         </>
       )}
     </span>
@@ -127,6 +127,7 @@ export function StateButton({
   thread,
   onArchived,
   onDismissCancel,
+  onSnoozed,
   className = "rounded-md border border-border-strong bg-panel-2/60 px-2.5 py-1 text-[12px] text-fg/80 hover:bg-panel-2 hover:text-fg",
   iconClassName = "",
   iconSize = 12,
@@ -137,6 +138,7 @@ export function StateButton({
   // Undo an optimistic dismissal (queue only). Present ⇒ the click may dismiss the card BEFORE the RPC
   // returns and reinstate it if the server declines; absent ⇒ the button waits for the round-trip.
   onDismissCancel?: () => void
+  onSnoozed?: () => void
   // Carries the CORNER as well as the fill, because the surfaces disagree about it: the phone's sheet row
   // is a list row, while the in-card copy takes the tighter card-action radius so it relates to the
   // card's own corner (TranscriptCard's CARD_ACTION_RADIUS). It cannot be hardcoded
@@ -225,6 +227,22 @@ export function StateButton({
     setUnpinAskOpen(false)
     complete(false, canOptimistic)
   }
+  const canSnooze = completionHoldCanSnooze(hold, thread)
+  const snoozeUntilActivity = () => {
+    setPending(true)
+    rpc
+      .snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
+      .then(() => {
+        setConfirmOpen(false)
+        setPending(false)
+        showToast("Snoozed until activity")
+        onSnoozed?.()
+      })
+      .catch((error) => {
+        showToast(`Couldn’t snooze: ${(error as Error).message.slice(0, 80)}`)
+        setPending(false)
+      })
+  }
   return (
     <>
       {iconOnly ? (
@@ -265,16 +283,24 @@ export function StateButton({
         // should be filed as done at all (lib/threadLifecycle.ts completionHoldSummary).
         title={hold?.cutOff ? "Mark an unfinished thread done?" : "End this session?"}
         className="w-[390px] max-w-[92vw]"
+        // No Cancel: the × beside the title already closes it (maintainer 2026-11-24: "You don't need
+        // 'Cancel' when the X is right there"). A resting thread whose own sub-agents or shells still run
+        // is offered the other real answer, the Snooze menu's "Until activity" park, so it can leave the
+        // queue without ending that work. Mark as done stays the default either way: Enter answers the
+        // question the title asks, whichever buttons sit beside it.
         footer={
           <>
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => setConfirmOpen(false)}
-              className="button-outline rounded-md px-3 py-1.5 text-[12px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-45"
-            >
-              Cancel
-            </button>
+            {canSnooze && (
+              <button
+                type="button"
+                data-hold-snooze
+                disabled={pending}
+                onClick={snoozeUntilActivity}
+                className="button-outline rounded-md px-3 py-1.5 text-[12px] text-fg/80 outline-none transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-45"
+              >
+                Snooze until activity
+              </button>
+            )}
             <button
               type="button"
               data-dialog-default
