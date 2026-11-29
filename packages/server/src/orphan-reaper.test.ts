@@ -21,6 +21,12 @@ import {
   type Exec,
 } from "./orphan-reaper.ts"
 
+// Polls a condition the timers under test should reach, so a busy machine slows the test, never fails it.
+async function until(done: () => boolean, ms = 5_000) {
+  const deadline = Date.now() + ms
+  while (!done() && Date.now() < deadline) await delay(2)
+}
+
 const OLD = 10 * 60_000 // comfortably past the age guard
 const ORPHAN_GUARD = 120_000
 
@@ -441,6 +447,8 @@ test("startOrphanReaper on a POSIX box without ps: the first sweep says so and t
   let calls = 0
   const enoent: Exec = () => { calls++; throw Object.assign(new Error("spawnSync ps ENOENT"), { code: "ENOENT" }) }
   const stop = startOrphanReaper({ platform: "darwin", intervalMs: 2, log: (m) => log.push(m), exec: enoent })
+  // Waited for, not slept on: under load a 2ms interval coalesces, so a fixed window proves too little.
+  await until(() => log.length > 0)
   await delay(30)
   stop()
   assert.equal(calls, 1, "ps was tried once, not once per interval tick")
@@ -450,7 +458,8 @@ test("startOrphanReaper on a POSIX box without ps: the first sweep says so and t
   let ticks = 0
   const flaky: Exec = () => { ticks++; throw Object.assign(new Error("ETIMEDOUT"), { code: "ETIMEDOUT" }) }
   const stopFlaky = startOrphanReaper({ platform: "darwin", intervalMs: 2, exec: flaky, log: (m) => log.push(m) })
-  await delay(30)
+  // A loaded machine ticked only twice in a fixed 30ms (2026-11-29), so wait for the third tick instead.
+  await until(() => ticks > 2)
   stopFlaky()
   assert.ok(ticks > 2, `the interval kept sweeping (${ticks} ticks)`)
   assert.equal(log.length, 1, "and said nothing more")

@@ -18,6 +18,21 @@ export function awaitingDefersToQuestions(hints: readonly AwaitingHint[] | undef
   return awaitingQuestions(hints).length > 0 && awaitingSteps(hints).length === 0
 }
 
+/** AN ```awaiting FENCE THAT STATES NOTHING DRAWS NO CARD EITHER (maintainer 2026-11-29: "The waiting for
+ *  an external update thing should show up a lot less"). No prose, no `title:`, no steps, and no name of
+ *  anything to wait on: `status: needs_input` alone, or with a `for:`. That is the rest the worker contract
+ *  itself asks for once the handoff is written above the fence or a question is still open ("with nothing
+ *  running, that fence names nothing else and waits on the question"), and it had no card to draw but a
+ *  heading over AWAITING_NO_PROSE. That sentence was wrong for it besides, since what the thread waits on
+ *  is the reader. All eight cards on this machine's boards that drew the sentence that day were this
+ *  shape, seven with nothing else in the fence and one with a `title:` (which keeps its card's heading,
+ *  AwaitingBackgroundCard). The message's own prose and the question cards are the handoff, and live work
+ *  the fence did not name is still listed over the prompt box and in the rail. */
+export function awaitingStatesNothing(fence: { body: string; hints: readonly AwaitingHint[] }): boolean {
+  return awaitingProseBlock(fence.body) === null && fence.hints.every((h) => SILENT_HINT_KINDS.has(h.kind))
+}
+const SILENT_HINT_KINDS: ReadonlySet<AwaitingHint["kind"]> = new Set(["status", "needs_input", "for"])
+
 /** The awaiting card's KIND (TranscriptCard's KindLabel, the small line over the title) — on every awaiting
  *  card that is not a shell-only rest or a steps card. It was the card's TITLE until 2026-10-13, and a LAST
  *  RESORT one: true of every park on the board and specific to none, so a fence that wrote its own `title:`
@@ -36,7 +51,8 @@ export const SHELLS_KIND = "Background shells running"
  *  wake has not gone out yet. That second shape is why it exists in the queue at all, and it stood there
  *  for 2m 30s on 2026-10-29 — a passed command watch's wake held by the quiet window, exempt since
  *  (server wake-store.ts). It exists because a card that is a bare heading says less than a sentence
- *  does. */
+ *  does. A fence that states nothing at all draws no card to say it on (awaitingStatesNothing), and one
+ *  whose `title:` is all it has draws that heading alone, since 2026-11-29. */
 export const AWAITING_NO_PROSE = "Waiting for an external update."
 
 /** The KIND over a card handing the human `steps:` — the one fence shape whose wait is on the READER

@@ -80,6 +80,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/dispatchedPromptFirst.e2e.test.ts",
   "packages/web/src/components/openLanding.e2e.test.ts",
   "packages/web/src/components/transcriptScrollMemory.e2e.test.ts",
+  "packages/web/src/components/questionStackGap.e2e.test.ts",
   // And a BUILT bundle behind it (`adhoc-stack.mjs --prod`): the policy it checks is not sent by a vite.
   "packages/web/src/components/documentPolicy.e2e.test.ts",
 ];
@@ -130,6 +131,14 @@ function discover() {
 }
 
 const discovered = discover();
+// `--check`: the classification above and nothing else, no vite and no browser. scripts/e2e-web.test.mjs
+// runs it in the ordinary suite, so a new real-stack file missing from NEEDS_REAL_STACK fails the gate
+// every commit runs, not only this suite, which nobody runs before committing (2026-11-29: a file landed
+// unlisted and `nub run test:e2e` refused to run anything).
+if (args.includes("--check")) {
+  console.log(`${discovered.length} e2e files run against a fixture vite; ${NEEDS_REAL_STACK.length} need a real stack`);
+  process.exit(0);
+}
 const selected = files.length > 0
   ? discovered.filter((f) => files.some((want) => f.file.endsWith(want) || want.endsWith(f.file)))
   : discovered;
