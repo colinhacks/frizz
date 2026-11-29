@@ -2127,8 +2127,9 @@ function signoffNudgeAwaitingLines(needsInput: boolean): string[] {
     "    try, a deliverable ready for review), even if you need nothing back from them. The thread goes",
     "    into their queue, and the prose under `---` says what to look at. Routine progress while your",
     "    own sub-agents or shells keep working is `working`, not `needs_input`.",
-    "  `working` and `watching` owe NO write-up: the fence alone is the whole message. A rest on running",
-    "  work with NO fence is a bare rest, and it lands in the human's queue.",
+    "  `working` and `watching` owe NO write-up: the fence alone is the whole message (any milestone note",
+    "  written above a `working` fence stays in the transcript without queuing the thread). A rest on",
+    "  running work with NO fence is a bare rest, and it lands in the human's queue.",
   ]
 }
 

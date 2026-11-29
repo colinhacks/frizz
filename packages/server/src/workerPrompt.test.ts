@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { questionFenceBlocks, questionFencesIn } from "@frizz/shared"
+import { questionFenceBlocks, questionFencesIn, SIGNOFF_NUDGE_MESSAGE_NEEDS_INPUT } from "@frizz/shared"
 import { buildWorkerPrompt } from "./workerPrompt.ts"
 
 test("both worker backends receive the gerund activity-caption contract", () => {
@@ -310,5 +310,23 @@ test("an Antigravity contract names its own tools, the Auto sandbox, and the tur
     assert.doesNotMatch(buildWorkerPrompt(other), /You are an Antigravity session|run_command/, other)
     assert.match(buildWorkerPrompt(other), /--backend claude\|codex\|antigravity\|opencode\|acp/, other)
     assert.match(buildWorkerPrompt(other), /`frizzctl models`/, other)
+  }
+})
+
+// THE SIGN-OFF REMINDER RESTATES WHERE A REST GOES, AND IT MUST SAY WHAT THE CONTRACT SAYS (2026-11-29,
+// colinhacks/frizz#92). Both are written by hand, in two packages: the contract's `needs_input` bullet and
+// the reminder's (@frizz/shared signoffNudgeAwaitingLines). One rewrite of the PR changed the rule in the
+// reminder alone and every test stayed green, since each copy was pinned only to itself. Each rule here is
+// checked in both, so a change to one copy fails until the other agrees.
+const WHERE_A_REST_GOES = [
+  "routine progress while your own sub-agents or shells keep working",
+  "in the transcript without queuing the thread",
+]
+test("the sign-off reminder states the contract's rules for where a rest goes", () => {
+  const flat = (s: string) => s.replace(/\s+/g, " ").toLowerCase()
+  const reminder = flat(SIGNOFF_NUDGE_MESSAGE_NEEDS_INPUT)
+  for (const rule of WHERE_A_REST_GOES) {
+    assert.ok(reminder.includes(rule), `the reminder says "${rule}"`)
+    for (const kind of ["claude", "codex", "acp", "opencode", "antigravity"] as const) assert.ok(flat(buildWorkerPrompt(kind)).includes(rule), `the ${kind} contract says "${rule}"`)
   }
 })

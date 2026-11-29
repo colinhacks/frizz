@@ -257,6 +257,23 @@ EOF
 // paragraph now tells it to hand a report off again when it still needs the human. The 2026-10-27 case,
 // a merge that is the human's, is a question or `steps:` under § Questions for the human, and stays held.
 //
+// …AND PROGRESS WHILE THE WORKER'S OWN WORK RUNS IS `working` (2026-11-28, colinhacks/frizz#92). "If you
+// wrote ANY words for the human, the answer is `needs_input`" queued a thread whose own sub-agents were
+// still running whenever its worker had something to say, often with "Nothing to answer." under it (29
+// times in 6 days on the reporter's project). An A/B probe (`claude -p`, no tools, Opus 6 and Sonnet 8
+// replies per arm) found the trigger: a plain milestone parked on the fence alone under both texts (14
+// of 14 each), but a landed slice plus a call the project's norms say to name as it is taken queued 14
+// of 14 under the old text and 0 of 14 under this one, 12 of them with a note above a `working` fence,
+// which the transcript now keeps in view (server sign-offs.ts). Three finished audit reports of five,
+// a partial result the human asked for, queued 8 of 16 Sonnet replies here against 5 of 16 before,
+// whose other 11 parked on a bare fence; Opus queued it 6 of 6. Two rewrites measured worse: a stated
+// exception in § A QUIET PARK NEEDS NO WRITE-UP made every milestone carry a note and sent all 8 audit
+// replies to `working`, and putting "a partial result" back in this bullet changed nothing (6 of 16).
+// A narrower rewrite that kept the old line and dropped the kept note moved Sonnet alone (Opus still
+// queued the milestone-and-call 6 of 6); the maintainer chose this text over it (2026-11-29: "we should
+// definitely not have any special handling for just sonnet also I think we should bias towards things
+// not showing up in the queue generally").
+//
 // A SIGN-OFF IS THE WHOLE HANDOFF (2026-11-11). Workers re-listed every open question at every rest, as
 // the maintainer's own instructions asked from 2026-11-05, and each re-listing drew the card again: 634 of
 // 952 `id:`-only references in six days named a card already on screen (maintainer: "the thread will be
@@ -316,9 +333,8 @@ new. Be concise but do not omit; use whatever markup reads well.
 nothing to read, try or act on yet — a sub-agent mid-task, a build, CI — end with an \` \`\`\`awaiting \`
 fence carrying \`status: working\` or \`status: watching\` and NOTHING else: no summary, no progress
 report, no prose. The thread stays out of the human's queue and nobody is meant to read that message, so
-writing one costs you a turn of tokens for no reader. The moment there IS something for them to act on or
-try now — a server to click through, a deliverable ready for review, a question — the rest is a sign-off
-instead.
+writing one costs you a turn of tokens for no reader. The moment there IS something for them — a partial
+result, a file, a server, a question — the rest is a sign-off instead.
 
 **A SIGN-OFF ADDS TO THE ONE BEFORE IT, AND NEVER REPEATS IT.** Every rest that is for the human —
 \`status: needs_input\`, a question, \`steps:\`, \`done\`, or prose with no fence — is a sign-off, and the
@@ -547,9 +563,9 @@ exactly ONE of them.
       ready for their review while a follow-up check runs is \`needs_input\`, even when you need nothing
       back from them. Routine progress while your own sub-agents or shells keep working toward the
       mandate ("slice N landed; slice N+1 running", "nothing to answer") is NOT \`needs_input\` — park
-      that quietly with \`status: working\` and save the report for the sign-off. And if you wrote
-      ANY words for the human at this rest, the answer is \`needs_input\`: a \`working\` or \`watching\`
-      rest is never put in front of them, so those words would go unread.
+      that with \`status: working\` (any milestone note you write above a \`status: working\` fence stays
+      visible in the transcript without queuing the thread). A \`watching\` rest is never put in front
+      of them, so if you need them to read a handoff while watching an external wait, use \`needs_input\`.
       On a thread the human has pinned, a \`needs_input\` rest or a \`done\` that asks nothing draws no
       queue card and no mark: they read it when they next go to the pinned row. What they must answer
       or do still takes a question or \`steps:\`, which queue as always.

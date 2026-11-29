@@ -218,6 +218,13 @@ test("a quiet park keeps its words in view when they answer the human or run to 
   // Kept is not signed off: as the answer to a reminder, a quiet park still takes the bare rest back.
   const taken = project(human("Fix the cache."), rest("Pushed; CI is running."), wake(SIGNOFF_NUDGE_MESSAGE), rest(news))
   assert.deepEqual(marked(taken).map((t) => t.slice(0, 12)), ["The run is b"])
+  // A milestone note on a `status: working` rest after a sub-agent or shell wake stays in view even when
+  // shorter than 400 characters, so the worker does not have to use `status: needs_input` and queue a
+  // working thread just to record what landed.
+  const quietWorking = fence("awaiting", "shells: [b1]\nagents: [a1, a2]\nstatus: working\nfor: 6h")
+  const milestone = `The channel slice landed as f04ba3f8e6; export rules and the planner are still running.\n\n${fence("awaiting", "agents: [a1, a2]\nstatus: working\nfor: 6h")}`
+  const sliced = project(human("Port the account configs."), rest(quietWorking), wake("Background command completed"), rest(milestone))
+  assert.deepEqual(marked(sliced), ["The channel slice landed as f04ba3f8e6; export rules and the planner are still running."])
 })
 
 // The contract tells a worker to ask the moment it finds a question and keep working, so the ask is often not
