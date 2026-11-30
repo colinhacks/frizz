@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
-import { useParams } from "react-router"
+import { useLocation, useParams } from "react-router"
 import { useQuery } from "@tanstack/react-query"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, type ProjectCard, type ThreadView } from "@frizz/shared"
@@ -28,6 +28,7 @@ import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
+import { usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { Z_CHROME } from "../lib/layers.ts"
 import { isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -95,6 +96,10 @@ type Tab = "queue" | "working" | "pinned" | "projects"
 // it mounts a new one: without this it came back on the Queue whatever tab it had left. Per scope, so
 // picking another project in the Projects tab opens that project's Queue, and a reload opens the Queue.
 let keptTab: { scope: PhoneScope; tab: Tab } | null = null
+
+// The status-list history entries a board pushed over its own list, by react-router's location key, so
+// their ← pops back to that list (MobileBoard's leaveStatus).
+const pushedStatusEntries = new Set<string>()
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
@@ -593,18 +598,24 @@ export function MobileBoard() {
   // other status is a desktop list the phone has no tab for, drawn as the workpane draws it.
   const allDone = statusView === "archived"
   // The list a status view replaced, pushed from here: leaving it goes Back to it rather than writing a
-  // second board entry over it, which would leave Back doing nothing once.
-  const pushedStatus = useRef(false)
+  // second board entry over it, which would leave Back doing nothing once. Kept by history entry, not as
+  // a flag: Back and then Forward return to the very entry this board pushed, and a flag Back had cleared
+  // sent its ← to replace it instead, which put a second Working entry on the stack.
+  const { key: entryKey } = useLocation()
+  // The entry the push left, until the pushed one has arrived: the store's view and the router's location
+  // land in separate renders, in either order.
+  const pushingFrom = useRef<string | null>(null)
   useEffect(() => {
-    if (!statusView) pushedStatus.current = false
-  }, [statusView])
+    if (!statusView || pushingFrom.current === null || pushingFrom.current === entryKey) return
+    pushedStatusEntries.add(entryKey)
+    pushingFrom.current = null
+  }, [statusView, entryKey])
   const leaveStatus = () => {
-    if (pushedStatus.current && appPushedCurrentEntry()) history.back()
+    if (pushedStatusEntries.has(entryKey) && appPushedCurrentEntry()) history.back()
     else spaNavigate(queueDestination("/"), { replace: true })
-    pushedStatus.current = false
   }
   const openAllDone = () => {
-    pushedStatus.current = true
+    pushingFrom.current = entryKey
     spaNavigate(queueDestination("/status/archived"))
   }
   const selectTab = (next: Tab) => {
@@ -635,6 +646,10 @@ export function MobileBoard() {
     committedRowsRef.current = { rows, key: listKey }
     if (pin) restoreReaderPin(pin)
   }, [rows, listKey])
+  // Every list shares the window's offset, so each keeps its own: the Done list opens at its top, and Back
+  // from it puts the Working tab where the reader left it (lib/pageViewScroll). Per board, too: another
+  // project's list is a different list.
+  usePageViewScroll(`${scope ?? ""}|${listKey}`)
 
   const identity = projectIdentity(board)
   const boardTitle = identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
