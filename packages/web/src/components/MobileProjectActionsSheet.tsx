@@ -83,7 +83,7 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
   const board = useBoard()
   const githubRepo = project.githubRepo ?? (board?.projectSlug === project.slug ? board.githubRepo : undefined) ?? null
   return (
-    <MobileBottomSheet title={`${project.name} actions`} onRequestClose={() => dismiss()} dataAttr="data-mobile-project-sheet">
+    <MobileBottomSheet title={`${project.name} actions`} onRequestClose={() => dismiss()} dataAttr="data-mobile-project-sheet" scrollKey="actions">
       <div className="flex items-center gap-3 px-[18px] pb-2.5 pt-1">
         <ProjectSquare project={project} size={34} />
         <div className="flex min-w-0 flex-1 flex-col">
