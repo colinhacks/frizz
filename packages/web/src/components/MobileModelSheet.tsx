@@ -106,7 +106,9 @@ function sectionsOf(options: readonly ProfileGridOption[]): { label: string; opt
  *  OpenCode's providers), so a label that stands alone can still say which one it is. */
 function ambiguousSection(group: ProfileGridGroup | undefined, option: ProfileGridOption | undefined): string | undefined {
   if (!group || !option?.section) return undefined
-  return profileGridAllOptions(group).filter((candidate) => candidate.label === option.label).length > 1 ? option.section : undefined
+  // Among the LISTED options: the configured-model alias carries its target's name, and is not a second row.
+  const listed = [...profileGridListedOptions(group), ...profileGridListedMoreOptions(group)]
+  return listed.filter((candidate) => candidate.label === option.label).length > 1 ? option.section : undefined
 }
 
 function RecentLabel({ groups, pick }: { groups: readonly ProfileGridGroup[]; pick: ProfileGridSelection }) {

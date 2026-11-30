@@ -109,6 +109,15 @@ test("the effort footer sits outside the list, on screen without scrolling, and 
       return row.top >= list.top && row.bottom <= list.bottom
     })
     assert.ok(checkedVisible, "the checked row is scrolled into view")
+    // Two providers list "GPT-6 Luna", so the footer says whose; "Step 5" is listed once (the configured
+    // model's alias carries the same name, and is not a second row), so it says nothing more.
+    const footerModel = () => page.$eval("[data-mobile-effort-model]", (el) => el.textContent)
+    assert.equal(await footerModel(), "OpenCode · GPT-6 Luna (opencode-go)")
+    await page.evaluate(() => document.querySelector("[data-mobile-model-row='opencode:opencode-go/step-5']")!.scrollIntoView({ block: "center" }))
+    await page.tap("[data-mobile-model-row='opencode:opencode-go/step-5']")
+    assert.equal(await footerModel(), "OpenCode · Step 5")
+    await page.evaluate(() => document.querySelector("[data-mobile-model-row='opencode:opencode-go/gpt-6-luna']")!.scrollIntoView({ block: "center" }))
+    await page.tap("[data-mobile-model-row='opencode:opencode-go/gpt-6-luna']")
     await page.tap("[data-mobile-effort='medium']")
     await page.waitForSelector("[data-mobile-model-sheet]", { hidden: true })
     assert.deepEqual(await profile(page), { provider: "opencode", model: "opencode:opencode-go/gpt-6-luna", effort: "medium" })
