@@ -27,8 +27,18 @@ writeFileSync(join(docs, "report.pdf"), minimalPdf())
 writeFileSync(join(docs, "bundle.zip"), Buffer.from([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]))
 writeFileSync(join(docs, "shot.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"))
 writeFileSync(join(docs, "notes.txt"), "plain notes, shown as source\n")
-// A self-contained page, which goes to the browser at every width and opens as source only on a phone.
-writeFileSync(join(docs, "options.html"), "<!doctype html><title>Options</title><p>page source, shown only on a phone</p>\n")
+// A self-contained page with a script, which opens as a tab of the browser at every width. The script
+// reports what the sandbox the server serves it in leaves it: its origin, the board's storage, and a
+// read of the board's RPC, which the origin gate refuses from a page with an opaque origin.
+writeFileSync(join(docs, "options.html"), `<!doctype html><title>Options</title><p>A worker's options page</p>
+<script>
+let storage
+try { localStorage.length; storage = "readable" } catch { storage = "blocked" }
+fetch("/_frizz/rpc/settingsGet").then((r) => r.ok ? "read" : "refused " + r.status, () => "refused").then((rpc) => {
+  document.title = "origin=" + origin + " storage=" + storage + " rpc=" + rpc
+})
+</script>
+`)
 const slug = "file-panel-stack"
 const sessionId = randomUUID()
 const now = new Date().toISOString()
