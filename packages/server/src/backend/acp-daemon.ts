@@ -185,9 +185,10 @@ function main(): void {
   }
 
   // ---- child -> client ----------------------------------------------------------------------------
-  // `writable`, not just a client: a socket whose client has half-closed fails every write ASYNCHRONOUSLY
-  // (node's `allowHalfOpen: false` swaps in an EPIPE writer the moment the FIN is read), so a line written
-  // to it is neither delivered nor queued. The `end` handler below detaches first; this is the backstop.
+  // `writable`, not just a client: a write to a socket that is already ended or destroyed fails
+  // ASYNCHRONOUSLY, so the line would be neither delivered nor queued. It does NOT cover a client's FIN:
+  // `writable` stays true at `end` until node's own `end()` runs, which is why the `end` handler below
+  // detaches first. This only guards the gap between the socket's destroy and its `close`.
   const toClient = (line: string): void => {
     if (client?.writable) { try { client.write(`${line}\n`); return } catch { /* fall through to queue */ } }
     if (queuedLines.length >= MAX_QUEUED_LINES || queuedBytes >= MAX_QUEUED_BYTES) { dropped++; return }
