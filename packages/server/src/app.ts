@@ -298,6 +298,8 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   app.get(frizzRoute("/project-icon"), (c) => {
     const size = Number(c.req.query("s")) || undefined
     const r = resolveProjectIconResponse(c.req.query("id"), { size })
+    // No icon: nothing to cache either, since one committed later must be found on the next load.
+    if (r.status === 204) return c.body(null, 204, { "cache-control": "private, no-cache" })
     if (r.status !== 200) return c.text(String(r.status), r.status)
     const headers: Record<string, string> = {
       "content-type": r.contentType,
