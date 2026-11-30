@@ -135,3 +135,79 @@ for (const [kind, reason, what] of [
     }
   })
 }
+
+type Attachment = Awaited<ReturnType<typeof daemonAcpHost>>
+
+/** Every line an attachment's stdout carries, parsed, and a promise that settles when the attachment
+ *  reports its connection gone (the bridge reads that as the agent's exit). */
+function collect(attachment: Attachment): { frames: Array<Record<string, unknown>>; gone: Promise<void> } {
+  const frames: Array<Record<string, unknown>> = []
+  let buf = ""
+  attachment.process.stdout!.on("data", (chunk: Buffer | string) => {
+    buf += String(chunk)
+    for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+      const line = buf.slice(0, i)
+      buf = buf.slice(i + 1)
+      if (line.trim()) frames.push(JSON.parse(line) as Record<string, unknown>)
+    }
+  })
+  const gone = new Promise<void>((resolve) => attachment.process.on("exit", () => resolve()))
+  return { frames, gone }
+}
+
+const send = (attachment: Attachment, frame: Record<string, unknown>): void => {
+  attachment.process.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`)
+}
+
+const said = (frames: Array<Record<string, unknown>>): number[] =>
+  frames.flatMap((f) => {
+    const update = (f.params as { update?: { sessionUpdate?: string; content?: { text?: string } } } | undefined)?.update
+    return f.method === "session/update" && update?.sessionUpdate === "agent_message_chunk" ? [Number(update.content?.text)] : []
+  })
+
+// WHAT THE AGENT SAYS WHILE A RUNTIME DETACHES REACHES THE NEXT ONE. The bridge detaches by ending its
+// half of the socket, and with node's default `allowHalfOpen: false` the daemon's socket then fails every
+// `write` ASYNCHRONOUSLY until its `close` arrives: the lines the agent said in that window were neither
+// delivered nor queued. On CI a tool call vanished from a turn adopted across a restart ("59 !== 60",
+// acp-bridge.test.ts, 2026-11-30). Negative control: without the daemon's `end` handler and its
+// `writable` check, numbers go missing here.
+test("acp daemon: every line the agent says while clients detach and reattach reaches one of them, once", { skip: NO_UNIX_SOCKET }, async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "acp-daemon-test-"))
+  const COUNT = 15_000
+  const heard: number[] = []
+  // Every client's frames: the prompt's answer goes to whichever client holds the socket when it is said.
+  const everyone: Array<Array<Record<string, unknown>>> = []
+  try {
+    let client = await daemonAcpHost(options(stateDir))
+    let c = collect(client)
+    everyone.push(c.frames)
+    send(client, { id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } })
+    send(client, { id: 2, method: "session/new", params: { cwd: stateDir, mcpServers: [] } })
+    for (let i = 0; i < 200 && !c.frames.some((f) => f.id === 2); i++) await delay(10)
+    const sessionId = (c.frames.find((f) => f.id === 2)?.result as { sessionId?: string } | undefined)?.sessionId
+    assert.ok(sessionId, "the session opened")
+    send(client, { id: 3, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text: `FLOOD${COUNT}` }] } })
+    const answered = (): boolean => everyone.some((frames) => frames.some((f) => f.id === 3 && (f.result as { stopReason?: string } | undefined)?.stopReason !== undefined))
+    // Detach and reattach over and over while the agent talks, each time the way the bridge's close()
+    // does it: end our half, and read on until the daemon closes the rest.
+    for (let round = 0; round < 8 && !answered(); round++) {
+      await delay(2)
+      client.process.stdin!.end()
+      await c.gone
+      heard.push(...said(c.frames))
+      client = await daemonAcpHost(options(stateDir))
+      assert.equal(client.reattached, true)
+      c = collect(client)
+      everyone.push(c.frames)
+    }
+    for (let i = 0; i < 1_000 && !answered(); i++) await delay(10)
+    assert.ok(answered(), "the prompt's answer reached a client")
+    client.process.kill()
+    heard.push(...said(c.frames))
+    const missing = Array.from({ length: COUNT }, (_, i) => i + 1).filter((n) => !heard.includes(n))
+    assert.deepEqual(missing.slice(0, 20), [], `${missing.length} of ${COUNT} lines reached no client`)
+    assert.equal(heard.length, COUNT, "and none reached two")
+  } finally {
+    await stopAcpDaemon(stateDir, SESSION)
+  }
+})

@@ -185,8 +185,11 @@ function main(): void {
   }
 
   // ---- child -> client ----------------------------------------------------------------------------
+  // `writable`, not just a client: a socket whose client has half-closed fails every write ASYNCHRONOUSLY
+  // (node's `allowHalfOpen: false` swaps in an EPIPE writer the moment the FIN is read), so a line written
+  // to it is neither delivered nor queued. The `end` handler below detaches first; this is the backstop.
   const toClient = (line: string): void => {
-    if (client) { try { client.write(`${line}\n`); return } catch { /* fall through to queue */ } }
+    if (client?.writable) { try { client.write(`${line}\n`); return } catch { /* fall through to queue */ } }
     if (queuedLines.length >= MAX_QUEUED_LINES || queuedBytes >= MAX_QUEUED_BYTES) { dropped++; return }
     queuedLines.push(line)
     queuedBytes += Buffer.byteLength(line) + 1
@@ -325,6 +328,11 @@ function main(): void {
       client = null
       armIdleExit()
     }
+    // A client DETACHES by ending its half (the bridge's close() ends stdin), and reads on until this side
+    // closes. From its FIN until `close`, every write here fails asynchronously, so the lines the agent
+    // says in between were lost: neither delivered nor queued, a tool call missing from a turn adopted
+    // across a restart (acp-bridge.test.ts, CI 2026-11-30). Detach at the FIN: they queue for the next.
+    sock.on("end", drop)
     sock.on("close", drop)
     sock.on("error", drop)
   })
@@ -358,7 +366,7 @@ function main(): void {
   // stderr is the agent's only debugging channel. Forward it to an attached client as a control frame
   // (the client's adapter presents it as the process's stderr); while detached it is discarded.
   child.stderr.on("data", (chunk: Buffer | string) => {
-    if (!client) return
+    if (!client?.writable) return
     for (const line of String(chunk).split("\n")) {
       if (!line.trim()) continue
       try { client.write(`${control({ stderr: line.slice(0, 2_000) })}\n`) } catch {}
