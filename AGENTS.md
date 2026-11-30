@@ -67,6 +67,44 @@ stack rules:
 - **`real-subsystem-harness`** — for behavior no browser can reach: the broker socket, spawn/exec
   paths, migrations, a detached daemon's environment. Real resource, real function, negative control.
 
+# Verify end-to-end — test the whole, not the parts
+
+Every change you land needs to be VERIFIED, and the verification has to be proportionate to the change.
+The question is always the same one: what would actually make me confident this works? Answer it
+honestly, do that thing, and say in the handoff what you did.
+
+**Scale it.** A feature, a new surface, a seam between processes, anything whose runtime behavior you
+cannot predict from the code — exercise the real thing in the real runtime and observe the real outcome;
+nothing else counts. A small, well-understood fix in code you have read, pinned by a test at the level
+the bug actually lives at, is DONE when that test is green and you have re-read the diff. Do not spend a
+maintainer's hour booting a stack to re-confirm something you already know; do not skip the stack because
+booting it is tedious. The failure mode runs in both directions and only judgment tells them apart.
+
+- **Testing the real thing is the PRIMARY confidence mechanism — adversarial review is a supplement,
+  never a substitute, and never a reason to reach for a reviewer instead of a test.** If a change CAN
+  be exercised end-to-end, do THAT first; do not dispatch a self-review or a fresh-context reviewer as
+  a headline step in place of actually running it. A review only reasons about the code; a test
+  observes the runtime — and the runtime is the authority. When you catch yourself spinning up an
+  adversarial review of something you could instead just run, STOP and run it. Reserve review for what
+  you genuinely cannot execute yet (e.g. an unbuilt design), and even then treat its findings as
+  hypotheses to VERIFY by testing — not as verification. A reviewed plan is not a tested change.
+- Testing the pieces in isolation is NOT end-to-end, and when the change SPANS pieces that distinction
+  is the whole ballgame. A passing unit test, a mock, a typecheck, or a hand-driven PROXY (e.g. invoking
+  a CLI yourself with the flags the server *would* have passed, and concluding the server-spawned path
+  works) proves the parts — not the whole. The seam between the parts is exactly where the bug lives. If
+  a feature spawns/injects/renders something, drive the REAL spawned/injected/rendered thing and confirm
+  the observable result: the tool actually shows up in a real worker's registry and is callable; the page
+  actually renders in a real browser; the request actually succeeds against a real server. "I verified
+  the components" is how a broken feature ships. (A fix that lives INSIDE one piece — a projection, a
+  parser, a predicate — is a different case: a test at that level is the right level, not a stand-in.)
+- If genuine end-to-end testing is truly infeasible, that does NOT lower the bar — it raises it. Do a
+  rigorous ADVERSARIAL self-review: attack your own assumptions, enumerate every way the change could
+  fail in the real runtime, and trace the full path yourself end to end. Then dispatch a fresh-context
+  reviewer to do the same against your diff.
+- Never present an isolated or proxy check as if it were end-to-end. In your handoff, state plainly
+  what you actually exercised and what you could NOT, and why. "It should work" is not "it works" —
+  do not claim a thing is verified or done when you have only verified a stand-in for it.
+
 # Agents never touch the maintainer's real Chrome
 
 **No agent launches, scripts, attaches to, or reads the profile of the installed Google Chrome — not headless, not on a throwaway profile, not for one screenshot** (maintainer 2026-10-11: *"an agent should not be allowed to drive my real Chrome. Ever"*). Every browser an agent starts is puppeteer's own `chrome-headless-shell` on a temp profile, through `launchHeadless()` in [`scripts/lib/headless-browser.mjs`](scripts/lib/headless-browser.mjs). `scripts/shot.mjs`, every `verify-*` script and every e2e test go through it, and a scratch driver you write imports it too rather than calling `puppeteer.launch`. That file's header has the measurements behind each choice, including why it is the headless shell and not "new" headless: the full Chrome for Testing app made the Dock flicker once per launch, 187 times in 40 minutes.
@@ -97,7 +135,7 @@ real error. Two non-negotiables from it:
 
 - **You are the first reviewer of your own screenshot.** Capturing evidence is not reviewing evidence.
   Read the shot back and actively hunt for what is wrong with it — a glyph riding high, mismatched visual
-  weight, a collision at a narrow width. Never hand over a screenshot you have not personally critiqued.
+  weight, a collision at a narrow width. Never hand over a screenshot you have not personally critiqued. If you would not ship it to a design-conscious colleague without a caveat, fix the caveat instead of writing it.
   Capture at a scale where the detail is judgeable; a 40px component inside a 1400px shot cannot be
   reviewed, and glancing at it counts for nothing.
 - **Icon-beside-text alignment is an INK problem, and every glyph differs.** `items-center` centers a
