@@ -55,6 +55,8 @@ export const store = proxy({
   controlPlaneRestartAttempt: null as RestartAttempt | null,
   showSettings: false,
   showPalette: false,
+  // The "?" sheet of keyboard shortcuts (components/ShortcutSheet.tsx, lib/shortcuts.ts).
+  showShortcuts: false,
   // The anywhere-modal behind the "New thread" pill (Gmail-compose style).
   showNewThread: false,
   // The GitHub picker modal (Issues/PRs tabs → multi-select → batch dispatch), or the sign-in while
@@ -668,6 +670,7 @@ export function resetProjectState() {
   store.paneSlug = null
   store.socketTranscriptFallbacks = {}
   store.showSettings = false
+  store.showShortcuts = false
   store.showNewThread = false
   store.showGithubPicker = false
   store.lightbox = null
