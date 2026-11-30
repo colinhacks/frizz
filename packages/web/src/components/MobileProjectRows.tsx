@@ -150,7 +150,7 @@ function RowAsks({ asks }: { asks: number }) {
 /**
  * The asks a phone has to go to the Projects tab to reach: every open project's but the board's own, whose
  * are in its Queue already. None on All projects, whose Queue holds every project's. The Projects tab's
- * badge, counted with the rows' `asks`, so the badge is the sum of the accent numbers the tab shows.
+ * badge, counted with the rows' `asks`, so it is the sum of the accent numbers on every other project's row.
  */
 export function asksElsewhere(projects: readonly ProjectCard[] | undefined, counts: Record<string, ProjectRailCounts> | undefined, scope: PhoneScope | null): number {
   if (!projects || !counts || scope === null || scope === CONSOLE_SCOPE) return 0
