@@ -8,8 +8,9 @@ import { pageHasScrollRange, pageScrollY } from "./lib/pageScrollLock.ts"
 import { captureReaderPin, readerPinDrift } from "./lib/readerPin.ts"
 import { startRouter } from "./lib/router.ts"
 import { CONSOLE_MIRROR, nextSidebarPresence, readSidebarMirror, writeSidebarMirror, type SidebarPresence } from "./lib/sidebarPresence.ts"
-import { CONSOLE_LABEL, consoleFeedPending } from "./api/consoleFeed.ts"
+import { consoleFeedPending } from "./api/consoleFeed.ts"
 import { isConsolePath, projectSlug } from "./lib/base-path.ts"
+import { windowLabel, windowTitle } from "./lib/windowTitle.ts"
 import { BOARD_PAIR_CLASS, WORKPANE_WIDTH_CLASS } from "./lib/boardColumns.ts"
 import { CONSOLE_SIDEBAR_COLUMN_CLASS, ConsoleSidebar } from "./components/ConsoleSidebar.tsx"
 import { SIDEBAR_COLUMN_CLASS, Sidebar } from "./components/Sidebar.tsx"
@@ -206,17 +207,10 @@ export function App() {
   useEffect(() => {
     if (board !== null && !undecided) writeSidebarMirror(mirrorKey, hasBeenVisible)
   }, [board, hasBeenVisible, mirrorKey, undecided])
-  // Window title carries the project identity. In the INSTALLED APP window (display-mode:
-  // standalone) Chrome prefixes the title bar with the app name itself ("Frizz - <title>"), so the
-  // page title must NOT repeat the wordmark — just the repo label ("Frizz - nubjs/nub"). In an
-  // ordinary browser tab there's no prefix, so the title carries it as a trailing mark
-  // ("nubjs/nub — Frizz") — the repo LEADS because a tab truncates from the end, and it is the repo
-  // that tells two open boards apart. StandaloneThreadPage uses the same trailing mark.
-  // The Console's name is known from the path, so the tab does not read "Frizz" while its feed gathers.
-  const projectLabel = onConsole ? CONSOLE_LABEL : (board?.projectLabel ?? board?.projectName)
+  // The window title carries the board's name (lib/windowTitle.ts): the Console's from the path, a project's from its board.
+  const projectLabel = windowLabel(board, onConsole)
   useEffect(() => {
-    const standalone = window.matchMedia?.("(display-mode: standalone)").matches
-    document.title = standalone ? (projectLabel ?? "Frizz") : projectLabel ? `${projectLabel} — Frizz` : "Frizz"
+    document.title = windowTitle(projectLabel, window.matchMedia?.("(display-mode: standalone)").matches ?? false)
   }, [projectLabel])
 
   // NOTE: there is deliberately NO "this repo has no .frizz/" branch here. Threads are session-first

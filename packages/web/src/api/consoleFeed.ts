@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { BoardSnapshot, BoardState, ServerEvent, SocketClientMsg, SocketServerMsg, ThreadView } from "@frizz/shared"
 import { deltaAction } from "@frizz/shared"
 import { store, openThread, plainArray, plainThreads, setBoardPendingCheck, threadsWithDelta } from "../store.ts"
-import { isConsolePath, projectApiBase, projectHref } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, isConsolePath, projectApiBase, projectHref } from "../lib/base-path.ts"
 import { boardThreadHref } from "../lib/router.ts"
 import { setProjectGithubRepo } from "../lib/githubAutolink.ts"
 import { localFileQueryKey } from "../lib/localFileQuery.ts"
@@ -85,13 +85,10 @@ const PUBLISH_DEADLINE_MS = 2_500
 let projectsKnown = false
 
 /**
- * The Console's name, the one the grid's tile wears. It is the route's, not the feed's: the header and the
- * tab title read it off the path from the first paint (MobileBoard, App.tsx), while the merged board below
- * is held back until every project has answered, which on a phone is a visible beat of "Frizz".
+ * The merged board's own fields. It belongs to no project, so it carries no project's identity. Its name is
+ * the route's (lib/base-path.ts CONSOLE_LABEL), which the header and the tab title read before this board
+ * is published.
  */
-export const CONSOLE_LABEL = "All projects"
-
-/** The merged board's own fields. It belongs to no project, so it carries no project's identity. */
 function emptyUnion(): BoardSnapshot {
   return { projectDir: "", projectName: CONSOLE_LABEL, projectLabel: CONSOLE_LABEL, threads: plainArray([]), errors: [], warnings: [] }
 }
