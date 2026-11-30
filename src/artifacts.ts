@@ -480,6 +480,21 @@ export async function relevantSourceFingerprintAsync(sourceDir: string): Promise
 /** Every repo-root entry the fingerprint reads, for a `git status` pathspec over the same closure. */
 export const FRIZZ_SOURCE_INPUTS: readonly string[] = [...FRIZZ_SOURCE_DIRECTORIES, ...FRIZZ_SOURCE_FILES];
 
+/**
+ * Does the fingerprint skip this repo-relative path? The same two rules as the walk above: a
+ * directory it never enters anywhere in the path, or a file name it never reads. A trailing `/` marks
+ * the last segment as a directory, as `git status` writes one.
+ */
+export function fingerprintSkipsPath(path: string): boolean {
+  const segments = path.split("/");
+  const isDirectory = segments.at(-1) === "";
+  if (isDirectory) segments.pop();
+  const name = segments.at(-1) ?? "";
+  const directories = isDirectory ? segments : segments.slice(0, -1);
+  return directories.some((segment) => SOURCE_FINGERPRINT_IGNORED_DIRECTORIES.has(segment))
+    || (!isDirectory && ignoredFingerprintFile(name));
+}
+
 function pidIsAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);

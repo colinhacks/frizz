@@ -9,6 +9,7 @@ import {
   createSourceUpdateProbe,
   observeSource,
   sourceBuildLabel,
+  statusTouchesFingerprint,
   type SourceObservation,
 } from "./source-update.ts";
 
@@ -156,4 +157,56 @@ test("without a reading or a fingerprinted build, the update stays offered", asy
   });
   await failing.refresh();
   assert.equal(failing.updateAvailable(), true);
+});
+
+test("-dirty covers what the fingerprint reads, gitignored or not, and nothing it skips", async () => {
+  const source = sourceFixture();
+  try {
+    writeFileSync(join(source, ".gitignore"), "runtime/\n.env\npackages/web/dist/\n");
+    git(source, "init", "-q");
+    git(source, "add", "-A");
+    git(source, "commit", "-q", "-m", "init");
+    assert.equal((await observeSource(source)).dirty, false);
+    // Skipped by the fingerprint as well as gitignored: still clean.
+    writeFileSync(join(source, "packages", "web", "dist", "more.js"), "generated\n");
+    mkdirSync(join(source, "src", "node_modules"), { recursive: true });
+    writeFileSync(join(source, "src", "node_modules", "dep.js"), "dep\n");
+    const clean = await observeSource(source);
+    assert.equal(clean.dirty, false);
+    // Gitignored but fingerprinted: the fingerprint moves, so the label must too.
+    mkdirSync(join(source, "packages", "server-release", "runtime"), { recursive: true });
+    writeFileSync(join(source, "packages", "server-release", "runtime", "index.js"), "built\n");
+    const ignored = await observeSource(source);
+    assert.notEqual(ignored.fingerprint, clean.fingerprint);
+    assert.equal(ignored.dirty, true);
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+  }
+});
+
+test("statusTouchesFingerprint reads -z porcelain, renames included", () => {
+  assert.equal(statusTouchesFingerprint(""), false);
+  assert.equal(statusTouchesFingerprint("!! packages/web/dist/\0!! node_modules/\0?? src/x.tsbuildinfo\0"), false);
+  assert.equal(statusTouchesFingerprint("!! packages/server-release/runtime/\0"), true);
+  assert.equal(statusTouchesFingerprint(" M src/index.ts\0"), true);
+  assert.equal(statusTouchesFingerprint("R  src/new.ts\0src/old.ts\0"), true);
+  assert.equal(statusTouchesFingerprint("?? src/name with spaces.ts\0"), true);
+});
+
+test("a failed reading forgets the last answer, so the update is offered again", async () => {
+  let fail = false;
+  const probe = createSourceUpdateProbe({
+    running: () => ({ revision: "a".repeat(40), fingerprint: "f1" }),
+    observe: async () => {
+      if (fail) throw new Error("ENOENT: a file vanished mid-walk");
+      return { revision: "a".repeat(40), fingerprint: "f1", dirty: false };
+    },
+    onError: () => {},
+  });
+  await probe.refresh();
+  assert.equal(probe.updateAvailable(), false);
+  fail = true;
+  await probe.refresh();
+  assert.equal(probe.updateAvailable(), true);
+  assert.equal(probe.updateVersion(), undefined);
 });

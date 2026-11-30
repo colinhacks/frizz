@@ -9,7 +9,7 @@
 // update can change something only when the checkout's fingerprint differs from the running build's.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { FRIZZ_SOURCE_INPUTS, relevantSourceFingerprintAsync } from "./artifacts.ts";
+import { FRIZZ_SOURCE_INPUTS, fingerprintSkipsPath, relevantSourceFingerprintAsync } from "./artifacts.ts";
 
 const run = promisify(execFile);
 
@@ -48,14 +48,38 @@ async function gitOutput(sourceDir: string, args: string[]): Promise<string | nu
   }
 }
 
+/**
+ * Does `git status --porcelain -z --ignored=matching` report a change the fingerprint can see?
+ *
+ * The fingerprint does not read `.gitignore`: it walks every file in its closure except a fixed set
+ * of build and state directories (artifacts.ts fingerprintSkipsPath). So an ignored file it reads, a
+ * generated runtime or a local `.env`, moves the fingerprint, and plain `git status` would call that
+ * tree clean: the board would then offer `4f75f7e → 4f75f7e`. So ignored entries are listed, and
+ * every entry counts unless the fingerprint skips it too, which keeps `node_modules/` and `dist/` from
+ * marking every tree dirty.
+ */
+export function statusTouchesFingerprint(porcelainZ: string): boolean {
+  const entries = porcelainZ.split("\0");
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    if (entry.length < 4) continue;
+    const code = entry.slice(0, 2);
+    // A rename or copy is followed by its source path as an entry of its own.
+    if (code.includes("R") || code.includes("C")) index++;
+    if (fingerprintSkipsPath(entry.slice(3))) continue;
+    return true;
+  }
+  return false;
+}
+
 /** Read the checkout without blocking the event loop. */
 export async function observeSource(sourceDir: string): Promise<SourceObservation> {
   const [head, status, fingerprint] = await Promise.all([
     gitOutput(sourceDir, ["rev-parse", "HEAD"]),
-    gitOutput(sourceDir, ["status", "--porcelain", "--", ...FRIZZ_SOURCE_INPUTS]),
+    gitOutput(sourceDir, ["status", "--porcelain", "-z", "--ignored=matching", "--", ...FRIZZ_SOURCE_INPUTS]),
     relevantSourceFingerprintAsync(sourceDir),
   ]);
-  return { revision: head?.trim() || "unknown", fingerprint, dirty: Boolean(status?.trim()) };
+  return { revision: head?.trim() || "unknown", fingerprint, dirty: status ? statusTouchesFingerprint(status) : false };
 }
 
 export interface SourceUpdateProbe {
@@ -96,7 +120,12 @@ export function createSourceUpdateProbe(options: {
         latest = observation;
         dirtyByFingerprint.set(observation.fingerprint, observation.dirty);
       })
-      .catch((error) => options.onError?.(error))
+      .catch((error) => {
+        // Forget the last answer rather than keep it: an edit or a checkout that raced this walk is
+        // exactly when the checkout moved, and a stale "current" would refuse the click it needs.
+        latest = undefined;
+        options.onError?.(error);
+      })
       .finally(() => {
         observedAt = now();
         inFlight = null;
