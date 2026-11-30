@@ -3,6 +3,7 @@ import { useEffect } from "react"
 import { useLocation } from "react-router"
 import { rpc } from "../api/rpc.ts"
 import { innerPath, isConsolePath } from "./base-path.ts"
+import { COLUMNS_QUERY } from "./breakpoints.ts"
 import { useMediaQuery } from "./mediaQuery.ts"
 import { useIsMobile } from "./mobile.ts"
 import { threadParam } from "./router.ts"
@@ -76,11 +77,11 @@ export function useProjectRailVisible(): boolean {
 }
 
 /**
- * The width the rail stands at: the complement of its own `max-[800px]:hidden`, which Tailwind 4 compiles
- * to `@media (width < 800px)`. Spelled as a query so the status row can ask the same question in script.
- * Change the two together.
+ * The width the rail stands at: the complement of its own `max-columns:hidden`, which is the `columns` band
+ * of the ladder in lib/breakpoints.ts. The status row asks the same question in script, so it reads the
+ * ladder's query rather than spelling a width, and breakpoints.guard.test.ts holds the query to the class.
  */
-export const RAIL_WIDTH_QUERY = "(min-width: 800px)"
+export const RAIL_WIDTH_QUERY = COLUMNS_QUERY
 
 /**
  * Does this ROUTE draw the rail, given that it is on? Two pages hide it while it stays mounted
