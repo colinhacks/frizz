@@ -18,6 +18,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, readFile, readdir, readlink, realpath } from "node:fs/promises";
 import { arch, homedir, platform } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
@@ -436,6 +437,48 @@ export function relevantSourceFingerprint(sourceDir: string): string {
   }
   return hash.digest("hex");
 }
+
+/**
+ * `relevantSourceFingerprint`, without blocking the event loop. The source launcher's supervisor
+ * proxies every board request, and it re-reads this to tell the board whether the checkout has moved
+ * past the running build, so a synchronous walk (~50ms warm, ~300ms cold) would stall the board each
+ * time. It must stay byte-for-byte the same walk: a test pins the two to the same digest, because a
+ * drift between them reads as "an update is always available".
+ */
+export async function relevantSourceFingerprintAsync(sourceDir: string): Promise<string> {
+  const source = await realpath(sourceDir).catch(() => resolve(sourceDir));
+  const hash = createHash("sha256");
+  hash.update("frizz-native-cell-v2\0");
+  const visit = async (root: string, label: string, directory = root): Promise<void> => {
+    for (const name of (await readdir(directory)).sort()) {
+      if (ignoredFingerprintFile(name)) continue;
+      const file = join(directory, name);
+      const stat = await lstat(file);
+      const path = `${label}/${relative(root, file)}`;
+      if (stat.isDirectory()) {
+        if (SOURCE_FINGERPRINT_IGNORED_DIRECTORIES.has(name)) continue;
+        hash.update(`directory\0${path}\0`);
+        await visit(root, label, file);
+      } else if (stat.isSymbolicLink()) {
+        hash.update(`link\0${path}\0${await readlink(file)}\0`);
+      } else if (stat.isFile()) {
+        hash.update(`file\0${path}\0`).update(await readFile(file));
+      }
+    }
+  };
+  for (const name of FRIZZ_SOURCE_DIRECTORIES) {
+    const directory = join(source, name);
+    if (existsSync(directory)) await visit(directory, name);
+  }
+  for (const name of FRIZZ_SOURCE_FILES) {
+    const file = join(source, name);
+    if (existsSync(file)) hash.update(`file\0${name}\0`).update(await readFile(file));
+  }
+  return hash.digest("hex");
+}
+
+/** Every repo-root entry the fingerprint reads, for a `git status` pathspec over the same closure. */
+export const FRIZZ_SOURCE_INPUTS: readonly string[] = [...FRIZZ_SOURCE_DIRECTORIES, ...FRIZZ_SOURCE_FILES];
 
 function pidIsAlive(pid: number): boolean {
   try {
