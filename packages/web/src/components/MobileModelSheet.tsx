@@ -1,7 +1,9 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { useContext, useEffect, useRef, useState } from "react"
-import { Check, ChevronDown, Loader2 } from "lucide-react"
+import * as RadixTabs from "@radix-ui/react-tabs"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Check, ChevronDown, Loader2, Search, X } from "lucide-react"
 import {
+  profileGridActiveKey,
   profileGridAllOptions,
   profileGridDisplayParts,
   profileGridEffortLabel,
@@ -15,6 +17,8 @@ import {
   type ProfileGridOption,
   type ProfileGridSelection,
 } from "../lib/profileGrid.ts"
+import { readRecentPicks, recordRecentPicks, RECENT_SHOWN } from "../lib/recentModelPicks.ts"
+import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
@@ -25,14 +29,30 @@ import { Z_POPOVER } from "../lib/layers.ts"
 // The grid is a matrix: one row per model, one column per effort level, six columns wide once a
 // provider offers its ceiling. At 390px it clipped its sixth column on every row that had one (section 0
 // of the approved phone mockup, 2026-09-30). The sheet splits the two axes instead: a list of models,
-// grouped by provider, then ONE row of effort chips for the model the list has checked. Every model's
-// efforts are still the model's own — a chip row is rebuilt from the checked row, never shared.
+// then ONE set of effort chips for the model the list has checked. Every model's efforts are still the
+// model's own — the chips are rebuilt from the checked row, never shared.
+//
+// ITS SHAPE, top to bottom (restructured 2026-12-01, from a measured 390px session):
+//
+//   Recent    up to three earlier picks as one-tap chips (lib/recentModelPicks.ts).
+//   Tabs      one segmented pill per provider group, in the order `groups` gives them.
+//   Panel     the active provider's models, full width, in their own scroll area.
+//   Footer    the effort chips, pinned OUTSIDE the scroll area.
+//
+// Until then it was one long scroll of every group, then the effort row. With OpenCode installed that
+// was 80 flat rows (two of its providers list the same names, so "GPT-6 Luna" and "Grok 4.7" each read
+// twice), a 4,293px scroll in a 697px window, and the effort row — the tap that commits — at the very
+// bottom of it. Tabs keep a big provider from burying the others; the pinned footer keeps the commit a
+// thumb's reach away whatever the list's length; and a large list gets a search field and its own
+// section headers (`option.section`, the providerID the desktop dropdown groups by too).
 //
 // It WRITES WHAT THE GRID WRITES: one `{ provider, model, effort }` through the caller's
 // `onValueChange`, the same callback the popover fires. The only difference is WHEN. Checking a model
 // and then an effort would be two writes on the grid's rules, and on a live thread each write is a
 // runtime handoff — so the sheet holds the checked pair locally and commits it ONCE, when it closes. An
-// effort tap closes it; so do the scrim and Escape. A close that changed nothing writes nothing.
+// effort tap closes it, and so does a recent chip; so do the scrim and Escape. A close that changed
+// nothing writes nothing. Switching TABS changes nothing either: it only shows another provider's list,
+// and the footer keeps naming the model that is checked, wherever it is.
 //
 // Permissions and runtime options (the grid's per-provider gear) stay on the desktop. The phone picks
 // the model and the effort only.
@@ -55,6 +75,55 @@ function ModelName({ option }: { option: ProfileGridOption }) {
   return <>{option.label.slice(0, -suffix.length)} <span className="text-edition">{option.edition}</span></>
 }
 
+// Past this many models a provider's panel gets a search field. Claude Code and Codex list four or five,
+// an ACP agent a handful; OpenCode lists every model of every provider it holds a key for (80 on the
+// machine this was measured on), which is the list a search is for.
+export const MOBILE_MODEL_SEARCH_THRESHOLD = 12
+
+/** Whether `option` matches a search: every word of the query, in its name, its section or its slug. */
+export function mobileModelMatches(option: ProfileGridOption, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return true
+  const haystack = `${option.label} ${option.section ?? ""} ${option.model}`.toLowerCase()
+  return words.every((word) => haystack.includes(word))
+}
+
+/** `options` in section order (first appearance), as the desktop dropdown groups them. */
+function sectionsOf(options: readonly ProfileGridOption[]): { label: string; options: ProfileGridOption[] }[] {
+  const sections: { label: string; options: ProfileGridOption[] }[] = []
+  for (const option of options) {
+    const label = option.section ?? ""
+    const section = sections.find((entry) => entry.label === label) ?? sections[sections.push({ label, options: [] }) - 1]!
+    section.options.push(option)
+  }
+  return sections
+}
+
+// The chip text of a recent pick: what the model chip reads for it ("Opus 5.5 · high", "OpenCode Step 5"),
+// plus the section when another option in its group shares the name — OpenCode lists "GPT-6 Luna" under
+// two providers, and a chip that cannot say which is a coin toss.
+/** The option's section when another option in its group shares its name ("GPT-6 Luna" under two of
+ *  OpenCode's providers), so a label that stands alone can still say which one it is. */
+function ambiguousSection(group: ProfileGridGroup | undefined, option: ProfileGridOption | undefined): string | undefined {
+  if (!group || !option?.section) return undefined
+  return profileGridAllOptions(group).filter((candidate) => candidate.label === option.label).length > 1 ? option.section : undefined
+}
+
+function RecentLabel({ groups, pick }: { groups: readonly ProfileGridGroup[]; pick: ProfileGridSelection }) {
+  const { name, edition, effort } = profileGridDisplayParts(groups, pick)
+  const group = groups.find((candidate) => candidate.id === pick.provider)
+  const option = group ? profileGridAllOptions(group).find((candidate) => candidate.model === pick.model) : undefined
+  const section = ambiguousSection(group, option)
+  return (
+    <>
+      {name}
+      {edition && <> <span className="text-edition">{edition}</span></>}
+      {section && <span className="text-edition"> ({section})</span>}
+      {effort && ` · ${effort}`}
+    </>
+  )
+}
+
 export function MobileModelSheet({
   groups,
   value,
@@ -69,6 +138,10 @@ export function MobileModelSheet({
   upgrade?: ProfileGridUpgrade
 }) {
   const [draft, setDraft] = useState<Partial<ProfileGridSelection>>(() => ({ ...value }))
+  // The tab opens on the current value's provider, so the checked row is on screen; a value no group
+  // owns (a provider since uninstalled) opens on the first group.
+  const [tab, setTab] = useState<string>(() => groups.find((group) => group.id === value?.provider)?.id ?? groups[0]?.id ?? "")
+  const activeGroup = groups.find((group) => group.id === tab) ?? groups[0]
   const [expandedMore, setExpandedMore] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {}
     for (const group of groups) {
@@ -78,6 +151,11 @@ export function MobileModelSheet({
     }
     return initial
   })
+  // One query per tab: switching away and back keeps what was typed.
+  const [queries, setQueries] = useState<Record<string, string>>({})
+  // Read once per open: the strip is what this browser picked BEFORE this sheet, and a pick made in it
+  // closes it anyway.
+  const [recentStore] = useState(readRecentPicks)
   // Slide up on the next frame, as the phone's other sheets do (MobileAnswerSheet, the board's ⋯).
   const [shown, setShown] = useState(false)
   useEffect(() => {
@@ -95,7 +173,13 @@ export function MobileModelSheet({
     const changed = !value?.model || !known || profileGridSelectionKey({ provider: selection.provider ?? "", model: selection.model ?? "", effort: selection.effort ?? "" })
       !== profileGridSelectionKey({ provider: value.provider ?? "", model: value.model, effort: value.effort ?? "" })
     if (known && changed && selection.provider && selection.model) {
-      onValueChange(profileGridResolveSelection(groups, { provider: selection.provider, model: selection.model, effort: selection.effort ?? "" }))
+      const next = profileGridResolveSelection(groups, { provider: selection.provider, model: selection.model, effort: selection.effort ?? "" })
+      onValueChange(next)
+      // The value being left goes in first, so the strip's first chip is the way back.
+      const previous = value?.provider && value.model && profileGridSelectionKnown(groups, value)
+        ? [{ provider: value.provider, model: value.model, effort: value.effort ?? "" }]
+        : []
+      recordRecentPicks(...previous, next)
     }
     onClose()
   }
@@ -106,14 +190,250 @@ export function MobileModelSheet({
     ? profileGridAllOptions(draftGroup).find((option) => option.model === shownDraftModel)
     : undefined
 
-  // Request lazy option lists: immediately for grid groups whose rows are visible on open, and on
-  // demand for dropdown groups (OpenCode, ACP) once the person selects that group.
+  // Request lazy option lists: immediately for grid groups (their lists are small and their tabs are a
+  // tap away), and for a dropdown group (OpenCode, an ACP agent) once its tab is the one showing —
+  // whether the sheet opened on it or the person switched to it. OpenCode starts its service to answer.
   useEffect(() => {
     for (const group of groups) if (group.layout !== "dropdown") group.onRequestOptions?.()
   }, [groups])
   useEffect(() => {
-    if (draftGroup?.layout === "dropdown") draftGroup.onRequestOptions?.()
-  }, [draftGroup])
+    activeGroup?.onRequestOptions?.()
+  }, [activeGroup])
+
+  // Shown recents: still known here (an uninstalled provider's pick is skipped, not shown dead), not the
+  // current value, and distinct by the row they would check (an alias and its target are one pick).
+  const recents = useMemo(() => {
+    const current = profileGridActiveKey(groups, value)
+    const seen = new Set<string>()
+    const picks: ProfileGridSelection[] = []
+    for (const pick of recentStore) {
+      if (!profileGridSelectionKnown(groups, pick)) continue
+      const key = profileGridActiveKey(groups, pick)
+      if (!key || key === current || seen.has(key)) continue
+      seen.add(key)
+      picks.push(pick)
+      if (picks.length === RECENT_SHOWN) break
+    }
+    return picks
+  }, [groups, recentStore, value])
+
+  // THE KEYBOARD. The sheet is fixed to the layout viewport's bottom, which a phone keyboard covers
+  // without moving (lib/keyboardInset.ts). While the search field has focus, the sheet grows a spacer of
+  // the covered height under its content and caps itself to the visible band, so the field and the rows
+  // under it stay above the keyboard; the recent strip and the effort footer step aside for the list
+  // meanwhile, because ~400px of visible band cannot hold all of it and a search is about finding a row.
+  // Measured only while typing: the sheet's own slide-up moves its bottom edge, which the measurement
+  // would otherwise read as a keyboard.
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  // The content element as STATE too: Radix's portal mounts it a commit after this component, so an
+  // effect keyed on nothing would run once against a null ref and never again.
+  const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null)
+  const setContent = useCallback((el: HTMLDivElement | null) => {
+    contentRef.current = el
+    setContentEl(el)
+  }, [])
+  const [typing, setTyping] = useState(false)
+  const keyboard = useKeyboardInset(contentRef, typing)
+  const typingUp = keyboard > 0
+
+  // THE SHEET NEVER SHRINKS WHILE OPEN. Its height follows the active tab's list, and a bottom sheet that
+  // shrinks moves its top: the tabs would jump down under the finger on every switch to a shorter list
+  // (Claude Code's four rows after OpenCode's eighty). So its height ratchets up to the tallest it has
+  // been, capped at its max, and the slack sits inside the list area, above the footer.
+  const [floor, setFloor] = useState(0)
+  const typingRef = useRef(false)
+  typingRef.current = typingUp
+  useLayoutEffect(() => {
+    const el = contentEl
+    if (!el || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => {
+      if (typingRef.current) return
+      setFloor((previous) => Math.max(previous, el.offsetHeight))
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [contentEl])
+  const visualHeight = typeof window !== "undefined" ? window.visualViewport?.height : undefined
+  const sizeStyle = typingUp && visualHeight
+    // The visible band, less a 12px reveal of the page above, plus the strip the keyboard hides.
+    ? { maxHeight: `${Math.round(visualHeight - 12 + keyboard)}px` }
+    : floor > 0 ? { minHeight: `min(${floor}px, 86%)` } : undefined
+
+  // Keep the active tab in view in a track that scrolls sideways (five providers at 375px).
+  const tabTrackRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const track = tabTrackRef.current
+    const active = track?.querySelector<HTMLElement>(`[data-mobile-model-tab][data-state="active"]`)
+    if (!track || !active) return
+    const left = active.offsetLeft - 18
+    const right = active.offsetLeft + active.offsetWidth + 18 - track.clientWidth
+    if (track.scrollLeft > left) track.scrollLeft = left
+    else if (track.scrollLeft < right) track.scrollLeft = right
+  }, [tab, contentEl])
+
+  const panelScrollRef = useRef<HTMLDivElement>(null)
+  // Bring the checked row into view when its tab shows it, once per tab per open — OpenCode's configured
+  // model can sit sixty rows down. Re-run as a lazy list arrives, so a row that loads late is found.
+  const revealedRef = useRef(new Set<string>())
+  const activeCount = activeGroup ? profileGridAllOptions(activeGroup).length : 0
+  useEffect(() => {
+    // Not while the list is still loading: the saved model's stand-in row sits at the top until the list
+    // arrives and moves it, and revealing the stand-in would spend the one reveal on the wrong place.
+    if (!activeGroup || activeGroup.loading || revealedRef.current.has(activeGroup.id)) return
+    const scroller = panelScrollRef.current
+    const row = scroller?.querySelector<HTMLElement>(`[data-mobile-model-row][aria-checked="true"]`)
+    if (!scroller || !row) return
+    revealedRef.current.add(activeGroup.id)
+    // From the two boxes, not offsetTop: the row's offset parent is the sheet, not the list.
+    const box = scroller.getBoundingClientRect()
+    const rowBox = row.getBoundingClientRect()
+    if (rowBox.bottom > box.bottom) scroller.scrollTop += rowBox.top - box.top - (box.height - rowBox.height) / 2
+  }, [activeGroup, activeCount, contentEl])
+
+  const pick = (group: ProfileGridGroup, option: ProfileGridOption) =>
+    setDraft({ provider: group.id, model: option.model, effort: effortFor(option, draft.effort) })
+
+  const row = (group: ProfileGridGroup, option: ProfileGridOption, dim = false) => {
+    // OpenCode's and Antigravity's configured model is checked on its own model's row.
+    const checked = draft.provider === group.id && profileGridShownModel(group, draft.model) === option.model
+    return (
+      <button
+        key={option.model}
+        type="button"
+        role="radio"
+        aria-checked={checked}
+        data-mobile-model-row={option.model}
+        onClick={() => pick(group, option)}
+        className="flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left active:bg-hover"
+      >
+        <span className={`min-w-0 flex-1 truncate ${dim ? "text-[15px] text-fg/90" : "text-[15.5px] text-fg"}`}>
+          <ModelName option={option} />
+        </span>
+        {checked && <Check aria-hidden size={18} strokeWidth={2.6} className="shrink-0 text-fg" />}
+      </button>
+    )
+  }
+
+  const panel = (group: ProfileGridGroup) => {
+    const listed = profileGridListedOptions(group)
+    const listedMore = profileGridListedMoreOptions(group)
+    const moreOpen = Boolean(expandedMore[group.id])
+    const searchable = listed.length + listedMore.length > MOBILE_MODEL_SEARCH_THRESHOLD
+    const query = searchable ? queries[group.id] ?? "" : ""
+    const matching = listed.filter((option) => mobileModelMatches(option, query))
+    // Headers only sort a list of SEVERAL providers, as on the desktop: with one they would repeat the tab.
+    // Decided on the whole list, so a search that narrows to one provider keeps its header.
+    const headed = sectionsOf(listed).filter((section) => section.label).length > 1
+    const note = group.signedOut || group.experimental
+    return (
+      <>
+        {(note || searchable) && (
+          <div className="shrink-0 px-[18px] pb-2 pt-2.5">
+            {/* What the desktop menu writes beside the provider's name. On a model row it read as that
+                model's property, so it heads the panel instead. */}
+            {note && (
+              <div data-mobile-model-panel-note className="flex min-h-[22px] items-center gap-2 text-[13px] text-muted">
+                {group.signedOut && <span data-mobile-model-signed-out>Not signed in</span>}
+                {group.experimental && <ExperimentalChip className="shrink-0" />}
+              </div>
+            )}
+            {searchable && (
+              <label className={`flex h-[40px] items-center gap-2 rounded-[12px] border border-border-strong bg-bg px-3 focus-within:border-fg/40 ${note ? "mt-2" : ""}`}>
+                <Search aria-hidden size={16} className="shrink-0 text-muted" />
+                <input
+                  type="search"
+                  data-mobile-model-search={group.id}
+                  value={query}
+                  onChange={(event) => setQueries((previous) => ({ ...previous, [group.id]: event.target.value }))}
+                  onFocus={() => setTyping(true)}
+                  onBlur={() => setTyping(false)}
+                  // Return closes the keyboard: the matches are already listed under the field.
+                  onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur() }}
+                  enterKeyHint="search"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  aria-label={`Search ${group.label} models`}
+                  placeholder={`Search ${listed.length} models`}
+                  // 16px: iOS zooms the page into any field set smaller.
+                  className="min-w-0 flex-1 bg-transparent text-[16px] leading-[22px] text-fg outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setQueries((previous) => ({ ...previous, [group.id]: "" }))}
+                    className="-mr-1.5 flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full text-muted active:bg-hover"
+                  >
+                    <X aria-hidden size={16} />
+                  </button>
+                )}
+              </label>
+            )}
+          </div>
+        )}
+        <div ref={panelScrollRef} data-mobile-model-list className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-none">
+          <div role="radiogroup" aria-label={group.label}>
+            {headed
+              ? sectionsOf(matching).map((section, index) => (
+                  <div key={section.label || `s${index}`} role="group" aria-label={section.label || undefined}>
+                    {section.label && (
+                      // Sticky inside the list, so a row far down a long provider still says whose it is.
+                      <div data-mobile-model-section={section.label} className="sticky top-0 z-[1] flex h-[30px] items-center bg-panel px-[18px] text-[12.5px] font-medium text-muted">
+                        {section.label}
+                      </div>
+                    )}
+                    {section.options.map((option) => row(group, option))}
+                  </div>
+                ))
+              : matching.map((option) => row(group, option))}
+          </div>
+          {query && matching.length === 0 && (
+            <div className="px-[18px] py-3 text-[14px] text-muted">No models match “{query.trim()}”</div>
+          )}
+          {listedMore.length > 0 && !query && (
+            <>
+              <button
+                type="button"
+                aria-expanded={moreOpen}
+                data-mobile-model-more={group.id}
+                onClick={() => setExpandedMore((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
+                className="flex min-h-[44px] w-full items-center gap-2 px-[18px] text-left active:bg-hover"
+              >
+                <span className="min-w-0 truncate text-[14px] text-muted">{group.moreLabel ?? "Other models"}</span>
+                <ChevronDown aria-hidden size={16} className={`shrink-0 text-muted transition-transform ${moreOpen ? "rotate-180" : ""}`} />
+              </button>
+              {moreOpen && (
+                <div role="radiogroup" aria-label={group.moreLabel ?? "Other models"}>
+                  {listedMore.map((option) => row(group, option, true))}
+                </div>
+              )}
+            </>
+          )}
+          {(group.loading || group.notice) && (
+            <div className="flex items-center gap-2 px-[18px] py-3 text-[13px] text-muted">
+              {group.loading && <Loader2 aria-hidden size={13} className="shrink-0 animate-spin" />}
+              {group.loading ? "Loading models…" : group.notice}
+            </div>
+          )}
+          {!group.loading && !group.notice && listed.length + listedMore.length === 0 && (
+            <div className="px-[18px] py-3 text-[14px] text-muted">No models available</div>
+          )}
+        </div>
+      </>
+    )
+  }
+
+  // EFFORT CHIPS, ALL OF THEM, NEVER CLIPPED. Claude Code's six levels at 14px measure ~410px of chip,
+  // and the sheet has 339px at 375 wide; the row used to scroll sideways and cut Ultracode in half as
+  // its cue. Now the chips sit on an equal-width grid that wraps: up to four levels in one row, five or
+  // six as rows of three, seven or more as rows of four — so a row is never a lone chip, and every chip
+  // is wider than its longest label ("Ultracode", 66px) at 375px.
+  const efforts = checkedOption?.efforts ?? []
+  const effortColumns = efforts.length <= 4 ? efforts.length : efforts.length <= 6 ? 3 : 4
+  const activeEffort = checkedOption && draft.effort === "" && checkedOption.allowDefaultEffort ? (checkedOption.defaultEffort ?? "") : draft.effort
 
   // A RADIX DIALOG, not a bare portal: the sheet opens from inside other modal layers — the thread
   // drawer and the new-thread page are both Radix dialogs, which make everything outside themselves
@@ -129,165 +449,147 @@ export function MobileModelSheet({
           className={`fixed inset-0 ${Z_POPOVER} bg-scrim-50 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"}`}
         />
         <RadixDialog.Content
+          ref={setContent}
           data-mobile-model-sheet
           aria-describedby={undefined}
-          // Focus nothing on open (a focused row would draw a ring the tap did not ask for), and give it
-          // back to nobody on close: returning it to the prompt would raise the keyboard again.
+          // Focus nothing on open (a focused row would draw a ring the tap did not ask for, and a focused
+          // search field would raise the keyboard), and give it back to nobody on close: returning it to
+          // the prompt would raise the keyboard again.
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
-          className={`fixed inset-x-0 bottom-0 ${Z_POPOVER} flex max-h-[86%] flex-col overflow-hidden rounded-t-[16px] border-t border-border-strong bg-panel pb-[calc(14px+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
-            shown ? "translate-y-0" : "translate-y-full"
-          }`}
+          style={sizeStyle}
+          className={`fixed inset-x-0 bottom-0 ${Z_POPOVER} flex max-h-[86%] flex-col overflow-hidden rounded-t-[16px] border-t border-border-strong bg-panel shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
+            typingUp ? "" : "pb-[calc(10px+env(safe-area-inset-bottom))]"
+          } ${shown ? "translate-y-0" : "translate-y-full"}`}
         >
           <div className="mx-auto mt-[10px] h-[4px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <div className="min-h-0 overflow-y-auto pt-2 scrollbar-none">
-            <RadixDialog.Title className="px-[18px] pb-2.5 pt-1 text-[16px] font-semibold text-fg">Model</RadixDialog.Title>
-            {groups.map((group, gi) => {
-              const listed = profileGridListedOptions(group)
-              const listedMore = profileGridListedMoreOptions(group)
-              const moreOpen = Boolean(expandedMore[group.id])
-              return (
-              <div key={group.id} role="radiogroup" aria-label={group.label}>
-                {listed.map((option, oi) => {
-                  // OpenCode's and Antigravity's configured model is checked on its own model's row.
-                  const checked = draft.provider === group.id && profileGridShownModel(group, draft.model) === option.model
-                  return (
-                    <button
-                      key={option.model}
-                      type="button"
-                      role="radio"
-                      aria-checked={checked}
-                      data-mobile-model-row={option.model}
-                      onClick={() => setDraft({ provider: group.id, model: option.model, effort: effortFor(option, draft.effort) })}
-                      className={`flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left active:bg-hover ${
-                        gi > 0 && oi === 0 ? "border-t border-border" : ""
-                      }`}
+          <RadixDialog.Title className="shrink-0 px-[18px] pb-2 pt-3 text-[16px] font-semibold text-fg">Model</RadixDialog.Title>
+          {recents.length > 0 && !typingUp && (
+            <div data-mobile-model-recent className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-[18px] pb-3 scrollbar-none">
+              <span className="mr-1 shrink-0 text-[13px] text-muted">Recent</span>
+              {recents.map((recent) => (
+                <button
+                  key={profileGridSelectionKey(recent)}
+                  type="button"
+                  data-mobile-model-recent-pick={profileGridSelectionKey(recent)}
+                  // A recent pick is a whole choice — provider, model and effort — so it commits and closes.
+                  onClick={() => close(recent)}
+                  // 32px of chip, 44px of target, as the model chip in the prompt box.
+                  className="relative inline-flex h-[32px] max-w-[220px] shrink-0 items-center rounded-full border border-border-strong px-[11px] text-[13.5px] text-fg after:absolute after:inset-x-0 after:-inset-y-[6px] after:content-[''] active:bg-hover"
+                >
+                  <span className="min-w-0 truncate"><RecentLabel groups={groups} pick={recent} /></span>
+                </button>
+              ))}
+            </div>
+          )}
+          <RadixTabs.Root
+            value={activeGroup?.id ?? ""}
+            onValueChange={setTab}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            {/* One group (a running thread's picker holds only its own backend) needs no tabs. */}
+            {groups.length > 1 && (
+              <div ref={tabTrackRef} className="shrink-0 overflow-x-auto px-[18px] pb-2.5 scrollbar-none">
+                <RadixTabs.List aria-label="Provider" className="flex w-full min-w-max gap-[2px] rounded-full border border-border bg-panel-2 p-[3px]">
+                  {groups.map((group) => (
+                    <RadixTabs.Trigger
+                      key={group.id}
+                      value={group.id}
+                      data-mobile-model-tab={group.id}
+                      // The provider of the CHECKED model, when it is not the tab on show: the footer's
+                      // effort belongs to it, and this says where to find its row.
+                      data-checked-provider={draft.provider === group.id ? "" : undefined}
+                      className="relative h-[32px] flex-1 shrink-0 whitespace-nowrap rounded-full px-[10px] text-[13px] font-medium text-muted outline-none transition-colors focus-visible:ring-2 focus-visible:ring-fg/40 data-[state=active]:bg-elevated data-[state=active]:text-fg data-[state=active]:shadow-sm data-[state=active]:shadow-shadow-ink/20"
                     >
-                      {/* The provider names its group once, in a muted column the model names align past —
-                        wide enough for "Claude Code" whole at this size. */}
-                      <span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{oi === 0 ? group.label : ""}</span>
-                      <span className="min-w-0 flex-1 truncate text-[15.5px] text-fg">
-                        <ModelName option={option} />
-                      </span>
-                      {group.experimental && oi === 0 && <ExperimentalChip className="shrink-0" />}
-                      {/* What the desktop menu writes beside the provider's name, on the row that carries
-                          the name here. Under the group's last model it read as that model's caption. */}
-                      {group.signedOut && oi === 0 && (
-                        <span data-mobile-model-signed-out className="shrink-0 text-[12.5px] text-muted">Not signed in</span>
-                      )}
-                      {checked && <Check aria-hidden size={18} strokeWidth={2.6} className="shrink-0 text-fg" />}
-                    </button>
-                  )
-                })}
-                {listedMore.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      aria-expanded={moreOpen}
-                      data-mobile-model-more={group.id}
-                      onClick={() => setExpandedMore((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
-                      className={`flex min-h-[44px] w-full items-center gap-3 px-[18px] text-left active:bg-hover ${
-                        gi > 0 && listed.length === 0 ? "border-t border-border" : ""
-                      }`}
-                    >
-                      <span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{listed.length === 0 ? group.label : ""}</span>
-                      <span className="min-w-0 flex-1 truncate text-[14px] text-muted">{group.moreLabel ?? "Other models"}</span>
-                      {group.experimental && listed.length === 0 && <ExperimentalChip className="shrink-0" />}
-                      <ChevronDown aria-hidden size={16} className={`shrink-0 text-muted transition-transform ${moreOpen ? "rotate-180" : ""}`} />
-                    </button>
-                    {moreOpen && listedMore.map((option) => {
-                      const checked = draft.provider === group.id && profileGridShownModel(group, draft.model) === option.model
-                      return (
-                        <button
-                          key={option.model}
-                          type="button"
-                          role="radio"
-                          aria-checked={checked}
-                          data-mobile-model-row={option.model}
-                          onClick={() => setDraft({ provider: group.id, model: option.model, effort: effortFor(option, draft.effort) })}
-                          className="flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left active:bg-hover"
-                        >
-                          <span className="w-[78px] shrink-0" />
-                          <span className="min-w-0 flex-1 truncate text-[15px] text-fg/90">
-                            <ModelName option={option} />
-                          </span>
-                          {checked && <Check aria-hidden size={18} strokeWidth={2.6} className="shrink-0 text-fg" />}
-                        </button>
-                      )
-                    })}
-                  </>
-                )}
-                {/* 18px of row padding, the 78px provider column and the row's 12px gap: under the model names. */}
-                {(group.loading || group.notice) && (
-                  <div className="flex items-center gap-2 py-2 pl-[108px] pr-[18px] text-[13px] text-muted">
-                    {group.loading && <Loader2 aria-hidden size={13} className="shrink-0 animate-spin" />}
-                    {group.loading ? "Loading models…" : group.notice}
-                  </div>
-                )}
-              </div>
-              )
-            })}
-            {groups.every((group) => profileGridAllOptions(group).length === 0) && (
-              <div className="px-[18px] py-3 text-[14px] text-muted">No models available</div>
-            )}
-            <div className="px-[18px] pb-1.5 pt-4 text-[16px] font-semibold text-fg">Effort</div>
-            {checkedOption && checkedOption.efforts.some(Boolean) ? (
-              // ONE row, as the design draws it. A provider with a ceiling offers six levels, which is wider
-            // than the phone at a tappable size, so the row scrolls sideways rather than wrapping — the
-            // clipped last chip is the cue that there is more. Keyed by the model: another model's levels open
-            // at the row's start, not wherever the last model's row was scrolled.
-            <div key={`${draft.provider}:${checkedOption.model}`} role="radiogroup" aria-label="Effort" className="flex gap-1.5 overflow-x-auto px-[18px] pb-1.5 pt-1.5 scrollbar-none">
-                {checkedOption.efforts.map((effort) => {
-                  const activeEffort = draft.effort === "" && checkedOption.allowDefaultEffort ? (checkedOption.defaultEffort ?? "") : draft.effort
-                  const on = activeEffort === effort
-                  return (
-                    <button
-                      key={effort}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      data-mobile-effort={effort}
-                      // Picking an effort is the last choice the sheet holds, so it commits and closes.
-                      onClick={() => close({ ...draft, effort })}
-                      // 36px of chip, 44px of target: the hit area reaches 4px past each edge.
-                      className={`relative inline-flex h-[36px] shrink-0 items-center rounded-full border px-[13px] text-[14px] after:absolute after:inset-x-0 after:-inset-y-[4px] after:content-[''] ${
-                        on ? "border-fg bg-fg font-semibold text-bg" : "border-border-strong text-muted active:bg-hover"
-                      }`}
-                    >
-                      {profileGridEffortLabel(effort)}
-                    </button>
-                  )
-                })}
-              </div>
-            ) : (
-              <div className="px-[18px] pb-1 pt-1 text-[14px] text-muted">
-                {checkedOption ? "Set by the agent" : "Choose a model first"}
+                      {group.label}
+                    </RadixTabs.Trigger>
+                  ))}
+                </RadixTabs.List>
               </div>
             )}
-            {upgrade && (
-              <div data-mobile-model-upgrade className="mx-[18px] mt-4 flex items-center gap-3 border-t border-border pt-3">
-                <span className="min-w-0 flex-1 text-[13px] leading-[18px] text-muted">
-                  {upgrade.staged
-                    ? `This thread will upgrade to ${upgrade.latest} on its next turn`
-                    : `This thread will auto-upgrade to ${upgrade.latest} after its next compaction`}
-                </span>
-                {!upgrade.staged && (
-                  <button
-                    type="button"
-                    disabled={upgrade.blockedReason !== null || upgrade.pending}
-                    title={upgrade.blockedReason ?? undefined}
-                    onClick={() => {
-                      upgrade.onUpgrade()
-                      close()
-                    }}
-                    className="flex h-[36px] shrink-0 items-center rounded-full border border-border-strong px-[13px] text-[14px] text-fg active:bg-hover disabled:opacity-45"
-                  >
-                    Upgrade now
-                  </button>
+            {activeGroup && (
+              <RadixTabs.Content
+                value={activeGroup.id}
+                data-mobile-model-panel={activeGroup.id}
+                className="flex min-h-0 flex-1 flex-col border-t border-border outline-none"
+              >
+                {panel(activeGroup)}
+              </RadixTabs.Content>
+            )}
+          </RadixTabs.Root>
+          {!typingUp && (
+            <div data-mobile-model-footer className="shrink-0 border-t border-border px-[18px] pt-3">
+              {upgrade && (
+                <div data-mobile-model-upgrade className="mb-3 flex items-center gap-3 border-b border-border pb-3">
+                  <span className="min-w-0 flex-1 text-[13px] leading-[18px] text-muted">
+                    {upgrade.staged
+                      ? `This thread will upgrade to ${upgrade.latest} on its next turn`
+                      : `This thread will auto-upgrade to ${upgrade.latest} after its next compaction`}
+                  </span>
+                  {!upgrade.staged && (
+                    <button
+                      type="button"
+                      disabled={upgrade.blockedReason !== null || upgrade.pending}
+                      title={upgrade.blockedReason ?? undefined}
+                      onClick={() => {
+                        upgrade.onUpgrade()
+                        close()
+                      }}
+                      className="flex h-[36px] shrink-0 items-center rounded-full border border-border-strong px-[13px] text-[14px] text-fg active:bg-hover disabled:opacity-45"
+                    >
+                      Upgrade now
+                    </button>
+                  )}
+                </div>
+              )}
+              <div className="flex items-baseline gap-2 pb-2">
+                <span className="shrink-0 text-[14px] font-semibold text-fg">Effort</span>
+                {/* Which model the chips are for: the checked one may sit on another tab. */}
+                {checkedOption && (
+                  <span data-mobile-effort-model className="min-w-0 truncate text-[13px] text-muted">
+                    {draftGroup && groups.length > 1 ? `${draftGroup.label} · ` : ""}{checkedOption.label}
+                    {ambiguousSection(draftGroup, checkedOption) && ` (${ambiguousSection(draftGroup, checkedOption)})`}
+                  </span>
                 )}
               </div>
-            )}
-          </div>
+              {checkedOption && efforts.some(Boolean) ? (
+                <div
+                  role="radiogroup"
+                  aria-label="Effort"
+                  data-mobile-effort-grid
+                  className="grid gap-x-1.5 gap-y-2 pb-1"
+                  style={{ gridTemplateColumns: `repeat(${effortColumns}, minmax(0, 1fr))` }}
+                >
+                  {efforts.map((effort) => {
+                    const on = activeEffort === effort
+                    return (
+                      <button
+                        key={effort}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        data-mobile-effort={effort}
+                        // Picking an effort is the last choice the sheet holds, so it commits and closes.
+                        onClick={() => close({ ...draft, effort })}
+                        // 36px of chip, 44px of target: the hit area reaches 4px past each edge.
+                        className={`relative inline-flex h-[36px] min-w-0 items-center justify-center rounded-full border px-2 text-[14px] after:absolute after:inset-x-0 after:-inset-y-[4px] after:content-[''] ${
+                          on ? "border-fg bg-fg font-semibold text-bg" : "border-border-strong text-muted active:bg-hover"
+                        }`}
+                      >
+                        <span className="truncate">{profileGridEffortLabel(effort)}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div data-mobile-effort-empty className="pb-1 text-[14px] text-muted">
+                  {checkedOption ? "Set by the agent" : "Choose a model first"}
+                </div>
+              )}
+            </div>
+          )}
+          {/* The strip the keyboard covers: the content above it rises into the visible band. */}
+          {typingUp && <div aria-hidden className="shrink-0" style={{ height: keyboard }} />}
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>

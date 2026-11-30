@@ -78,17 +78,25 @@ test("a signed-in machine's menu says nothing", { skip: !baseUrl, timeout: 60_00
   }
 })
 
-test("the phone's sheet says it on the row that carries the provider's name", { skip: !baseUrl, timeout: 60_000 }, async () => {
+test("the phone's sheet says it at the head of the provider's tab, not on a model's row", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors } = await openPage("&signedOut=codex", true)
   try {
-    await page.waitForSelector("button")
-    await page.tap("button")
-    await page.waitForSelector("[data-mobile-model-row]")
-    const rows = await page.$$eval("[data-mobile-model-row]", (rows) =>
-      rows.map((row) => ({ model: row.getAttribute("data-mobile-model-row"), note: row.querySelector("[data-mobile-model-signed-out]")?.textContent ?? null })),
-    )
-    assert.deepEqual(rows.filter((row) => row.note).map((row) => row.model), ["gpt-6-astra"], "once, on the Codex group's first row")
-    assert.equal(rows.find((row) => row.note)!.note, "Not signed in")
+    await page.waitForSelector("[data-phone-profile-chip]")
+    await page.tap("[data-phone-profile-chip]")
+    await page.waitForSelector("[data-mobile-model-panel='claude']")
+    // The sheet opens on the current value's provider, which is signed in: nothing to say there.
+    assert.equal(await page.$("[data-mobile-model-signed-out]"), null)
+    // Let the sheet's 200ms slide-up settle, so the tap lands on the tab and not where it was.
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    await page.tap("[data-mobile-model-tab='codex']")
+    await page.waitForSelector("[data-mobile-model-panel='codex']")
+    const note = await page.$eval("[data-mobile-model-panel='codex'] [data-mobile-model-signed-out]", (el) => ({
+      text: el.textContent,
+      onARow: el.closest("[data-mobile-model-row]") !== null,
+    }))
+    assert.deepEqual(note, { text: "Not signed in", onARow: false }, "once, at the head of the Codex panel")
+    // Its models can still be picked.
+    assert.ok((await page.$$("[data-mobile-model-panel='codex'] [data-mobile-model-row]")).length > 0)
     assert.deepEqual(errors, [])
   } finally {
     await page.close()
