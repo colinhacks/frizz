@@ -297,7 +297,7 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
             threeColumns
               // The Thread width setting's cap, which `main` holds room for beside the rail once the window
               // has it, and gives way below that: to the 720 every setting keeps at 1360, and under it only
-              // to the opt-in project rail, whose 57px the 1360 does not count.
+              // to the project rail, whose 57px the 1360 does not count.
               ? fileBeside ? "w-[var(--full-thread)] shrink-0" : "shrink"
               : folded
                 ? sidePane ? "w-[var(--full-thread-narrow)] shrink-0 split:w-[var(--full-thread)]" : "w-[var(--full-thread-narrow)] shrink-0"

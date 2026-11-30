@@ -709,9 +709,9 @@ function fromTileBody(event: { currentTarget: HTMLElement; target: EventTarget }
 /**
  * REORDER THE HOME SCREEN BY DRAGGING A TILE — the project rail's drag (ProjectRail.tsx), on a grid.
  *
- * The grid took over from the rail on `/` on 2026-11-03 (the rail is hidden here, and off unless asked
- * for), and came without the drag, so the order every project is drawn in could only be changed from a
- * rail most people never turn on. It writes the same order: `projectsReorder`, the whole list of ids, which
+ * The grid took over from the rail on `/` on 2026-11-03 (the rail is hidden here), and came without the
+ * drag, so the order every project is drawn in could only be changed from the rail, which was off by
+ * default until 2026-11-30. It writes the same order: `projectsReorder`, the whole list of ids, which
  * the rail, the grid and the Console's folder all draw from.
  *
  * The rail's mechanics, in two dimensions: a press becomes a drag past TILE_DRAG_THRESHOLD_PX, the held tile

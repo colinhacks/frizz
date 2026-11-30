@@ -49,7 +49,7 @@ import { useProjectRailShowing } from "../lib/projectRail.ts"
 // Console the left end reads "All projects", the page the rail's house does not mark, so the row keeps
 // its height on both pages and the prompt box does not jump when the rail is turned on.
 //
-// WHERE THE RAIL DOES NOT SHOW — turned off (its default), under 800px, a phone — nothing above changes:
+// WHERE THE RAIL DOES NOT SHOW — turned off, under 800px, a phone — nothing above changes:
 // the house, the crumb as a switcher, reload and the gear all stay here, so navigation is never gone.
 // lib/projectRail.ts useProjectRailShowing is the one answer both the rail and this row read.
 //

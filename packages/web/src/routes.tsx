@@ -63,9 +63,8 @@ function RootLayout() {
   return (
     <TooltipProvider>
       {/* Outside the <Outlet/> on purpose: this is the element that must survive the navigation.
-          OPT-IN: a permanent column of every project is a standing invitation to leave the thread
-          you are in, so it is off unless asked for. Hidden, the way back is the status bar's home
-          crumb (StatusRow's home button), which costs a click exactly when you meant to switch. */}
+          On by default since 2026-11-30 (it was opt-in before). Turned off, the way back is the
+          status bar's home crumb (StatusRow's home button). */}
       {railOn ? (
         <div className={railVisible ? "contents" : "hidden"}>
           <ProjectRail />

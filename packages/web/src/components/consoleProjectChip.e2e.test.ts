@@ -23,6 +23,11 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
   // The Console lists the projects the server has opened, and a server opens one on its first read.
   const projects = (await createRpcClient(`${baseUrl}/`).query("projectsList")) as { id: string }[]
   await Promise.all(projects.map((project) => createRpcClient(`${baseUrl}/`, project.id).query("board")))
+  // The row's house, which the first reading below expects at the row's head, stands there only while the
+  // project rail is off, and the rail is on by default since 2026-11-30.
+  const api = createRpcClient(`${baseUrl}/`)
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  await api.mutate("settingsSet", { ...settings, projectRail: false })
   const browser = await launchHeadless()
   const errors: string[] = []
   try {
@@ -156,6 +161,7 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
 
     assert.deepEqual(errors, [])
   } finally {
+    await api.mutate("settingsSet", settings)
     await browser.close()
   }
 })

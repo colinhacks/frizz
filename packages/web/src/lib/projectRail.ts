@@ -16,15 +16,16 @@ import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
  * 57px to the right in front of the operator on every refresh (maintainer 2026-08-25: "This is
  * layout shift"). Same problem, same cure as the font: `index.html` reads `frizz-font` from
  * localStorage before first paint, and `font.ts` writes it back whenever settings load. Wrong only on
- * the first load in a fresh browser profile — and wrong in the direction the server default is.
+ * the first load in a fresh browser profile, and then only on a machine that turned the rail off: an
+ * absent mirror reads as SHOWN, the server default since 2026-11-30.
  */
 const MIRROR_KEY = "frizz-project-rail"
 
 function readMirror(): boolean {
   try {
-    return localStorage.getItem(MIRROR_KEY) === "shown"
+    return localStorage.getItem(MIRROR_KEY) !== "hidden"
   } catch {
-    return false
+    return true
   }
 }
 
@@ -32,7 +33,7 @@ function writeMirror(shown: boolean) {
   try {
     localStorage.setItem(MIRROR_KEY, shown ? "shown" : "hidden")
   } catch {
-    // storage unavailable — the next load falls back to hidden, the server default
+    // storage unavailable — the next load falls back to shown, the server default
   }
 }
 
