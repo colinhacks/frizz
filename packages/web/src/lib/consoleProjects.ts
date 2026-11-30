@@ -1,5 +1,4 @@
 import { useEffect, useMemo } from "react"
-import { useQuery } from "@tanstack/react-query"
 import { subscribe } from "valtio"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc, rpcFor, type Api } from "../api/rpc.ts"
@@ -8,6 +7,7 @@ import { localFileHref } from "./markdownTargets.ts"
 import { setConsoleProjects } from "../api/consoleFeed.ts"
 import { store } from "../store.ts"
 import { setProjectPathBases } from "./localPathBase.ts"
+import { useProjectCounts, useProjectsList } from "./projectsQueries.ts"
 
 // WHICH PROJECTS THE CONSOLE SHOWS — every project the server has OPEN, in the rail's order.
 //
@@ -36,8 +36,8 @@ const NO_PROJECTS: ConsoleProjects = { projects: [], bySlug: new Map(), ready: f
  * remembered or first project ("docs" on mobile-app's board) while the thread started in the page's own.
  */
 export function useConsoleProjectList(enabled = true): ConsoleProjects {
-  const list = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList(), enabled })
-  const counts = useQuery({ queryKey: ["projectsRailCounts"], queryFn: () => rpc.projectsRailCounts(), refetchInterval: 5_000, enabled })
+  const list = useProjectsList({ enabled })
+  const counts = useProjectCounts({ enabled })
   const openIds = counts.data ? Object.keys(counts.data).sort().join("\n") : null
   return useMemo(() => {
     if (!enabled) return NO_PROJECTS
