@@ -561,6 +561,16 @@ export function findByPathCached(path: string, home = homedir()): RegistryEntry 
   return entry
 }
 
+/**
+ * What a project is called: the operator's rename, else its folder's name. The ONE rule, read by every
+ * surface that names a project (the grid's card, a tenant's Project, the board), because a rename in
+ * place changes only the registry: a copy of the name taken when a tenant opened kept the old one on
+ * the board until Frizz restarted (2026-11-30).
+ */
+export function registryDisplayName(entry: Pick<RegistryEntry, "name" | "path">): string {
+  return entry.name ?? (basename(entry.path) || entry.path)
+}
+
 export function findBySlug(slug: string, home = homedir()): RegistryEntry | undefined {
   return readRegistry(home).projects.find((p) => p.slug === slug)
 }
