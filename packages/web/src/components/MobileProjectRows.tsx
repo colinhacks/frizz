@@ -5,12 +5,6 @@ import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { CONSOLE_SCOPE, type PhoneScope } from "../lib/phoneScope.ts"
-import {
-  readProjectCountsMirror,
-  readProjectsListMirror,
-  writeProjectCountsMirror,
-  writeProjectsListMirror,
-} from "../lib/projectIconSeen.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
@@ -42,34 +36,13 @@ const ROW_FOLDER_ICON = 11.5
 const ROW_FOLDER_INSET = 3
 
 /**
- * The machine's project list, mirrored in localStorage so the Projects tab and home screen draw their
- * rows on frame 1 of a reload while the fresh read runs behind them.
- */
-export function useProjectsList() {
-  return useQuery({
-    queryKey: ["projectsList"],
-    queryFn: async () => {
-      const list = await rpc.projectsList()
-      writeProjectsListMirror(list)
-      return list
-    },
-    placeholderData: readProjectsListMirror,
-  })
-}
-
-/**
  * The rail's counts, under the rail's key: one poll feeds the rail on a board, every tile on the grid
  * and these rows. Shared by both places that draw the list.
  */
 export function useProjectCounts(active = true) {
   return useQuery({
     queryKey: ["projectsRailCounts"],
-    queryFn: async () => {
-      const counts = await rpc.projectsRailCounts()
-      writeProjectCountsMirror(counts)
-      return counts
-    },
-    placeholderData: readProjectCountsMirror,
+    queryFn: () => rpc.projectsRailCounts(),
     refetchInterval: active ? 5_000 : false,
   })
 }

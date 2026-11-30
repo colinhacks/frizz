@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { useParams } from "react-router"
+import { useQuery } from "@tanstack/react-query"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openThread, store } from "../store.ts"
@@ -22,7 +23,7 @@ import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
-import { homeDirOf, MobileProjectRows, useProjectCounts, useProjectsList } from "./MobileProjectRows.tsx"
+import { homeDirOf, MobileProjectRows, useProjectCounts } from "./MobileProjectRows.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
@@ -813,7 +814,7 @@ export function MobileBoard() {
  * board's Queue rather than reloading it.
  */
 function ProjectsTab({ active, current, onPickCurrent }: { active: boolean; current: PhoneScope | undefined; onPickCurrent: () => void }) {
-  const registry = useProjectsList()
+  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
   const counts = useProjectCounts(active)
   if (!registry.data) return <EmptyBand label={registry.error ? `Could not read the project registry: ${String(registry.error)}` : "Loading…"} />
   return <MobileProjectRows projects={registry.data} home={homeDirOf(registry.data)} counts={counts.data} current={current} onPickCurrent={onPickCurrent} />

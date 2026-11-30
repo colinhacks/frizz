@@ -16,7 +16,7 @@
 // databases opened. Answering a list request by opening forty projects is exactly the cost lazy
 // activation exists to avoid. (The server does open them all in the background about a second after
 // boot — server/tenant-prime.ts — but on its own clock, never on a request's.)
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode, type RefObject } from "react"
 import { Ellipsis, ImagePlus, Loader2, Pencil, Plus, RotateCcw, Settings as SettingsIcon, Trash2 } from "lucide-react"
 import { Link, useNavigate } from "react-router"
@@ -33,7 +33,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Me
 import { ProjectSquare, projectSquareLabel, railCountsLabel, useProjectIconChange, warmProjectPicker } from "./ProjectRail.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
-import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath, useProjectCounts, useProjectsList } from "./MobileProjectRows.tsx"
+import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath, useProjectCounts } from "./MobileProjectRows.tsx"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -892,7 +892,10 @@ export function ProjectGrid() {
     // A picker that throws is still a machine without a working picker.
     onError: (error) => setFallback({ reason: error instanceof Error ? error.message : String(error) }),
   })
-  const { data, isPending, error } = useProjectsList()
+  const { data, isPending, error } = useQuery({
+    queryKey: ["projectsList"],
+    queryFn: () => rpc.projectsList(),
+  })
   // The rail's poll, under the rail's key: one request feeds the rail on a board, every tile here and the
   // All projects tile's total.
   const counts = useProjectCounts()

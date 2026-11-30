@@ -12,19 +12,12 @@ import { projectHref, projectSlug } from "../lib/base-path.ts"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
 import {
-  captureProjectIcon,
-  failedProjectIcon,
+  failedUnknownProjectIcon,
+  pinProjectIconImage,
   projectIconKey,
-  readProjectCountsMirror,
-  readProjectsListMirror,
-  rememberFailedProjectIcon,
+  rememberFailedUnknownProjectIcon,
   rememberProjectIcon,
   seenProjectIcon,
-  seenProjectIconData,
-  subscribeProjectIcon,
-  warmProjectIconSize,
-  writeProjectCountsMirror,
-  writeProjectsListMirror,
 } from "../lib/projectIconSeen.ts"
 import { iconCornerAlphas, iconFillsTile } from "../lib/projectIconFit.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
@@ -111,16 +104,8 @@ export function projectIconSrc(project: ProjectCard, px?: number): string {
  * is what keeps opening the grid or reloading from replaying the fade on every square.
  */
 export function ProjectSquare({ project, size }: { project: ProjectCard; size: number }) {
-  const px = Math.round(size * useDevicePixelRatio())
   const iconKey = projectIconKey(project)
-  // Its EXACT size in device pixels — 80 for the rail at 2x — so the copy the server sends is drawn
-  // pixel for pixel. A copy any bigger is resampled again in the browser, and that softened the
-  // pixel-art marks. Not `srcset`: it offers a fixed list of densities, and a zoomed page (2.2x at
-  // 110%) falls between them.
-  const networkSrc = projectIconSrc(project, px)
-  const [, setRevision] = useState(0)
-  const cached = seenProjectIconData(iconKey, px)
-  const seen = cached?.fills ?? seenProjectIcon(iconKey)
+  const seen = seenProjectIcon(iconKey)
   const [loadedKey, setLoadedKey] = useState<string | undefined>(seen !== undefined ? iconKey : undefined)
   // A near-square picture that is its own plate fills the tile; a letterboxed one or a free-standing
   // mark is contained and padded (lib/projectIconFit.ts). Measured: a 372x368 screenshot is 1.1% off square
@@ -130,7 +115,6 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   const [filledState, setFilledState] = useState<{ key: string; fills: boolean } | undefined>(
     seen !== undefined ? { key: iconKey, fills: seen } : undefined,
   )
-  const src = cached?.dataUrl ?? networkSrc
   const loaded = seen !== undefined || loadedKey === iconKey
   const fills = filledState?.key === iconKey ? filledState.fills : (seen ?? false)
   const isHome = project.builtin === "home"
@@ -140,20 +124,16 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   // no request means no scan means never any icon. `iconVersion` cannot decide this on its own: it is
   // stamped whenever a scan RAN, found or not. See ProjectCard.iconStatus.
   const hasIcon = project.iconStatus !== "none"
+  // Its EXACT size in device pixels — 80 for the rail at 2x — so the copy the server sends is drawn
+  // pixel for pixel. A copy any bigger is resampled again in the browser, and that softened the
+  // pixel-art marks. Not `srcset`: it offers a fixed list of densities, and a zoomed page (2.2x at
+  // 110%) falls between them.
+  const src = projectIconSrc(project, Math.round(size * useDevicePixelRatio()))
   // The URL that failed, not a flag. A flag outlived the failure: once one request 404'd, the square
   // rendered no image for the rest of the page's life, so a later rescan, an upload or a found icon
   // never showed until a reload. A new `iconVersion` is a new URL, and gets its own request.
   const [failedSrc, setFailedSrc] = useState<string>()
-  const failed = failedSrc === networkSrc || failedProjectIcon(iconKey)
-  const hasCachedDataUrl = Boolean(cached?.dataUrl)
-  useEffect(() => {
-    if (!hasIcon || failed) return
-    const unsubscribe = subscribeProjectIcon(iconKey, () => setRevision((r) => r + 1))
-    if (hasCachedDataUrl) {
-      warmProjectIconSize(iconKey, px, networkSrc)
-    }
-    return unsubscribe
-  }, [hasIcon, failed, iconKey, px, networkSrc, hasCachedDataUrl])
+  const failed = failedSrc === src || (project.iconStatus === "unknown" && failedUnknownProjectIcon(iconKey))
   const showFallback = !hasIcon || failed || (project.iconStatus === "unknown" && !loaded)
   // Below ~22px two letters at 0.4em are 6–8px type, which is noise, not a monogram. A small square —
   // the Console's 16px row mark — carries the first letter alone, larger, the way Slack's do.
@@ -233,19 +213,17 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
         loading="eager"
         decoding={loaded ? "sync" : "async"}
         onLoad={(event) => {
-          if (src.startsWith("data:")) return
           const img = event.currentTarget
           // A sized copy keeps the original's proportions, so the ratio is the original's.
           const filling = img.naturalWidth > 0 && img.naturalHeight > 0 ? iconFillsTile(img.naturalWidth, img.naturalHeight, iconCornerAlphas(img)) : fills
           setFilledState({ key: iconKey, fills: filling })
           setLoadedKey(iconKey)
           rememberProjectIcon(iconKey, filling)
-          captureProjectIcon(iconKey, px, networkSrc, filling, img)
+          pinProjectIconImage(src)
         }}
         onError={() => {
-          if (src.startsWith("data:")) return
-          rememberFailedProjectIcon(iconKey, project.id)
-          setFailedSrc(networkSrc)
+          if (project.iconStatus === "unknown") rememberFailedUnknownProjectIcon(iconKey)
+          setFailedSrc(src)
         }}
         // object-contain, never cover: a logo cropped to fill its square is a mangled logo, and the
         // scan admits some non-square marks (a 300×331 `.github/logo.webp` is a real case). The
@@ -592,12 +570,7 @@ function justDragged(): boolean {
 function useRailCounts(currentSlug: string | undefined, projects: readonly ProjectCard[]): (project: ProjectCard) => ProjectRailCounts | undefined {
   const polled = useQuery({
     queryKey: ["projectsRailCounts"],
-    queryFn: async () => {
-      const counts = await rpc.projectsRailCounts()
-      writeProjectCountsMirror(counts)
-      return counts
-    },
-    placeholderData: readProjectCountsMirror,
+    queryFn: () => rpc.projectsRailCounts(),
     refetchInterval: 5_000,
   })
   // Plain snapshots (hooks.ts § The board's threads, read without tracking): three filters over every
@@ -634,15 +607,7 @@ export function warmProjectPicker(): void {
 
 export function ProjectRail() {
   const queryClient = useQueryClient()
-  const { data } = useQuery({
-    queryKey: ["projectsList"],
-    queryFn: async () => {
-      const list = await rpc.projectsList()
-      writeProjectsListMirror(list)
-      return list
-    },
-    placeholderData: readProjectsListMirror,
-  })
+  const { data } = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
   const current = projectSlug()
   const [adding, setAdding] = useState(false)
   /** The typed-path dialog, open because the click got no picker, with why (AddProjectDialog.tsx). */
