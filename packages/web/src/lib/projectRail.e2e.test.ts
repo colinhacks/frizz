@@ -71,6 +71,10 @@ test("flipping 'Project sidebar' on a board reached from the grid shows the rail
     await page.waitForFunction(() => document.querySelector('nav[aria-label="Projects"]') !== null, { timeout: 10_000 })
       .catch(() => assert.fail("the rail never appeared after the setting flipped — the drawer's save landed in a cache entry the rail was not reading"))
     assert.equal(page.url(), `${baseUrl}/project/${slug}`, "no navigation happened along the way")
+    // The gear followed the rail to its foot, and the status row let go of it (lib/projectRail.ts
+    // useProjectRailShowing): one gear on the page, wherever the rail is.
+    await page.waitForSelector("[data-rail-settings]", { timeout: 10_000 })
+    assert.equal(await page.$('[data-status-row] button[aria-label="Settings"]'), null, "the row no longer draws a gear")
     assert.deepEqual(errors, [], "no page errors")
   } finally {
     await browser.close()

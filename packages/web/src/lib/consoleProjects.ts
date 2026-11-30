@@ -1,12 +1,13 @@
 import { useEffect, useMemo } from "react"
-import { useQuery } from "@tanstack/react-query"
 import { subscribe } from "valtio"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc, rpcFor, type Api } from "../api/rpc.ts"
-import { apiBase, isConsolePath, projectApiBase } from "./base-path.ts"
+import { isConsolePath } from "./base-path.ts"
+import { localFileHref } from "./markdownTargets.ts"
 import { setConsoleProjects } from "../api/consoleFeed.ts"
 import { store } from "../store.ts"
 import { setProjectPathBases } from "./localPathBase.ts"
+import { useProjectCounts, useProjectsList } from "./projectsQueries.ts"
 
 // WHICH PROJECTS THE CONSOLE SHOWS — every project the server has OPEN, in the rail's order.
 //
@@ -35,8 +36,8 @@ const NO_PROJECTS: ConsoleProjects = { projects: [], bySlug: new Map(), ready: f
  * remembered or first project ("docs" on mobile-app's board) while the thread started in the page's own.
  */
 export function useConsoleProjectList(enabled = true): ConsoleProjects {
-  const list = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList(), enabled })
-  const counts = useQuery({ queryKey: ["projectsRailCounts"], queryFn: () => rpc.projectsRailCounts(), refetchInterval: 5_000, enabled })
+  const list = useProjectsList({ enabled })
+  const counts = useProjectCounts({ enabled })
   const openIds = counts.data ? Object.keys(counts.data).sort().join("\n") : null
   return useMemo(() => {
     if (!enabled) return NO_PROJECTS
@@ -104,9 +105,8 @@ function fileProject(path: string | undefined): { slug: string; path: string } |
 
 /**
  * A local file's bytes, through the `/local-file` route of the project `fileRpc` would ask: inline for a
- * PDF, a download for anything else (server/local-file.ts resolveServedLocalFile).
+ * PDF, a sandboxed page for an HTML file, a download for anything else (server/local-file.ts resolveServedLocalFile).
  */
 export function localFileUrl(path: string): string {
-  const project = isConsolePath() ? fileProject(path) : undefined
-  return `${project ? projectApiBase(project.slug) : apiBase()}/local-file?path=${encodeURIComponent(path)}`
+  return localFileHref(path, isConsolePath() ? fileProject(path)?.slug : undefined)
 }

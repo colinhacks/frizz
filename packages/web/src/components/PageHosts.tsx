@@ -1,6 +1,7 @@
 import { GithubHovercards } from "./GithubHovercards.tsx"
 import { LightboxHost } from "./lazySurfaces.tsx"
 import { Toaster } from "./Toaster.tsx"
+import { useKeyboardPanGuard } from "../lib/touchPanGuard.ts"
 
 // THE HOSTS EVERY PAGE MOUNTS, in one place. The router has two shells — the layout around the grid and
 // the boards (RootLayout), and the full-screen thread page, which sits outside that layout because it
@@ -10,6 +11,9 @@ import { Toaster } from "./Toaster.tsx"
 // Both shells render this now, and PageHosts.guard.test.ts fails when one of these is mounted anywhere
 // else. A host for something a thread can raise on any page belongs here.
 export function PageHosts() {
+  // A drag on a phone's text box must not pan the page under the keyboard, on any page or surface
+  // (lib/touchPanGuard). One document listener, armed only while a text box has the focus.
+  useKeyboardPanGuard()
   return (
     <>
       {/* `showToast` from anywhere needs somewhere to render: the grid is where a bad project URL lands,

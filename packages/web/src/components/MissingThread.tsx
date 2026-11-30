@@ -1,7 +1,7 @@
 import { useEffect } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { rpc } from "../api/rpc.ts"
-import { projectHref } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { standaloneThreadHref } from "../lib/standaloneThreadRoute.ts"
 import { navigate } from "../lib/navigation.ts"
 
@@ -67,8 +67,9 @@ export function MissingThread({ slug }: { slug: string }) {
           ))}
         </div>
       ) : (
-        <a href="/" className="rounded-md border border-border px-3 py-1.5 text-[12px] text-fg/90 hover:bg-panel-2">
-          All projects
+        // Named for the Console, so it goes there: a bare `/` is the grid unless the Console is the kept home.
+        <a href={CONSOLE_PATH} className="rounded-md border border-border px-3 py-1.5 text-[12px] text-fg/90 hover:bg-panel-2">
+          {CONSOLE_LABEL}
         </a>
       )}
     </div>

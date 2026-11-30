@@ -8,6 +8,8 @@ import { prefersReducedMotion } from "../lib/sheet.ts"
 import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { Tooltip } from "./Tooltip.tsx"
+import { shortcutHint } from "../lib/shortcuts.ts"
+import { useShortcutContext } from "../lib/shortcutContext.ts"
 
 // The href of the way out, shared by the icon below and by Escape (StandaloneThreadPage), so the key
 // and the click can never land in two different places.
@@ -51,6 +53,9 @@ export function exitFullscreen(slug: string): void {
 export function CollapseThreadLink({ slug, label = "Exit fullscreen" }: { slug: string; label?: string }) {
   // In the pane the way out is the same thread beside the sidebar, which is where a plain click goes too.
   const href = paneEnabled() ? boardThreadHref(slug) : exitFullscreenHref(slug)
+  // In the pane this door is ⌘\ (ThreadPane.tsx); on a phone's full-screen page it is a navigation, and Escape's.
+  const keys = useShortcutContext()
+  const hint = paneEnabled() ? shortcutHint("fullScreen", keys) : null
   function onClick(event: MouseEvent<HTMLAnchorElement>) {
     if (!isPlainLeftClick(event)) return
     event.preventDefault()
@@ -61,7 +66,7 @@ export function CollapseThreadLink({ slug, label = "Exit fullscreen" }: { slug: 
     exitFullscreen(slug)
   }
   return (
-    <Tooltip label={label}>
+    <Tooltip label={label} shortcut={hint}>
       <a
         href={href}
         aria-label={label}

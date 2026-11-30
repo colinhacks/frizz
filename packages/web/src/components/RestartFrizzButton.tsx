@@ -1,5 +1,5 @@
-import React, { useRef, useState, type CSSProperties, type ReactNode } from "react"
-import { useSnapshot } from "valtio"
+import React, { useState, type CSSProperties, type ReactNode } from "react"
+import { proxy, useSnapshot } from "valtio"
 import { AlertTriangle, Check, Download, RefreshCw, Undo2, X } from "lucide-react"
 import type { BootView } from "@frizz/shared"
 import {
@@ -20,6 +20,7 @@ import {
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { showToast, store } from "../store.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
+import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
@@ -44,12 +45,27 @@ export function isBadgeRelease(currentVersion: string | undefined, updateVersion
 }
 
 /**
- * Should a PASSIVE update mark show — a dot on a control that is not itself the update? The phone board's
- * gear wears one (MobileBoard.tsx); the rule is the desktop button's, so a patch, a frizz-dev build
- * (named by commit, never a release line) and a supervisor with no update verb all stay dark.
+ * What an update would install, for every mark that announces one: nothing, a patch, or a new release
+ * line. `update` is `canUpdateRestart` (the verb is wired and the launcher has not said it is current),
+ * and only a version the launcher has NAMED is news. The registry launcher names only a version npm has
+ * that is newer than the running one, and clears it once an update commits or it goes back from one
+ * (src/production.ts). frizz-dev names the checkout's commit while it has moved past the running build
+ * (src/source-update.ts), never a release line, so it reads as a patch.
+ *
+ * Each surface picks which kinds it marks, and none decides "is there news" for itself: until
+ * 2026-11-30 the desktop button, the phone gear and the phone Settings row each had their own predicate.
+ * - The desktop button (RestartActionButton) dots a release line only. It shows a patch anyway: greyed
+ *   out when Frizz is up to date, full strength when anything newer is out.
+ * - The phone gear (MobileBoard.tsx) and the "Update Frizz" row it leads to (SettingsDrawer.tsx
+ *   MobileUpdateRow) dot either kind. The gear looks the same either way, so it is the phone's only sign
+ *   of an update. It dotted a release line only from 2026-10-08 to 2026-11-30 (#116), and in that time it never
+ *   lit: frizz-server shipped some 50 patches and no new release line.
  */
-export function showsUpdateBadge(status: Pick<FrizzSupervisorStatus, "updateRestart" | "updateAvailable" | "version" | "updateVersion"> | null): boolean {
-  return canUpdateRestart(status as FrizzSupervisorStatus | null) && isBadgeRelease(status?.version, status?.updateVersion)
+export type UpdateNews = "none" | "patch" | "releaseLine"
+
+export function updateNews({ update, version, updateVersion }: { update: boolean; version?: string; updateVersion?: string }): UpdateNews {
+  if (!update || !updateVersion) return "none"
+  return isBadgeRelease(version, updateVersion) ? "releaseLine" : "patch"
 }
 
 // The generic spelling, kept for a launcher that has not named the target yet: a registry launcher
@@ -83,6 +99,10 @@ const undoneCopy = (rejected: string, version: string | undefined) =>
 // room to its left for a 23rem panel — a right-0 anchor pushed it off-screen back when this control was
 // corner chrome, and would still push it across the sidebar now. (The stacked layout, where the sidebar
 // is the page's full width, is the one place it has to slide back: anchoredPanelPlacement.)
+//
+// AT THE PROJECT RAIL'S FOOT (from 2026-11-30, while the rail shows) the button stands at the bottom of the
+// window, so its panels open to its RIGHT, out over the page, and hang upward from an arrow on its left
+// edge (rightPanelPlacement, PANEL_ARROW_RIGHT). Everything below about the row's arrow is the row's.
 //
 // BOTH PANELS ARE PORTALED TO <body> (AnchoredPanel, below), at the anchored-popover tier. They were
 // `absolute z-50` inside the status row until 2026-10-30, on the belief that z-50 was a root-level z
@@ -132,6 +152,20 @@ const PANEL_DROP = "0.65rem"
 // moves. `nub scripts/shot.mjs http://localhost:<vite>/restart-frizz-button-fixture.html?failure
 // out.png --clip=.rotate-45 --pad=18 --dsf=8` is the crop that shows the join.
 const PANEL_ARROW = "absolute -top-[7px] left-4 h-3 w-3 translate-x-[var(--panel-shift,0px)] rotate-45 border-l border-t bg-elevated"
+
+// THE RAIL'S ARROW: the same tent turned to point LEFT, for the panel that opens beside the button at the
+// project rail's foot (2026-11-30). `border-l border-b` because rotate-45 turns the square's bottom-left
+// corner to the left. `-left-[7px]` puts the square's center on the panel's left border edge, as `-top-[7px]`
+// does above, and `--panel-arrow-top` (placeRightPanel) puts its center on the button's glyph whatever
+// height the panel grows to.
+const PANEL_ARROW_RIGHT = "absolute -left-[7px] top-[var(--panel-arrow-top,0px)] h-3 w-3 rotate-45 border-b border-l bg-elevated"
+
+/**
+ * Which way a panel hangs off the button: `below` it in the status row (PANEL_ARROW), or to its `right` at
+ * the project rail's foot (PANEL_ARROW_RIGHT), where below is off the bottom of the window.
+ */
+export type PanelSide = "below" | "right"
+const arrowFor = (side: PanelSide) => (side === "right" ? PANEL_ARROW_RIGHT : PANEL_ARROW)
 
 /**
  * The same geometry as numbers, in CSS px, so the focused test can check the ARITHMETIC above rather
@@ -183,6 +217,7 @@ export function UpdateRestartPopover({
   rejected,
   launcherUpdate,
   preparing,
+  side = "below",
 }: {
   open: boolean
   update: boolean
@@ -198,6 +233,8 @@ export function UpdateRestartPopover({
   launcherUpdate?: string
   /** The update is downloading ahead of its restart: the launcher's checklist instead of the verb. */
   preparing?: BootView
+  /** Which way the panel hangs off the button, and so which way its arrow points. */
+  side?: PanelSide
 }) {
   if (!open) return null
   if (preparing) {
@@ -209,7 +246,7 @@ export function UpdateRestartPopover({
         data-preparing
         className={`${ANCHORED_PANEL} ${POPOVER_WIDTH} ${PANEL_SURFACE} border border-border-strong`}
       >
-        <span aria-hidden="true" className={`${PANEL_ARROW} border-border-strong`} />
+        <span aria-hidden="true" className={`${arrowFor(side)} border-border-strong`} />
         <div className="relative flex items-center gap-2.5">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-fg/10 text-fg">
             <Download aria-hidden="true" size={14} strokeWidth={2.25} />
@@ -237,7 +274,7 @@ export function UpdateRestartPopover({
       // The arrow's apex tracks the button's glyph; PANEL_ARROW owns the geometry.
       className={`${ANCHORED_PANEL} ${POPOVER_WIDTH} ${PANEL_SURFACE} border border-border-strong`}
     >
-      <span aria-hidden="true" className={`${PANEL_ARROW} border-border-strong`} />
+      <span aria-hidden="true" className={`${arrowFor(side)} border-border-strong`} />
       <div className="relative flex items-center gap-2.5">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-fg/10 text-fg">
           {/* Not the check: that says all is well, and this says the launcher took an update back. */}
@@ -280,6 +317,7 @@ export function RestartFailureNotice({
   outcome = PREVIOUS_KEPT,
   onDismiss,
   mobile = false,
+  side = "below",
 }: {
   update: boolean
   message: string
@@ -288,10 +326,12 @@ export function RestartFailureNotice({
   onDismiss: () => void
   /** The phone Settings page: the card sits inline under its row, at the page's 18px gutter, with no arrow. */
   mobile?: boolean
+  /** Which way the panel hangs off the button, and so which way its arrow points. */
+  side?: PanelSide
 }) {
   return (
     <div role="alert" className={`${mobile ? "mx-[18px] my-3 text-left font-sans" : `${ANCHORED_PANEL} ${NOTICE_WIDTH}`} ${PANEL_SURFACE} border border-danger-fill/45`}>
-      {!mobile && <span aria-hidden="true" className={`${PANEL_ARROW} border-danger-fill/45`} />}
+      {!mobile && <span aria-hidden="true" className={`${arrowFor(side)} border-danger-fill/45`} />}
       <div className="relative flex items-center gap-2.5">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger-fill/15 text-danger-soft">
           <AlertTriangle aria-hidden="true" size={14} strokeWidth={2.25} />
@@ -325,12 +365,15 @@ export function RestartActionButton({
   updateVersion,
   rejected,
   preparing,
+  placement = "row",
   onFocus,
   onBlur,
   onClick,
 }: {
   update: boolean
   busy: boolean
+  /** The status row's 24px square (the default), or the project rail's 40px one. */
+  placement?: "row" | "rail"
   /** The update is downloading ahead of its restart: the button carries its progress and takes no click. */
   preparing?: BootView
   /** Nothing to install: greyed and inert, but still focusable and hoverable so its popover can say why. */
@@ -345,6 +388,8 @@ export function RestartActionButton({
   onBlur?: () => void
   onClick: () => void
 }) {
+  const rail = placement === "rail"
+  const square = rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
   if (preparing) {
     return (
       <button
@@ -355,7 +400,7 @@ export function RestartActionButton({
         // does nothing — the update is already under way — so it paints no hover fill either.
         aria-disabled
         data-preparing
-        className={`relative ${STATUS_ROW_ACTION} cursor-default hover:bg-transparent`}
+        className={`relative ${square} cursor-default hover:bg-transparent`}
         onFocus={onFocus}
         onBlur={onBlur}
       >
@@ -374,20 +419,29 @@ export function RestartActionButton({
       // that explains the grey hangs off this button's focus and its wrapper's hover. The button
       // itself takes no pointer, so it paints no hover fill and a click never reaches it.
       aria-disabled={current || undefined}
-      className={`relative ${STATUS_ROW_ACTION}${current ? " pointer-events-none opacity-40" : ""}`}
+      className={`relative ${square}${current ? " pointer-events-none opacity-40" : ""}`}
       onFocus={onFocus}
       onBlur={onBlur}
       onClick={current ? undefined : onClick}
     >
-      <RefreshCw size={STATUS_ROW_ICON} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
+      <RefreshCw size={rail ? RAIL_ICON : STATUS_ROW_ICON} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
       {/* The popover only opens on hover, so the mark calls out a new RELEASE LINE, not routine patch
-          churn. frizz-dev remains unbadged because it has no package versions to compare. */}
+          churn. frizz-dev stays unbadged: it names commits, never a release line. */}
       {/* 4px at a 2px inset, both MEASURED (dsf-8 crop + geometry, 2026-08-24): RefreshCw's ink corner
           sits at 4.75px inset, so a 5px dot at 2.5px touched the top-right arrowhead tip; this circle's
           ink clears that tip by ~1.9px, and the 2px inset keeps the whole dot inside the focus ring's
           rounded-md corner arc (an inset under ~1.76px pokes through it at 45°). */}
-      {update && !busy && isBadgeRelease(version, updateVersion) && (
-        <span aria-hidden="true" className="absolute right-[2px] top-[2px] h-[4px] w-[4px] rounded-full bg-accent" />
+      {/* On the rail the glyph is 17px in a 40px square, so the row's placement scaled by 17/14: a 5px dot,
+          7px in from the square's top and right edges. Measured 2026-11-30 against the arrowhead's round cap
+          (center 26.4px, 13.6px into the square, radius 0.7): 2.6px of clearance, the row's 1.9 scaled up;
+          at 8px in it was 1.2 and read as touching. Its far edge stays 6px from the 12px corner arc's center,
+          inside the focus ring. */}
+      {!busy && updateNews({ update, version, updateVersion }) === "releaseLine" && (
+        <span
+          aria-hidden="true"
+          data-update-dot=""
+          className={rail ? "absolute right-[7px] top-[7px] h-[5px] w-[5px] rounded-full bg-accent" : "absolute right-[2px] top-[2px] h-[4px] w-[4px] rounded-full bg-accent"}
+        />
       )}
     </button>
   )
@@ -425,6 +479,28 @@ function PrepareRing({ fraction }: { fraction: number | undefined }) {
 }
 
 /**
+ * THIS PAGE'S CLICK AND WHAT CAME OF IT, held by the module rather than by any one copy of the control
+ * (2026-11-30). The control is drawn in one place at a time: the status row, the project rail's foot while
+ * the rail shows (lib/projectRail.ts useProjectRailShowing), or the phone's Settings page. A window resized across
+ * 800px, or narrowed onto a phone, swaps one copy for another, and in component state the swap dropped a
+ * failure card mid-read and forgot the click that a supervisor's later "failed" is read against, so that
+ * reason never came back. Here every copy reads the same click. The page reloads at the end of every
+ * restart that works, which is what clears it.
+ */
+const updateSession = proxy<{
+  busy: boolean
+  /** A rejected POST's reason, from the server that was clicked on. */
+  error?: string
+  // The dismissed message, not a boolean: the supervisor keeps reporting "failed" on every poll, so a
+  // boolean would either re-open the panel one poll after the close or swallow the NEXT, different
+  // failure. Keyed on the text, a repeat of the same reason stays closed and a new reason re-opens.
+  dismissed?: string
+  // Set at click, with the version that was running THEN: a later "failed" is read against it to
+  // tell "the old launcher gave up" from "the new version came up and failed" (finding 11).
+  requested: { version?: string } | null
+}>({ busy: false, requested: null })
+
+/**
  * The update control's state and its one verb, shared by the desktop status-row button below and the
  * phone Settings page's "Update Frizz" row (SettingsDrawer.tsx), so a click means the same thing on
  * both: the same request, the same blocking RestartOverlay (PageFrame.tsx), the same reload-after-ready
@@ -437,15 +513,7 @@ function PrepareRing({ fraction }: { fraction: number | undefined }) {
  */
 export function useUpdateRestart() {
   const snap = useSnapshot(store)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | undefined>()
-  // The dismissed message, not a boolean: the supervisor keeps reporting "failed" on every poll, so a
-  // boolean would either re-open the panel one poll after the close or swallow the NEXT, different
-  // failure. Keyed on the text, a repeat of the same reason stays closed and a new reason re-opens.
-  const [dismissed, setDismissed] = useState<string | undefined>()
-  // Set at click, with the version that was running THEN: a later "failed" is read against it to
-  // tell "the old launcher gave up" from "the new version came up and failed" (finding 11).
-  const requested = useRef<{ version?: string } | null>(null)
+  const { busy, error, dismissed, requested } = useSnapshot(updateSession)
 
   // Read straight off the shared supervisor poll (api/supervisorStatus.ts) rather than a private probe
   // copied into local state on mount. Two things follow. This control no longer contributes one of the
@@ -464,14 +532,14 @@ export function useUpdateRestart() {
   // when a poll observes "failed". Its only trace was a 7-second toast, which is why a broken update
   // read as "the modal flashed and nothing happened". Once this session has asked for an update,
   // keep the supervisor's own reason on screen. It clears itself when the state leaves "failed".
-  const reported = requested.current !== null && snap.controlPlaneState === "failed"
+  const reported = requested !== null && snap.controlPlaneState === "failed"
   const reportedFailure = reported ? snap.controlPlaneMessage ?? "Frizz did not become ready" : undefined
   const failure = error ?? reportedFailure
   const shownError = failure && failure !== dismissed ? failure : undefined
   // A rejected POST (`error`) came from the server we clicked on, so the previous version is by
   // definition still running; only a failure the POLL reports can be the successor's.
-  const outcome: RestartFailureOutcome = !error && reported && requested.current
-    ? restartFailureOutcome(requested.current.version, { version: status?.version })
+  const outcome: RestartFailureOutcome = !error && reported && requested
+    ? restartFailureOutcome(requested.version, { version: status?.version })
     : PREVIOUS_KEPT
 
   // Greyed once it says the running version is the newest. A click in flight or a failure on screen
@@ -481,10 +549,11 @@ export function useUpdateRestart() {
 
   const updateAndRestart = async () => {
     if (busy || current || preparing) return
-    requested.current = { version: status?.version }
-    setBusy(true)
-    setError(undefined)
-    setDismissed(undefined)
+    const from = { version: status?.version }
+    updateSession.requested = from
+    updateSession.busy = true
+    updateSession.error = undefined
+    updateSession.dismissed = undefined
     const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`
     // A launcher that reports its prepare phase (`prepareProgress`) keeps the board serving through it,
     // so the click raises no overlay: the button shows the download, and the overlay rises when the
@@ -519,12 +588,12 @@ export function useUpdateRestart() {
         // a "failed" from a poll that was already in flight at the click (the retry-from-failed path,
         // pullfrog on #35) can no longer settle this attempt (nextControlPlane in api/restart.ts).
         sessionStorage.setItem(RELOAD_AFTER_UPDATE_RESTART, destination)
-        if (requested.current.version) sessionStorage.setItem(UPDATE_RESTART_FROM_VERSION, requested.current.version)
+        if (from.version) sessionStorage.setItem(UPDATE_RESTART_FROM_VERSION, from.version)
         else sessionStorage.removeItem(UPDATE_RESTART_FROM_VERSION)
         const attempt = store.controlPlaneRestartAttempt
         if (attempt) store.controlPlaneRestartAttempt = { ...attempt, ackedAt: Date.now() }
         window.dispatchEvent(new Event(FRIZZ_SUPERVISOR_STATUS_WAKE_EVENT))
-        setBusy(false)
+        updateSession.busy = false
       } else {
         navigate(destination, { replace: true, reason: "Restart Frizz" })
       }
@@ -537,8 +606,8 @@ export function useUpdateRestart() {
         store.controlPlaneMessage = null
       }
       const message = (caught as Error).message.slice(0, 140)
-      setBusy(false)
-      setError(message)
+      updateSession.busy = false
+      updateSession.error = message
       // The reason goes in the failure panel, not the toast — see the same call in PageFrame.tsx.
       showToast(`${updateAvailable ? "Update & Restart" : "Restart Frizz"} failed`)
     }
@@ -562,7 +631,7 @@ export function useUpdateRestart() {
     quiet: updateAvailable && status?.prepareProgress === true,
     shownError,
     outcome,
-    dismiss: () => setDismissed(shownError),
+    dismiss: () => { updateSession.dismissed = shownError },
     run: updateAndRestart,
   }
 }
@@ -598,8 +667,8 @@ export function anchoredPanelPlacement(
  * while it stays up (the failure card stays until dismissed; in the stacked layout the sidebar scrolls
  * with the page). Mounted only while its panel shows: the hover popover closes as the pointer leaves.
  */
-export function AnchoredPanel({ children }: { children: ReactNode }) {
-  return <AnchoredLayer place={placeUpdatePanel}>{children}</AnchoredLayer>
+export function AnchoredPanel({ children, side = "below" }: { children: ReactNode; side?: PanelSide }) {
+  return <AnchoredLayer place={side === "right" ? placeRightPanel : placeUpdatePanel}>{children}</AnchoredLayer>
 }
 
 function placeUpdatePanel(anchor: AnchorRect, size: LayerSize, viewport: Viewport): CSSProperties {
@@ -607,8 +676,58 @@ function placeUpdatePanel(anchor: AnchorRect, size: LayerSize, viewport: Viewpor
   return { left: placement.left, top: placement.top, "--panel-shift": `${placement.shift}px` } as CSSProperties
 }
 
-/** The desktop status row's update action: an icon button, its hover popover, and its anchored failure card. */
-export function RestartFrizzButton() {
+/**
+ * The rail's panel geometry, in CSS px, for the test that checks the arithmetic (as PANEL_ARROW_GEOMETRY
+ * does for the row's). The tent is the same 12px square, so its apex stands 8.49px out from the panel's
+ * left border edge.
+ */
+export const RIGHT_PANEL_GEOMETRY = {
+  /** The apex's distance from the button's right edge: the rail tooltips' own 5px `sideOffset`. */
+  apexGap: 5,
+  /** Half the rotated square's diagonal: how far the apex stands out from the panel's border edge. */
+  tent: 8.49,
+  /** The arrow's center is kept this far inside the panel's top and bottom edges: the 12px corner arc and half the tent. */
+  arrowInset: 21,
+  /** The panel's least distance from the window's top and bottom. */
+  margin: PANEL_VIEWPORT_MARGIN,
+  /** `h-3`: half of it is how far `--panel-arrow-top` sits above the arrow's center. */
+  square: 12,
+} as const
+
+/**
+ * Where a panel hanging off the rail's button goes: to its RIGHT, out over the page, with its arrow on the
+ * glyph's center. The button stands at the foot of the window, so below it is off screen and a panel the
+ * row's way would be clipped. The panel hangs UP from the arrow, its arrow near its own bottom, and only
+ * slides down when it would run off the top; the arrow then moves within it to stay on the glyph.
+ */
+export function rightPanelPlacement(
+  anchor: { right: number; top: number; height: number },
+  height: number,
+  viewportHeight = Number.POSITIVE_INFINITY,
+): { left: number; top: number; arrowCentre: number } {
+  const g = RIGHT_PANEL_GEOMETRY
+  const left = anchor.right + g.apexGap + Math.round(g.tent)
+  const center = anchor.top + anchor.height / 2
+  const natural = center - (height - g.arrowInset)
+  const top = Math.max(g.margin, Math.min(natural, viewportHeight - g.margin - height))
+  const arrowCentre = Math.max(g.arrowInset, Math.min(height - g.arrowInset, center - top))
+  return { left, top, arrowCentre }
+}
+
+function placeRightPanel(anchor: AnchorRect, size: LayerSize, viewport: Viewport): CSSProperties {
+  const placement = rightPanelPlacement(anchor, size.height, viewport.height)
+  // Measured from the panel's PADDING edge, as every absolute offset is: one border in, then half the square.
+  const arrowTop = placement.arrowCentre - 1 - RIGHT_PANEL_GEOMETRY.square / 2
+  return { left: placement.left, top: placement.top, "--panel-arrow-top": `${arrowTop}px` } as CSSProperties
+}
+
+/**
+ * The desktop update action: an icon button, its hover popover, and its anchored failure card. In the
+ * status row above the prompt box, or at the project rail's foot while the rail is showing
+ * (lib/projectRail.ts useProjectRailShowing), where its panels open to the right instead of below.
+ */
+export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | "rail" } = {}) {
+  const side: PanelSide = placement === "rail" ? "right" : "below"
   const [open, setOpen] = useState(false)
   const control = useUpdateRestart()
   if (!control.visible) return null
@@ -622,7 +741,13 @@ export function RestartFrizzButton() {
     // side and sat 8px from its neighbours' against the row's 12px. The margin goes on the WRAPPER, not
     // the button, because the panels anchor to it: the ring's centre stays 6px into it, where
     // PANEL_ARROW_GEOMETRY.markCentre points the arrow.
-    <div className={control.preparing ? "mx-1" : undefined} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    //
+    // On the rail the square is a full 40px with no trim, so the ring fits inside it and needs no margin.
+    //
+    // On the rail the wrapper takes the button's hit area too (lib/railControls.ts RAIL_HIT_RELOAD): when
+    // there is nothing to install the button takes no pointer, and the popover saying so opens on the
+    // wrapper's hover, which would otherwise stop at the square.
+    <div className={placement === "rail" ? `relative ${RAIL_HIT_RELOAD}` : control.preparing ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <RestartActionButton
         update={control.update}
         busy={control.busy}
@@ -631,6 +756,7 @@ export function RestartFrizzButton() {
         updateVersion={control.updateVersion}
         rejected={control.rejected}
         preparing={control.preparing}
+        placement={placement}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onClick={() => {
@@ -642,12 +768,12 @@ export function RestartFrizzButton() {
         }}
       />
       {control.shownError ? (
-        <AnchoredPanel>
-          <RestartFailureNotice update={control.update} message={control.shownError} outcome={control.outcome} onDismiss={control.dismiss} />
+        <AnchoredPanel side={side}>
+          <RestartFailureNotice update={control.update} message={control.shownError} outcome={control.outcome} onDismiss={control.dismiss} side={side} />
         </AnchoredPanel>
       ) : open ? (
-        <AnchoredPanel>
-          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} />
+        <AnchoredPanel side={side}>
+          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} />
         </AnchoredPanel>
       ) : null}
     </div>

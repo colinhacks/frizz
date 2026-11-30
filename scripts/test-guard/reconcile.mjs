@@ -3,9 +3,9 @@
 // Pure on purpose: run-tests.mjs does the file reading and the process handling, this decides
 // whether a run proved anything. Every problem it returns is a reason the run must NOT be green.
 
-// `emitted` — what each test file tallied for itself, from scripts/test-guard-preload.mjs, with
+// `emitted` — what each test file tallied for itself, from scripts/test-guard/preload.mjs, with
 //   `held` on a file that was still running after its tests and had to be ended.
-// `received` — what reached the parent's reporter, from scripts/test-guard-reporter.mjs.
+// `received` — what reached the parent's reporter, from scripts/test-guard/reporter.mjs.
 // `runnerSaidGreen` gates the checks that ask whether the run was VERIFIABLE at all: when the runner
 // has already failed, the run is red anyway and a second complaint about missing bookkeeping would
 // only bury the real failure.
@@ -24,7 +24,7 @@ export function reconcile({ emitted, received, runnerSaidGreen, describe = (file
   // An empty ledger next to a reporter full of verdicts means the per-file bookkeeping never ran —
   // the exact shape of "green but unproven" this guard exists to refuse.
   if (runnerSaidGreen && receivedByFile.size > 0 && emittedByFile.size === 0) {
-    problems.push("no test file recorded its own tally — scripts/test-guard-preload.mjs did not load, so nothing about this run is verified");
+    problems.push("no test file recorded its own tally — scripts/test-guard/preload.mjs did not load, so nothing about this run is verified");
     return problems;
   }
 

@@ -26,7 +26,7 @@ import { frizzDirExists } from "./frizz.ts"
 import { isHomeDirectory } from "./project-root.ts"
 import { githubStatusKey, idlePrsOf, liveActivityOf, needsInputParkHolds, parseIssueRef, parsePrRef, readAwaitingPark, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, runEntryLive, runReadingAsCi, runWatchKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING, type GithubIssueStatusBook, type GithubRunStatusBook, type GithubStatusBook } from "./awaiting.ts"
 import { runCommitTarget, runTarget } from "./github-run-ref.ts"
-import { findByPathCached } from "./project-registry.ts"
+import { findByPathCached, registryDisplayName } from "./project-registry.ts"
 import { jsonEqual } from "./json-value.ts"
 import { parseDeliveryLedger, ticksOnTheirWay } from "./delivery-ledger.ts"
 import { childrenByParent, liveChildThreads } from "./child-threads.ts"
@@ -3171,14 +3171,19 @@ export function createBoard(
     // Canonical UTC strings sort chronologically, so one indexed write clears every elapsed snooze.
     // This runs on every edge-triggered refresh as well as the level-triggered reconcile.
     storage.clearExpiredSnoozes(new Date(assembledAtMs).toISOString())
-    // The URL slug comes from the machine-wide registry, not from `project` — the same lookup every
-    // other link goes through, so the board can never name itself differently from the rail.
+    // The URL slug AND the name come from the machine-wide registry, not from `project` — the same
+    // lookup every other link goes through, so the board can never name itself differently from the
+    // rail. `project` is the tenant's copy, taken when it opened, and a rename in place changes only the
+    // registry (router projectRename): read from `project`, the board kept the old name until a restart.
+    // The label is the origin remote's "owner/repo", which no rename touches, or else the name.
+    const entry = findByPathCached(project.dir)
+    const name = entry ? registryDisplayName(entry) : project.name
     const base = {
       projectDir: project.dir,
-      projectName: project.name,
-      projectLabel: project.label,
+      projectName: name,
+      projectLabel: project.repoLabel ?? (project.label === project.name ? name : project.label),
       ...(project.githubRepo ? { githubRepo: project.githubRepo } : {}),
-      projectSlug: findByPathCached(project.dir)?.slug,
+      projectSlug: entry?.slug,
       // So the client can expand a `~` a worker wrote in prose (see BoardSnapshot.homeDir).
       homeDir: homedir(),
     }

@@ -15,7 +15,7 @@ import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { isRemoteSession } from "../api/signOut.ts"
 import { QuotaMeters } from "./QuotaBar.tsx"
-import { RestartFailureNotice, UPDATE_UNDONE, useUpdateRestart } from "./RestartFrizzButton.tsx"
+import { RestartFailureNotice, UPDATE_UNDONE, updateNews, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountField } from "./GithubAccountField.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
@@ -236,7 +236,8 @@ export function SettingsDrawer({ offerUpdate = false }: {
 //
 // ADDED 2026-10-08 (maintainer, on #52): "Update Frizz", as a row beside the `Frizz {version}` footer.
 // The phone had no way to update at all; #52 proposed bringing back a ⋯ sheet on the board to hold it,
-// and the maintainer kept the gear instead, with a dot on it when a new release line is out.
+// and the maintainer kept the gear instead, with a dot on it when a new release line is out. From
+// 2026-11-30 (#116) that dot lights for a patch too (`updateNews`).
 
 /** The live connection, in the words the board's ⋯ sheet used before this page took its reading over. */
 const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = {
@@ -483,8 +484,8 @@ function MobileSettingsPage({
  * The phone's update verb: the desktop status row's button as a Settings row (same hook, same request,
  * same blocking overlay). The label says what a tap does, the right column names the step it installs
  * (`0.13.8 → 0.14.0`, the desktop popover's line), and a dot rides the label whenever a newer version
- * has been OBSERVED — a patch included, unlike the board gear's dot, which the desktop badge rule keeps
- * to a new release line (`isBadgeRelease`). Inside Settings the dot only says which row is the news.
+ * has been OBSERVED, a patch included. The board gear wears the same dot by the same rule
+ * (`updateNews`), so it says there is news and this dot says which row it is.
  * frizz-dev names commits, so its row is dotted while the checkout has moved past the running build.
  *
  * Up to date, it stays as a muted, inert "Frizz is up to date", the desktop's grey state; the version
@@ -508,7 +509,7 @@ export function MobileUpdateRow() {
       ? control.update ? "Updating…" : "Restarting…"
       : undone ? UPDATE_UNDONE : control.current ? "Frizz is up to date" : control.update ? "Update Frizz" : "Restart Frizz"
   const reading = preparing?.steps.find((step) => step.state === "live" || step.state === "stalled")?.note
-  const newer = control.update && !preparing ? control.updateVersion : undefined
+  const newer = updateNews(control) !== "none" && !preparing ? control.updateVersion : undefined
   return (
     <div data-mobile-update>
       <MobileSection label="Version">
