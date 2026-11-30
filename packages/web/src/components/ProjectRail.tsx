@@ -879,11 +879,13 @@ export function ProjectRail() {
  * Rendered only while the rail actually shows. The rail stays MOUNTED below 800px and on a phone (hidden
  * by its classes, so a narrower window does not rebuild it), and those are the widths where the status
  * row draws its own reload and gear; drawing them here too would mount a second update control, with its
- * own click state and its own failure card, inside a hidden column.
+ * own click state and its own failure card, inside a hidden column. It stays mounted on the `/` grid too
+ * (routes.tsx RootLayout hides its wrapper), and there the foot must be gone for another reason: the
+ * reload button's panels are portaled, so a failure card opened here would float over the grid.
  *
  * The gear opens Settings through the store, which App hosts. Every page that draws a showing rail is an
  * App page — a board, the Console, a thread full screen — since the rail is hidden on the `/` grid and on a
- * phone's thread page (routes.tsx RootLayout).
+ * phone's thread page (lib/projectRail.ts routeShowsRail).
  */
 function RailFoot() {
   const showing = useProjectRailShowing()

@@ -23,7 +23,10 @@ type Page = Awaited<ReturnType<Browser["newPage"]>>
 
 const SUPERVISOR = { protocol: 1, state: "ready", updateRestart: true, version: "0.15.55", updateVersion: "0.16.0", updateAvailable: true }
 
-async function open(browser: Browser, width: number, height: number): Promise<{ page: Page; errors: string[] }> {
+/** A build that would not promote: what the supervisor answers a refused update. */
+const REFUSED = "npm ERR! 404 frizz-server@0.16.0 is not in this registry"
+
+async function open(browser: Browser, width: number, height: number, refuseUpdate = false): Promise<{ page: Page; errors: string[] }> {
   const page = await browser.newPage()
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(String(error)))
@@ -31,6 +34,8 @@ async function open(browser: Browser, width: number, height: number): Promise<{ 
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/_frizz/control/status") {
       void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify(SUPERVISOR) })
+    } else if (refuseUpdate && new URL(request.url()).pathname === "/_frizz/control/update-restart") {
+      void request.respond({ status: 500, contentType: "application/json", body: JSON.stringify({ error: REFUSED }) })
     } else void request.continue()
   })
   await page.setViewport({ width, height })
@@ -156,6 +161,43 @@ test("the rail's update panel opens to the right, its arrow on the reload glyph"
     })
     assert.deepEqual(geometry, { rightOfButton: true, onScreen: true, arrowOnGlyph: true, apexGap: 4.5 })
     assert.deepEqual(errors, [])
+  } finally {
+    await api.mutate("settingsSet", settings)
+    await browser.close()
+  }
+})
+
+// THE GRID KEEPS THE RAIL MOUNTED, HIDDEN (routes.tsx RootLayout), so a foot that ignored the route stayed
+// mounted behind it, and the reload button's failure card, portaled to <body>, came along: open it at the
+// rail, click the house, and it floated over the grid (pullfrog on #102). The foot asks the route
+// (lib/projectRail.ts routeShowsRail), so on the grid there is no foot and no card.
+test("a failure card opened at the rail does not follow the operator onto the / grid", { skip: !boardUrl, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${boardUrl}/`)
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  const browser = await launchHeadless({ protocolTimeout: 60_000 })
+  try {
+    await api.mutate("settingsSet", { ...settings, projectRail: true })
+    const { page, errors } = await open(browser, 1440, 900, true)
+    await page.goto(boardUrl!, { waitUntil: "networkidle2" })
+    await page.waitForSelector('[data-restart-frizz="rail"] button')
+    await page.click('[data-restart-frizz="rail"] button')
+    await page.mouse.move(700, 300)
+    // The card's heading; the reason under it is the server's own reading of the 500.
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some((el) => el.textContent?.startsWith("Update failed")), { timeout: 5_000 })
+    await page.click("[data-rail-home]")
+    await page.waitForFunction(() => location.pathname === "/" && !new URLSearchParams(location.search).has("thread"), { timeout: 10_000 })
+    // The URL moves before React commits the page, so wait for the grid itself, then a beat for the layout.
+    await page.waitForSelector("[data-home-grid]", { timeout: 10_000 })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const onGrid = await page.evaluate(() => ({
+      foot: document.querySelector("[data-rail-foot]") !== null,
+      card: [...document.querySelectorAll('[role="alert"]')].some((el) => el.textContent?.startsWith("Update failed")),
+    }))
+    assert.deepEqual(onGrid, { foot: false, card: false }, "the grid draws neither the rail's foot nor its failure card")
+    assert.deepEqual(errors, [])
+    await page.close()
   } finally {
     await api.mutate("settingsSet", settings)
     await browser.close()
