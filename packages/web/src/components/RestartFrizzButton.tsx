@@ -51,8 +51,8 @@ export function isBadgeRelease(currentVersion: string | undefined, updateVersion
  *
  * Unlike the desktop button's dot (`isBadgeRelease`, a new release line only). The desktop button
  * shows a patch anyway: it is greyed out when Frizz is up to date and full strength when anything newer
- * is out. The phone's update is behind the gear, which looks the same either way, so until 2026-12-01,
- * when the gear followed the desktop rule, a patch (all of 0.15.x) had no mark outside Settings.
+ * is out. The phone's update is behind the gear, which looks the same either way, so while the gear
+ * followed the desktop rule (until #116), a patch (all of 0.15.x) had no mark outside Settings.
  */
 export function showsPhoneUpdateDot(status: Pick<FrizzSupervisorStatus, "updateRestart" | "updateAvailable" | "updateVersion"> | null): boolean {
   return canUpdateRestart(status as FrizzSupervisorStatus | null) && Boolean(status?.updateVersion)

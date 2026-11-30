@@ -236,8 +236,8 @@ export function SettingsDrawer({ offerUpdate = false }: {
 //
 // ADDED 2026-10-08 (maintainer, on #52): "Update Frizz", as a row beside the `Frizz {version}` footer.
 // The phone had no way to update at all; #52 proposed bringing back a ⋯ sheet on the board to hold it,
-// and the maintainer kept the gear instead, with a dot on it when a new release line is out. From
-// 2026-12-01 that dot lights for patches too (`showsPhoneUpdateDot`).
+// and the maintainer kept the gear instead, with a dot on it when a new release line is out. Since
+// #116 that dot lights for patches too (`showsPhoneUpdateDot`).
 
 /** The live connection, in the words the board's ⋯ sheet used before this page took its reading over. */
 const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = {
