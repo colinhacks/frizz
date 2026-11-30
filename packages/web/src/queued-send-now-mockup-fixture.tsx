@@ -277,6 +277,8 @@ function CandidateFrame({ candidate, mode }: { candidate: (typeof CANDIDATES)[nu
   )
 }
 
+// This gallery's row of candidates wraps at its own width, sized to its tiles, not at a band of the
+// app's layout ladder (lib/breakpoints.ts); breakpoints.guard.test.ts lists it in GALLERY_WRAPS.
 function Section({ id, name, says, children }: { id: string; name: string; says: string; children: ReactNode }) {
   return (
     <section className="mb-14">

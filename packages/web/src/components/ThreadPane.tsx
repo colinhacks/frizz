@@ -13,7 +13,7 @@ import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { prefs } from "../lib/prefs.ts"
 import { ProjectScope } from "../lib/projectScope.tsx"
-import { SPLIT_MIN_PX } from "../lib/sheet.ts"
+import { SPLIT_MIN_PX } from "../lib/breakpoints.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
@@ -43,7 +43,7 @@ import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 // that cap (maintainer 2026-11-18, closing colinhacks/frizz#77, which let the thread fill the row: "There is
 // no value in having the pane be that wide"), so nothing below changes with it: these are the sidebar's
 // minimums, and 300 + the thread's 720 + the rail's 340 is the 1360 the three columns start at at every
-// setting (PANE_WIDE_MIN_PX). Its 16px insets are the peek's, so the two read alike.
+// setting (lib/breakpoints.ts WIDE_MIN_PX). Its 16px insets are the peek's, so the two read alike.
 const WIDE_SIDEBAR_PX = 300
 const NARROW_SIDEBAR_PX = 272
 

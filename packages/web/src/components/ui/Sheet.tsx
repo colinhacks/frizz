@@ -4,7 +4,8 @@ import { useSnapshot } from "valtio"
 import { store, markDrawerClosing, removeDrawerAfterExit } from "../../store.ts"
 import { registerDrawerClose } from "../../lib/overlays.ts"
 import { useBackClosesLayer } from "../../lib/backDismiss.ts"
-import { MOBILE_LANDSCAPE_QUERY, useIsMobile } from "../../lib/mobile.ts"
+import { useIsMobile } from "../../lib/mobile.ts"
+import { COLUMNS_MIN_PX, PHONE_LANDSCAPE_QUERY } from "../../lib/breakpoints.ts"
 import { drawerZ } from "../../lib/layers.ts"
 import {
   SHEET_CLOSE_MS,
@@ -44,7 +45,10 @@ export function useIsTopDrawer(id: number): boolean {
 // Where a drawer is a modal (the comment at the top of this file). A PHONE HELD SIDEWAYS IS NARROW TOO,
 // whatever its width: its sheet is the whole screen (styles.css, the phone's sheet rule), so it takes the
 // same modal dialog and the same lock.
-const NARROW_DRAWER_QUERY = `(max-width: 800px), ${MOBILE_LANDSCAPE_QUERY}`
+// The width is the ladder's `columns` line (lib/breakpoints.ts), with one pixel of difference kept as it
+// was: `max-width` includes 800 itself, where `max-columns:` (`width < 800px`) stops at 799, so a window
+// exactly 800 wide lays the sidebar beside the workpane and still opens a drawer as a modal.
+const NARROW_DRAWER_QUERY = `(max-width: ${COLUMNS_MIN_PX}px), ${PHONE_LANDSCAPE_QUERY}`
 
 export function useNarrowDrawer(): boolean {
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(NARROW_DRAWER_QUERY).matches)

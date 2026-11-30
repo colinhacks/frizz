@@ -1,0 +1,70 @@
+import assert from "node:assert/strict"
+import { globSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import test from "node:test"
+import { THEME_BREAKPOINTS } from "./breakpoints.ts"
+
+// lib/breakpoints.ts is the app's one layout ladder, and styles.css's `@theme` is the same ladder for the
+// classes. Nothing but this file makes the two agree, and nothing but this file stops a class from
+// spelling a width of its own: until 2026-11-30 the stacked layout was `max-[800px]:` at 45 call sites,
+// a drawer's narrow rule was a bare `800px` in ui/Sheet.tsx, and the split was one number in two files
+// held together by a comment. If a scan below fails on your change, name the band (or add one to the
+// ladder, in both places) rather than widening the scan.
+
+const src = fileURLToPath(new URL("..", import.meta.url))
+const stylesheets = ["styles.css", "theme.css"].map((file) => readFileSync(`${src}/${file}`, "utf8"))
+
+test("the stylesheet declares exactly the ladder lib/breakpoints.ts holds, at the same pixels", () => {
+  const declared: Record<string, string> = {}
+  for (const css of stylesheets) {
+    for (const [, name, value] of css.matchAll(/--breakpoint-([\w-]+)\s*:\s*([^;]+);/g)) declared[name] = value.trim()
+  }
+  const expected = Object.fromEntries(Object.entries(THEME_BREAKPOINTS).map(([name, px]) => [name, `${px}px`]))
+  assert.deepEqual(declared, expected, "each `--breakpoint-*` in @theme is a width in lib/breakpoints.ts THEME_BREAKPOINTS, and each of those is declared")
+})
+
+// A viewport width written into a class: `max-[800px]:`, `min-[1200px]:`, or an arbitrary
+// `[@media(…width…)]:`. A CONTAINER query is not one (`@max-[34rem]/wake:`, WakeDivider.tsx): it asks how
+// wide its own box is, which is the point of it, so the `@` in front exempts it. Nor is a size
+// (`max-w-[720px]`, `min-h-[440px]`).
+const RAW_WIDTH = /(?<![@\w-])(?:max|min)-\[\s*\d*\.?\d+(?:px|rem|em)\s*\]:|\[@media[^\]]*width[^\]]*\]:/g
+
+test("the raw-width pattern catches a width variant and leaves container queries and sizes alone", () => {
+  // The negative control: a pattern that matched nothing would pass the scan below on any tree.
+  for (const caught of ["max-[800px]:flex-col", "min-[1200px]:block", "max-[40rem]:hidden", "[@media(max-width:800px)]:hidden", "md:max-[900px]:flex-col"]) {
+    assert.ok(caught.match(RAW_WIDTH), `${caught} is a raw width`)
+  }
+  for (const spared of ["@max-[34rem]/wake:hidden", "@min-[34rem]/wake:hidden", "max-w-[720px]", "min-h-[440px]", "max-h-[calc(100vh-68px)]", "max-columns:flex-col", "max-sm:hidden"]) {
+    assert.equal(spared.match(RAW_WIDTH), null, `${spared} is not a raw width`)
+  }
+})
+
+// Mockup galleries lay several variants side by side and wrap them when the window cannot hold the row.
+// Those wraps are the gallery's own, sized to its tiles, and say nothing about the app's layout, so they
+// keep their numbers. Each entry must still be in its file, so this list cannot outlive what it excuses.
+const GALLERY_WRAPS: Record<string, readonly string[]> = {
+  "callout-mockup-fixture.tsx": ["max-[1000px]:", "max-[1100px]:"],
+  "queued-send-now-mockup-fixture.tsx": ["max-[900px]:"],
+  "send-now-shortcut-mockup-fixture.tsx": ["max-[1000px]:"],
+}
+
+test("no class spells a viewport width: it names its band in the ladder", () => {
+  const offenders: string[] = []
+  const excused = new Map<string, Set<string>>()
+  for (const file of globSync("**/*.{ts,tsx}", { cwd: src })) {
+    if (file.endsWith("breakpoints.guard.test.ts")) continue
+    const allowed = GALLERY_WRAPS[file] ?? []
+    readFileSync(`${src}/${file}`, "utf8").split("\n").forEach((line, i) => {
+      // A comment may name the old spelling (lib/breakpoints.ts's header does); a class never starts a line with one.
+      if (/^\s*(\/\/|\/\*|\*)/.test(line)) return
+      for (const [hit] of line.matchAll(RAW_WIDTH)) {
+        if (allowed.includes(hit)) excused.set(file, (excused.get(file) ?? new Set()).add(hit))
+        else offenders.push(`${file}:${i + 1} ${hit}`)
+      }
+    })
+  }
+  assert.deepEqual(offenders, [], "these classes spell a width; use the ladder's name for the band (lib/breakpoints.ts: `max-columns:`, `split:`, `phone:`, …)")
+  for (const [file, wraps] of Object.entries(GALLERY_WRAPS)) {
+    assert.deepEqual([...(excused.get(file) ?? [])].sort(), [...wraps].sort(), `${file} no longer spells all of ${wraps.join(", ")}; drop what is gone from GALLERY_WRAPS`)
+  }
+})
