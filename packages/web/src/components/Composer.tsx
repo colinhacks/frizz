@@ -568,7 +568,8 @@ export function Composer({
     }
     if (shouldSubmitComposerEnter(keyboardEvent, canSend)) {
       // A plain Enter is the ordinary send. Shift/Option-Enter and IME confirmations retain the
-      // native textarea behavior, so they cannot accidentally submit or lose their newline.
+      // native textarea behavior, so they cannot accidentally submit or lose their newline. On a touch
+      // keyboard it never gets here: Return is the newline there, and Send is the button.
       e.preventDefault()
       e.stopPropagation()
       submit()

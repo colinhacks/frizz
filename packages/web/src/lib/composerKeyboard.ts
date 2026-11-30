@@ -28,6 +28,19 @@ export type ComposerKeyboardEvent = {
 // chord there and never a newline. The staged-answer box and the typed interaction form send on both
 // Enter and the forced chord — a question card exists while the worker waits, so there is nothing to
 // interrupt and "send now" and "send" are the same act.
+//
+// ON A TOUCH KEYBOARD, RETURN IS A NEWLINE. A phone's keyboard has no Shift-Enter a thumb can reach, so
+// the plain Enter that sends on a desktop left a phone no way to start a second line, and a Return
+// pressed out of habit sent a half-written message. A phone sends from the Send button. The forced
+// chord still sends, so an iPad with a keyboard attached keeps ⌘-Enter. This is the prompt box's rule
+// only: the staged-answer boxes below hold one-line inputs and checkbox lists, where Enter is the send.
+export const TOUCH_KEYBOARD_QUERY = "(hover: none) and (pointer: coarse)"
+
+/** Whether the primary input is a finger, whose keyboard is on screen. Read at the keypress. */
+export function isTouchKeyboard(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(TOUCH_KEYBOARD_QUERY).matches
+}
+
 function isEnter(event: ComposerKeyboardEvent): boolean {
   return event.key === "Enter"
     && !event.altKey
@@ -39,10 +52,10 @@ function isEnter(event: ComposerKeyboardEvent): boolean {
 /**
  * Submit only an unmodified, non-IME Enter when the composer can actually send. Shift-Enter and
  * Option-Enter fall through to the textarea's browser default and insert a newline; ⌘/Ctrl-Enter is
- * the forced send (see shouldInterruptSubmitComposerEnter).
+ * the forced send (see shouldInterruptSubmitComposerEnter). On a touch keyboard Enter is a newline.
  */
-export function shouldSubmitComposerEnter(event: ComposerKeyboardEvent, canSubmit: boolean): boolean {
-  return canSubmit && isEnter(event) && !event.metaKey && !event.ctrlKey
+export function shouldSubmitComposerEnter(event: ComposerKeyboardEvent, canSubmit: boolean, touch = isTouchKeyboard()): boolean {
+  return canSubmit && !touch && isEnter(event) && !event.metaKey && !event.ctrlKey
 }
 
 /**

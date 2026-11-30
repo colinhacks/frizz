@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { canInterruptAndSend, isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter, shouldSubmitStagedEnter, type ComposerKeyboardEvent } from "./composerKeyboard.ts"
+import { canInterruptAndSend, isForcedSendChord, isTouchKeyboard, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter, shouldSubmitStagedEnter, TOUCH_KEYBOARD_QUERY, type ComposerKeyboardEvent } from "./composerKeyboard.ts"
 
 function key(overrides: Partial<ComposerKeyboardEvent> = {}): ComposerKeyboardEvent {
   return {
@@ -20,6 +20,32 @@ function key(overrides: Partial<ComposerKeyboardEvent> = {}): ComposerKeyboardEv
 test("composer submits only a plain Enter when sending is allowed", () => {
   assert.equal(shouldSubmitComposerEnter(key(), true), true)
   assert.equal(shouldSubmitComposerEnter(key(), false), false, "empty, disabled, or busy composers leave Enter untouched")
+})
+
+test("composer Enter is a newline on a touch keyboard, and the forced chord still sends", () => {
+  assert.equal(shouldSubmitComposerEnter(key(), true, true), false, "a phone's Return inserts a newline")
+  assert.equal(shouldSubmitComposerEnter(key(), true, false), true)
+  assert.equal(shouldInterruptSubmitComposerEnter(key({ metaKey: true }), true), true, "an iPad's ⌘-Enter still sends")
+})
+
+test("composer reads a touch keyboard from the primary pointer", () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const stub = (matches: boolean) => Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { matchMedia: (query: string) => ({ matches: matches && query === TOUCH_KEYBOARD_QUERY }) },
+  })
+  try {
+    stub(true)
+    assert.equal(isTouchKeyboard(), true)
+    assert.equal(shouldSubmitComposerEnter(key(), true), false, "the default reads the keyboard at the keypress")
+    stub(false)
+    assert.equal(isTouchKeyboard(), false)
+    assert.equal(shouldSubmitComposerEnter(key(), true), true)
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "window", saved)
+    else delete (globalThis as { window?: unknown }).window
+  }
+  assert.equal(isTouchKeyboard(), false, "no window, no touch keyboard")
 })
 
 test("composer Shift/Option-Enter preserve the textarea newline default", () => {
