@@ -19,6 +19,10 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
     const source = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-local-path]") : null
     const path = source?.dataset.localPath
     if (!source || !path) return
+    // A link to an HTML page is the browser's to follow (lib/markdown.ts mints it with the served
+    // page's href and `target="_blank"`), like any other link: the same tab opening on a click as on
+    // ⌘-click or the context menu's "Open link in new tab".
+    if (source instanceof HTMLAnchorElement && source.dataset.localImage !== "true" && isLocalHtmlFile(path)) return
     event.preventDefault()
     event.stopPropagation()
     if (source.dataset.localImage === "true") openPicture(source, path)
@@ -95,11 +99,12 @@ function openPicture(source: HTMLElement, path: string): void {
 //   · a PDF → the reader, in the browser's own PDF viewer; on a phone, the phone's own (a new tab). A
 //     desktop browser that would download PDFs rather than show them has no viewer to lend, so there
 //     a PDF goes to the desktop opener like any other binary file.
-//   · an HTML page → the desktop opener, at EVERY width: the browser is the only thing that shows a
+//   · an HTML page → a new tab of THIS browser, at every width, which the server serves the page to
+//     in a sandbox (server/local-file.ts HTML_PAGE_CSP): the browser is the only thing that shows a
 //     page as its author meant (maintainer 2026-11-02, of a worker's options page that a wide /full
-//     window drew as source: "it opens in my browser instead of in Frizz"). On a phone the desktop
-//     opener is the wrong machine and the server will not serve a page to render, so there it opens
-//     as source, the same as any other text file.
+//     window drew as source). It went to the desktop opener until 2026-11-30, which hands a page to
+//     whichever browser the OS calls the default — Safari, for someone running Frizz in Chrome — and
+//     never reached a phone at all, where it opened as source.
 //   · anything else → wherever the board sends code on this surface. On the desktop board that is the
 //     desktop opener, as it always was. Where the surface is the reader's SOURCE view — the /full split
 //     panel, a phone — the server's read decides first: text opens the reader, and a binary file falls
@@ -131,7 +136,14 @@ export function openLocalPath(path: string, image = false): void {
     else void open(path, false)
     return
   }
-  if ((isLocalHtmlFile(path) || !store.splitFileViewer) && !isMobileViewport()) {
+  if (isLocalHtmlFile(path)) {
+    // Synchronously, inside the click: a browser blocks a window opened after an await. No referrer,
+    // like the Markdown link's `rel="noopener noreferrer"`: the page's script would read the thread's
+    // URL off `document.referrer`.
+    window.open(localFileUrl(path), "_blank", "noopener,noreferrer")
+    return
+  }
+  if (!store.splitFileViewer && !isMobileViewport()) {
     void open(path, false)
     return
   }
