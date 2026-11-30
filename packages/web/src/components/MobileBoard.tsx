@@ -30,6 +30,7 @@ import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { Z_CHROME } from "../lib/layers.ts"
 import { isConsolePath } from "../lib/base-path.ts"
+import { CONSOLE_LABEL } from "../api/consoleFeed.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { appPushedCurrentEntry, queueDestination, spaNavigate } from "../lib/router.ts"
 import { keyProject } from "../lib/threadKey.ts"
@@ -637,7 +638,11 @@ export function MobileBoard() {
   }, [rows, listKey])
 
   const identity = projectIdentity(board)
-  const boardTitle = identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
+  // The Console's name comes from the path, not its board: the merged board waits for every project's first
+  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came.
+  const boardTitle = onConsole
+    ? CONSOLE_LABEL
+    : identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
   const rowProps: RowListProps = {
     project: (t) => (onConsole ? consoleProjects.bySlug.get(keyProject(t.id) ?? "") : undefined),
     openSwipe,

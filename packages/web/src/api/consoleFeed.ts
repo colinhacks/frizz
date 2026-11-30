@@ -85,11 +85,15 @@ const PUBLISH_DEADLINE_MS = 2_500
 let projectsKnown = false
 
 /**
- * The merged board's own fields. It belongs to no project, so it carries no project's identity. Its name is
- * the one the grid's tile wears, "All projects", and the tab title reads it (App.tsx).
+ * The Console's name, the one the grid's tile wears. It is the route's, not the feed's: the header and the
+ * tab title read it off the path from the first paint (MobileBoard, App.tsx), while the merged board below
+ * is held back until every project has answered, which on a phone is a visible beat of "Frizz".
  */
+export const CONSOLE_LABEL = "All projects"
+
+/** The merged board's own fields. It belongs to no project, so it carries no project's identity. */
 function emptyUnion(): BoardSnapshot {
-  return { projectDir: "", projectName: "All projects", projectLabel: "All projects", threads: plainArray([]), errors: [], warnings: [] }
+  return { projectDir: "", projectName: CONSOLE_LABEL, projectLabel: CONSOLE_LABEL, threads: plainArray([]), errors: [], warnings: [] }
 }
 
 /** A project's thread under its key. `dependsOn` names threads of the same project, so it is keyed too. */
