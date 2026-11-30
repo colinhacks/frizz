@@ -56,6 +56,17 @@ export function readerPinIndex(spans: readonly Span[], readingTop: number, viewp
   return best
 }
 
+/**
+ * The top of what the reader can see: the fixed header's bottom, or lower when a sticky section header
+ * (the phone's Working tab, MobileBoard WorkingSection) is stuck under it, or is being pushed off by the
+ * next one and still covers part of the band. A row half behind that header is not the row being read.
+ */
+export function readingTopUnder(headerBottom: number, sectionHeaders: readonly Span[]): number {
+  let top = headerBottom
+  for (const h of sectionHeaders) if (h.top <= headerBottom + EPSILON && h.bottom > top) top = h.bottom
+  return top
+}
+
 // What a reader reads in: the band's rows on the phone. The desktop board's queue cards were the other
 // kind until the one-thread pane replaced them (2026-11-09); the pane scrolls its own column and holds
 // no list.
@@ -65,12 +76,15 @@ const ITEMS: readonly { attr: string; select: string }[] = [
 
 /**
  * The item the reader is in on this page, and where its top sits now — or null when no row is on
- * screen. The phone's fixed header covers the top of its list and its bottom bar the bottom, so what the
- * reader sees is the band between them.
+ * screen. The phone's fixed header (and a section header stuck under it) covers the top of its list and its
+ * bottom bar the bottom, so what the reader sees is the band between them.
  */
 export function captureReaderPin(): ReaderPin | null {
   if (typeof document === "undefined") return null
-  const readingTop = document.querySelector("[data-mobile-board-header]")?.getBoundingClientRect().bottom ?? 0
+  const readingTop = readingTopUnder(
+    document.querySelector("[data-mobile-board-header]")?.getBoundingClientRect().bottom ?? 0,
+    [...document.querySelectorAll("[data-mobile-section-header]")].map((el) => el.getBoundingClientRect()),
+  )
   const readingBottom = document.querySelector("[data-mobile-bottom-bar]")?.getBoundingClientRect().top ?? window.innerHeight
   for (const { attr, select } of ITEMS) {
     const items = [...document.querySelectorAll<HTMLElement>(select)].map((el) => ({ el, rect: el.getBoundingClientRect() }))
