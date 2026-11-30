@@ -75,7 +75,6 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/signOffCard.e2e.test.ts",
   "packages/web/src/components/homeNavigation.e2e.test.ts",
   "packages/web/src/components/pageLockUnderSheets.e2e.test.ts",
-  "packages/web/src/components/projectGridReorder.e2e.test.ts",
   "packages/web/src/components/transcriptComments.e2e.test.ts",
   "packages/web/src/components/dispatchedPromptFirst.e2e.test.ts",
   "packages/web/src/components/openLanding.e2e.test.ts",

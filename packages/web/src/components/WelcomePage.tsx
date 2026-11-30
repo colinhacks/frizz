@@ -13,8 +13,8 @@
 // button and the first row of the status row's project dropdown (ProjectCrumb.tsx), and the grid had
 // nothing left that no other page did.
 //
-// A phone draws its Projects list instead (MobileProjectRows): an add row, and the projects with their
-// long-press sheet, the list its board's Projects tab draws too.
+// A phone draws its Projects list instead (MobileProjectRows): the projects with their long-press sheet, the
+// list its board's Projects tab draws too.
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Settings as SettingsIcon } from "lucide-react"
@@ -22,7 +22,6 @@ import { useNavigate } from "react-router"
 import { useSnapshot } from "valtio"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
-import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { projectHref } from "../lib/base-path.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { store } from "../store.ts"
@@ -187,8 +186,7 @@ function MissingProjects({ projects, home }: { projects: readonly ProjectCard[];
  * the board's Projects tab draws too (MobileProjectRows).
  *
  * A long-press on a row opens the project's sheet: its icon, its name, deleting it
- * (MobileProjectActionsSheet.tsx). Adding is the list's first row (MobileProjectRows MobileAddProjectRow),
- * which an empty machine shows alone.
+ * (MobileProjectActionsSheet.tsx). Adding a project stays on the desktop.
  *
  * The gear opens Settings, which is mounted HERE on this page: the board's <App/> is what normally hosts
  * it, and <App/> does not render on `/`.
@@ -196,7 +194,6 @@ function MissingProjects({ projects, home }: { projects: readonly ProjectCard[];
 function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[]; home: string | undefined }) {
   const { showSettings } = useSnapshot(store)
   const counts = useProjectCounts()
-  const readAndAnswerHost = useReadAndAnswerHost()
   return (
     <div data-mobile-projects-page className="min-h-dvh bg-bg">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]">
@@ -212,18 +209,13 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
           </button>
         </div>
       </header>
-      <div className="pb-[env(safe-area-inset-bottom)]">
-        <MobileProjectRows projects={projects} home={home} counts={counts.data} />
-        {/* Under the add row, which is the answer; this only says what it adds. A read-and-answer session
-            has no add row, so it is told where adding happens. */}
-        {projects.length === 0 ? (
-          <p data-mobile-projects-empty className="m-0 px-[18px] pt-4 text-[14px] leading-[20px] text-muted">
-            {readAndAnswerHost
-              ? `No projects yet. Add one on ${readAndAnswerHost}.`
-              : "No projects yet. A project is a folder on the computer running Frizz, with a board of its own."}
-          </p>
-        ) : null}
-      </div>
+      {projects.length === 0 ? (
+        <p className="m-0 px-10 pt-24 text-center text-[15px] text-muted">No projects yet. Add one from Frizz on a computer.</p>
+      ) : (
+        <div className="pb-[env(safe-area-inset-bottom)]">
+          <MobileProjectRows projects={projects} home={home} counts={counts.data} />
+        </div>
+      )}
       {showSettings ? <SettingsDrawer /> : null}
     </div>
   )
