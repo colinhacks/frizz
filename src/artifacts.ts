@@ -800,13 +800,20 @@ function runArtifactCommand(args: string[], source: string): Promise<void> {
 // sits one level under the same root. The checkout's own .tsbuildinfo records different paths, and
 // tsc threw it away and checked everything again (22.1s against 19.2s cold, measured).
 //
-// Each restored file is dated 1970. `tsc -b` skips a project whose build-info is newer than every
-// input, without reading them. A file edited after a snapshot was taken and before that build wrote
-// its build-info would be older than the build-info but missing from it, and would never be checked.
-// The old date makes every input look newer, so tsc compares each file's content hash with the one
-// recorded and re-checks what changed and whatever depends on it. Measured in real snapshots: no
-// change 2.3s, a packages/server edit 4.0s, a packages/shared edit 14.9s, a cold check 18.3s, and a
-// planted type error in packages/server and in packages/web each still failed the build.
+// EACH RESTORED FILE IS DATED 1970, and the build depends on it. `tsc -b` skips a project whose
+// build-info is newer than every input and than its tsconfig, without reading them. The snapshot's
+// files carry the time they were cloned, not the checkout's (APFS stamps a clone), and a build-info
+// copied in afterwards would be newer than all of them whatever they hold: every project would be
+// skipped, and a planted type error passed that way in 0.36s. Dated 1970, the build-info is older
+// than the tsconfig, so tsc always runs the incremental builder, which versions every source file by
+// a hash of its text and re-checks each one whose hash differs from the one recorded, with whatever
+// depends on it (TypeScript 5.9.3 `_tsc.js`: checkConfigFileUpToDateStatus,
+// setGetSourceFileAsHashVersioned, and the version comparison in createBuilderProgramState).
+// Measured in real snapshots: no change 2.3-5.5s, a packages/server edit 4.0s, a packages/shared
+// edit about as slow as a cold check (18-28s), since every project's program holds shared. A warm
+// build caught every error a cold one did, through edits to packages/shared, a .d.ts and a tsconfig,
+// deleted and renamed files, a branch rewound 40 commits, a type-check killed mid-run, and state
+// another checkout left (2026-11-30).
 const TYPECHECK_STATE_DIR = "typecheck-state";
 
 /** The workspace's .tsbuildinfo files under `dir`, relative to it: the root's, and each package's. */
