@@ -733,18 +733,25 @@ export function MobileBoard() {
                   onClick={openAllDone}
                   className={`flex min-h-[48px] w-full items-center gap-3 border-b border-border/70 pl-4 pr-3.5 text-left active:bg-hover ${workingRows.length > 0 ? "mt-[22px] border-t" : ""}`}
                 >
-                  {/* 1px down: centered by its box, the check's ink rode 1.02px above "Done"'s cap band
-                      (sans, 15px, dsf 3, 2026-11-30). */}
-                  <span className="flex w-[18px] shrink-0 translate-y-px justify-center text-muted-70">
-                    <Check size={15} strokeWidth={2.2} />
+                  {/* MARKS ON THE CAP BAND BY THE BROWSER'S OWN ARITHMETIC, not a fitted pixel. `self-baseline`
+                      puts a 15px glyph's box bottom on its label's baseline, and `7.5px − 0.5cap` moves the
+                      box's centre onto the cap band's in whatever face renders (the derivation is
+                      mobile-mockup-kit's CAP_ALIGN), so neither tracks where the row lands as the text snaps
+                      to whole pixels. A fixed 1px drop on a box-centred check read 0.5–1.5px low as the row
+                      moved (sans, 15px, dsf 3, 2026-11-30); this reads within 0.06px at every position.
+                      The check adds 0.31px more: lucide's path spans y 6–17 of 24, so its ink sits half a
+                      unit above its box's centre (the chevron's 6–18 is centred). 1.5px either side fills
+                      the rows' 18px mark column, so "Done" starts on the titles' 46px line. */}
+                  <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[15px]">
+                    <Check size={15} strokeWidth={2.2} className="mx-[1.5px] shrink-0 self-baseline translate-y-[calc(7.81px_-_0.5cap)] text-muted-70" />
+                    <span className="text-fg">Done</span>
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-[15px] text-fg">Done</span>
                   {/* The count and its chevron are the thread sheet's "Files and links 3 ›" (MobileThreadActionsSheet
                       ActionRow): 4px of box, ~9.5px of ink. A 12px gap and a 17px chevron drew 18.4px of
                       ink between them (dsf 8, 2026-11-29), and the chevron read as a column of its own. */}
-                  <span className="flex shrink-0 items-center gap-1 text-[14px] tabular-nums text-muted">
+                  <span className="flex shrink-0 items-baseline gap-1 text-[14px] tabular-nums text-muted">
                     {lists.done.length}
-                    <ChevronRight size={15} className="text-muted-70" />
+                    <ChevronRight size={15} className="shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" />
                   </span>
                 </button>
               ) : null}
