@@ -6,6 +6,7 @@ import { useNavigate } from "react-router"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { projectHref } from "../lib/base-path.ts"
+import { folderSubmit, isPathQuery, splitPathQuery } from "../lib/folderBrowse.ts"
 import { Dialog } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
@@ -104,6 +105,8 @@ function useAddFolder(onClose: () => void) {
     mutationFn: (path: string) => rpc.projectAdd({ path }),
     onSuccess: (project) => {
       void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+      // A listing marks the folders that are projects, and the suggestions leave them out.
+      void queryClient.invalidateQueries({ queryKey: ["projectFolders"] })
       // Adding a project is only ever a step towards opening it. `navigate`, not location.assign:
       // the rail is already showing and must not be torn down to open what was just added.
       navigate(projectHref(project.slug))
@@ -189,13 +192,6 @@ function useVisibleHeight(enabled: boolean): number | null {
   return height
 }
 
-/** `~/code/` + `app` → `~/code/app`, without doubling the root's slash. */
-const childPath = (where: string, name: string) => (where.endsWith("/") ? `${where}${name}` : `${where}/${name}`)
-
-/** The folder above one, spelled as it is shown: `~/code` → `~`, `~` → its absolute parent, `/a` → `/`. */
-const upFrom = (display: string, parent: string | null) =>
-  display === "~" ? parent : display.includes("/") ? display.slice(0, display.lastIndexOf("/")) || "/" : parent
-
 /**
  * BROWSE TO A PROJECT, DON'T TYPE IT. On a phone, and wherever else no native folder panel opens, this is how
  * a project is added (maintainer 2026-11-30, of the typed-path field it replaced: "typing out a full path is
@@ -203,8 +199,9 @@ const upFrom = (display: string, parent: string | null) =>
  * suggestFolders), with a row into the home folder; from there a tap on a folder goes into it, and a tap on
  * a repository adds it. The footer adds the folder being shown, for a project that is not a repository.
  *
- * The field narrows whatever is listed. A path typed into it, starting `/` or `~`, lists the folder it names
- * and narrows that by the part after the last slash, so a path is still the quick way for whoever knows it.
+ * The field narrows whatever is listed. A path typed into it (lib/folderBrowse.ts isPathQuery) lists the
+ * folder it names and narrows that by the part after the last separator, so a path is still the quick way
+ * for whoever knows it. What Enter does is lib/folderBrowse.ts folderSubmit.
  */
 function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("")
@@ -216,60 +213,82 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
   const visibleHeight = useVisibleHeight(touch)
   const add = useAddFolder(onClose)
 
-  const pathMode = /^[~/]/u.test(query)
-  const slash = query.lastIndexOf("/")
-  const typedFolder = pathMode ? (slash < 0 ? query : query.slice(0, slash + 1)) : null
-  const filter = (pathMode ? (slash < 0 ? "" : query.slice(slash + 1)) : query).trim().toLowerCase()
+  const pathMode = isPathQuery(query)
+  const typed = pathMode ? splitPathQuery(query) : null
+  const filter = (typed ? typed.name : query).trim().toLowerCase()
 
   const suggestions = useQuery({
     queryKey: ["projectFolderSuggestions"],
     queryFn: () => rpc.projectFolderSuggestions(),
-    staleTime: 0,
+    // Asked afresh at every open and never drawn from a cache: a cached list redrawn in a new order when the
+    // fresh one lands moves a row out from under a finger.
+    gcTime: 0,
+    retry: false,
   })
-  // With nothing to suggest, the browser opens on the home folder instead of a list of one row.
-  const location = typedFolder ?? trail.at(-1) ?? (suggestions.data?.length === 0 ? "~" : null)
+  // With nothing to suggest, or no answer, the browser opens on the home folder instead.
+  const location = typed?.folder ?? trail.at(-1) ?? (suggestions.isError || suggestions.data?.length === 0 ? "~" : null)
   const listing = useQuery({
-    queryKey: ["projectFolders", location],
+    queryKey: ["projectFolders", location, ""],
     queryFn: () => rpc.projectFolders({ path: location ?? undefined }),
     enabled: location !== null,
-    // Typing a path asks for a new folder at every slash; the last one stays up until the next answers.
+    // Typing a path asks for a new folder at every separator; the last one stays up until the next answers.
     // Not for a tap into a folder, where the last folder's rows would take a second tap meant for the next.
     placeholderData: pathMode ? keepPreviousData : undefined,
     retry: false,
   })
+  // A folder too big for one listing is narrowed on the server, by the name typed.
+  const narrowed = useQuery({
+    queryKey: ["projectFolders", location, filter],
+    queryFn: () => rpc.projectFolders({ path: location ?? undefined, match: filter }),
+    enabled: location !== null && filter !== "" && listing.data?.truncated === true && !listing.isPlaceholderData,
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
 
+  const placeholder = listing.isPlaceholderData
+  const shown = location === null ? null : ((filter && listing.data?.truncated ? narrowed.data : null) ?? listing.data)
   const matches = (row: FolderRow) => {
     const name = row.name.toLowerCase()
     return !filter || (pathMode ? name.startsWith(filter) : name.includes(filter))
   }
-  const rows = location === null ? (suggestions.data ?? []).filter(matches) : (listing.data?.rows ?? []).filter(matches)
+  const rows = (location === null ? (suggestions.data ?? []) : (shown?.rows ?? [])).filter(matches)
+  const listingError = location === null ? null : errorText(listing.error)
+  const error = errorText(add.error) ?? listingError
+  const loading = location === null ? suggestions.isPending : listing.isPending
+
   const choose = (row: FolderRow) => {
     if (add.isPending) return
     if (row.repo || row.project) return add.mutate(row.path)
-    if (pathMode) setQuery(`${childPath(row.where, row.name)}/`)
+    if (pathMode) setQuery(`${row.display}/`)
     else {
       setTrail((trail) => [...trail, row.path])
       setQuery("")
     }
   }
-  const shown = location === null ? null : listing.data
-  const listingError = location === null ? null : errorText(listing.error)
-  const error = errorText(add.error) ?? listingError
-  const loading = location === null ? suggestions.isPending : listing.isPending
-  const name = shown ? (shown.display === "~" ? "home folder" : shown.display.split("/").filter(Boolean).at(-1) ?? "/") : null
   // Back undoes the last step into a folder. A path typed in, or the home folder opened because there was
   // nothing to suggest, has no step to undo, so back there is up.
-  const up = shown ? upFrom(shown.display, shown.parent) : null
-  const back = pathMode || trail.length === 0
-    ? up === null ? null : () => (pathMode ? setQuery(up === "/" ? "/" : `${up}/`) : setTrail([up]))
-    : () => setTrail((trail) => trail.slice(0, -1))
-  // A step into a folder starts at its top, not at the scroll the last folder was left at.
+  const up = shown?.parentDisplay ?? null
+  const back = !shown
+    ? null
+    : pathMode
+      ? up === null ? null : () => setQuery(up === "/" ? "/" : `${up}/`)
+      : trail.length > 0
+        ? () => {
+          setTrail((trail) => trail.slice(0, -1))
+          setQuery("")
+        }
+        : shown.parent === null ? null : () => setTrail([shown.parent!])
+  // A step into a folder starts at its top, not at the scroll the last folder was left at, and an add that
+  // failed in the last one is not this one's error.
   const form = useRef<HTMLFormElement>(null)
+  const { reset } = add
   useEffect(() => {
     // A block, not an arrow's value: Chrome's scrollTo now returns a promise, and React reads an effect's
     // return as its cleanup.
     form.current?.parentElement?.scrollTo({ top: 0 })
-  }, [location])
+    reset()
+  }, [location, reset])
+  const footerName = shown ? (shown.adds.name === "~" ? "home folder" : shown.adds.name) : null
 
   return (
     <Dialog
@@ -286,16 +305,18 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
         if (!touch) field.current?.focus()
       }}
       footer={
-        shown && !listingError ? (
+        // What Add registers is the checkout the folder sits in (server chosenProjectRoot), so that is the
+        // name it carries: inside `~/code/app/packages` it reads "Add app".
+        shown && !listingError && !placeholder ? (
           <button
-            type="submit"
-            form={formId}
+            type="button"
             data-dialog-default
             disabled={add.isPending}
+            onClick={() => add.mutate(shown.adds.path)}
             className={`${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0`}
           >
             {add.isPending && <Loader2 size={12} className="shrink-0 animate-spin" />}
-            <span className="truncate">{shown.project ? `Open ${name}` : `Add ${name}`}</span>
+            <span className="truncate">{shown.adds.project ? `Open ${footerName}` : `Add ${footerName}`}</span>
           </button>
         ) : undefined
       }
@@ -306,11 +327,9 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
         onSubmit={(event) => {
           event.preventDefault()
           if (add.isPending) return
-          // Enter on one match takes it, as a tap would. Otherwise a typed path is added as typed, and the
-          // folder being shown is added from the footer.
-          if (filter && rows.length === 1) return choose(rows[0]!)
-          if (pathMode && filter) return add.mutate(query)
-          if (shown && !listingError) add.mutate(shown.path)
+          const action = folderSubmit({ query, rows, shown, placeholder })
+          if (action?.kind === "choose") choose(action.row)
+          else if (action?.kind === "add") add.mutate(action.path)
         }}
       >
         <div className="sticky top-0 z-[1] border-b border-border bg-panel px-4 py-2.5">

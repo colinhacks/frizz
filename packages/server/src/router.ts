@@ -6239,12 +6239,13 @@ export function createRouter(ctx: AppContext) {
 
     /**
      * One folder's subfolders, for the add dialog to browse down to a project where no folder picker opens
-     * (a phone, a page on another computer). No path is the home folder. Names only (folder-browse.ts).
+     * (a phone, a page on another computer). No path is the home folder; `match` narrows a folder too big
+     * for one listing. Names only (folder-browse.ts).
      */
     projectFolders: query({
-      input: z.object({ path: z.string().optional() }),
+      input: z.object({ path: z.string().optional(), match: z.string().optional() }),
       output: FolderListing,
-      handler: async ({ input }) => listFolder(input.path, listProjects()),
+      handler: async ({ input }) => listFolder(input.path, listProjects(), undefined, input.match),
     }),
 
     /** The folders the add dialog offers first: where Claude Code and Codex recently ran, and repos beside the projects. */

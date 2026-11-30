@@ -155,7 +155,8 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     await page.waitForSelector(row(beta), { timeout: 10_000 })
     assert.equal(await page.$eval(row(beta), (button) => button.textContent), `${beta}~/${root}`, "a suggestion names where it is")
     await page.tap(field)
-    await page.type(field, `GAM`)
+    // The run's suffix is random, so the search is a whole prefix no other fixture's name holds.
+    await page.type(field, `GAMMA-`)
     await page.waitForFunction((selector) => document.querySelectorAll(selector).length === 1, {}, `${dialog} [data-folder-row]`)
     assert.deepEqual(await shown(), [gamma], "the field narrows the suggestions")
     await page.$eval(field, (input) => { (input as HTMLInputElement).select() })

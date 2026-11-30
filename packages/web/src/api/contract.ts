@@ -449,7 +449,7 @@ export interface Api {
   projectAdd(input: { path: string }): Promise<ProjectCard>
   // Where no picker opens, the add dialog browses instead: a folder's subfolders (home when no path),
   // and the repositories worth offering first. Names only; full control, as the add is.
-  projectFolders(input: { path?: string }): Promise<FolderListing>
+  projectFolders(input: { path?: string; match?: string }): Promise<FolderListing>
   projectFolderSuggestions(): Promise<FolderRow[]>
   // The rail's squares. `projectIconSet` takes base64 from a browser file input (the bytes land in the
   // project's state dir, never in its working tree); clearing hands the square back to the automatic
