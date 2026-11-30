@@ -75,8 +75,8 @@ test("hovering a stalled sidebar row reveals a Retry button that restarts the se
     // The retry toast confirms it to the user.
     await page.waitForFunction(() => /Retrying/.test(document.body.innerText), { timeout: 5_000 })
 
-    // ── The limit-KILLED row: same one-click Retry, and since 2026-08-31 it is YELLOW too — the
-    // accent-boxed hourglass, not the [!] (the glyphs differ, the color and the verb do not).
+    // ── The limit-KILLED row: same one-click Retry, and the stall's yellow [!] since 2026-11-30 (the
+    // accent-boxed hourglass from 2026-08-31 until then).
     const limitRetry = '[data-sidebar-retry="limit-killed"]'
     const limitMark = await page.$eval('[data-sidebar-item="limit-killed"]', (row) => ({
       kind: row.querySelector("[data-rail-glyph]")?.getAttribute("data-rail-glyph"),
@@ -86,8 +86,8 @@ test("hovering a stalled sidebar row reveals a Retry button that restarts the se
     }))
     assert.equal(limitMark.kind, "limit", "the resolved kind is the limit mark")
     assert.equal(limitMark.accentBox, true, "the limit-killed row's box wears the accent yellow")
-    assert.equal(limitMark.accentHourglass, true, "…around a yellow hourglass")
-    assert.equal(limitMark.stallBang, false, "…and never the [!] — that mark stays the crash's")
+    assert.equal(limitMark.accentHourglass, false, "…no longer around a yellow hourglass")
+    assert.equal(limitMark.stallBang, true, "…but the stall's [!]")
 
     // Hidden until hover, revealed on hover — exactly like a stalled row.
     assert.equal(await visible(limitRetry), false, "the limit-killed Retry is hidden until its row is hovered")
