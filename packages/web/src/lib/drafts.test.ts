@@ -29,6 +29,38 @@ test("typing across the persistence boundary never blanks the live controlled dr
   assert.equal(new DraftStore(storage).get(key), "", "the bounded reload snapshot omits only the unpersistable value")
 })
 
+test("the stored snapshot keeps the newest drafts that fit in 2MB, skipping one that does not for older ones that do", () => {
+  const storage = new MemoryStorage()
+  const drafts = new DraftStore(storage)
+  // Multibyte text, quotes and newlines, so the size counts JSON escapes and UTF-8 bytes, not characters.
+  const chunk = (n: number) => `é"\n`.repeat(n)
+  // Oldest first. `touchedAt` is the clock, so a write per millisecond keeps the order unambiguous.
+  const writes: [string, string][] = [
+    ["small-old", chunk(10)],
+    ...Array.from({ length: 6 }, (_, i): [string, string] => [`big-${i}`, chunk(85_000)]),
+    ["small-new", chunk(10)],
+  ]
+  let now = 1_000_000
+  const realNow = Date.now
+  Date.now = () => now
+  try {
+    for (const [key, value] of writes) { now += 1; drafts.set(key, value) }
+  } finally { Date.now = realNow }
+
+  const raw = storage.getItem(DRAFT_STORAGE_KEY)!
+  assert.ok(new TextEncoder().encode(raw).byteLength <= 2 * 1024 * 1024)
+  // The reference: grow the snapshot newest first, serializing the whole of it after each entry.
+  const reference: Record<string, { value: string; touchedAt: number }> = {}
+  for (const [key, entry] of Object.entries(drafts.getSnapshot().entries).sort((a, b) => b[1].touchedAt - a[1].touchedAt)) {
+    reference[key] = entry
+    if (new TextEncoder().encode(JSON.stringify({ version: 1, entries: reference })).byteLength > 2 * 1024 * 1024) delete reference[key]
+  }
+  assert.deepEqual(Object.keys(JSON.parse(raw).entries), Object.keys(reference))
+  assert.ok(!(JSON.parse(raw).entries["big-0"]), "the oldest big draft is the one that does not fit")
+  assert.ok(JSON.parse(raw).entries["small-old"], "an older draft that still fits is kept past it")
+  assert.equal(drafts.get("big-0"), chunk(85_000), "and the tab itself still holds the draft it could not store")
+})
+
 test("drafts hydrate, clear, evict older values, and remain project/session isolated", () => {
   const storage = new MemoryStorage()
   const first = new DraftStore(storage)

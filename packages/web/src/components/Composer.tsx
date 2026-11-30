@@ -366,10 +366,20 @@ export function Composer({
     return () => observer.disconnect()
   }, [hasLead])
 
-  // Auto-grow on every value change. A first layout pass
-  // can precede font settlement or a narrow drawer's final width, leaving scrollHeight stale and the
-  // last wrapped line hidden beneath the in-box controls. Recheck on the next frame and when fonts
-  // settle so the textarea always owns enough height for its actual wrapped content.
+  // Auto-grow on every value change: one measurement, in the commit that changed the text. Each
+  // `snapHeight` forces a synchronous layout, so a keystroke pays for exactly one.
+  const footerPresent = Boolean(footer)
+  useLayoutEffect(() => {
+    const el = taRef.current
+    if (el) snapHeight(el, maxHeight)
+  }, [value, maxHeight, footerPresent, leadIndent])
+
+  // The rechecks, set up once rather than per keystroke. A first layout pass can precede font
+  // settlement or a narrow drawer's final width, leaving scrollHeight stale and the last wrapped line
+  // hidden beneath the in-box controls, so measure again on the next frame, when fonts finish loading,
+  // and when the width changes. These hung off the value effect above until 2026-11-30, which rebuilt a
+  // ResizeObserver, a frame and a `fonts.ready` callback for every character typed: three forced
+  // layouts per keystroke where one is needed, for a font and a width that had long since settled.
   useLayoutEffect(() => {
     let active = true
     const resize = () => {
@@ -377,9 +387,11 @@ export function Composer({
       if (!el || !active) return
       snapHeight(el, maxHeight)
     }
-    resize()
     const frame = requestAnimationFrame(resize)
-    void document.fonts?.ready.then(resize)
+    const fonts = document.fonts
+    void fonts?.ready.then(resize)
+    // A face that loads later (a fallback for a script or an emoji first typed now) changes the metrics too.
+    fonts?.addEventListener?.("loadingdone", resize)
     const el = taRef.current
     let width = el?.clientWidth ?? 0
     // A responsive drawer can rewrap a preserved draft without changing its value. Observe width
@@ -400,13 +412,14 @@ export function Composer({
       active = false
       cancelAnimationFrame(frame)
       if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
+      fonts?.removeEventListener?.("loadingdone", resize)
       observer?.disconnect()
     }
     // Footer PRESENCE (not node identity) is the layout signal: it flips the textarea's bottom
     // padding class. Some call sites rebuild the footer JSX every parent render (each board tick on
     // an open thread), and depending on the node itself tore down and rebuilt the ResizeObserver +
     // fonts.ready hook on every one of those renders for zero layout change.
-  }, [value, maxHeight, Boolean(footer), leadIndent])
+  }, [maxHeight, footerPresent, leadIndent])
 
   // THE TOKEN BACKDROP: a metrics-identical mirror of the prose, absolutely positioned behind the
   // (transparent-backgrounded) textarea, in which everything renders as TRANSPARENT text except that
