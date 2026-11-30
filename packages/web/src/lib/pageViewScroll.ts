@@ -13,8 +13,10 @@
 // while the view stays the same — a thread drawer opening over the list, or closing — moves nothing here:
 // the overlay's page lock holds the list through it (App.tsx, lib/pageScrollLock).
 //
-// In memory, for this tab alone. While the board is mounted the browser's own restoration is off, so a
-// reload opens at the top.
+// For this tab alone, in its session storage as well as in memory: a reload keeps the tab's history, and
+// Back from the reloaded page returns to an entry that still keeps its place (iOS reloads a tab it put
+// away in the background, so this is ordinary on a phone). While the board is mounted the browser's own
+// restoration is off, so the reload itself opens at the top.
 
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { useLocation, useNavigationType } from "react-router"
@@ -23,8 +25,34 @@ import { isPageScrollLocked, pageScrollY, shiftLockedPage } from "./pageScrollLo
 type Kept = { view: string; y: number }
 
 // By history entry (react-router's location key, which a Back or Forward returns). Bounded, oldest out.
-const kept = new Map<string, Kept>()
 const KEPT_MAX = 50
+const STORAGE_KEY = "frizz.pageViewScroll"
+const kept = readKept()
+
+function readKept(): Map<string, Kept> {
+  try {
+    const rows: unknown = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "[]")
+    if (!Array.isArray(rows)) return new Map()
+    return new Map(rows.filter((row): row is [string, Kept] =>
+      Array.isArray(row) && typeof row[0] === "string" && typeof row[1]?.view === "string" && typeof row[1]?.y === "number").slice(-KEPT_MAX))
+  } catch {
+    return new Map()
+  }
+}
+
+// Written as the page goes away (a reload, a tab put in the background), not on every scroll.
+function writeKept(): void {
+  try {
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify([...kept]))
+  } catch {
+    // No storage (a private window): the places last as long as the page.
+  }
+}
+
+// The entry this document loaded on (react-router keeps its key in the entry's state, and a cold link's has
+// none), and whether a board has mounted since: the first board mounted there is the load or the reload.
+const loadedEntry = typeof history === "undefined" ? null : ((history.state as { key?: string } | null)?.key ?? "default")
+let mountedBefore = false
 
 function keep(entry: string, view: string, y: number): void {
   kept.delete(entry)
@@ -65,14 +93,24 @@ export function usePageViewScroll(view: string): void {
     const onScroll = () => {
       if (shown.current) keep(shown.current.entry, shown.current.view, pageScrollY())
     }
+    const onHide = () => {
+      if (document.visibilityState === "hidden") writeKept()
+    }
     window.addEventListener("scroll", onScroll, { passive: true })
+    window.addEventListener("pagehide", writeKept)
+    document.addEventListener("visibilitychange", onHide)
     // The browser's own restoration puts an entry's offset back on Back whatever view the entry now shows
     // (a tab picked on the way back is not in the URL), and lands after this hook's. One writer.
-    const restoration = history.scrollRestoration
     history.scrollRestoration = "manual"
     return () => {
       window.removeEventListener("scroll", onScroll)
-      history.scrollRestoration = restoration
+      window.removeEventListener("pagehide", writeKept)
+      document.removeEventListener("visibilitychange", onHide)
+      writeKept()
+      // Back to the browser's, and not to whatever the entry said at mount: the mode is kept per history
+      // entry, through a reload too, so an entry this board had already made manual handed "manual" on to
+      // the next page it opened. Nothing else in the app turns it off.
+      history.scrollRestoration = "auto"
     }
   }, [])
 
@@ -86,7 +124,14 @@ export function usePageViewScroll(view: string): void {
     if (previous?.entry !== entry) popped.current = navigation === "POP"
     if (previous === null) {
       // Mounting: only a return to an entry this tab remembers moves the page (Back from a page that
-      // replaced the board). A cold load or a reload remembers nothing.
+      // replaced the board). A load or a reload opens at the top, before the board has drawn a row, and the
+      // entry it reloaded keeps that as its place rather than one the reader can no longer see.
+      const loading = !mountedBefore && entry === loadedEntry
+      mountedBefore = true
+      if (loading) {
+        kept.delete(entry)
+        return
+      }
       const landing = kept.get(entry)
       if (popped.current && landing?.view === view) scrollPageTo(landing.y)
       return
