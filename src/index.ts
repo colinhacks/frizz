@@ -305,7 +305,7 @@ async function runSupervisor(
         pinnedArtifactDigest ?? process.env.FRIZZ_STABLE_ARTIFACT!,
         defaultArtifactRoot()
       )
-    : ensureStableFrizzArtifact(
+    : await ensureStableFrizzArtifact(
         workspace.stateDir,
         sourceWorkspaceDir(),
         defaultArtifactRoot()
@@ -351,7 +351,7 @@ async function runSupervisor(
             // An unverifiable current artifact leaves us without a rollback target but does not
             // block the update — see promoteCurrentSourceArtifact.
             try {
-              const { previous } = promoteCurrentSourceArtifact(
+              const { previous } = await promoteCurrentSourceArtifact(
                 workspace.stateDir,
                 sourceWorkspaceDir(),
                 defaultArtifactRoot()
@@ -584,7 +584,7 @@ if (
 
 if (command === "build") {
   try {
-    const artifact = buildFrizzArtifact(
+    const artifact = await buildFrizzArtifact(
       sourceWorkspaceDir(),
       defaultArtifactRoot(),
       { onProgress: (message) => logger.info("artifact", message) }
@@ -1132,7 +1132,7 @@ if (options.link) {
   }
   // This preparation is local to the project. Keep it outside the machine-global port/start lock
   // so independent repositories can perform cold source/artifact work concurrently.
-  let pinnedArtifact: ReturnType<typeof ensureStableFrizzArtifact> | undefined;
+  let pinnedArtifact: Awaited<ReturnType<typeof ensureStableFrizzArtifact>> | undefined;
   let release: (() => void) | undefined;
   let portReservation: (() => void) | undefined;
   try {
@@ -1144,9 +1144,9 @@ if (options.link) {
         // after this point cannot alter its first child.
         return options.dev
           ? undefined
-          : (() => {
+          : (async () => {
               readout?.begin("artifact", "checking for a verified build");
-              const artifact = ensureStableFrizzArtifact(
+              const artifact = await ensureStableFrizzArtifact(
                 workspace.stateDir,
                 sourceWorkspaceDir(),
                 defaultArtifactRoot(),

@@ -12,6 +12,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -316,7 +317,7 @@ test("artifact verification rejects a worker closure omitted from the runtime ma
   assert.throws(() => readFrizzArtifact(digest, root), /failed manifest validation/);
 });
 
-test("reuse skips a host-incompatible candidate and rebuilds it", () => {
+test("reuse skips a host-incompatible candidate and rebuilds it", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-host-reuse-"));
   const source = sourceFixture(root);
   let stale = fixture(root, "shared");
@@ -325,7 +326,7 @@ test("reuse skips a host-incompatible candidate and rebuilds it", () => {
     manifest.host.arch = `${manifest.host.arch}-other`;
   });
   let builds = 0;
-  const selected = ensureStableFrizzArtifact(join(root, "state"), source, root, {
+  const selected = await ensureStableFrizzArtifact(join(root, "state"), source, root, {
     build: () => {
       builds++;
       let fresh = fixture(root, "fresh");
@@ -377,7 +378,7 @@ test("an EEXIST publish race re-reads the verified winner", () => {
   assert.equal(existsSync(staging), false);
 });
 
-test("a first workspace launch reuses and promotes a verified canonical-source artifact", () => {
+test("a first workspace launch reuses and promotes a verified canonical-source artifact", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-first-launch-"));
   const state = join(root, "project-state");
   const source = join(root, "source");
@@ -387,7 +388,7 @@ test("a first workspace launch reuses and promotes a verified canonical-source a
 
   let built = false;
   const progress: string[] = [];
-  const selected = ensureStableFrizzArtifact(state, source, root, {
+  const selected = await ensureStableFrizzArtifact(state, source, root, {
     onProgress: (message) => progress.push(message),
     build: () => {
       built = true;
@@ -419,7 +420,7 @@ test("a same-HEAD tracked source edit does not reuse a stale artifact", () => {
   assert.equal(findReusableFrizzArtifact(source, root), null);
 });
 
-test("a stopped workspace refreshes its stable pointer to the current source fingerprint", () => {
+test("a stopped workspace refreshes its stable pointer to the current source fingerprint", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-refresh-stopped-"));
   const state = join(root, "project-state");
   const source = sourceFixture(root);
@@ -436,7 +437,7 @@ test("a stopped workspace refreshes its stable pointer to the current source fin
   current = markReusableArtifact(root, current, source);
 
   let built = false;
-  const selected = ensureStableFrizzArtifact(state, source, root, {
+  const selected = await ensureStableFrizzArtifact(state, source, root, {
     build: () => {
       built = true;
       throw new Error("the current verified artifact should be reused");
@@ -447,7 +448,7 @@ test("a stopped workspace refreshes its stable pointer to the current source fin
   assert.equal(built, false);
 });
 
-test("Update & Restart promotes even when the artifact it replaces no longer verifies", () => {
+test("Update & Restart promotes even when the artifact it replaces no longer verifies", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-update-unverifiable-"));
   const state = join(root, "state");
   const source = sourceFixture(root);
@@ -464,7 +465,7 @@ test("Update & Restart promotes even when the artifact it replaces no longer ver
   assert.equal(readStableArtifact(state, root), null);
 
   const built = fixture(root, "candidate");
-  const { candidate, previous } = promoteCurrentSourceArtifact(state, source, root, {
+  const { candidate, previous } = await promoteCurrentSourceArtifact(state, source, root, {
     build: () => readFrizzArtifact(built, root),
   });
 
@@ -539,7 +540,7 @@ test("capturing a snapshot never judges the checkout's worker plugin by THIS bui
   }
 });
 
-test("Update & Restart hands back the verified artifact it replaced as the rollback target", () => {
+test("Update & Restart hands back the verified artifact it replaced as the rollback target", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-update-rollback-"));
   const state = join(root, "state");
   const source = sourceFixture(root);
@@ -547,7 +548,7 @@ test("Update & Restart hands back the verified artifact it replaced as the rollb
   promoteFrizzArtifact(state, current, root);
 
   const built = fixture(root, "candidate");
-  const { candidate, previous } = promoteCurrentSourceArtifact(state, source, root, {
+  const { candidate, previous } = await promoteCurrentSourceArtifact(state, source, root, {
     build: () => readFrizzArtifact(built, root),
   });
 
@@ -663,48 +664,102 @@ test("a captured source snapshot is its own scan root, so an ancestor .gitignore
  * its own update, naming a file that commit had deliberately deleted. Both arguments are the
  * snapshot, never the caller's `sourceDir` — the list and the tree have to come from one place.
  *
- * Then the typecheck, before either slow build, so an intermediate edit with a missing import can
- * never become a valid immutable artifact and fail later as a browser global.
+ * Then the typecheck, so an intermediate edit with a missing import can never become a valid
+ * immutable artifact and fail later as a browser global. The two bundles run beside it since
+ * 2026-12-01, so the claim is about the OUTCOME: a failed typecheck fails the build even when both
+ * bundles succeeded, and leaves nothing behind.
  */
-test("artifact creation checks the snapshot's own worker-plugin closure, then typechecks it, before either build", () => {
+test("artifact creation checks the snapshot's own worker-plugin closure first, and a failed typecheck fails it", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-typecheck-order-"));
   const source = resolve(import.meta.dirname, "..");
   const calls: Array<{ args: string[]; source: string }> = [];
-  const failOn = (step: number) =>
-    assert.throws(
-      () =>
-        buildFrizzArtifact(source, root, {
-          runCommand: (args, snapshotSource) => {
-            calls.push({ args, source: snapshotSource });
-            if (calls.length >= step) throw new Error("build sentinel");
-          },
-        }),
-      /build sentinel/
-    );
+  const steps: string[] = [];
 
-  failOn(1);
+  await assert.rejects(
+    () =>
+      buildFrizzArtifact(source, root, {
+        runCommand: (args, snapshotSource) => {
+          calls.push({ args, source: snapshotSource });
+          throw new Error("closure sentinel");
+        },
+      }),
+    /closure sentinel/
+  );
   assert.deepEqual(calls.map((call) => call.args[0]), ["scripts/assert-worker-plugin-closure.mjs"]);
   // The tree it is handed is the snapshot too, not the mutable checkout the caller named.
   assert.equal(calls[0]!.args[1], calls[0]!.source);
 
   calls.length = 0;
-  failOn(2);
-  assert.deepEqual(calls.map((call) => call.args), [
-    ["scripts/assert-worker-plugin-closure.mjs", calls[0]!.source],
-    ["run", "typecheck:artifact"],
-  ]);
+  await assert.rejects(
+    () =>
+      buildFrizzArtifact(source, root, {
+        onStep: (step, state) => steps.push(`${step}:${state}`),
+        runCommand: async (args, snapshotSource) => {
+          calls.push({ args, source: snapshotSource });
+          if (args[1] === "typecheck:artifact") throw new Error("typecheck sentinel");
+        },
+      }),
+    /typecheck sentinel/
+  );
+  assert.deepEqual(calls[0]!.args, ["scripts/assert-worker-plugin-closure.mjs", calls[0]!.source]);
+  // Then all three at once: the typecheck and both bundles.
+  assert.deepEqual(
+    calls.slice(1).map((call) => (call.args[0] === "run" ? call.args.slice(0, 2).join(" ") : call.args[0])).sort(),
+    ["run --filter", "run typecheck:artifact", "scripts/build-runtime.mjs"]
+  );
   for (const call of calls) {
     assert.match(call.source, /\.source-snapshot-/);
     assert.notEqual(call.source, source);
   }
+  // Settled: the bundles finished, the typecheck failed, and the build never reached finalize.
+  assert.deepEqual(steps.slice(0, 2), ["capture:live", "capture:done"]);
+  assert.ok(steps.includes("typecheck:failed"));
+  assert.ok(steps.includes("web:done") && steps.includes("runtime:done"));
+  assert.ok(!steps.some((step) => step.startsWith("finalize")));
   assert.deepEqual(
     readdirSync(root).filter(
       (entry) =>
         entry.startsWith(".staging-") ||
-        entry.startsWith(".source-snapshot-")
+        entry.startsWith(".source-snapshot-") ||
+        /^[a-f0-9]{64}$/.test(entry)
     ),
     []
   );
+  rmSync(root, { recursive: true, force: true });
+});
+
+/**
+ * The typecheck's .tsbuildinfo goes from one build's snapshot into the next one's, dated 1970: with a
+ * newer date `tsc -b` would skip a project without reading inputs the build-info never saw.
+ */
+test("a build hands its typecheck state to the next build's snapshot, dated so tsc rereads every input", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-typecheck-state-"));
+  const source = resolve(import.meta.dirname, "..");
+  const buildInfo = join("packages", "server", "tsconfig.tsbuildinfo");
+  const seen: Array<{ content?: string; mtimeMs?: number }> = [];
+  const build = (write: string) =>
+    assert.rejects(
+      () =>
+        buildFrizzArtifact(source, root, {
+          runCommand: async (args, snapshotSource) => {
+            if (args[1] === "typecheck:artifact") {
+              const file = join(snapshotSource, buildInfo);
+              seen.push(existsSync(file) ? { content: readFileSync(file, "utf8"), mtimeMs: statSync(file).mtimeMs } : {});
+              writeFileSync(file, write);
+            }
+            if (args[1] === "--filter") throw new Error("stop after the typecheck");
+          },
+        }),
+      /stop after the typecheck/
+    );
+  try {
+    await build("first");
+    await build("second");
+    assert.deepEqual(seen, [{}, { content: "first", mtimeMs: 0 }]);
+    assert.equal(readFileSync(join(root, "typecheck-state", buildInfo), "utf8"), "second");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // The artifact build runs `typecheck:artifact`. It is spelled out beside `typecheck` rather than derived
@@ -793,7 +848,7 @@ test("a real Nub/esbuild artifact boots its WebSocket-capable server and loads i
   let child: ReturnType<typeof spawnChild> | undefined;
   let releaseOwner: (() => boolean) | undefined;
   try {
-    const artifact = buildFrizzArtifact(source, root);
+    const artifact = await buildFrizzArtifact(source, root);
     assert.match(
       execFileSync(process.execPath, [join(artifact.runtimeDir, "src", "index.js"), "--help"], { encoding: "utf8" }),
       /Frizz source launcher/
@@ -899,7 +954,7 @@ test("an older verified manifest without a source fingerprint fails closed for n
   assert.equal(findReusableFrizzArtifact(source, root), null);
 });
 
-test("a zero-artifact first launch builds then promotes only a complete verified candidate", () => {
+test("a zero-artifact first launch builds then promotes only a complete verified candidate", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-zero-launch-"));
   const state = join(root, "project-state");
   const source = join(root, "source");
@@ -907,7 +962,7 @@ test("a zero-artifact first launch builds then promotes only a complete verified
   let digest = "";
   let builds = 0;
   const progress: string[] = [];
-  const selected = ensureStableFrizzArtifact(state, source, root, {
+  const selected = await ensureStableFrizzArtifact(state, source, root, {
     onProgress: (message) => progress.push(message),
     build: () => {
       builds++;
@@ -926,7 +981,7 @@ test("a zero-artifact first launch builds then promotes only a complete verified
   assert.equal(readStableArtifact(state, root)?.digest, digest);
 });
 
-test("a stale source pointer reports an actual immutable rebuild before promotion", () => {
+test("a stale source pointer reports an actual immutable rebuild before promotion", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-stale-progress-"));
   const state = join(root, "project-state");
   const source = sourceFixture(root);
@@ -936,7 +991,7 @@ test("a stale source pointer reports an actual immutable rebuild before promotio
   promoteFrizzArtifact(state, stale, root);
   writeFileSync(join(source, "packages", "server", "src", "entry.ts"), "export const version = 2\n");
   const progress: string[] = [];
-  const selected = ensureStableFrizzArtifact(state, source, root, {
+  const selected = await ensureStableFrizzArtifact(state, source, root, {
     onProgress: (message) => progress.push(message),
     build: () => {
       rebuilt = fixture(root, "rebuilt");
@@ -953,12 +1008,12 @@ test("a stale source pointer reports an actual immutable rebuild before promotio
   ]);
 });
 
-test("a failed first-launch build never writes a partial candidate to workspace selection", () => {
+test("a failed first-launch build never writes a partial candidate to workspace selection", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-build-rollback-"));
   const state = join(root, "project-state");
   const source = join(root, "source");
   mkdirSync(source);
-  assert.throws(
+  await assert.rejects(
     () =>
       ensureStableFrizzArtifact(state, source, root, {
         build: () => {
