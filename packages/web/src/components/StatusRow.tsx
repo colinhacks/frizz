@@ -3,14 +3,17 @@ import { Link } from "react-router"
 import { store } from "../store.ts"
 import { useBoard } from "../hooks.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { projectSlug } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, projectSlug } from "../lib/base-path.ts"
 import { projectIdentity } from "./Sidebar.tsx"
+import { projectDisplayName } from "../lib/projectName.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
 import { ProjectCrumb } from "./ProjectCrumb.tsx"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
+import { shortcutHint } from "../lib/shortcuts.ts"
+import { useShortcutContext } from "../lib/shortcutContext.ts"
 
 // THE STATUS ROW — one loose line along the TOP OF THE PROMPT BOX: where you are at the left, the
 // controls at the right.
@@ -96,6 +99,7 @@ import { useProjectRailShowing } from "../lib/projectRail.ts"
 export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolean; railShown?: boolean } = {}) {
   const live = useProjectRailShowing()
   const rail = railShown ?? live
+  const settingsKey = shortcutHint("settings", useShortcutContext())
   return (
     <div
       data-status-row
@@ -124,7 +128,8 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
           <button
             type="button"
             aria-label="Settings"
-            title="Settings"
+            // ⌘, in an app window (lib/shortcuts.ts); a title, as the row's other icons carry theirs.
+            title={settingsKey ? `Settings ${settingsKey}` : "Settings"}
             className={STATUS_ROW_ACTION}
             onClick={() => (store.showSettings = true)}
           >
@@ -136,20 +141,15 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
   )
 }
 
-/** The project's name, read off the board: its own, or the repo half of its label. Null until one arrives. */
+/** The project's name, read off the board (lib/projectName.ts). Null until one arrives. */
 function useProjectName(): { name: string | null; identity: ReturnType<typeof projectIdentity> } {
   const board = useBoard()
   // A missing board is not evidence that this project is named "frizz". Keep the crumb neutral until a
   // board keyframe supplies an actual name; reconnects retain their adopted board.
   const identity = projectIdentity(board)
-  // The crumb reads the project's own name — owner/repo is the repo, not the project — falling back to the
-  // repo half of the label for a board that predates `projectName`.
-  const name =
-    identity.state === "verified"
-      ? board?.projectName?.trim() || identity.repo
-      : identity.state === "local"
-        ? identity.name
-        : null
+  // The project's own name, never owner/repo, which names the repository (the rail crumb's link and the
+  // crumb menu's last row). The crumb's menu puts the list's card over it once that answers (ProjectCrumb).
+  const name = projectDisplayName(undefined, board)
   return { name, identity }
 }
 
@@ -172,7 +172,7 @@ function RailCrumb({ onConsole }: { onConsole: boolean }) {
   // Host-STRICT, as Breadcrumb's: only a github.com origin is a right destination for a link to github.com.
   const githubRepo = board?.githubRepo ?? null
   if (onConsole) {
-    return <span data-rail-crumb="" className="min-w-0 truncate font-semibold text-fg/90">All projects</span>
+    return <span data-rail-crumb="" className="min-w-0 truncate font-semibold text-fg/90">{CONSOLE_LABEL}</span>
   }
   return (
     <span

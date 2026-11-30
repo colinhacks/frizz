@@ -17,8 +17,8 @@ function PermissionPicker({ ariaLabel, side = "bottom" }: { ariaLabel: string; s
 function Fixture() {
   return (
     <div className="min-h-screen bg-bg text-fg">
-      <div className="flex min-h-screen justify-center gap-13 px-8 max-[800px]:flex-col max-[800px]:gap-0 max-[800px]:px-3">
-        <aside className="sticky top-0 self-start flex h-screen w-[min(34vw,420px)] shrink-0 flex-col justify-center max-[800px]:static max-[800px]:h-auto max-[800px]:w-full max-[800px]:justify-start max-[800px]:pt-6">
+      <div className="flex min-h-screen justify-center gap-13 px-8 max-columns:flex-col max-columns:gap-0 max-columns:px-3">
+        <aside className="sticky top-0 self-start flex h-screen w-[min(34vw,420px)] shrink-0 flex-col justify-center max-columns:static max-columns:h-auto max-columns:w-full max-columns:justify-start max-columns:pt-6">
           <div className="max-h-[calc(100vh-32px)] overflow-hidden rounded-xl border border-border bg-panel p-4 shadow-2xl shadow-black/20">
             <p className="text-[11px] text-muted">Sticky sidebar prompt</p>
             <h1 className="mt-1 text-[15px] font-semibold">New task</h1>
@@ -29,7 +29,7 @@ function Fixture() {
             </div>
           </div>
         </aside>
-        <main className="w-[720px] max-w-[62vw] min-w-0 py-12 max-[800px]:w-full max-[800px]:max-w-none">
+        <main className="w-[720px] max-w-[62vw] min-w-0 py-12 max-columns:w-full max-columns:max-w-none">
           <section className="rounded-xl border border-border bg-panel p-5 text-[13px] leading-relaxed text-muted">
             <p className="text-[11px] text-muted">Queue content</p>
             <h2 className="mt-1 text-[16px] font-semibold text-fg">Scroll to a thread composer</h2>

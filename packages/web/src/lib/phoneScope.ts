@@ -37,10 +37,19 @@ export function rememberedPhoneScope(): PhoneScope | null {
   }
 }
 
+/**
+ * Whether there are enough open projects for All projects to gather: two. With one, it is that board again.
+ * The one rule for the places that offer All projects on a phone: the Projects list's row, and where a
+ * bare `/` goes.
+ */
+export function hasAllProjects(projects: readonly ProjectCard[] | undefined): boolean {
+  return (projects ?? []).filter((p) => !p.stale).length >= 2
+}
+
 /** The board a phone's bare `/` opens, or null for the Projects page itself. */
 export function phoneHome(projects: readonly ProjectCard[], remembered: PhoneScope | null): string | null {
   const open = projects.filter((p) => !p.stale)
-  const console = open.length >= 2 ? CONSOLE_PATH : null
+  const console = hasAllProjects(projects) ? CONSOLE_PATH : null
   if (remembered === CONSOLE_SCOPE && console) return console
   const kept = open.find((p) => p.slug === remembered)
   if (kept) return projectHref(kept.slug)

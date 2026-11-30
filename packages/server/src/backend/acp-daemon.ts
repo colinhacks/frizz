@@ -185,8 +185,14 @@ function main(): void {
   }
 
   // ---- child -> client ----------------------------------------------------------------------------
+  // `writable`, not just a client: a write to a socket that is already ended or destroyed fails
+  // ASYNCHRONOUSLY, so the line would be neither delivered nor queued. This covers a client's FIN on its
+  // own: with `allowHalfOpen: false` node runs this side's `end()` from the nextTick right after `end`,
+  // so `writable` is false before any later I/O callback, which is every line the agent sends. The `end`
+  // handler below detaches at the same moment. Either alone holds the detach test; without both it loses
+  // lines on every run (acp-daemon.test.ts, 2026-12-01).
   const toClient = (line: string): void => {
-    if (client) { try { client.write(`${line}\n`); return } catch { /* fall through to queue */ } }
+    if (client?.writable) { try { client.write(`${line}\n`); return } catch { /* fall through to queue */ } }
     if (queuedLines.length >= MAX_QUEUED_LINES || queuedBytes >= MAX_QUEUED_BYTES) { dropped++; return }
     queuedLines.push(line)
     queuedBytes += Buffer.byteLength(line) + 1
@@ -230,9 +236,7 @@ function main(): void {
     }
     // A request from the agent (session/request_permission): remembered until a client answers it, so a
     // client that died holding the card can be replaced by one that gets the request again (below).
-    if (message.id !== undefined && message.method !== undefined) {
-      pendingFromChild.set(String(message.id), { line, queued: client === null })
-    }
+    if (message.id !== undefined && message.method !== undefined) pendingFromChild.set(String(message.id), line)
     toClient(line)
   }
 
@@ -240,7 +244,9 @@ function main(): void {
   // delivered to a client that then died (a restart with a card open) would otherwise wait forever:
   // the daemon only replays what it QUEUED while detached, and this one was delivered. On attach, any
   // entry that is not already in the queue is sent again, so the new runtime raises the card afresh.
-  const pendingFromChild = new Map<string, { line: string; queued: boolean }>()
+  // The queue itself says which: a flag set beside it went stale the moment `toClient` could queue with
+  // a client still set (one that is no longer `writable`), and sent that request twice.
+  const pendingFromChild = new Map<string, string>()
 
   // ---- client -> child ----------------------------------------------------------------------------
   const readClientLine = (line: string): void => {
@@ -309,10 +315,7 @@ function main(): void {
       // Flush everything the agent said while nobody was listening, in order, before live traffic —
       // then re-send any agent request an earlier client took delivery of and never answered.
       for (const line of queuedLines) sock.write(`${line}\n`)
-      for (const entry of pendingFromChild.values()) {
-        if (!entry.queued) sock.write(`${entry.line}\n`)
-        entry.queued = false
-      }
+      for (const line of pendingFromChild.values()) if (!queuedLines.includes(line)) sock.write(`${line}\n`)
     } catch {}
     queuedLines = []
     queuedBytes = 0
@@ -325,6 +328,13 @@ function main(): void {
       client = null
       armIdleExit()
     }
+    // A client DETACHES by ending its half (the bridge's close() ends stdin), and reads on until this side
+    // closes. From its FIN until `close`, every write here fails asynchronously, and the first one destroys
+    // the socket with whatever was still buffered for that client: lines neither delivered nor queued, a
+    // tool call missing from a turn adopted across a restart (acp-bridge.test.ts, CI 2026-11-30). Detach
+    // at the FIN: what was buffered drains to the client reading on, and what follows queues for the next.
+    // The `writable` check in `toClient` closes the same window; this says the detach where it happens.
+    sock.on("end", drop)
     sock.on("close", drop)
     sock.on("error", drop)
   })
@@ -358,7 +368,7 @@ function main(): void {
   // stderr is the agent's only debugging channel. Forward it to an attached client as a control frame
   // (the client's adapter presents it as the process's stderr); while detached it is discarded.
   child.stderr.on("data", (chunk: Buffer | string) => {
-    if (!client) return
+    if (!client?.writable) return
     for (const line of String(chunk).split("\n")) {
       if (!line.trim()) continue
       try { client.write(`${control({ stderr: line.slice(0, 2_000) })}\n`) } catch {}
