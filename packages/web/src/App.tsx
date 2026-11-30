@@ -34,7 +34,7 @@ import { ShortcutSheet } from "./components/ShortcutSheet.tsx"
 import { rpc } from "./api/rpc.ts"
 import { projectHref } from "./lib/base-path.ts"
 import { isAppWindow, useAppWindow } from "./lib/displayMode.ts"
-import { railOrder } from "./lib/projectRail.ts"
+import { projectChordTarget } from "./lib/projectRail.ts"
 import { globalChord } from "./lib/shortcuts.ts"
 
 // The not-signed-in hint fires at most once per page load. A module-scoped flag (not React state)
@@ -208,8 +208,9 @@ export function App() {
       } else if (chord.kind === "project") {
         // Past the last project the chord does nothing, and it is still ours: the window has no tab to switch to.
         e.preventDefault()
-        const project = railOrder(projectsRef.current ?? [])[chord.index]
-        if (project && project.slug !== projectSlug()) navigate(projectHref(project.slug))
+        // The board's slug first: the launching project's own URL names none (lib/projectRail.ts projectChordTarget).
+        const target = projectChordTarget(projectsRef.current ?? [], chord.index, store.board?.projectSlug ?? projectSlug())
+        if (target) navigate(projectHref(target))
       } else {
         e.preventDefault()
         store.showPalette = false

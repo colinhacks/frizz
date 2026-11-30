@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { shouldInterruptSubmitComposerEnter, shouldSubmitComposerEnter } from "./composerKeyboard.ts"
-import { railOrder } from "./projectRail.ts"
+import { projectChordTarget, railOrder } from "./projectRail.ts"
 import {
   chordKeys, formatChord, globalChord, isMacPlatform, matchesChord, matchesShortcut, projectHint, projectIndexOf,
   shortcut, shortcutHint, shortcutsByGroup, SHORTCUTS, type Chord,
@@ -144,6 +144,18 @@ test("the prompt box's entries say what lib/composerKeyboard.ts does with them",
 test("rail order is the built-in projects first, then the registry's order", () => {
   const list = [{ slug: "a" }, { slug: "home", builtin: "home" as const }, { slug: "b" }]
   assert.deepEqual(railOrder(list).map((p) => p.slug), ["home", "a", "b"])
+})
+
+test("⌘N on the square already on screen goes nowhere, the launching project's included", () => {
+  const list = [{ slug: "alpha" }, { slug: "home", builtin: "home" as const }, { slug: "beta" }]
+  assert.equal(projectChordTarget(list, 1, "beta"), "alpha", "⌘2 is the second square, after Home")
+  assert.equal(projectChordTarget(list, 2, "alpha"), "beta")
+  assert.equal(projectChordTarget(list, 3, "alpha"), null, "past the last square")
+  // The launching project's board is served unprefixed: its URL names no slug, and the board does. Given
+  // the board's slug, its own square is "here"; given only the URL's undefined, it would navigate to
+  // /project/alpha and remount the board.
+  assert.equal(projectChordTarget(list, 1, "alpha"), null)
+  assert.equal(projectChordTarget(list, 1, undefined), "alpha", "the Console is no project: every square goes")
 })
 
 test("matchesChord takes ⌘ and Ctrl as one modifier, as the rest of the app does", () => {

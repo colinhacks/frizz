@@ -142,3 +142,19 @@ export function useProjectRailShowing(): boolean {
 export function railOrder<T extends Pick<ProjectCard, "builtin">>(projects: readonly T[]): T[] {
   return [...projects.filter((project) => project.builtin !== undefined), ...projects.filter((project) => project.builtin === undefined)]
 }
+
+/**
+ * Where ⌘N goes: the slug of the Nth square (0-based `index`), or null when there is no Nth square or it is
+ * the project already on screen. `here` is the board's own slug, NOT the URL's alone: the launching project
+ * is served unprefixed, so on its board `projectSlug()` is undefined, and an answer read from the URL sent
+ * ⌘N on its own square to `/project/<slug>`, which remounts the whole board through `<App key>` (pullfrog on
+ * #103). The caller passes `store.board?.projectSlug ?? projectSlug()`, as the palette marks its current row.
+ */
+export function projectChordTarget<T extends Pick<ProjectCard, "builtin" | "slug">>(
+  projects: readonly T[],
+  index: number,
+  here: string | undefined,
+): string | null {
+  const project = railOrder(projects)[index]
+  return project && project.slug !== here ? project.slug : null
+}
