@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { describeBootTimings, describeServerStart, isViteEditorRequest, registeredTenantHealth, splitTenantRequest, unknownProjectPage } from "./index.ts"
+import { describeBootTimings, describeServerStart, foreignAddOffer, isViteEditorRequest, registeredTenantHealth, splitTenantRequest, unknownProjectPage } from "./index.ts"
 
 // A project slug and one of Frizz's own route names occupy the same position, so `/_frizz/rpc/board`
 // and `/_frizz/nub/rpc/board` are indistinguishable until you know which slugs exist. The registry
@@ -113,6 +113,19 @@ test("isViteEditorRequest names Vite's editor route the way its middleware match
   assert.equal(isViteEditorRequest("/__open-in-editorial"), false)
   assert.equal(isViteEditorRequest("/project/nub/__open-in-editor"), false)
   assert.equal(isViteEditorRequest("/"), false)
+})
+
+test("foreignAddOffer keeps the launcher's ?add= only on a page the visitor opened themselves", () => {
+  const offer = "/?add=%2FUsers%2Fme%2Fcode%2Fapp"
+  assert.equal(foreignAddOffer(offer, "none"), undefined, "the launcher's open, a pasted URL, a bookmark")
+  assert.equal(foreignAddOffer(offer, "cross-site"), "/", "a link or redirect from another site")
+  assert.equal(foreignAddOffer(offer, "same-site"), "/", "another *.frizz.sh board")
+  assert.equal(foreignAddOffer(offer, "same-origin"), "/", "what a LAN board's vouch says, and the board never links it")
+  assert.equal(foreignAddOffer(offer, undefined), "/", "a browser that says nothing")
+  assert.equal(foreignAddOffer("/?add=x&projects=1#top", "cross-site"), "/?projects=1", "the rest of the query stays")
+  assert.equal(foreignAddOffer("/?projects=1", "cross-site"), undefined)
+  assert.equal(foreignAddOffer("/project/app", "cross-site"), undefined)
+  assert.equal(foreignAddOffer("/?add=%E0", "cross-site"), "/", "a value that does not decode is still dropped")
 })
 
 // A run log belongs to the launcher, which outlives every server it starts, so the server names itself.

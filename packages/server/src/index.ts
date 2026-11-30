@@ -333,6 +333,30 @@ export function unknownProjectPage(
 }
 
 /**
+ * Where a page carrying the launcher's `?add=<dir>` goes when the visitor did not open it themselves:
+ * the same URL without it. Undefined when there is nothing to drop.
+ *
+ * `?add=` opens "Add this folder as a project?" with the folder filled in and the answer one Enter away
+ * (ProjectGrid, AddProjectDialog), and the folder it adds brings its own agent config with it. The
+ * launcher is its one author, and it opens the URL through the OS, which a browser marks
+ * `Sec-Fetch-Site: none`, as it does a pasted URL or a bookmark. A link, a redirect or a popup from any
+ * other page says `cross-site` or `same-site` (every `*.frizz.sh` board is same-site with the others),
+ * and a plain-HTTP LAN board, where the browser sends nothing, arrives here vouched as `same-origin`.
+ * None of those is the launcher, so only `none` keeps the offer. Until 2026-11-30 any page could open
+ * the dialog on a folder of its choosing (found reviewing colinhacks/frizz#110).
+ */
+export function foreignAddOffer(url: string, secFetchSite: string | undefined): string | undefined {
+  if (secFetchSite === "none") return undefined
+  const [path = "/", query] = url.split("#", 1)[0]!.split(/\?(.*)/su, 2)
+  if (query === undefined) return undefined
+  const params = new URLSearchParams(query)
+  if (!params.has("add")) return undefined
+  params.delete("add")
+  const rest = params.toString()
+  return rest ? `${path}?${rest}` : path
+}
+
+/**
  * Vite's editor route, as its middleware matches it: `connect` compares the route prefix without case
  * and without decoding, so `/__OPEN-IN-EDITOR?file=…` reaches it and `/%5F_open-in-editor` does not.
  */
@@ -1316,6 +1340,12 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       const missing = unknownProjectPage(url.split("?")[0] ?? "", (slug) => findProjectBySegment(slug) !== undefined)
       if (missing !== undefined) {
         res.writeHead(302, { location: `/?unknown=${encodeURIComponent(missing)}` })
+        res.end()
+        return
+      }
+      const offerDropped = foreignAddOffer(url, firstValue(req.headers["sec-fetch-site"]))
+      if (offerDropped !== undefined) {
+        res.writeHead(302, { location: offerDropped, "cache-control": "no-store" })
         res.end()
         return
       }
