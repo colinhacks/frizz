@@ -1,12 +1,15 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowUpRight, Check, ChevronDown } from "lucide-react"
+import { ArrowUpRight, Check, ChevronDown, ImagePlus, Pencil, RotateCcw, Trash2 } from "lucide-react"
+import type { ReactNode } from "react"
 import { Link } from "react-router"
+import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { projectHref } from "../lib/base-path.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { useCurrentProject, useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
 
 // THE BREADCRUMB'S LAST CRUMB — `<home> / <this>` at the head of the status row above the prompt box: the
 // page you are on, as a dropdown that switches to any other project (maintainer 2026-10-26: "instead make
@@ -17,6 +20,10 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // change — rather than by owner/repo: the crumb is the checked row of its own menu, and a crumb reading
 // "colinhacks/frizz" over a menu that lists "frizz" would be two names for one place. Until the list
 // answers it falls back to the name the board carries.
+//
+// Its last group acts on that project — its icon, its name, deleting it (ProjectActions.tsx) — since
+// 2026-11-30, when those left the home grid's tile menu: clicking the name of the place you are in and
+// finding what can be done to it is where Slack and Linear keep a workspace's own settings.
 //
 // EVERY ROW IS A REAL LINK, as the rail's squares are, so hovering one shows its address and ⌘-click,
 // middle-click and "Open link in new tab" all work. A project whose directory is gone is left out: the
@@ -32,10 +39,36 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 const ROW =
   "flex h-[26px] cursor-pointer items-center gap-2 rounded px-1.5 text-[12.5px] outline-none no-underline data-[highlighted]:bg-panel-2"
 
-export function ProjectCrumb({
+export function ProjectCrumb(props: Parameters<typeof CrumbMenu>[0]) {
+  // The menu's last group acts on the project in view (ProjectActions.tsx): its icon, its name, deleting it.
+  // Only where one is in view and this session may change it (useCurrentProject), so the hook that needs a
+  // project is behind a component that has one.
+  const current = useCurrentProject()
+  return current ? (
+    <WithProjectActions project={current.project} home={current.home}>
+      {(actions) => <CrumbMenu {...props} actions={actions} />}
+    </WithProjectActions>
+  ) : (
+    <CrumbMenu {...props} />
+  )
+}
+
+/** The actions, and their dialogs hosted OUTSIDE the menu, which unmounts its items as it closes. */
+function WithProjectActions({ project, home, children }: { project: ProjectCard; home: string | undefined; children: (actions: ProjectActions) => ReactNode }) {
+  const actions = useProjectActions(project, home)
+  return (
+    <>
+      {children(actions)}
+      {actions.host}
+    </>
+  )
+}
+
+function CrumbMenu({
   name,
   currentSlug,
   githubRepo,
+  actions,
 }: {
   /** What the crumb reads before the project list answers. */
   name: string
@@ -43,13 +76,15 @@ export function ProjectCrumb({
   currentSlug: string | undefined
   /** owner/repo when the origin is github.com: the menu's way out to the repo. */
   githubRepo: string | null
+  /** What can be done to the project in view: the menu's last group. */
+  actions?: ProjectActions
 }) {
   const list = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
   const projects = (list.data ?? []).filter((project) => !project.stale)
   const current = currentSlug ? list.data?.find((project) => project.slug === currentSlug) : undefined
   const label = current?.name ?? name
   return (
-    <RadixDropdown.Root modal={false}>
+    <RadixDropdown.Root modal={false} onOpenChange={(open) => { if (open) actions?.warm() }}>
       <RadixDropdown.Trigger asChild>
         {/* THE SAME HOVER SURFACE AS THE HOUSE beside it (STATUS_ROW_ACTION): 24px tall, `rounded-md`,
             `bg-hover-strong`, so the breadcrumb's two controls light up as one family rather than a square
@@ -118,8 +153,39 @@ export function ProjectCrumb({
               </RadixDropdown.Item>
             </>
           )}
+          {actions && (
+            <>
+              <RadixDropdown.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
+              <ActionRow icon={<ImagePlus size={14} />} onSelect={actions.chooseIcon} data="icon">
+                {actions.uploading ? "Uploading…" : "Choose an icon…"}
+              </ActionRow>
+              {actions.canResetIcon ? (
+                <ActionRow icon={<RotateCcw size={14} />} onSelect={actions.resetIcon} data="reset-icon">
+                  {actions.resetIconLabel}
+                </ActionRow>
+              ) : null}
+              <ActionRow icon={<Pencil size={14} />} onSelect={actions.rename} data="rename">
+                Rename…
+              </ActionRow>
+              {actions.remove ? (
+                <ActionRow icon={<Trash2 size={14} />} onSelect={actions.remove} data="delete" danger>
+                  Delete project…
+                </ActionRow>
+              ) : null}
+            </>
+          )}
         </RadixDropdown.Content>
       </RadixDropdown.Portal>
     </RadixDropdown.Root>
+  )
+}
+
+/** An action on the project in view, in the GitHub row's shape: its glyph in the squares' 16px column. */
+function ActionRow({ icon, onSelect, data, danger, children }: { icon: ReactNode; onSelect: () => void; data: string; danger?: boolean; children: ReactNode }) {
+  return (
+    <RadixDropdown.Item onSelect={onSelect} data-project-crumb-action={data} className={`${ROW} ${danger ? "text-danger data-[highlighted]:text-danger-soft" : "text-muted data-[highlighted]:text-fg"}`}>
+      <span className="flex w-4 shrink-0 justify-center">{icon}</span>
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+    </RadixDropdown.Item>
   )
 }

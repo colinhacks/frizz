@@ -1,0 +1,349 @@
+// WHAT CAN BE DONE TO A PROJECT — choose its icon, rename it, delete it — in ONE place, for every surface
+// that offers it.
+//
+// These lived inside the home grid's tile menu (ProjectGrid.tsx) until 2026-11-30, which made the grid the
+// only place on any device to rename or delete a project or change its icon: a phone, whose Projects list
+// has no menus, could do none of it, and on a desktop they were a page away from every board. Every door
+// to them now draws from `useProjectActions`, so none can come to offer different things or to reach the
+// server differently:
+//   · the project's dropdown in the status row, for the project in view (ProjectCrumb.tsx)
+//   · a right-click on a rail square (ProjectRail.tsx RailProjectMenu)
+//   · the grid tile's ⋯ menu (ProjectGrid.tsx)
+//   · on a phone, a sheet from a long-press on a Projects row or a tap on a project board's title
+//     (MobileProjectActionsSheet.tsx)
+// Not Settings: the drawer holds machine and browser preferences only, and a project's things are edited
+// where the project is (maintainer 2026-09-19, pinned by SettingsDrawer.test.ts).
+//
+// THE CURRENT PAGE FOLLOWS THE PROJECT. Renaming changes the slug in the URL, and deleting removes the
+// board: done from the grid that never mattered, but from the dropdown or the rail it is usually the
+// project on screen. So a rename of the project in view moves the address to the new slug, and a delete of it goes
+// home (`/`), rather than leaving the page on an address that no longer answers.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useRef, useState, type ReactNode } from "react"
+import { ImagePlus, Loader2, Pencil, RotateCcw, Trash2 } from "lucide-react"
+import { useLocation, useNavigate } from "react-router"
+import { slugify, type ProjectCard } from "@frizz/shared"
+import { rpc } from "../api/rpc.ts"
+import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
+import { PROJECT_PREFIX, projectSlug } from "../lib/base-path.ts"
+import { useIsMobile } from "../lib/mobile.ts"
+import { showToast } from "../store.ts"
+import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
+import { useProjectIconChange } from "./ProjectRail.tsx"
+import { Dialog } from "./ui/Dialog.tsx"
+import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
+
+export interface ProjectActions {
+  /** The menu's opening: "Choose an icon…" is one move away, so the server builds its picker now. */
+  warm: () => void
+  chooseIcon: () => void
+  resetIcon: () => void
+  /** An icon upload is in flight. */
+  uploading: boolean
+  canResetIcon: boolean
+  resetIconLabel: string
+  rename: () => void
+  /** Null for a built-in project (Home), which cannot be deleted. */
+  remove: (() => void) | null
+  /**
+   * The hidden file input and whichever dialog is open. Render it once, OUTSIDE any menu: a menu unmounts
+   * its items when it closes, and the click that opens a dialog is the one that closes the menu.
+   */
+  host: ReactNode
+}
+
+export function useProjectActions(project: ProjectCard, home: string | undefined): ProjectActions {
+  const [renaming, setRenaming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const icon = useProjectIconChange(project)
+  const isMobile = useIsMobile()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const inView = projectSlug(location.pathname) === project.slug
+
+  const onRenamed = (updated: ProjectCard) => {
+    if (!inView || updated.slug === project.slug) return
+    const from = `${PROJECT_PREFIX}/${project.slug}`
+    navigate({ pathname: `${PROJECT_PREFIX}/${updated.slug}${location.pathname.slice(from.length)}`, search: location.search }, { replace: true })
+  }
+  const onDeleted = () => {
+    if (inView) navigate("/", { replace: true })
+  }
+
+  return {
+    warm: icon.warm,
+    // A PHONE GOES STRAIGHT TO ITS OWN FILE PICKER. The native panel is asked of the server, which answers
+    // `unavailable` to a phone (it would open on the computer, not in the hand), and the fallback then
+    // clicks the file input — after a network round trip, by which time Safari has dropped the tap's user
+    // activation and refuses to open a picker at all. Clicked inside the tap, it opens.
+    chooseIcon: isMobile ? icon.chooseFile : icon.choose,
+    resetIcon: icon.reset,
+    uploading: icon.uploading,
+    canResetIcon: icon.canReset,
+    resetIconLabel: icon.resetLabel,
+    rename: () => setRenaming(true),
+    remove: project.builtin ? null : () => setDeleting(true),
+    host: (
+      <>
+        {icon.fileInput}
+        {renaming ? <RenameProjectDialog project={project} home={home} onRenamed={onRenamed} onClose={() => setRenaming(false)} /> : null}
+        {deleting ? <DeleteProjectDialog project={project} home={home} onDeleted={onDeleted} onClose={() => setDeleting(false)} /> : null}
+      </>
+    ),
+  }
+}
+
+/**
+ * The project the page shows, for the doors that act on the project in view — or null where there is none to act on: the
+ * Console, the projects page, the launching project's unprefixed board (no slug to find it by), and a
+ * read-and-answer session, which the server refuses every one of these calls (remote-gate.ts).
+ */
+export function useCurrentProject(): { project: ProjectCard; home: string | undefined } | null {
+  const { pathname } = useLocation()
+  const slug = projectSlug(pathname)
+  const readAndAnswerHost = useReadAndAnswerHost()
+  const list = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  if (readAndAnswerHost || !slug) return null
+  const project = list.data?.find((p) => p.slug === slug)
+  return project ? { project, home: homeDirOf(list.data) } : null
+}
+
+/** The actions as menu items: the grid tile's ⋯ menu and the rail square's right-click menu. */
+export function ProjectMenuItems({ actions }: { actions: ProjectActions }) {
+  return (
+    <>
+      <MenuItem icon={<ImagePlus size={13} />} onSelect={actions.chooseIcon}>
+        {actions.uploading ? "Uploading…" : "Choose an icon…"}
+      </MenuItem>
+      {actions.canResetIcon ? (
+        <MenuItem icon={<RotateCcw size={13} />} onSelect={actions.resetIcon}>
+          {actions.resetIconLabel}
+        </MenuItem>
+      ) : null}
+      <MenuSeparator />
+      <MenuItem icon={<Pencil size={13} />} onSelect={actions.rename}>
+        Rename…
+      </MenuItem>
+      {actions.remove ? (
+        <MenuItem icon={<Trash2 size={13} />} danger onSelect={actions.remove}>
+          Delete project…
+        </MenuItem>
+      ) : null}
+    </>
+  )
+}
+
+/** The last path segment, on either separator: the registry stores native paths and Windows uses `\\`. */
+function folderName(path: string): string {
+  return path.split(/[\\/]/u).filter(Boolean).pop() ?? path
+}
+
+/**
+ * Rename a project.
+ *
+ * ONE FIELD, AND IT RENAMES TWO THINGS: the name on the card and the slug in the URL, because a project
+ * whose card says one thing and whose address says another is what this dialog exists to fix (a
+ * checkout renamed in the terminal keeps its old slug — `deriveSlug` never re-derives, by design — so
+ * `porg` was still answering on `/project/hypergres`). The URL it will get is shown before saving.
+ *
+ * THE FOLDER IS NOT TOUCHED BY DEFAULT. The checkbox appears only when the folder is already named
+ * after the project, so the offer reads "keep these in step" and never "move your directory": a folder
+ * called something else was named deliberately, and this is not the place to second-guess it.
+ */
+function RenameProjectDialog({
+  project,
+  home,
+  onRenamed,
+  onClose,
+}: {
+  project: ProjectCard
+  home: string | undefined
+  /** After the server has renamed it, before the dialog closes. */
+  onRenamed?: (updated: ProjectCard) => void
+  onClose: () => void
+}) {
+  const [name, setName] = useState(project.name)
+  const [renameDirectory, setRenameDirectory] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const queryClient = useQueryClient()
+  const rename = useMutation({
+    mutationFn: () => rpc.projectRename({ id: project.id, name: name.trim(), renameDirectory }),
+    onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+      showToast(`Renamed ${project.name} to ${updated.name}`)
+      onRenamed?.(updated)
+      onClose()
+    },
+  })
+  const error = rename.error instanceof Error ? rename.error.message : rename.error ? String(rename.error) : null
+  const trimmed = name.trim()
+  const folder = folderName(project.path)
+  const parent = project.path.slice(0, project.path.length - folder.length)
+  // Offered only when the folder already tracks the name AND the new name would leave it behind.
+  // Built-in Home never offers to rename `$HOME` itself.
+  const offerFolder = !project.builtin && folder === project.name && trimmed.length > 0 && trimmed !== folder
+  const slug = slugify(trimmed)
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => { if (!open && !rename.isPending) onClose() }}
+      title={`Rename ${project.name}`}
+      className="w-[440px] max-w-[92vw]"
+      // The field, selected, so typing replaces the name — the header's Close button is what Radix
+      // would focus otherwise, and a rename dialog that opens with nothing to type into is a click short.
+      onOpenAutoFocus={(event) => {
+        event.preventDefault()
+        inputRef.current?.focus()
+        inputRef.current?.select()
+      }}
+      footer={
+        <button
+          type="submit"
+          form="rename-project"
+          data-dialog-default
+          disabled={rename.isPending || trimmed.length === 0}
+          className="flex items-center gap-1.5 rounded-md border border-accent-fill bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-on-accent outline-none hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60 disabled:opacity-50"
+        >
+          {rename.isPending && <Loader2 size={12} className="animate-spin" />}
+          {offerFolder && renameDirectory ? "Rename project and folder" : "Rename project"}
+        </button>
+      }
+    >
+      <form
+        id="rename-project"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!rename.isPending && trimmed.length > 0) rename.mutate()
+        }}
+        className="flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted"
+      >
+        <input
+          ref={inputRef}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          spellCheck={false}
+          aria-label="Project name"
+          className={`w-full rounded-md border bg-bg px-2.5 py-2 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-accent-60 ${
+            error ? "border-danger-fill/60" : "border-border-strong"
+          }`}
+        />
+        <p>
+          Its address becomes{" "}
+          <span className="font-mono text-[11.5px] text-fg/80">/project/{slug}</span>
+          {slug !== project.slug ? <> — links to <span className="font-mono text-[11.5px]">/project/{project.slug}</span> stop working.</> : "."}
+        </p>
+        {offerFolder ? (
+          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
+            <input
+              type="checkbox"
+              checked={renameDirectory}
+              onChange={(event) => setRenameDirectory(event.target.checked)}
+              // Same cap-band correction as the delete dialog's checkbox — see the readings there.
+              className="mt-[3px] accent-[var(--color-accent)]"
+            />
+            <span className="flex flex-col gap-0.5">
+              <span>Also rename the folder</span>
+              <span className="text-[11.5px] text-muted-80">
+                {renameDirectory
+                  ? <><span className="font-mono text-[11px]">{shortPath(project.path, home)}</span> becomes <span className="font-mono text-[11px]">{shortPath(parent + trimmed, home)}</span>. Running workers keep going.</>
+                  : "Left off, the folder keeps its name and only what Frizz calls it changes."}
+              </span>
+            </span>
+          </label>
+        ) : null}
+        {error ? <p className="text-[11.5px] text-danger">{error}</p> : null}
+      </form>
+    </Dialog>
+  )
+}
+
+/**
+ * The confirmation, and the one place the two levels of "delete" are spelled out.
+ *
+ * THE FOLDER IS NEVER TOUCHED, and saying so is the dialog's first job: "delete" beside a card that
+ * shows a path reads as "delete that directory" until something says otherwise. The second job is the
+ * checkbox, which is the whole difference between an act that is undone by adding the folder again and
+ * one that is not undone at all.
+ */
+function DeleteProjectDialog({
+  project,
+  home,
+  onDeleted,
+  onClose,
+}: {
+  project: ProjectCard
+  home: string | undefined
+  /** After the server has forgotten it, before the dialog closes. */
+  onDeleted?: () => void
+  onClose: () => void
+}) {
+  const [deleteData, setDeleteData] = useState(false)
+  const queryClient = useQueryClient()
+  const remove = useMutation({
+    mutationFn: () => rpc.projectRemove({ id: project.id, deleteData }),
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+      // The worker count is the part the operator could not have known they were asking for, so it is
+      // reported rather than folded into a generic success.
+      showToast(
+        result.stoppedWorkers > 0
+          ? `Deleted ${project.name} — ${result.stoppedWorkers} ${result.stoppedWorkers === 1 ? "worker" : "workers"} stopped`
+          : `Deleted ${project.name}`,
+      )
+      onDeleted?.()
+      onClose()
+    },
+  })
+  const error = remove.error instanceof Error ? remove.error.message : remove.error ? String(remove.error) : null
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => { if (!open && !remove.isPending) onClose() }}
+      title={`Delete ${project.name}?`}
+      className="w-[440px] max-w-[92vw]"
+      footer={
+        <button
+          type="button"
+          onClick={() => remove.mutate()}
+          disabled={remove.isPending}
+          className="button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60"
+        >
+          {remove.isPending && <Loader2 size={12} className="animate-spin" />}
+          {deleteData ? "Delete project and threads" : "Delete project"}
+        </button>
+      }
+    >
+      <div className="flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted">
+        <p>
+          Frizz forgets this project. The folder itself is not touched — nothing inside{" "}
+          <span className="font-mono text-[11.5px] text-fg/80">{shortPath(project.path, home)}</span> is
+          changed or removed.
+        </p>
+        <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
+          <input
+            type="checkbox"
+            checked={deleteData}
+            onChange={(event) => setDeleteData(event.target.checked)}
+            // `mt-[3px]` sets the 13px box on the first line's CAP BAND rather than its line box — the
+            // same ink-over-box correction every mark beside text here gets. Measured 2026-08-26
+            // against a `1cap` probe on the label's own baseline, with the inline body font cleared so
+            // both settings are really exercised: 0.48px low in mono, 0.10px high in sans. Both are
+            // inside the instrument's ±0.75px floor, so there is nothing left to correct.
+            className="mt-[3px] accent-[var(--color-accent)]"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span>Also delete its threads and history</span>
+            <span className="text-[11.5px] text-muted-80">
+              {deleteData
+                ? "Everything Frizz has stored for this project, and any workers still running are stopped. This cannot be undone."
+                : "Left off, its threads are kept — adding the folder again brings the board back."}
+            </span>
+          </span>
+        </label>
+        {error ? <p className="text-[11.5px] text-danger">{error}</p> : null}
+      </div>
+    </Dialog>
+  )
+}

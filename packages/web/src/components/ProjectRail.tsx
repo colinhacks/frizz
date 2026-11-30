@@ -18,6 +18,9 @@ import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railReorder.ts"
 import { AddProjectDialog } from "./AddProjectDialog.tsx"
+import { homeDirOf } from "./MobileProjectRows.tsx"
+import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
+import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 
@@ -303,6 +306,7 @@ export function RailLink({
   pinned = false,
   onPointerDown,
   onKeyDown,
+  onContextMenu,
 }: {
   project: ProjectCard
   current: boolean
@@ -314,6 +318,8 @@ export function RailLink({
   pinned?: boolean
   onPointerDown: (event: PointerEvent_<HTMLAnchorElement>, index: number) => void
   onKeyDown: (event: KeyboardEvent_<HTMLAnchorElement>, index: number) => void
+  /** A right-click (or the keyboard's menu key) on the square: the project's own menu (RailProjectMenu). */
+  onContextMenu?: (event: MouseEvent_<HTMLAnchorElement>, project: ProjectCard) => void
 }) {
   const held = !pinned && drag?.fromIndex === index
   const queued = counts?.queued ?? 0
@@ -350,6 +356,7 @@ export function RailLink({
           // navigation is instant, so the wrong board would already be mounting.
           if (!pinned && (drag || justDragged())) event.preventDefault()
         }}
+        onContextMenu={onContextMenu ? (event: MouseEvent_<HTMLAnchorElement>) => onContextMenu(event, project) : undefined}
         // Native image-drag would fight the pointer drag.
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
         className={`group relative flex h-10 w-full items-center justify-center outline-none ${
@@ -420,6 +427,8 @@ export function RailLink({
 export function useProjectIconChange(project: ProjectCard): {
   fileInput: ReactNode
   choose: () => void
+  /** The browser's own file picker, skipping the native one: for a tap that must open it synchronously. */
+  chooseFile: () => void
   reset: () => void
   warm: () => void
   uploading: boolean
@@ -486,6 +495,7 @@ export function useProjectIconChange(project: ProjectCard): {
       />
     ),
     choose: () => pick.mutate(),
+    chooseFile: () => input.current?.click(),
     reset: () => clear.mutate(),
     // Opening the menu is the cue: "Choose an icon…" is one move away, and on macOS a panel built at the
     // click took most of a second to draw (server/directory-picker.ts). Speculative, so a failed request
@@ -601,6 +611,12 @@ export function ProjectRail() {
   const [drag, setDrag] = useState<DragState | null>(null)
   /** The order the operator is looking at, which leads the server for the whole round trip. */
   const [optimistic, setOptimistic] = useState<ProjectCard[] | null>(null)
+  /** The square last right-clicked, and where: its menu (RailProjectMenu). A new `key` per click reopens it. */
+  const [menu, setMenu] = useState<{ project: ProjectCard; x: number; y: number; key: number } | null>(null)
+  const openMenu = useCallback((event: MouseEvent_<HTMLAnchorElement>, project: ProjectCard) => {
+    event.preventDefault()
+    setMenu({ project, x: event.clientX, y: event.clientY, key: Date.now() })
+  }, [])
   const bandRef = useRef<HTMLDivElement>(null)
   const pick = useMutation({
     mutationFn: () => rpc.projectPick({}),
@@ -819,6 +835,7 @@ export function ProjectRail() {
             pinned
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
+            onContextMenu={openMenu}
           />
         ))}
         {movable.map((project, index) => (
@@ -831,6 +848,7 @@ export function ProjectRail() {
             drag={drag}
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
+            onContextMenu={openMenu}
           />
         ))}
       </div>
@@ -853,6 +871,37 @@ export function ProjectRail() {
         </button>
       </Tooltip>
       {fallback ? <AddProjectDialog reason={fallback.reason} onClose={() => setFallback(null)} /> : null}
+      {menu ? <RailProjectMenu key={menu.key} project={menu.project} x={menu.x} y={menu.y} home={homeDirOf(data)} /> : null}
     </nav>
   )
 }
+
+/**
+ * A rail square's own menu, opened by a right-click where the pointer is, as a native context menu opens:
+ * the project's icon, its name and deleting it (ProjectActions.tsx), the same items as the home grid's ⋯.
+ *
+ * It stays MOUNTED after it closes, until the next right-click replaces it: the dialog an item opens is
+ * hosted here, and the click that opens one is the click that closes the menu. Closed, it draws nothing.
+ * The anchor is a zero-size point at the click, fixed to the viewport, which the rail itself is too.
+ */
+function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: number; y: number; home: string | undefined }) {
+  const actions = useProjectActions(project, home)
+  const [open, setOpen] = useState(true)
+  // Opened by the right-click itself, so there is no onOpenChange(true) to warm the picker from.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => actions.warm(), [])
+  return (
+    <>
+      <Menu open={open} onOpenChange={setOpen}>
+        <MenuTrigger asChild>
+          <span aria-hidden data-rail-project-menu-anchor className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />
+        </MenuTrigger>
+        <MenuContent align="start" sideOffset={2}>
+          <ProjectMenuItems actions={actions} />
+        </MenuContent>
+      </Menu>
+      {actions.host}
+    </>
+  )
+}
+
