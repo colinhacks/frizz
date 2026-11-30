@@ -1,20 +1,22 @@
-import { House, Settings as SettingsIcon } from "lucide-react"
+import { LayoutGrid, Settings as SettingsIcon } from "lucide-react"
+import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router"
 import { store } from "../store.ts"
 import { useBoard } from "../hooks.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { projectSlug } from "../lib/base-path.ts"
+import { CONSOLE_PATH, projectSlug } from "../lib/base-path.ts"
+import { rpc } from "../api/rpc.ts"
+import { hasAllProjects } from "../lib/homeScope.ts"
 import { projectIdentity } from "./Sidebar.tsx"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
 import { ProjectCrumb } from "./ProjectCrumb.tsx"
-import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 
 // THE STATUS ROW — one loose line along the TOP OF THE PROMPT BOX: where you are at the left, the
 // controls at the right.
 //
-//   ⌂ / frizz ▾                                                             ↻  GitHub  ⚙
+//   ⊞ / frizz ▾                                                             ↻  GitHub  ⚙
 //
 // It rides the dispatch composer wherever that composer is: the sidebar's own top on a normal board,
 // the Console's sidebar, and the centered first-task box on a brand-new project (FirstTaskView), which
@@ -32,7 +34,9 @@ import { GithubTrigger } from "./GithubTrigger.tsx"
 // a link to the repo, alone at the right. Now the left end says where you are — the way out, a slash,
 // and this project as a dropdown that switches to any other (ProjectCrumb.tsx, which also carries the
 // repo link the right end used to be) — and the right end is the row's controls: reload, the GitHub
-// picker's door (GithubTrigger.tsx), and settings last, in the corner.
+// picker's door (GithubTrigger.tsx), and settings last, in the corner. The way out was a house to the home
+// grid until 2026-11-30, and is All projects (⊞) since the grid went; on the Console, which IS All
+// projects, the left end is the dropdown alone, reading "All projects" (Breadcrumb).
 //
 // NOTHING HERE DEPENDS ON THE SELECTED MODEL. The usage gauge and the MCP plug rode this row until 2026-11-06,
 // when they moved beside the model chip they answer to (AgentMarks.tsx).
@@ -80,7 +84,7 @@ export function StatusRow({ onConsole = false }: { onConsole?: boolean } = {}) {
       // block rather than a strip parked above a box.
       className="mb-2.5 flex min-w-0 items-center gap-3 text-[12px]"
     >
-      {onConsole ? <HomeLink /> : <Breadcrumb />}
+      <Breadcrumb onConsole={onConsole} />
       {/* THE ICONS, right-justified, with settings in the corner. Each is shrink-0, so the crumb gives way
           before any of them does. */}
       <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -105,12 +109,17 @@ export function StatusRow({ onConsole = false }: { onConsole?: boolean } = {}) {
   )
 }
 
-/** The way out and this project, as a dropdown: a project board's alone (above). */
-function Breadcrumb() {
+/**
+ * Where you are, as a dropdown that goes anywhere else (ProjectCrumb.tsx): `⊞ / frizz ▾` on a project's
+ * board, `All projects ▾` on the Console. The ⊞ is the one-click way to All projects, and is drawn only
+ * where All projects exists (two open projects or more) and is not already the page.
+ */
+function Breadcrumb({ onConsole }: { onConsole: boolean }) {
   const board = useBoard()
   // A missing board is not evidence that this project is named "frizz". Keep the crumb neutral until a
   // board keyframe supplies an actual name; reconnects retain their adopted board.
   const identity = projectIdentity(board)
+  const projects = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
   // Host-STRICT: the board carries `githubRepo` only when the origin remote is github.com (see
   // BoardSnapshot), which is exactly the case where a link to github.com is a right destination. The
   // display label alone cannot decide this — a GitLab origin yields an owner/repo there too.
@@ -127,10 +136,21 @@ function Breadcrumb() {
   // The launching project is served unprefixed, so its path names no slug; the board carries it.
   const currentSlug = board?.projectSlug ?? projectSlug()
 
+  if (onConsole) {
+    return (
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center">
+        <ProjectCrumb name="All projects" currentSlug={undefined} githubRepo={null} onConsole />
+      </nav>
+    )
+  }
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2.5">
-      <HomeLink />
-      <span aria-hidden="true" className="shrink-0 select-none text-muted-45">/</span>
+      {hasAllProjects(projects.data) ? (
+        <>
+          <AllProjectsLink />
+          <span aria-hidden="true" className="shrink-0 select-none text-muted-45">/</span>
+        </>
+      ) : null}
       <span
         className="flex min-w-0 items-center"
         data-project-identity-state={identity.state}
@@ -149,23 +169,21 @@ function Breadcrumb() {
 }
 
 /**
- * THE DOOR OUT, and the breadcrumb's root — on the Console, the whole of the row's left end. A 24px target like the icons at the other end, trimmed onto its ink by STATUS_ROW_ACTION's own `-mx-1.5` alone: the
- * house's ink then starts on the composer's outer border edge, as the gear's ends on it at the row's other
- * end (both measured 2026-10-26, 0px). It carried an extra `-ml-px` until then, which did not ADD to the
- * trim but REPLACED it — `margin-left` outranks `margin-inline` in the stylesheet — and left the house 5px
- * inside the border while the owner/repo at the other end ran flush.
+ * THE BREADCRUMB'S ROOT: All projects, the Console. A 24px target like the icons at the other end, trimmed
+ * onto its ink by STATUS_ROW_ACTION's own `-mx-1.5` alone, so its ink starts on the composer's outer border
+ * edge as the gear's ends on it at the row's other end (measured for the house it replaced, 2026-10-26).
  *
- * A ROUTER Link, like the rail's identical door at ProjectRail.tsx. It was a raw `<a href="/">` from
- * 2026-08-19 until 2026-09-04, which hard-loaded the document: measured at 116-411ms with a 0.15 CLS, and
- * it threw away the app socket and the whole query cache on the way out. It goes to the grid even while
- * the Console is the kept home (lib/homeView.ts): PROJECTS_HREF, not `/`, which would forward straight
- * back to the Console. Labelled "Projects", as the rail's is: "All projects" names the Console now
- * (ProjectGrid.tsx AllProjectsTile).
+ * A ROUTER Link, like the rail's identical door (ProjectRail.tsx): a raw `<a>` hard-loads the document and
+ * throws away the app socket and the query cache on the way out.
+ *
+ * It was a house to the home grid at `/`, labeled "Projects", until 2026-11-30. The grid went
+ * (WelcomePage.tsx has why) and its All projects tile was the only desktop way to the Console, so the root
+ * took that job, wearing the rail's four-square glyph for it.
  */
-function HomeLink() {
+function AllProjectsLink() {
   return (
-    <Link to={PROJECTS_HREF} title="Projects" aria-label="Projects" className={STATUS_ROW_ACTION}>
-      <House size={STATUS_ROW_ICON} aria-hidden="true" />
+    <Link to={CONSOLE_PATH} title="All projects" aria-label="All projects" data-status-all-projects className={STATUS_ROW_ACTION}>
+      <LayoutGrid size={STATUS_ROW_ICON} aria-hidden="true" />
     </Link>
   )
 }

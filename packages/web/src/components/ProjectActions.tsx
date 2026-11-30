@@ -8,15 +8,13 @@
 // server differently:
 //   · the project's dropdown in the status row, for the project in view (ProjectCrumb.tsx)
 //   · a right-click on a rail square (ProjectRail.tsx RailProjectMenu)
-//   · the grid tile's ⋯ menu (ProjectGrid.tsx)
 //   · on a phone, a sheet from a long-press on a Projects row or a tap on a project board's title
 //     (MobileProjectActionsSheet.tsx)
 // Not Settings: the drawer holds machine and browser preferences only, and a project's things are edited
 // where the project is (maintainer 2026-09-19, pinned by SettingsDrawer.test.ts).
 //
 // THE CURRENT PAGE FOLLOWS THE PROJECT. Renaming changes the slug in the URL, and deleting removes the
-// board: done from the grid that never mattered, but from the dropdown or the rail it is usually the
-// project on screen. So a rename of the project in view moves the address to the new slug, and a delete of it goes
+// board, and from the dropdown or the rail it is usually the project on screen. So a rename of the project in view moves the address to the new slug, and a delete of it goes
 // home (`/`), rather than leaving the page on an address that no longer answers.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRef, useState, type ReactNode } from "react"
@@ -120,7 +118,7 @@ export function useCurrentProject(): { project: ProjectCard; home: string | unde
   return project ? { project, home: homeDirOf(list.data) } : null
 }
 
-/** The actions as menu items: the grid tile's ⋯ menu and the rail square's right-click menu. */
+/** The actions as menu items: the rail square's right-click menu (the grid tile's ⋯ menu, until the grid went). */
 export function ProjectMenuItems({ actions }: { actions: ProjectActions }) {
   return (
     <>
@@ -296,7 +294,7 @@ function RenameProjectDialog({
  * checkbox, which is the whole difference between an act that is undone by adding the folder again and
  * one that is not undone at all.
  */
-function DeleteProjectDialog({
+export function DeleteProjectDialog({
   project,
   home,
   onDeleted,

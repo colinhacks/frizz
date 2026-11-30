@@ -1,46 +1,51 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// THE WAY BETWEEN THE TWO HOMES, the grid at `/` and the Console at `/console` (lib/homeView.ts), now that no
-// switcher stands between them. A Projects | Console pill headed both pages until 2026-11-10 (maintainer: "we
-// just drop the entire tab switcher between console and the projects page").
+// WHERE A BARE `/` GOES, AND HOW A DESKTOP REACHES ALL PROJECTS, now that no grid of project tiles stands at
+// `/` (2026-11-30; WelcomePage.tsx has why).
 //
-//   · Neither page draws a pill.
-//   · The grid's way to the Console is the All projects tile, second after "Add a project" (ProjectGrid.tsx
-//     AllProjectsTile), drawn once there are two projects: with one (e.g. only the built-in Home project),
-//     the Console is that project's board again. It is a link, so ⌘-click works. The house is "Projects",
-//     so the two names never cross.
-//   · The Console's way out is the house at the head of its status row, and like every house it goes to the
-//     grid even while the Console is the kept home.
-//   · A bare `/` forwards to a kept Console; the launcher's `/?add=<dir>` offer does not.
-//   · The grid's icons stand in the middle of the page when they do not fill a row.
-//   · A Console over projects that have never run a thread is the centred first-task box, as a new project's
-//     board is (maintainer 2026-11-10), with the Console's house over it and the chip inside it. The first task sent from it
-//     goes to the project the chip names, and the Console becomes the sidebar and the pane, a reload included.
-//   · With only the built-in Home project remaining, the grid hides the All projects tile (since Home is
-//     the only project) and refuses deleting Home.
+//   · A bare `/` forwards to the board this browser last showed (lib/homeScope.ts), as a phone's always did:
+//     All projects once there are two open projects and nothing is remembered, the project last shown once
+//     one is, the only project when there is one.
+//   · All projects (the Console) is the root of a project board's status row, a link, so ⌘-click works,
+//     drawn once there are two open projects. On the Console the row leads with the project dropdown, reading
+//     "All projects", and no link to the page it is.
+//   · The dropdown is the desktop's switcher: All projects, every project, Add a project, and what can be done
+//     to the project in view (ProjectActions.tsx). Renaming that project moves the address to its new slug;
+//     deleting it goes to `/`, which forwards elsewhere.
+//   · The launcher's `/?add=<dir>` stays on `/` with the typed-path dialog over the welcome page, and "Not
+//     now" forwards as a bare `/` would. The server's `/?unknown=<slug>` toasts and forwards.
+//   · A Console over projects that have never run a thread is the centered first-task box, as a new project's
+//     board is (maintainer 2026-11-10), with the chip inside it. The first task sent from it goes to the
+//     project the chip names, and the Console becomes the sidebar and the pane, a reload included.
 //
 // Real server, one project with no threads, and the scripted stand-in for `claude` (it holds no login, so it
-// raises no keychain dialog). The test adds a second project, sends one scripted task to it, takes the
-// launching project out of the registry for a moment, and puts the registry back as it was:
+// raises no keychain dialog). The test adds a second project, sends one scripted task to it, renames and then
+// deletes it, takes the launching project out of the registry for a moment, and puts the registry back:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<throwaway repo> --claude-bin=$PWD/scripts/scripted-claude.mjs
 //   FRIZZ_HOME_NAV_E2E_URL=http://127.0.0.1:<port> FRIZZ_HOME_NAV_E2E_ADD_DIR=<another repo, not added> \
 //     nub run test <this file>
 const baseUrl = process.env.FRIZZ_HOME_NAV_E2E_URL
 const addDir = process.env.FRIZZ_HOME_NAV_E2E_ADD_DIR
 
-const KEY = "frizz:home-view"
-const HOUSE = '[data-status-row] a[aria-label="Projects"]'
+const KEY = "frizz:phone-scope"
+const ALL_PROJECTS = '[data-status-row] a[aria-label="All projects"]'
+const CRUMB = "[data-status-row] [data-project-crumb]"
 
 type Page = import("puppeteer").Page
-type Project = { id: string; slug: string; path: string }
+type Project = { id: string; slug: string; path: string; name: string }
 
-const kept = (page: Page) => page.evaluate((key) => localStorage.getItem(key), KEY)
+const remembered = (page: Page) => page.evaluate((key) => localStorage.getItem(key), KEY)
 const at = (page: Page) => page.evaluate(() => location.pathname + location.search)
-const onGrid = (page: Page) => page.waitForFunction(() => location.pathname === "/" && document.querySelector("[data-home-grid]") !== null, { timeout: 15_000 })
-const pills = (page: Page) => page.evaluate(() => document.querySelectorAll("[data-home-switcher], [data-home-tab], [role='tablist'][aria-label='Home']").length)
+const landsOn = (page: Page, path: string) => page.waitForFunction((p) => location.pathname === p, { timeout: 15_000 }, path)
+/** Open the status row's project dropdown. */
+const openCrumb = async (page: Page) => {
+  await page.waitForSelector(CRUMB)
+  await page.click(CRUMB)
+  await page.waitForSelector("[data-project-crumb-menu]")
+}
 
-test("no switcher: the grid links to the Console once there are two projects, and the Console's house goes back; a Console with no thread is the first-task box", { skip: !baseUrl || !addDir, timeout: 180_000 }, async () => {
+test("a bare / forwards to a board, and every board reaches All projects and every project", { skip: !baseUrl || !addDir, timeout: 240_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${baseUrl}/`)
@@ -60,107 +65,102 @@ test("no switcher: the grid links to the Console once there are two projects, an
   }
   let added: Project | undefined
   try {
-    // TWO PROJECTS AT BOOT (launching + built-in Home): the grid draws its icons in the middle of the page,
-    // no pill, and the All projects tile right after "Add a project".
+    // TWO OPEN PROJECTS AT BOOT (launching + built-in Home), NOTHING REMEMBERED: `/` is All projects.
     const page = await open()
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
-    await onGrid(page)
-    await page.waitForSelector(`[data-home-tile="${launching.slug}"]`)
-    await page.waitForSelector(`[data-home-tile="${home.slug}"]`)
-    assert.equal(await pills(page), 0, "the grid draws no pill")
-    await page.waitForSelector("[data-home-console]")
-    assert.equal(await page.$eval("[data-home-console]", (a) => a.getAttribute("href")), "/console")
-    assert.equal(await page.$eval("[data-home-console-name]", (el) => el.textContent), "All projects")
-    assert.equal(await page.$eval("[data-home-grid]", (grid) => grid.children[1]?.matches("[data-home-console]")), true, "second, after Add a project")
-    assert.equal(await page.$$eval("[data-home-console-folder] > *", (squares) => squares.length), 2, "the folder holds both projects")
-    const centre = await page.evaluate(() => {
-      const cells = [...document.querySelectorAll("[data-home-grid] > *")].map((el) => el.getBoundingClientRect())
-      const left = Math.min(...cells.map((r) => r.left))
-      const right = Math.max(...cells.map((r) => r.right))
-      return (left + right) / 2 - innerWidth / 2
-    })
-    assert.ok(Math.abs(centre) < 1, `the icons stand in the middle of the page (off by ${centre})`)
+    await landsOn(page, "/console")
+    assert.equal(await page.$("[data-welcome-page]"), null, "no page of projects stands at /")
+    assert.equal(await remembered(page), "@console")
 
-    // ADD ANOTHER PROJECT: the Console lists open projects, and All projects opens /console.
+    // THE CONSOLE'S ROW leads with the dropdown, reading All projects, and links to no page it already is.
+    await page.waitForSelector('[data-status-row] [aria-label="All projects: switch project"]')
+    assert.equal(await page.$(ALL_PROJECTS), null)
+    await openCrumb(page)
+    const consoleMenu = await page.evaluate(() => ({
+      allProjects: document.querySelector("[data-project-crumb-all-projects]")?.getAttribute("href"),
+      allChecked: !document.querySelector("[data-project-crumb-all-projects] svg:last-child")!.classList.contains("invisible"),
+      options: [...document.querySelectorAll("[data-project-crumb-option]")].map((a) => a.getAttribute("data-project-crumb-option")),
+      add: document.querySelector("[data-project-crumb-add]") !== null,
+      actions: document.querySelectorAll("[data-project-crumb-action]").length,
+    }))
+    assert.equal(consoleMenu.allProjects, "/console")
+    assert.equal(consoleMenu.allChecked, true, "All projects is the checked row on the Console")
+    assert.deepEqual([...consoleMenu.options].sort(), [home.slug, launching.slug].sort())
+    assert.equal(consoleMenu.add, true, "Add a project is in the switcher")
+    assert.equal(consoleMenu.actions, 0, "no project is in view on the Console, so none is acted on")
+
+    // A PROJECT FROM THE DROPDOWN: its board, remembered, and its row leads with All projects.
+    await page.click(`[data-project-crumb-option="${launching.slug}"]`)
+    await landsOn(page, `/project/${launching.slug}`)
+    await page.waitForSelector(ALL_PROJECTS)
+    assert.equal(await page.$eval(ALL_PROJECTS, (a) => a.getAttribute("href")), "/console")
+    assert.equal(await remembered(page), launching.slug)
+    await openCrumb(page)
+    const boardActions = await page.$$eval("[data-project-crumb-action]", (rows) => rows.map((r) => r.getAttribute("data-project-crumb-action")))
+    assert.ok(["icon", "rename", "delete"].every((a) => boardActions.includes(a)), `the project in view is acted on (${boardActions})`)
+    await page.keyboard.press("Escape")
+
+    // A bare `/` in a new tab opens the project last shown.
+    const other = await open()
+    await other.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+    await landsOn(other, `/project/${launching.slug}`)
+    await other.close()
+
+    // ⌘-click on All projects opens the Console in a new tab and leaves this one where it is.
+    const before = new Set(browser.targets())
+    await page.keyboard.down("Meta")
+    await page.click(ALL_PROJECTS)
+    await page.keyboard.up("Meta")
+    const target = await browser.waitForTarget((t) => t.type() === "page" && !before.has(t), { timeout: 10_000 })
+    const opened = (await target.page())!
+    opened.on("pageerror", (e) => errors.push(String(e)))
+    await landsOn(opened, "/console")
+    assert.equal(await at(page), `/project/${launching.slug}`, "a ⌘-click does not navigate the tab it was made in")
+    await opened.close()
+
+    // THE LAUNCHER'S OFFER stays on `/` with the dialog over the welcome page; "Not now" forwards.
+    const offer = await open()
+    await offer.goto(`${baseUrl}/?add=${encodeURIComponent(addDir!)}`, { waitUntil: "networkidle2" })
+    await offer.waitForFunction(() => document.querySelector('[role="dialog"]')?.textContent?.includes("Add this folder as a project?"), { timeout: 15_000 })
+    assert.equal(await at(offer), "/", "the offer is read and stripped, and not forwarded")
+    assert.notEqual(await offer.$("[data-welcome-page]"), null)
+    const offerRail = await offer.evaluate(() => document.querySelector('nav[aria-label="Projects"]')?.getBoundingClientRect().width ?? 0)
+    assert.equal(offerRail, 0, "no rail beside the welcome page")
+    await offer.evaluate(() => ([...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === "Not now") as HTMLButtonElement).click())
+    await landsOn(offer, `/project/${launching.slug}`)
+    await offer.close()
+
+    // THE SERVER'S UNKNOWN PROJECT: a toast says so, and `/` forwards as usual.
+    const unknown = await open()
+    await unknown.goto(`${baseUrl}/?unknown=nope`, { waitUntil: "networkidle2" })
+    await landsOn(unknown, `/project/${launching.slug}`)
+    await unknown.waitForFunction(() => document.body.textContent?.includes("No project named nope"), { timeout: 5_000 })
+    await unknown.close()
+
+    // ADD ANOTHER PROJECT. The Console lists the projects the server has opened, and a test stack opens one
+    // on its first read.
     added = (await api.mutate("projectAdd", { path: addDir })) as Project
-    // The Console lists the projects the server has opened, and a test stack opens one on its first read.
     await createRpcClient(`${baseUrl}/`, added.id).query("board")
-    await page.reload({ waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-home-console]")
-    await page.click("[data-home-console]")
-    await page.waitForFunction(() => location.pathname === "/console", { timeout: 15_000 })
-    await page.waitForSelector(HOUSE)
-    assert.equal(await pills(page), 0, "the Console draws no pill")
-    assert.equal(await kept(page), "console", "arriving on the Console keeps it as home")
 
-    // No project has run a thread: the Console is the centred first-task box, not a sidebar beside an empty
-    // inbox. Its status row leads with the house, and the project chip rides inside the box once the project
-    // list has answered.
+    // THE FIRST TASK, sent from the Console's box to the project its chip names: it lands there and nowhere
+    // else, and the Console becomes the sidebar and the pane, and stays so through a reload.
+    await page.click(ALL_PROJECTS)
+    await landsOn(page, "/console")
     await page.waitForSelector("[data-composer-box] [data-console-project-chip]")
     const firstTask = await page.evaluate(() => {
       const box = document.querySelector("[data-composer-box]")!.getBoundingClientRect()
       return {
         sidebar: document.querySelector("[data-console-sidebar]") !== null,
         heading: [...document.querySelectorAll("h2")].some((h) => h.textContent === "What should the agent do?"),
-        centreOffset: (box.left + box.right) / 2 - innerWidth / 2,
-        houseLeads: document.querySelector("[data-status-row]")!.firstElementChild!.matches("a[aria-label='Projects']"),
-        chipInBox: document.querySelector("[data-composer-box] [data-console-project-chip]") !== null,
+        centerOffset: (box.left + box.right) / 2 - innerWidth / 2,
+        crumbLeads: document.querySelector("[data-status-row]")!.querySelector("[data-project-crumb]") !== null,
         chipInRow: document.querySelector("[data-status-row] [data-console-project-chip]") !== null,
       }
     })
     assert.equal(firstTask.sidebar, false, "no sidebar on a Console with no thread")
     assert.equal(firstTask.heading, true)
-    assert.ok(Math.abs(firstTask.centreOffset) < 1, `the prompt box stands in the middle of the page (off by ${firstTask.centreOffset})`)
-    assert.deepEqual([firstTask.houseLeads, firstTask.chipInBox, firstTask.chipInRow], [true, true, false])
-    assert.equal(await page.$eval(HOUSE, (a) => a.getAttribute("href")), "/?home=projects")
-
-    // A bare `/` forwards to the kept Console; the launcher's offer to add a folder does not.
-    const other = await open()
-    await other.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
-    await other.waitForFunction(() => location.pathname === "/console", { timeout: 15_000 })
-    const offer = await open()
-    await offer.goto(`${baseUrl}/?add=${encodeURIComponent(addDir!)}`, { waitUntil: "networkidle2" })
-    await offer.waitForFunction(() => document.querySelector('[role="dialog"]')?.textContent?.includes("Add this folder as a project?"), { timeout: 15_000 })
-    assert.equal(await offer.evaluate(() => location.pathname), "/", "the offer is not forwarded to the Console")
-    assert.equal(await kept(offer), "console", "an offer is not a choice of home")
-    await offer.close()
-
-    // ⌘-click on the Console's house opens the grid in a new tab and leaves this one where it is.
-    const before = new Set(browser.targets())
-    await page.keyboard.down("Meta")
-    await page.click(HOUSE)
-    await page.keyboard.up("Meta")
-    const target = await browser.waitForTarget((t) => t.type() === "page" && !before.has(t), { timeout: 10_000 })
-    const opened = (await target.page())!
-    opened.on("pageerror", (e) => errors.push(String(e)))
-    await onGrid(opened)
-    await opened.waitForFunction((key) => localStorage.getItem(key) === "projects" && location.search === "", { timeout: 5_000 }, KEY)
-    assert.equal(await at(page), "/console", "a ⌘-click does not navigate the tab it was made in")
-    await opened.close()
-
-    // A plain click on the house lands on the grid at a plain `/`, and keeps the grid as home.
-    await page.reload({ waitUntil: "networkidle2" })
-    await page.waitForFunction((key) => localStorage.getItem(key) === "console", { timeout: 5_000 }, KEY)
-    await page.waitForSelector(HOUSE)
-    await page.click(HOUSE)
-    await onGrid(page)
-    await page.waitForFunction((key) => localStorage.getItem(key) === "projects" && location.search === "", { timeout: 5_000 }, KEY)
-    assert.equal(await at(page), "/")
-
-    // The house on a project page goes to the grid too, while the Console is the kept home.
-    await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
-    await page.waitForFunction((key) => localStorage.getItem(key) === "console", { timeout: 5_000 }, KEY)
-    await page.goto(`${baseUrl}/project/${launching.slug}`, { waitUntil: "domcontentloaded" })
-    const boardHouse = '[data-status-row] a[aria-label="Projects"]'
-    await page.waitForSelector(boardHouse)
-    await page.click(boardHouse)
-    await onGrid(page)
-    assert.equal(await at(page), "/")
-
-    // THE FIRST TASK, sent from the Console's box to the project its chip names: it lands there and nowhere
-    // else, and the Console becomes the sidebar and the pane, and stays so through a reload.
-    await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-console-project-chip]")
+    assert.ok(Math.abs(firstTask.centerOffset) < 1, `the prompt box stands in the middle of the page (off by ${firstTask.centerOffset})`)
+    assert.deepEqual([firstTask.crumbLeads, firstTask.chipInRow], [true, false])
     await page.click("[data-console-project-chip]")
     await page.waitForSelector(`[data-console-project-option="${added.slug}"]`)
     await page.click(`[data-console-project-option="${added.slug}"]`)
@@ -179,17 +179,43 @@ test("no switcher: the grid links to the Console once there are two projects, an
     await page.reload({ waitUntil: "networkidle2" })
     await page.waitForSelector("[data-console-sidebar] [data-sidebar-item]", { timeout: 15_000 })
 
-    // ONE PROJECT LEFT (only the built-in Home project): All projects disappears because the Console
-    // would only be Home's board again, and deleting Home is refused.
-    await api.mutate("projectRemove", { id: added.id, deleteData: true })
+    // RENAME THE PROJECT IN VIEW from its dropdown: the address follows it to the new slug.
+    await page.goto(`${baseUrl}/project/${added.slug}`, { waitUntil: "networkidle2" })
+    await openCrumb(page)
+    await page.click('[data-project-crumb-action="rename"]')
+    await page.waitForSelector('input[aria-label="Project name"]')
+    // The field opens with the name selected (RenameProjectDialog), so typing replaces it.
+    await page.keyboard.type("renamed by e2e")
+    await page.keyboard.press("Enter")
+    await landsOn(page, "/project/renamed-by-e2e")
+    const renamed = ((await api.query("projectsList")) as Project[]).find((p) => p.id === added!.id)
+    assert.equal(renamed?.slug, "renamed-by-e2e")
+    await page.waitForFunction(() => document.querySelector("[data-project-crumb]")?.textContent?.includes("renamed by e2e"), { timeout: 10_000 })
+
+    // DELETE IT from its dropdown: the page goes to `/`, which forwards to All projects, since the project it
+    // remembered is gone and two open projects remain.
+    await openCrumb(page)
+    await page.click('[data-project-crumb-action="delete"]')
+    await page.waitForFunction(() => document.querySelector('[role="dialog"]')?.textContent?.includes("Frizz forgets this project"), { timeout: 5_000 })
+    await page.evaluate(() => (document.querySelector('[role="dialog"] input[type="checkbox"]') as HTMLInputElement).click())
+    await page.evaluate(() => ([...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === "Delete project and threads") as HTMLButtonElement).click())
+    await landsOn(page, "/console")
+    assert.equal(((await api.query("projectsList")) as Project[]).some((p) => p.id === added!.id), false, "the server forgot it")
     added = undefined
+
+    // ONE PROJECT LEFT (only the built-in Home project): `/` is its board, and no All projects is drawn, since
+    // the Console would only be Home's board again. Deleting Home is refused.
     await api.mutate("projectRemove", { id: launching.id })
     await assert.rejects(() => api.mutate("projectRemove", { id: home.id }), /built-in/i)
     try {
-      await page.goto(`${baseUrl}/?home=projects`, { waitUntil: "networkidle2" })
-      await onGrid(page)
-      await page.waitForSelector(`[data-home-tile="${home.slug}"]`)
-      assert.equal(await page.$("[data-home-console]"), null, "one project: the Console would be its board again")
+      await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+      await landsOn(page, `/project/${home.slug}`)
+      await page.waitForSelector(CRUMB)
+      assert.equal(await page.$(ALL_PROJECTS), null, "one project: no All projects")
+      await openCrumb(page)
+      assert.equal(await page.$("[data-project-crumb-all-projects]"), null)
+      assert.equal(await page.$('[data-project-crumb-action="delete"]'), null, "Home cannot be deleted")
+      await page.keyboard.press("Escape")
     } finally {
       await api.mutate("projectAdd", { path: launching.path })
     }
@@ -201,12 +227,13 @@ test("no switcher: the grid links to the Console once there are two projects, an
   }
 })
 
-test("the rail stays out of the grid, and its house lands on a plain /", { skip: !baseUrl, timeout: 120_000 }, async () => {
+test("the rail's top button is All projects, and a right-click on a square is the project's menu", { skip: !baseUrl, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${baseUrl}/`)
   await api.waitForHealth()
   const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  const launching = ((await api.query("projectsList")) as Project[]).find((p) => p.slug !== "home")!
   const browser = await launchHeadless()
   const errors: string[] = []
   try {
@@ -214,23 +241,26 @@ test("the rail stays out of the grid, and its house lands on a plain /", { skip:
     const page = await browser.newPage()
     page.on("pageerror", (e) => errors.push(String(e)))
     await page.setViewport({ width: 1440, height: 900 })
-    await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-rail-home]")
-    assert.equal(await page.$eval("[data-rail-home]", (a) => a.getAttribute("aria-current")), null, "the house is not the Console")
-    assert.equal(await page.$("[data-rail-home] [aria-label$='in the queue']"), null, "the house wears no queue count")
-    await page.click("[data-rail-home]")
-    await onGrid(page)
-    assert.equal(await at(page), "/", "the rail's house lands on a plain /")
-    // The grid is the rail drawn larger, so the rail is hidden there, with no inset kept for it.
-    const grid = await page.evaluate(() => {
-      const rail = document.querySelector('nav[aria-label="Projects"]')
-      return {
-        railWidth: rail ? rail.getBoundingClientRect().width : 0,
-        inset: getComputedStyle(document.querySelector("[data-home-grid-page]")!.parentElement!).paddingLeft,
-      }
-    })
-    assert.equal(grid.railWidth, 0, "the rail is hidden on the grid")
-    assert.equal(grid.inset, "0px", "the grid keeps no inset for a hidden rail")
+    await page.goto(`${baseUrl}/project/${launching.slug}`, { waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-rail-all-projects]")
+    assert.equal(await page.$eval("[data-rail-all-projects]", (a) => a.getAttribute("href")), "/console")
+    assert.equal(await page.$eval("[data-rail-all-projects]", (a) => a.getAttribute("aria-current")), null, "not the page on a board")
+
+    // A right-click on a square opens that project's menu where the pointer is, and Escape closes it.
+    const square = await page.$(`nav[aria-label="Projects"] a[href="/project/${launching.slug}"]`)
+    assert.ok(square)
+    const box = (await square.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" })
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="menuitem"]')].some((i) => i.textContent?.includes("Rename…")), { timeout: 5_000 })
+    const items = await page.$$eval('[role="menuitem"]', (rows) => rows.map((r) => r.textContent?.trim()))
+    assert.ok(items.includes("Choose an icon…") && items.includes("Delete project…"), `the project's menu (${items})`)
+    assert.equal(await at(page), `/project/${launching.slug}`, "a right-click does not navigate")
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => document.querySelector('[role="menu"]') === null, { timeout: 5_000 })
+
+    await page.click("[data-rail-all-projects]")
+    await landsOn(page, "/console")
+    await page.waitForFunction(() => document.querySelector("[data-rail-all-projects]")?.getAttribute("aria-current") === "page", { timeout: 5_000 })
     assert.deepEqual(errors, [])
   } finally {
     await api.mutate("settingsSet", settings)

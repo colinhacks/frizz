@@ -18,7 +18,7 @@ import { proxy, useSnapshot } from "valtio"
 // went back to steer whenever the agent rested, so every thread and every reload opened on steer. Now
 // it is the operator's way of sending: ticked in one prompt box it holds in every other — every thread,
 // every project, every tab of this browser — and through a reload. It is remembered in this browser
-// (like lib/homeView.ts), and a tab follows another tab's pick live through the `storage` event.
+// (like lib/homeScope.ts), and a tab follows another tab's pick live through the `storage` event.
 //
 // A backend with no steer (shared BACKEND_FOLLOW_UPS) has only the queue, so its box draws no menu and
 // sends as `queue` whichever row is ticked for the others. The tick itself is left alone.

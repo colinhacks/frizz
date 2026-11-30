@@ -33,8 +33,8 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
     await page.waitForSelector(`[data-composer-box] ${CHIP}`)
 
     // On the text's first line, at its left edge, inside the line's band: the textarea indents its first line
-    // past the chip, so the placeholder starts beside it rather than under it. The status row above keeps only
-    // the house at its left end, and the box stands as tall as a project's.
+    // past the chip, so the placeholder starts beside it rather than under it. The status row above leads with
+    // the project dropdown reading "All projects", and the box stands as tall as a project's.
     const place = await page.evaluate((chip) => {
       const box = document.querySelector("[data-composer-box]")!
       const row = document.querySelector("[data-status-row]")!
@@ -47,7 +47,7 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
       const lineBottom = lineTop + parseFloat(style.lineHeight)
       const textLeft = t.left + parseFloat(style.paddingLeft)
       return {
-        rowLeads: row.firstElementChild!.matches('a[aria-label="Projects"]') && row.firstElementChild!.getAttribute("href") === "/?home=projects",
+        rowLeads: row.firstElementChild!.querySelector('[aria-label="All projects: switch project"]') !== null,
         rowHasChip: row.querySelector(chip) !== null,
         inBox: box.contains(button),
         onFirstLine: c.top >= lineTop - 1 && c.bottom <= lineBottom + 1,

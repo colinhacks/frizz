@@ -46,9 +46,9 @@ import { StatusRow } from "./StatusRow.tsx"
 // The same column as a project's (Sidebar.tsx): the status row and the prompt box at its top, the rows
 // under them, the scroll marker opposite the card being read. What differs is what it holds, and where
 // it sits:
-//   · the status row draws no crumb, only the house that is the way to the grid (StatusRow.tsx); the
-//     PROJECT chip, saying where a new task goes, stands in the prompt box's top-right corner, and its menu
-//     is the way to a project (ConsoleProjectChip.tsx);
+//   · the status row's dropdown reads "All projects" and switches to any project (StatusRow.tsx, ProjectCrumb.tsx);
+//     the PROJECT chip, saying where a new task goes, stands in the prompt box, and its menu opens a
+//     project in a new tab (ConsoleProjectChip.tsx);
 //   · "By status" adds Snoozed and Done under Queue and Running, collapsed until opened and paged behind
 //     "Show more" (lib/consoleBoard.ts); "By project" stays Queue and Running alone, what needs the
 //     operator now;

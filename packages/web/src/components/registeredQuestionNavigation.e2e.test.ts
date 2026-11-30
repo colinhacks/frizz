@@ -108,24 +108,20 @@ test("registered picks survive the pane folding, the full-screen page, project s
     await openInPane()
     await check()
     // Client-side project switches remount App. The same thread slug in B must not inherit A's picks.
+    // Through the status row's project dropdown, whose rows are router links: the SPA switch, not a new
+    // document. (It went through the home grid's tiles until the grid went, 2026-11-30.)
     const switchProject = async (project: string) => {
-      const link = `a[href='/project/${project}']`
+      await page.waitForSelector("[data-status-row] [data-project-crumb]")
+      await page.click("[data-status-row] [data-project-crumb]")
+      const link = `[data-project-crumb-option='${project}']`
       await page.waitForSelector(link)
       await page.$eval(link, (el) => (el as HTMLAnchorElement).click())
       await page.waitForFunction((path) => location.pathname === path, {}, `/project/${project}`)
     }
-    // The home button leads to the grid; its project links exercise the SPA switch, not a new document.
-    const grid = async () => {
-      // PROJECTS_HREF (lib/homeView.ts): the grid's own address, which never forwards to a kept Console.
-      await page.$eval("a[href^='/?']", (el) => (el as HTMLAnchorElement).click())
-      await page.waitForFunction(() => location.pathname === "/")
-    }
-    await grid()
     await switchProject(b.slug)
     await openInPane()
     await page.waitForSelector("[data-pane-thread] [data-question-option]")
     assert.equal(await page.$$eval("[data-question-option]", (rows) => rows.some((el) => el.classList.contains("border-selection-border"))), false)
-    await grid()
     await switchProject(a.slug)
     await openInPane()
     await check()

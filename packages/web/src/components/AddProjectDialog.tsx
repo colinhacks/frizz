@@ -1,6 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { rpc } from "../api/rpc.ts"
 import { projectHref } from "../lib/base-path.ts"
@@ -11,19 +11,22 @@ import { Z_DIALOG } from "../lib/layers.ts"
  * no folder picker, when the picker failed and said why, when the page is on another machine than the
  * picker would open on (server router `pickerOnAnotherScreen`), or when the launcher proposes a folder.
  *
- * One dialog for both places that add a project, the grid's tile and the rail's dotted square. The rail
- * used to send its operator to the grid instead, which showed nothing there: the grid opens this only
- * for its own click, and with the Console kept as home the grid was not even where they landed.
+ * One dialog for every place that adds a project: the welcome page's card (WelcomePage.tsx), the rail's
+ * dotted square, and the status row's project dropdown (ProjectCrumb.tsx).
  */
 export function AddProjectDialog({
   reason,
   proposed,
   onClose,
+  onCancel,
 }: {
   reason?: string
   /** A directory `frizz` was just run in. Pre-filled, never pre-registered. */
   proposed?: string
+  /** After an add, and after a dismissal when `onCancel` is not given. */
   onClose: () => void
+  /** Dismissed without adding (Cancel, Escape, a click outside). Defaults to `onClose`. */
+  onCancel?: () => void
 }) {
   const [path, setPath] = useState(proposed ?? "")
   const navigate = useNavigate()
@@ -35,14 +38,14 @@ export function AddProjectDialog({
       // Adding a project is only ever a step towards opening it. `navigate`, not location.assign:
       // the rail is already showing and must not be torn down to open what was just added.
       navigate(projectHref(project.slug))
-      // The grid goes with the navigation and takes this with it. The rail stays, so it is told.
+      // The page goes with the navigation and takes this with it. The rail stays, so it is told.
       onClose()
     },
   })
   const error = add.error instanceof Error ? add.error.message : add.error ? String(add.error) : null
 
   return (
-    <RadixDialog.Root open onOpenChange={(open) => { if (!open && !add.isPending) onClose() }}>
+    <RadixDialog.Root open onOpenChange={(open) => { if (!open && !add.isPending) (onCancel ?? onClose)() }}>
       <RadixDialog.Portal>
         <RadixDialog.Overlay className={`fixed inset-0 ${Z_DIALOG} bg-scrim-30 backdrop-blur-md backdrop-saturate-150`} />
         <RadixDialog.Content
@@ -80,7 +83,7 @@ export function AddProjectDialog({
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={onCancel ?? onClose}
                 disabled={add.isPending}
                 className="rounded-md border border-border-strong bg-elevated px-3 py-1.5 text-[12.5px] text-fg outline-none hover:bg-panel-2 focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50"
               >
@@ -99,4 +102,32 @@ export function AddProjectDialog({
       </RadixDialog.Portal>
     </RadixDialog.Root>
   )
+}
+
+/**
+ * Add a project from a control: the machine's folder picker first, this dialog when there is none (or the
+ * page is on another machine, or the picker failed and said why), then the project's board. The rail's
+ * dotted square and the welcome page run the same steps inline; this is for a control that has nowhere of
+ * its own to host the dialog, such as a menu item, whose menu unmounts as it closes. Render `dialog`
+ * outside the menu.
+ */
+export function useAddProject(): { start: () => void; pending: boolean; dialog: ReactNode } {
+  const [fallback, setFallback] = useState<{ reason?: string } | null>(null)
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const pick = useMutation({
+    mutationFn: () => rpc.projectPick({}),
+    onSuccess: (result) => {
+      if (result.kind === "picked") {
+        void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+        navigate(projectHref(result.project.slug))
+      } else if (result.kind === "unavailable") setFallback({ reason: result.reason })
+    },
+    onError: (error) => setFallback({ reason: error instanceof Error ? error.message : String(error) }),
+  })
+  return {
+    start: () => pick.mutate(),
+    pending: pick.isPending,
+    dialog: fallback ? <AddProjectDialog reason={fallback.reason} onClose={() => setFallback(null)} /> : null,
+  }
 }

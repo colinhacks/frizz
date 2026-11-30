@@ -105,13 +105,9 @@ test("the phone updates from Settings, and the board gear's dot follows the desk
     assert.equal(await page.$('[data-mobile-update] [role="alert"]'), null)
     assert.equal((await rowText()).disabled, false, "the row is live again after a rejection")
 
-    // The Projects page hosts Settings without App's update monitor, so it offers no update. A phone's
-    // bare `/` opens its last board (lib/phoneScope.ts); the page's own address shows the page.
-    await page.goto(new URL("/?home=projects", url!).href, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-mobile-projects-page]")
-    await openSettings()
-    assert.equal(await page.$("[data-mobile-update-row]"), null)
-    assert.equal(await gearDot(), false)
+    // (The Projects page on `/` hosts Settings without App's update monitor, so it offers no update. It is
+    // drawn only on a machine with no open project since 2026-11-30, when a bare `/` began forwarding to a
+    // board on every device (lib/homeScope.ts), and this stack has one, so it is not reached here.)
 
     // Desktop is unchanged: one icon button in the status row, dotted for a release line only.
     await load(1440, minor)

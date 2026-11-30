@@ -4,12 +4,11 @@ import { createElement, type ComponentProps } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { MemoryRouter } from "react-router"
-import type { BoardSnapshot } from "@frizz/shared"
+import type { BoardSnapshot, ProjectCard } from "@frizz/shared"
 import { StatusRow } from "./StatusRow.tsx"
 import { store, type ConnectionState } from "../store.ts"
-import { PROJECTS_HREF, setHomeView } from "../lib/homeView.ts"
 
-// The row's SHAPE is a spec, not an accident: a breadcrumb — home, a slash, this project as a dropdown —
+// The row's SHAPE is a spec, not an accident: a breadcrumb — All projects, a slash, this project as a dropdown —
 // at the left, and the icons right-justified with settings in the corner (maintainer 2026-10-26). It has
 // been three separate pieces of chrome in three places, then one fixed corner chip, then a run of
 // controls with owner/repo pinned right — so a regression here is a silent return to one of those
@@ -25,9 +24,12 @@ function render(
     githubRepo?: string | null
     projectName?: string
     onConsole?: boolean
+    /** How many open projects the registry lists: All projects exists from two (lib/homeScope.ts). */
+    projects?: number
   } = {},
 ): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(["projectsList"], projectList(options.projects ?? 2))
   const githubRepo =
     options.githubRepo === undefined ? (label?.includes("/") ? label : undefined) : (options.githubRepo ?? undefined)
   store.board = (label === null
@@ -51,10 +53,14 @@ function render(
   )
 }
 
+function projectList(count: number): ProjectCard[] {
+  return Array.from({ length: count }, (_, i) => ({ id: `p${i}`, slug: `p${i}`, name: `p${i}`, path: `/code/p${i}`, stale: false }) as unknown as ProjectCard)
+}
+
 test("a breadcrumb leads; the icons are right-justified with settings in the corner", () => {
   const html = render("colinhacks/frizz", { projectName: "frizz" })
 
-  const home = html.indexOf('aria-label="Projects"')
+  const home = html.indexOf('aria-label="All projects"')
   const crumb = html.indexOf("data-project-crumb")
   const settings = html.indexOf('aria-label="Settings"')
 
@@ -65,7 +71,7 @@ test("a breadcrumb leads; the icons are right-justified with settings in the cor
   // The breadcrumb is a nav with the slash as its separator, and the icons' group is pushed right by
   // `ml-auto` — without it they pack left against the crumb.
   assert.match(html, /<nav aria-label="Breadcrumb" class="flex min-w-0 items-center gap-2\.5">/)
-  // The crumb's hover pill is the house's hover square in shape — 24px tall, rounded-md, every icon
+  // The crumb's hover pill is the All projects link's hover square in shape — 24px tall, rounded-md, every icon
   // button's bg-hover-strong — so the two controls in the breadcrumb light up alike.
   assert.match(html, /data-project-crumb="[^"]*"[^>]*class="group -ml-1\.5 -mr-\[3px\] inline-flex h-6 [^"]*rounded-md [^"]*hover:bg-hover-strong/)
   assert.match(html, /<span aria-hidden="true" class="shrink-0 select-none text-muted-45">\/<\/span>/)
@@ -131,20 +137,20 @@ test("a cold board still reserves the crumb's measure, and says it is loading", 
   assert.match(html, /identity-placeholder/)
   // The controls do not wait on a board — they are reachable from the first paint.
   assert.match(html, /aria-label="Settings"/)
-  assert.match(html, /aria-label="Projects"/)
+  assert.match(html, /aria-label="All projects"/)
 })
 
-test("the Console's row is the house and the icons, with no crumb: the project chip rides in the prompt box", () => {
-  // The chip stood in this row from 2026-11-06, alone and then after the house, until it moved into the
-  // prompt box's strip (maintainer 2026-11-15: "the project dropdown in the 'All projects' view needs to be
-  // inside the sidebar prompt box"). consoleProjectChip.e2e.test.ts pins where it went.
+test("the Console's row is the All projects dropdown and the icons: no link to the page it is, and no slash", () => {
+  // The Console IS All projects, so its row leads with the switcher reading that, the desktop's way to any
+  // project once the home grid went (2026-11-30). The project chip that names where a new thread goes stood
+  // in this row from 2026-11-06 until it moved into the prompt box's strip (maintainer 2026-11-15);
+  // consoleProjectChip.e2e.test.ts pins where it went.
   const html = render("colinhacks/frizz", { onConsole: true })
-  const home = html.indexOf('aria-label="Projects"')
-  assert.ok(home >= 0 && home < html.indexOf('aria-label="Settings"'), "the house leads, the icons follow")
-  assert.match(html, /<a [^>]*href="\/\?home=projects"[^>]*aria-label="Projects"|<a [^>]*aria-label="Projects"[^>]*href="\/\?home=projects"/, "the house goes to the grid, never the kept Console")
-  assert.doesNotMatch(html, /data-project-crumb/, "no project's crumb")
+  const crumb = html.indexOf('aria-label="All projects: switch project"')
+  assert.ok(crumb >= 0 && crumb < html.indexOf('aria-label="Settings"'), "the dropdown leads, the icons follow")
+  assert.doesNotMatch(html, /aria-label="All projects"/, "no link to the page it is on")
   assert.doesNotMatch(html, /data-console-project-chip/, "no project chip")
-  assert.doesNotMatch(html, /aria-label="Breadcrumb"|select-none text-muted-45">\/</, "no breadcrumb and no slash after the house")
+  assert.doesNotMatch(html, /select-none text-muted-45">\//, "no slash")
   assert.match(html, /ml-auto/, "the icons keep the right end")
 })
 
@@ -155,10 +161,12 @@ test("the row's gap is 12px of INK: one flex gap, and every icon square trimmed 
   // ink between two icon squares (measured 2026-08-14 with scripts/ink-gaps.mjs); the trims without a
   // matching gap pull the icons on top of each other. Every square takes its trim from
   // STATUS_ROW_ACTION, so a new row action inherits the rhythm instead of re-deriving it. Measured
-  // 2026-10-26: reload → settings 12px.
-  assert.equal(html.match(/class="-mx-1\.5 inline-flex h-6 w-6/g)?.length, 2, "home and settings")
-  // The home square takes STATUS_ROW_ACTION's trim and NOTHING more. An extra `-ml-px` once REPLACED the
-  // trim (`margin-left` outranks `margin-inline`) and left the house 5px inside the composer's border.
+  // 2026-10-26: reload → settings 12px. Re-measured 2026-11-30 with the four-square glyph in the house's slot
+  // (`scripts/ink-gaps.mjs --dsf=4 --pad=0`, sans): All projects → slash 10.00, slash → crumb 10.41.
+  assert.equal(html.match(/class="-mx-1\.5 inline-flex h-6 w-6/g)?.length, 2, "All projects and settings")
+  // The All projects square takes STATUS_ROW_ACTION's trim and NOTHING more. An extra `-ml-px` once
+  // REPLACED the trim (`margin-left` outranks `margin-inline`) and left the house before it 5px inside the
+  // composer's border.
   assert.doesNotMatch(html, /-ml-px/)
 })
 
@@ -172,7 +180,7 @@ test("usage and MCP are not on the row: they answer to the model chip, and stand
   }
 })
 
-test("the home crumb is a ROUTER link, not a raw anchor that reloads the document", () => {
+test("the All projects link is a ROUTER link, not a raw anchor that reloads the document", () => {
   // It was `<a href="/">` from 2026-08-19 to 2026-09-04: a full document load measured at 116-411ms with
   // a 0.15 CLS, throwing away the app socket and the whole query cache on the way out. In STATIC MARKUP
   // `<Link to="/">` renders exactly `<a href="/">`, so no assertion on the HTML can tell them apart.
@@ -181,6 +189,7 @@ test("the home crumb is a ROUTER link, not a raw anchor that reloads the documen
   // one, a plain anchor does not care. So rendering the row with no router is the discriminator.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(["authStatus"], { claude: "authed", codex: "authed", emails: {} })
+  client.setQueryData(["projectsList"], projectList(2))
   store.board = { projectLabel: "colinhacks/frizz", threads: [] } as unknown as BoardSnapshot
   store.connection = "open"
   assert.throws(
@@ -188,29 +197,25 @@ test("the home crumb is a ROUTER link, not a raw anchor that reloads the documen
     /basename|Router/,
     "a raw <a href=\"/\"> would render happily here; a router Link cannot",
   )
-  // …and inside a router it renders, still pointing at the project grid.
-  assert.match(houseOf(render()), /href="\/\?home=projects"/)
+  // …and inside a router it renders, pointing at the Console.
+  assert.match(allProjectsOf(render()), /href="\/console"/)
 })
 
-/** The house's own `<a …>` tag: the first link in the row, before the slash. */
-function houseOf(html: string): string {
-  const tag = html.match(/<a [^>]*aria-label="Projects"[^>]*>/)?.[0]
-  assert.ok(tag, "the row leads with a \"Projects\" house")
+/** The All projects link's own `<a …>` tag: the first link in the row, before the slash. */
+function allProjectsOf(html: string): string {
+  const tag = html.match(/<a [^>]*aria-label="All projects"[^>]*>/)?.[0]
+  assert.ok(tag, "the row leads with an \"All projects\" link")
   return tag
 }
 
-test("the house goes to the grid even while the Console is the kept home", () => {
-  // "Clicking the home button … should always bring you to the root / not /console" (maintainer
-  // 2026-10-27). It followed the kept home until then. A bare `/` would forward to the kept Console
-  // (routes.tsx GridRoute), so the house names the grid's own address, which never forwards.
-  setHomeView("console")
-  try {
-    const html = render(null)
-    const house = houseOf(html)
-    assert.ok(house.includes(`href="${PROJECTS_HREF}"`), house)
-    assert.match(house, /title="Projects"/)
-    assert.doesNotMatch(html, /href="\/console"/)
-  } finally {
-    setHomeView("projects")
-  }
+test("All projects is drawn only where it exists: two open projects or more", () => {
+  // With one project the Console is that project's board again, so the phone's list draws no All projects
+  // row then (MobileProjectRows), the rail no button, and this row no link and no slash after it.
+  const one = render("colinhacks/frizz", { projectName: "frizz", projects: 1 })
+  assert.doesNotMatch(one, /aria-label="All projects"/)
+  assert.doesNotMatch(one, /select-none text-muted-45">\//)
+  assert.match(one, /data-project-crumb/, "the dropdown still leads, as the way to add a project")
+  const two = allProjectsOf(render("colinhacks/frizz", { projectName: "frizz", projects: 2 }))
+  assert.match(two, /href="\/console"/)
+  assert.match(two, /title="All projects"/)
 })

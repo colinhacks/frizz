@@ -643,8 +643,8 @@ export function bindConsole(): void {
 }
 
 /**
- * Take the feed back from the Console for a page that shows no project's board — the grid. It is what a
- * cold load of that page would hold: the launching project's connection. Left with the Console instead,
+ * Take the feed back from the Console for a page that shows no project's board — `/`, whether it forwards or
+ * is the welcome page (routes.tsx HomeRoute). It is what a cold load of that page would hold: the launching project's connection. Left with the Console instead,
  * N connections sit on a page that reads none of them, each dropping its frames and being reopened by
  * the watchdog for it, and the next visit to the Console started from feeds that had already answered a
  * board it had thrown away.

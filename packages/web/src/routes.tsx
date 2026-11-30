@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useParams, useRevalidator, useRouteError } from "react-router"
 import { App } from "./App.tsx"
 import { RootErrorPage } from "./components/ErrorBoundary.tsx"
-import { ProjectGrid } from "./components/ProjectGrid.tsx"
+import { WelcomePage } from "./components/WelcomePage.tsx"
 import { ProjectRail, RAIL_INSET_CLASS } from "./components/ProjectRail.tsx"
 import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
@@ -16,10 +16,10 @@ import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject 
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
 import { useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
-import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useIsMobile } from "./lib/mobile.ts"
-import { phoneHome, rememberedPhoneScope } from "./lib/phoneScope.ts"
+import { CONSOLE_SCOPE, homeDestination, rememberedHomeScope, rememberHomeScope } from "./lib/homeScope.ts"
+import { showToast } from "./store.ts"
 import { rpc } from "./api/rpc.ts"
 
 // THE ROUTE TREE — and, more to the point, the LAYOUT that outlives a navigation.
@@ -29,7 +29,7 @@ import { rpc } from "./api/rpc.ts"
 // <App/> and once inside <ProjectGrid/> — because `main.tsx` chose ONE of three root shells from
 // `location.pathname` at module load, which made every project switch a full document load. A layout
 // route is the direct expression of "this part does not change": <RootLayout/> holds the rail and the
-// tooltip provider, and the <Outlet/> below it swaps between the grid and a board.
+// tooltip provider, and the <Outlet/> below it swaps between the page at `/` and a board.
 //
 // WHAT A PROJECT SWITCH ACTUALLY COSTS, and why the router alone was never the whole job. Four things
 // are bound to one project, and only the first two are this hook's business:
@@ -58,10 +58,9 @@ function RootLayout() {
   // not merely invisible in it.
   const railOn = useProjectRailVisible()
   const { pathname, search } = useLocation()
-  // THE GRID IS THE RAIL, LARGER: every project's square with its queue badge (ProjectGrid). A column of
-  // the same squares beside it says everything twice, so on `/` the rail is hidden — mounted still, so
-  // leaving the grid does not rebuild it — and the page takes no inset for it. (`/?thread=<slug>` is the
-  // launching project's board, not the grid: RootRoute.)
+  // `/` IS NO BOARD: it forwards to one, or it is the welcome page (HomeRoute), which has nothing beside it
+  // for a column of projects to switch between — so the rail is hidden there, mounted still, and the page
+  // takes no inset for it. (`/?thread=<slug>` is the launching project's board: RootRoute.)
   const onGrid = pathname === "/" && threadParam(search) === null
   // A phone's thread page has no rail either, as it had none when it was a route of its own (BoardRoute).
   const isMobile = useIsMobile()
@@ -171,6 +170,9 @@ function BoardShell() {
   const thread = threadParam(useLocation().search) ?? undefined
   const ready = useProjectBinding(slug)
   useRouteToStore()
+  // Where a bare `/` opens next (lib/homeScope.ts). The unprefixed launching project names no slug, and
+  // is left out rather than guessed at: its board would be remembered under whatever slug it gets later.
+  useEffect(() => { if (slug) rememberHomeScope(slug) }, [slug])
   // Returning from full screen plays the fullscreen door's view transition in REVERSE (react-router re-arms
   // it for the POP; the collapse icon opts in). The reverse morph needs the thread's board surface
   // mounted and named in THIS first commit — the one the transition's new-state snapshot reads — so
@@ -183,8 +185,8 @@ function BoardShell() {
 }
 
 /**
- * `/`: the all-projects grid — or, with `?thread=<slug>`, the LAUNCHING project's board with that thread
- * open over it.
+ * `/`: the board this browser last showed (lib/homeScope.ts), or the welcome page when there is no board to
+ * show — or, with `?thread=<slug>`, the LAUNCHING project's board with that thread open over it.
  *
  * That second reading is the unprefixed launching project's drawer, the one address its old
  * `/thread/<slug>` had that nothing else can now say (that path is the thread's full-screen page since
@@ -195,76 +197,49 @@ function BoardShell() {
  */
 function RootRoute() {
   const { search } = useLocation()
-  return threadParam(search) === null ? <GridRoute /> : <BoardRoute />
+  return threadParam(search) === null ? <HomeRoute /> : <BoardRoute />
 }
 
 /**
- * The all-projects grid, which shows no project's feed and therefore must not disturb the binding.
+ * A bare `/` forwards to a board: the one this browser last showed, else All projects once there are two
+ * open projects, else the only one (lib/homeScope.ts homeDestination). A page of project tiles stood here on
+ * a desktop until 2026-11-30, while a phone already forwarded; both forward now.
  *
- * It reads only the machine-wide project list, so leaving the feed where it is costs nothing and buys
- * something: going home and back into the SAME project is free, instead of a teardown plus a
- * reconnect. (It used to call `useProjectBinding(undefined)`, which meant "the launching project" —
- * never "no project" — so the grid would have swapped one live feed for another. With the ref bug it
- * was a no-op in every case, so removing it changes nothing that ever ran.)
+ * Two arrivals are read off the address first, once, and stripped, since each belongs to this visit and a
+ * reload must not repeat it:
+ *   · `?add=<dir>` is the LAUNCHER asking, not a registration: running `frizz` in an unknown folder sends you
+ *     here to say yes. It stays on the welcome page with the typed-path dialog open on that folder, and a
+ *     dismissed dialog then forwards as a bare `/` would.
+ *   · `?unknown=<slug>` is the SERVER saying it sent a page here rather than let it hang on a project nobody
+ *     has (index.ts `unknownProjectPage`). A URL that silently turns into another board reads as Frizz
+ *     having swallowed it, so a toast says what happened, and the forward goes ahead.
+ *
+ * It waits for the registry rather than guessing, so a project removed since it was remembered falls back
+ * instead of opening a board that is not there. It shows no project's feed, so it leaves a PROJECT's feed
+ * where it is (going home and back into the same project is free) and hands back only a feed the Console
+ * holds, whose N connections serve nothing here (api/socket.ts `leaveConsole`).
  */
-function GridRoute() {
-  // `/` is the home the operator KEEPS: while that is the Console, the grid forwards to it. The houses link
-  // to the grid's own address (lib/homeView.ts PROJECTS_HREF), which never forwards, so the grid is always
-  // one click away. A phone forwards by its own rule instead (PhoneHome): its board carries Projects as a
-  // tab of its bottom bar, so it opens on the board it last showed.
-  //
-  // Only a BARE `/` forwards. Anything after it is for the grid to read — PROJECTS_HREF's marker, the
-  // launcher's `?add=<dir>`, the server's `?unknown=<slug>` (ProjectGrid) — and the forward dropped it: run
-  // `frizz` in a new folder with the Console kept and the offer to add it never appeared.
-  //
-  // Decided once, on ARRIVAL. The kept home is shared by every tab (lib/homeView.ts follows the storage
-  // event), and read live it moved a tab sitting on the grid to the Console the moment ANOTHER tab chose
-  // it. Another tab's choice should decide where this tab's next bare `/` goes, not the page it is reading.
-  const homeView = useHomeView()
-  const isMobile = useIsMobile()
-  const { search } = useLocation()
-  const [arrival] = useState(() => ({
-    forward: homeView === "console" && !isMobile && search === "",
-    phone: isMobile && search === "",
-    chose: choseProjects(search),
-  }))
-  if (arrival.forward) return <Navigate to={CONSOLE_PATH} replace />
-  if (arrival.phone) return <PhoneHome />
-  return <GridPage chose={arrival.chose} />
-}
-
-/**
- * A phone's bare `/`: the board it last showed, on its Queue (lib/phoneScope.ts, colinhacks/frizz#91), or
- * the Projects page when there is no board to go to. It waits for the registry rather than guessing, so a
- * project removed since it was remembered falls back instead of opening a board that is not there.
- */
-function PhoneHome() {
+function HomeRoute() {
   const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
-  const [remembered] = useState(rememberedPhoneScope)
-  if (registry.data === undefined && !registry.isError) return null
-  const to = registry.data ? phoneHome(registry.data, remembered) : null
-  return to ? <Navigate to={to} replace /> : <GridPage chose={false} />
-}
-
-/**
- * The grid itself. It shows no project's board, and it does not disturb a PROJECT's feed (above) — but a
- * feed the Console holds is handed back, because the Console's N connections serve nothing here
- * (api/socket.ts `leaveConsole`).
- *
- * Reached through PROJECTS_HREF, it records Projects as the kept home — the grid's counterpart of
- * ConsoleRoute's — and takes the marker out of the address, so a reload or a copied URL is plain `/`.
- */
-function GridPage({ chose }: { chose: boolean }) {
-  const navigate = useNavigate()
+  const [arrival] = useState(() => {
+    const params = new URLSearchParams(location.search)
+    const read = { add: params.get("add") ?? undefined, unknown: params.get("unknown") ?? undefined }
+    if (read.add !== undefined || read.unknown !== undefined) history.replaceState(history.state, "", location.pathname)
+    return read
+  })
+  const [addDismissed, setAddDismissed] = useState(false)
+  const [remembered] = useState(rememberedHomeScope)
   useEffect(() => leaveConsole(), [])
   useEffect(() => {
-    if (!chose) return
-    setHomeView("projects")
-    // From the live address, not the router's: ProjectGrid strips its own one-shot params with
-    // history.replaceState before this runs.
-    navigate({ pathname: location.pathname, search: withoutProjectsChoice(location.search) }, { replace: true })
-  }, [chose, navigate])
-  return <ProjectGrid />
+    if (arrival.unknown) showToast(`No project named ${arrival.unknown}`, { duration: 7000 })
+  }, [arrival.unknown])
+  if (registry.data === undefined && !registry.isError) return null
+  const projects = registry.data ?? []
+  if (arrival.add !== undefined && !addDismissed) {
+    return <WelcomePage projects={projects} error={registry.error} proposed={arrival.add} onProposalDismissed={() => setAddDismissed(true)} />
+  }
+  const to = homeDestination(projects, remembered)
+  return to ? <Navigate to={to} replace /> : <WelcomePage projects={projects} error={registry.error} />
 }
 
 /**
@@ -292,17 +267,14 @@ function ConsoleRoute() {
   // Which projects the feed connects to: the server's open ones, in rail order (lib/consoleProjects.ts).
   useConsoleFeedProjects()
   useRouteToStore()
-  // Arriving here by any door makes the Console the home that is kept — the grid's Console link, a
-  // bookmark, a link — so a bare `/` comes back to it. The houses do not: they always go to the grid
-  // (lib/homeView.ts).
-  useEffect(() => setHomeView("console"), [])
+  // Arriving here by any door makes All projects where a bare `/` opens next (lib/homeScope.ts).
+  useEffect(() => rememberHomeScope(CONSOLE_SCOPE), [])
   // A machine with no project has nothing for the Console to show and nowhere for its prompt box to send:
-  // it drew an empty sidebar whose box said "Profile loading…" for good. The grid's welcome is the page
-  // for that, through PROJECTS_HREF so the kept home becomes the grid and a bare `/` does not forward back
-  // here. The registry's own list, not the Console's open projects: a project the server has not opened
-  // yet is still a project.
+  // it drew an empty sidebar whose box said "Profile loading…" for good. The welcome page is the page for
+  // that, and `/` shows it, since with no open project it has no board to forward to. The registry's own
+  // list, not the Console's open projects: a project the server has not opened yet is still a project.
   const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
-  if (registry.data?.length === 0) return <Navigate to={PROJECTS_HREF} replace />
+  if (registry.data?.length === 0) return <Navigate to="/" replace />
   if (!ready) return null
   return <App key="@console" />
 }
@@ -404,7 +376,7 @@ export const router = createBrowserRouter([
     errorElement,
     children: [
       { path: "/", element: <RootRoute /> },
-      // The launching project, unprefixed. `/` itself belongs to the grid, so this project reaches its
+      // The launching project, unprefixed. `/` itself belongs to HomeRoute, so this project reaches its
       // board through a status path or `/?thread=<slug>` — see base-path.ts on why an empty base is
       // supported.
       { path: "/status/:status", element: <BoardRoute /> },

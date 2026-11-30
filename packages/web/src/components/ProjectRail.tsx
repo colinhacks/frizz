@@ -1,15 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
-import { House, Plus } from "lucide-react"
+import { House, LayoutGrid, Plus } from "lucide-react"
 import { Link, useLocation, useNavigate } from "react-router"
-import { threadParam } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useBoardLoaded, useBoardThreads } from "../hooks.ts"
 import { showToast } from "../store.ts"
-import { projectHref, projectSlug } from "../lib/base-path.ts"
-import { PROJECTS_HREF } from "../lib/homeView.ts"
+import { CONSOLE_PATH, isConsolePath, projectHref, projectSlug } from "../lib/base-path.ts"
+import { hasAllProjects } from "../lib/homeScope.ts"
 import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
 import { projectIconKey, rememberProjectIcon, seenProjectIcon } from "../lib/projectIconSeen.ts"
 import { iconCornerAlphas, iconFillsTile } from "../lib/projectIconFit.ts"
@@ -130,9 +129,10 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   // Below ~22px two letters at 0.4em are 6–8px type, which is noise, not a monogram. A small square —
   // the Console's 16px row mark — carries the first letter alone, larger, the way Slack's do.
   const small = size < 22
-  // Geometric tilde (`~`) for the built-in Home directory project, rather than `<House />`: the house
-  // glyph already means "Projects" (the home screen `/`) in the rail and breadcrumb, so reusing it for
-  // `$HOME` gave one icon two meanings on the same screen.
+  // A HOUSE for the built-in Home directory project: its name is Home, and a house is what Home looks like.
+  // It was a geometric tilde (`~`) from 2026-11-24 until 2026-11-30, while the house meant "Projects", the
+  // grid at `/` that the rail's top slot and the status row linked to; one icon cannot mean two places on one
+  // screen. The grid went, and those doors became All projects, with a grid glyph of their own.
   const homeGlyphSize = size >= 56 ? 30 : size >= 34 ? Math.round(size * 0.5) : size >= 20 ? 13 : Math.max(8, Math.round(size * 0.68))
   const homeStrokeWidth = size >= 56 ? 1.85 : size >= 34 ? 2 : size >= 20 ? 2.2 : 2.5
   return (
@@ -156,18 +156,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
           data-home-project-icon=""
           className="absolute inset-0 flex items-center justify-center text-fg/80"
         >
-          <svg
-            width={homeGlyphSize}
-            height={homeGlyphSize}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={homeStrokeWidth}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M4.5 14.4C5.8 8.2 9.2 8.2 12 12C14.8 15.8 18.2 15.8 19.5 9.6" />
-          </svg>
+          <House size={homeGlyphSize} strokeWidth={homeStrokeWidth} />
         </span>
       ) : (
         <span
@@ -243,7 +232,7 @@ export function railCountsLabel(queued: number, running: number): string {
 
 /**
  * A project square's tooltip, `zod — 1 running, 2 in the queue`: the rail's, and the home screen's tile
- * (ProjectGrid), so the two say a project's state in one sentence.
+ * (the home grid's tile until it went), so the two said a project's state in one sentence.
  */
 export function projectSquareLabel(project: ProjectCard, queued: number, running: number): string {
   const inPlay = railCountsLabel(queued, running)
@@ -413,8 +402,8 @@ export function RailLink({
 }
 
 /**
- * Choose, or stop choosing, this project's picture — the two icon items of the home grid's project menu
- * (ProjectGrid), as actions that menu draws among its own.
+ * Choose, or stop choosing, this project's picture — the two icon items of every project menu
+ * (ProjectActions.tsx), as actions that menu draws among its own.
  *
  * The server's native picker, opened standing in the project's own directory (`pick` below), with a
  * browser file input as the fallback where the machine has none. `warm` is for the menu's opening: the
@@ -671,11 +660,8 @@ export function ProjectRail() {
   const movable = drag?.list ?? optimistic ?? movableData
   const projects = [...pinned, ...movable]
   const countsFor = useRailCounts(current, projects)
-  // The house always goes to the grid (lib/homeView.ts), so it is the current page only there — not on
-  // the Console, and not on the launching project's unprefixed board, which names no slug either.
-  const here = useLocation()
-  // `/?thread=<slug>` is the launching project's board, not the grid (routes.tsx RootRoute).
-  const onGrid = here.pathname === "/" && threadParam(here.search) === null
+  // The top slot is All projects, so it is the current page on the Console.
+  const onConsole = isConsolePath(useLocation().pathname)
 
   /**
    * Fade the band's bottom edge ONLY while something is actually below it.
@@ -800,31 +786,32 @@ export function ProjectRail() {
       aria-label="Projects"
       className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col items-center border-r border-border bg-panel/60 py-3 max-[800px]:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
     >
-      {/* A HOME GLYPH, not the Frizz mark. Two reasons, and the second is why it stopped being the
-          mark: this slot is a destination ("all projects"), and the wordmark said whose app you are
-          in — which the rail's own presence already says. And `favicon.svg` carries an feDropShadow
-          inside a 512 viewBox with 16px of bleed around a 480 tile, so at 26px it cast a soft shadow
-          DOWN onto the first project square. A stroke glyph paints only its own strokes.
-          The hover fill is the project squares' own shape — 40px at `rounded-[30%]`, like the add slot
-          at the bottom. It was 36px with an 8px corner (22%) until 2026-10-11, a visibly different
-          rounded rect at the head of a column of identical ones.
-          ALWAYS THE GRID, through PROJECTS_HREF rather than `/`, which forwards to a kept Console. It
-          followed the kept home until 2026-10-27, and wore the Console's queue count while that was the
-          Console; the grid's All projects tile carries that count (ProjectGrid.tsx AllProjectsTile).
-          Its label is "Projects", the grid's own name. It read "All projects" until 2026-11-11, when the
-          grid's way to the Console took that name, and one name cannot point at two pages. */}
-      <Tooltip side="right" label="Projects">
-        <Link
-          to={PROJECTS_HREF}
-          aria-label="Projects"
-          aria-current={onGrid ? "page" : undefined}
-          data-rail-home
-          className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] text-muted-70 outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
-        >
-          <House size={17} />
-        </Link>
-      </Tooltip>
-      <hr className="my-2.5 w-6 shrink-0 border-0 border-t border-border" />
+      {/* ALL PROJECTS: the Console, every open project's board as one. A GLYPH, not the Frizz mark and not a
+          square: this slot is a destination, not a project, and `favicon.svg` carries an feDropShadow that
+          at 26px cast a soft shadow DOWN onto the first project square. A stroke glyph paints only its
+          own strokes. The hover fill is the project squares' own shape, 40px at `rounded-[30%]`, like the
+          add slot at the bottom.
+          It was a house to the home grid at `/` until 2026-11-30, labeled "Projects". The grid went
+          (WelcomePage.tsx has why), and its All projects tile was the only desktop way to the Console, so
+          the slot took that job, and the four-square glyph that names it in the project dropdown too
+          (ProjectCrumb.tsx). Drawn once there are two open projects, as the phone's All projects row is:
+          with one, the Console is that project's board again. */}
+      {hasAllProjects(data) ? (
+        <>
+          <Tooltip side="right" label="All projects">
+            <Link
+              to={CONSOLE_PATH}
+              aria-label="All projects"
+              aria-current={onConsole ? "page" : undefined}
+              data-rail-all-projects
+              className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] text-muted-70 outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+            >
+              <LayoutGrid size={17} />
+            </Link>
+          </Tooltip>
+          <hr className="my-2.5 w-6 shrink-0 border-0 border-t border-border" />
+        </>
+      ) : null}
 
       {/* The scrolling band. `min-h-0` is what lets it actually scroll inside a flex column, and the
           hidden scrollbar keeps a 57px column from spending 8px of itself on a track (the bottom fade
@@ -893,7 +880,8 @@ export function ProjectRail() {
 
 /**
  * A rail square's own menu, opened by a right-click where the pointer is, as a native context menu opens:
- * the project's icon, its name and deleting it (ProjectActions.tsx), the same items as the home grid's ⋯.
+ * the project's icon, its name and deleting it (ProjectActions.tsx), the same items as the status row's
+ * project dropdown.
  *
  * It stays MOUNTED after it closes, until the next right-click replaces it: the dialog an item opens is
  * hosted here, and the click that opens one is the click that closes the menu. Closed, it draws nothing.

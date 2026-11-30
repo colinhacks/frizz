@@ -86,7 +86,8 @@ let projectsKnown = false
 
 /**
  * The merged board's own fields. It belongs to no project, so it carries no project's identity. Its name is
- * the one the grid's tile wears, "All projects", and the tab title reads it (App.tsx).
+ * the one the rail's top button and the status row's dropdown wear, "All projects", and the tab title reads
+ * it (App.tsx).
  */
 function emptyUnion(): BoardSnapshot {
   return { projectDir: "", projectName: "All projects", projectLabel: "All projects", threads: plainArray([]), errors: [], warnings: [] }

@@ -4,13 +4,13 @@ import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
-import { CONSOLE_SCOPE, type PhoneScope } from "../lib/phoneScope.ts"
+import { CONSOLE_SCOPE, hasAllProjects, type HomeScope } from "../lib/homeScope.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
-// board to forward to (ProjectGrid MobileProjectList), and the Projects tab of the board's bottom bar
+// board to forward to (WelcomePage MobileProjectList), and the Projects tab of the board's bottom bar
 // (MobileBoard, colinhacks/frizz#91). One component, so the two cannot come to answer "where should I go"
 // differently.
 
@@ -38,8 +38,8 @@ const ROW_FOLDER_ICON = 11.5
 const ROW_FOLDER_INSET = 3
 
 /**
- * The rail's counts, under the rail's key: one poll feeds the rail on a board, every tile on the grid
- * and these rows. Shared by both places that draw the list.
+ * The rail's counts, under the rail's key: one poll feeds the rail on a board and these rows. Shared by
+ * both places that draw the list.
  */
 export function useProjectCounts() {
   return useQuery({
@@ -64,10 +64,10 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
   projects: readonly ProjectCard[]
   home: string | undefined
   counts: Record<string, ProjectRailCounts> | undefined
-  current?: PhoneScope
+  current?: HomeScope
   onPickCurrent?: () => void
 }) {
-  const pickCurrent = (scope: PhoneScope) => (e: React.MouseEvent) => {
+  const pickCurrent = (scope: HomeScope) => (e: React.MouseEvent) => {
     if (scope !== current || !onPickCurrent) return
     e.preventDefault()
     onPickCurrent()
@@ -156,8 +156,8 @@ function CurrentCheck() {
 }
 
 /**
- * THE PHONE'S WAY TO THE CONSOLE: the list's first row, the grid's "All projects" tile as a row
- * (ProjectGrid AllProjectsTile has the folder's and the two-projects rules). The phone had no way there
+ * THE PHONE'S WAY TO THE CONSOLE: the list's first row, the desktop's All projects (the rail's top button,
+ * the status row's link) as a row, drawn from two open projects (lib/homeScope.ts hasAllProjects). The phone had no way there
  * but a typed address until 2026-11-19, though its board draws the Console: the page that answers "what
  * needs me" across every project, which is what a phone is opened for. Its numbers are the rows' own,
  * summed: what awaits an answer in the accent, what is running beside it.
@@ -168,8 +168,8 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
   current: boolean
   onClick: (e: React.MouseEvent) => void
 }) {
+  if (!hasAllProjects(projects)) return null
   const open = projects.filter((p) => !p.stale)
-  if (open.length < 2) return null
   let asks = 0
   let running = 0
   for (const p of open) {

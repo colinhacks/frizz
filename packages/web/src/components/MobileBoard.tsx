@@ -18,7 +18,7 @@ import { showToast } from "../store.ts"
 import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
-import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
+import { CONSOLE_SCOPE, rememberHomeScope, type HomeScope } from "../lib/homeScope.ts"
 import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
@@ -90,14 +90,14 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 //     stays something a phone can fill.
 //   · PROJECTS — the Projects page's list (MobileProjectRows), the scope in view checked. It was the
 //     header's ←, and the page the phone opened on; a phone opens on the Queue of the board it last
-//     showed now (lib/phoneScope.ts).
+//     showed now (lib/homeScope.ts).
 
 type Tab = "queue" | "working" | "pinned" | "projects"
 
 // THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT. A thread's full-screen page replaces the board, and Back from
 // it mounts a new one: without this it came back on the Queue whatever tab it had left. Per scope, so
 // picking another project in the Projects tab opens that project's Queue, and a reload opens the Queue.
-let keptTab: { scope: PhoneScope; tab: Tab } | null = null
+let keptTab: { scope: HomeScope; tab: Tab } | null = null
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
@@ -502,9 +502,9 @@ export function MobileBoard() {
   // URL's slug, so it is known before the board arrives; the board's own on the unprefixed launching
   // project, whose URL names none.
   const { slug: urlSlug } = useParams()
-  const scope: PhoneScope | null = onConsole ? CONSOLE_SCOPE : (urlSlug ?? board?.projectSlug ?? null)
+  const scope: HomeScope | null = onConsole ? CONSOLE_SCOPE : (urlSlug ?? board?.projectSlug ?? null)
   useEffect(() => {
-    if (scope) rememberPhoneScope(scope)
+    if (scope) rememberHomeScope(scope)
   }, [scope])
   const [tab, setTabState] = useState<Tab>(() => (keptTab && keptTab.scope === scope ? keptTab.tab : "queue"))
   useEffect(() => {
@@ -779,7 +779,7 @@ export function MobileBoard() {
  * that project's board on its Queue, All projects the Console's; the checked one goes back to this
  * board's Queue rather than reloading it.
  */
-function ProjectsTab({ current, onPickCurrent }: { current: PhoneScope | undefined; onPickCurrent: () => void }) {
+function ProjectsTab({ current, onPickCurrent }: { current: HomeScope | undefined; onPickCurrent: () => void }) {
   const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
   const counts = useProjectCounts()
   if (!registry.data) return <EmptyBand label={registry.error ? `Could not read the project registry: ${String(registry.error)}` : "Loading…"} />
