@@ -411,15 +411,25 @@ function EmptyBand({ label }: { label: string }) {
 /**
  * A section of the Working tab: its band's name and count, the kit's group header (13px, sentence case,
  * muted), then a full-width hairline over its rows.
+ *
+ * THE HEADER STICKS under the board's fixed header until the next section's pushes it off, so a long
+ * Running or Snoozed list still says which band you are scrolling through. It carries its own hairline
+ * and the bottom bar's fill (the page's at 92% under a blur), so a row passing under it reads as a shape
+ * and never as text. The 16px above it is split: 6px on the section, which scrolls away, and 10px inside
+ * the header, so a stuck header is 10px shorter than the gap it leaves between two unstuck ones. Under
+ * the chrome layer (lib/layers.ts: the page's own sticky headers stay ≤ 20).
  */
 function WorkingSection({ id, label, count, children }: { id: string; label: string; count: number; children: React.ReactNode }) {
   return (
-    <section data-mobile-working-section={id}>
-      <div className="flex items-baseline gap-1.5 px-4 pb-1.5 pt-4">
+    <section data-mobile-working-section={id} className="pt-1.5">
+      <div
+        data-mobile-section-header
+        className="sticky z-10 flex items-baseline gap-1.5 border-b border-border/70 px-4 pb-1.5 pt-2.5 backdrop-blur-[20px] backdrop-saturate-150"
+        style={{ top: UNDER_HEADER, background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
+      >
         <h2 className="m-0 text-[13px] font-medium text-muted">{label}</h2>
         <span className="text-[12.5px] font-medium tabular-nums text-faint">{count}</span>
       </div>
-      <div className="h-px bg-border/70" />
       {children}
     </section>
   )
@@ -438,7 +448,12 @@ const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[
 // its bottom by the same sum, so its last row scrolls clear of the bar.
 const BAR_SLOTS_PX = 49
 const BAR_PX = BAR_SLOTS_PX + 1
-const HEADER_PX = 56 + 1
+// THE HEADER'S MEASURE: a 56px row and a hairline under it, below the status bar's inset. The header's
+// row is drawn at this height, the list pads its top by the sum, and a Working section's header sticks at
+// it, so the three cannot drift apart (mobileStickySections.e2e.test.ts checks the painted edges agree).
+const HEADER_ROW_PX = 56
+const HEADER_PX = HEADER_ROW_PX + 1
+const UNDER_HEADER = `calc(${HEADER_PX}px + env(safe-area-inset-top))`
 
 // THE HEADER'S BUTTONS REACH ITS EDGES. Back and the gear are 44px circles in the 56px row, so a tap 6px
 // above or below either hit nothing until 2026-11-30. Each now takes the row's full height through a
@@ -633,7 +648,7 @@ export function MobileBoard() {
           top of the viewport, and no headless shot has that inset — so this is a defect no screenshot
           here can show and every real device would. */}
       <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]`}>
-        <div className="flex h-[56px] items-center gap-0.5 pr-0.5">
+        <div className="flex items-center gap-0.5 pr-0.5" style={{ height: HEADER_ROW_PX }}>
           {allDone ? (
             <button
               type="button"
@@ -699,7 +714,7 @@ export function MobileBoard() {
         data-mobile-board-list={listKey}
         className="flex min-h-dvh flex-col"
         style={{
-          paddingTop: `calc(${HEADER_PX}px + env(safe-area-inset-top))`,
+          paddingTop: UNDER_HEADER,
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
         }}
       >
