@@ -59,7 +59,7 @@ export function ShortcutSheetBody({ context, onClose }: { context: ShortcutConte
               {shortcuts.map((entry) => (
                 <li key={entry.id} data-shortcut={entry.id} className="flex items-center gap-3 py-[5px]">
                   {/* `-translate-y-px`: `items-center` centers the label's 17px line on the keycap's box, which put
-                      its cap band 1.1px below the cap's face (the face sits 0.5px above the box's centre, over
+                      its cap band 1.1px below the cap's face (the face sits 0.5px above the box's center, over
                       the 2px bottom lip) and 1.5px below the keycaps' glyphs, on every row (sans, 12.5px, measured
                       2026-11-30). A whole pixel, because text lands on whole pixels. */}
                   <span className="min-w-0 flex-1 -translate-y-px text-[12.5px] leading-[17px] text-fg/90">{entry.label}</span>
