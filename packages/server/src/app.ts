@@ -256,8 +256,8 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     return c.body(Readable.toWeb(stream) as ReadableStream<Uint8Array>, r.status, localImageHeaders(r))
   })
 
-  // A local file's bytes — a PDF inline for the reader's PDF view, anything else as a download for a
-  // phone — behind the readers' own openable roots (local-file.ts resolveServedLocalFile). One 404 for
+  // A local file's bytes — a PDF inline for the reader's PDF view, an HTML page as a sandboxed tab of
+  // its own, anything else as a download for a phone — behind the readers' own openable roots (local-file.ts resolveServedLocalFile). One 404 for
   // every refusal, so the route says nothing about what exists outside the gate. No byte ranges: the
   // PDF viewer reads the whole document off the navigation, and a download wants the whole file.
   app.get(frizzRoute("/local-file"), (c) => {

@@ -7,7 +7,9 @@ import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { CONSOLE_SCOPE, type PhoneScope } from "../lib/phoneScope.ts"
+import { useLongPress } from "../lib/longPress.ts"
 import { AddProjectDialog } from "./AddProjectDialog.tsx"
+import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { ProjectSquare, warmProjectPicker } from "./ProjectRail.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
@@ -74,40 +76,68 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
     e.preventDefault()
     onPickCurrent()
   }
+  const sheet = useProjectSheet(home)
   return (
+    <>
     <ul className="m-0 list-none p-0">
       <MobileAddProjectRow />
       <MobileAllProjectsRow projects={projects} counts={counts} current={current === CONSOLE_SCOPE} onClick={pickCurrent(CONSOLE_SCOPE)} />
-      {projects.map((project) => {
-        const c = counts?.[project.id]
-        return (
-          <li key={project.id}>
-            <Link
-              to={projectHref(project.slug)}
-              onClick={pickCurrent(project.slug)}
-              data-mobile-project-row={project.slug}
-              aria-current={current === project.slug ? "page" : undefined}
-              className={`flex min-h-[62px] items-center gap-3 border-b border-border/70 px-[18px] py-2 active:bg-hover ${project.stale ? "opacity-60" : ""}`}
-            >
-              <span className={`shrink-0 ${project.stale ? "grayscale" : ""}`}>
-                <ProjectSquare project={project} size={ROW_ICON} />
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-[15.5px] font-medium leading-[20px] text-fg">{project.name}</span>
-                {/* A path keeps its END, the folder that tells it from its neighbours: the box runs right
-                    to left so the ellipsis lands on the left, and the isolate keeps the path itself
-                    left to right. Cut at the end, five projects under one parent read as one line. */}
-                <span className={`truncate font-mono-keep text-[12.5px] leading-[17px] text-muted ${project.stale ? "" : "text-left [direction:rtl]"}`} title={project.path}>
-                  {project.stale ? "Directory is missing" : <bdi>{shortPath(project.path, home)}</bdi>}
-                </span>
-              </span>
-              <RowCounts asks={c?.asks ?? 0} running={c?.running ?? 0} />
-              {current === project.slug ? <CurrentCheck /> : null}
-            </Link>
-          </li>
-        )
-      })}
+      {projects.map((project) => (
+        <ProjectRow
+          key={project.id}
+          project={project}
+          home={home}
+          counts={counts?.[project.id]}
+          current={current === project.slug}
+          onClick={pickCurrent(project.slug)}
+          onLongPress={sheet.open}
+        />
+      ))}
     </ul>
+    {sheet.element}
+    </>
+  )
+}
+
+/**
+ * One project's row. A long-press opens the project's sheet (MobileProjectActionsSheet): its icon, its
+ * name, deleting it — what the desktop keeps in the project's dropdown.
+ */
+function ProjectRow({ project, home, counts, current, onClick, onLongPress }: {
+  project: ProjectCard
+  home: string | undefined
+  counts: ProjectRailCounts | undefined
+  current: boolean
+  onClick: (e: React.MouseEvent) => void
+  onLongPress: ((project: ProjectCard) => void) | null
+}) {
+  const press = useLongPress(() => onLongPress?.(project))
+  return (
+    <li>
+      <Link
+        to={projectHref(project.slug)}
+        onClick={onClick}
+        {...(onLongPress ? press : {})}
+        data-mobile-project-row={project.slug}
+        aria-current={current ? "page" : undefined}
+        className={`flex min-h-[62px] select-none items-center gap-3 border-b border-border/70 px-[18px] py-2 [-webkit-touch-callout:none] active:bg-hover ${project.stale ? "opacity-60" : ""}`}
+      >
+        <span className={`shrink-0 ${project.stale ? "grayscale" : ""}`}>
+          <ProjectSquare project={project} size={ROW_ICON} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[15.5px] font-medium leading-[20px] text-fg">{project.name}</span>
+          {/* A path keeps its END, the folder that tells it from its neighbours: the box runs right
+              to left so the ellipsis lands on the left, and the isolate keeps the path itself
+              left to right. Cut at the end, five projects under one parent read as one line. */}
+          <span className={`truncate font-mono-keep text-[12.5px] leading-[17px] text-muted ${project.stale ? "" : "text-left [direction:rtl]"}`} title={project.path}>
+            {project.stale ? "Directory is missing" : <bdi>{shortPath(project.path, home)}</bdi>}
+          </span>
+        </span>
+        <RowCounts asks={counts?.asks ?? 0} running={counts?.running ?? 0} />
+        {current ? <CurrentCheck /> : null}
+      </Link>
+    </li>
   )
 }
 

@@ -24,6 +24,9 @@ test("the page-level hosts are mounted by PageHosts alone, and once, by the rout
   for (const host of ["<Toaster", "<LightboxHost", "<GithubHovercards"]) {
     assert.deepEqual(filesWith(host), ["components/PageHosts.tsx"], `${host} is PageHosts' to mount`)
   }
+  // The keyboard's pan guard covers every text box on every page from here; a second copy on one
+  // surface would cancel the same drag twice and drift from this one.
+  assert.deepEqual(filesWith("useKeyboardPanGuard("), ["components/PageHosts.tsx", "lib/touchPanGuard.ts"])
   assert.deepEqual(filesWith("<PageHosts"), ["routes.tsx"])
   // One, in the layout around the grid, the boards and a phone's full-screen thread page.
   assert.equal((sources.get("routes.tsx")!.match(/<PageHosts \/>/g) ?? []).length, 1)
