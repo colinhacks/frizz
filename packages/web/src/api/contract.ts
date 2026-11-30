@@ -132,6 +132,8 @@ import type {
   ProjectRailCounts,
   ThreadLocation,
   DirectoryPickResult,
+  FolderListing,
+  FolderRow,
   AddOwnPrWatchInput,
   AddOwnCommandWatchInput,
   AddOwnCommandWatchResult,
@@ -445,6 +447,10 @@ export interface Api {
   // Builds that picker ahead of the click, so the click only has to show it (macOS; `false` elsewhere).
   projectPickWarm(input: Record<never, never>): Promise<{ warming: boolean }>
   projectAdd(input: { path: string }): Promise<ProjectCard>
+  // Where no picker opens, the add dialog browses instead: a folder's subfolders (home when no path),
+  // and the repositories worth offering first. Names only; full control, as the add is.
+  projectFolders(input: { path?: string }): Promise<FolderListing>
+  projectFolderSuggestions(): Promise<FolderRow[]>
   // The rail's squares. `projectIconSet` takes base64 from a browser file input (the bytes land in the
   // project's state dir, never in its working tree); clearing hands the square back to the automatic
   // scan, which is also what draws it in the first place — see server/project-icon.ts.
@@ -622,6 +628,8 @@ export const PROCEDURES = {
   projectPick: "mutation",
   projectPickWarm: "mutation",
   projectAdd: "mutation",
+  projectFolders: "query",
+  projectFolderSuggestions: "query",
   projectsReorder: "mutation",
   projectRemove: "mutation",
   projectsRailCounts: "query",
