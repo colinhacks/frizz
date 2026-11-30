@@ -38,7 +38,8 @@ When the maintainer says "cut a patch" or "cut a release", this is the whole job
 Browser QA is for the changes where a browser is what actually settles the question, not for every diff
 that happens to touch a `.tsx` file. Judge the change in front of you.
 
-**Drive it in Chrome, and carry the evidence in your handoff** (inspected screenshots, console/page-error
+**Drive it in Chrome, and carry the evidence in your handoff** (inspected before/after screenshots,
+placed directly under the verdict line as `FRIZZ.md` § The final write-up lays out; the console/page-error
 check, the optical-review result, explicit browser-cleanup confirmation) when the change is: a new or
 restructured surface, layout or interaction flow; anything judged OPTICALLY — spacing, alignment, colour,
 truncation, a glyph beside text; behaviour you cannot predict from the code alone (live state, timing,
