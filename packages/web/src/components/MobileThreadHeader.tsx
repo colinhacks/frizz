@@ -4,7 +4,7 @@ import { useThreadSnapshot, useTranscript } from "../hooks.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
-import { backOutOfThread } from "../lib/router.ts"
+import { appPushedCurrentEntry } from "../lib/router.ts"
 import { leaveFiledThread } from "../lib/mobileTriage.ts"
 import { useShownTitle } from "../lib/pendingRename.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -27,8 +27,7 @@ import { ThreadActionsSheet, useModelEffortLabel } from "./MobileThreadActionsSh
 // the desktop ×'s close here instead REPLACED the thread's entry with the board, which left two board
 // entries in a row, so the next Back did nothing visible. Only a thread that arrived by a cold link (the
 // entry the document loaded on — nothing of ours below it) closes the ×'s way and lands on the board.
-// A pop that lands on another entry for this same thread (a layer's entry nothing owns any more) steps
-// back again, so one press always leaves the thread. See `backOutOfThread` in lib/router.
+// See `appPushedCurrentEntry` in lib/router.
 //
 // It does NOT take the drawer's initial focus the way × did (`data-dialog-initial-focus`): a
 // programmatically focused button matches :focus-visible, so the page opened with a lit circle around ←.
@@ -78,7 +77,10 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
         type="button"
         aria-label="Back"
         data-mobile-thread-back
-        onClick={() => backOutOfThread(slug, onClose)}
+        onClick={() => {
+          if (appPushedCurrentEntry()) history.back()
+          else onClose()
+        }}
         className="flex size-11 shrink-0 items-center justify-center rounded-full text-fg/90 outline-none active:bg-hover focus-visible:bg-hover"
       >
         <ArrowLeft size={21} strokeWidth={2.1} />

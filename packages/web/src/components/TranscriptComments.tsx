@@ -197,17 +197,6 @@ function useRangeAnchor(read: () => Range | null) {
 const COARSE = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches
 const HOVER_CLOSE_MS = 180
 const FLASH_MS = 1600
-// How far from a selected passage a finger can land and still be on it: a selection handle hangs about
-// this far past the passage's ends, and a fingertip is about this wide.
-const HANDLE_REACH = 32
-
-/** Whether a point is on a range's lines, or within a handle's reach of them. */
-function nearRange(range: Range, x: number, y: number): boolean {
-  for (const box of range.getClientRects()) {
-    if (x >= box.left - HANDLE_REACH && x <= box.right + HANDLE_REACH && y >= box.top - HANDLE_REACH && y <= box.bottom + HANDLE_REACH) return true
-  }
-  return false
-}
 
 // THE CARD IS A NOTE IN THE MARGIN where the window has room for one: beside the passage, right of the
 // thread's column, over the artifacts rail when that is showing (maintainer 2026-11-18: "floating to the
@@ -365,10 +354,14 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     }
   }, [live, root, paint])
 
-  // THE COMMENT BUTTON follows the selection, once the pointer that made it is up. A long press that
-  // turns into a text selection on a touch screen ends in `pointercancel`, not `pointerup`: the
-  // browser's own selection gesture takes the touch over. Without it the press read as still selecting,
-  // the button never showed, and it then appeared on the next tap, which was the tap meant to clear it.
+  // THE COMMENT BUTTON follows the selection, once the drag that is making it is over.
+  //
+  // A FINGER MAKES NO SUCH DRAG, so its press never hides the button. The browser's own long press and
+  // handles make a touch selection, and an iPhone's handle sends a `pointerdown` with neither `pointerup`
+  // nor `pointercancel` after it, so a button hidden on the press stayed hidden. Hiding it also cost the
+  // TAP: Safari drops a tap whose press changed the page, so while a passage was selected, the button going
+  // and coming back left every tap dead, with nothing clicked and the selection still there. Left alone,
+  // what a tap clears and what a scroll keeps are the browser's own (iOS 27 Safari, 2026-11-30).
   useEffect(() => {
     if (!root || !controller) return
     const read = () => {
@@ -377,7 +370,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
       setSelected((was) => (was && next && was.sourceId === next.sourceId && was.start === next.start && was.end === next.end ? was : next))
     }
     const down = (event: PointerEvent) => {
-      if (event.button === 0 && root.contains(event.target as Node)) setSelecting(true)
+      if (event.pointerType !== "touch" && event.button === 0 && root.contains(event.target as Node)) setSelecting(true)
     }
     const up = () => {
       setSelecting(false)
@@ -394,47 +387,6 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
       document.removeEventListener("pointercancel", up, true)
     }
   }, [root, controller])
-
-  // A TOUCH AWAY FROM A SELECTION CLEARS IT. A phone has no click into empty space to drop a selection,
-  // and a tap on a control did not reliably clear one either, so a passage selected in the transcript
-  // stayed selected, with the browser's handles and menu over it, while the reader tapped around it.
-  // A finger that lands on the passage, or within reach of its ends, is left alone: that is the reader
-  // dragging a handle or pressing the passage for the browser's menu. The Comment button and card count
-  // as part of the passage. The press is read where it lands, and the selection cleared when that finger
-  // lifts, before the click it makes, so the tapped control still takes the tap. A finger that pans
-  // instead ends in `pointercancel` and leaves the selection alone: a phone keeps a selection while the
-  // reader scrolls, and so does this.
-  useEffect(() => {
-    if (!root) return
-    let away: number | null = null
-    const down = (event: PointerEvent) => {
-      away = null
-      if (event.pointerType !== "touch") return
-      const selection = window.getSelection()
-      if (!selection || selection.isCollapsed || !selection.rangeCount) return
-      const range = selection.getRangeAt(0)
-      if (!root.contains(range.commonAncestorContainer)) return
-      if (event.target instanceof Element && event.target.closest(`[${COMMENT_UI_ATTR}]`)) return
-      if (nearRange(range, event.clientX, event.clientY)) return
-      away = event.pointerId
-    }
-    const up = (event: PointerEvent) => {
-      if (event.pointerId !== away) return
-      away = null
-      window.getSelection()?.removeAllRanges()
-    }
-    const cancel = (event: PointerEvent) => {
-      if (event.pointerId === away) away = null
-    }
-    document.addEventListener("pointerdown", down, true)
-    document.addEventListener("pointerup", up, true)
-    document.addEventListener("pointercancel", cancel, true)
-    return () => {
-      document.removeEventListener("pointerdown", down, true)
-      document.removeEventListener("pointerup", up, true)
-      document.removeEventListener("pointercancel", cancel, true)
-    }
-  }, [root])
 
   const startDraft = useCallback((from: Selected) => {
     setDraft(from)

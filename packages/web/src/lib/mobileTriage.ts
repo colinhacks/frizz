@@ -1,6 +1,7 @@
 import { boardQueuedThread, type CompletionHold, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
+import { afterBack } from "./backDismiss.ts"
 import { appPushedCurrentEntry, boardThreadHref, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
 import { displayTitle, needsAction, orderQueue, partitionActive, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
@@ -94,7 +95,7 @@ export function leaveFiledThread(slug: string): void {
   const threads = (store.board?.threads ?? []) as ThreadView[]
   const next = nextThreadNeedingYou(threads, slug)
   if (appPushedCurrentEntry()) {
-    if (next) window.addEventListener("popstate", () => setTimeout(() => openThread(next.id), 0), { once: true })
+    if (next) afterBack(() => setTimeout(() => openThread(next.id), 0))
     history.back()
     return
   }

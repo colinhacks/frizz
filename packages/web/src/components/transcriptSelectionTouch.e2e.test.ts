@@ -1,20 +1,21 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// A SELECTION ON A PHONE (components/TranscriptComments.tsx): a touch away from a passage selected in the
-// transcript clears it, a touch on the passage or a handle's reach of it keeps it, and a long press that
-// ends in `pointercancel` (the browser's selection gesture taking the touch over) still shows Comment.
+// A SELECTION ON A PHONE (components/TranscriptComments.tsx). The browser makes a touch selection and
+// decides what a tap or a scroll does to it; the Comment button only has to keep out of the way.
 //
-// The touches are dispatched as pointer events rather than tapped, so what clears the selection is the
-// layer's own handler and not the browser's default for a tap, which differs between engines.
+// Safari is what it got in the way of, and no headless browser here is Safari (the iPhone readings are in
+// the layer's own comment). What these pin is the cause, which any engine shows: a finger's press must not
+// take the button away, since Safari drops a tap whose press changed the page, and the button must not
+// wait for an end event, since an iPhone's handle sends none.
 //
 // An isolated adhoc-stack seeded by scripts/seed-done-thread.mjs. Never point at a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port>        (prints the board url and the sandbox HOME)
 //   nub scripts/seed-done-thread.mjs --home=<HOME> --port=<port>
-//   FRIZZ_SELECTION_TOUCH_E2E_URL=http://127.0.0.1:<port>/project/<slug> nub --test <this file>
+//   FRIZZ_SELECTION_TOUCH_E2E_URL=http://127.0.0.1:<port>/project/<slug> nub run test <this file>
 const url = process.env.FRIZZ_SELECTION_TOUCH_E2E_URL
 
-test("a touch away from a transcript selection clears it, and a long press still offers Comment", { skip: !url, timeout: 120_000 }, async () => {
+test("a finger's press leaves the Comment button and the selection to the browser", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -24,59 +25,84 @@ test("a touch away from a transcript selection clears it, and a long press still
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await page.goto(`${url}?thread=done-thread`, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-commentable]", { visible: true })
+    await page.$eval("[data-commentable]", (el) => el.scrollIntoView({ block: "start" }))
+    const cdp = await page.createCDPSession()
 
-    // A word range in the first agent message, the way a long press leaves it, then the press ending.
-    const select = (end: "pointerup" | "pointercancel") => page.evaluate((end) => {
-      const message = document.querySelector("[data-commentable]")!
-      const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT)
+    /** Select `length` characters of the first agent message's first long line, as a long press or a handle does. */
+    const select = (length: number) => page.evaluate((length) => {
+      const walker = document.createTreeWalker(document.querySelector("[data-commentable]")!, NodeFilter.SHOW_TEXT)
       let node: Node | null
       while ((node = walker.nextNode())) if (node.textContent!.trim().length > 20) break
       const range = document.createRange()
       range.setStart(node!, 0)
-      range.setEnd(node!, 15)
-      const box = range.getBoundingClientRect()
-      message.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: box.x + 4, clientY: box.y + 4 }))
+      range.setEnd(node!, length)
       getSelection()!.removeAllRanges()
       getSelection()!.addRange(range)
-      document.dispatchEvent(new PointerEvent(end, { bubbles: true, pointerType: "touch" }))
+      const box = range.getBoundingClientRect()
       return { x: box.x, y: box.y, right: box.right, bottom: box.bottom }
-    }, end)
-    const touch = (selector: string, x: number, y: number) => page.evaluate((selector, x, y) => {
-      document.querySelector(selector)!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: x, clientY: y }))
-      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", clientX: x, clientY: y }))
-    }, selector, x, y)
+    }, length)
+    /** One pointer event on the passage, as the page hears it. */
+    const pointer = (type: string, pointerType: string) => page.evaluate((type, pointerType) => {
+      document.querySelector("[data-commentable]")!.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType, button: 0, clientX: 40, clientY: 700 }))
+    }, type, pointerType)
+    const frames = () => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 60)))))
+    const comment = () => page.$("[data-comment-button]").then(Boolean)
     const selected = () => page.evaluate(() => String(getSelection()))
+    const commentShows = () => page.waitForSelector("[data-comment-button]", { visible: true })
+    const commentGone = () => page.waitForFunction(() => !document.querySelector("[data-comment-button]"))
+    const clear = async () => {
+      await page.evaluate(() => getSelection()!.removeAllRanges())
+      await commentGone()
+    }
 
-    // A long press ends in pointercancel: Comment shows all the same.
-    const box = await select("pointercancel")
-    await page.waitForSelector("[data-comment-button]", { visible: true })
+    // A press anywhere in the thread, while a passage is selected, draws nothing and removes nothing.
+    await select(15)
+    await commentShows()
+    await pointer("pointerdown", "touch")
+    await frames()
+    assert.equal(await comment(), true, "a finger's press leaves the Comment button where it was")
+    await pointer("pointerup", "touch")
 
-    // A touch on the passage, or just past its end where a handle hangs, keeps it.
-    await touch("[data-commentable]", box.x + 6, box.y + 6)
-    assert.notEqual(await selected(), "", "a touch on the passage keeps it")
-    await touch("[data-commentable]", box.right + 20, box.bottom + 10)
-    assert.notEqual(await selected(), "", "a touch within a handle's reach keeps it")
+    // An iPhone's handle: a pointerdown, the selection moving, and no end event at all.
+    await clear()
+    await select(8)
+    await commentShows()
+    await pointer("pointerdown", "touch")
+    await select(15)
+    await frames()
+    assert.equal(await comment(), true, "a dragged handle leaves Comment on the passage it selected")
 
-    // A finger that lands away from the passage and then pans the transcript ends in pointercancel: the
-    // browser took the touch for a scroll, and the selection stays, as a phone keeps it while scrolling.
-    const header = await page.$eval("[data-mobile-thread-header]", (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
-    await page.evaluate((x, y) => {
-      document.querySelector("[data-mobile-thread-header]")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: x, clientY: y }))
-      document.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch", clientX: x, clientY: y }))
-    }, header.x, header.y)
-    assert.notEqual(await selected(), "", "a touch that becomes a scroll keeps it")
+    // A mouse's drag does hide it, until whichever end event comes.
+    for (const end of ["pointerup", "pointercancel"]) {
+      await clear()
+      await select(15)
+      await commentShows()
+      await pointer("pointerdown", "mouse")
+      await commentGone()
+      await pointer(end, "mouse")
+      await commentShows()
+    }
 
-    // A tap on the header, far from the passage, clears it, and Comment goes with it.
-    await touch("[data-mobile-thread-header]", header.x, header.y)
-    assert.equal(await selected(), "", "a touch away from the passage clears it")
-    await page.waitForFunction(() => !document.querySelector("[data-comment-button]"))
-
-    // A mouse is not a finger: a desktop click keeps the browser's own rules.
-    await select("pointerup")
-    await page.evaluate((x, y) => {
-      document.querySelector("[data-mobile-thread-header]")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", clientX: x, clientY: y }))
-    }, header.x, header.y)
-    assert.notEqual(await selected(), "", "a mouse press is left to the browser")
+    // Real touches, which the browser acts on itself: a scroll keeps the passage and its Comment, a tap
+    // elsewhere drops both.
+    const touch = async (x: number, y: number, to?: { x: number; y: number }) => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+      for (let i = 1; to && i <= 8; i++) {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (to.x - x) * i / 8, y: y + (to.y - y) * i / 8 }] })
+        await new Promise((r) => setTimeout(r, 16))
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    }
+    await clear()
+    const box = await select(15)
+    await commentShows()
+    await touch(box.x + 200, box.bottom + 160, { x: box.x + 200, y: box.bottom + 80 })
+    await frames()
+    assert.notEqual(await selected(), "", "a scroll keeps the passage")
+    assert.equal(await comment(), true, "and its Comment button")
+    await touch(box.x + 200, box.bottom + 160)
+    await commentGone()
+    assert.equal(await selected(), "", "a tap elsewhere drops the passage")
 
     assert.deepEqual(errors, [])
   } finally {
