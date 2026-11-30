@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
-import { useQuery } from "@tanstack/react-query"
 import { Check } from "lucide-react"
 import { useNavigate } from "react-router"
 import { store, openThread, openNewThread, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
@@ -14,6 +13,7 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 import { KeyHint } from "./Tooltip.tsx"
 import { projectHref, projectSlug } from "../lib/base-path.ts"
 import { railOrder } from "../lib/projectRail.ts"
+import { useProjectsList } from "../lib/projectsQueries.ts"
 import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 
@@ -32,7 +32,7 @@ export function CommandPalette() {
   // THE RAIL'S LIST, IN THE RAIL'S ORDER (ProjectRail.tsx, lib/projectRail.ts railOrder), so the palette's
   // projects read top to bottom as the squares do. A project whose directory is gone is left out, as the
   // crumb's menu leaves it out (ProjectCrumb.tsx): the grid is where one is reopened or forgotten.
-  const projectList = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const projectList = useProjectsList()
   const ordered = railOrder(projectList.data ?? [])
   // The launching project is served unprefixed, so its path names no slug; the board carries it.
   const currentProject = board?.projectSlug ?? projectSlug()

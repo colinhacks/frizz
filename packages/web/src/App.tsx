@@ -1,11 +1,11 @@
 import { useEffect, useRef } from "react"
-import { useQuery } from "@tanstack/react-query"
 import { useNavigate } from "react-router"
 import { useSnapshot } from "valtio"
 import { closeGithubPicker, openGithubPicker, store, pushDrawer, resolveRoutedThread, topDrawer, topThreadSlug, showToast, toastShowing } from "./store.ts"
 import { useBoard, useBoardIsEmpty } from "./hooks.ts"
 import { closeDrawerAnimated } from "./lib/overlays.ts"
 import { pageHasScrollRange, pageScrollY } from "./lib/pageScrollLock.ts"
+import { useProjectsList } from "./lib/projectsQueries.ts"
 import { captureReaderPin, readerPinDrift } from "./lib/readerPin.ts"
 import { startRouter } from "./lib/router.ts"
 import { CONSOLE_MIRROR, nextSidebarPresence, readSidebarMirror, writeSidebarMirror, type SidebarPresence } from "./lib/sidebarPresence.ts"
@@ -31,7 +31,6 @@ import { ErrorBoundary } from "./components/ErrorBoundary.tsx"
 import { PageFrame } from "./components/PageFrame.tsx"
 import { FrizzLoader } from "./components/FrizzLoader.tsx"
 import { ShortcutSheet } from "./components/ShortcutSheet.tsx"
-import { rpc } from "./api/rpc.ts"
 import { projectHref } from "./lib/base-path.ts"
 import { isAppWindow, useAppWindow } from "./lib/displayMode.ts"
 import { projectChordTarget } from "./lib/projectRail.ts"
@@ -171,7 +170,7 @@ export function App() {
   // DELETED when the sidebar went mouse-only: the queue is always visible, clicking a row opens its
   // drawer, and a composer's Esc simply blurs it. No virtual focus, no zombie states.)
   // The project list the rail draws, for ⌘1–⌘9: the same query, so the Nth square and ⌘N are one project.
-  const projects = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const projects = useProjectsList()
   const projectsRef = useRef(projects.data)
   projectsRef.current = projects.data
   useEffect(() => {
