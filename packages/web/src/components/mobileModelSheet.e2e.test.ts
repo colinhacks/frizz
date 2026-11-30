@@ -232,6 +232,45 @@ for (const size of [{ width: 375, height: 667 }, { width: 390, height: 844 }]) {
   })
 }
 
+// A headless browser has no software keyboard, so this one stands in for it the way the phones report it
+// (lib/keyboardInset.ts): the visual viewport loses its bottom 300px and the layout viewport does not.
+// It pins the sheet's reaction, not the phones' own behavior.
+test("with the keyboard up, the search field and the matches stay in the visible band", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage(`${LARGE}&selected=opencode`, { width: 375, height: 667 })
+  try {
+    await openSheet(page)
+    await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row]").length === 80)
+    await page.evaluate(() => {
+      const viewport = Object.assign(new EventTarget(), { offsetTop: 0, height: innerHeight - 300, width: innerWidth, scale: 1 })
+      Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport })
+    })
+    await page.tap("[data-mobile-model-search]")
+    await page.keyboard.type("gpt")
+    await page.waitForFunction(() => !document.querySelector("[data-mobile-model-footer]"))
+    const band = await page.evaluate(() => {
+      const visibleBottom = innerHeight - 300
+      const sheet = document.querySelector("[data-mobile-model-sheet]")!.getBoundingClientRect()
+      const search = document.querySelector("[data-mobile-model-search]")!.getBoundingClientRect()
+      const list = document.querySelector<HTMLElement>("[data-mobile-model-list]")!
+      const firstRow = list.querySelector("[data-mobile-model-row]")!.getBoundingClientRect()
+      return {
+        sheetTopVisible: sheet.top >= 0,
+        searchAbove: search.bottom <= visibleBottom,
+        listEndsAtKeyboard: Math.abs(list.getBoundingClientRect().bottom - visibleBottom) <= 1,
+        firstRowAbove: firstRow.bottom <= visibleBottom,
+        listAtTop: list.scrollTop === 0,
+      }
+    })
+    assert.deepEqual(band, { sheetTopVisible: true, searchAbove: true, listEndsAtKeyboard: true, firstRowAbove: true, listAtTop: true })
+    // The keyboard going away brings the footer back.
+    await page.$eval("[data-mobile-model-search]", (el) => (el as HTMLInputElement).blur())
+    await page.waitForSelector("[data-mobile-model-footer]")
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
 test("a running thread's picker, with one provider, draws no tabs and keeps the upgrade note above the effort", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage("view=thread&state=available", { width: 375, height: 667 })
   try {

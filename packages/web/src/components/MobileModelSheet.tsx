@@ -324,7 +324,9 @@ export function MobileModelSheet({
     // Headers only sort a list of SEVERAL providers, as on the desktop: with one they would repeat the tab.
     // Decided on the whole list, so a search that narrows to one provider keeps its header.
     const headed = sectionsOf(listed).filter((section) => section.label).length > 1
-    const note = group.signedOut || group.experimental
+    // The note steps aside while the keyboard is up, with the title, the strip and the footer: at 375x667
+    // the band above a keyboard holds two and a half rows once all of them are drawn.
+    const note = (group.signedOut || group.experimental) && !typingUp
     return (
       <>
         {(note || searchable) && (
@@ -338,13 +340,18 @@ export function MobileModelSheet({
               </div>
             )}
             {searchable && (
-              <label className={`flex h-[40px] items-center gap-2 rounded-[12px] border border-border-strong bg-bg px-3 focus-within:border-fg/40 ${note ? "mt-2" : ""}`}>
+              <label className={`flex h-[40px] items-center gap-1.5 rounded-[12px] border border-border-strong bg-bg px-3 focus-within:border-fg/40 ${note ? "mt-2" : ""}`}>
                 <Search aria-hidden size={16} className="shrink-0 text-muted" />
                 <input
                   type="search"
                   data-mobile-model-search={group.id}
                   value={query}
-                  onChange={(event) => setQueries((previous) => ({ ...previous, [group.id]: event.target.value }))}
+                  onChange={(event) => {
+                    setQueries((previous) => ({ ...previous, [group.id]: event.target.value }))
+                    // A new query is a new list: start it at its top, or a scroll kept from the long list
+                    // leaves the short one scrolled past its first section under a stuck header.
+                    if (panelScrollRef.current) panelScrollRef.current.scrollTop = 0
+                  }}
                   onFocus={() => setTyping(true)}
                   onBlur={() => setTyping(false)}
                   // Return closes the keyboard: the matches are already listed under the field.
@@ -364,7 +371,10 @@ export function MobileModelSheet({
                     type="button"
                     aria-label="Clear search"
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => setQueries((previous) => ({ ...previous, [group.id]: "" }))}
+                    onClick={() => {
+                      setQueries((previous) => ({ ...previous, [group.id]: "" }))
+                      if (panelScrollRef.current) panelScrollRef.current.scrollTop = 0
+                    }}
                     className="-mr-1.5 flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full text-muted active:bg-hover"
                   >
                     <X aria-hidden size={16} />
@@ -463,7 +473,7 @@ export function MobileModelSheet({
           } ${shown ? "translate-y-0" : "translate-y-full"}`}
         >
           <div className="mx-auto mt-[10px] h-[4px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <RadixDialog.Title className="shrink-0 px-[18px] pb-2 pt-3 text-[16px] font-semibold text-fg">Model</RadixDialog.Title>
+          <RadixDialog.Title className={typingUp ? "sr-only" : "shrink-0 px-[18px] pb-2 pt-3 text-[16px] font-semibold text-fg"}>Model</RadixDialog.Title>
           {recents.length > 0 && !typingUp && (
             <div data-mobile-model-recent className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-[18px] pb-3 scrollbar-none">
               <span className="mr-1 shrink-0 text-[13px] text-muted">Recent</span>
@@ -489,8 +499,8 @@ export function MobileModelSheet({
           >
             {/* One group (a running thread's picker holds only its own backend) needs no tabs. */}
             {groups.length > 1 && (
-              <div ref={tabTrackRef} className="shrink-0 overflow-x-auto px-[18px] pb-2.5 scrollbar-none">
-                <RadixTabs.List aria-label="Provider" className="flex w-full min-w-max gap-[2px] rounded-full border border-border bg-panel-2 p-[3px]">
+              <div ref={tabTrackRef} className={`shrink-0 overflow-x-auto px-[18px] pb-2.5 scrollbar-none ${typingUp ? "pt-3" : ""}`}>
+                <RadixTabs.List aria-label="Provider" className="flex w-full min-w-max rounded-full border border-border bg-panel-2 p-[3px]">
                   {groups.map((group) => (
                     <RadixTabs.Trigger
                       key={group.id}
@@ -499,7 +509,7 @@ export function MobileModelSheet({
                       // The provider of the CHECKED model, when it is not the tab on show: the footer's
                       // effort belongs to it, and this says where to find its row.
                       data-checked-provider={draft.provider === group.id ? "" : undefined}
-                      className="relative h-[32px] flex-1 shrink-0 whitespace-nowrap rounded-full px-[10px] text-[13px] font-medium text-muted outline-none transition-colors focus-visible:ring-2 focus-visible:ring-fg/40 data-[state=active]:bg-elevated data-[state=active]:text-fg data-[state=active]:shadow-sm data-[state=active]:shadow-shadow-ink/20"
+                      className="relative h-[32px] flex-auto shrink-0 whitespace-nowrap rounded-full px-[9px] text-[13px] font-medium text-muted outline-none transition-colors focus-visible:ring-2 focus-visible:ring-fg/40 data-[state=active]:bg-elevated data-[state=active]:text-fg data-[state=active]:shadow-sm data-[state=active]:shadow-shadow-ink/20"
                     >
                       {group.label}
                     </RadixTabs.Trigger>
