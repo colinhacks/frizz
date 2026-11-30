@@ -9,7 +9,7 @@ import {
 } from "./project-identity.ts"
 import type { ProjectLaunchTarget } from "./project-launch.ts"
 import { discoverProjectRoot, ensureProjectIdFile, writeProjectIdFile } from "./project-root.ts"
-import { registerProject, seedProjectId } from "./project-registry.ts"
+import { registerProject, registryDisplayName, seedProjectId } from "./project-registry.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import type { LocalFileRoot } from "./local-file.ts"
 import { inRegisteredCheckout } from "./registered-checkout.ts"
@@ -33,11 +33,12 @@ import { githubRemoteNameWithOwner } from "./github.ts"
  * No `gh`, no network: this is the local git remote, so autolinking works signed out and with gh
  * absent entirely (the picker's `githubStatus` gate is a different, gh-authoritative question).
  */
-export function projectRepoIdentity(dir: string, name: string): { label: string; githubRepo?: string } {
+export function projectRepoIdentity(dir: string, name: string): { label: string; repoLabel?: string; githubRepo?: string } {
   const url = originRemoteUrl(dir)
   if (!url) return { label: name }
   const githubRepo = githubRemoteNameWithOwner(url)
-  return { label: parseRepoLabel(url) ?? name, ...(githubRepo ? { githubRepo } : {}) }
+  const repoLabel = parseRepoLabel(url) ?? undefined
+  return { label: repoLabel ?? name, ...(repoLabel ? { repoLabel } : {}), ...(githubRepo ? { githubRepo } : {}) }
 }
 
 export interface Project {
@@ -45,6 +46,9 @@ export interface Project {
   id: string // stable checkout UUID; common config for main, private Git metadata for linked worktrees
   name: string // basename of dir, for display
   label: string // "owner/repo" from the git origin remote, else name (repos with no remote)
+  // The remote's "owner/repo" alone, absent when `label` fell back to `name`: what the board shows
+  // unchanged when the project is renamed in place, where a fallback has to follow the new name.
+  repoLabel?: string
   githubRepo?: string // "owner/repo" ONLY when that origin remote is github.com — see projectRepoIdentity
   stateDir: string // ~/.frizz/projects/<id>/ — SQLite + server.lock live here
   cwdSlug: string // ~/.claude/projects/<slug>/ session-log dir name
@@ -234,7 +238,7 @@ export function projectFromRegistryEntry(
   entry: { id: string; path: string; name?: string },
   home = homedir(),
 ): Project {
-  const name = entry.name ?? basename(entry.path) ?? entry.path
+  const name = registryDisplayName(entry)
   const stateDir = projectStateDir(entry.id, home)
   // CREATE IT, exactly as resolveProject does for the launching project. A registry entry is not
   // proof that this project has ever been opened: `projectAdd` (the grid's "Add a project", and the
