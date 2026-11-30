@@ -35,6 +35,23 @@ test("a reload keeps the tab of each history entry and of each scope", () => {
   assert.equal(after.initial("new-entry", "frizz"), null)
 })
 
+test("a cold-loaded entry's shared key is remembered for its document alone", () => {
+  const storage = fakeStorage()
+  const first = phoneTabMemory(TABS, () => storage)
+  first.remember("default", "a", "working")
+  assert.equal(first.initial("default", "b"), "working", "within the document, Back to the entry keeps its tab")
+
+  // Another document loaded cold into the same browser tab: project b's board, also keyed "default".
+  const second = phoneTabMemory(TABS, () => storage)
+  assert.equal(second.initial("default", "b"), null, "project b does not inherit project a's tab")
+  // A reload of project a's cold entry still has its scope's tab.
+  assert.equal(second.initial("default", "a"), "working")
+
+  // A "default" saved by an earlier build is ignored too.
+  storage.setItem("frizz:phone-tabs", JSON.stringify({ kept: null, entries: [["default", "pinned"]] }))
+  assert.equal(phoneTabMemory(TABS, () => storage).initial("default", "b"), null)
+})
+
 test("a new browser tab, with nothing stored, opens on no remembered tab", () => {
   assert.equal(phoneTabMemory(TABS, () => fakeStorage()).initial("board", "frizz"), null)
 })

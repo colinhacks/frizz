@@ -15,6 +15,11 @@
 const KEY = "frizz:phone-tabs"
 // Enough for any history a person walks back through; the oldest entry goes first.
 const MAX_ENTRIES = 100
+// The key react-router reads for an entry it never keyed: a document's first entry, loaded cold (a
+// bookmark, a typed URL, a hard navigation), carries only `idx`. Every such document shares it, so it is
+// remembered for this document alone and never saved, or opening project b from a bookmark would open on
+// the tab project a's cold entry last had. A reload of it falls back to the scope's tab.
+const UNKEYED = "default"
 
 type Saved<T extends string> = { kept: { scope: string; tab: T } | null; entries: [string, T][] }
 
@@ -42,7 +47,7 @@ export function phoneTabMemory<T extends string>(
       return {
         kept: k && typeof k.scope === "string" && isTab(k.tab) ? { scope: k.scope, tab: k.tab } : null,
         entries: Array.isArray(parsed?.entries)
-          ? parsed.entries.filter((e): e is [string, T] => Array.isArray(e) && typeof e[0] === "string" && isTab(e[1]))
+          ? parsed.entries.filter((e): e is [string, T] => Array.isArray(e) && typeof e[0] === "string" && e[0] !== UNKEYED && isTab(e[1]))
           : [],
       }
     } catch {
@@ -62,7 +67,8 @@ export function phoneTabMemory<T extends string>(
       byEntry.set(entryKey, tab)
       while (byEntry.size > MAX_ENTRIES) byEntry.delete(byEntry.keys().next().value as string)
       try {
-        storage()?.setItem(KEY, JSON.stringify({ kept, entries: [...byEntry] } satisfies Saved<T>))
+        const entries = [...byEntry].filter(([key]) => key !== UNKEYED)
+        storage()?.setItem(KEY, JSON.stringify({ kept, entries } satisfies Saved<T>))
       } catch {
         // Refused or full: this document still remembers, and a reload opens on the Queue.
       }
