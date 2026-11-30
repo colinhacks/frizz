@@ -30,9 +30,11 @@ function header(path: string): string {
         ),
       ),
     )
-    const title = html.match(/data-mobile-board-title[^>]*>([^<]*)</)
-    assert.ok(title, "the header draws its title")
-    return title[1]
+    // The title's text, beside the scope's mark: everything up to the element's close, tags stripped.
+    const start = html.indexOf("data-mobile-board-title")
+    assert.ok(start >= 0, "the header draws its title")
+    const rest = html.slice(html.indexOf(">", start) + 1)
+    return rest.slice(0, rest.search(/<\/(?:div|button)>/)).replace(/<[^>]*>/g, "")
   } finally {
     Object.defineProperty(globalThis, "location", { configurable: true, value: realLocation })
   }

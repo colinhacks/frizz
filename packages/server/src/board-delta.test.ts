@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
-import { BoardDiffer, applyBoardDelta, deltaAction, bootReloadDecision } from "@frizz/shared"
+import { BoardDiffer, BoardSnapshot as BoardSnapshotSchema, applyBoardDelta, deltaAction, bootReloadDecision } from "@frizz/shared"
 
 // ---- fixtures ----
 
@@ -143,6 +143,36 @@ test("differ: a board-level (meta) change alone still emits a delta carrying met
   assert.deepEqual(out!.upserts, [])
   assert.deepEqual(out!.removed, [])
   assert.deepEqual(out!.meta?.errors, ["boom"])
+})
+
+// Every board-level field of a snapshot reaches an open page through a delta, not only through the next
+// keyframe. BoardMeta was a hand-kept list until 2026-11-30, and the fields the snapshot gained after it
+// never joined: a project renamed in place changed `projectSlug`, and no open page heard. The table
+// below must name every field, so a new one fails here until someone has said what it changes to.
+test("round-trip: a change to ANY board-level field reaches a page through a delta", () => {
+  const changes: { [K in Exclude<keyof BoardSnapshot, "threads">]-?: [BoardSnapshot[K], BoardSnapshot[K]] } = {
+    projectDir: ["/p", "/q"],
+    projectName: ["p", "Renamed"],
+    projectLabel: ["o/p", "o/q"],
+    githubRepo: ["o/p", "o/q"],
+    projectSlug: ["p", "renamed"],
+    homeDir: ["/Users/a", "/Users/b"],
+    errors: [[], ["boom"]],
+    warnings: [[], ["careful"]],
+    errorItems: [[], [{ file: "x.md", kind: "other", message: "bad" }]],
+  }
+  const boardLevel = Object.keys(BoardSnapshotSchema.shape).filter((key) => key !== "threads").sort()
+  assert.deepEqual(Object.keys(changes).sort(), boardLevel, "every board-level field of BoardSnapshot is in the table")
+  for (const [key, [from, to]] of Object.entries(changes)) {
+    const d = new BoardDiffer()
+    const before = board([thread("a")], { [key]: from })
+    d.diff(before)
+    const client = structuredClone(before)
+    const delta = d.diff(board([thread("a")], { [key]: to }))
+    assert.ok(delta?.meta, `a change to ${key} alone emits a meta delta`)
+    applyBoardDelta(client, delta)
+    assert.deepEqual(client[key as keyof BoardSnapshot], to, `${key} reached the page`)
+  }
 })
 
 // ---- applyBoardDelta round-trip: a client that applies deltas in order matches the server exactly ----
