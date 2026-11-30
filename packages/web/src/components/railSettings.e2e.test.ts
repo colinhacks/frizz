@@ -90,7 +90,7 @@ test("the gear stands in one spot at the rail's foot on every surface, and the r
           const seen = await page.evaluate(readout)
           const where = `${name} at ${width}px`
           if (width >= 800) {
-            // The rail's foot: 8px in from the left (the 40px square centred in the 56px column) and 12px up
+            // The rail's foot: 8px in from the left (the 40px square centered in the 56px column) and 12px up
             // from the bottom (the rail's own py-3), whatever the page beside it is doing.
             assert.deepEqual(seen.railGear, { x: 8, y: height - 52, w: 40 }, `${where}: the gear is in the window's bottom-left corner`)
             assert.ok(seen.railReload && seen.railReload.y === height - 100, `${where}: reload stands over the gear`)

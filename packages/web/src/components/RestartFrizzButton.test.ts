@@ -406,7 +406,7 @@ test("the rail's panel opens right of the button, its arrow on the glyph, and st
   const placed = rightPanelPlacement(anchor, 113, 900)
   // The tent's apex stands `apexGap` (rounding the 8.49px tent to 8) past the button's right edge.
   assert.equal(placed.left, anchor.right + g.apexGap + 8)
-  // The arrow's centre is on the button's centre, `arrowInset` above the panel's bottom.
+  // The arrow's center is on the button's center, `arrowInset` above the panel's bottom.
   assert.equal(placed.top + placed.arrowCentre, anchor.top + anchor.height / 2)
   assert.equal(placed.arrowCentre, 113 - g.arrowInset)
   // A tall panel that would run off the TOP slides down to the margin, and the arrow moves within it to

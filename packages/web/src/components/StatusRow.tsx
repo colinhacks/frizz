@@ -40,7 +40,7 @@ import { useProjectRailShowing } from "../lib/projectRail.ts"
 //   frizz ↗                                                                          GitHub
 //
 // The gear and reload moved to the rail's foot (ProjectRail.tsx RailFoot), because this row rides a column
-// that centres and resizes with the window and the pane, so a gear at its right end was never in the same
+// that centers and resizes with the window and the pane, so a gear at its right end was never in the same
 // place twice. The crumb stopped being a switcher: the rail beside it is one, every project a click away,
 // and two switchers a few hundred px apart said the same thing twice with no reason to pick either. So the
 // left end is the project's NAME, plain, which still says where the prompt box below sends a thread, and
@@ -186,7 +186,7 @@ function RailCrumb({ onConsole }: { onConsole: boolean }) {
       ) : githubRepo ? (
         // `items-baseline` so the arrow can stand on the name's cap band: `self-baseline` and the
         // browser-computed `0.5em - 0.5cap` put a symmetric 1em glyph's ink there in any font (STATUS_ROW_CRUMB_CHEVRON
-        // does the same). The arrow paints 10 of its 24 units, centred, so `-mx-[0.29em]` collapses its box onto
+        // does the same). The arrow paints 10 of its 24 units, centered, so `-mx-[0.29em]` collapses its box onto
         // its ink and the `gap-1` is 4px of INK between the name and the arrow — RepoLink's numbers.
         <a
           href={`https://github.com/${githubRepo}`}

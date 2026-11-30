@@ -40,7 +40,7 @@ import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 // would be a tenth of the viewport spent on navigation. The grid at `/` is the switcher there.
 //
 // IT HOLDS SETTINGS AND RELOAD AT ITS FOOT while it shows (2026-11-30). The gear stood at the right end of
-// the status row above the prompt box, and that row rides the sidebar column, which centres in the window
+// the status row above the prompt box, and that row rides the sidebar column, which centers in the window
 // and resizes with it and with the pane: so the gear moved whenever the window or the pane did, and was
 // never where the hand last found it. The rail is fixed to the window's left edge, so its foot is the one
 // place on a desktop board that does not move. Where the rail does not show (turned off, under 800px, a

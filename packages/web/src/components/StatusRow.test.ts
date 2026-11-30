@@ -160,7 +160,7 @@ test("the row's gap is 12px of INK: one flex gap, and every icon square trimmed 
   // 2026-10-26: reload → settings 12px. Re-measured 2026-11-30 on status-row-fixture.html (`scripts/ink-gaps.mjs
   // --dsf=4 --pad=0`, sans): with the rail hidden, house → slash 10.00, slash → crumb 9.91, reload → GitHub
   // 11.50, GitHub → settings 12.75, all as before; with the rail showing (`?rail=on`), the name → its arrow
-  // 4.16 (RailCrumb's 4px of ink) and a download chip → GitHub 11.72. The arrow's ink centre sits on the
+  // 4.16 (RailCrumb's 4px of ink) and a download chip → GitHub 11.72. The arrow's ink center sits on the
   // name's cap band at a 0.00px residual.
   assert.equal(html.match(/class="-mx-1\.5 inline-flex h-6 w-6/g)?.length, 2, "home and settings")
   // The home square takes STATUS_ROW_ACTION's trim and NOTHING more. An extra `-ml-px` once REPLACED the

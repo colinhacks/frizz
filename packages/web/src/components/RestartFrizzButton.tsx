@@ -140,8 +140,8 @@ const PANEL_ARROW = "absolute -top-[7px] left-4 h-3 w-3 translate-x-[var(--panel
 
 // THE RAIL'S ARROW: the same tent turned to point LEFT, for the panel that opens beside the button at the
 // project rail's foot (2026-11-30). `border-l border-b` because rotate-45 turns the square's bottom-left
-// corner to the left. `-left-[7px]` puts the square's centre on the panel's left border edge, as `-top-[7px]`
-// does above, and `--panel-arrow-top` (placeRightPanel) puts its centre on the button's glyph whatever
+// corner to the left. `-left-[7px]` puts the square's center on the panel's left border edge, as `-top-[7px]`
+// does above, and `--panel-arrow-top` (placeRightPanel) puts its center on the button's glyph whatever
 // height the panel grows to.
 const PANEL_ARROW_RIGHT = "absolute -left-[7px] top-[var(--panel-arrow-top,0px)] h-3 w-3 rotate-45 border-b border-l bg-elevated"
 
@@ -418,8 +418,8 @@ export function RestartActionButton({
           rounded-md corner arc (an inset under ~1.76px pokes through it at 45°). */}
       {/* On the rail the glyph is 17px in a 40px square, so the row's placement scaled by 17/14: a 5px dot,
           7px in from the square's top and right edges. Measured 2026-11-30 against the arrowhead's round cap
-          (centre 26.4px, 13.6px into the square, radius 0.7): 2.6px of clearance, the row's 1.9 scaled up;
-          at 8px in it was 1.2 and read as touching. Its far edge stays 6px from the 12px corner arc's centre,
+          (center 26.4px, 13.6px into the square, radius 0.7): 2.6px of clearance, the row's 1.9 scaled up;
+          at 8px in it was 1.2 and read as touching. Its far edge stays 6px from the 12px corner arc's center,
           inside the focus ring. */}
       {update && !busy && isBadgeRelease(version, updateVersion) && (
         <span
@@ -656,17 +656,17 @@ export const RIGHT_PANEL_GEOMETRY = {
   apexGap: 5,
   /** Half the rotated square's diagonal: how far the apex stands out from the panel's border edge. */
   tent: 8.49,
-  /** The arrow's centre is kept this far inside the panel's top and bottom edges: the 12px corner arc and half the tent. */
+  /** The arrow's center is kept this far inside the panel's top and bottom edges: the 12px corner arc and half the tent. */
   arrowInset: 21,
   /** The panel's least distance from the window's top and bottom. */
   margin: PANEL_VIEWPORT_MARGIN,
-  /** `h-3`: half of it is how far `--panel-arrow-top` sits above the arrow's centre. */
+  /** `h-3`: half of it is how far `--panel-arrow-top` sits above the arrow's center. */
   square: 12,
 } as const
 
 /**
  * Where a panel hanging off the rail's button goes: to its RIGHT, out over the page, with its arrow on the
- * glyph's centre. The button stands at the foot of the window, so below it is off screen and a panel the
+ * glyph's center. The button stands at the foot of the window, so below it is off screen and a panel the
  * row's way would be clipped. The panel hangs UP from the arrow, its arrow near its own bottom, and only
  * slides down when it would run off the top; the arrow then moves within it to stay on the glyph.
  */
@@ -677,10 +677,10 @@ export function rightPanelPlacement(
 ): { left: number; top: number; arrowCentre: number } {
   const g = RIGHT_PANEL_GEOMETRY
   const left = anchor.right + g.apexGap + Math.round(g.tent)
-  const centre = anchor.top + anchor.height / 2
-  const natural = centre - (height - g.arrowInset)
+  const center = anchor.top + anchor.height / 2
+  const natural = center - (height - g.arrowInset)
   const top = Math.max(g.margin, Math.min(natural, viewportHeight - g.margin - height))
-  const arrowCentre = Math.max(g.arrowInset, Math.min(height - g.arrowInset, centre - top))
+  const arrowCentre = Math.max(g.arrowInset, Math.min(height - g.arrowInset, center - top))
   return { left, top, arrowCentre }
 }
 
