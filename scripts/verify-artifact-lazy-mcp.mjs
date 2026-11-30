@@ -96,7 +96,7 @@ async function waitForReply(slug, marker, ms) {
 
 try {
   log("building a real artifact from", SOURCE)
-  const artifact = buildFrizzArtifact(SOURCE, join(root, "artifacts"))
+  const artifact = await buildFrizzArtifact(SOURCE, join(root, "artifacts"))
   check(existsSync(join(artifact.runtimeDir, "src", "claude-agent-broker.js")), "the artifact ships the bundled broker daemon")
   const bundled = readFileSync(join(artifact.runtimeDir, "src", "claude-agent-broker.js"), "utf8")
   check(bundled.includes("server/discover") && bundled.includes("frizz-lazy-"), "the bundled broker daemon carries the lazy MCP host")
