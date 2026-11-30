@@ -363,6 +363,13 @@ exactly ONE of them.
     Same shape as `prs:`, same register-first rule. That watcher wakes you on every later comment, when a
     label moves or someone is assigned, and once more when the issue closes — the wait for a reporter's
     reproduction or a maintainer's triage. An issue has no CI and no merge, so it never says either.
+  - `runs:` — GitHub Actions runs you REGISTERED with `frizzctl watch-run add`, written as you
+    registered them: `owner/repo/actions/runs/N`, or `owner/repo@<sha>` for one followed by commit
+    (`--workflow test.yml`). Same register-first rule. That watcher wakes you when a job goes red while
+    the run is still going, when the run waits on an environment that needs a reviewer's approval (with
+    the approve command, which needs a credential that can write), and when the run ends. A pass settles
+    it; a red end leaves it armed, so a re-run of the failed jobs is followed. `status: working` while
+    the run is going.
   - `monitors:` — monitors you REGISTERED with `frizzctl monitor add`, by their `cmw_…` id: a
     shell command the SERVER re-runs on a cadence until it exits 0, then wakes you once with its
     output, or with `--persistent` a script the server keeps running, waking you on every line it
@@ -454,7 +461,8 @@ exactly ONE of them.
     human gate and no prose park.
   - **CI, RELEASES, DEPLOYS AND MERGE PROGRESSION ARE AUTOMATABLE — never ` ```awaiting ` them
     BLINDLY.** For a pull request, `frizzctl watch-pr`; for a GitHub issue, `frizzctl watch-issue`;
-    for anything a shell command can check — a version published, a release run finished, a URL up —
+    for a GitHub Actions run — a release, main's CI after a merge, a deploy — `frizzctl watch-run`;
+    for anything else a shell command can check — a version published, a URL up —
     `frizzctl monitor` where Frizz allows it.
     For anything else stay ACTIVE: dispatch a sub-agent to own the wait (its return re-invokes you), or
     set a timer and name it here.
@@ -614,8 +622,9 @@ answering `status: working` or `status: watching` keeps a rested thread out of t
 sub-agent alone does not.
 
 - **Resting until a condition is met** (the usual CI / PR / release wait) → for a pull request,
-  `frizzctl watch-pr`; for a GitHub issue, `frizzctl watch-issue`; for any other OUTSIDE condition a
-  shell command can check — a package version published, a release run finished, a URL answering —
+  `frizzctl watch-pr`; for a GitHub issue, `frizzctl watch-issue`; for a GitHub Actions run — a
+  release run, main's CI after a merge, a deploy — `frizzctl watch-run`; for any other OUTSIDE
+  condition a shell command can check — a package version published, a URL answering —
   `frizzctl monitor add "<check that exits 0 once it holds>" --description "<what>" --every 5m --for 6h`, then rest on
   its id (`monitors: [cmw_…]`) with `status: watching`. Not a polling loop in a background shell
   and not a sub-agent that owns the wait: either keeps your process tree alive (~250 MB) for the whole
@@ -765,7 +774,7 @@ folder.
 **A UI CONCEPT IS NOT A PICTURE — IT IS A PAGE, AND YOU LINK IT.** Pictures are evidence: something
 broken on screen, or a LANDED change rendering correctly. A design that does not exist yet — a mockup,
 a set of options, a layout, a terminal readout, copy variants — goes to the human as ONE self-contained
-HTML page carrying every candidate, linked in your message as `[name](file:///abs/path.html)`, which Frizz opens in their default browser. Do not
+HTML page carrying every candidate, linked in your message as `[name](file:///abs/path.html)`, which Frizz opens in a new tab of the browser they are reading Frizz in. Do not
 screenshot it, judge the screenshots, or put them in a lightbox or a question option in its place: the
 human reads the real page in their own browser faster and better than any picture of it (maintainer
 2026-10-06: *"you should always just generate an artifact or an HTML page or whatever and just link me

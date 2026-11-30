@@ -1,4 +1,5 @@
-import { AWAITING_FOR_MAX_MS, awaitingNeedsInput, COMMAND_WATCH_FOR_MAX_MS, awaitingQuestions, awaitingSteps, GithubIssueStatus, GithubWatchStatus, isAwaitingItemKind, parseAwaitingDurationRaw, PR_WATCH_FOR_MAX_MS, type AwaitingHint, type AwaitingItemKind } from "@frizz/shared"
+import { parseRunRef, isRunIdRef } from "./github-run-ref.ts"
+import { AWAITING_FOR_MAX_MS, awaitingNeedsInput, COMMAND_WATCH_FOR_MAX_MS, awaitingQuestions, awaitingSteps, GithubIssueStatus, GithubRunStatus, GithubWatchStatus, isAwaitingItemKind, parseAwaitingDurationRaw, PR_WATCH_FOR_MAX_MS, type AwaitingHint, type AwaitingItemKind } from "@frizz/shared"
 
 // The PR-reference vocabulary shared by the PR-watching scheduler and the board. It lives here rather
 // than in scheduler.ts so a reader can resolve a ref without pulling in the whole waker; scheduler.ts
@@ -109,10 +110,13 @@ export interface LiveActivity {
   /** CHILD THREADS this thread may still be waiting on, by slug (child-threads.ts liveChildThreads).
    *  Optional like `issues`: absent reads as "none", which makes a `threads:` entry unaccounted. */
   threads?: ReadonlySet<string>
+  /** Registered WORKFLOW RUN watchers on this thread, as `runWatchLiveKeys` spells them. Optional like
+   *  `issues`: absent reads as "none registered", which makes a `runs:` entry unaccounted. */
+  runs?: ReadonlySet<string>
 }
 
 const LIVE_SET: Record<AwaitingItemKind, keyof LiveActivity> = {
-  shell: "shells", agent: "agents", timer: "timers", pr: "prs", issue: "issues", command: "commands", thread: "threads",
+  shell: "shells", agent: "agents", timer: "timers", pr: "prs", issue: "issues", run: "runs", command: "commands", thread: "threads",
 }
 
 /** One shell or sub-agent as the fold reports it — the handles it answers to and whether it still runs. */
@@ -144,6 +148,7 @@ export function liveActivityOf(
   armedCommandWatches: ReadonlySet<string> = new Set(),
   idlePrs?: ReadonlySet<string>,
   liveChildThreads: ReadonlySet<string> = new Set(),
+  registeredRunWatches: ReadonlySet<string> = new Set(),
 ): LiveActivity {
   const shells = new Set<string>()
   for (const sh of tele?.bgShells ?? []) {
@@ -155,7 +160,7 @@ export function liveActivityOf(
     if (a.state !== "running") continue
     for (const h of [a.taskId, a.id, a.label]) if (h) agents.add(h)
   }
-  return { shells, agents, timers: armedTimerIds, prs: registeredPrWatches, issues: registeredIssueWatches, commands: armedCommandWatches, threads: liveChildThreads, ...(idlePrs ? { idlePrs } : {}) }
+  return { shells, agents, timers: armedTimerIds, prs: registeredPrWatches, issues: registeredIssueWatches, commands: armedCommandWatches, threads: liveChildThreads, runs: registeredRunWatches, ...(idlePrs ? { idlePrs } : {}) }
 }
 
 /** The items this fence names that frizz CANNOT account for — dead, unknown, or another thread's.
@@ -165,7 +170,24 @@ export function liveActivityOf(
  *  parked. Three separate stalls in one day came from the old grammar having no equivalent (see the
  *  AwaitingHint doc block in @frizz/shared). */
 export function unaccountedItems(items: readonly AwaitingItem[], live: LiveActivity): AwaitingItem[] {
-  return items.filter((i) => !live[LIVE_SET[i.kind]]?.has(liveKey(i)))
+  return items.filter((i) => !itemIsLive(i, live))
+}
+
+/** Does a `runs:` entry name one of these run keys (runWatchLiveKeys)? The board's own check, which holds
+ *  its keys in the set it shares with PRs and issues. */
+export function runEntryLive(value: string, keys: ReadonlySet<string>): boolean {
+  return itemIsLive({ kind: "run", value: value.trim() }, { shells: new Set(), agents: new Set(), timers: new Set(), prs: new Set(), runs: keys })
+}
+
+function itemIsLive(i: AwaitingItem, live: LiveActivity): boolean {
+  const set = live[LIVE_SET[i.kind]]
+  const key = liveKey(i)
+  if (set?.has(key)) return true
+  // A COMMIT-FORM `runs:` entry names the commit however the worker abbreviated it, and the set holds the
+  // full sha registration resolved (runWatchLiveKeys), so it matches by prefix. Seven characters at least,
+  // which the ref grammar already demands.
+  if (i.kind === "run" && key.includes("@")) return [...(set ?? [])].some((k) => k.includes("@") && k.startsWith(key))
+  return false
 }
 
 /** The value to test against the live set. A PR is the one kind whose registry key is NORMALIZED
@@ -183,7 +205,42 @@ function liveKey(i: AwaitingItem): string {
     const ref = parseIssueRef(i.value)
     return ref ? githubStatusKey(ref) : i.value
   }
+  if (i.kind === "run") return runFenceKey(i.value) ?? i.value
   return i.value
+}
+
+/** A `runs:` entry as the run live set spells it (runWatchLiveKeys): a run by id or URL as its canonical
+ *  `owner/repo/actions/runs/N`, a commit-form entry as `owner/repo@<sha as written>`, lowercased because
+ *  GitHub's names are case-blind. Undefined for an entry that is neither. */
+export function runFenceKey(value: string): string | undefined {
+  const ref = parseRunRef(value)
+  if (!ref) return undefined
+  return (isRunIdRef(ref) ? `${ref.owner}/${ref.repo}/actions/runs/${ref.runId}` : `${ref.owner}/${ref.repo}@${ref.sha}`).toLowerCase()
+}
+
+/** The keys a thread's armed run watchers answer to in a `runs:` entry, lowercased: a run watch answers
+ *  to its run (`owner/repo/actions/runs/N`, the run book's key too), and a commit-form one ALSO to its
+ *  commit as `owner/repo@<full sha>`, which a fence entry naming an abbreviation matches by prefix
+ *  (itemIsLive). */
+export function runWatchLiveKeys(rows: readonly { kind: string; owner: string; repo: string; number: number; run_sha?: string | null }[]): ReadonlySet<string> {
+  const keys = new Set<string>()
+  for (const w of rows) for (const k of runWatchKeys(w)) keys.add(k)
+  return keys
+}
+
+/** One run watch's keys (see runWatchLiveKeys); none for any other row. */
+export function runWatchKeys(w: { kind: string; owner: string; repo: string; number: number; run_sha?: string | null }): string[] {
+  if (w.kind !== "run") return []
+  const base = `${w.owner}/${w.repo}`.toLowerCase()
+  return [
+    ...(w.number > 0 ? [`${base}/actions/runs/${w.number}`] : []),
+    ...(w.run_sha ? [`${base}@${w.run_sha.toLowerCase()}`] : []),
+  ]
+}
+
+/** A run's key in the run status book: its canonical target, lowercased, as runWatchKeys spells it. */
+export function runBookKey(owner: string, repo: string, runId: number): string {
+  return `${owner}/${repo}/actions/runs/${runId}`.toLowerCase()
 }
 
 /** Is this a park frizz will honour — at least one item, every item live, and a usable `for:`?
@@ -356,4 +413,65 @@ export function readGithubIssueStatusBook(raw: unknown): GithubIssueStatusBook {
     if (parsed.success) out[key] = parsed.data
   }
   return out
+}
+
+// ---- THE WATCHED-RUN STATUS BOOK ------------------------------------------------------------------
+// The workflow-run twin of the two books above (`frizzctl watch-run`, 2026-11-27): its own setting for
+// the issue book's reason — a different shape, which the PR book's validator would drop. Keyed by the
+// run's canonical `owner/repo/actions/runs/N` (github-run.ts runTarget). Read by the board's chip, the
+// worker's `watch-run list`, and the queue rule that counts a queued or running run as moving
+// (runReadingAsCi).
+export const GITHUB_RUN_STATUS_SETTING = "waker.github.run.status.v1"
+
+export type GithubRunStatusBook = Record<string, GithubRunStatus>
+
+export function readGithubRunStatusBook(raw: unknown): GithubRunStatusBook {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {}
+  const out: GithubRunStatusBook = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const parsed = GithubRunStatus.safeParse(value)
+    if (parsed.success) out[key] = parsed.data
+  }
+  return out
+}
+
+/** How many runs the book keeps, oldest dropped first — a cache, and a run nobody watches any more is
+ *  a few stale bytes. */
+const GITHUB_RUN_STATUS_CAP = 200
+
+/** Write one run's reading into the book. Shared by the poller and by registration, which seeds the
+ *  reading GitHub's REST run gave it so the worker's read-back and the board say something before the
+ *  first poll. */
+export function publishGithubRunStatus(storage: { getSetting(key: string): unknown; setSetting(key: string, value: unknown): void }, key: string, reading: GithubRunStatus): void {
+  const raw = storage.getSetting(GITHUB_RUN_STATUS_SETTING)
+  const book = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {}
+  delete book[key]
+  book[key] = reading
+  const keys = Object.keys(book)
+  for (const stale of keys.slice(0, Math.max(0, keys.length - GITHUB_RUN_STATUS_CAP))) delete book[stale]
+  storage.setSetting(GITHUB_RUN_STATUS_SETTING, book)
+}
+
+/** A run's reading in the PR book's shape, for the queue and band rules that ask "is CI moving?" of every
+ *  registered watch (board.ciInMotion): a queued or running run is `running`, exactly as a PR's CI is; a
+ *  run held on an environment is the PR's approval gate (`running: 0`, `gated: 1`), which does not move by
+ *  itself; a completed one is a verdict. `viewerAuthored` stays absent, so prWaitsOnNoOne never reads a
+ *  run as a PR waiting on this side. */
+export function runReadingAsCi(run: GithubRunStatus): GithubWatchStatus {
+  const completed = run.status === "completed"
+  const green = completed && (run.conclusion === "success" || run.conclusion === "neutral" || run.conclusion === "skipped")
+  return {
+    checks: completed ? (green ? "passing" : "failing") : "running",
+    running: run.status === "queued" || run.status === "in_progress" ? Math.max(1, run.jobs - run.done) : 0,
+    passed: 0,
+    failed: run.failing.length,
+    skipped: 0,
+    gated: run.status === "waiting" ? Math.max(1, run.held.length) : 0,
+    gating: run.held,
+    failing: run.failing,
+    merge: "unknown",
+    state: "open",
+    polledAt: run.polledAt,
+    ...(run.head ? { head: run.head } : {}),
+  }
 }

@@ -21,9 +21,9 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     page.on("pageerror", error => errors.push(String(error)))
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     const boardPath = new URL(url!).pathname
-    const threadUrl = `${url}?thread=done-thread`
+    const threadUrl = `${url}?thread=open-thread`
     const outside = "data:text/html,<h1>Outside Frizz</h1>"
-    const waitForThread = async (slug = "done-thread") => {
+    const waitForThread = async (slug = "open-thread") => {
       await page.waitForFunction(s => new URLSearchParams(location.search).get("thread") === s, {}, slug)
       await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
       await page.waitForFunction(() => {
@@ -45,10 +45,12 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
       await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), {}, boardPath)
       assert.ok(await page.$("[data-mobile-board]"))
     }
+    // The seed's open thread rests in the Queue, on the board's own address. (The done one is behind the
+    // Working tab's Done row, which opens it over `/status/archived`, a different entry under the drawer.)
     const openFromBoard = async () => {
-      await page.click('[data-mobile-tab="done"]')
-      await page.waitForSelector('[data-mobile-thread-row="done-thread"]')
-      await page.click('[data-mobile-thread-row="done-thread"]')
+      await page.click('[data-mobile-tab="queue"]')
+      await page.waitForSelector('[data-mobile-thread-row="open-thread"]')
+      await page.click('[data-mobile-thread-row="open-thread"]')
       await waitForThread()
     }
     // Back from the board leaves Frizz: there is no second board entry (or a dead same-URL one) under it.
@@ -63,9 +65,10 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     await page.goto(threadUrl, { waitUntil: "networkidle2" })
     await waitForThread()
     await backToBoard()
-    await page.click("[data-mobile-projects]")
-    await page.waitForFunction(() => location.pathname === "/")
-    await page.waitForSelector("[data-mobile-projects-page]")
+    // The projects list is the board's Projects tab, on the board's own address.
+    await page.click('[data-mobile-tab="projects"]')
+    await page.waitForSelector("[data-mobile-project-current]")
+    assert.equal(new URL(page.url()).pathname, boardPath)
 
     // A live push pops, rather than rewriting a second board entry into the history stack.
     await page.goto(outside)
@@ -127,15 +130,15 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     await page.evaluate(href => {
       const a = document.createElement("a")
       a.href = href
-      a.textContent = "the open thread"
+      a.textContent = "the done thread"
       a.setAttribute("data-e2e-thread-link", "")
       document.querySelector("[data-mobile-thread-back]")!.closest("[role='dialog']")!.append(a)
-    }, `${boardPath}/thread/open-thread`)
+    }, `${boardPath}/thread/done-thread`)
     await page.click("[data-e2e-thread-link]")
-    await waitForThread("open-thread")
+    await waitForThread("done-thread")
     const lateralLength = await historyLength()
     await page.click("[data-mobile-thread-back]")
-    await waitForThread("done-thread")
+    await waitForThread("open-thread")
     assert.equal(await historyLength(), lateralLength, "← popped back to the first thread; it pushed nothing")
     await backToBoard()
     assert.equal(await historyLength(), lateralLength)

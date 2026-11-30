@@ -1,5 +1,6 @@
 import { awaitingQuestions, awaitingSteps, RETIRED_AWAITING_KINDS, type AwaitingHint, type ThreadWatchView } from "@frizz/shared"
 import { githubRefUrl } from "./githubRef.ts"
+import { runRefUrl } from "./runWatch.ts"
 
 /** AN ```awaiting FENCE THAT NAMES QUESTIONS DRAWS NO CARD (maintainer 2026-10-08: "if there are
  *  questions that are getting rendered, we don't even need to bother rendering the awaiting card").
@@ -16,6 +17,21 @@ import { githubRefUrl } from "./githubRef.ts"
 export function awaitingDefersToQuestions(hints: readonly AwaitingHint[] | undefined): boolean {
   return awaitingQuestions(hints).length > 0 && awaitingSteps(hints).length === 0
 }
+
+/** AN ```awaiting FENCE THAT STATES NOTHING DRAWS NO CARD EITHER (maintainer 2026-11-29: "The waiting for
+ *  an external update thing should show up a lot less"). No prose, no `title:`, no steps, and no name of
+ *  anything to wait on: `status: needs_input` alone, or with a `for:`. That is the rest the worker contract
+ *  itself asks for once the handoff is written above the fence or a question is still open ("with nothing
+ *  running, that fence names nothing else and waits on the question"), and it had no card to draw but a
+ *  heading over AWAITING_NO_PROSE. That sentence was wrong for it besides, since what the thread waits on
+ *  is the reader. All eight cards on this machine's boards that drew the sentence that day were this
+ *  shape, seven with nothing else in the fence and one with a `title:` (which keeps its card's heading,
+ *  AwaitingBackgroundCard). The message's own prose and the question cards are the handoff, and live work
+ *  the fence did not name is still listed over the prompt box and in the rail. */
+export function awaitingStatesNothing(fence: { body: string; hints: readonly AwaitingHint[] }): boolean {
+  return awaitingProseBlock(fence.body) === null && fence.hints.every((h) => SILENT_HINT_KINDS.has(h.kind))
+}
+const SILENT_HINT_KINDS: ReadonlySet<AwaitingHint["kind"]> = new Set(["status", "needs_input", "for"])
 
 /** The awaiting card's KIND (TranscriptCard's KindLabel, the small line over the title) — on every awaiting
  *  card that is not a shell-only rest or a steps card. It was the card's TITLE until 2026-10-13, and a LAST
@@ -35,7 +51,8 @@ export const SHELLS_KIND = "Background shells running"
  *  wake has not gone out yet. That second shape is why it exists in the queue at all, and it stood there
  *  for 2m 30s on 2026-10-29 — a passed command watch's wake held by the quiet window, exempt since
  *  (server wake-store.ts). It exists because a card that is a bare heading says less than a sentence
- *  does. */
+ *  does. A fence that states nothing at all draws no card to say it on (awaitingStatesNothing), and one
+ *  whose `title:` is all it has draws that heading alone, since 2026-11-29. */
 export const AWAITING_NO_PROSE = "Waiting for an external update."
 
 /** The KIND over a card handing the human `steps:` — the one fence shape whose wait is on the READER
@@ -62,12 +79,22 @@ export function prWatchRefs(hints: readonly AwaitingHint[]): { ref: string; url:
   return hints.flatMap((hint) => {
     // An `issues:` entry is the same chip with the issue path — the card is about it in exactly the
     // way it is about a `prs:` entry, and the ref exists nowhere else on the card either.
-    if (hint.kind !== "pr" && hint.kind !== "issue") return []
-    const ref = hint.value.trim()
+    // A `runs:` entry too (2026-11-27): a run's URL is shortened to the `owner/repo/actions/runs/N` the
+    // tool takes, and a commit (`owner/repo@sha`) links to the commit.
+    if (hint.kind !== "pr" && hint.kind !== "issue" && hint.kind !== "run") return []
+    const ref = hint.kind === "run" ? runHintRef(hint.value) : hint.value.trim()
     if (!ref || seen.has(`${hint.kind}:${ref}`)) return []
     seen.add(`${hint.kind}:${ref}`)
-    return [{ ref, url: githubRefUrl(ref, hint.kind === "issue" ? "issue" : "pull") }]
+    return [{ ref, url: hint.kind === "run" ? runRefUrl(ref) : githubRefUrl(ref, hint.kind === "issue" ? "issue" : "pull") }]
   })
+}
+
+/** A `runs:` value as the tool's own target: `https://github.com/o/r/actions/runs/N/job/J` reads as
+ *  `o/r/actions/runs/N`. */
+function runHintRef(value: string): string {
+  const v = value.trim().replace(/^https?:\/\/github\.com\//i, "")
+  const m = /^([^/\s]+\/[^/\s]+\/actions\/runs\/\d+)/.exec(v)
+  return m ? m[1] : v
 }
 
 /** THE WORKER'S OWN PROSE for a hover popover — the fence's Markdown BODY, else its legacy `reason:`.
@@ -160,7 +187,7 @@ export function awaitingProseBlock(body: string | undefined): string | null {
  *  keyed on "has a colon" would eat it. */
 // The answer lines are machinery too: `status:` (2026-10-05) and the `needs_input:` it replaced, in both
 // spellings the parser reads.
-const FENCE_SYNTAX_KEYS = new Set<string>([...RETIRED_AWAITING_KINDS, "shells", "agents", "timers", "prs", "issues", "monitors", "commands", "for", "title", "status", "needs_input", "needs-input"])
+const FENCE_SYNTAX_KEYS = new Set<string>([...RETIRED_AWAITING_KINDS, "shells", "agents", "timers", "prs", "issues", "runs", "monitors", "commands", "for", "title", "status", "needs_input", "needs-input"])
 function stripFenceSyntax(body: string): string {
   return body
     .split("\n")
@@ -255,6 +282,8 @@ export function hintGloss(hints: readonly AwaitingHint[], watches: readonly Thre
   if (pr) return `PR ${pr.value}`
   const issue = hints.find((h) => h.kind === "issue")
   if (issue) return `Issue ${issue.value}`
+  const run = hints.find((h) => h.kind === "run")
+  if (run) return `Run ${runHintRef(run.value)}`
   const monitor = fenceMonitors(hints, watches)[0]
   return monitor ? `Monitor: ${monitorDescription(monitor)}` : null
 }

@@ -224,7 +224,7 @@ test("own background work does both — it cards AND it leaves the queue", () =>
 // blocking call that starved its own notification, a timer written in the past. Each one left a thread
 // looking parked forever, and frizz said nothing.
 
-function parkHarness(hints: FenceView["hints"], opts: { shells?: any[]; agents?: any[]; restedAt?: string; body?: string; retired?: any[]; retiredAgents?: any[]; prWatch?: { owner: string; repo: string; number: number }; spawnedAt?: string } = {}) {
+function parkHarness(hints: FenceView["hints"], opts: { shells?: any[]; agents?: any[]; restedAt?: string; body?: string; retired?: any[]; retiredAgents?: any[]; prWatch?: { owner: string; repo: string; number: number }; runWatch?: { number: number; runSha?: string }; spawnedAt?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "frizz-park-"))
   const storage = createStorage(join(dir, "ui.db"), "p")
   storage.setSetting("signoffNudge", "off") // isolate SOURCE 12 from the nudge
@@ -246,6 +246,13 @@ function parkHarness(hints: FenceView["hints"], opts: { shells?: any[]; agents?:
     storage.armPrWatch({
       id: "prw_park0000001", slug, ...opts.prWatch,
       createdAtMs: Date.parse(restedAt), expiresAtMs: Date.parse(restedAt) + 365 * 24 * 60 * 60_000,
+    })
+  }
+  if (opts.runWatch) {
+    storage.armPrWatch({
+      id: "rnw_park0000001", slug, kind: "run", owner: "acme", repo: "app", number: opts.runWatch.number,
+      runSha: opts.runWatch.runSha ?? null, runWorkflow: opts.runWatch.runSha ? "test.yml" : null, runNodeId: opts.runWatch.number ? "WFR_x" : null,
+      createdAtMs: Date.parse(restedAt), expiresAtMs: Date.parse(restedAt) + 24 * 60 * 60_000,
     })
   }
   const s = createScheduler({
@@ -1073,4 +1080,31 @@ test("a steps fence with a for: that ran out sends the worker to check whether t
     assert.match(rows[0].fence_id, /^park:expired:/)
     assert.match(rows[0].message, /`steps:` \(2\) — the human has not replied; check whether they were done anyway/)
   } finally { h.close() }
+})
+
+// ---- `runs:` (2026-11-27, `frizzctl watch-run`) --------------------------------------------------------
+test("a park on a registered run, by its run or its commit, holds; an unregistered one names the run tool", async () => {
+  const byCommit = parkHarness([{ kind: "run", value: "acme/app@3f9e2c1" }, { kind: "for", value: "2h" }], { runWatch: { number: 0, runSha: "3f9e2c1aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5" } })
+  try {
+    await byCommit.s.tick()
+    assert.deepEqual(byCommit.queued(), [], "a commit-form watch with no run yet is a live wait")
+  } finally { byCommit.close() }
+  const byRun = parkHarness([{ kind: "run", value: "https://github.com/acme/app/actions/runs/900" }, { kind: "for", value: "2h" }], { runWatch: { number: 900 } })
+  try {
+    await byRun.s.tick()
+    assert.deepEqual(byRun.queued(), [])
+  } finally { byRun.close() }
+  const missing = parkHarness([{ kind: "run", value: "acme/app/actions/runs/901" }, { kind: "for", value: "2h" }], { runWatch: { number: 900 } })
+  try {
+    await missing.s.tick()
+    const rows = missing.queued()
+    assert.equal(rows.length, 1)
+    assert.match(rows[0].message, /`runs: \[acme\/app\/actions\/runs\/901\]` — NOT REGISTERED — register it with `frizzctl watch-run add` first/)
+    assert.match(rows[0].message, /Workflow runs you registered:\n- `acme\/app\/actions\/runs\/900`/, "and lists the run it does hold, by the string runs: takes")
+  } finally { missing.close() }
+})
+
+test("parkForMaxMs: a run follows the ordinary day, alone or beside a PR", () => {
+  assert.equal(parkForMaxMs({ items: [{ kind: "run", value: "acme/app/actions/runs/900" }], forMs: 1, steps: [], questions: [] }), AWAITING_FOR_MAX_MS)
+  assert.equal(parkForMaxMs({ items: [{ kind: "run", value: "acme/app/actions/runs/900" }, { kind: "pr", value: "acme/app#7" }], forMs: 1, steps: [], questions: [] }), AWAITING_FOR_MAX_MS)
 })

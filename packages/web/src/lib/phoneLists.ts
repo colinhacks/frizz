@@ -1,0 +1,130 @@
+import type { ThreadView } from "@frizz/shared"
+import { doneAt, lastActiveLabelAt, restIsWorking, sessionIndicatorKind, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { ageSpan, wakeReading } from "./activityTime.ts"
+import { wakeAt } from "./mobileBoardRow.ts"
+import { phoneBands } from "./mobileTriage.ts"
+
+// THE PHONE BOARD'S LISTS, AND WHAT EACH ROW'S RIGHT-HAND COLUMN READS: one definition per list, holding
+// the instant the column reads, how it reads it, and what the list's order says about that instant.
+//
+// The column and the order lived in two places until 2026-11-29 (a ternary in MobileBoard's row, and each
+// band's own sort), and they parted company twice. Snoozed showed when each thread wakes and was sorted by
+// last activity, so it read "2h, 15h, 39m, 2d" down the column (colinhacks/frizz#91). Done was sorted by
+// when each thread was marked done and showed when it last rested, so a thread finished today that had
+// gone quiet three days before sat at the top reading "3d" above a row reading "1h". Now a list declares
+// its order here, and phoneListOrder.test.ts walks every list and fails on a column that reads out of
+// order.
+//
+// The desktop rail is not a list here: its Snoozed band is ordered by rest time ON PURPOSE, because its
+// column is the rest time (colinhacks/frizz#66, Sidebar.tsx), and its Done band draws no column at all.
+
+export type PhoneList = "pinned" | "queue" | "running" | "snoozed" | "done"
+
+/**
+ * What a list's order says about its column.
+ *
+ * - `soonest`: the list is sorted HERE by the column's instant, soonest first, rows with no reading last
+ *   (in the order they arrived). Order and column are one function, so they cannot disagree.
+ * - `newest`: the band's own sort reads the same instant, newest first (Done: `doneAt`, which orderDone
+ *   sorts by and the column reads).
+ * - `queue`: the queue's time order, either direction (`orderQueue` sorts by the rest instant the column
+ *   reads, groups.ts `lastActiveAt` / `lastActiveLabelAt`).
+ * - `own`: an order that is not a time the column reads, so the column makes no claim about it: a shelf
+ *   the human arranged (Pinned), or a band ordered by when each row entered it (Running).
+ */
+type ColumnOrder = "soonest" | "newest" | "queue" | "own"
+
+interface PhoneColumn {
+  /** The instant the right-hand column reads for `t`, in ms, or undefined when the row shows none. A row
+   *  still going (`inMotion`, the row's own reading) has no rest to date. */
+  at(t: ThreadView, nowMs: number, inMotion: boolean): number | undefined
+  /** The reading for that instant. */
+  label(atMs: number, nowMs: number): string | null
+  order: ColumnOrder
+}
+
+const iso = (ms: number) => new Date(ms).toISOString()
+const parsed = (at: string | undefined) => {
+  const ms = at ? Date.parse(at) : NaN
+  return Number.isFinite(ms) ? ms : undefined
+}
+
+/** The rest time: when the thread last came to rest, and nothing for a row still going. */
+const restColumn = (order: ColumnOrder): PhoneColumn => ({
+  at: (t, _now, inMotion) => (inMotion ? undefined : parsed(lastActiveLabelAt(t))),
+  label: (atMs, nowMs) => ageSpan(iso(atMs), nowMs),
+  order,
+})
+
+export const PHONE_COLUMNS: Record<PhoneList, PhoneColumn> = {
+  pinned: restColumn("own"),
+  queue: restColumn("queue"),
+  running: restColumn("own"),
+  // When the thread wakes: the user's snooze or the earliest armed timer. A park with no clock behind it
+  // (a PR or CI wait) shows nothing, and its second line already names what it waits on.
+  snoozed: {
+    at: (t, nowMs) => parsed(wakeAt(t, nowMs)),
+    label: (atMs, nowMs) => wakeReading(iso(atMs), nowMs),
+    order: "soonest",
+  },
+  // How long ago the thread was marked done: the instant the Done band is sorted by.
+  done: {
+    at: (t) => doneAt(t),
+    label: (atMs, nowMs) => ageSpan(iso(atMs), nowMs),
+    order: "newest",
+  },
+}
+
+/** A row's right-hand reading in `list`, or null for none. */
+export function phoneColumnReading(list: PhoneList, t: ThreadView, nowMs: number, inMotion: boolean): string | null {
+  const column = PHONE_COLUMNS[list]
+  const at = column.at(t, nowMs, inMotion)
+  return at === undefined ? null : column.label(at, nowMs)
+}
+
+/**
+ * `rows` in `list`'s order. Only a `soonest` list is sorted here; every other list arrives in its band's
+ * order (see ColumnOrder), and comes back as it came. Stable, so rows with no reading keep their order.
+ */
+export function phoneListOrder(list: PhoneList, rows: readonly ThreadView[], nowMs: number): ThreadView[] {
+  const column = PHONE_COLUMNS[list]
+  if (column.order !== "soonest") return [...rows]
+  const keyed = rows.map((t, i) => ({ t, i, at: column.at(t, nowMs, false) }))
+  keyed.sort((a, b) => {
+    if (a.at === undefined || b.at === undefined) return a.at === b.at ? a.i - b.i : a.at === undefined ? 1 : -1
+    return a.at - b.at || a.i - b.i
+  })
+  return keyed.map((k) => k.t)
+}
+
+/**
+ * Is the row still going? A rest time dates a HANDOFF, so a row in motion has nothing to date: the rail's
+ * own rule. "Still going" is the MARK's answer, not `isActivelyRunning`'s. The two part company on one
+ * shape: a thread parked on a PR whose CI has already settled counts as live work to the server flag
+ * behind `isActivelyRunning` (it earns the resting card), while nothing about it is actually moving, so it
+ * reads […] here, and a row that reads at-rest has to carry the rest time that goes with it. A shell or PR
+ * rest is in motion only when its worker called it `working` (groups.restIsWorking, 2026-10-05): the same
+ * rest in the queue or the Snoozed tab is a handoff, and carries its rest time.
+ */
+export function rowInMotion(t: ThreadView): boolean {
+  const kind = sessionIndicatorKind(t)
+  const waitMoving = (kind === "background" || kind === "pr") && restIsWorking(t)
+  return t.runtime === "running" || t.runtime === "spawning" || kind === "working" || waitMoving
+}
+
+/** Every phone list, cut from the rail's bands and put in its own order. */
+export function phoneLists(sections: SectionedThreads, direction: QueueDirection, nowMs: number): Record<PhoneList, ThreadView[]> {
+  const { pinned, queue, running } = phoneBands(sections, direction)
+  return {
+    pinned,
+    queue,
+    running,
+    snoozed: phoneListOrder("snoozed", sections.snoozed, nowMs),
+    done: sections.inactive,
+  }
+}
+
+/** The order a list's column claims, for the test that holds every list to it. */
+export function phoneColumnOrder(list: PhoneList): ColumnOrder {
+  return PHONE_COLUMNS[list].order
+}

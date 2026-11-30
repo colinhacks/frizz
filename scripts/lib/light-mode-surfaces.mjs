@@ -458,8 +458,8 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
 
   await page.goto(url, { waitUntil: "networkidle2" })
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 })
-  await page.waitForSelector('[data-mobile-tab="snoozed"]')
-  for (const band of ["snoozed", "done", "queue"]) {
+  await page.waitForSelector('[data-mobile-tab="working"]')
+  for (const band of ["working", "pinned", "projects", "queue"]) {
     await page.click(`[data-mobile-tab="${band}"]`)
     await contrast(`phone-${band}`)
     await shot(`phone-${band}`)

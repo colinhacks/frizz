@@ -95,12 +95,41 @@ export function compactAge(at: string | undefined, nowMs = Date.now()): string |
   return seconds < 60 ? JUST_NOW : `${ageLadder(seconds)} ago`
 }
 
-/** Format a unix-seconds instant as a bare local wall clock ("5:50 PM"), or with the weekday when it
- *  is not today — a limit that resets tomorrow afternoon must not read as if it comes back this hour.
- *  Shared by the drawer's LimitPauseCard and the rail's limit mark, so the two name one instant alike. */
-export function limitResumeClock(unixSeconds: number): string {
-  const when = new Date(unixSeconds * 1000)
-  const sameDay = when.toDateString() === new Date().toDateString()
+/**
+ * An instant as a local WALL CLOCK: the bare time today ("5:50 PM"), the short weekday with it inside
+ * the coming week ("Mon 8:00 AM"), and the date beyond that ("Dec 8 8:00 AM"), where a weekday alone
+ * would name this week's day or next week's alike. Not a duration, so it is outside the house duration
+ * grammar: the locale spells the time, and a 24-hour locale reads "Mon 08:00".
+ */
+export function wallClock(ms: number, nowMs = Date.now()): string {
+  const when = new Date(ms)
+  const now = new Date(nowMs)
   const time = when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-  return sameDay ? time : `${when.toLocaleDateString([], { weekday: "short" })} ${time}`
+  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((startOf(when) - startOf(now)) / 86_400_000)
+  if (days === 0) return time
+  if (days > 0 && days < 7) return `${when.toLocaleDateString([], { weekday: "short" })} ${time}`
+  return `${when.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`
+}
+
+/** A limit's reset as a wall clock, so a limit that resets tomorrow afternoon cannot read as if it comes
+ *  back this hour. Shared by the drawer's LimitPauseCard and the rail's limit mark, so the two name one
+ *  instant alike. */
+export function limitResumeClock(unixSeconds: number): string {
+  return wallClock(unixSeconds * 1000)
+}
+
+const DAY_MS = 86_400_000
+
+/**
+ * When a parked thread wakes, as the phone's Snoozed column reads it: `wakes 40m` or `wakes 15h` inside
+ * a day (the age ladder pointed forward, spanUntil), and `wakes Mon 8:00 AM` past one, because "wakes 3d"
+ * leaves the reader to work out which morning (colinhacks/frizz#91). Null for an invalid instant or one
+ * already reached, as spanUntil.
+ */
+export function wakeReading(at: string | undefined, nowMs = Date.now()): string | null {
+  const span = spanUntil(at, nowMs)
+  if (span === null) return null
+  const ms = Date.parse(at!)
+  return ms - nowMs < DAY_MS ? `wakes ${span}` : `wakes ${wallClock(ms, nowMs)}`
 }

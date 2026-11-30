@@ -179,7 +179,8 @@ test("the project rail sits under the Settings scrim", { skip: !url, timeout: 12
   try {
     await page.goto(url!, { waitUntil: "networkidle2" })
     await page.waitForSelector('nav[aria-label="Projects"]')
-    await page.click('[data-status-row] button[aria-label="Settings"]')
+    // With the rail showing, its foot holds the gear (ProjectRail.tsx RailFoot), not the status row.
+    await page.click("[data-rail-settings]")
     await page.waitForSelector('[role="dialog"][aria-label="Settings"]')
     await settle(500)
     const top = await page.evaluate(() => {
@@ -231,11 +232,11 @@ test("the composer's skills menu is drawn over the drawer's jump-to-latest pill"
   }
 })
 
-test("on the phone board a toast rides above the New thread button", { skip: !url, timeout: 120_000 }, async () => {
+test("on the phone board a toast rides above the bottom bar", { skip: !url, timeout: 120_000 }, async () => {
   const { page, errors } = await open("phone")
   try {
     await page.goto(url!, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-mobile-new-thread]")
+    await page.waitForSelector("[data-mobile-bottom-bar]")
     // A toast with an action, as the thread page's Done raises ("… marked done [Undo]").
     await page.evaluate(async () => {
       const { showToast } = await import("/src/store.ts" as string)
@@ -245,10 +246,10 @@ test("on the phone board a toast rides above the New thread button", { skip: !ur
     await settle(400)
     const overlap = await page.evaluate(() => {
       const a = document.querySelector("[data-toast]")!.getBoundingClientRect()
-      const b = document.querySelector("[data-mobile-new-thread]")!.getBoundingClientRect()
+      const b = document.querySelector("[data-mobile-bottom-bar]")!.getBoundingClientRect()
       return Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
     })
-    assert.equal(overlap, 0, "the toast clears the button")
+    assert.equal(overlap, 0, "the toast clears the bar")
     assert.deepEqual(errors, [])
   } finally {
     await page.close()

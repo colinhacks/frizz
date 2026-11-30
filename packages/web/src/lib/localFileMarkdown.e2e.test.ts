@@ -44,8 +44,9 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
       return {
         buttons: [...node.querySelectorAll("button")].map((b) => b.getAttribute("data-local-path")),
         // The failure this whole page exists to catch is an anchor SURVIVING: a local path left as an
-        // href is a same-origin URL, and one click leaves Frizz for a 404. Nothing here may be one.
-        anchors: [...node.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+        // href is a same-origin URL, and one click leaves Frizz for a 404. The one anchor here is the
+        // HTML page's, and its href is the route that serves the page, never the path itself.
+        anchors: [...node.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("data-local-path")]),
         imageSrc: img?.getAttribute("src"),
         imagePath: img?.getAttribute("data-local-path"),
         imageAlt: img?.getAttribute("alt"),
@@ -73,7 +74,6 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
         // Cursor no matter what "Local file links" said. Both slash forms arrive as the path they name.
         "/fixture/plan.md",
         "/fixture/trace.json",
-        "/fixture/options.html",
         // Windows destinations carry a path too. The file URL's leading slash stays until the
         // server normalizes it for its own filesystem.
         "D:/fixture/win-report.md",
@@ -83,7 +83,7 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
         // carries is the one the worker wrote, dot-directory and all.
         "D:\\fixture\\.frizz\\threads\\8e51437e\\build-gap.md",
       ],
-      anchors: [],
+      anchors: [["/_frizz/local-file?path=%2Ffixture%2Foptions.html", "_blank", "/fixture/options.html"]],
       imageSrc: "/_frizz/local-image?path=%2Ffixture%2Fshot.png",
       imagePath: "/fixture/shot.png",
       imageAlt: "descriptive alt",
@@ -107,8 +107,12 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
     // wrote a `cursor://`/`vscode://` destination, only the path it named.
     await page.click('button[data-local-path="/fixture/plan.md"]')
     await page.click('button[data-local-path="/fixture/trace.json"]')
-    // A linked HTML page goes to the opener, which is the browser: Frizz renders no page itself.
-    await page.click('button[data-local-path="/fixture/options.html"]')
+    // A linked HTML page is the browser's to follow: a new tab on the served page, never the desktop
+    // opener, which handed it to whichever browser the OS calls the default.
+    const pageTab = (browser: import("puppeteer").Browser) => browser.waitForTarget((t) => t.url().endsWith("/_frizz/local-file?path=%2Ffixture%2Foptions.html"), { timeout: 10_000 })
+    const desktopTab = pageTab(browser)
+    await page.click('a[data-local-path="/fixture/options.html"]')
+    await (await (await desktopTab).page())?.close()
     // And the Windows set routes by the same rule, in both separators: `.md` to Frizz's own reader,
     // anything else to the opener. The click handler reads an extension, never a platform.
     await page.click('button[data-local-path="D:/fixture/win-report.md"]')
@@ -121,7 +125,7 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
       drawers: (window as unknown as { __localFileFixtureDrawers: () => unknown[] }).__localFileFixtureDrawers(),
     }))
     assert.deepEqual(routed, {
-      opened: ["/fixture/trace.json", "/fixture/options.html", "D:\\fixture\\win-trace.json"],
+      opened: ["/fixture/trace.json", "D:\\fixture\\win-trace.json"],
       drawers: [
         { kind: "markdown", path: "/fixture/report.md" },
         { kind: "markdown", path: "/fixture/contract.pdf" },
@@ -135,8 +139,9 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
 
     // A tool card's header path (PathLink) is the OTHER producer of a local-file link, and it used to
     // be an `<a href="cursor://file/…">` handed straight to the OS — which meant it opened Cursor no
-    // matter what "Local file links" said. Nothing on this page may carry an editor-scheme href.
-    assert.deepEqual(await page.$$eval('a[href]', (nodes) => nodes.map((n) => n.getAttribute("href"))), [])
+    // matter what "Local file links" said. Nothing on this page may carry an editor-scheme href: the
+    // one link is the served HTML page's.
+    assert.deepEqual(await page.$$eval('a[href]', (nodes) => nodes.map((n) => n.getAttribute("href"))), ["/_frizz/local-file?path=%2Ffixture%2Foptions.html"])
 
     // It routes by the same two rules as the markdown links, and — because the header it sits in is
     // also the disclosure control — the click must open the file and leave the block's state alone.
@@ -150,7 +155,6 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
     }))
     assert.deepEqual(fromHeaders.opened, [
       "/fixture/trace.json",
-      "/fixture/options.html",
       "D:\\fixture\\win-trace.json",
       "/fixture/src/app.ts",
     ])
@@ -171,7 +175,9 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
     // decided, so the same link rendered on a narrow window and showed its source on a wide one.
     type SplitWindow = { __localFileFixtureOpened?: string[]; __localFileFixturePanels: () => string[]; __localFileFixtureSplit: (on: boolean) => void }
     await page.evaluate(() => (window as unknown as SplitWindow).__localFileFixtureSplit(true))
-    await page.click('button[data-local-path="/fixture/options.html"]')
+    const wideTab = pageTab(browser)
+    await page.click('a[data-local-path="/fixture/options.html"]')
+    await (await (await wideTab).page())?.close()
     // The control: proves the split is live, so the page's route is the HTML rule and not a narrow window.
     await page.click('button[data-local-path="/fixture/trace.json"]')
     await page.waitForFunction(() => (window as unknown as SplitWindow).__localFileFixturePanels().length > 0)
@@ -179,22 +185,23 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
       opened: (window as unknown as SplitWindow).__localFileFixtureOpened ?? [],
       panels: (window as unknown as SplitWindow).__localFileFixturePanels(),
     }))
-    assert.deepEqual(wide.opened.slice(fromHeaders.opened.length), ["/fixture/options.html"])
+    assert.deepEqual(wide.opened.slice(fromHeaders.opened.length), [])
     assert.deepEqual(wide.panels, ["/fixture/trace.json"])
 
-    // ON A PHONE the desktop opener is the wrong machine, and the server serves a page only as a
-    // download, so a page opens as source in the reader, as any other text file does there.
+    // ON A PHONE the desktop opener is the wrong machine, but the link is the same anchor, so the page
+    // opens in the phone's own browser, rendered, and never as source in the reader.
     const phone = await browser.newPage()
     phone.on("pageerror", (error) => pageErrors.push(String(error)))
     await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await phone.goto(`${baseUrl}/local-file-opener-fixture.html`, { waitUntil: "domcontentloaded" })
-    await phone.waitForSelector('button[data-local-path="/fixture/options.html"]')
-    await phone.click('button[data-local-path="/fixture/options.html"]')
-    await phone.waitForFunction(() => (window as unknown as { __localFileFixtureDrawers: () => unknown[] }).__localFileFixtureDrawers().length > 0)
+    await phone.waitForSelector('a[data-local-path="/fixture/options.html"]')
+    const phoneTab = pageTab(browser)
+    await phone.click('a[data-local-path="/fixture/options.html"]')
+    await (await (await phoneTab).page())?.close()
     assert.deepEqual(await phone.evaluate(() => ({
       opened: (window as unknown as { __localFileFixtureOpened?: string[] }).__localFileFixtureOpened ?? [],
       drawers: (window as unknown as { __localFileFixtureDrawers: () => unknown[] }).__localFileFixtureDrawers(),
-    })), { opened: [], drawers: [{ kind: "markdown", path: "/fixture/options.html" }] })
+    })), { opened: [], drawers: [] })
 
     assert.deepEqual(pageErrors, [])
   } finally {

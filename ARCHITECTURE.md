@@ -96,7 +96,7 @@ release waits for the job: `release.yml` typechecks the tree itself.
 
 The suite runs through `scripts/run-tests.mjs` rather than calling node's runner directly, because a
 green run has to prove the whole run happened. Two things can make it lie, and the wrapper answers both
-from one preload every test file's process loads (`scripts/test-guard-preload.mjs`):
+from one preload every test file's process loads (`scripts/test-guard/preload.mjs`):
 
 - **A file that never exits.** A server left listening, a timer left armed or a child left running
   keeps a file's process alive after its tests pass, and the run hangs with nothing on screen. Ten

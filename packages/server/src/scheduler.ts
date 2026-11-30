@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto"
-import { awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, limitModelSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
+import { awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, limitModelSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
-import { GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
+import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadQuestionRow } from "./storage.ts"
 import type { CommandRunResult, CommandWatchService, MonitorEvent, MonitorProcess } from "./command-watch.ts"
 import type { Tailer } from "./tailer.ts"
@@ -28,8 +28,11 @@ import {
   type GithubReviewFetchResult,
   type GithubIssueSnapshot,
   type GithubPrMergeExit,
+  type GithubRunJob,
+  type GithubRunSnapshot,
 } from "./github-review.ts"
 import { isNoisePrActivity } from "./pr-watch-noise.ts"
+import { failedJobStep, newestWorkflowRun, runAttemptStart, runCommitTarget, runTarget, type RunProbeRun } from "./github-run.ts"
 
 import { githubSignedIn, runFrizzGh } from "./github-credential.ts"
 
@@ -848,7 +851,21 @@ function parkedOnAWaitItCannotAdvance(
 /** The PRs a thread has actually registered, by `owner/repo#N`. Read where the Goal decides whether to
  *  bump, because a declaration alone no longer means a wake is coming. */
 function registeredPrWatchesOf(storage: Storage, slug: string): ReadonlySet<string> {
-  return new Set(storage.listPrWatches(slug, { armedOnly: true }).filter((w) => w.kind !== "issue").map((w) => `${w.owner}/${w.repo}#${w.number}`))
+  // `=== "pull"`, never `!== "issue"`: the registry holds workflow runs too (2026-11-27), whose `number`
+  // is a run id, and a run read as a PR here would answer for a `prs:` entry it has nothing to do with.
+  return new Set(storage.listPrWatches(slug, { armedOnly: true }).filter((w) => w.kind === "pull").map((w) => `${w.owner}/${w.repo}#${w.number}`))
+}
+
+/** The WORKFLOW RUNS a thread has registered (`frizzctl watch-run`), as a `runs:` entry is checked against
+ *  them (awaiting.runWatchLiveKeys). */
+function registeredRunWatchesOf(storage: Storage, slug: string): ReadonlySet<string> {
+  return runWatchLiveKeys(storage.listPrWatches(slug, { armedOnly: true }))
+}
+
+/** A run watch's ops line — the string a `runs:` entry names it by, and what it is. */
+function runWatchOp(w: PrWatchRow): { id: string; label: string } {
+  const id = w.number > 0 ? runTarget(w.owner, w.repo, w.number) : runCommitTarget(w.owner, w.repo, w.run_sha ?? "")
+  return { id, label: w.run_workflow ? `${w.run_workflow} on ${runCommitTarget(w.owner, w.repo, w.run_sha ?? "")}` : id }
 }
 
 /** The ISSUES a thread has registered (`frizzctl watch-issue`), by the same `owner/repo#N` — what an
@@ -1452,6 +1469,14 @@ export interface SchedulerDeps {
   // Tests may keep injecting the historical bare array/undefined result. Production uses the
   // structured result so the scheduler can distinguish auth, timeout, network, API, and shape faults.
   fetchGithubReview?: (ref: PrRef) => Promise<GithubReviewActivity[] | GithubReviewFetchResult | undefined>
+  /** A commit-form run watch's lookup: the newest run of `workflow` on `sha`, or undefined while none has
+   *  started (github-run.newestWorkflowRun in production). Throws on a failed read. */
+  findWorkflowRun?: (owner: string, repo: string, workflow: string, sha: string) => Promise<RunProbeRun | undefined>
+  /** The step a red job failed at, read when a run wake names the job (github-run.failedJobStep). */
+  fetchFailedStep?: (owner: string, repo: string, jobId: number) => Promise<string | undefined>
+  /** When a run's current attempt started, with that attempt's number (github-run.runAttemptStart). Read
+   *  once per attempt past the first; undefined when the read fails. */
+  fetchAttemptStart?: (owner: string, repo: string, runId: number) => Promise<{ attempt: number; startedAtMs: number } | undefined>
   // SOURCE 13's runner and gate (command-watch.ts), bound to this project. Absent ⇒ no command watch is
   // ever RUN (expiry still settles and wakes), which is what a test that is not about them wants.
   commandWatches?: CommandWatchService
@@ -1537,8 +1562,8 @@ export interface MonitorStartResult {
 /** The FENCE key a wire kind is written as. The wire kinds stayed SINGULAR through the 2026-08-24 YAML
  *  cutover; the grammar the worker writes did not, so every message that quotes a fence line back at a
  *  worker has to translate — printing `i.kind` raw teaches a spelling the parser now refuses. */
-const AWAITING_KEY_OF: Record<"shell" | "agent" | "timer" | "pr" | "issue" | "command" | "thread", string> = {
-  shell: "shells", agent: "agents", timer: "timers", pr: "prs", issue: "issues", command: "monitors", thread: "threads",
+const AWAITING_KEY_OF: Record<"shell" | "agent" | "timer" | "pr" | "issue" | "run" | "command" | "thread", string> = {
+  shell: "shells", agent: "agents", timer: "timers", pr: "prs", issue: "issues", run: "runs", command: "monitors", thread: "threads",
 }
 
 // ---- THE MID-TURN HOLD'S BOUND ------------------------------------------------------------------
@@ -1565,6 +1590,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const now = deps.now ?? Date.now
   const fetchPr = deps.fetchPr ?? defaultFetchPr
   const fetchGithubReview = deps.fetchGithubReview ?? createGithubReviewFetcher({ now })
+  const findWorkflowRun = deps.findWorkflowRun ?? newestWorkflowRun
+  const fetchFailedStep = deps.fetchFailedStep ?? failedJobStep
+  const fetchAttemptStart = deps.fetchAttemptStart ?? runAttemptStart
   const log = deps.log ?? ((m: string) => frizzLog.info("scheduler", m))
   const tickMs = deps.tickMs ?? 10_000
   const deliveryLeaseMs = Math.max(1, deps.deliveryLeaseMs ?? 30_000)
@@ -2440,10 +2468,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // a fence, and the half it left out is not what gets it bumped.
         timers: deps.storage.listThreadTimers(row.slug, { armedOnly: true })
           .map((t) => ({ id: t.id, label: t.prompt.trim().replace(/\s+/g, " ").slice(0, 80) })),
-        prs: deps.storage.listPrWatches(row.slug, { armedOnly: true }).filter((w) => w.kind !== "issue")
+        prs: deps.storage.listPrWatches(row.slug, { armedOnly: true }).filter((w) => w.kind === "pull")
           .map((w) => ({ id: `${w.owner}/${w.repo}#${w.number}`, label: `${w.owner}/${w.repo}#${w.number}` })),
         issues: deps.storage.listPrWatches(row.slug, { armedOnly: true }).filter((w) => w.kind === "issue")
           .map((w) => ({ id: `${w.owner}/${w.repo}#${w.number}`, label: `${w.owner}/${w.repo}#${w.number}` })),
+        runs: deps.storage.listPrWatches(row.slug, { armedOnly: true }).filter((w) => w.kind === "run").map(runWatchOp),
         commands: commandWatchOps(deps.storage, row.slug),
       }
       const item = outbox.enqueue({
@@ -2906,6 +2935,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // asks for, and a fence with no answer is judged by rules that never see the PR readings.
         awaitingNeedsInput(tele.lastFence.hints) === false ? idlePrsOf(github, Date.parse(spokeAt)) : undefined,
         liveChildThreads(children.get(row.slug) ?? [], (slug) => deps.tailer.get(slug)),
+        registeredRunWatchesOf(deps.storage, row.slug),
       )
       // A command watch's settled rows, by id: one that PASSED has already woken the thread, the way a
       // fired timer has, and one that expired or was cancelled is a wait that is over for another reason.
@@ -2956,7 +2986,28 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         const at = finishedUnderRest.get(i.value)
         return at !== undefined && nowMs - at < OWN_COMPLETION_NOTICE_GRACE_MS
       }
-      const dead = deadAll.filter((i) => !ownWakeInFlight(i) && !ownNoticeInFlight(i))
+      // A GITHUB WATCH THAT SETTLED UNDER THIS REST is the command watch's case again (2026-11-27): a run
+      // that passed, a PR merged or closed, an issue closed. The watcher settles the row and enqueues its
+      // report in the same pass, and a correction then went out merged with that report. Measured on a
+      // real stack: "✅ … build-and-test #142185 PASSED" and, beside it in one delivery, "`runs: […]` —
+      // NOT REGISTERED". So a `prs:`, `issues:` or `runs:` entry answered by a settled row whose report is
+      // still in flight counts as accounted, and the next fence naming it is corrected as usual.
+      const reportInFlight = deps.storage.listPrWatches(row.slug).filter((w) => w.state === "settled" && outbox.listOpen().some(
+        (d) => d.slug === row.slug && d.fenceId.startsWith(`${PR_WATCH_FENCE_PREFIX}:${w.id}:`),
+      ))
+      const settledLive = reportInFlight.length === 0 ? undefined : liveActivityOf(
+        undefined,
+        new Set(reportInFlight.filter((w) => w.kind === "pull").map((w) => `${w.owner}/${w.repo}#${w.number}`)),
+        new Set(),
+        new Set(reportInFlight.filter((w) => w.kind === "issue").map((w) => `${w.owner}/${w.repo}#${w.number}`)),
+        new Set(),
+        undefined,
+        new Set(),
+        runWatchLiveKeys(reportInFlight),
+      )
+      const ownReportInFlight = (i: AwaitingPark["items"][number]): boolean =>
+        settledLive !== undefined && (i.kind === "pr" || i.kind === "issue" || i.kind === "run") && unaccountedItems([i], settledLive).length === 0
+      const dead = deadAll.filter((i) => !ownWakeInFlight(i) && !ownNoticeInFlight(i) && !ownReportInFlight(i))
       const expiresAt = parkExpiresAt(park, Date.parse(spokeAt))
       const expired = expiresAt !== null && nowMs >= expiresAt
       // NAMES NOTHING — the loudest case, and it was the silent one. A fence carrying only `for:` and
@@ -3153,6 +3204,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           ? "NOT REGISTERED — register it with `frizzctl watch-pr add` first, then name it here"
           : i.kind === "issue"
           ? "NOT REGISTERED — register it with `frizzctl watch-issue add` first, then name it here"
+          : i.kind === "run"
+          ? "NOT REGISTERED — register it with `frizzctl watch-run add` first, then name it here"
           : i.kind === "command"
           ? "NOT REGISTERED — register it with `frizzctl monitor add` first, then name the id it gives you here"
           : i.kind === "thread"
@@ -3219,6 +3272,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           "  later review and comment) → `prs: [owner/repo#123]`",
           "- a GitHub issue → `frizzctl watch-issue add` (every later comment, a label or assignee moving,",
           "  and the close) → `issues: [owner/repo#45]`",
+          "- a GitHub Actions run → `frizzctl watch-run add` (a job going red, a hold on an environment's",
+          "  approval, and the run ending) → `runs: [owner/repo/actions/runs/123]`",
           "- a wall-clock check → `frizzctl timer set` → `timers: [tmr_…]`",
           "- an outside condition a command can check (a package version, a release run, a URL coming up)",
           "  → `frizzctl monitor add` → `monitors: [cmw_…]`",
@@ -3263,10 +3318,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         subAgents: (tele.subAgents ?? []).filter((a) => a.state === "running").map((a) => ({ id: a.taskId ?? a.id, label: a.label })),
         timers: deps.storage.listThreadTimers(row.slug, { armedOnly: true })
           .map((t) => ({ id: t.id, label: t.prompt.trim().replace(/\s+/g, " ").slice(0, 80) })),
-        prs: deps.storage.listPrWatches(row.slug, { armedOnly: true }).filter((w) => w.kind !== "issue")
+        prs: deps.storage.listPrWatches(row.slug, { armedOnly: true }).filter((w) => w.kind === "pull")
           .map((w) => ({ id: `${w.owner}/${w.repo}#${w.number}`, label: `${w.owner}/${w.repo}#${w.number}` })),
         issues: deps.storage.listPrWatches(row.slug, { armedOnly: true }).filter((w) => w.kind === "issue")
           .map((w) => ({ id: `${w.owner}/${w.repo}#${w.number}`, label: `${w.owner}/${w.repo}#${w.number}` })),
+        runs: deps.storage.listPrWatches(row.slug, { armedOnly: true }).filter((w) => w.kind === "run").map(runWatchOp),
         commands: commandWatchOps(deps.storage, row.slug),
       })
       // NOTHING RUNNING is itself the answer, and the most common one for a nameless fence: a worker
@@ -3375,7 +3431,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const prWatchMissingSince = new Map<string, number>()
   /** The poll's key for a row — the ref, prefixed for an issue (see the refs loop in evalPrWatches). */
   const watchKey = (w: Pick<PrWatchRow, "kind" | "owner" | "repo" | "number">): string =>
-    `${w.kind === "issue" ? "issue:" : ""}${w.owner}/${w.repo}#${w.number}`
+    `${w.kind === "issue" ? "issue:" : w.kind === "run" ? "run:" : ""}${w.owner}/${w.repo}#${w.number}`
+  /** A watch's ref as its wakes name it: `owner/repo#N`, or a run's `owner/repo/actions/runs/N` (its
+   *  `owner/repo@<sha>` while a commit-form watch has not found its run). */
+  const watchRef = (w: PrWatchRow): string =>
+    w.kind !== "run" ? `${w.owner}/${w.repo}#${w.number}`
+      : w.number > 0 ? runTarget(w.owner, w.repo, w.number) : runCommitTarget(w.owner, w.repo, w.run_sha ?? "")
+  const watchNoun = (w: Pick<PrWatchRow, "kind">): string => w.kind === "issue" ? "issue" : w.kind === "run" ? "run" : "pr"
   const prStatusFallback = concurrencyGate(PR_STATUS_FALLBACK_LIMIT)
 
   function readPrWatchHeld(raw: unknown): PrWatchHeld | undefined {
@@ -3508,8 +3570,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     for (const w of deps.storage.expiredPrWatches(nowMs)) {
       const row = deps.storage.getSession(w.thread_slug)
       deps.storage.settlePrWatch(w.id, nowMs)
-      const ref = `${w.owner}/${w.repo}#${w.number}`
-      log(`waker: settled ${w.thread_slug} — ${w.kind === "issue" ? "issue" : "pr"} watcher ${w.id} expired (${ref})`)
+      const ref = watchRef(w)
+      log(`waker: settled ${w.thread_slug} — ${watchNoun(w)} watcher ${w.id} expired (${ref})`)
       if (!row || row.state === "archived" || row.archived === 1) continue
       const fenceId = prWatchExpiredFenceId(w.id)
       const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
@@ -3521,8 +3583,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         fenceId,
         hintKey: fenceId,
         // In @frizz/shared beside `parsePrWatchExpiredWake`, for the reason above.
-        message: prWatchExpiredWakeMessage(ref, w.kind === "issue" ? "issue" : "pull"),
-        reason: `${w.kind === "issue" ? "issue" : "pr"} watcher ${w.id} expired (${ref})`,
+        message: prWatchExpiredWakeMessage(ref, w.kind === "issue" ? "issue" : w.kind === "run" ? "run" : "pull"),
+        reason: `${watchNoun(w)} watcher ${w.id} expired (${ref})`,
       }, nowMs).delivery
       log(`waker: queued ${row.slug} — ${item.reason}`)
       checkpoint("after-enqueue", item)
@@ -3549,9 +3611,40 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       threadLive.set(slug, live)
       return live
     }
-    const refs = new Map<string, PrRef & { kind: "pull" | "issue" }>()
-    for (const w of armed) {
+    const refs = new Map<string, PrRef & { kind: "pull" | "issue" | "run"; nodeId?: string }>()
+    // A COMMIT-FORM RUN WATCH LOOKS ITS RUN UP FIRST (2026-11-27). Registered on `owner/repo@<sha>` with a
+    // workflow, it may have been armed before the run existed — a merge commit's CI starts seconds later —
+    // so until it has a run, each poll asks GitHub's REST for that workflow's newest run on that commit,
+    // and the poll that finds one stores it and reads it in this same tick. From then on it is an ordinary
+    // run watch. One lookup per (commit, workflow) a minute, however many threads wait on it.
+    const resolved = new Map<string, PrWatchRow>()
+    await Promise.all(armed.filter((w) => w.kind === "run" && w.number === 0 && isThreadLive(w.thread_slug)).map(async (w) => {
+      if (!w.run_sha || !w.run_workflow) return
+      const key = `runsha:${w.owner}/${w.repo}@${w.run_sha}:${w.run_workflow}`.toLowerCase()
+      if (nowMs - (prWatchPolledAt.get(key) ?? 0) < PR_WATCH_POLL_MS) return
+      prWatchPolledAt.set(key, nowMs)
+      try {
+        const run = await findWorkflowRun(w.owner, w.repo, w.run_workflow, w.run_sha)
+        if (!run) return
+        deps.storage.resolveRunWatch(w.id, run.id, run.nodeId)
+        const row = deps.storage.getPrWatch(w.id)
+        if (row) resolved.set(w.id, row)
+        log(`waker: run watcher ${w.id} found ${runTarget(w.owner, w.repo, run.id)} for ${w.run_workflow} on ${shortCommit(w.run_sha)}`)
+      } catch (err) {
+        recordStatusFailure(key, err instanceof Error ? err.message : String(err), nowMs)
+      }
+    }))
+    for (const w0 of armed) {
+      const w = resolved.get(w0.id) ?? w0
       if (!isThreadLive(w.thread_slug)) continue
+      if (w.kind === "run") {
+        // A run rides the batched query by its node id; one with no run yet has nothing to ask.
+        if (w.number === 0 || !w.run_node_id) continue
+        const key = watchKey(w)
+        if (nowMs - (prWatchPolledAt.get(key) ?? 0) < PR_WATCH_POLL_MS) continue
+        refs.set(key, { owner: w.owner, repo: w.repo, number: w.number, kind: "run", nodeId: w.run_node_id })
+        continue
+      }
       // An ISSUE's key carries its kind (2026-09-14), so an issue and a PR that happen to share a number
       // in one repo — impossible on GitHub, but a worker can register #7 both ways — are two fetches
       // with two answers, and neither reading is ever filed under the other.
@@ -3565,12 +3658,34 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     /** The ISSUE's own reading, for the refs that are issues. Nothing else in this poll touches them:
      *  the CI status book, the `gh` fallback and the merge/reviewer baselines are all PR facts. */
     const issues = new Map<string, GithubIssueSnapshot>()
+    /** The WORKFLOW RUN's reading, for the refs that are runs. */
+    const runs = new Map<string, GithubRunSnapshot>()
     /** The PR's own state, which `GithubWatchStatus` does not carry — it is a CI projection, and these
      *  are triggers rather than a readout. `undefined` for a ref the `gh` fallback served, which does not
      *  ask for them; that is the "not known" the baseline rule turns on. */
     const meta = new Map<string, Pick<PrStatus, "labels" | "reviewRequests" | "isDraft" | "queued" | "mergeExits">>()
     await Promise.all([...refs].map(async ([key, ref]) => {
       prWatchPolledAt.set(key, nowMs)
+      if (ref.kind === "run") {
+        // A RUN RIDES THE SAME BATCHED REQUEST, addressed by node id, with no fallback: like an issue it was
+        // born on the GraphQL path, and a failed read is logged through the same ledger and asked again.
+        try {
+          const result = normalizeReviewResult(await fetchGithubReview(ref))
+          trackMissing(key, result, nowMs)
+          if (result.status === "ok" && result.run) {
+            runs.set(key, result.run)
+            publishGithubRunStatus(deps.storage, runBookKey(ref.owner, ref.repo, ref.number), runReading(result.run, nowMs))
+            recordReviewSuccess(key, "run-watch registry")
+          } else if (result.status === "error") recordReviewFailure(key, "run-watch registry", result, nowMs)
+        } catch (err) {
+          prWatchMissingSince.delete(key)
+          recordReviewFailure(key, "run-watch registry", {
+            status: "error",
+            failure: { kind: "network", message: err instanceof Error ? err.message : String(err) },
+          }, nowMs)
+        }
+        return
+      }
       if (ref.kind === "issue") {
         // AN ISSUE RIDES THE SAME BATCHED REQUEST as the PRs beside it and has no `gh` fallback: it was
         // born on the GraphQL path, so a shape surprise is logged through the same failure ledger and
@@ -3653,7 +3768,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
     }))
 
-    for (const w of armed) {
+    for (const w0 of armed) {
+      const w = resolved.get(w0.id) ?? w0
       const row = deps.storage.getSession(w.thread_slug)
       // No thread, or a shelved one: nothing to wake. The row is left ARMED rather than settled — an
       // archived thread can be reopened, and the watch is still the worker's own outstanding intent.
@@ -3666,10 +3782,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         deps.storage.settlePrWatch(w.id, nowMs)
         const waiting = undeliveredPrWatchReport(row.slug, w.id)
         if (waiting) outbox.supersede(waiting.id, nowMs, "replaced by the watcher's not-found report")
-        const kind = w.kind === "issue" ? "issue" as const : "pull" as const
+        const kind = w.kind === "issue" ? "issue" as const : w.kind === "run" ? "run" as const : "pull" as const
         enqueuePrWatchWake(row, w.id, nextReport(readPrWatchCursor(w.cursor)), prWatchGoneWakeMessage(
-          `${w.owner}/${w.repo}#${w.number}`, kind, Math.round(PR_WATCH_GONE_MS / 60_000),
-        ), `${kind === "issue" ? "issue" : "pr"}-watch ${key} not found`, nowMs)
+          watchRef(w), kind, Math.round(PR_WATCH_GONE_MS / 60_000),
+        ), `${watchNoun(w)}-watch ${key} not found`, nowMs)
+        continue
+      }
+      if (w.kind === "run") {
+        await evalRunWatch(row, w, runs.get(key), nowMs)
         continue
       }
       if (w.kind === "issue") {
@@ -4040,6 +4160,252 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       ...(review ? { review } : {}),
     }), `issue-watch ${target}${carried.changes?.length ? " state" : ""}${review ? " comment" : ""}`, nowMs)
     deps.storage.setPrWatchCursor(w.id, JSON.stringify({ ...nextCursor, report, held: carried }))
+  }
+
+  // ---- THE RUN HALF (`frizzctl watch-run`, 2026-11-27) ---------------------------------------------
+  // One registered WORKFLOW RUN watcher, given what this tick read of its run. Same registry, same report
+  // numbering, the same one-undelivered-report rule and a re-mint like the PR path's, kept simpler: what a
+  // run can say is a short list, and each part of it is per ATTEMPT.
+  //
+  // WHAT WAKES, each once: a job going red while the run is still going (per newly-red job set); the run
+  // holding on an environment with required reviewers (per newly-held environment set — a pure wait timer
+  // ends by itself and stays quiet); and the run ending. A pass settles the watch. A red end leaves it
+  // ARMED until its `for` runs out, so a re-run of the failed jobs is followed with no new registration.
+  // WHAT IS QUIET: progress, queued → in progress, a wait timer, and a re-run starting, which resets the
+  // per-attempt stamps and keeps following. The verdict is the run's own `conclusion`, never one added up
+  // from the job list: that list is the first 100 jobs, read only to NAME failures.
+  //
+  // AN ENVIRONMENT HOLD WAKES THE WORKER, not the human's queue (maintainer 2026-11-27), with the approve
+  // command filled in. And a park naming a run held on an environment the signed-in account can approve is
+  // NOT refused, though that was floated: Reylo's `release-approval` holds for hours until Stager resumes
+  // it with colinhacks as its reviewer, so `currentUserCanApprove` is true there too, and refusing would
+  // bounce a legitimate wait. The wake carrying the command is the routing.
+  interface RunWatchHeld { attempt: number; jobs: RunWakeJob[]; running: number; more: number; holds: RunWakeHold[]; end?: boolean }
+  interface RunWatchCursor {
+    report: number
+    /** The attempt the stamps below belong to. */
+    attempt?: number
+    /** Red check-run ids already seen, across every attempt: a re-run job is a NEW check run, so an id seen
+     *  red once is never news again, even when GitHub still lists it under the next attempt. */
+    red: number[]
+    /** Environments (id, or name when GitHub gave none) holding NOW whose hold was already reported. A key
+     *  leaves once GitHub stops listing it as pending, so the same environment holding again wakes again. */
+    holds: string[]
+    /** When `attempt` started (REST `run_started_at`, epoch ms), read once for an attempt past the first;
+     *  `null` when that read failed, so it is not asked again every minute. */
+    attemptStart?: number | null
+    /** `<attempt>:<conclusion>` of the end already reported — or, seeded at registration, already told. */
+    ended?: string
+    /** A commit-form watch already said no run has started. */
+    noRun?: boolean
+    held?: RunWatchHeld
+  }
+  const RED_RUN_JOB = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE"])
+  /** How many red jobs one run wake names, each with its step, log link and `gh run view` line. */
+  const RUN_WAKE_JOB_CAP = 8
+
+  function readRunWatchCursor(raw: string | null): RunWatchCursor {
+    try {
+      const c = raw ? JSON.parse(raw) : null
+      if (!c || typeof c !== "object") return { report: 0, red: [], holds: [] }
+      const h = c.held && typeof c.held === "object" ? c.held : undefined
+      const held: RunWatchHeld | undefined = h && Number.isFinite(h.attempt)
+        ? {
+          attempt: Number(h.attempt),
+          jobs: Array.isArray(h.jobs) ? h.jobs.filter((j: any) => j && Number.isFinite(j.id) && typeof j.name === "string" && typeof j.conclusion === "string") : [],
+          running: Number(h.running) || 0,
+          more: Number(h.more) || 0,
+          holds: Array.isArray(h.holds) ? h.holds.filter((x: any) => x && typeof x.environment === "string" && Array.isArray(x.reviewers)) : [],
+          ...(h.end === true ? { end: true } : {}),
+        }
+        : undefined
+      return {
+        report: Number(c.report) || 0,
+        ...(Number.isFinite(c.attempt) ? { attempt: Number(c.attempt) } : {}),
+        red: Array.isArray(c.red) ? c.red.filter((x: unknown): x is number => Number.isFinite(x)) : [],
+        holds: Array.isArray(c.holds) ? c.holds.filter((x: unknown): x is string => typeof x === "string") : [],
+        ...(Number.isFinite(c.attemptStart) || c.attemptStart === null ? { attemptStart: c.attemptStart as number | null } : {}),
+        ...(typeof c.ended === "string" ? { ended: c.ended } : {}),
+        ...(c.noRun === true ? { noRun: true } : {}),
+        ...(held ? { held } : {}),
+      }
+    } catch {
+      return { report: 0, red: [], holds: [] }
+    }
+  }
+
+  /** The run book's reading of one snapshot — what the chip and `watch-run list` show. */
+  function runReading(snap: GithubRunSnapshot, nowMs: number, attemptStartMs?: number | null): GithubRunStatus {
+    const status = snap.status === "COMPLETED" ? "completed" : snap.status === "IN_PROGRESS" ? "in_progress"
+      : snap.status === "WAITING" ? "waiting" : "queued"
+    return {
+      status,
+      ...(status === "completed" && snap.conclusion ? { conclusion: snap.conclusion.toLowerCase() } : {}),
+      ...(snap.workflow ? { workflow: snap.workflow } : {}),
+      ...(snap.runNumber !== undefined ? { runNumber: snap.runNumber } : {}),
+      ...(snap.attempt !== undefined ? { attempt: snap.attempt } : {}),
+      ...(snap.url ? { url: snap.url } : {}),
+      ...(snap.head ? { head: snap.head } : {}),
+      jobs: snap.jobTotal,
+      done: snap.jobs.filter((j) => j.status === "COMPLETED").length,
+      failing: snap.jobs.filter((j) => isRedRunJob(j) && ofThisAttempt(j, attemptStartMs)).map((j) => j.name).slice(0, 8),
+      held: snap.deployments.filter((d) => d.reviewers.length > 0).map((d) => d.environment).slice(0, 8),
+      polledAt: new Date(nowMs).toISOString(),
+    }
+  }
+
+  function isRedRunJob(j: GithubRunJob): boolean {
+    return j.status === "COMPLETED" && RED_RUN_JOB.has((j.conclusion ?? "").toUpperCase())
+  }
+
+  /** A JOB OF THE CURRENT ATTEMPT, as far as the poll can tell. `checkType: LATEST` is the newest check run
+   *  per job NAME across attempts, and a re-run creates a job's check run only once its `needs:` resolve, so
+   *  until then the previous attempt's run of it is still listed: after "Re-run all jobs" on a run whose
+   *  `test` (needing `build`) failed, attempt 2 reads `build` re-running beside attempt 1's red `test`. A
+   *  check run that started before the attempt did belongs to an earlier one. */
+  function ofThisAttempt(j: GithubRunJob, attemptStartMs: number | null | undefined): boolean {
+    if (!attemptStartMs || !j.startedAt) return true
+    const started = Date.parse(j.startedAt)
+    return !Number.isFinite(started) || started >= attemptStartMs
+  }
+
+  const holdKey = (h: { environmentId?: number; environment: string }): string => String(h.environmentId ?? h.environment)
+
+  /** Red jobs as a wake names them, each with the step it failed at — read now, one REST call per job,
+   *  never in the batched poll (github-run.ts failedJobStep). */
+  async function namedRunJobs(w: PrWatchRow, jobs: readonly GithubRunJob[]): Promise<RunWakeJob[]> {
+    return await Promise.all(jobs.map(async (j) => {
+      const step = await fetchFailedStep(w.owner, w.repo, j.id).catch(() => undefined)
+      return { id: j.id, name: j.name, conclusion: (j.conclusion ?? "failure").toLowerCase(), ...(step ? { step } : {}), ...(j.url ? { url: j.url } : {}) }
+    }))
+  }
+
+  async function evalRunWatch(row: SessionRow, w: PrWatchRow, snap: GithubRunSnapshot | undefined, nowMs: number): Promise<void> {
+    const cursor = readRunWatchCursor(w.cursor)
+    const writeCursor = (next: RunWatchCursor): void => {
+      if (JSON.stringify(next) !== JSON.stringify(cursor)) deps.storage.setPrWatchCursor(w.id, JSON.stringify(next))
+    }
+    // A COMMIT-FORM WATCH WITH NO RUN YET says so once, at RUN_WATCH_NO_RUN_MS: a merge commit's CI starts
+    // within seconds, so a quarter of an hour of nothing usually means a path filter or an `if:` skipped
+    // the workflow. It keeps looking after that, until it expires.
+    if (w.number === 0) {
+      if (cursor.noRun || nowMs - w.created_at < RUN_WATCH_NO_RUN_MS || !w.run_sha || !w.run_workflow) return
+      const report = nextReport(cursor)
+      const target = runCommitTarget(w.owner, w.repo, w.run_sha)
+      deps.storage.setSnoozedUntil(row.slug, null)
+      enqueuePrWatchWake(row, w.id, report, runWatchWakeMessage({
+        target, owner: w.owner, repo: w.repo, runId: 0, watchId: w.id,
+        noRun: { workflow: w.run_workflow, sha: w.run_sha, minutes: Math.round(RUN_WATCH_NO_RUN_MS / 60_000) },
+      }), `run-watch ${target} no run`, nowMs)
+      writeCursor({ ...cursor, report, noRun: true })
+      return
+    }
+    if (!snap) return // nothing read for this run this tick
+    const target = runTarget(w.owner, w.repo, w.number)
+    const attempt = snap.attempt ?? 1
+    const completed = snap.status === "COMPLETED"
+    const conclusion = completed ? snap.conclusion?.toLowerCase() : undefined
+    // A RE-RUN STARTS OVER, QUIETLY: a new attempt, or the run leaving COMPLETED on the same one (an
+    // approved `action_required` run). The per-attempt stamps reset and nothing is said.
+    const restarted = cursor.attempt !== undefined && (cursor.attempt !== attempt || (cursor.ended !== undefined && !completed))
+    // The red ids carry over a restart (see RunWatchCursor.red); the holds and the end belong to the attempt.
+    const base = restarted || cursor.attempt === undefined ? { red: cursor.red, holds: [] as string[], ended: undefined as string | undefined } : cursor
+    // WHEN THIS ATTEMPT STARTED, for an attempt past the first: what tells its jobs from the ones GitHub still
+    // lists from the attempt before (ofThisAttempt). Kept for the attempt it was read for.
+    let attemptStart = cursor.attempt === attempt ? cursor.attemptStart : undefined
+    if (attempt > 1 && attemptStart === undefined) {
+      const read = await fetchAttemptStart(w.owner, w.repo, w.number).catch(() => undefined)
+      attemptStart = read && read.attempt === attempt ? read.startedAtMs : null
+    }
+    if (attemptStart !== undefined) publishGithubRunStatus(deps.storage, runBookKey(w.owner, w.repo, w.number), runReading(snap, nowMs, attemptStart))
+    let waiting = undeliveredPrWatchReport(row.slug, w.id)
+    let held = waiting ? cursor.held : undefined
+    // A WAITING REPORT ABOUT AN ATTEMPT THE RUN HAS LEFT comes off, as a PR's verdict on a replaced commit
+    // does: what the worker needs is the new attempt's own news, reported when it comes.
+    if (waiting && held && held.attempt !== attempt) {
+      outbox.supersede(waiting.id, nowMs, `it was about attempt ${held.attempt}, and the run is on attempt ${attempt}`)
+      log(`waker: retracted ${row.slug} — run-watch ${target} report on a replaced attempt`)
+      waiting = undefined
+      held = undefined
+    }
+    const redJobs = snap.jobs.filter((j) => isRedRunJob(j) && ofThisAttempt(j, attemptStart))
+    const seenRed = new Set(base.red)
+    // Red jobs and holds are MID-RUN news only: once the run has completed its end says them, and an end
+    // already reported (or told at registration) means there is nothing left to add.
+    const newRed = completed ? [] : redJobs.filter((j) => !seenRed.has(j.id))
+    const pendingHolds = completed ? [] : snap.deployments.filter((d) => d.reviewers.length > 0)
+    const seenHolds = new Set(base.holds)
+    const newHolds = pendingHolds.filter((d) => !seenHolds.has(holdKey(d)))
+    const endStamp = conclusion ? `${attempt}:${conclusion}` : undefined
+    const stamps = {
+      attempt,
+      red: [...new Set([...base.red, ...redJobs.map((j) => j.id)])],
+      // Only what is pending NOW: an environment GitHub no longer lists is forgotten, so a second hold on it
+      // (a deploy job, then a smoke job, both `environment: production`) wakes the worker again.
+      holds: pendingHolds.map(holdKey),
+      ...(attemptStart !== undefined ? { attemptStart } : {}),
+    }
+    const common = { owner: w.owner, repo: w.repo, runId: w.number, watchId: w.id, ...(snap.workflow ? { workflow: snap.workflow } : {}), ...(snap.runNumber !== undefined ? { runNumber: snap.runNumber } : {}) }
+
+    // THE RUN ENDED. Its verdict, and for red every failed job; it replaces any report still waiting,
+    // since the end says everything that one did and more.
+    if (endStamp !== undefined && base.ended !== endStamp) {
+      const named = await namedRunJobs(w, redJobs.slice(0, RUN_WAKE_JOB_CAP))
+      const green = runConclusionGreen(conclusion)
+      if (green) deps.storage.settlePrWatch(w.id, nowMs)
+      if (waiting) outbox.supersede(waiting.id, nowMs, `replaced by the watcher's end-of-run report`)
+      deps.storage.setSnoozedUntil(row.slug, null)
+      const report = nextReport(cursor)
+      enqueuePrWatchWake(row, w.id, report, runWatchWakeMessage({
+        target, ...common,
+        end: {
+          conclusion: conclusion!, jobs: named, total: snap.jobTotal, more: redJobs.length - named.length,
+          ...(w.expires_at ? { expiresAt: new Date(w.expires_at).toISOString() } : {}),
+        },
+      }), `run-watch ${target} ${conclusion}`, nowMs)
+      writeCursor({ report, ...stamps, holds: [], ended: endStamp, held: { attempt, jobs: [], running: 0, more: 0, holds: [], end: true } })
+      return
+    }
+
+    // A HOLD THE WAITING REPORT NAMES THAT GITHUB NO LONGER LISTS was approved or rejected meanwhile: telling
+    // the worker to approve it would send it after a gate that is already open.
+    const pendingKeys = new Set(pendingHolds.map(holdKey))
+    const stillHeld = (held?.holds ?? []).filter((h) => pendingKeys.has(holdKey(h)))
+    const holdsGone = (held?.holds.length ?? 0) > stillHeld.length
+    const news = newRed.length > 0 || newHolds.length > 0
+    const nextBase: RunWatchCursor = { report: cursor.report, ...stamps, ...(base.ended ? { ended: base.ended } : {}), ...(cursor.noRun ? { noRun: true } : {}), ...(held ? { held } : {}) }
+    if (!news && !(waiting && held && holdsGone && !held.end)) {
+      writeCursor(nextBase)
+      return
+    }
+    if (!news && waiting && held && held.jobs.length === 0 && stillHeld.length === 0) {
+      outbox.supersede(waiting.id, nowMs, "the environment it named is no longer waiting on a reviewer")
+      log(`waker: retracted ${row.slug} — run-watch ${target} hold no longer pending`)
+      const { held: _gone, ...rest } = nextBase
+      writeCursor(rest)
+      return
+    }
+    const room = Math.max(0, RUN_WAKE_JOB_CAP - (held?.jobs.length ?? 0))
+    const freshNamed = await namedRunJobs(w, newRed.slice(0, room))
+    const carried: RunWatchHeld = {
+      attempt,
+      jobs: [...(held && !held.end ? held.jobs : []), ...freshNamed],
+      running: snap.jobs.filter((j) => j.status !== "COMPLETED").length,
+      more: (held && !held.end ? held.more : 0) + (newRed.length - freshNamed.length),
+      holds: [
+        ...(held && !held.end ? stillHeld : []),
+        ...newHolds.map((d) => ({ environment: d.environment, ...(d.environmentId !== undefined ? { environmentId: d.environmentId } : {}), reviewers: d.reviewers, canApprove: d.canApprove })),
+      ],
+    }
+    if (news) deps.storage.setSnoozedUntil(row.slug, null)
+    const report = nextReport(cursor)
+    if (waiting) outbox.supersede(waiting.id, nowMs, `folded into report ${report}, which says this and everything since`)
+    enqueuePrWatchWake(row, w.id, report, runWatchWakeMessage({
+      target, ...common,
+      ...(carried.jobs.length ? { jobsFailed: { jobs: carried.jobs, running: carried.running, more: carried.more } } : {}),
+      ...(carried.holds.length ? { holds: carried.holds } : {}),
+    }), `run-watch ${target}${carried.jobs.length ? " jobs red" : ""}${carried.holds.length ? " held" : ""}`, nowMs)
+    writeCursor({ ...nextBase, report, held: carried })
   }
 
   function trackMissing(key: string, result: GithubReviewFetchResult, nowMs: number): void {

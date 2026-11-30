@@ -284,7 +284,8 @@ test("only a bypass Claude contract teaches monitors, and it routes outside-cond
     assert.doesNotMatch(prompt, /frizzctl monitor|monitors:|cmw_/, backend)
     assert.doesNotMatch(prompt, /\{\{FRIZZ_/, backend)
     assert.match(prompt, /where it runs to a year\.\n/, backend)
-    assert.match(prompt, /`frizzctl watch-issue`\.\n    For anything else stay ACTIVE/, backend)
+    // The automated waits end at the run watcher (2026-11-27), with no monitor clause after it.
+    assert.match(prompt, /`frizzctl watch-run`\.\n    For anything else stay ACTIVE/, backend)
   }
 })
 

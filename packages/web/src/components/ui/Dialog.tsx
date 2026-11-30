@@ -26,7 +26,7 @@ export function Dialog({
   // one rule rather than two.
   children?: ReactNode
   /** The buttons. The white one, the answer the title asks for, carries `data-dialog-default`; a red one
-   *  never does (lib/dialogDefault.ts). */
+   *  never does (lib/dialogDefault.ts). Only real answers: the header's × is the Cancel. */
   footer?: ReactNode
   className?: string
   /**
@@ -65,11 +65,14 @@ export function Dialog({
           }}
           className={`pop-in fixed left-1/2 top-1/2 ${Z_DIALOG} flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50 outline-none ${className}`}
         >
+          {/* The × is the dialog's one way to answer nothing: no footer carries a Cancel beside it (maintainer
+              2026-11-24, held by lib/dialogFooter.guard.test.ts). So under a finger its 23px box takes a 44px
+              target, the header's whole height. */}
           <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
             <RadixDialog.Title className="min-w-0 flex-1 truncate text-[13px] font-medium">
               {title}
             </RadixDialog.Title>
-            <RadixDialog.Close type="button" aria-label="Close" className="rounded-md p-1 text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg">
+            <RadixDialog.Close type="button" aria-label="Close" className="relative rounded-md p-1 text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg pointer-coarse:after:absolute pointer-coarse:after:-inset-[10.5px] pointer-coarse:after:content-['']">
               <X size={15} />
             </RadixDialog.Close>
           </header>

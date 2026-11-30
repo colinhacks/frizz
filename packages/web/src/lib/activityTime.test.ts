@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activityTimestamp, ageSpan, compactAge, formatLastActive, spanUntil } from "./activityTime.ts"
+import { activityTimestamp, ageSpan, compactAge, formatLastActive, spanUntil, wakeReading, wallClock } from "./activityTime.ts"
 
 const now = Date.parse("2026-07-13T12:00:00.000Z")
 const at = (offsetMs: number) => new Date(now - offsetMs).toISOString()
@@ -48,6 +48,34 @@ test("spanUntil is the age ladder pointed at a future instant", () => {
   assert.equal(spanUntil(at(60_000), now), null)
   assert.equal(spanUntil(undefined, now), null)
   assert.equal(spanUntil("not-a-date", now), null)
+})
+
+// A wall clock names a day only when it is not today, and a date once a weekday could mean this week or
+// the next. Built on LOCAL dates, so the ladder holds in whatever zone the suite runs.
+test("wallClock is the time today, a weekday inside the week, and a date past it", () => {
+  const friday = new Date(2026, 10, 27, 13, 0).getTime()
+  const local = (day: number, hour: number) => new Date(2026, 10, day, hour, 0).getTime()
+  const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+  const weekday = (ms: number) => new Date(ms).toLocaleDateString([], { weekday: "short" })
+  assert.equal(wallClock(local(27, 18), friday), time(local(27, 18)))
+  assert.equal(wallClock(local(30, 8), friday), `${weekday(local(30, 8))} ${time(local(30, 8))}`)
+  assert.equal(wallClock(local(28, 9), friday), `${weekday(local(28, 9))} ${time(local(28, 9))}`)
+  // Seven days on is the same weekday as today, so it takes the date.
+  const nextFriday = new Date(2026, 11, 4, 8, 0).getTime()
+  assert.equal(wallClock(nextFriday, friday), `${new Date(nextFriday).toLocaleDateString([], { month: "short", day: "numeric" })} ${time(nextFriday)}`)
+})
+
+// colinhacks/frizz#91: inside a day a wake is a span on the house grammar; past one it is the day and the
+// time, which "wakes 3d" made the reader work out.
+test("wakeReading is a span inside a day and a wall clock past one", () => {
+  const ahead = (offsetMs: number) => new Date(now + offsetMs).toISOString()
+  assert.equal(wakeReading(ahead(40 * 60_000), now), "wakes 40m")
+  assert.equal(wakeReading(ahead(23 * 60 * 60 * 1_000), now), "wakes 23h")
+  const later = now + 3 * 86_400_000
+  assert.equal(wakeReading(new Date(later).toISOString(), now), `wakes ${wallClock(later, now)}`)
+  assert.doesNotMatch(wakeReading(new Date(later).toISOString(), now)!, /\dd\b/, "no day count past a day")
+  assert.equal(wakeReading(at(60_000), now), null)
+  assert.equal(wakeReading(undefined, now), null)
 })
 
 test("activityTimestamp prefers tailer activity and falls back to a valid launch timestamp", () => {

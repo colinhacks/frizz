@@ -19,6 +19,8 @@ export interface ThreadOps {
   shells: readonly BgShellView[]
   prs: readonly ThreadWatchView[]
   issues: readonly ThreadWatchView[]
+  /** Workflow runs (`frizzctl watch-run`, 2026-11-27): a `github` watch whose subject is a run. */
+  runs: readonly ThreadWatchView[]
   commands: readonly ThreadWatchView[]
   timers: readonly ThreadWatchView[]
   /** What the worker saved for the human (`frizzctl link`), split by kind. */
@@ -50,8 +52,9 @@ export function threadOps(
     agents: visibleChildOps(thread.subAgents ?? [], "card"),
     children,
     shells: mergeBackgroundShells(thread.bgShells ?? [], transcriptShells),
-    prs: github.filter((watch) => watch.subject !== "issue"),
+    prs: github.filter((watch) => watch.subject !== "issue" && watch.subject !== "run"),
     issues: github.filter((watch) => watch.subject === "issue"),
+    runs: github.filter((watch) => watch.subject === "run"),
     commands: armed.filter((watch) => watch.kind === "command"),
     timers: armed.filter((watch) => watch.kind === "timer"),
     files: saved.filter((link) => link.kind === "file"),

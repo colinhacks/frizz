@@ -1,6 +1,6 @@
 ---
 name: gh
-description: The gh-CLI playbook for a frizz worker that can reach GitHub (invoke as frizz:gh). Load this whenever your effort touches GitHub — reading or triaging an issue or PR, reviewing a diff, checking CI/release status, or searching issues/PRs — to use `gh` eagerly and correctly, whether plain `gh` is signed in, reads with Frizz's read-only credential while writes go through Keyward (`keyward --reason "…" -- gh …`), or is signed out behind Keyward: the read-vs-write boundary (never comment/label/close/merge unless the human asks), concrete read recipes, Keyward's failure lines and what to do on each, and waiting on CI and reviews with `frizzctl watch-pr add` / `watch-issue add`. The session-seed hook injects a pointer here naming the mode: `⟦gh available, read-only⟧`, `⟦gh available⟧` or `⟦gh available through Keyward⟧`.
+description: The gh-CLI playbook for a frizz worker that can reach GitHub (invoke as frizz:gh). Load this whenever your effort touches GitHub — reading or triaging an issue or PR, reviewing a diff, checking CI/release status, or searching issues/PRs — to use `gh` eagerly and correctly, whether plain `gh` is signed in, reads with Frizz's read-only credential while writes go through Keyward (`keyward --reason "…" -- gh …`), or is signed out behind Keyward: the read-vs-write boundary (never comment/label/close/merge unless the human asks), concrete read recipes, Keyward's failure lines and what to do on each, and waiting on CI, reviews and workflow runs with `frizzctl watch-pr add` / `watch-issue add` / `watch-run add`. The session-seed hook injects a pointer here naming the mode: `⟦gh available, read-only⟧`, `⟦gh available⟧` or `⟦gh available through Keyward⟧`.
 version: 0.3.0
 metadata:
   internal: true
@@ -163,6 +163,20 @@ human (a ` ```question ` fence) — waiting on a person is never a park. The das
 go/no-go remains a registered question. If the next check deliberately belongs at a named wall-clock
 instant, set a durable timer with `frizzctl timer set` and park with its id in your fence's `timers:` list.
 
+### Wait on a GitHub Actions run with `frizzctl watch-run`
+
+A release run, main's CI after a merge, a deploy:
+
+```bash
+frizzctl watch-run add OWNER/REPO/actions/runs/RUN_ID --for 6h
+frizzctl watch-run add OWNER/REPO@SHA --workflow test.yml --for 2h   # the run may not have started yet
+```
+
+Rest on it with `runs: [OWNER/REPO/actions/runs/RUN_ID]` (or the `OWNER/REPO@SHA` you registered) and
+`status: working`. It wakes you when a job goes red, when the run waits on an environment's approval
+(with the approve command filled in, which needs a credential that can write), and when the run ends. A
+pass settles it; a red end stays armed so a re-run of the failed jobs is followed.
+
 ### Watching inside a turn — only where plain `gh` can read
 
 Sometimes you want the verdict inside the turn you are in, not as a wake after a rest: a CI run you
@@ -201,7 +215,7 @@ such as `push` and `pull_request` both contribute to the aggregate verdict.
   `TaskOutput` is deprecated. Do not fake waiting with `echo waiting` or sleep-only Bash calls.
 
 Both mechanisms are session-bound: they die with the session, and a rest does not wait on them. A wait
-you rest on is `frizzctl watch-pr` / `watch-issue`.
+you rest on is `frizzctl watch-pr` / `watch-issue` / `watch-run`.
 
 ## Fitting gh work into your thread type
 
