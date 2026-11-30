@@ -67,53 +67,83 @@ export function rememberProjectIcon(key: string, fills: boolean): void {
 // Every square asks for a copy at its own device-pixel size (ProjectRail.tsx projectIconSrc), so one
 // icon is several URLs: the phone's Projects rows ask for `s=102`, a Working row, the new-thread chip
 // and its menu for `s=48`, the desktop rail for `s=80`. A fresh <img> for a URL the page has not drawn
-// goes to the network, and WebKit, which every iOS browser is, also revalidates a URL it HAS drawn once
-// no live element holds it, when the response says `no-cache`, which the relay sends on everything
-// (packages/relay/src/visitor-headers.ts). The square skips its fade for an icon it has seen
-// (`seenProjectIcon`), so either wait drew an empty tile until the bytes arrived. Measured 2026-11-30 in
-// WebKit behind a no-cache proxy: every remount re-requested, and was blank on its first frame, while a
-// remount of a URL some live `Image` still held drew at once with no request.
+// goes to the network, and WebKit, which every iOS browser is, also revalidates a URL it HAS drawn when
+// the response says `no-cache`, which the relay sends on everything (packages/relay/src/visitor-headers.ts).
+// The square skips its fade for an icon it has seen (`seenProjectIcon`), so either wait drew an empty
+// tile until the bytes arrived.
 //
-// So each copy that loads is kept here by a live `Image`, and a square whose own size is not held yet
-// draws the held copy of the SAME picture (same project and `iconVersion`) meanwhile — resampled by
-// the browser for the moment it takes its exact copy to arrive, then swapped for it. In memory only:
-// the relay's `no-cache` is deliberate (an origin can change hands), so nothing here outlives the page.
+// A live `Image` holding the URL stopped the revalidation, but only in a page that was OPENED: in a page
+// that was RELOADED, WebKit revalidates a `no-cache` image for every new <img> for the rest of the page's
+// life, whatever else holds it, so every square that remounted (each switch to the phone's Working tab)
+// went blank again until a 304 came back (2026-11-30, on an iPhone after a reload but not after a fresh
+// launch). Reproduced in Playwright's WebKit behind a 300ms no-cache server: after a reload, a remount
+// with the URL pinned sent a conditional request and drew 18 blank frames, every time; the same remount
+// drawing a `data:` URL of the same bytes sent nothing and drew none, opened or reloaded.
+//
+// So each copy is held here as a `data:` URL of its bytes, fetched once the square's own <img> has
+// loaded it, and a square draws the held copy instead of the network URL: its exact size when held, and
+// otherwise the held copy of the SAME picture (same project and `iconVersion`) — resampled by the
+// browser for the moment its exact copy takes to arrive, then swapped for it. A `data:` URL rather than
+// a blob: it has an opaque origin, so an SVG held this way can never become a same-origin document, and
+// there is no object URL to revoke. In memory only: the relay's `no-cache` is deliberate (an origin can
+// change hands), so nothing here outlives the page, and the fetch itself revalidates like the <img> did.
 
-const pinnedImages = new Map<string, HTMLImageElement>()
-/** Per icon key, the URLs this page holds and the device-pixel size each was drawn at. */
-const held = new Map<string, Map<string, number>>()
-const preloading = new Set<string>()
+/** A copy this page holds: the network URL it came from, its device-pixel size, and its bytes. */
+type HeldCopy = { px: number; data: string }
+
+/** Per icon key, the copies this page holds, by network URL. */
+const held = new Map<string, Map<string, HeldCopy>>()
+/** Every held network URL, oldest first, with the key it is held under, so the cap evicts the oldest. */
+const heldOrder = new Map<string, string>()
+const fetching = new Set<string>()
 const listeners = new Set<() => void>()
 
-function pin(src: string): HTMLImageElement | undefined {
-  if (typeof Image === "undefined") return undefined
-  const existing = pinnedImages.get(src)
-  if (existing) return existing
-  const img = new Image()
-  img.decoding = "sync"
-  pinnedImages.set(src, img)
-  while (pinnedImages.size > LIMIT * 2) {
-    const oldest = pinnedImages.keys().next().value!
-    pinnedImages.delete(oldest)
-    // Nothing keeps it alive any more, so it is no longer a copy a square can draw at once.
-    for (const copies of held.values()) copies.delete(oldest)
-  }
-  img.src = src
-  return img
-}
-
-function hold(key: string, src: string, px: number): void {
+/** Hold `data` as the copy of `key` at `src`. Exported for tests, which have no fetch to fill it. */
+export function holdProjectIconData(key: string, src: string, px: number, data: string): void {
   let copies = held.get(key)
-  if (copies?.get(src) === px) return
+  if (copies?.get(src)?.data === data) return
   if (!copies) held.set(key, (copies = new Map()))
-  copies.set(src, px)
+  copies.set(src, { px, data })
+  heldOrder.delete(src)
+  heldOrder.set(src, key)
+  while (heldOrder.size > LIMIT * 2) {
+    const [oldest, oldestKey] = heldOrder.entries().next().value!
+    heldOrder.delete(oldest)
+    held.get(oldestKey)?.delete(oldest)
+    if (held.get(oldestKey)?.size === 0) held.delete(oldestKey)
+  }
   for (const listener of listeners) listener()
 }
 
-/** A square's picture loaded: keep it alive for every later square that asks for the same URL. */
-export function rememberDrawnProjectIcon(key: string, src: string, px: number): void {
-  pin(src)
-  hold(key, src, px)
+function dataUrlOf(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("no data URL")))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}
+
+/**
+ * Hold the copy of `key` at `src` (`px` device pixels across): fetch its bytes and keep them as a `data:`
+ * URL, after which every square asking for it draws it with no request. Called once a square's <img> has
+ * loaded `src`, so the fetch is answered from the browser's cache (a 304 behind the relay), and for an
+ * exact copy a square is drawing a stand-in for. A copy that fails to arrive stays unheld; its squares
+ * draw the network URL or their stand-in, and the next mount may retry it.
+ */
+export function holdProjectIconCopy(key: string, src: string, px: number): void {
+  if (fetching.has(src) || holdsProjectIconCopy(key, src)) return
+  if (typeof fetch === "undefined" || typeof FileReader === "undefined") return
+  fetching.add(src)
+  fetch(src)
+    .then((response) => {
+      if (!response.ok || !(response.headers.get("content-type") ?? "").startsWith("image/")) throw new Error(`project icon ${response.status}`)
+      return response.blob()
+    })
+    .then(dataUrlOf)
+    .then((data) => holdProjectIconData(key, src, px, data))
+    .catch(() => {})
+    .finally(() => fetching.delete(src))
 }
 
 /** Whether this page holds the copy at `src` for `key`. */
@@ -125,33 +155,15 @@ export function holdsProjectIconCopy(key: string, src: string): boolean {
  * The held copy of `key` to draw while the copy at `px` is on its way: the smallest one at least that
  * size (scaled down it stays sharp), else the largest smaller one. Undefined when none is held.
  */
-export function projectIconStandIn(key: string, px: number): { src: string; px: number } | undefined {
-  let best: { src: string; px: number } | undefined
-  for (const [src, size] of held.get(key) ?? []) {
-    if (!best) best = { src, px: size }
-    else if (size >= px && (best.px < px || size < best.px)) best = { src, px: size }
-    else if (size < px && best.px < px && size > best.px) best = { src, px: size }
+export function projectIconStandIn(key: string, px: number): { src: string; px: number; data: string } | undefined {
+  let best: { src: string; px: number; data: string } | undefined
+  for (const [src, copy] of held.get(key) ?? []) {
+    const size = copy.px
+    if (!best) best = { src, ...copy }
+    else if (size >= px && (best.px < px || size < best.px)) best = { src, ...copy }
+    else if (size < px && best.px < px && size > best.px) best = { src, ...copy }
   }
   return best
-}
-
-/** Fetch the copy at `src` behind a stand-in, and hold it once it loads, so the square swaps to it. */
-export function preloadProjectIconCopy(key: string, src: string, px: number): void {
-  if (preloading.has(src) || holdsProjectIconCopy(key, src)) return
-  const img = pin(src)
-  if (!img) return
-  preloading.add(src)
-  const done = () => {
-    preloading.delete(src)
-    if (img.naturalWidth > 0) hold(key, src, px)
-    // A copy that failed stays unheld and its square keeps the stand-in; the next mount may retry it.
-    else pinnedImages.delete(src)
-  }
-  if (img.complete) done()
-  else {
-    img.addEventListener("load", done, { once: true })
-    img.addEventListener("error", done, { once: true })
-  }
 }
 
 export function subscribeProjectIconCopies(listener: () => void): () => void {
@@ -160,20 +172,24 @@ export function subscribeProjectIconCopies(listener: () => void): () => void {
 }
 
 /**
- * The URL a square draws for `key`: its exact copy `src` (`px` device pixels across) once the page holds
- * it or when nothing else is held, and otherwise the held copy of the same picture while the exact one
- * loads behind it. Every ProjectSquare goes through this, so no surface waits on the network for a picture
- * another surface already drew.
+ * What a square draws for `key`, whose exact copy is `src` (`px` device pixels across): that copy's
+ * `data:` URL once the page holds it, else a held copy of the same picture while the exact one is
+ * fetched behind it, else `src` itself, the first time this page draws the picture at all. `held` says
+ * whether the URL is a held copy; when it is not, the square holds `src` once its <img> has loaded it.
+ * Every ProjectSquare goes through this, so no surface waits on the network for a picture another
+ * surface already drew.
  */
-export function useProjectIconCopy(key: string, src: string, px: number): { src: string; px: number } {
+export function useProjectIconCopy(key: string, src: string, px: number): { src: string; px: number; held: boolean } {
   // The snapshot is this square's own answer, a string React compares by value, so a copy of some other
   // picture arriving re-renders only the squares whose answer it changes.
-  const pick = () => (holdsProjectIconCopy(key, src) ? "" : (projectIconStandIn(key, px)?.src ?? ""))
-  const standInSrc = useSyncExternalStore(subscribeProjectIconCopies, pick, pick)
+  const pick = () => held.get(key)?.get(src)?.data ?? projectIconStandIn(key, px)?.data ?? ""
+  const data = useSyncExternalStore(subscribeProjectIconCopies, pick, pick)
+  const exact = holdsProjectIconCopy(key, src)
   useEffect(() => {
-    if (standInSrc) preloadProjectIconCopy(key, src, px)
-  }, [standInSrc, key, src, px])
-  return standInSrc ? { src: standInSrc, px: held.get(key)?.get(standInSrc) ?? px } : { src, px }
+    if (data && !exact) holdProjectIconCopy(key, src, px)
+  }, [data, exact, key, src, px])
+  if (!data) return { src, px, held: false }
+  return { src: data, px: exact ? px : (projectIconStandIn(key, px)?.px ?? px), held: true }
 }
 
 /**
@@ -190,8 +206,8 @@ export function rememberFailedUnknownProjectIcon(key: string): void {
 
 export function resetProjectIconSeenForTests(): void {
   seen = undefined
-  pinnedImages.clear()
   held.clear()
-  preloading.clear()
+  heldOrder.clear()
+  fetching.clear()
   failedUnknownKeys.clear()
 }

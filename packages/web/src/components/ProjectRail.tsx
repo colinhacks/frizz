@@ -14,7 +14,7 @@ import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
 import {
   failedUnknownProjectIcon,
   projectIconKey,
-  rememberDrawnProjectIcon,
+  holdProjectIconCopy,
   rememberFailedUnknownProjectIcon,
   rememberProjectIcon,
   seenProjectIcon,
@@ -133,7 +133,8 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   // The copy this page already holds when its exact one is not loaded yet (lib/projectIconSeen.ts): a
   // square mounting on a surface that has not drawn this size, a Working row or the new-thread menu,
   // draws the picture at once instead of an empty tile while the network answers.
-  const shown = useProjectIconCopy(iconKey, projectIconSrc(project, px), px)
+  const exactSrc = projectIconSrc(project, px)
+  const shown = useProjectIconCopy(iconKey, exactSrc, px)
   const src = shown.src
   // The URL that failed, not a flag. A flag outlived the failure: once one request 404'd, the square
   // rendered no image for the rest of the page's life, so a later rescan, an upload or a found icon
@@ -225,7 +226,9 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
           setFilledState({ key: iconKey, fills: filling })
           setLoadedKey(iconKey)
           rememberProjectIcon(iconKey, filling)
-          rememberDrawnProjectIcon(iconKey, src, shown.px)
+          // The first time this page draws the picture it comes from the network; hold its bytes so no
+          // later square for it waits on a request (lib/projectIconSeen.ts).
+          if (!shown.held) holdProjectIconCopy(iconKey, exactSrc, px)
         }}
         onError={() => {
           if (project.iconStatus === "unknown") rememberFailedUnknownProjectIcon(iconKey)

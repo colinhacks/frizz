@@ -6,10 +6,10 @@ import type { ProjectCard } from "@frizz/shared"
 import { ProjectSquare, projectIconSrc } from "../components/ProjectRail.tsx"
 import {
   failedUnknownProjectIcon,
+  holdProjectIconData,
   holdsProjectIconCopy,
   projectIconKey,
   projectIconStandIn,
-  rememberDrawnProjectIcon,
   rememberFailedUnknownProjectIcon,
   rememberProjectIcon,
   resetProjectIconSeenForTests,
@@ -115,18 +115,18 @@ test("ProjectSquare keeps showing the monogram while an unknown (iconless/rescan
 test("a held copy stands in for a size the page has not drawn: the smallest at least that size, else the largest", () => {
   withLocalStorage({}, () => {
     assert.equal(projectIconStandIn("p:h1", 48), undefined, "nothing held, no stand-in")
-    rememberDrawnProjectIcon("p:h1", "/icon?s=35", 35)
-    assert.deepEqual(projectIconStandIn("p:h1", 48), { src: "/icon?s=35", px: 35 }, "only a smaller copy: it stands in")
-    rememberDrawnProjectIcon("p:h1", "/icon?s=240", 240)
-    rememberDrawnProjectIcon("p:h1", "/icon?s=102", 102)
-    assert.deepEqual(projectIconStandIn("p:h1", 48), { src: "/icon?s=102", px: 102 }, "the smallest copy that scales down")
-    assert.deepEqual(projectIconStandIn("p:h1", 300), { src: "/icon?s=240", px: 240 }, "past every copy, the largest")
+    holdProjectIconData("p:h1", "/icon?s=35", 35, "data:35")
+    assert.deepEqual(projectIconStandIn("p:h1", 48), { src: "/icon?s=35", px: 35, data: "data:35" }, "only a smaller copy: it stands in")
+    holdProjectIconData("p:h1", "/icon?s=240", 240, "data:240")
+    holdProjectIconData("p:h1", "/icon?s=102", 102, "data:102")
+    assert.deepEqual(projectIconStandIn("p:h1", 48), { src: "/icon?s=102", px: 102, data: "data:102" }, "the smallest copy that scales down")
+    assert.deepEqual(projectIconStandIn("p:h1", 300), { src: "/icon?s=240", px: 240, data: "data:240" }, "past every copy, the largest")
     assert.equal(projectIconStandIn("p:h2", 48), undefined, "another iconVersion is another picture")
     assert.equal(holdsProjectIconCopy("p:h1", "/icon?s=102"), true)
   })
 })
 
-test("ProjectSquare draws the copy another surface already holds, and its own once that is held", () => {
+test("ProjectSquare draws the network URL the first time, then the bytes the page holds, never a URL WebKit would revalidate", () => {
   withLocalStorage({}, () => {
     const project: ProjectCard = {
       id: "p-held",
@@ -140,16 +140,26 @@ test("ProjectSquare draws the copy another surface already holds, and its own on
     }
     const key = projectIconKey(project)
     rememberProjectIcon(key, true)
-    // The phone's Projects tab drew its 34px rows; a 16px Working row mounts afterwards.
-    const rows = projectIconSrc(project, 34)
-    rememberDrawnProjectIcon(key, rows, 34)
-    const attr = (src: string) => src.replaceAll("&", "&amp;")
-    assert.ok(renderToStaticMarkup(createElement(ProjectSquare, { project, size: 16 })).includes(`src="${attr(rows)}"`))
     const own = projectIconSrc(project, 16)
-    rememberDrawnProjectIcon(key, own, 16)
-    assert.ok(renderToStaticMarkup(createElement(ProjectSquare, { project, size: 16 })).includes(`src="${attr(own)}"`))
+    const attr = (src: string) => src.replaceAll("&", "&amp;")
+    const draws = (p: ProjectCard, src: string) => renderToStaticMarkup(createElement(ProjectSquare, { project: p, size: 16 })).includes(`src="${attr(src)}"`)
+    assert.ok(draws(project, own), "nothing held: the square loads its own copy from the network")
+    // The phone's Projects tab drew its 34px rows; a 16px Working row mounts afterwards.
+    holdProjectIconData(key, projectIconSrc(project, 34), 34, "data:image/png;base64,rows")
+    assert.ok(draws(project, "data:image/png;base64,rows"), "another surface's copy stands in")
+    holdProjectIconData(key, own, 16, "data:image/png;base64,own")
+    assert.ok(draws(project, "data:image/png;base64,own"), "its own copy once held")
     // A different iconVersion never borrows the old picture.
     const replaced = { ...project, iconVersion: "hash2" }
-    assert.ok(renderToStaticMarkup(createElement(ProjectSquare, { project: replaced, size: 16 })).includes(`src="${attr(projectIconSrc(replaced, 16))}"`))
+    assert.ok(draws(replaced, projectIconSrc(replaced, 16)))
+  })
+})
+
+test("held copies are capped, oldest out first", () => {
+  withLocalStorage({}, () => {
+    for (let i = 0; i < 401; i++) holdProjectIconData(`p${i}:h`, `/icon?id=p${i}`, 16, `data:${i}`)
+    assert.equal(holdsProjectIconCopy("p0:h", "/icon?id=p0"), false, "the oldest is evicted")
+    assert.equal(projectIconStandIn("p0:h", 16), undefined)
+    assert.equal(holdsProjectIconCopy("p400:h", "/icon?id=p400"), true)
   })
 })
