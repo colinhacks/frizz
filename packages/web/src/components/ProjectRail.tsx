@@ -798,17 +798,23 @@ export function ProjectRail() {
           with one, the Console is that project's board again. */}
       {hasAllProjects(data) ? (
         <>
-          <Tooltip side="right" label="All projects">
-            <Link
-              to={CONSOLE_PATH}
-              aria-label="All projects"
-              aria-current={onConsole ? "page" : undefined}
-              data-rail-all-projects
-              className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] text-muted-70 outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
-            >
-              <LayoutGrid size={17} />
-            </Link>
-          </Tooltip>
+          {/* ON THE CONSOLE IT IS THE PAGE, and says so the way a project square does: the same 3px bar at
+              the rail's edge, and its glyph at full ink. The house it replaced never needed this, since the
+              rail was hidden on the grid it led to; the Console keeps the rail. */}
+          <div className="relative flex h-10 w-full shrink-0 items-center justify-center">
+            {onConsole ? <span aria-hidden className="absolute left-0 h-7 w-[3px] rounded-r-full bg-fg" /> : null}
+            <Tooltip side="right" label="All projects">
+              <Link
+                to={CONSOLE_PATH}
+                aria-label="All projects"
+                aria-current={onConsole ? "page" : undefined}
+                data-rail-all-projects
+                className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] text-muted-70 outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 aria-[current=page]:text-fg"
+              >
+                <LayoutGrid size={17} />
+              </Link>
+            </Tooltip>
+          </div>
           <hr className="my-2.5 w-6 shrink-0 border-0 border-t border-border" />
         </>
       ) : null}
