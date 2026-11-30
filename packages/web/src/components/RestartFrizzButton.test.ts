@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
-import { anchoredPanelPlacement, isBadgeRelease, PANEL_ARROW_GEOMETRY, PREPARING_COPY, RIGHT_PANEL_GEOMETRY, rightPanelPlacement, showsPhoneUpdateDot, RestartActionButton, RestartFailureNotice, RestartFrizzButton, UPDATE_RESTART_ICON_ROTATION, UpdateRestartPopover } from "./RestartFrizzButton.tsx"
+import { anchoredPanelPlacement, isBadgeRelease, PANEL_ARROW_GEOMETRY, PREPARING_COPY, RIGHT_PANEL_GEOMETRY, rightPanelPlacement, RestartActionButton, RestartFailureNotice, RestartFrizzButton, UPDATE_RESTART_ICON_ROTATION, updateNews, UpdateRestartPopover } from "./RestartFrizzButton.tsx"
 
 test("Update Frizz presents one calm sentence whose highlight is that threads are untouched", () => {
   const html = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, update: true }))
@@ -102,20 +102,22 @@ test("release-line comparison handles pre-1.0 minors, majors, and unknown versio
   assert.equal(isBadgeRelease("checkout", "0.5.0"), false)
 })
 
-// The phone board's gear (MobileBoard.tsx) is the phone's only sight of an update, so unlike the desktop
-// button's dot it lights for a patch too, by the rule of the Settings row it opens.
-test("the phone gear's dot lights for any named version the supervisor can install, a patch included", () => {
-  for (const updateVersion of ["0.14.0", "0.13.9"]) {
-    assert.equal(showsPhoneUpdateDot({ updateRestart: true, updateAvailable: true, updateVersion }), true, updateVersion)
-  }
-  for (const [name, status] of [
-    ["frizz-dev, which names no version", { updateRestart: true }],
-    ["an up-to-date install", { updateRestart: true, updateAvailable: false }],
-    ["an update the launcher went back from", { updateRestart: true, updateAvailable: false, updateVersion: "0.14.1" }],
-    ["a supervisor with no update verb", { updateAvailable: true, updateVersion: "0.14.0" }],
-    ["no supervisor", null],
-  ] as [string, Parameters<typeof showsPhoneUpdateDot>[0]][]) {
-    assert.equal(showsPhoneUpdateDot(status), false, name)
+// The one decision every update mark reads (the desktop button's dot, the phone gear's, the phone Settings
+// row's). Each state the launcher can report, with what it is news of; the surfaces then choose kinds.
+test("updateNews names what an update would install, and only a version the launcher named", () => {
+  for (const [name, input, news] of [
+    ["a new release line", { update: true, version: "0.15.65", updateVersion: "0.16.0" }, "releaseLine"],
+    ["a new major", { update: true, version: "0.15.65", updateVersion: "1.0.0" }, "releaseLine"],
+    ["a patch", { update: true, version: "0.15.64", updateVersion: "0.15.65" }, "patch"],
+    ["an update whose running version is unknown", { update: true, updateVersion: "0.15.65" }, "patch"],
+    ["frizz-dev, which names no version", { update: true }, "none"],
+    ["an up-to-date install, or one the launcher went back from", { update: false, version: "0.15.65" }, "none"],
+    ["a named version the verb cannot install", { update: false, version: "0.15.64", updateVersion: "0.15.65" }, "none"],
+  ] as [string, Parameters<typeof updateNews>[0], ReturnType<typeof updateNews>][]) {
+    assert.equal(updateNews(input), news, name)
+    // The desktop button dots a release line only; it is full strength for a patch already.
+    const button = renderToStaticMarkup(createElement(RestartActionButton, { ...input, busy: false, onClick: () => undefined }))
+    assert.equal(/bg-accent/.test(button), news === "releaseLine", `desktop dot: ${name}`)
   }
 })
 

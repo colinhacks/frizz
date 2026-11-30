@@ -9,7 +9,7 @@ import test from "node:test"
 //
 // The phone shape is the maintainer's (2026-10-08, on #52): the board header keeps its gear, the gear
 // wears a dot, and "Update Frizz" is a row on the phone Settings page. The dot was for a new release line
-// only until #116; it now lights for a patch too, as the row does, while desktop's stays release-line.
+// only until 2026-11-30 (#116); it now lights for a patch too, as the row does, while desktop's stays release-line.
 const url = process.env.FRIZZ_MOBILE_UPDATE_E2E_URL
 
 test("the phone updates from Settings, and the board gear's dot lights for any named update", { skip: !url, timeout: 120_000 }, async () => {

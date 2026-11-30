@@ -8,7 +8,7 @@ import { MobileUpdateRow } from "./SettingsDrawer.tsx"
 
 // The phone Settings page's "Update Frizz" row, rendered over a seeded status query the way the page
 // mounts it. The row offers, and dots, any OBSERVED newer version; the board gear's dot follows the
-// same rule (RestartFrizzButton.test.ts, showsPhoneUpdateDot).
+// same rule (RestartFrizzButton.test.ts, updateNews).
 const render = (status: Record<string, unknown> | null) => {
   const client = new QueryClient()
   client.setQueryData(SUPERVISOR_STATUS_KEY, status && { protocol: 1, state: "ready", requestedAt: Date.now(), ...status })

@@ -23,7 +23,7 @@ import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
-import { showsPhoneUpdateDot } from "./RestartFrizzButton.tsx"
+import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
@@ -31,6 +31,7 @@ import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
+import { canUpdateRestart } from "../api/restart.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { Z_CHROME } from "../lib/layers.ts"
@@ -507,11 +508,10 @@ export function MobileBoard() {
   const board = useBoard()
   const snap = useSnapshot(store)
   const now = useNowMs()
-  // Any newer version the supervisor names lights the gear, a patch included, as it lights the Settings
-  // row the gear opens. The gear is the phone's only way to see an update, and the desktop's greyed
-  // button has no counterpart here (showsPhoneUpdateDot). A frizz-dev build names no version and never
-  // lights it.
-  const updateBadge = showsPhoneUpdateDot(useSupervisorStatus().data ?? null)
+  // Any update the launcher names lights the gear, a patch included, as it lights the Settings row the
+  // gear opens: the gear is the phone's only sign of an update (updateNews has the rule and its history).
+  const supervisor = useSupervisorStatus().data ?? null
+  const updateBadge = updateNews({ update: canUpdateRestart(supervisor), version: supervisor?.version, updateVersion: supervisor?.updateVersion }) !== "none"
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
