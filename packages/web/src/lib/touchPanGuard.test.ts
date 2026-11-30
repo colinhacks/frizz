@@ -35,7 +35,14 @@ test("a sub-pixel remainder at the end is the end", () => {
 test("an element that does not scroll on the drag's axis takes nothing, whatever its overflow", () => {
   assert.equal(boxTakesScroll(box({ overflowY: "visible", scrollHeight: 1400 }), 0, 12), false)
   assert.equal(boxTakesScroll(box({ overflowY: "hidden", scrollHeight: 1400 }), 0, 12), false)
-  // A sideways drag reads the horizontal axis only.
-  assert.equal(boxTakesScroll(box({ scrollHeight: 1400 }), 20, 4), false)
-  assert.equal(boxTakesScroll(box({ overflowX: "auto", scrollWidth: 800 }), 20, 4), true)
+  assert.equal(boxTakesScroll(box({ overflowX: "auto", scrollWidth: 800 }), 20, 0), true)
+  assert.equal(boxTakesScroll(box({ overflowX: "hidden", scrollWidth: 800 }), 20, 0), false)
+})
+
+test("a mostly sideways drag on a long prompt is still taken by its vertical component", () => {
+  // `overflow-y: auto` computes `overflow-x: auto` too, with nothing to scroll sideways.
+  const long = box({ overflowX: "auto", scrollHeight: 1400 })
+  assert.equal(boxTakesScroll(long, 20, 4), true)
+  assert.equal(boxTakesScroll(long, 20, -4), false, "at the top, its vertical component has nowhere to go")
+  assert.equal(boxTakesScroll(long, 20, 0), false)
 })

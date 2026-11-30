@@ -34,14 +34,15 @@ const EPSILON = 1
 
 const scrolls = (overflow: string) => overflow === "auto" || overflow === "scroll"
 
-/** Whether `box` can scroll by (`dx`, `dy`) along the drag's main axis — positive scrolls toward the end. Pure. */
+/** Whether `box` can take either axis of a (`dx`, `dy`) drag — positive scrolls toward the end. Pure.
+ *  Either, not the dominant one: a diagonal drag on a long prompt is a scroll of the prompt, and in
+ *  Chrome a cancelled first touchmove ends scrolling for the whole gesture. */
 export function boxTakesScroll(box: ScrollBox, dx: number, dy: number): boolean {
-  if (Math.abs(dx) > Math.abs(dy)) {
-    if (!scrolls(box.overflowX)) return false
-    return dx > 0 ? box.scrollLeft + box.clientWidth < box.scrollWidth - EPSILON : box.scrollLeft >= EPSILON
-  }
-  if (!scrolls(box.overflowY)) return false
-  return dy > 0 ? box.scrollTop + box.clientHeight < box.scrollHeight - EPSILON : box.scrollTop >= EPSILON
+  const takesX = dx !== 0 && scrolls(box.overflowX)
+    && (dx > 0 ? box.scrollLeft + box.clientWidth < box.scrollWidth - EPSILON : box.scrollLeft >= EPSILON)
+  const takesY = dy !== 0 && scrolls(box.overflowY)
+    && (dy > 0 ? box.scrollTop + box.clientHeight < box.scrollHeight - EPSILON : box.scrollTop >= EPSILON)
+  return takesX || takesY
 }
 
 function readBox(el: Element): ScrollBox {
