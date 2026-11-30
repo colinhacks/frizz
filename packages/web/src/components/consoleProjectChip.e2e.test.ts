@@ -206,6 +206,9 @@ test("the phone's new-thread title opens a project list that never takes the pro
     assert.ok(rows.every((row) => row.height === 48), JSON.stringify(rows))
     assert.equal(rows.filter((row) => row.checked === "true").length, 1)
     assert.deepEqual(await read(), { focus: "TEXTAREA", title: (await page.$eval(TITLE, (el) => el.textContent)), expanded: "true", list: true })
+    // iOS paints a focused field's caret above everything on the page, so the list hides it by color.
+    const caret = () => page.$eval("[data-phone-new-thread] textarea", (el) => getComputedStyle(el).caretColor)
+    assert.equal(await caret(), "rgba(0, 0, 0, 0)")
 
     // A pick names the project in the title, is remembered, and leaves the caret where it was.
     const other = rows.find((row) => row.checked !== "true")!.slug!
@@ -215,6 +218,7 @@ test("the phone's new-thread title opens a project list that never takes the pro
     assert.equal(picked.focus, "TEXTAREA")
     assert.ok(picked.title?.endsWith(other), `${picked.title} names ${other}`)
     assert.equal(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), other)
+    assert.notEqual(await caret(), "rgba(0, 0, 0, 0)")
 
     // Escape, the scrim and a keystroke each put the list away, and none closes the page.
     for (const close of [

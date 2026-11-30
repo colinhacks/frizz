@@ -468,7 +468,10 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget }: { onDispatched
   const pageRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(pageRef, listOpen)
   return (
-    <div ref={pageRef} data-phone-new-thread className="flex h-full min-h-0 flex-col">
+    // While the list is open the prompt keeps focus, to keep the keyboard up, and iOS paints a focused
+    // field's caret in its own layer above the page: it blinked through the list over it. A transparent
+    // caret hides it, and the caret comes back where it was when the list closes.
+    <div ref={pageRef} data-phone-new-thread className={`flex h-full min-h-0 flex-col ${listOpen ? "[&_textarea]:caret-transparent" : ""}`}>
       <header className="flex min-h-[56px] shrink-0 items-center gap-0.5 border-b border-border py-1 pl-1 pr-2">
         <RadixDialog.Close asChild>
           <button
