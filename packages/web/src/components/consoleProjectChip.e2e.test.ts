@@ -9,7 +9,7 @@ import test from "node:test"
 // that project in a new tab, and that must not move the pick: the two sit on one line, and a pick nobody meant sends the next thread to
 // the wrong project.
 //
-// Real server, two projects (nothing is dispatched):
+// Real server, two projects and the built-in Home (nothing is dispatched):
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<throwaway repo> --also-project=<another>
 //   FRIZZ_CONSOLE_PROJECT_CHIP_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
 const baseUrl = process.env.FRIZZ_CONSOLE_PROJECT_CHIP_E2E_URL
@@ -53,7 +53,8 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
         onFirstLine: c.top >= lineTop - 1 && c.bottom <= lineBottom + 1,
         onTextEdge: Math.abs(c.left - textLeft) < 0.5,
         indentClearsChip: Math.abs(textLeft + parseFloat(style.textIndent) - (Math.ceil(c.width) + 6 + c.left)) < 0.5,
-        chevrons: button.querySelectorAll("svg").length,
+        // The chevron by name: the chip's square is an svg too when the picked project is Home.
+        chevrons: button.querySelectorAll("svg.lucide-chevron-down").length,
         height: box.getBoundingClientRect().height,
       }
     }, CHIP)
@@ -69,7 +70,8 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
 
     await openMenu()
     const slugs = await page.$$eval("[data-console-project-option]", (rows) => rows.map((r) => r.getAttribute("data-console-project-option")!))
-    assert.equal(slugs.length, 2)
+    // Every open project, the built-in Home among them, which a fresh server registers.
+    assert.equal(slugs.length, projects.length)
     const other = slugs.find((slug) => slug !== start)!
     const link = `a[data-console-project-open="${other}"]`
     assert.deepEqual(await page.$eval(link, (a) => ({ href: a.getAttribute("href"), target: a.getAttribute("target"), label: a.getAttribute("aria-label") })), {
@@ -90,7 +92,8 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
       const border = parseFloat(getComputedStyle(menu).borderLeftWidth)
       return {
         checked: rows.filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.getAttribute("data-console-project-option")),
-        marks: rows.reduce((n, r) => n + r.querySelectorAll("svg").length, 0),
+        // Marks beside the square, not in it: Home's square draws its glyph as an svg.
+        marks: rows.reduce((n, r) => n + [...r.querySelectorAll("svg")].filter((svg) => !svg.closest("[data-home-project-icon]")).length, 0),
         evenSides: rows.every((r) => Math.abs(r.getBoundingClientRect().left - m.left - border - (rail.left - r.getBoundingClientRect().right)) < 0.5),
         squaresUnderChip: rows.every((r) => Math.abs(r.firstElementChild!.getBoundingClientRect().left - chipSquare.left) < 0.5),
         railFullHeight: Math.abs(rail.top - m.top - border) < 0.5 && Math.abs(m.bottom - border - rail.bottom) < 0.5,
