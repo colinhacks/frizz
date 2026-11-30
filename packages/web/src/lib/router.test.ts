@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, store } from "../store.ts"
-import { appPushedCurrentEntry, boardThreadHref, primeRoute, queueDestination, startRouter, threadParam, withThreadParam } from "./router.ts"
+import { appPushedCurrentEntry, boardThreadHref, isGridAddress, primeRoute, queueDestination, startRouter, threadParam, withThreadParam } from "./router.ts"
 import { paneProto, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 
 // A stubbed address bar for a URL the router wrote: its path and its query, as the browser splits them.
@@ -291,9 +291,20 @@ test("the store→URL sync never writes over a phone's fullscreen page", async (
   }
 })
 
-// A BARE `/` IS NO BOARD'S ADDRESS (routes.tsx HomeRoute forwards from it or draws the welcome), so a board
-// still mounted as the page leaves it must not write its own address back. Deleting the project in view went
-// to `/` and straight back to the deleted board, because the success toast is a store write.
+test("isGridAddress is `/` with any query but ?thread=", () => {
+  assert.equal(isGridAddress("/", ""), true)
+  assert.equal(isGridAddress("/", "?home=projects"), true)
+  assert.equal(isGridAddress("/", "?add=%2Ftmp%2Fx"), true)
+  assert.equal(isGridAddress("/", "?unknown=gone"), true)
+  assert.equal(isGridAddress("/", "?thread=focus"), false, "the launching project's board")
+  assert.equal(isGridAddress("/project/demo", ""), false)
+  assert.equal(isGridAddress("/console", ""), false)
+  assert.equal(isGridAddress("/status/todos", ""), false)
+})
+
+// THE GRID'S ADDRESS IS NO BOARD'S (isGridAddress), so a board still mounted as the page leaves it must not
+// write its own address back. A store write in that window (a toast) turned the house's `/?home=projects`
+// into the board's own path.
 test("the store→URL sync never writes over a bare /, and still writes the launching board's /?thread=", async () => {
   resetStore()
   const globals = globalThis as typeof globalThis & { location?: Location }
@@ -508,7 +519,7 @@ test("the unprefixed drawer address takes its project prefix without a history e
 // settling A pushed A's over that): every Back press grew the history by two and flipped between the
 // threads, on the phone and the desktop alike. Back must be a pure pop: no write, and A on top. (The
 // desktop board's pane has the same rule, in the test below this one.) The board is a project's path:
-// a bare `/` is no board's since 2026-11-30, and the store→URL sync leaves it alone.
+// a bare `/` is the grid's (isGridAddress), and the store→URL sync leaves it alone.
 test("Back onto a thread a lateral move replaced pops without writing history", async () => {
   resetStore()
   const globals = globalThis as typeof globalThis & { location?: Location }

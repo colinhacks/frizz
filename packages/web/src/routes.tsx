@@ -9,7 +9,7 @@ import { ProjectRail, RAIL_INSET_CLASS } from "./components/ProjectRail.tsx"
 import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
-import { applyPath, registerNavigate, threadParam } from "./lib/router.ts"
+import { applyPath, isGridAddress, registerNavigate, threadParam } from "./lib/router.ts"
 import { CONSOLE_PATH, innerPath, isConsolePath } from "./lib/base-path.ts"
 import { parseStandaloneThreadPath } from "./lib/standaloneThreadRoute.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
@@ -62,7 +62,7 @@ function RootLayout() {
   // the same squares beside it says everything twice, so on `/` the rail is hidden — mounted still, so
   // leaving the grid does not rebuild it — and the page takes no inset for it. (`/?thread=<slug>` is the
   // launching project's board, not the grid: RootRoute.)
-  const onGrid = pathname === "/" && threadParam(search) === null
+  const onGrid = isGridAddress(pathname, search)
   // A phone's thread page has no rail either, as it had none when it was a route of its own (BoardRoute).
   const isMobile = useIsMobile()
   const onThreadPage = isMobile && !isConsolePath(pathname) && parseStandaloneThreadPath(innerPath(pathname)) !== null
@@ -194,8 +194,8 @@ function BoardShell() {
  * a component's hooks between renders.
  */
 function RootRoute() {
-  const { search } = useLocation()
-  return threadParam(search) === null ? <GridRoute /> : <BoardRoute />
+  const { pathname, search } = useLocation()
+  return isGridAddress(pathname, search) ? <GridRoute /> : <BoardRoute />
 }
 
 /**
