@@ -6174,6 +6174,18 @@ export function createRouter(ctx: AppContext) {
         // Reopened at once rather than on the next request, so its timers, watches and the relocation
         // sweep keep running even when no tab is open on it — every project is open while Frizz runs.
         if (path !== entry.path) void ctx.openProject?.(entry.id).catch(() => {})
+        else {
+          // Left open, the project's board still names its OLD slug: it reads the slug only when it
+          // rebuilds, and nothing on the board changed. A page at the new address then waits for a board
+          // naming that address, forever (web routes.tsx useProjectBinding), even across a reload, until
+          // the board happens to change. Rebuilding it now pushes the new slug to every page on it.
+          const open = (ctx.activeTenants?.() ?? [{ project: ctx.project, board: ctx.board }]).find((t) => t.project.id === entry.id)
+          try {
+            open?.board.refresh()
+          } catch {
+            // A board that is stopping (its project is being closed) is rebuilt when it next opens.
+          }
+        }
         return projectCard(updated, !existsSync(updated.path))
       },
     }),

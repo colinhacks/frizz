@@ -230,3 +230,31 @@ test("removing or folder-renaming the built-in Home project is refused through t
   assert.deepEqual(calls, [])
   assert.equal(listProjects(home).length, 1)
 })
+
+test("renaming an open project in place rebuilds its board, so the board names the new slug", async (t) => {
+  const home = homeSandbox(t)
+  const dir = join(home, "code", "alpha")
+  mkdirSync(dir, { recursive: true })
+  registerProject({ dir, id: A }, home)
+  const refreshed: string[] = []
+  const board = (id: string) => ({ refresh: () => void refreshed.push(id) })
+  const ctx = {
+    project: { dir: home, stateDir: home, id: "own" },
+    storage: {},
+    board: {},
+    tailer: {},
+    activeTenants: () => [
+      { project: { id: B }, board: board(B) },
+      { project: { id: A }, board: board(A) },
+    ],
+  } as unknown as AppContext
+  const card = await createRouter(ctx).projectRename.handler({ input: { id: A, name: "Beta" } })
+  assert.equal(card.slug, "beta")
+  assert.deepEqual(refreshed, [A], "the renamed project's board, and no other")
+
+  // Negative control: a project that is not open has no board to rebuild, and the rename still lands.
+  refreshed.length = 0
+  const closed = { ...ctx, activeTenants: () => [] } as unknown as AppContext
+  assert.equal((await createRouter(closed).projectRename.handler({ input: { id: A, name: "Gamma" } })).slug, "gamma")
+  assert.deepEqual(refreshed, [])
+})
