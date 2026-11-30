@@ -117,8 +117,11 @@ export function useTickingSteps(view: BootView | undefined): BootView | undefine
 function StepMark({ state }: { state: BootViewStep["state"] }) {
   if (state === "done") return <Check aria-hidden="true" size={12} strokeWidth={3} className="block text-success" />
   if (state === "stalled") return <AlertTriangle aria-hidden="true" size={13} strokeWidth={2.25} className="block text-accent" />
-  if (state === "live") return <span aria-hidden="true" className="block h-[11px] w-[11px] animate-spin rounded-full border-[1.5px] border-accent/25 border-t-accent" />
-  return <span aria-hidden="true" className="block h-[7px] w-[7px] rounded-full border-[1.5px] border-muted/55" />
+  // The two rings are centred on the line box, whose centre sits below the label's cap band: both read
+  // 0.75px low beside a 12.5px sans label (ink-align, 2026-11-30), where the check's own path lands it
+  // at 0. `translate` is its own property, so it composes with animate-spin's `transform`.
+  if (state === "live") return <span aria-hidden="true" className="block h-[11px] w-[11px] -translate-y-[0.06em] animate-spin rounded-full border-[1.5px] border-accent/25 border-t-accent" />
+  return <span aria-hidden="true" className="block h-[7px] w-[7px] -translate-y-[0.06em] rounded-full border-[1.5px] border-muted/55" />
 }
 
 const STEP_STATE_WORD: Record<BootViewStep["state"], string> = { done: "done", live: "in progress", stalled: "stalled", todo: "not started" }
