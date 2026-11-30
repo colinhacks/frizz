@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
-import { Loader2 } from "lucide-react"
+import { ExternalLink, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
+import { useBoard } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
@@ -73,6 +74,11 @@ function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectC
 function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCard; home: string | undefined; actions: ProjectActions; onClose: () => void }) {
   // Its own history entry, so a phone's Back closes the sheet before it leaves the page (lib/backDismiss).
   const dismiss = useBackDismiss(onClose)
+  // The way out to the repository, the desktop dropdown's other row (ProjectCrumb). It is known for the
+  // board in view alone: a project card carries no remote, so a long-press on another project's row
+  // offers none. Host-strict, as the desktop's: the board names `githubRepo` only for a github.com origin.
+  const board = useBoard()
+  const githubRepo = board?.projectSlug === project.slug ? (board.githubRepo ?? null) : null
   return (
     <MobileBottomSheet title={`${project.name} actions`} onRequestClose={() => dismiss()} dataAttr="data-mobile-project-sheet">
       <div className="flex items-center gap-3 px-[18px] pb-2.5 pt-1">
@@ -86,6 +92,26 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
         </div>
       </div>
       <div className="border-t border-border/70 pt-1">
+        {githubRepo ? (
+          // A link, so the browser opens the repository in a tab of its own. The sheet closes behind it,
+          // so coming back to Frizz finds the board rather than the sheet.
+          <a
+            href={`https://github.com/${githubRepo}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-mobile-project-github=""
+            className={`${ROW_CLASS} no-underline`}
+            onClick={() => dismiss()}
+          >
+            <ExternalLink size={19} className="shrink-0 text-muted" aria-hidden />
+            {/* The repo is mono, as the desktop row's, at `leading-[0]`: the mono face's taller half-leading
+                grew the line and set this row's text 0.46px under its icon, where the other rows read 0.04px
+                (sans, 15.5px, 2026-12-01). With no line height of its own it leaves the sans line box alone. */}
+            <span className="min-w-0 flex-1 truncate">
+              Open <span className="font-mono-keep leading-[0]">{githubRepo}</span> on GitHub
+            </span>
+          </a>
+        ) : null}
         {actions.items.map((item) =>
           item.key === "icon" ? (
             // The file picker opens INSIDE the tap: Safari refuses one opened later.
