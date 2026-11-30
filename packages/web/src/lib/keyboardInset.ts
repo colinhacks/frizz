@@ -26,7 +26,7 @@ import { useLayoutEffect, useState, type RefObject } from "react"
 
 // Below this, the gap is a rounding artefact or a browser toolbar in motion, never a keyboard (the
 // smallest phone keyboard is well over 150px).
-const KEYBOARD_MIN_PX = 60
+export const KEYBOARD_MIN_PX = 60
 
 export interface ViewportReading {
   // Bottom edge of the pinned box, in layout-viewport (client) coordinates.

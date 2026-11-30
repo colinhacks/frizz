@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
-import { House, Plus, Settings as SettingsIcon } from "lucide-react"
+import { Copy, ExternalLink, House, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation, useNavigate } from "react-router"
 import { isGridAddress } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { useBoardLoaded, useBoardThreads } from "../hooks.ts"
 import { showToast, store } from "../store.ts"
 import { projectHref, projectSlug } from "../lib/base-path.ts"
@@ -18,6 +19,9 @@ import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railReorder.ts"
 import { AddProjectDialog } from "./AddProjectDialog.tsx"
+import { homeDirOf } from "./MobileProjectRows.tsx"
+import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./ProjectActions.tsx"
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON } from "../lib/railControls.ts"
@@ -313,6 +317,7 @@ export function RailLink({
   pinned = false,
   onPointerDown,
   onKeyDown,
+  onContextMenu,
 }: {
   project: ProjectCard
   current: boolean
@@ -324,6 +329,8 @@ export function RailLink({
   pinned?: boolean
   onPointerDown: (event: PointerEvent_<HTMLAnchorElement>, index: number) => void
   onKeyDown: (event: KeyboardEvent_<HTMLAnchorElement>, index: number) => void
+  /** A right-click (or the keyboard's menu key) on the square: the project's own menu (RailProjectMenu). */
+  onContextMenu?: (event: MouseEvent_<HTMLAnchorElement>, project: ProjectCard) => void
 }) {
   const held = !pinned && drag?.fromIndex === index
   const queued = counts?.queued ?? 0
@@ -360,6 +367,7 @@ export function RailLink({
           // navigation is instant, so the wrong board would already be mounting.
           if (!pinned && (drag || justDragged())) event.preventDefault()
         }}
+        onContextMenu={onContextMenu ? (event: MouseEvent_<HTMLAnchorElement>) => onContextMenu(event, project) : undefined}
         // Native image-drag would fight the pointer drag.
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
         className={`group relative flex h-10 w-full items-center justify-center outline-none ${RAIL_HIT_SQUARE} ${
@@ -430,6 +438,11 @@ export function RailLink({
 export function useProjectIconChange(project: ProjectCard): {
   fileInput: ReactNode
   choose: () => void
+  /**
+   * The browser's own file picker, skipping the native one: for a tap that must open it synchronously.
+   * `onUploaded` runs once the picked file is saved, and not on a cancel or a failed upload.
+   */
+  chooseFile: (onUploaded?: () => void) => void
   reset: () => void
   warm: () => void
   uploading: boolean
@@ -437,6 +450,9 @@ export function useProjectIconChange(project: ProjectCard): {
   resetLabel: string
 } {
   const input = useRef<HTMLInputElement>(null)
+  // The follow-up of the pick in flight. A ref, not state: it is read in the input's change handler, and a
+  // cancelled pick fires nothing at all, so the next pick simply replaces it.
+  const afterUpload = useRef<(() => void) | null>(null)
   const queryClient = useQueryClient()
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["projectsList"] })
   // A toast, not an inline line: the menu has closed by the time a pick or an upload fails, and the
@@ -491,11 +507,21 @@ export function useProjectIconChange(project: ProjectCard): {
           // Reset first: picking the same file twice in a row fires no change event otherwise, so a
           // failed upload could not be retried with the same file.
           event.target.value = ""
-          if (file) set.mutate(file)
+          const then = afterUpload.current
+          afterUpload.current = null
+          if (file) set.mutate(file, { onSuccess: () => then?.() })
         }}
       />
     ),
-    choose: () => pick.mutate(),
+    choose: () => {
+      // Its fallback clicks the same input, which must not carry a phone pick's follow-up.
+      afterUpload.current = null
+      pick.mutate()
+    },
+    chooseFile: (onUploaded) => {
+      afterUpload.current = onUploaded ?? null
+      input.current?.click()
+    },
     reset: () => clear.mutate(),
     // Opening the menu is the cue: "Choose an icon…" is one move away, and on macOS a panel built at the
     // click took most of a second to draw (server/directory-picker.ts). Speculative, so a failed request
@@ -611,6 +637,15 @@ export function ProjectRail() {
   const [drag, setDrag] = useState<DragState | null>(null)
   /** The order the operator is looking at, which leads the server for the whole round trip. */
   const [optimistic, setOptimistic] = useState<ProjectCard[] | null>(null)
+  /** The square last right-clicked, and where: its menu (RailProjectMenu). A new `key` per click reopens it. */
+  const [menu, setMenu] = useState<{ project: ProjectCard; x: number; y: number; key: number } | null>(null)
+  const openMenu = useCallback((event: MouseEvent_<HTMLAnchorElement>, project: ProjectCard) => {
+    event.preventDefault()
+    setMenu({ project, x: event.clientX, y: event.clientY, key: Date.now() })
+  }, [])
+  // A read-and-answer session keeps the browser's own link menu: the server refuses every project action
+  // to it (remote-gate.ts), so the rail's menu would offer nothing that works beyond the links.
+  const onContextMenu = useMayChangeProjects() ? openMenu : undefined
   const bandRef = useRef<HTMLDivElement>(null)
   const pick = useMutation({
     mutationFn: () => rpc.projectPick({}),
@@ -831,6 +866,7 @@ export function ProjectRail() {
             pinned
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
+            onContextMenu={onContextMenu}
           />
         ))}
         {movable.map((project, index) => (
@@ -843,6 +879,7 @@ export function ProjectRail() {
             drag={drag}
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
+            onContextMenu={onContextMenu}
           />
         ))}
       </div>
@@ -866,7 +903,53 @@ export function ProjectRail() {
       </Tooltip>
       <RailFoot />
       {fallback ? <AddProjectDialog reason={fallback.reason} onClose={() => setFallback(null)} /> : null}
+      {menu ? <RailProjectMenu key={menu.key} project={menu.project} x={menu.x} y={menu.y} home={homeDirOf(data)} /> : null}
     </nav>
+  )
+}
+
+/**
+ * A rail square's own menu, opened by a right-click where the pointer is, as a native context menu opens:
+ * the project's icon, its name and deleting it (ProjectActions.tsx), the same items as the home grid's ⋯.
+ * It replaces the browser's link menu on a link, so it opens with that menu's two rows, opening the
+ * project in a new tab and copying its address.
+ *
+ * It stays MOUNTED after it closes, until the next right-click replaces it: the dialog an item opens is
+ * hosted here, and the click that opens one is the click that closes the menu. Closed, it draws nothing.
+ * The anchor is a zero-size point at the click, fixed to the viewport, which the rail itself is too.
+ */
+function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: number; y: number; home: string | undefined }) {
+  const actions = useProjectActions(project, home)
+  const [open, setOpen] = useState(true)
+  const href = new URL(projectHref(project.slug), location.origin).href
+  const copyLink = () => {
+    copyTextToClipboard(href)
+      .then(() => showToast("Link copied"))
+      .catch((error) => showToast(`Couldn’t copy: ${(error as Error).message.slice(0, 80)}`))
+  }
+  // Opened by the right-click itself, so there is no onOpenChange(true) to warm the picker from.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => actions?.warm(), [])
+  if (!actions) return null
+  return (
+    <>
+      <Menu open={open} onOpenChange={setOpen}>
+        <MenuTrigger asChild>
+          <span aria-hidden data-rail-project-menu-anchor className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />
+        </MenuTrigger>
+        <MenuContent align="start" sideOffset={2}>
+          <MenuItem icon={<ExternalLink size={13} />} onSelect={() => window.open(href, "_blank", "noopener")}>
+            Open in a new tab
+          </MenuItem>
+          <MenuItem icon={<Copy size={13} />} onSelect={copyLink}>
+            Copy link
+          </MenuItem>
+          <MenuSeparator />
+          <ProjectMenuItems actions={actions} />
+        </MenuContent>
+      </Menu>
+      {actions.host}
+    </>
   )
 }
 

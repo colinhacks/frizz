@@ -87,7 +87,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   // arrived, then took it away.
   const folded = proto.folded && (slug !== null || snap.routeThreadSlug !== null)
   const threeColumns = wide && !folded
-  const railShown = threeColumns && paneRailWanted(proto.artifacts, wide)
+  const railShown = threeColumns && paneRailWanted(proto.artifacts, wide, false)
   // A file wants more room than the rail's 340, so while one is open the thread and the file take the page
   // (PaneThread) and the sidebar gives up what they need of it: the file gets the thread's width before the
   // sidebar stands above its minimum.
@@ -197,9 +197,10 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
   const queryClient = useQueryClient()
   const threeColumns = wide && !folded
   // The rail has room beside the thread full screen (from the split width up, as on /full) and in the three
-  // columns, and stands there when the reader wants it (lib/threadPane.ts paneRailWanted).
+  // columns, and stands there when the reader wants it: full screen, unless they put it away
+  // (lib/threadPane.ts paneRailWanted).
   const railRoom = folded || threeColumns
-  const railWanted = paneRailWanted(artifacts, wide)
+  const railWanted = paneRailWanted(artifacts, wide, folded)
   const railBeside = railRoom && railWanted
   // A file is asked for, so it opens beside the thread with the rail put away too, over nothing.
   const sidePane = railRoom && (railWanted || snap.filePanels.length > 0)

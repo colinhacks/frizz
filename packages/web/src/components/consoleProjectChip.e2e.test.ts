@@ -206,11 +206,13 @@ test("the phone's new-thread title opens a project list that never takes the pro
     // EVERY CONTROL ON THE PAGE, not only the title: each cancels the mousedown that would move focus to it, so
     // one added later cannot take the keyboard down either. Close is the exception, since it takes the page
     // down, keyboard and all. (The model chip keeps the caret on the press, then closes the keyboard itself
-    // before its sheet slides up: MobileModelSheet.tsx.)
+    // before its sheet slides up: MobileModelSheet.tsx.) A disabled button takes no focus but cancels nothing
+    // either, so it is left out, and the check waits for the model chip to finish loading so it covers that too.
     const takingFocus = (selector: string) => page.$$eval(selector, (els) => els
       .filter((el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })))
       .map((el) => el.getAttribute("aria-label") ?? el.textContent))
-    const CONTROLS = "[data-phone-new-thread] header button:not([data-phone-new-thread-close]):not(:disabled), [data-phone-tool-row] button"
+    await page.waitForSelector('[data-phone-tool-row] button[aria-label="Model and effort"]:not(:disabled)', { timeout: 15_000 })
+    const CONTROLS = "[data-phone-new-thread] header button:not([data-phone-new-thread-close]):not(:disabled), [data-phone-tool-row] button:not(:disabled)"
     assert.ok((await page.$$(CONTROLS)).length >= 3)
     assert.deepEqual(await takingFocus(CONTROLS), [])
 
