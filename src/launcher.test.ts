@@ -2357,7 +2357,9 @@ test("waitForWorkspace: a boot that STOPS reporting fails inside the stall windo
 // The boot is publishing before the launcher first looks, as a real one downloading a runtime is. Until
 // 2026-12-01 the first record waited for the 40ms ticker, so a first look in under 40ms saw no download,
 // and the poll after it was not credited: a CI runner that stalled the loop past the 500ms cap in that one
-// gap gave up at 526ms. The stall below pins it: without the first record it gives up just past 500ms.
+// gap gave up at 526ms. The stall below pins it: without the first record it gives up at about 600ms.
+// The stall runs inside the launcher's SECOND probe, which starts only after its first look; a timer
+// could fire before a slow first probe answered and stall a look nothing could credit.
 test("waitForWorkspace: a boot downloading a runtime outlasts the hard cap; one loading threads does not", async () => {
   for (const downloading of [true, false]) {
     const stateDir = mkdtempSync(join(tmpdir(), "frizz-bootprogress-"));
@@ -2372,18 +2374,26 @@ test("waitForWorkspace: a boot downloading a runtime outlasts the hard cap; one 
     };
     publish();
     const ticking = setInterval(publish, 40);
+    // The port answers, unhealthy, so each probe is a request the test can see.
+    let probes = 0;
+    const server = createHttpServer((_req, res) => {
+      probes++;
+      // A busy machine blocks the loop between the first look and the second, past the whole hard cap.
+      if (downloading && probes === 2) {
+        const until = Date.now() + 450;
+        while (Date.now() < until);
+      }
+      res.writeHead(503).end();
+    });
     try {
+      await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
       const started = Date.now();
       const waiting = waitForWorkspace(port, { projectId: "p", projectDir: "/p" }, 400, { stateDir, hardTimeoutMs: 500 });
       if (downloading) {
-        // A busy machine blocks the loop just after the first look, past the whole hard cap.
-        setTimeout(() => {
-          const until = Date.now() + 450;
-          while (Date.now() < until);
-        }, 60);
         // Three times the hard cap, still waiting.
         const outcome = await Promise.race([waiting.then(() => "healthy", () => "gave up"), delay(1_500).then(() => "waiting")]);
         assert.equal(outcome, "waiting");
+        assert.ok(probes >= 2, "the stall ran");
         clearInterval(ticking);
         await assert.rejects(waiting, /stopped making progress/, "the stall window still closes once the download goes quiet");
       } else {
@@ -2392,6 +2402,8 @@ test("waitForWorkspace: a boot downloading a runtime outlasts the hard cap; one 
       }
     } finally {
       clearInterval(ticking);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
       rmSync(stateDir, { recursive: true, force: true });
     }
   }
