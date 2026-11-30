@@ -6,7 +6,6 @@ import { threadParam } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
-import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { useBoardLoaded, useBoardThreads } from "../hooks.ts"
 import { showToast } from "../store.ts"
@@ -21,7 +20,7 @@ import { useOptimisticallySteered } from "../lib/steering.ts"
 import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railReorder.ts"
 import { AddProjectDialog } from "./AddProjectDialog.tsx"
 import { homeDirOf } from "./MobileProjectRows.tsx"
-import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
+import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./ProjectActions.tsx"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
@@ -636,7 +635,7 @@ export function ProjectRail() {
   }, [])
   // A read-and-answer session keeps the browser's own link menu: the server refuses every project action
   // to it (remote-gate.ts), so the rail's menu would offer nothing that works beyond the links.
-  const onContextMenu = useReadAndAnswerHost() === null ? openMenu : undefined
+  const onContextMenu = useMayChangeProjects() ? openMenu : undefined
   const bandRef = useRef<HTMLDivElement>(null)
   const pick = useMutation({
     mutationFn: () => rpc.projectPick({}),
@@ -917,7 +916,8 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
   }
   // Opened by the right-click itself, so there is no onOpenChange(true) to warm the picker from.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => actions.warm(), [])
+  useEffect(() => actions?.warm(), [])
+  if (!actions) return null
   return (
     <>
       <Menu open={open} onOpenChange={setOpen}>

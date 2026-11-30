@@ -19,8 +19,8 @@
 // project on screen. So a rename of the project in view moves the address to the new slug, and a delete of it goes
 // home (`/`), rather than leaving the page on an address that no longer answers.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useRef, useState, type ReactNode } from "react"
-import { ImagePlus, Loader2, Pencil, RotateCcw, Trash2 } from "lucide-react"
+import { Fragment, useRef, useState, type ReactNode } from "react"
+import { ImagePlus, Loader2, Pencil, RotateCcw, Trash2, type LucideIcon } from "lucide-react"
 import { useLocation, useNavigate } from "react-router"
 import { slugify, type ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -33,23 +33,33 @@ import { useProjectIconChange } from "./ProjectRail.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
 
+/**
+ * One thing that can be done to a project. Every door draws `ProjectActions.items` in its own shape and
+ * writes no list of its own, so no door can offer an action the others do not, or skip a rule the
+ * others keep: the rail's and the grid's copies did not ask whether the session may change projects,
+ * where the dropdown's and the phone's did.
+ */
+export interface ProjectAction {
+  key: "icon" | "reset-icon" | "rename" | "delete"
+  /** As a desktop menu reads it. The phone's sheet drops the trailing "…" (MobileProjectActionsSheet). */
+  label: string
+  icon: LucideIcon
+  danger?: true
+  run: () => void
+}
+
 export interface ProjectActions {
+  /** In menu order: the icon's, then the project's. Delete is absent for a built-in project (Home). */
+  items: readonly ProjectAction[]
   /** The menu's opening: "Choose an icon…" is one move away, so the server builds its picker now. */
   warm: () => void
-  chooseIcon: () => void
   /**
    * The browser's own file picker, then `onUploaded` once the icon is saved: the phone sheet stays up
    * through the pick and the upload, and closes on this (MobileProjectActionsSheet.tsx).
    */
   chooseIconFile: (onUploaded: () => void) => void
-  resetIcon: () => void
   /** An icon upload is in flight. */
   uploading: boolean
-  canResetIcon: boolean
-  resetIconLabel: string
-  rename: () => void
-  /** Null for a built-in project (Home), which cannot be deleted. */
-  remove: (() => void) | null
   /**
    * The hidden file input and whichever dialog is open. Render it once, OUTSIDE any menu: a menu unmounts
    * its items when it closes, and the click that opens a dialog is the one that closes the menu.
@@ -57,7 +67,17 @@ export interface ProjectActions {
   host: ReactNode
 }
 
-export function useProjectActions(project: ProjectCard, home: string | undefined): ProjectActions {
+/**
+ * Whether this session may change projects at all. A read-and-answer session may not: the server refuses
+ * every one of these calls to it (remote-gate.ts), so no door offers them there.
+ */
+export function useMayChangeProjects(): boolean {
+  return useReadAndAnswerHost() === null
+}
+
+/** The project's actions, or null where this session may not change projects (useMayChangeProjects). */
+export function useProjectActions(project: ProjectCard, home: string | undefined): ProjectActions | null {
+  const mayChange = useMayChangeProjects()
   const [renaming, setRenaming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const icon = useProjectIconChange(project)
@@ -81,20 +101,22 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     if (inView) leave({ pathname: "/" })
   }
 
-  return {
-    warm: icon.warm,
+  if (!mayChange) return null
+  const items: ProjectAction[] = [
     // A PHONE GOES STRAIGHT TO ITS OWN FILE PICKER. The native panel is asked of the server, which answers
     // `unavailable` to a phone (it would open on the computer, not in the hand), and the fallback then
     // clicks the file input — after a network round trip, by which time Safari has dropped the tap's user
     // activation and refuses to open a picker at all. Clicked inside the tap, it opens.
-    chooseIcon: isMobile ? () => icon.chooseFile() : icon.choose,
+    { key: "icon", label: icon.uploading ? "Uploading…" : "Choose an icon…", icon: ImagePlus, run: isMobile ? () => icon.chooseFile() : icon.choose },
+    ...(icon.canReset ? [{ key: "reset-icon" as const, label: icon.resetLabel, icon: RotateCcw, run: icon.reset }] : []),
+    { key: "rename", label: "Rename…", icon: Pencil, run: () => setRenaming(true) },
+    ...(project.builtin ? [] : [{ key: "delete" as const, label: "Delete project…", icon: Trash2, danger: true as const, run: () => setDeleting(true) }]),
+  ]
+  return {
+    items,
+    warm: icon.warm,
     chooseIconFile: icon.chooseFile,
-    resetIcon: icon.reset,
     uploading: icon.uploading,
-    canResetIcon: icon.canReset,
-    resetIconLabel: icon.resetLabel,
-    rename: () => setRenaming(true),
-    remove: project.builtin ? null : () => setDeleting(true),
     host: (
       <>
         {icon.fileInput}
@@ -106,16 +128,15 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
 }
 
 /**
- * The project the page shows, for the doors that act on the project in view — or null where there is none to act on: the
- * Console, the projects page, the launching project's unprefixed board (no slug to find it by), and a
- * read-and-answer session, which the server refuses every one of these calls (remote-gate.ts).
+ * The project the page shows, for the doors that act on the project in view — or null where there is
+ * none to act on: the Console, the projects page, and the launching project's unprefixed board (no slug
+ * to find it by).
  */
 export function useCurrentProject(): { project: ProjectCard; home: string | undefined } | null {
   const { pathname } = useLocation()
   const slug = projectSlug(pathname)
-  const readAndAnswerHost = useReadAndAnswerHost()
   const list = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
-  if (readAndAnswerHost || !slug) return null
+  if (!slug) return null
   const project = list.data?.find((p) => p.slug === slug)
   return project ? { project, home: homeDirOf(list.data) } : null
 }
@@ -124,23 +145,15 @@ export function useCurrentProject(): { project: ProjectCard; home: string | unde
 export function ProjectMenuItems({ actions }: { actions: ProjectActions }) {
   return (
     <>
-      <MenuItem icon={<ImagePlus size={13} />} onSelect={actions.chooseIcon}>
-        {actions.uploading ? "Uploading…" : "Choose an icon…"}
-      </MenuItem>
-      {actions.canResetIcon ? (
-        <MenuItem icon={<RotateCcw size={13} />} onSelect={actions.resetIcon}>
-          {actions.resetIconLabel}
-        </MenuItem>
-      ) : null}
-      <MenuSeparator />
-      <MenuItem icon={<Pencil size={13} />} onSelect={actions.rename}>
-        Rename…
-      </MenuItem>
-      {actions.remove ? (
-        <MenuItem icon={<Trash2 size={13} />} danger onSelect={actions.remove}>
-          Delete project…
-        </MenuItem>
-      ) : null}
+      {actions.items.map((item, index) => (
+        <Fragment key={item.key}>
+          {/* The project's own actions are set apart from its icon's. */}
+          {item.key === "rename" && index > 0 ? <MenuSeparator /> : null}
+          <MenuItem icon={<item.icon size={13} />} danger={item.danger} onSelect={item.run}>
+            {item.label}
+          </MenuItem>
+        </Fragment>
+      ))}
     </>
   )
 }
@@ -152,7 +165,9 @@ export function ProjectMenuItems({ actions }: { actions: ProjectActions }) {
 // leaves it zoomed after the dialog closes.
 const PHONE_DIALOG = "phone:top-[calc(env(safe-area-inset-top)+12px)] phone:translate-y-0"
 const PHONE_BODY = "phone:text-[14px]"
-const PHONE_BUTTON = "phone:min-h-[44px] phone:flex-1 phone:justify-center phone:text-[15px]"
+// The label sits a pixel above the box's middle: on a whole 20px line, centred, the 15px sans cap band
+// read 0.67px low in the 44px button, and text moves in whole pixels (2026-11-30).
+const PHONE_BUTTON = "phone:min-h-[44px] phone:flex-1 phone:justify-center phone:pt-[5px] phone:pb-[7px] phone:text-[15px] phone:leading-5"
 
 /** The last path segment, on either separator: the registry stores native paths and Windows uses `\\`. */
 function folderName(path: string): string {

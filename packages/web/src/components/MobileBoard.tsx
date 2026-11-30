@@ -635,9 +635,13 @@ export function MobileBoard() {
                     data-mobile-board-title
                     aria-label={`${boardTitle}: project actions`}
                     onClick={() => projectSheet.open?.(currentProject.project)}
-                    className="block max-w-full truncate rounded text-left text-[16.5px] font-semibold leading-[21px] tracking-[-0.01em] text-fg active:opacity-70"
+                    // The 21px line is the ink; the TARGET is the header's whole 56px, from the screen's edge,
+                    // over the subtitle below it (a status line nothing else answers a tap on): the title
+                    // sits 9px under the header's top and the subtitle's 17px line ends 9px above its foot.
+                    // The truncation is the inner span's: on the button, its overflow clip would clip this.
+                    className="relative block max-w-full rounded text-left text-[16.5px] font-semibold leading-[21px] tracking-[-0.01em] text-fg after:absolute after:-top-[9px] after:-bottom-[26px] after:-left-[18px] after:-right-[12px] after:content-[''] active:opacity-70"
                   >
-                    {boardTitle}
+                    <span className="block truncate">{boardTitle}</span>
                   </button>
                 ) : (
                   <div data-mobile-board-title className="truncate text-[16.5px] font-semibold leading-[21px] tracking-[-0.01em] text-fg">

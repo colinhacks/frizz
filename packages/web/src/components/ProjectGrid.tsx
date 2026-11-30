@@ -196,7 +196,7 @@ function ProjectTile({
         // The square has the rail's tooltip; the name's native one, after the browser's delay, is for a
         // name cut short and for where the project lives.
         title={`${project.name}\n${shortPath(project.path, home)}`}
-        menu={
+        menu={actions ? (
           <Menu onOpenChange={(open) => { if (open) actions.warm() }}>
             <MenuTrigger asChild>
               <button
@@ -217,11 +217,11 @@ function ProjectTile({
               <ProjectMenuItems actions={actions} />
             </MenuContent>
           </Menu>
-        }
+        ) : null}
       />
       {/* Only a missing folder takes a line here; every other state is the badge's. */}
       {project.stale ? <span className="mt-1 max-w-full truncate text-[11px] leading-[13px] text-muted">Folder is missing</span> : null}
-      {actions.host}
+      {actions?.host}
     </div>
   )
 }

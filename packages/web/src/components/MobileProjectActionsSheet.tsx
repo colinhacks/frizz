@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from "react"
-import { ImagePlus, Loader2, Pencil, RotateCcw, Trash2 } from "lucide-react"
+import { Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
-import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
-import { useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
+import { useMayChangeProjects, useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 
 // THE PHONE'S PROJECT SHEET — a project's icon, its name, and deleting it (ProjectActions.tsx), the items
@@ -35,14 +34,17 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 const ROW_BASE = "flex min-h-[50px] w-full items-center gap-[14px] px-[18px] text-left text-[15.5px] leading-[21px] outline-none transition-colors active:bg-hover focus-visible:bg-hover disabled:opacity-45"
 const ROW_CLASS = `${ROW_BASE} text-fg`
 
+/** A sheet row is the act itself, so it drops a desktop menu item's "…" (the thread sheet's rows read the same). */
+const sheetLabel = (label: string) => label.replace(/…$/u, "")
+
 /**
- * The sheet's opener and the element to render for it. Read-and-answer sessions get no sheet at all: the
- * server refuses every one of these calls to them (remote-gate.ts).
+ * The sheet's opener and the element to render for it. A session that may not change projects
+ * (useMayChangeProjects) gets no sheet at all, so neither door opens one.
  */
 export function useProjectSheet(home: string | undefined): { open: ((project: ProjectCard) => void) | null; element: ReactNode } {
-  const readAndAnswerHost = useReadAndAnswerHost()
+  const mayChange = useMayChangeProjects()
   const [target, setTarget] = useState<{ project: ProjectCard; key: number; shown: boolean } | null>(null)
-  if (readAndAnswerHost) return { open: null, element: null }
+  if (!mayChange) return { open: null, element: null }
   return {
     open: (project) => setTarget({ project, key: Date.now(), shown: true }),
     element: target ? (
@@ -59,6 +61,7 @@ export function useProjectSheet(home: string | undefined): { open: ((project: Pr
 
 function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectCard; home: string | undefined; shown: boolean; onClose: () => void }) {
   const actions = useProjectActions(project, home)
+  if (!actions) return null
   return (
     <>
       {shown ? <ProjectSheet project={project} home={home} actions={actions} onClose={onClose} /> : null}
@@ -76,40 +79,45 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
         <ProjectSquare project={project} size={34} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-[15.5px] font-semibold leading-[20px] text-fg">{project.name}</span>
-          <span className="truncate font-mono-keep text-[12.5px] leading-[17px] text-muted">{shortPath(project.path, home)}</span>
+          {/* The path keeps its END, the folder, as the Projects rows do (MobileProjectRows). */}
+          <span className="truncate text-left font-mono-keep text-[12.5px] leading-[17px] text-muted [direction:rtl]" title={project.path}>
+            <bdi>{shortPath(project.path, home)}</bdi>
+          </span>
         </div>
       </div>
       <div className="border-t border-border/70 pt-1">
-        {/* The file picker opens INSIDE the tap: Safari refuses one opened later. */}
-        <button
-          type="button"
-          data-mobile-project-icon
-          className={ROW_CLASS}
-          // Busy, not disabled: a disabled row is drawn at 45%, and "Uploading…" is what the row has to say.
-          aria-disabled={actions.uploading || undefined}
-          onClick={() => { if (!actions.uploading) actions.chooseIconFile(() => dismiss()) }}
-        >
-          {actions.uploading
-            ? <Loader2 size={19} className="shrink-0 animate-spin text-muted" aria-hidden />
-            : <ImagePlus size={19} className="shrink-0 text-muted" aria-hidden />}
-          {actions.uploading ? "Uploading…" : "Choose an icon"}
-        </button>
-        {actions.canResetIcon ? (
-          <button type="button" data-mobile-project-reset-icon className={ROW_CLASS} onClick={() => dismiss(actions.resetIcon)}>
-            <RotateCcw size={19} className="shrink-0 text-muted" aria-hidden />
-            {actions.resetIconLabel}
-          </button>
-        ) : null}
-        <button type="button" data-mobile-project-rename className={ROW_CLASS} onClick={() => dismiss(actions.rename)}>
-          <Pencil size={19} className="shrink-0 text-muted" aria-hidden />
-          Rename
-        </button>
-        {actions.remove ? (
-          <button type="button" data-mobile-project-delete className={`${ROW_BASE} text-danger`} onClick={() => dismiss(actions.remove!)}>
-            <Trash2 size={19} className="shrink-0" aria-hidden />
-            Delete project
-          </button>
-        ) : null}
+        {actions.items.map((item) =>
+          item.key === "icon" ? (
+            // The file picker opens INSIDE the tap: Safari refuses one opened later.
+            <button
+              key={item.key}
+              type="button"
+              data-mobile-project-icon
+              className={ROW_CLASS}
+              // Busy, not disabled: a disabled row is drawn at 45%, and "Uploading…" is what the row has to say.
+              aria-disabled={actions.uploading || undefined}
+              onClick={() => { if (!actions.uploading) actions.chooseIconFile(() => dismiss()) }}
+            >
+              {/* ImagePlus paints high in its box: beside the 15.5px label it read 0.5px above the cap band,
+                  where the sheet's other glyphs read 0 (dark and light, 2026-11-30), so it alone comes down. */}
+              {actions.uploading
+                ? <Loader2 size={19} className="shrink-0 animate-spin text-muted" aria-hidden />
+                : <item.icon size={19} className="shrink-0 translate-y-[0.5px] text-muted" aria-hidden />}
+              {sheetLabel(item.label)}
+            </button>
+          ) : (
+            <button
+              key={item.key}
+              type="button"
+              {...{ [`data-mobile-project-${item.key}`]: "" }}
+              className={item.danger ? `${ROW_BASE} text-danger` : ROW_CLASS}
+              onClick={() => dismiss(item.run)}
+            >
+              <item.icon size={19} className={item.danger ? "shrink-0" : "shrink-0 text-muted"} aria-hidden />
+              {sheetLabel(item.label)}
+            </button>
+          ),
+        )}
       </div>
     </MobileBottomSheet>
   )
