@@ -740,7 +740,7 @@ test("Update & Restart hands the durable owner to a fresh supervisor without cop
   }
 })
 
-// frizz-dev builds its artifact off the event loop since 2026-12-01, so the board keeps serving through
+// frizz-dev builds its artifact off the event loop since 2026-11-30, so the board keeps serving through
 // the build, and the status says what the build is doing: "ready" with a "prepare" checklist, never
 // "restarting", until the build is over and the drain begins.
 test("a durable Update & Restart reports its build as it runs, and only then drains", { timeout: 20_000 }, async () => {

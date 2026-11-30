@@ -655,7 +655,7 @@ export class RestartSupervisorProxy {
     this.state = "restarting"
     this.message = undefined
     // Yield one turn before running the action. The durable update's artifact build was SYNCHRONOUS
-    // (execFileSync through the whole typecheck + web build + bundle) until 2026-12-01, and its
+    // (execFileSync through the whole typecheck + web build + bundle) until 2026-11-30, and its
     // snapshot capture still is, so invoking it inline would hold this event loop before the 202 ack
     // the caller writes right after this returns. The state flip above is synchronous, so no status
     // read can observe "ready" in the gap.

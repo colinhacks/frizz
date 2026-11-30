@@ -1,6 +1,6 @@
 // Immutable web artifacts are deliberately tooling-owned. The stable control plane never watches
 // the Frizz checkout; ordinary stopped-then-fresh launches select or build and promote one digest.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   constants as fsConstants,
@@ -458,6 +458,13 @@ function pidIsAlive(pid: number): boolean {
   }
 }
 
+/**
+ * The snapshots a build in THIS process is still working in. The build has been asynchronous since
+ * 2026-11-30, so one of this process's own snapshots is no longer necessarily a leftover: a second
+ * build starting while the first runs would otherwise delete the tree its type-check is reading.
+ */
+const liveSourceSnapshots = new Set<string>();
+
 /** Remove only snapshots whose creating process is gone (or impossibly old). */
 function reapInterruptedSourceSnapshots(root: string): void {
   const now = Date.now();
@@ -465,6 +472,7 @@ function reapInterruptedSourceSnapshots(root: string): void {
     const match = /^\.source-snapshot-(\d+)-[a-f0-9-]+$/.exec(name);
     if (!match) continue;
     const path = join(root, name);
+    if (liveSourceSnapshots.has(path)) continue;
     const pid = Number(match[1]);
     let expired = false;
     try {
@@ -735,28 +743,48 @@ function commandFailureOutput(error: unknown): string {
     .slice(-4_000);
 }
 
-// ASYNCHRONOUS, NOT execFileSync (2026-12-01). frizz-dev's Update & Restart builds inside the
+// ASYNCHRONOUS, NOT execFileSync (2026-11-30). frizz-dev's Update & Restart builds inside the
 // supervisor process, and that process is also the proxy every page, socket and status poll goes
-// through. A synchronous build held its event loop for the whole build (23s and 28s in two updates
-// on 2026-12-01, measured from the launcher log), so the board could not load a thing and could not
-// say what the update was doing. That is why it had to sit behind a blocking overlay.
+// through. A synchronous build held its event loop for the whole build (23s and 28s in two updates,
+// measured from the launcher log), so the board could not load a thing and could not say what the
+// update was doing. That is why it had to sit behind a blocking overlay.
+//
+// The same change means a stop can now arrive MID-BUILD and exit the process, where execFileSync
+// made the stop wait for the build. Nothing else would end the build's commands then: each is its
+// own process, and a stop sent to the launcher alone (rather than a terminal's ctrl-c to its whole
+// group) would leave them running into a snapshot nobody will read. So the process takes them down
+// as it exits. nub passes the SIGTERM on to the program it runs (checked on nub 0.10.0).
+const liveArtifactCommands = new Set<ChildProcess>();
+let artifactCommandsReaped = false;
+
 function runArtifactCommand(args: string[], source: string): Promise<void> {
   // Nub owns the build execution so both Vite/Rolldown and esbuild run through the same Node 26
   // loader contract as the source launcher. Successful tool chatter stays hidden behind the
   // launcher progress UI, while failures retain their useful trailing output.
   const failed = (detail: string) =>
     new Error(`Command failed: nub ${args.join(" ")} from ${source}${detail ? `\n${detail}` : ""}`);
+  if (!artifactCommandsReaped) {
+    artifactCommandsReaped = true;
+    process.once("exit", () => {
+      for (const child of liveArtifactCommands) child.kill("SIGTERM");
+    });
+  }
   return new Promise((resolveRun, reject) => {
     const child = spawn("nub", ["--cwd", source, ...args], {
       cwd: source,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    liveArtifactCommands.add(child);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.once("error", (error) => reject(failed(error.message)));
+    child.once("error", (error) => {
+      liveArtifactCommands.delete(child);
+      reject(failed(error.message));
+    });
     child.once("close", (code, signal) => {
+      liveArtifactCommands.delete(child);
       if (code === 0) return resolveRun();
       const output = commandFailureOutput({ stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) });
       reject(failed(output || (signal ? `stopped by ${signal}` : `exited with code ${code}`)));
@@ -764,7 +792,7 @@ function runArtifactCommand(args: string[], source: string): Promise<void> {
   });
 }
 
-// THE TYPE-CHECK'S STATE IS CARRIED FROM ONE BUILD TO THE NEXT (2026-12-01). A snapshot copies no
+// THE TYPE-CHECK'S STATE IS CARRIED FROM ONE BUILD TO THE NEXT (2026-11-30). A snapshot copies no
 // .tsbuildinfo, so every build type-checked the whole workspace cold: 18-27s, nearly all of an
 // update. The files go here after each type-check and into the next snapshot before it. Only a
 // previous SNAPSHOT's files work. A snapshot's node_modules point back into the checkout, so the
@@ -1062,6 +1090,7 @@ export async function buildFrizzArtifact(
     step("capture", "failed");
     throw error;
   }
+  liveSourceSnapshots.add(snapshot.dir);
   const source = snapshot.sourceDir;
   const workerPlugin = workerPluginSourceDir(source);
   const workerPluginBoardClosure = workerPluginBoardClosureSourceDir(source);
@@ -1100,7 +1129,7 @@ export async function buildFrizzArtifact(
     // through editing should not refuse a restart. `typecheck` is the gate that covers them, before a
     // change lands.
     //
-    // The two bundles run AT THE SAME TIME as the type-check (2026-12-01), not after it: none of them
+    // The two bundles run AT THE SAME TIME as the type-check (2026-11-30), not after it: none of them
     // reads what another writes, and the type-check was 21-27s of a 23-28s update. Waiting for all
     // three before going on keeps the guarantee above. A failed type-check fails the build, and
     // nothing reaches the artifact root until every step has passed. allSettled rather than all, so
@@ -1213,6 +1242,7 @@ export async function buildFrizzArtifact(
     rmSync(staging, { recursive: true, force: true });
     throw error;
   } finally {
+    liveSourceSnapshots.delete(snapshot.dir);
     rmSync(snapshot.dir, { recursive: true, force: true });
   }
 }

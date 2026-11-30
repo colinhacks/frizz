@@ -666,7 +666,7 @@ test("a captured source snapshot is its own scan root, so an ancestor .gitignore
  *
  * Then the typecheck, so an intermediate edit with a missing import can never become a valid
  * immutable artifact and fail later as a browser global. The two bundles run beside it since
- * 2026-12-01, so the claim is about the OUTCOME: a failed typecheck fails the build even when both
+ * 2026-11-30, so the claim is about the OUTCOME: a failed typecheck fails the build even when both
  * bundles succeeded, and leaves nothing behind.
  */
 test("artifact creation checks the snapshot's own worker-plugin closure first, and a failed typecheck fails it", async () => {
@@ -760,6 +760,79 @@ test("a build hands its typecheck state to the next build's snapshot, dated so t
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// The build has been asynchronous since 2026-11-30, so a second one can start in the same process while
+// the first still runs, and the snapshot reaper read "made by this process" as "left over".
+test("a second build in the same process leaves the first build's snapshot in place", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-concurrent-"));
+  const source = resolve(import.meta.dirname, "..");
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolveHeld) => (release = resolveHeld));
+  let reached: (snapshot: string) => void = () => {};
+  const typechecking = new Promise<string>((resolveReached) => (reached = resolveReached));
+  try {
+    const first = buildFrizzArtifact(source, root, {
+      runCommand: async (args, snapshotSource) => {
+        if (args[1] === "typecheck:artifact") {
+          reached(snapshotSource);
+          await held;
+        }
+        if (args[1] === "--filter") throw new Error("stop the first build");
+      },
+    });
+    const firstSnapshot = await typechecking;
+    await assert.rejects(
+      buildFrizzArtifact(source, root, {
+        runCommand: async (args) => {
+          if (args[1] === "typecheck:artifact") throw new Error("stop the second build");
+        },
+      }),
+      /stop the second build/
+    );
+    assert.ok(existsSync(join(firstSnapshot, "package.json")), "the second build's capture reaped the first build's snapshot");
+    release();
+    await assert.rejects(first, /stop the first build/);
+    assert.equal(existsSync(firstSnapshot), false, "the first build removes its own snapshot when it settles");
+  } finally {
+    release();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** Each call of one of `names` in `text` with no `await` in front of it. */
+function unawaitedCalls(text: string, names: string[]): string[] {
+  const found: string[] = [];
+  for (const name of names)
+    for (const match of text.matchAll(new RegExp(`(\\bawait\\s+)?\\b${name}\\s*\\(`, "g")))
+      if (!match[1] && !/function\s+$/.test(text.slice(0, match.index))) found.push(name);
+  return found;
+}
+
+// buildFrizzArtifact, ensureStableFrizzArtifact and promoteCurrentSourceArtifact turned async on
+// 2026-11-30. tsc checked every TypeScript caller, but eight scripts/verify-*.mjs harnesses are plain
+// JavaScript nothing type-checks, and each went on reading `.runtimeDir` off a Promise. This reads the
+// async exports off the module itself, so one that turns async later is covered without an edit here.
+test("every script that calls an async export of the artifact module awaits it", async () => {
+  const artifacts: Record<string, unknown> = await import("./artifacts.ts");
+  const asyncExports = Object.entries(artifacts)
+    .filter(([, value]) => typeof value === "function" && value.constructor.name === "AsyncFunction")
+    .map(([name]) => name);
+  assert.ok(asyncExports.includes("buildFrizzArtifact"), "the async exports are read off the module");
+  // The control: the matcher does flag the shape that broke.
+  assert.deepEqual(unawaitedCalls("const a = buildFrizzArtifact(x)\nconst b = await buildFrizzArtifact(x)", asyncExports), ["buildFrizzArtifact"]);
+  const scripts = resolve(import.meta.dirname, "..", "scripts");
+  const offenders: string[] = [];
+  const callers: string[] = [];
+  for (const entry of readdirSync(scripts, { recursive: true, encoding: "utf8" })) {
+    if (!/\.(mjs|js|ts|mts)$/.test(entry) || entry.includes("node_modules")) continue;
+    const text = readFileSync(join(scripts, entry), "utf8");
+    if (!text.includes("src/artifacts.ts")) continue;
+    callers.push(entry);
+    for (const name of unawaitedCalls(text, asyncExports)) offenders.push(`scripts/${entry}: ${name}`);
+  }
+  assert.ok(callers.length > 0, "the scan finds the scripts that import the artifact module");
+  assert.deepEqual(offenders, []);
 });
 
 // The artifact build runs `typecheck:artifact`. It is spelled out beside `typecheck` rather than derived
