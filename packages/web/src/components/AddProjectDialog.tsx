@@ -276,7 +276,7 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
       open
       onOpenChange={(open) => { if (!open && !add.isPending) onClose() }}
       title="Add a project"
-      className={`h-[min(520px,82vh)] w-[460px] max-w-[90vw] ${PHONE_FROM_TOP} phone:h-[calc(100dvh-env(safe-area-inset-top)-24px)]`}
+      className={`h-[min(440px,82vh)] w-[460px] max-w-[90vw] ${PHONE_FROM_TOP} phone:h-[calc(100dvh-env(safe-area-inset-top)-24px)]`}
       // A phone's dialog fills what the keyboard leaves, so the field and the rows under it stay above it.
       style={touch && visibleHeight ? { height: `calc(${visibleHeight}px - env(safe-area-inset-top) - 24px)` } : undefined}
       // The field on a computer, where typing is the quick way. Not under a finger: its keyboard would
@@ -313,10 +313,11 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
           if (shown && !listingError) add.mutate(shown.path)
         }}
       >
-        <div className="sticky top-0 z-[1] border-b border-border bg-panel px-3 py-2.5">
+        <div className="sticky top-0 z-[1] border-b border-border bg-panel px-4 py-2.5">
           {/* A path, not prose: no capital on the first letter, no "correction" of a folder name, no
               squiggle. 16px on a phone, because iOS zooms the page into any field set smaller and leaves
-              it zoomed after the dialog closes. */}
+              it zoomed after the dialog closes. There, half a pixel more padding below than above: with even
+              padding its placeholder's capitals sat 0.5px low in the box (ink-align, 2026-11-30). */}
           <input
             ref={field}
             value={query}
@@ -328,7 +329,7 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
             autoCorrect="off"
             autoComplete="off"
             enterKeyHint="go"
-            className={`w-full rounded-md border bg-bg px-2.5 py-1.5 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:min-h-[44px] phone:text-[16px] ${
+            className={`w-full rounded-md border bg-bg px-2.5 py-1.5 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:min-h-[44px] phone:pb-[6.5px] phone:pt-[5.5px] phone:text-[16px] ${
               error ? "border-danger-fill/60" : "border-border-strong"
             }`}
           />
@@ -383,18 +384,22 @@ function FolderButton({
   sub?: string
   children: ReactNode
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">) {
+  // A one-line row's icons rode 0.5-0.75px above the label's cap band under items-center (the system sans,
+  // 13px and 15px, measured with the optical-spacing skill's ink-align, 2026-11-30), so they come down 0.04em. A row
+  // with a second line centers them on both lines, as a two-line list row does.
+  const icons = `flex shrink-0 text-muted ${sub ? "" : "translate-y-[0.04em]"}`
   return (
     <button
       type="button"
       {...button}
       className="flex w-full items-center gap-2.5 px-4 py-1.5 text-left text-[13px] text-fg outline-none transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 disabled:opacity-50 phone:min-h-[48px] phone:text-[15px]"
     >
-      <span className="flex shrink-0 text-muted">{icon}</span>
+      <span className={icons}>{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="block truncate">{children}</span>
         {sub ? <span className="block truncate text-[11.5px] text-muted phone:text-[13px]">{sub}</span> : null}
       </span>
-      {trailing ? <span className="flex shrink-0 text-muted">{trailing}</span> : null}
+      {trailing ? <span className={icons}>{trailing}</span> : null}
     </button>
   )
 }
