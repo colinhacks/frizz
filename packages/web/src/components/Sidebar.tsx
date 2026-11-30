@@ -43,6 +43,7 @@ import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shif
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { queuedOnShelf } from "../lib/consoleBoard.ts"
+import { matchesShortcut } from "../lib/shortcuts.ts"
 import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
 
 // THE LEFT SIDEBAR — the thread list as a FLOATING column (no border, no fill: it floats in the
@@ -96,7 +97,7 @@ const ROW_ACTION_CLASS = "flex h-[19px] w-[19px] items-center justify-center rou
 // any change in its height: a send that put a thread in a fresh Running band moved the whole sidebar up
 // 24px, and its return moved it back (maintainer: "Anchor both to the top").
 export const SIDEBAR_COLUMN_CLASS =
-  `sticky top-0 self-start h-screen ${SIDEBAR_WIDTH_CLASS} flex flex-col pt-[52px] max-[800px]:static max-[800px]:h-auto max-[800px]:pt-16`
+  `sticky top-0 self-start h-screen ${SIDEBAR_WIDTH_CLASS} flex flex-col pt-[52px] max-columns:static max-columns:h-auto max-columns:pt-16`
 
 /**
  * The rail's scroller, and its marker: the row of the thread the board's pane shows, in whichever band it
@@ -185,7 +186,7 @@ export function Sidebar() {
           composer up underneath it. That bar is gone — its contents are the StatusRow at the top of
           this very column now — so the lane it needed goes with it and the rail gets the 56px back.
           Short boards are unaffected: they never reach the cap. */}
-      <div className="flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-[800px]:max-h-none">
+      <div className="flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-columns:max-h-none">
         {/* THE PROMPT BOX lives at the sidebar top (it replaced the New-thread pill — maintainer
             2026-07-09): always present, type + Enter dispatches a new thread. A brand-new repo shows
             this same box CENTERED as the whole screen (App hides the sidebar); the first dispatch
@@ -210,7 +211,7 @@ export function Sidebar() {
             the scroller, a row scrolled up was cut off 20px short of the box in a strip of page colour
             (maintainer 2026-10-20: "should look like they scroll behind the prompt box. no black padding
             under it"). At rest nothing moves: the first row sits where it did. */}
-        <div ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-[800px]:overflow-y-visible">
+        <div ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-columns:overflow-y-visible">
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
           <RailViewChips queued={rested.length > 0} />
@@ -534,12 +535,14 @@ export function PinnedBand({ threads, railRef, activeId, shelf = "board", leadin
     window.addEventListener("pointercancel", onUp)
   }, [shown, railRef, commit])
 
-  // Alt+Arrow, not a bare arrow: a bare ArrowUp on a focused row is how the rail scrolls.
+  // Alt+Arrow, not a bare arrow: a bare ArrowUp on a focused row is how the rail scrolls. The chord is the
+  // rail square's (lib/shortcuts.ts "moveProject"), and it is the row's even at the band's ends, where there
+  // is nowhere to move it: the pane steps the queue on the same chord unless something took it (ThreadPane.tsx).
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>, index: number) => {
-    if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
+    if (!matchesShortcut(event, "moveProject")) return
+    event.preventDefault()
     const to = index + (event.key === "ArrowUp" ? -1 : 1)
     if (to < 0 || to >= shown.length) return
-    event.preventDefault()
     commit(moveItem(shown, index, to))
     // Focus follows the row, not the slot — otherwise a second press moves whatever landed here.
     requestAnimationFrame(() => {

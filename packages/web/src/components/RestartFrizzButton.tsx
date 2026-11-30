@@ -45,12 +45,26 @@ export function isBadgeRelease(currentVersion: string | undefined, updateVersion
 }
 
 /**
- * Should a PASSIVE update mark show — a dot on a control that is not itself the update? The phone board's
- * gear wears one (MobileBoard.tsx); the rule is the desktop button's, so a patch, a version-less
- * frizz-dev build and a supervisor with no update verb all stay dark.
+ * What an update would install, for every mark that announces one: nothing, a patch, or a new release
+ * line. `update` is `canUpdateRestart` (the verb is wired and the launcher has not said it is current),
+ * and only a version the launcher has NAMED is news, so frizz-dev, which rebuilds from source and names
+ * none, is always "none". The launcher names only a version npm has that is newer than the running one,
+ * and clears it once an update commits or it goes back from one (src/production.ts).
+ *
+ * Each surface picks which kinds it marks, and none decides "is there news" for itself: until
+ * 2026-11-30 the desktop button, the phone gear and the phone Settings row each had their own predicate.
+ * - The desktop button (RestartActionButton) dots a release line only. It shows a patch anyway: greyed
+ *   out when Frizz is up to date, full strength when anything newer is out.
+ * - The phone gear (MobileBoard.tsx) and the "Update Frizz" row it leads to (SettingsDrawer.tsx
+ *   MobileUpdateRow) dot either kind. The gear looks the same either way, so it is the phone's only sign
+ *   of an update. It dotted a release line only from 2026-10-08 to 2026-11-30 (#116), and in that time it never
+ *   lit: frizz-server shipped some 50 patches and no new release line.
  */
-export function showsUpdateBadge(status: Pick<FrizzSupervisorStatus, "updateRestart" | "updateAvailable" | "version" | "updateVersion"> | null): boolean {
-  return canUpdateRestart(status as FrizzSupervisorStatus | null) && isBadgeRelease(status?.version, status?.updateVersion)
+export type UpdateNews = "none" | "patch" | "releaseLine"
+
+export function updateNews({ update, version, updateVersion }: { update: boolean; version?: string; updateVersion?: string }): UpdateNews {
+  if (!update || !updateVersion) return "none"
+  return isBadgeRelease(version, updateVersion) ? "releaseLine" : "patch"
 }
 
 // The generic spelling, kept for the launchers that cannot name versions: frizz-dev (an update
@@ -421,7 +435,7 @@ export function RestartActionButton({
           (center 26.4px, 13.6px into the square, radius 0.7): 2.6px of clearance, the row's 1.9 scaled up;
           at 8px in it was 1.2 and read as touching. Its far edge stays 6px from the 12px corner arc's center,
           inside the focus ring. */}
-      {update && !busy && isBadgeRelease(version, updateVersion) && (
+      {!busy && updateNews({ update, version, updateVersion }) === "releaseLine" && (
         <span
           aria-hidden="true"
           data-update-dot=""

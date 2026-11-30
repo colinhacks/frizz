@@ -17,6 +17,9 @@
 //
 // A prompt containing `PONDER<n>` takes n steps of a thought then a tool call, 25ms apart, then answers.
 //
+// A prompt containing `FLOOD<n>` says the numbers 1..n as message chunks, ten to a burst and a burst per
+// turn of the event loop, then answers: whatever moment a client detaches, the agent is mid-sentence.
+//
 // A prompt that is exactly `/compact` compacts, the way opencode's slash command does: a standard
 // `compaction_update` (in_progress, completed) when the client advertised `session.compaction`, else the
 // `_meta["opencode/compaction"]` marker — the two shapes opencode 2.0.27 emits.
@@ -138,6 +141,14 @@ async function handle(msg) {
         notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "call_sub", status: "completed", locations: [], content: [{ type: "content", content: { type: "text", text: "<subagent state=\"completed\">childprobe</subagent>" } }] })
         notify(sessionId, { sessionUpdate: "agent_message_chunk", messageId: "m_p2", content: { type: "text", text: "It printed childprobe." } })
         return reply({ stopReason: "end_turn" })
+      }
+      if (text.includes("FLOOD")) {
+        const count = Number(/FLOOD(\d+)/.exec(text)?.[1] ?? 1000)
+        for (let i = 1; i <= count && !s.cancelled; i++) {
+          notify(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(i) }, messageId: "m_flood" })
+          if (i % 10 === 0) await new Promise((r) => setImmediate(r))
+        }
+        return reply({ stopReason: s.cancelled ? "cancelled" : "end_turn" })
       }
       if (text.includes("PONDER")) {
         // A thought before every tool call, the rhythm most agents keep. `PONDER<n>` takes n steps.
