@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { useLocation, useParams } from "react-router"
-import { useQuery, type UseQueryResult } from "@tanstack/react-query"
+import { type UseQueryResult } from "@tanstack/react-query"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ProjectRailCounts, type ThreadView } from "@frizz/shared"
 import { openThread, store } from "../store.ts"
@@ -24,7 +24,8 @@ import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
-import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows, useProjectCounts } from "./MobileProjectRows.tsx"
+import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
@@ -34,7 +35,7 @@ import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { Z_CHROME } from "../lib/layers.ts"
-import { isConsolePath } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { appPushedCurrentEntry, queueDestination, spaNavigate } from "../lib/router.ts"
 import { keyProject } from "../lib/threadKey.ts"
@@ -567,7 +568,7 @@ export function MobileBoard() {
   // mark. Polled while the board is up, not only while the tab is open, because the badge reads them: the
   // desktop rail polls the same key the whole time (ProjectRail), so this costs a phone what it costs a
   // desktop.
-  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const registry = useProjectsList()
   const projectCounts = useProjectCounts()
   const projectsAsks = asksElsewhere(registry.data, projectCounts.data, scope)
 
@@ -635,7 +636,11 @@ export function MobileBoard() {
   const identity = projectIdentity(board)
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
-  const boardTitle = identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
+  // The Console's name comes from the path, not its board: the merged board waits for every project's first
+  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came.
+  const boardTitle = onConsole
+    ? CONSOLE_LABEL
+    : identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
   // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
   // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
   // from the first paint and its squares fill in when the registry answers; a project's square waits for
@@ -658,6 +663,8 @@ export function MobileBoard() {
     openActions: setActionsFor,
   }
   const onProjects = tab === "projects" && !statusView
+  const projectsShown = useRef(false)
+  if (onProjects) projectsShown.current = true
 
   return (
     <div data-mobile-board className="relative min-h-dvh bg-bg">
@@ -735,14 +742,23 @@ export function MobileBoard() {
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
         }}
       >
-        {statusView && !allDone ? (
+        {/* Mounted from its first visit on, like the desktop rail in RootLayout: hiding it instead of tearing
+            it down keeps every project square and its decoded icon in the DOM as you move between Queue,
+            Working, Pinned and Projects. Not before the first visit: mounted with the board, its squares asked
+            for every project's icon on every phone load, and on one connection those requests queued ahead of
+            the Queue's own (a Queue icon drew 300ms late, measured 2026-11-30). A first visit draws from the
+            icons this device kept (lib/projectIconSeen.ts). */}
+        {projectsShown.current ? (
+          <div className={onProjects ? "contents" : "hidden"}>
+            <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
+          </div>
+        ) : null}
+        {onProjects ? null : statusView && !allDone ? (
           // A `/status/<name>` URL is a real route on both shells; answering it with the queue would be
           // the wrong list with nothing saying so. Same component the workpane renders.
           <div className="flex min-h-0 flex-1 flex-col">
             <StatusListView status={statusView} />
           </div>
-        ) : onProjects ? (
-          <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
         ) : !board ? (
           <EmptyBand label="Loading…" />
         ) : allDone ? (

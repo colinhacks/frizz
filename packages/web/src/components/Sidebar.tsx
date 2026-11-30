@@ -8,6 +8,7 @@ import { store, openThread, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
 import { prefs } from "../lib/prefs.ts"
+import { CONSOLE_LABEL } from "../lib/base-path.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
@@ -1188,10 +1189,10 @@ const PIN_COPY: Record<PinShelf, { pin: string; unpin: string; pinLabel: string;
     unpinLabel: "Unpin thread",
   },
   console: {
-    pin: "Pin to All projects — keep this thread at the top here",
-    unpin: "Unpin from All projects — return this thread to its band",
-    pinLabel: "Pin thread to All projects",
-    unpinLabel: "Unpin thread from All projects",
+    pin: `Pin to ${CONSOLE_LABEL} — keep this thread at the top here`,
+    unpin: `Unpin from ${CONSOLE_LABEL} — return this thread to its band`,
+    pinLabel: `Pin thread to ${CONSOLE_LABEL}`,
+    unpinLabel: `Unpin thread from ${CONSOLE_LABEL}`,
   },
 }
 
