@@ -11,9 +11,10 @@ import { Z_DIALOG } from "../lib/layers.ts"
  * no folder picker, when the picker failed and said why, when the page is on another machine than the
  * picker would open on (server router `pickerOnAnotherScreen`), or when the launcher proposes a folder.
  *
- * One dialog for both places that add a project, the grid's tile and the rail's dotted square. The rail
- * used to send its operator to the grid instead, which showed nothing there: the grid opens this only
- * for its own click, and with the Console kept as home the grid was not even where they landed.
+ * One dialog for every place that adds a project: the grid's tile, the rail's dotted square, and the phone
+ * lists' first row (MobileProjectRows), where it is how a phone adds one at all. The rail used to send its
+ * operator to the grid instead, which showed nothing there: the grid opens this only for its own click,
+ * and with the Console kept as home the grid was not even where they landed.
  */
 export function AddProjectDialog({
   reason,
@@ -48,12 +49,16 @@ export function AddProjectDialog({
         <RadixDialog.Content
           aria-modal="true"
           aria-describedby={undefined}
-          className={`fixed left-1/2 top-1/2 ${Z_DIALOG} w-[460px] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none`}
+          // ON A PHONE IT HANGS FROM THE TOP, not the middle. The on-screen keyboard shrinks only the visual
+          // viewport (lib/keyboardInset.ts), so a dialog centred in the layout viewport of a 390x844 phone had
+          // its field and buttons under the keyboard the field had just summoned. From the top, the whole
+          // dialog (~250px) sits above a ~380px keyboard with room to spare, and iOS has nothing to pan.
+          className={`fixed left-1/2 top-1/2 ${Z_DIALOG} w-[460px] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none phone:top-[calc(env(safe-area-inset-top)+12px)] phone:w-auto phone:max-w-none phone:left-3 phone:right-3 phone:translate-x-0 phone:translate-y-0 phone:p-4`}
         >
-          <RadixDialog.Title className="mb-1 text-[14px] font-medium">
+          <RadixDialog.Title className="mb-1 text-[14px] font-medium phone:text-[16.5px] phone:font-semibold">
             {proposed ? "Add this folder as a project?" : "Add a project"}
           </RadixDialog.Title>
-          <p className="mb-3.5 text-[12.5px] leading-relaxed text-muted">
+          <p className="mb-3.5 text-[12.5px] leading-relaxed text-muted phone:text-[14px]">
             {proposed
               ? "You ran Frizz here and it is not a project yet. Nothing has been written — adding it is what creates its board."
               : reason
@@ -66,18 +71,28 @@ export function AddProjectDialog({
               if (!add.isPending) add.mutate(path)
             }}
           >
+            {/* A path, not prose: no capital on the first letter, no "correction" of a folder name, no
+                squiggle. 16px on a phone, because iOS zooms the page into any field set smaller and leaves
+                it zoomed after the dialog closes. */}
             <input
               autoFocus
               value={path}
               onChange={(event) => setPath(event.target.value)}
               placeholder="~/code/my-project"
               spellCheck={false}
-              className={`w-full rounded-md border bg-bg px-2.5 py-2 font-mono text-[12px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 ${
+              autoCapitalize="off"
+              autoCorrect="off"
+              autoComplete="off"
+              enterKeyHint="go"
+              className={`w-full rounded-md border bg-bg px-2.5 py-2 font-mono text-[12px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:min-h-[44px] phone:text-[16px] ${
                 error ? "border-danger-fill/60" : "border-border-strong"
               }`}
             />
-            {error ? <p className="mt-1.5 text-[11.5px] text-danger">{error}</p> : null}
-            <div className="mt-4 flex justify-end gap-2">
+            {error ? <p className="mt-1.5 text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
+            {/* Under a finger both buttons are 44px tall and split the row. This dialog has no header ×
+                (lib/dialogFooter.guard.test.ts: it is outside ui/Dialog), so its Cancel is the way out,
+                and it takes the 44px target ui/Dialog gives its × (f6f6bd46). */}
+            <div className="mt-4 flex justify-end gap-2 phone:[&>button]:min-h-[44px] phone:[&>button]:flex-1 phone:[&>button]:text-[15px]">
               <button
                 type="button"
                 onClick={onClose}
