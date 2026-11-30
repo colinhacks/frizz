@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react"
 import { ExternalLink, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
-import { useBoard } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
@@ -74,11 +73,9 @@ function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectC
 function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCard; home: string | undefined; actions: ProjectActions; onClose: () => void }) {
   // Its own history entry, so a phone's Back closes the sheet before it leaves the page (lib/backDismiss).
   const dismiss = useBackDismiss(onClose)
-  // The way out to the repository, the desktop dropdown's other row (ProjectCrumb). It is known for the
-  // board in view alone: a project card carries no remote, so a long-press on another project's row
-  // offers none. Host-strict, as the desktop's: the board names `githubRepo` only for a github.com origin.
-  const board = useBoard()
-  const githubRepo = board?.projectSlug === project.slug ? (board.githubRepo ?? null) : null
+  // The way out to the repository, the desktop dropdown's other row (ProjectCrumb), on every project's
+  // sheet: the card names its github.com repo (ProjectCard.githubRepo), host-strict as the desktop's.
+  const githubRepo = project.githubRepo ?? null
   return (
     <MobileBottomSheet title={`${project.name} actions`} onRequestClose={() => dismiss()} dataAttr="data-mobile-project-sheet">
       <div className="flex items-center gap-3 px-[18px] pb-2.5 pt-1">
@@ -95,20 +92,23 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
         {githubRepo ? (
           // A link, so the browser opens the repository in a tab of its own. The sheet closes behind it,
           // so coming back to Frizz finds the board rather than the sheet.
+          //
+          // TWO LINES, so the act is never what gets cut off: "Open on GitHub", and the repo under it as the
+          // header names the path, keeping its END, the repo's own name, when it does not fit.
           <a
             href={`https://github.com/${githubRepo}`}
             target="_blank"
             rel="noopener noreferrer"
             data-mobile-project-github=""
-            className={`${ROW_CLASS} no-underline`}
+            className={`${ROW_CLASS} py-1.5 no-underline`}
             onClick={() => dismiss()}
           >
             <ExternalLink size={19} className="shrink-0 text-muted" aria-hidden />
-            {/* The repo is mono, as the desktop row's, at `leading-[0]`: the mono face's taller half-leading
-                grew the line and set this row's text 0.46px under its icon, where the other rows read 0.04px
-                (sans, 15.5px, 2026-12-01). With no line height of its own it leaves the sans line box alone. */}
-            <span className="min-w-0 flex-1 truncate">
-              Open <span className="font-mono-keep leading-[0]">{githubRepo}</span> on GitHub
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span>Open on GitHub</span>
+              <span data-mobile-project-github-repo="" className="truncate text-left font-mono-keep text-[12.5px] leading-[17px] text-muted [direction:rtl]">
+                <bdi>{githubRepo}</bdi>
+              </span>
             </span>
           </a>
         ) : null}

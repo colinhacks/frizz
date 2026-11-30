@@ -4,24 +4,30 @@ import test from "node:test"
 // THE PHONE BOARD'S HEADER NAMES THE PROJECT, AND ITS SHEET LEADS TO THE REPOSITORY (MobileBoard,
 // MobileProjectActionsSheet). The header read the origin's owner/repo, so a project the Projects tab listed
 // as "my-app" opened under "acme/widgets", and nothing on a phone led to the repository itself. The header now
-// wears the name its Projects row does, and the sheet its title opens carries the desktop dropdown's
-// "Open owner/repo on GitHub". A long-press on another project's row offers no repository: a project card
-// carries no remote, only the board in view does.
+// wears the name its Projects row does, and every project's sheet (its title's, or a long-press on its row
+// in the Projects tab) leads with "Open on GitHub", the repository on a line of its own under it.
 //
-// Real server, two projects, the launching one a repo whose origin names a different repo than its folder:
+// Real server, three projects: one whose origin names a different repo than its folder, one with a repo
+// name too long for the row, and one with no remote at all:
 //   git init my-app && git -C my-app remote add origin https://github.com/acme/widgets.git
-//   git init other-thing
-//   nub scripts/adhoc-stack.mjs --port=<port> --project=<abs my-app> --also-project=<abs other-thing>
+//   git init other-thing && git -C other-thing remote add origin https://github.com/a-rather-long-organization-name/a-repository-name-that-will-not-fit.git
+//   git init plain
+//   nub scripts/adhoc-stack.mjs --port=<port> --project=<abs my-app> --also-project=<abs other-thing> --also-project=<abs plain>
 //   FRIZZ_PHONE_PROJECT_HEADER_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
 const baseUrl = process.env.FRIZZ_PHONE_PROJECT_HEADER_E2E_URL
 
 test("the phone header names the project, and its sheet opens the project's GitHub repository", { skip: !baseUrl, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  // A card names its repo once the server has opened the project, which a real server does for every one
+  // shortly after boot (tenant-prime.ts) and the adhoc stack leaves to the first read.
+  const registered = (await createRpcClient(`${baseUrl}/`).query("projectsList")) as { id: string }[]
+  await Promise.all(registered.map((project) => createRpcClient(`${baseUrl}/`, project.id).query("board")))
   const projects = (await createRpcClient(`${baseUrl}/`).query("projectsList")) as { slug: string; name: string }[]
   const app = projects.find((p) => p.name === "my-app")
   const other = projects.find((p) => p.name === "other-thing")
-  assert.ok(app && other, `the stack lists my-app and other-thing: ${JSON.stringify(projects)}`)
+  const plain = projects.find((p) => p.name === "plain")
+  assert.ok(app && other && plain, `the stack lists my-app, other-thing and plain: ${JSON.stringify(projects)}`)
   const browser = await launchHeadless()
   const errors: string[] = []
   try {
@@ -35,16 +41,22 @@ test("the phone header names the project, and its sheet opens the project's GitH
     // monogram, so the name is read off its own span.)
     await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "my-app", { timeout: 10_000 })
 
-    // The title opens the sheet, whose first row is the repository: a link to a new tab.
+    // The title opens the sheet, whose first row is the repository: a link to a new tab, the act on one line
+    // and the repo on the next.
+    const GITHUB = "[data-mobile-project-sheet] [data-mobile-project-github]"
+    const readRow = () => page.$eval(GITHUB, (a) => {
+      const repo = a.querySelector("[data-mobile-project-github-repo]")!
+      return {
+        href: a.getAttribute("href"),
+        target: a.getAttribute("target"),
+        lines: [a.textContent!.slice(0, a.textContent!.length - repo.textContent!.length), repo.textContent],
+        first: a.parentElement!.firstElementChild === a,
+        repoClipped: repo.scrollWidth > repo.clientWidth,
+      }
+    })
     await page.click("[data-mobile-board-title]")
-    await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-github]", { visible: true })
-    const row = await page.$eval("[data-mobile-project-sheet] [data-mobile-project-github]", (a) => ({
-      href: a.getAttribute("href"),
-      target: a.getAttribute("target"),
-      text: a.textContent,
-      first: a.parentElement!.firstElementChild === a,
-    }))
-    assert.deepEqual(row, { href: "https://github.com/acme/widgets", target: "_blank", text: "Open acme/widgets on GitHub", first: true })
+    await page.waitForSelector(GITHUB, { visible: true })
+    assert.deepEqual(await readRow(), { href: "https://github.com/acme/widgets", target: "_blank", lines: ["Open on GitHub", "acme/widgets"], first: true, repoClipped: false })
 
     // Tapping it opens the repository in a tab of its own and closes the sheet behind it. The sheet slides
     // up, so the tap waits for the row to be what its own center hits.
@@ -59,16 +71,30 @@ test("the phone header names the project, and its sheet opens the project's GitH
     await page.waitForFunction(() => !document.querySelector("[data-mobile-project-sheet]"), { timeout: 5_000 })
     assert.equal(new URL(page.url()).pathname, `/project/${app.slug}`)
 
-    // Another project's sheet, from a long-press on its row, has no repository to offer.
+    // Another project's sheet, from a long-press on its row in the Projects tab, offers ITS repository, and
+    // one too long for the row is cut on the repo's line, never on "Open on GitHub".
     await page.click('[data-mobile-tab="projects"]')
-    const otherRow = `[data-mobile-project-row="${other.slug}"]`
-    await page.waitForSelector(otherRow, { visible: true })
-    const box = (await (await page.$(otherRow))!.boundingBox())!
-    await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
-    await new Promise((r) => setTimeout(r, 700))
-    await page.touchscreen.touchEnd()
-    await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-rename]", { visible: true })
-    assert.equal(await page.$("[data-mobile-project-sheet] [data-mobile-project-github]"), null)
+    const longPress = async (slug: string) => {
+      const row = `[data-mobile-project-row="${slug}"]`
+      await page.waitForSelector(row, { visible: true })
+      const box = (await (await page.$(row))!.boundingBox())!
+      await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
+      await new Promise((r) => setTimeout(r, 700))
+      await page.touchscreen.touchEnd()
+      await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-rename]", { visible: true })
+    }
+    const closeSheet = async () => {
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(() => !document.querySelector("[data-mobile-project-sheet]"), { timeout: 5_000 })
+    }
+    await longPress(other.slug)
+    const longRepo = "a-rather-long-organization-name/a-repository-name-that-will-not-fit"
+    assert.deepEqual(await readRow(), { href: `https://github.com/${longRepo}`, target: "_blank", lines: ["Open on GitHub", longRepo], first: true, repoClipped: true })
+    await closeSheet()
+
+    // A project with no github.com origin has no row.
+    await longPress(plain.slug)
+    assert.equal(await page.$(GITHUB), null)
 
     assert.deepEqual(errors, [])
   } finally {
