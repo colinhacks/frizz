@@ -544,12 +544,18 @@ export async function probeShellVerdicts(
 // So the shell's process is a live process forked inside its launch window — after the tool_use, before
 // the ack — whose parent's argv names this session. That is an identity, not a threshold: nothing about
 // age or output enters it, and the `until …; do sleep 5; done` waiter frizz's own contract recommends is
-// as alive here as anywhere. `ps` reports fork time to the SECOND, so the window is widened by one
-// second each way: the instrument's resolution, not a tolerance for slow work.
+// as alive here as anywhere. `ps` reports fork time in whole seconds, and never late, so the window is
+// widened by one second each way: the instrument's resolution, not a tolerance for slow work. A Mac's
+// reading is under 1s early. Linux's can be nearly 2s early: procps adds whole seconds since boot to
+// /proc/stat's `btime`, itself whole seconds, so it floors twice. The window's start still holds there,
+// because an integer reading more than 2s below a fork after the launch is never below
+// `floor(launch) - 1s` (tailer.test.ts pins this arithmetic with a scripted procps).
 //
-// IT IS BIASED ALIVE, LIKE EVERYTHING ELSE HERE. Two shells the same session launched in the same
-// second share a window, so a dead one reads alive while its sibling runs; a foreground command still
-// running from that second does the same. Each costs a slower demotion, never a false one. And a shell
+// IT IS BIASED ALIVE, LIKE EVERYTHING ELSE HERE. Two shells the same session launched close together
+// share a window, so a dead one reads alive while its sibling runs: within the same second on a Mac,
+// and on Linux for a sibling forked up to about 3s past the dead one's ack, since that sibling's early
+// reading can land before the window's end. A foreground command still running from that span does the
+// same. Each costs a slower demotion, never a false one. And a shell
 // whose CLI has died reads gone even if its process lingers as an orphan — correctly, since nothing will
 // ever deliver its completion notice, and the board's owner-death rule (paneDead) agrees.
 //
