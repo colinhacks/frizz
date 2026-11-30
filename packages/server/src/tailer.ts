@@ -548,12 +548,12 @@ export async function probeShellVerdicts(
 // widened by one second each way: the instrument's resolution, not a tolerance for slow work. A Mac's
 // reading is under 1s early. Linux's can be nearly 2s early: procps adds whole seconds since boot to
 // /proc/stat's `btime`, itself whole seconds, so it floors twice. The window's start still holds there,
-// because an integer reading more than 2s below a fork after the launch is never below
+// because an integer reading less than 2s below a fork after the launch is never below
 // `floor(launch) - 1s` (tailer.test.ts pins this arithmetic with a scripted procps).
 //
 // IT IS BIASED ALIVE, LIKE EVERYTHING ELSE HERE. Two shells the same session launched close together
-// share a window, so a dead one reads alive while its sibling runs: within the same second on a Mac,
-// and on Linux for a sibling forked up to about 3s past the dead one's ack, since that sibling's early
+// share a window, so a dead one reads alive while its sibling runs: a sibling forked up to about 2s past
+// the dead one's ack on a Mac, and up to about 3s on Linux, since that sibling's early
 // reading can land before the window's end. A foreground command still running from that span does the
 // same. Each costs a slower demotion, never a false one. And a shell
 // whose CLI has died reads gone even if its process lingers as an orphan — correctly, since nothing will

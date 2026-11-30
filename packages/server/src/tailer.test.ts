@@ -5666,9 +5666,9 @@ test("tailer: the real probe finds an exec'd shell that redirected away from its
 })
 
 // LINUX'S `ps` READS A FORK UP TO 2s EARLY. procps builds `lstart` from /proc/stat's `btime`, which the
-// kernel floors to the second, plus WHOLE seconds since boot, floored again: so it reads more than 2s
-// below the real fork time at worst, where a Mac's reads under 1s below. The probe's window still holds a
-// live shell (its start is a whole second under the launch, and the reading is an integer more than 2s
+// kernel floors to the second, plus WHOLE seconds since boot, floored again: so it reads nearly 2s
+// below the real fork time at worst (always less than 2s), where a Mac's reads under 1s below. The probe's window still holds a
+// live shell (its start is a whole second under the launch, and the reading is an integer less than 2s
 // below the fork), but two shells need more than the 2.5s the real-process test above once left between
 // them, or the later one's early reading falls inside the earlier one's window and keeps it alive.
 test("tailer: a fork Linux's ps reads 2s early stays in its own window, and out of a window that ended 2.5s before it", async () => {
