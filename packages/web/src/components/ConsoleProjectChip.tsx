@@ -6,6 +6,7 @@ import { projectHref } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { consoleDispatchProject, pickConsoleDispatchProject, useConsoleDispatchPick } from "../lib/consoleDispatchProject.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
+import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 
 // THE CONSOLE'S NEW-THREAD TARGET: which project a thread started on the Console runs in, and the chip
@@ -136,12 +137,8 @@ function ProjectChip({ project, projects, onPick }: { project: ProjectCard; proj
 // THE PHONE'S NEW-THREAD PAGE NAMES ITS PROJECT IN THE HEADER, as the board's header names its scope: the
 // project's square and name on one line, where "New thread" over the project's name in small type stood
 // until 2026-11-30. Close and Start already say what the page is, and a second line only repeated what the
-// board header and, on All projects, a chip in the tool row both said. The type is the board header's title
-// (MobileBoard.tsx). `items-center` already puts the 26px square's ink on the name's cap band, -0.17px at a
-// real 3x and 0 at 2x (sans, 16.5px, 2026-11-30), so the square takes no nudge: a 0.042em drop read under an
-// emulated 8x put it 0.5px low on a 3x screen.
-const PHONE_TITLE = "flex min-w-0 max-w-full items-center gap-2.5 text-[16.5px] font-semibold leading-[21px] tracking-[-0.01em] text-fg"
-const PHONE_TITLE_MARK = 26
+// board header and, on All projects, a chip in the tool row both said. The type and the square are the board
+// header's (lib/phoneTitle.ts).
 
 /** The header's title on the phone's new-thread page. With `onToggle` (All projects) it opens the project
  *  list; without it (a project's own page, where the thread can only start in that project) it is text. */
