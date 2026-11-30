@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ThreadView } from "@frizz/shared"
 import { MobileThreadMark, phoneMarkOf } from "./MobileBoard.tsx"
-import { sessionIndicatorFor } from "./Sidebar.tsx"
+import { RAIL_REST_MARK, RAIL_SPINNER_MARK, RAIL_STOPPED_MARK, sessionIndicatorFor } from "./Sidebar.tsx"
 
 const base = {
   id: "demo", kind: "session", backend: "claude", status: "active", state: "open",
@@ -15,6 +15,12 @@ const pr = (running: number, gated = 0) => [{
   github: { checks: running || gated ? "running" : "passing", running, gated, state: "open" },
 }] as unknown as ThreadView["watches"]
 type Mark = "working" | "ask" | "stopped" | "done" | "quiet"
+const desktopMark = (over: Partial<ThreadView>) => renderToStaticMarkup(sessionIndicatorFor({ ...base, ...over }).node)
+const DESKTOP: Record<"working" | "stopped" | "quiet", string> = {
+  working: desktopMark({ runtime: "running", needsYou: false }),
+  stopped: desktopMark({ runtime: "exited" }),
+  quiet: desktopMark({}),
+}
 const SPINNER = 'viewBox="0 0 15 15"'
 const cases: { name: string; over: Partial<ThreadView>; mark: Mark; glyph: string; not?: string }[] = [
   { name: "own running turn", over: { runtime: "running", needsYou: false }, mark: "working", glyph: SPINNER },
@@ -49,10 +55,10 @@ for (const { name, over, mark, glyph, not } of cases) {
     assert.ok(mobile.includes(glyph), "the expected state symbol")
     if (not) assert.ok(!mobile.includes(not), `no ${not}: the second line names that wait`)
     assert.equal(mobile.includes("data-box-spinner"), mark === "working", "only moving work spins")
-    // A mark both surfaces draw is the desktop's own node, not a second copy of its glyph rules.
-    if (mark === "ask" || mark === "done" || name === "stalled" || name === "own running turn") {
-      assert.ok(mobile.includes(renderToStaticMarkup(sessionIndicatorFor(t).node)), "the exact desktop glyph, geometry and tone")
-    }
+    // A mark both surfaces draw is the desktop's own node, not a second copy of its glyph rules: an ask or
+    // a check is this thread's desktop mark, and every other phone mark is the desktop's for one state.
+    const desktop = mark === "ask" || mark === "done" ? renderToStaticMarkup(sessionIndicatorFor(t).node) : DESKTOP[mark]
+    assert.ok(mobile.includes(desktop), "the exact desktop glyph, geometry and tone")
     // The spoken state is still the desktop's precise sentence, whichever mark is drawn: a timer's row
     // is drawn […] and still says what it waits on.
     const label = renderToStaticMarkup(createElement("span", { "aria-label": sessionIndicatorFor(t).tip?.split("\n\n")[0] ?? "At rest" }))
@@ -87,4 +93,11 @@ test("mobile label keeps the state and park line", () => {
   assert.match(tip, /^Working\nSnoozed until/)
   const mobile = renderToStaticMarkup(createElement(MobileThreadMark, { t }))
   assert.ok(mobile.includes(`aria-label="${tip}"`))
+})
+
+test("the desktop's working, stalled and bare-rest arms return the shared marks the phone draws", () => {
+  // The same element, not an equal copy, so one edit changes both surfaces.
+  assert.equal(sessionIndicatorFor({ ...base, runtime: "running", needsYou: false }).node, RAIL_SPINNER_MARK)
+  assert.equal(sessionIndicatorFor({ ...base, runtime: "exited" }).node, RAIL_STOPPED_MARK)
+  assert.equal(sessionIndicatorFor(base).node, RAIL_REST_MARK)
 })

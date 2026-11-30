@@ -212,14 +212,20 @@ export function rowSecondLine(
   }
   // A STOPPED ROW SAYS WHY. The phone draws one yellow [!] for both ways a thread stops (MobileBoard
   // phoneMarkOf), where the desktop draws a [!] for a stall and an hourglass for a usage limit, so the
-  // line carries the difference, in the desktop tooltip's words.
+  // line leads with which one it is, in the desktop tooltip's words.
   if (kind === "limit") {
     const p = t.limitPause
     const which = p?.window === "weekly" ? "Weekly limit" : p?.window === "session" ? "5-hour limit" : "Usage limit"
     const resume = p?.autoResume ? (p.resumesAt ? `continues at ${limitResumeClock(p.resumesAt)}` : "continues once it resets") : "Retry to continue"
     return { lead: which, text: `— ${resume}` }
   }
-  if (kind === "stalled") return { lead: "Stalled", text: t.crashed === true ? "— the agent exited mid-turn" : "— the agent's process exited" }
+  // A stall keeps what the agent last said or did, the one clue to what Retry picks up; only a stall with
+  // nothing to show says how the process went.
+  if (kind === "stalled") {
+    const said = handoff()
+    if (said) return { lead: "Stalled", text: `— ${said.lead ? `${said.lead} ${said.text}` : said.text}` }
+    return { lead: "Stalled", text: t.crashed === true ? "— the agent exited mid-turn" : "— the agent's process exited" }
+  }
   // The live line is the call the agent is waiting on, labelled exactly as the chat's working indicator
   // labels it (toolActivityLabel: the Bash call's own description, else "Reading <path>", "Searching for
   // <pattern>", …), paths made project-relative the same way. Between calls there is none, and the line

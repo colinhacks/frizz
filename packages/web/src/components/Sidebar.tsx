@@ -1529,9 +1529,10 @@ const alarmMark = <StatusBox><AlarmClock size={9} className="text-muted/70" /></
 // measures it in the `monitor` and `monitor-snoozed` slots.
 const monitorMark = <StatusBox><Radio size={9} className="text-muted-70" /></StatusBox>
 
-// THE PHONE'S FEWER MARKS (MobileBoard phoneMarkFor) are cut from this family rather than redrawn, so a
-// mark the two surfaces share is the same glyph, box and tone on both. The phone folds every wait into
-// the bare-rest ellipsis, and both ways a thread stops into the stall's yellow [!].
+// THE PHONE'S FEWER MARKS (MobileBoard phoneMarkOf) are cut from this family rather than redrawn, so a
+// mark the two surfaces share is the same glyph, box and tone on both: the working, stalled and bare-rest
+// arms below return these very elements. The phone folds every wait into the bare-rest ellipsis, and both
+// ways a thread stops into the stall's yellow [!].
 export const RAIL_REST_MARK = <StatusBox>{ellipsisGlyph}</StatusBox>
 export const RAIL_STOPPED_MARK = <StatusBox accent><Glyph ch="!" /></StatusBox>
 export const RAIL_SPINNER_MARK = <BoxSpinner />
@@ -1576,7 +1577,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // 2026-10-08): the worker kept going after it asked, and the answer would steer what it does next.
     if (workingWithOpenQuestion(t)) return { node: <BoxSpinner><Glyph ch="?" muted /></BoxSpinner>, tip: "Working — a question is waiting on your answer" }
     if (restingOnSubAgents(t)) return { node: <BoxSpinner>{ellipsisGlyph}</BoxSpinner>, tip: "At rest — waiting on its sub-agents" }
-    return { node: <BoxSpinner />, tip: "Working" }
+    return { node: RAIL_SPINNER_MARK, tip: "Working" }
   }
   // The thread has stopped and only a shell it launched is still running. The mark is the solid blue dot
   // — inside the spinner when its worker called the rest `working`, in the static box when the row is in
@@ -1596,7 +1597,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // background work) no longer gates the mark — it only picks the wording, so the tooltip still tells
     // you HOW it stopped while the glyph and the Retry verb treat both stops identically.
     const tip = t.crashed === true ? "Stalled — the agent exited mid-turn" : "Stalled — the agent's process exited"
-    return { node: <StatusBox accent><Glyph ch="!" /></StatusBox>, tip }
+    return { node: RAIL_STOPPED_MARK, tip }
   }
   if (kind === "limit") {
     // KILLED BY A USAGE LIMIT, auto-resume promised — the rail's OTHER yellow mark (2026-08-31). Accent
@@ -1765,7 +1766,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
   // glyph says "at rest" and the popover says what it thinks it is waiting for, which is the one thing
   // the rail cannot show and the operator most wants on hover (maintainer 2026-08-16).
   return {
-    node: <StatusBox>{ellipsisGlyph}</StatusBox>,
+    node: RAIL_REST_MARK,
     tip: popover(t, "At rest"),
   }
 }

@@ -170,7 +170,11 @@ test("the agent count counts running children only", () => {
 })
 
 test("a stopped row says why, since the phone draws one [!] for a stall and a usage limit", () => {
-  assert.deepEqual(rowSecondLine(thread({ runtime: "exited", crashed: true, lastAssistantLine: "Running the suite" }), "stalled", false, now), { lead: "Stalled", text: "— the agent exited mid-turn" })
+  // A stall keeps the agent's last words after its verdict: what Retry will pick up.
+  assert.deepEqual(rowSecondLine(thread({ runtime: "exited", crashed: true, lastAssistantLine: "Running the suite" }), "stalled", false, now), { lead: "Stalled", text: "— Running the suite" })
+  assert.deepEqual(rowSecondLine(thread({ runtime: "exited", lastAssistantLine: "**Fixed** the parser" }), "stalled", false, now), { lead: "Stalled", text: "— Fixed the parser" })
+  // With nothing said, how the process went.
+  assert.deepEqual(rowSecondLine(thread({ runtime: "exited", crashed: true }), "stalled", false, now), { lead: "Stalled", text: "— the agent exited mid-turn" })
   assert.deepEqual(rowSecondLine(thread({ runtime: "exited" }), "stalled", false, now), { lead: "Stalled", text: "— the agent's process exited" })
   const resumesAt = Math.floor(now / 1000) + 3600
   const limited = rowSecondLine(thread({ runtime: "exited", limitPause: { backend: "claude", window: "session", autoResume: true, resumesAt } as never }), "limit", false, now)
