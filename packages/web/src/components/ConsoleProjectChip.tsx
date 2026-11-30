@@ -1,6 +1,6 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
-import { useMemo, type ReactNode } from "react"
-import { ArrowUpRight, ChevronDown } from "lucide-react"
+import { useEffect, useMemo, type ReactNode } from "react"
+import { ArrowUpRight, Check, ChevronDown } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { projectHref } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -25,26 +25,18 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // each row also opens the project in a new tab.
 
 /** `enabled` false (a project's own page) reads nothing and names no project. `chip` stands inline in a prompt
- *  box; `phoneChip` in the phone's new-thread tool row, beside the model chip. */
-export function useConsoleDispatchTarget(enabled = true): { project: ProjectCard | undefined; chip: ReactNode; phoneChip: ReactNode } {
+ *  box. The phone's new-thread page draws no chip: its header's title is the project (PhoneProjectTitle and
+ *  PhoneProjectList below), so it takes the list and the pick. */
+export function useConsoleDispatchTarget(enabled = true): { project: ProjectCard | undefined; projects: ProjectCard[]; chip: ReactNode } {
   const { projects } = useConsoleProjectList(enabled)
   const project = consoleDispatchProject(projects, useConsoleDispatchPick())
   // Memoized: the form's footer is memoized on it, and a fresh element per keystroke would rebuild it.
   const chip = useMemo(
-    () => (project ? <ProjectChip variant="inline" project={project} projects={projects} onPick={pickConsoleDispatchProject} /> : null),
+    () => (project ? <ProjectChip project={project} projects={projects} onPick={pickConsoleDispatchProject} /> : null),
     [project, projects],
   )
-  const phoneChip = useMemo(
-    () => (project ? <ProjectChip variant="phone" project={project} projects={projects} onPick={pickConsoleDispatchProject} /> : null),
-    [project, projects],
-  )
-  return { project, chip, phoneChip }
+  return { project, projects, chip }
 }
-
-// On the phone's new-thread page the chip rides beside the phone's model chip (MobileModelSheet.tsx
-// PhoneProfileSelector), so it takes that chip's shape: 32px of pill, 44px of target, 13.5px type.
-const PHONE_CHIP =
-  "relative inline-flex h-[32px] min-w-0 max-w-[45vw] shrink items-center gap-[6px] rounded-full border border-border-strong bg-bg pl-[7px] pr-[11px] text-left text-[13.5px] font-medium text-fg outline-none after:absolute after:inset-x-0 after:-inset-y-[6px] after:content-[''] active:bg-hover"
 
 // In a prompt box the chip is a token on the text's first line, drawn as the composer's own inline tokens are
 // (a staged `@` reference: Composer's backdrop pill): a filled rounded box with an inset hairline, at the
@@ -54,9 +46,8 @@ const INLINE_CHIP =
   "group inline-flex h-5 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-panel-2 pl-[3px] pr-1.5 text-left text-[12.5px] leading-none text-fg/85 outline-none ring-1 ring-inset ring-border transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-border-strong data-[state=open]:bg-hover-strong data-[state=open]:text-fg"
 
 /** The PROJECT chip: where a task typed in this box will run. */
-function ProjectChip({ variant, project, projects, onPick }: { variant: "inline" | "phone"; project: ProjectCard; projects: ProjectCard[]; onPick: (slug: string) => void }) {
+function ProjectChip({ project, projects, onPick }: { project: ProjectCard; projects: ProjectCard[]; onPick: (slug: string) => void }) {
   const phone = useIsMobile()
-  const inline = variant === "inline"
   return (
     <RadixDropdown.Root modal={false}>
       <RadixDropdown.Trigger asChild>
@@ -65,27 +56,26 @@ function ProjectChip({ variant, project, projects, onPick }: { variant: "inline"
           aria-label={`Project: ${project.name}`}
           title={`${project.name}: the project a new thread runs in`}
           data-console-project-chip={project.slug}
-          className={inline ? INLINE_CHIP : PHONE_CHIP}
+          className={INLINE_CHIP}
         >
           {/* `shrink-0`: the square sizes itself by inline style, and a truncating name beside it squeezed it to 10px. */}
           <span className="shrink-0">
-            <ProjectSquare project={project} size={inline ? 14 : 16} />
+            <ProjectSquare project={project} size={14} />
           </span>
           <span className="min-w-0 truncate">{project.name}</span>
-          {!inline && <ChevronDown aria-hidden size={13} strokeWidth={2.4} className="shrink-0 text-muted" />}
         </button>
       </RadixDropdown.Trigger>
       <RadixDropdown.Portal>
         {/* `alignOffset` puts the menu's squares under the chip's: a row's square stands 13px inside the menu
-            (its 1px border, 6px of padding and the row's own 6px), and the inline chip's 3px inside it, the
-            phone chip's 6px. The width cap gives a long name the room the crumb's menu does (ProjectCrumb.tsx),
-            plus the rail's 36px. The left collision margin is the smaller one so that offset survives a box
-            against the window's edge: when the chip stood in the status row, in the one-thread pane up to
+            (its 1px border, 6px of padding and the row's own 6px), and the chip's 3px inside it. The width cap
+            gives a long name the room the crumb's menu does (ProjectCrumb.tsx), plus the rail's 36px. The left
+            collision margin is the smaller one so that offset survives a box against the window's edge: when
+            the chip stood in the status row, in the one-thread pane up to
             1440px, it started 12px in, the menu 5px, and a margin of 8 pushed the menu 3px right of the chip's
             square. */}
         <RadixDropdown.Content
           align="start"
-          alignOffset={inline ? -10 : -7}
+          alignOffset={-10}
           side="bottom"
           sideOffset={5}
           collisionPadding={{ top: 8, right: 8, bottom: 8, left: 4 }}
@@ -146,5 +136,117 @@ function ProjectChip({ variant, project, projects, onPick }: { variant: "inline"
         </RadixDropdown.Content>
       </RadixDropdown.Portal>
     </RadixDropdown.Root>
+  )
+}
+
+// THE PHONE'S NEW-THREAD PAGE NAMES ITS PROJECT IN THE HEADER, as the board's header names its scope: the
+// project's square and name on one line, where "New thread" over the project's name in small type stood
+// until 2026-12-01. Close and Start already say what the page is, and a second line only repeated what the
+// board header and, on All projects, a chip in the tool row both said. Same type and gap as the board
+// header's title (MobileBoard.tsx HEADER_TITLE), and its square at the size and 0.042em drop measured there.
+const PHONE_TITLE = "flex min-w-0 max-w-full items-center gap-2.5 text-[16.5px] font-semibold leading-[21px] tracking-[-0.01em] text-fg"
+const PHONE_TITLE_MARK = 26
+
+/** The header's title on the phone's new-thread page. With `onToggle` (All projects) it opens the project
+ *  list; without it (a project's own page, where the thread can only start in that project) it is text. */
+export function PhoneProjectTitle({ project, name, open = false, onToggle }: { project?: ProjectCard; name: string; open?: boolean; onToggle?: () => void }) {
+  const mark = project ? (
+    <span className={`flex shrink-0 translate-y-[0.042em] ${project.stale ? "grayscale" : ""}`}>
+      <ProjectSquare project={project} size={PHONE_TITLE_MARK} />
+    </span>
+  ) : null
+  if (!onToggle) {
+    return (
+      <div data-phone-new-thread-title className={PHONE_TITLE}>
+        {mark}
+        <span className="truncate">{name}</span>
+      </div>
+    )
+  }
+  return (
+    <button
+      type="button"
+      data-phone-new-thread-title
+      aria-label={`Project: ${name}`}
+      aria-expanded={open}
+      aria-controls={PHONE_PROJECT_LIST_ID}
+      // THE KEYBOARD STAYS UP: a press that moved focus here would blur the prompt, iOS would drop the
+      // keyboard, and the page would reflow under the list as it opened. Start keeps the caret the same way.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onToggle}
+      // The hit area runs the header's full height (56px), as the board header's title does.
+      className={`${PHONE_TITLE} relative rounded text-left outline-none active:opacity-70 before:absolute before:inset-x-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2`}
+    >
+      {mark}
+      <span className="flex min-w-0 items-center gap-[3px]">
+        <span className="truncate">{name}</span>
+        <ChevronDown aria-hidden size={16} strokeWidth={2.4} className={`shrink-0 text-muted ${open ? "rotate-180" : ""}`} />
+      </span>
+    </button>
+  )
+}
+
+const PHONE_PROJECT_LIST_ID = "phone-new-thread-projects"
+
+/** The project list under the phone's new-thread header. It is drawn inside the page, over the prompt and
+ *  the tool row, and stops `bottom` px short of the page's bottom: the keyboard's inset, which it never takes
+ *  down, because nothing in it takes focus. Rows are the model sheet's (MobileModelSheet.tsx): 48px, 15.5px,
+ *  a check on the chosen one. A long list scrolls; the scrim under a short one closes it. */
+export function PhoneProjectList({ project, projects, onPick, onClose, bottom }: { project?: ProjectCard; projects: ProjectCard[]; onPick: (slug: string) => void; onClose: () => void; bottom: number }) {
+  // Escape closes the list and not the page: this listener is on the window, ahead of the dialog's own on
+  // the document.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [onClose])
+  return (
+    <div data-phone-project-list className="absolute inset-x-0 top-0 z-[2] flex flex-col" style={{ bottom }}>
+      <div
+        id={PHONE_PROJECT_LIST_ID}
+        role="radiogroup"
+        aria-label="Project"
+        className="min-h-0 shrink overflow-y-auto overscroll-contain border-b border-border-strong bg-bg scrollbar-none"
+      >
+        {projects.map((p) => {
+          const checked = p.slug === project?.slug
+          return (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              data-console-project-option={p.slug}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onPick(p.slug)
+                onClose()
+              }}
+              className={`flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left text-[15.5px] text-fg active:bg-hover ${checked ? "font-semibold" : ""}`}
+            >
+              <span className={`flex shrink-0 ${p.stale ? "grayscale" : ""}`}>
+                <ProjectSquare project={p} size={20} />
+              </span>
+              <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              {checked && <Check aria-hidden size={18} strokeWidth={2.6} className="shrink-0" />}
+            </button>
+          )
+        })}
+      </div>
+      <button
+        type="button"
+        aria-label="Close the project list"
+        tabIndex={-1}
+        data-phone-project-list-scrim
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onClose}
+        className="min-h-0 flex-1 bg-scrim-30"
+      />
+    </div>
   )
 }
