@@ -771,9 +771,12 @@ export function ProjectRail() {
    */
   const onKeyDown = useCallback((event: KeyboardEvent_<HTMLAnchorElement>, index: number) => {
     if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
+    // Taken BEFORE the ends are checked. ⌥↑ on the first square or ⌥↓ on the last moves nothing, but it is
+    // still this square's chord: the pane steps the queue on ⌥↑/↓ unless something took the key first
+    // (ThreadPane.tsx), and at the ends it stepped under a focused square (pullfrog on #103).
+    event.preventDefault()
     const to = index + (event.key === "ArrowUp" ? -1 : 1)
     if (to < 0 || to >= movable.length) return
-    event.preventDefault()
     const next = moveItem(movable, index, to)
     setOptimistic(next)
     reorder.mutate([...pinned.map((project) => project.id), ...next.map((project) => project.id)])

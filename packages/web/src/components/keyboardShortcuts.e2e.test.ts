@@ -188,3 +188,71 @@ test("keyboard shortcuts: the palette's projects, the ? sheet, and ⌘1–9 / �
     await browser.close()
   }
 })
+
+// ⌥↑/⌥↓ IS THREE THINGS' CHORD: it steps the pane through the queue from anywhere, and on a focused rail
+// square or pinned row it moves that square or row instead (ProjectRail.tsx, Sidebar.tsx, ThreadPane.tsx).
+// At a band's END there is nowhere to move, and the key is still the square's: the pane stepped there
+// until the handlers took it before checking the ends (pullfrog on #103).
+test("⌥↑ on the first and ⌥↓ on the last rail square or pinned row leave the pane where it is", { skip: !boardUrl, timeout: 240_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${boardUrl}/`)
+  await api.waitForHealth()
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  const board = (await api.query("board")) as { threads: { id: string; sessionId?: string; archived?: boolean }[] }
+  const live = board.threads.filter((t) => !t.archived)
+  // The queue's first two threads are where the pane starts: ⌥↓ is tried from the first, so it has a next
+  // to step to, and ⌥↑ from the second, so it has a previous; each case's control below proves that step
+  // happens from the page. The two pinned rows are the board's LAST two threads (the seed's snoozed ones),
+  // because a pinned thread leaves the queue.
+  const [first, second] = [live[0]!.id, live[1]!.id]
+  const pins = live.slice(-2)
+  assert.ok(live.length >= 4 && !pins.some((t) => t.id === first || t.id === second), "the board has two threads to pin beyond the first two")
+  const SQUARE = 'nav[aria-label="Projects"] a[data-rail-reorderable]'
+  // A row's door, its first button, which is what the band focuses after a move: the hover strip's Unpin
+  // takes no focus until the row is hovered.
+  const ROW = "[data-pinned-band] > [data-pinned-row]"
+  const ends: [string, string, "first" | "last", Key][] = [
+    ["the first rail square", SQUARE, "first", "ArrowUp"],
+    ["the last rail square", SQUARE, "last", "ArrowDown"],
+    ["the first pinned row", ROW, "first", "ArrowUp"],
+    ["the last pinned row", ROW, "last", "ArrowDown"],
+  ]
+  const browser = await launchHeadless({ protocolTimeout: 60_000 })
+  try {
+    await api.mutate("settingsSet", { ...settings, projectRail: true })
+    for (const t of pins) await api.mutate("setThreadPinned", { slug: t.id, sessionId: t.sessionId ?? "", pinned: true })
+    for (const [name, selector, end, key] of ends) {
+      const arrow = key === "ArrowUp" ? "⌥↑" : "⌥↓"
+      const { page, errors } = await open(browser, `${boardUrl}?thread=${key === "ArrowUp" ? second : first}`, false)
+      await page.waitForSelector("[data-pinned-row] button", { timeout: 10_000 })
+      const read = () => page.evaluate(() => ({
+        search: location.search,
+        squares: [...document.querySelectorAll('nav[aria-label="Projects"] a[data-rail-reorderable]')].map((a) => a.getAttribute("href")),
+        rows: [...document.querySelectorAll("[data-pinned-row]")].map((row) => row.getAttribute("data-pinned-row")),
+      }))
+      const before = await read()
+      assert.ok(before.squares.length >= 2 && before.rows.length === 2)
+      const focused = await page.evaluate((sel, which) => {
+        const all = [...document.querySelectorAll<HTMLElement>(sel)].map((el) => (el.matches("a") ? el : el.querySelector("button")))
+        const target = which === "first" ? all[0] : all[all.length - 1]
+        target?.focus()
+        return target != null && document.activeElement === target
+      }, selector, end)
+      assert.ok(focused, `${name} takes the focus`)
+      await chord(page, key, "Alt")
+      await settle(600)
+      assert.deepEqual(await read(), before, `${arrow} on ${name} neither steps the pane nor moves anything`)
+      // The control: from the page itself the same chord does step the pane.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await chord(page, key, "Alt")
+      await page.waitForFunction((was) => location.search !== was, { timeout: 5_000 }, before.search)
+      assert.deepEqual(errors, [])
+      await page.close()
+    }
+  } finally {
+    for (const t of pins) await api.mutate("setThreadPinned", { slug: t.id, sessionId: t.sessionId ?? "", pinned: false }).catch(() => undefined)
+    await api.mutate("settingsSet", settings)
+    await browser.close()
+  }
+})

@@ -536,9 +536,12 @@ export function PinnedBand({ threads, railRef, activeId, shelf = "board", leadin
   // Alt+Arrow, not a bare arrow: a bare ArrowUp on a focused row is how the rail scrolls.
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>, index: number) => {
     if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
+    // Taken BEFORE the ends are checked. ⌥↑ on the first row or ⌥↓ on the last moves nothing, but it is
+    // still this row's chord: the pane steps the queue on ⌥↑/↓ unless something took the key first
+    // (ThreadPane.tsx), and at the ends it stepped under a focused row (pullfrog on #103).
+    event.preventDefault()
     const to = index + (event.key === "ArrowUp" ? -1 : 1)
     if (to < 0 || to >= shown.length) return
-    event.preventDefault()
     commit(moveItem(shown, index, to))
     // Focus follows the row, not the slot — otherwise a second press moves whatever landed here.
     requestAnimationFrame(() => {
