@@ -2353,22 +2353,34 @@ test("waitForWorkspace: a boot that STOPS reporting fails inside the stall windo
 // A first boot on a slow connection downloads several hundred MB before it serves, and giving up on it
 // exited the launcher mid-download (2026-11-15). Time spent downloading is not counted against the hard
 // cap; endless progress anywhere else still is.
+//
+// The boot is publishing before the launcher first looks, as a real one downloading a runtime is. Until
+// 2026-12-01 the first record waited for the 40ms ticker, so a first look in under 40ms saw no download,
+// and the poll after it was not credited: a CI runner that stalled the loop past the 500ms cap in that one
+// gap gave up at 526ms. The stall below pins it: without the first record it gives up just past 500ms.
 test("waitForWorkspace: a boot downloading a runtime outlasts the hard cap; one loading threads does not", async () => {
   for (const downloading of [true, false]) {
     const stateDir = mkdtempSync(join(tmpdir(), "frizz-bootprogress-"));
     const port = await freePort();
+    let step = 0;
+    const publish = () => {
+      step++;
+      const record = downloading
+        ? { pid: process.pid, step, phase: "runtimes", at: new Date().toISOString(), detail: { runtimes: { codex: { label: "0.169.0", state: "downloading", received: step, total: 1_000 } } } }
+        : { pid: process.pid, step, phase: `tailer producer ${step}/100000`, at: new Date().toISOString() };
+      writeFileSync(join(stateDir, "boot.progress"), JSON.stringify(record));
+    };
+    publish();
+    const ticking = setInterval(publish, 40);
     try {
-      let step = 0;
-      const ticking = setInterval(() => {
-        step++;
-        const record = downloading
-          ? { pid: process.pid, step, phase: "runtimes", at: new Date().toISOString(), detail: { runtimes: { codex: { label: "0.169.0", state: "downloading", received: step, total: 1_000 } } } }
-          : { pid: process.pid, step, phase: `tailer producer ${step}/100000`, at: new Date().toISOString() };
-        writeFileSync(join(stateDir, "boot.progress"), JSON.stringify(record));
-      }, 40);
       const started = Date.now();
       const waiting = waitForWorkspace(port, { projectId: "p", projectDir: "/p" }, 400, { stateDir, hardTimeoutMs: 500 });
       if (downloading) {
+        // A busy machine blocks the loop just after the first look, past the whole hard cap.
+        setTimeout(() => {
+          const until = Date.now() + 450;
+          while (Date.now() < until);
+        }, 60);
         // Three times the hard cap, still waiting.
         const outcome = await Promise.race([waiting.then(() => "healthy", () => "gave up"), delay(1_500).then(() => "waiting")]);
         assert.equal(outcome, "waiting");
@@ -2377,9 +2389,9 @@ test("waitForWorkspace: a boot downloading a runtime outlasts the hard cap; one 
       } else {
         await assert.rejects(waiting, /did not become healthy/);
         assert.ok(Date.now() - started < 1_400, "endless progress outside a download is still capped");
-        clearInterval(ticking);
       }
     } finally {
+      clearInterval(ticking);
       rmSync(stateDir, { recursive: true, force: true });
     }
   }
