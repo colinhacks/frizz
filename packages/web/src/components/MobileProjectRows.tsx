@@ -1,8 +1,6 @@
-import { useQuery } from "@tanstack/react-query"
 import { Check } from "lucide-react"
 import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
-import { rpc } from "../api/rpc.ts"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { CONSOLE_SCOPE, hasAllProjects, type PhoneScope } from "../lib/phoneScope.ts"
 import { useLongPress } from "../lib/longPress.ts"
@@ -35,18 +33,6 @@ const ROW_ICON = 34
 
 /** The phone folder's inset at the list's 34px, the tile's: 1 + 3 + 11.5 + 3 + 11.5 + 3 + 1. */
 const ROW_FOLDER_INSET = 3
-
-/**
- * The rail's counts, under the rail's key: one poll feeds the rail on a board, every tile on the grid
- * and these rows. Shared by both places that draw the list.
- */
-export function useProjectCounts() {
-  return useQuery({
-    queryKey: ["projectsRailCounts"],
-    queryFn: () => rpc.projectsRailCounts(),
-    refetchInterval: 5_000,
-  })
-}
 
 /**
  * The rows: All projects first (once there are two open projects for it to gather), then every project.
