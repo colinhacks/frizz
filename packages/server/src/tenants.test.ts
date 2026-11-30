@@ -277,11 +277,13 @@ test("a project's step that is slow to close is named while it is stuck, and hol
 // The stuck warning is a timer and the summary sums `performance.now()`, and Node can run a timer a
 // millisecond before its delay has passed on that clock. A step released right after its warning then
 // measured under the threshold, and the summary was skipped (CI: `said().length` 1, not 2). Every timer
-// here runs 5ms early on purpose, so the early warning happens every time instead of now and then.
+// here runs 15ms early on purpose, so the warning lands at 15ms and the step is released well under 30ms
+// every time. 5ms early was not enough: the test's own poll ran early too and released the step at
+// 25-30ms, so without the fix this test still passed on 26 of 40 runs.
 test("a project named as stuck is in the close summary even when its warning fired early", { timeout: 10_000 }, async () => {
   const realSetTimeout = globalThis.setTimeout
   globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
-    realSetTimeout(fn, Math.max(0, (ms ?? 0) - 5), ...args)) as typeof setTimeout
+    realSetTimeout(fn, Math.max(0, (ms ?? 0) - 15), ...args)) as typeof setTimeout
   try {
     await slowCloseCase()
   } finally {
