@@ -197,6 +197,17 @@ function useRangeAnchor(read: () => Range | null) {
 const COARSE = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches
 const HOVER_CLOSE_MS = 180
 const FLASH_MS = 1600
+// How far from a selected passage a finger can land and still be on it: a selection handle hangs about
+// this far past the passage's ends, and a fingertip is about this wide.
+const HANDLE_REACH = 32
+
+/** Whether a point is on a range's lines, or within a handle's reach of them. */
+function nearRange(range: Range, x: number, y: number): boolean {
+  for (const box of range.getClientRects()) {
+    if (x >= box.left - HANDLE_REACH && x <= box.right + HANDLE_REACH && y >= box.top - HANDLE_REACH && y <= box.bottom + HANDLE_REACH) return true
+  }
+  return false
+}
 
 // THE CARD IS A NOTE IN THE MARGIN where the window has room for one: beside the passage, right of the
 // thread's column, over the artifacts rail when that is showing (maintainer 2026-11-18: "floating to the
@@ -354,7 +365,10 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     }
   }, [live, root, paint])
 
-  // THE COMMENT BUTTON follows the selection, once the pointer that made it is up.
+  // THE COMMENT BUTTON follows the selection, once the pointer that made it is up. A long press that
+  // turns into a text selection on a touch screen ends in `pointercancel`, not `pointerup`: the
+  // browser's own selection gesture takes the touch over. Without it the press read as still selecting,
+  // the button never showed, and it then appeared on the next tap, which was the tap meant to clear it.
   useEffect(() => {
     if (!root || !controller) return
     const read = () => {
@@ -372,12 +386,37 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     document.addEventListener("selectionchange", read)
     document.addEventListener("pointerdown", down, true)
     document.addEventListener("pointerup", up, true)
+    document.addEventListener("pointercancel", up, true)
     return () => {
       document.removeEventListener("selectionchange", read)
       document.removeEventListener("pointerdown", down, true)
       document.removeEventListener("pointerup", up, true)
+      document.removeEventListener("pointercancel", up, true)
     }
   }, [root, controller])
+
+  // A TOUCH AWAY FROM A SELECTION CLEARS IT. A phone has no click into empty space to drop a selection,
+  // and a tap on a control did not reliably clear one either, so a passage selected in the transcript
+  // stayed selected, with the browser's handles and menu over it, while the reader tapped around it.
+  // A finger that lands on the passage, or within reach of its ends, is left alone: that is the reader
+  // dragging a handle or pressing the passage for the browser's menu. The Comment button and card count
+  // as part of the passage. Cleared on the press rather than the tap, so the tap that follows is the
+  // control's to take and is not spent dismissing the selection first.
+  useEffect(() => {
+    if (!root) return
+    const down = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") return
+      const selection = window.getSelection()
+      if (!selection || selection.isCollapsed || !selection.rangeCount) return
+      const range = selection.getRangeAt(0)
+      if (!root.contains(range.commonAncestorContainer)) return
+      if (event.target instanceof Element && event.target.closest(`[${COMMENT_UI_ATTR}]`)) return
+      if (nearRange(range, event.clientX, event.clientY)) return
+      selection.removeAllRanges()
+    }
+    document.addEventListener("pointerdown", down, true)
+    return () => document.removeEventListener("pointerdown", down, true)
+  }, [root])
 
   const startDraft = useCallback((from: Selected) => {
     setDraft(from)

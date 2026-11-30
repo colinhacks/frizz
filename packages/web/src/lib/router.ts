@@ -267,6 +267,42 @@ export function appPushedCurrentEntry(state: unknown = typeof history === "undef
   return typeof idx === "number" && idx > 0
 }
 
+// How many entries that still name the thread ← steps past before it gives up and closes the ×'s way.
+const BACK_OUT_MAX_STEPS = 5
+
+/**
+ * THE PHONE THREAD HEADER'S ←: leave this thread, the way Back would.
+ *
+ * Booting is not the only way a layer's same-URL entry is left with nothing to own it. A drawer layer
+ * that closes as part of a navigation leaves its entry behind on purpose (backDismiss
+ * `useBackClosesLayer`, "the lesser harm"). A plain pop from one of those lands on the thread's own entry,
+ * at the same URL, so ← did nothing visible and a second press was needed. So ← keeps stepping back
+ * while the entry it landed on still names this thread, and stops on the first one that does not.
+ * When it runs out of entries of ours, it closes the ×'s way, as a cold link does.
+ */
+export function backOutOfThread(slug: string, close: () => void): void {
+  if (!appPushedCurrentEntry()) {
+    close()
+    return
+  }
+  let steps = 0
+  const onPop = () => {
+    if (threadParam(currentSearch()) !== slug) {
+      window.removeEventListener("popstate", onPop)
+      return
+    }
+    steps++
+    if (steps < BACK_OUT_MAX_STEPS && appPushedCurrentEntry()) {
+      history.back()
+      return
+    }
+    window.removeEventListener("popstate", onPop)
+    close()
+  }
+  window.addEventListener("popstate", onPop)
+  history.back()
+}
+
 export function startRouter(navigate: (path: string, options: { replace: boolean }) => void): () => void {
   // Boot: adopt whatever the address bar says (deep link / reload restores the state).
   primeRoute()

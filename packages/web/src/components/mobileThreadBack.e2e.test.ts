@@ -121,6 +121,15 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     await backToBoard()
     await backLeavesFrizz()
 
+    // A layer that closed as part of a navigation leaves its entry behind with nothing to own it, in the
+    // live document, so nothing steps off it at boot (backDismiss `useBackClosesLayer`). One ← still
+    // leaves the thread: a pop that lands on the thread's own entry, at the same URL, steps back again.
+    await page.goto(url!, { waitUntil: "networkidle2" })
+    await openFromBoard()
+    await page.evaluate(() => history.pushState({ ...history.state, frizzLayer: Date.now() + 1e9 }, ""))
+    await backToBoard()
+    await backLeavesFrizz()
+
     // A LATERAL move — a thread link followed from inside another thread. The one-drawer policy
     // replaces the first thread, and Back to it used to find it gone, push the second thread's URL back,
     // and flip between the two forever (history 5→6→7→8). The link is the delegated thread-link
