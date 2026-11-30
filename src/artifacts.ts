@@ -17,8 +17,9 @@ import {
   rmSync,
   symlinkSync,
   writeFileSync,
+  type Stats,
 } from "node:fs";
-import { lstat, readFile, readdir, readlink, realpath } from "node:fs/promises";
+import { access, lstat, readFile, readdir, readlink, realpath } from "node:fs/promises";
 import { arch, homedir, platform } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
@@ -390,6 +391,8 @@ const SOURCE_FINGERPRINT_IGNORED_DIRECTORIES = new Set([
   ".parcel-cache",
   ".turbo",
   ".vite",
+  // Wrangler's own state and bundle scratch, beside the relay and registrar workers.
+  ".wrangler",
   "artifacts",
   "coverage",
   "dist",
@@ -405,76 +408,106 @@ function ignoredFingerprintFile(name: string): boolean {
   return name === ".DS_Store" || name.endsWith(".tsbuildinfo");
 }
 
-/** Deterministic closure key for every source/config/lockfile input that can affect an artifact. */
-export function relevantSourceFingerprint(sourceDir: string): string {
-  const source = canonicalSourceDir(sourceDir);
+// The fingerprint is ONE walk with two drivers. The build cache keys on the synchronous one, and the
+// source launcher's update probe re-reads it on the board's status path, where a synchronous walk
+// (~70ms warm, ~300ms cold on this repo) would stall every request the supervisor proxies. Two copies
+// of the walk could drift, and a drift reads as "an update is always available" or, worse, "never".
+// So the walk is written once, as a generator that yields each filesystem read it needs, and each
+// driver performs those reads its own way. A read added here must be added to both tables below, or
+// neither typechecks.
+interface FingerprintReads {
+  realpath: string;
+  exists: boolean;
+  readdir: string[];
+  lstat: Stats;
+  readlink: string;
+  readFile: Buffer;
+}
+type FingerprintRead = { [K in keyof FingerprintReads]: { op: K; path: string } }[keyof FingerprintReads];
+type FingerprintWalk<T> = Generator<FingerprintRead, T, any>;
+
+function* fingerprintRead<K extends keyof FingerprintReads>(
+  op: K,
+  path: string
+): FingerprintWalk<FingerprintReads[K]> {
+  return yield { op, path } as FingerprintRead;
+}
+
+const FINGERPRINT_READS_SYNC: { [K in keyof FingerprintReads]: (path: string) => FingerprintReads[K] } = {
+  realpath: canonicalSourceDir,
+  exists: existsSync,
+  readdir: (path) => readdirSync(path),
+  lstat: (path) => lstatSync(path),
+  readlink: (path) => readlinkSync(path),
+  readFile: (path) => readFileSync(path),
+};
+
+const FINGERPRINT_READS_ASYNC: { [K in keyof FingerprintReads]: (path: string) => Promise<FingerprintReads[K]> } = {
+  realpath: (path) => realpath(path).catch(() => resolve(path)),
+  exists: (path) => access(path).then(() => true, () => false),
+  readdir: (path) => readdir(path),
+  lstat: (path) => lstat(path),
+  readlink: (path) => readlink(path),
+  readFile: (path) => readFile(path),
+};
+
+function* fingerprintWalk(sourceDir: string): FingerprintWalk<string> {
+  const source = yield* fingerprintRead("realpath", sourceDir);
   const hash = createHash("sha256");
   hash.update("frizz-native-cell-v2\0");
-  const visit = (root: string, label: string, directory = root): void => {
-    for (const name of readdirSync(directory).sort()) {
+  function* visit(root: string, label: string, directory = root): FingerprintWalk<void> {
+    for (const name of (yield* fingerprintRead("readdir", directory)).sort()) {
       if (ignoredFingerprintFile(name)) continue;
       const file = join(directory, name);
-      const stat = lstatSync(file);
+      const stat = yield* fingerprintRead("lstat", file);
       const path = `${label}/${relative(root, file)}`;
       if (stat.isDirectory()) {
         if (SOURCE_FINGERPRINT_IGNORED_DIRECTORIES.has(name)) continue;
         hash.update(`directory\0${path}\0`);
-        visit(root, label, file);
+        yield* visit(root, label, file);
       } else if (stat.isSymbolicLink()) {
-        hash.update(`link\0${path}\0${readlinkSync(file)}\0`);
+        const target = yield* fingerprintRead("readlink", file);
+        hash.update(`link\0${path}\0${target}\0`);
       } else if (stat.isFile()) {
-        hash.update(`file\0${path}\0`).update(readFileSync(file));
+        const contents = yield* fingerprintRead("readFile", file);
+        hash.update(`file\0${path}\0`).update(contents);
       }
     }
-  };
+  }
   for (const name of FRIZZ_SOURCE_DIRECTORIES) {
     const directory = join(source, name);
-    if (existsSync(directory)) visit(directory, name);
+    if (yield* fingerprintRead("exists", directory)) yield* visit(directory, name);
   }
   for (const name of FRIZZ_SOURCE_FILES) {
     const file = join(source, name);
-    if (existsSync(file)) hash.update(`file\0${name}\0`).update(readFileSync(file));
+    if (yield* fingerprintRead("exists", file)) {
+      const contents = yield* fingerprintRead("readFile", file);
+      hash.update(`file\0${name}\0`).update(contents);
+    }
   }
   return hash.digest("hex");
 }
 
-/**
- * `relevantSourceFingerprint`, without blocking the event loop. The source launcher's supervisor
- * proxies every board request, and it re-reads this to tell the board whether the checkout has moved
- * past the running build, so a synchronous walk (~50ms warm, ~300ms cold) would stall the board each
- * time. It must stay byte-for-byte the same walk: a test pins the two to the same digest, because a
- * drift between them reads as "an update is always available".
- */
+/** Deterministic closure key for every source/config/lockfile input that can affect an artifact. */
+export function relevantSourceFingerprint(sourceDir: string): string {
+  const walk = fingerprintWalk(sourceDir);
+  let step = walk.next();
+  while (!step.done) {
+    const read = step.value;
+    step = walk.next((FINGERPRINT_READS_SYNC[read.op] as (path: string) => unknown)(read.path));
+  }
+  return step.value;
+}
+
+/** `relevantSourceFingerprint`, the same walk, without blocking the event loop. */
 export async function relevantSourceFingerprintAsync(sourceDir: string): Promise<string> {
-  const source = await realpath(sourceDir).catch(() => resolve(sourceDir));
-  const hash = createHash("sha256");
-  hash.update("frizz-native-cell-v2\0");
-  const visit = async (root: string, label: string, directory = root): Promise<void> => {
-    for (const name of (await readdir(directory)).sort()) {
-      if (ignoredFingerprintFile(name)) continue;
-      const file = join(directory, name);
-      const stat = await lstat(file);
-      const path = `${label}/${relative(root, file)}`;
-      if (stat.isDirectory()) {
-        if (SOURCE_FINGERPRINT_IGNORED_DIRECTORIES.has(name)) continue;
-        hash.update(`directory\0${path}\0`);
-        await visit(root, label, file);
-      } else if (stat.isSymbolicLink()) {
-        hash.update(`link\0${path}\0${await readlink(file)}\0`);
-      } else if (stat.isFile()) {
-        hash.update(`file\0${path}\0`).update(await readFile(file));
-      }
-    }
-  };
-  for (const name of FRIZZ_SOURCE_DIRECTORIES) {
-    const directory = join(source, name);
-    if (existsSync(directory)) await visit(directory, name);
+  const walk = fingerprintWalk(sourceDir);
+  let step = walk.next();
+  while (!step.done) {
+    const read = step.value;
+    step = walk.next(await (FINGERPRINT_READS_ASYNC[read.op] as (path: string) => Promise<unknown>)(read.path));
   }
-  for (const name of FRIZZ_SOURCE_FILES) {
-    const file = join(source, name);
-    if (existsSync(file)) hash.update(`file\0${name}\0`).update(await readFile(file));
-  }
-  return hash.digest("hex");
+  return step.value;
 }
 
 /** Every repo-root entry the fingerprint reads, for a `git status` pathspec over the same closure. */
