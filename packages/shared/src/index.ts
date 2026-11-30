@@ -7748,17 +7748,12 @@ export type GithubBatchResult = z.infer<typeof GithubBatchResult>
 // A one-thread status change ships one ThreadView, not the whole ~310KB board — that is the byte win.
 
 // Board-level (non-thread) fields, diffed as a unit and shipped only when they change (BoardDelta.meta).
-export const BoardMeta = z.object({
-  projectDir: z.string(),
-  projectName: z.string(),
-  projectLabel: z.string(),
-  errors: z.array(z.string()),
-  warnings: z.array(z.string()),
-  // Structured mirror of `errors` (see BoardErrorItem), diffed + shipped with the rest of the board
-  // meta so the repair affordance survives a delta (not just the connect keyframe). Optional for the
-  // same pre-restart back-compat reason as on BoardSnapshot.
-  errorItems: z.array(BoardErrorItem).optional(),
-})
+// EVERY field of the snapshot but its threads, by construction. It was a hand-kept list until 2026-11-30,
+// and the three fields the snapshot gained after it (`githubRepo`, `projectSlug`, `homeDir`) never joined:
+// a page already open never heard that its project was renamed, and kept drawing it over an address that
+// answered 404. `errorItems` is normalized to [] in the meta (delta.ts metaOf) so the repair affordance
+// survives a delta, not just the connect keyframe.
+export const BoardMeta = BoardSnapshot.omit({ threads: true })
 export type BoardMeta = z.infer<typeof BoardMeta>
 
 // Keyed per-thread delta. `upserts` are COMPLETE ThreadViews for threads whose serialization changed (or
@@ -7851,6 +7846,7 @@ export * from "./fence-head.ts"
 export * from "./drainable-worker.ts"
 export * from "./interactions.ts"
 export * from "./launch-prefix.ts"
+export * from "./local-file-kind.ts"
 export * from "./receipt-bus.ts"
 export * from "./relay-protocol.ts"
 export * from "./shell-writes.ts"
