@@ -290,7 +290,7 @@ export function discoverProjectRoot(cwd = process.cwd(), home = homedir()): stri
 }
 
 /**
- * The root an EXPLICIT choice adopts — the native picker and the grid's typed path, never a cwd.
+ * The root an EXPLICIT choice adopts — the native picker and the add dialog's folder browser, never a cwd.
  *
  * The walk-up above exists so a folder inside a checkout resolves to the checkout instead of
  * fragmenting it, and that reasoning is about directories that are projects IN THEIR OWN RIGHT — a

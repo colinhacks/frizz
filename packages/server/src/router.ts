@@ -910,7 +910,7 @@ function storeProjectIcon(id: string, name: string, bytes: Buffer): ProjectCard 
  * drew its panel on a screen nobody was watching while the page showed "Choosing a folder…" until the
  * five-minute timeout reaped it, and only then offered the typed path. So such a caller is told at once
  * that there is no picker for it, and no panel is built ahead of its click either. Every page that asks
- * already has the fallback: the typed-path dialog for a folder, the browser's file input for an icon.
+ * already has the fallback: the folder browser for a folder, the browser's file input for an icon.
  *
  * An SSH port-forward is loopback at both ends and cannot be told from a tab on this machine, so it
  * keeps the panel. Exported for its test.

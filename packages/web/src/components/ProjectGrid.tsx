@@ -16,7 +16,7 @@
 // databases opened. Answering a list request by opening forty projects is exactly the cost lazy
 // activation exists to avoid. (The server does open them all in the background about a second after
 // boot — server/tenant-prime.ts — but on its own clock, never on a request's.)
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode, type RefObject } from "react"
 import { Ellipsis, Loader2, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link } from "react-router"
@@ -26,6 +26,7 @@ import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { useIsMobile } from "../lib/mobile.ts"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { cellShift, edgeScrollVelocity, moveItem, nearestCell, rowNeighbour, type CellSlot } from "../lib/railReorder.ts"
 import { showToast, store } from "../store.ts"
 import { useAddProject, type AddProject } from "./AddProjectDialog.tsx"
@@ -34,7 +35,7 @@ import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
 import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRail.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
-import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath, useProjectCounts } from "./MobileProjectRows.tsx"
+import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -628,8 +629,8 @@ function useTileReorder(data: readonly ProjectCard[] | undefined, gridRef: RefOb
 }
 
 export function ProjectGrid() {
-  // The typed-path dialog is the FALLBACK, not the front door: it opens only when the machine has no
-  // picker, or the picker failed to open and said why.
+  // On a mouse the folder browser is the FALLBACK, not the front door: it opens only when the machine has
+  // no picker, or the picker failed to open and said why. A touch screen goes straight to it.
   // `?add=<dir>` is the LAUNCHER asking, not a registration: running `frizz` in an unknown folder
   // no longer adopts it, it sends you here to say yes. Read once — the answer belongs to this visit,
   // and leaving it in the URL would re-ask on every reload.
@@ -638,8 +639,8 @@ export function ProjectGrid() {
     if (value) history.replaceState(null, "", location.pathname)
     return value
   })
-  // The tile's press, its panel and its typed-path dialog, which a launcher's `?add=` opens at once: the
-  // rail's and the phone's too. Null for a session that may not add one.
+  // The tile's press, its panel and its folder browser, the rail's and the phone's too. A launcher's `?add=`
+  // asks about that one folder at once. Null for a session that may not add one.
   const addProject = useAddProject({ proposed })
   const readAndAnswerHost = useReadAndAnswerHost()
   // `?unknown=<slug>` is the SERVER saying it sent a page here rather than let it hang: `/project/<x>`
@@ -653,10 +654,7 @@ export function ProjectGrid() {
     history.replaceState(null, "", location.pathname)
     showToast(`No project named ${slug} — showing all projects instead`, { duration: 7000 })
   }, [])
-  const { data, isPending, error } = useQuery({
-    queryKey: ["projectsList"],
-    queryFn: () => rpc.projectsList(),
-  })
+  const { data, isPending, error } = useProjectsList()
   // The rail's poll, under the rail's key: one request feeds the rail on a board, every tile here and the
   // All projects tile's total.
   const counts = useProjectCounts()
@@ -670,7 +668,7 @@ export function ProjectGrid() {
 
   // Below the phone breakpoint the page is a list, not a grid (MobileProjectList). The two one-shot
   // readers above still ran — `?add=` and `?unknown=` belong to this arrival on either shell — and the
-  // typed-path dialog still mounts if a launcher asked for one.
+  // add dialog still mounts if a launcher asked for one.
   if (isMobile && data) {
     return (
       <>
