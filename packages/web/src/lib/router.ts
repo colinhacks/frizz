@@ -3,7 +3,6 @@ import { store, topThreadSlug, closeDrawersById, closeLayersDisplacedBy, paneEna
 import { basePath, innerPath, outerPath, projectHref } from "./base-path.ts"
 import { parseStandaloneThreadPath, threadPageIsStandalone } from "./standaloneThreadRoute.ts"
 import { ARTIFACTS_PARAM, artifactsParam, paneProto, type PaneArtifacts } from "./threadPane.ts"
-import { navigate } from "./navigation.ts"
 
 // URL ⇄ state sync, SPA-style. A board's URL is its VIEW in the path — `/` (the board) or
 // `/status/<status>` (URL-only lists) — and the thread open on it in the QUERY: `?thread=<slug>`
@@ -233,28 +232,8 @@ function currentSearch(): string {
  * which drives `useRouteToStore`, which calls `applyPath` — the same function the old popstate
  * handler called, reached the same way every other navigation reaches it.
  */
-// THE APP'S NAVIGATOR, reachable without router context. react-router's `useNavigate` is a hook, and
-// the components that need to change the URL in place — the fullscreen door on a sidebar row, the
-// back arrow on the fullscreen page — render in unit tests and fixtures with no <Router> above them,
-// where the hook throws. The route tree registers its navigate here (routes.tsx, both shells) and
-// leaves call there; with nothing registered (a bare test render) it falls back to a document load,
-// which is what the underlying <a href> would have done anyway.
-// `viewTransition` rides through to react-router's navigate, which wraps the route swap in
-// `document.startViewTransition` where the browser has it and falls back to an instant swap where it
-// doesn't. Both halves of the fullscreen door pass it today; react-router re-arms
-// it on its own for the browser-Back POP of a pair that transitioned.
-export type SpaNavigateOptions = { replace?: boolean; viewTransition?: boolean }
-
-let registeredNavigate: ((path: string, options?: SpaNavigateOptions) => void) | null = null
-
-export function registerNavigate(navigate: ((path: string, options?: SpaNavigateOptions) => void) | null): void {
-  registeredNavigate = navigate
-}
-
-export function spaNavigate(path: string, options?: SpaNavigateOptions): void {
-  if (registeredNavigate) registeredNavigate(path, options)
-  else navigate(path, { reason: "a link with no router mounted" })
-}
+// The app's navigator lives in lib/navigation.ts, which imports nothing, so the store can reach it too.
+export { registerNavigate, spaNavigate, type SpaNavigateOptions } from "./navigation.ts"
 
 /**
  * Did this app push the history entry the page is on, in this session?
