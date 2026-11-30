@@ -159,3 +159,107 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
     await browser.close()
   }
 })
+
+// ON A PHONE THE PROJECT IS THE NEW-THREAD PAGE'S TITLE (ConsoleProjectChip.tsx PhoneProjectTitle), and the
+// prompt keeps the caret through every press on the page: a press that took focus closed the iOS keyboard and
+// reflowed the page under the menu it opened, which is what the tool row's project chip did until 2026-11-30.
+// No headless browser has a software keyboard, so focus staying on the textarea is the reading that stands
+// for it.
+test("the phone's new-thread title opens a project list that never takes the prompt's focus", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const projects = (await createRpcClient(`${baseUrl}/`).query("projectsList")) as { id: string; slug: string }[]
+  await Promise.all(projects.map((project) => createRpcClient(`${baseUrl}/`, project.id).query("board")))
+  const browser = await launchHeadless()
+  const errors: string[] = []
+  try {
+    const page = await browser.newPage()
+    page.on("pageerror", (e) => errors.push(String(e)))
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    const tap = async (selector: string) => {
+      const box = (await (await page.waitForSelector(selector))!.boundingBox())!
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+    }
+    const TITLE = "[data-phone-new-thread-title]"
+    const LIST = "[data-phone-project-list]"
+    const read = () => page.evaluate((title, list) => ({
+      focus: document.activeElement?.tagName,
+      title: document.querySelector(title)?.querySelector(".truncate")?.textContent,
+      expanded: document.querySelector(title)?.getAttribute("aria-expanded"),
+      list: document.querySelector(list) !== null,
+    }), TITLE, LIST)
+    const closed = () => page.waitForFunction((list) => !document.querySelector(list), { timeout: 5_000 }, LIST)
+
+    await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
+    await tap("[data-mobile-new-thread]")
+    await page.waitForSelector("[data-phone-new-thread] textarea")
+    await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA", { timeout: 5_000 })
+    // The tool row no longer carries a project chip, and the header has one line.
+    assert.equal(await page.$("[data-phone-tool-row] [data-console-project-chip]"), null)
+    assert.equal((await page.$eval(TITLE, (el) => el.tagName)), "BUTTON")
+    // EVERY CONTROL ON THE PAGE, not only the title: each cancels the mousedown that would move focus to it, so
+    // one added later cannot take the keyboard down either. Close is the exception, since it takes the page
+    // down, keyboard and all. (The model chip keeps the caret on the press, then closes the keyboard itself
+    // before its sheet slides up: MobileModelSheet.tsx.)
+    const takingFocus = (selector: string) => page.$$eval(selector, (els) => els
+      .filter((el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })))
+      .map((el) => el.getAttribute("aria-label") ?? el.textContent))
+    const CONTROLS = "[data-phone-new-thread] header button:not([data-phone-new-thread-close]):not(:disabled), [data-phone-tool-row] button"
+    assert.ok((await page.$$(CONTROLS)).length >= 3)
+    assert.deepEqual(await takingFocus(CONTROLS), [])
+
+    // Open: the list's rows are 48px, the chosen one checked, and the prompt still has the caret.
+    await tap(TITLE)
+    await page.waitForSelector(LIST)
+    assert.deepEqual(await takingFocus(`${LIST} button`), [])
+    const rows = await page.$$eval(`${LIST} [role="radio"]`, (els) => els.map((el) => ({
+      slug: el.getAttribute("data-console-project-option"),
+      name: el.querySelector(".truncate")?.textContent,
+      checked: el.getAttribute("aria-checked"),
+      height: Math.round(el.getBoundingClientRect().height),
+    })))
+    assert.equal(rows.length, projects.length)
+    assert.ok(rows.every((row) => row.height === 48), JSON.stringify(rows))
+    assert.equal(rows.filter((row) => row.checked === "true").length, 1)
+    assert.deepEqual(await read(), { focus: "TEXTAREA", title: rows.find((row) => row.checked === "true")!.name, expanded: "true", list: true })
+    // iOS paints a focused field's caret above everything on the page, so the list hides it by color.
+    const caret = () => page.$eval("[data-phone-new-thread] textarea", (el) => getComputedStyle(el).caretColor)
+    assert.equal(await caret(), "rgba(0, 0, 0, 0)")
+
+    // A pick names the project in the title, is remembered, and leaves the caret where it was.
+    // The title shows the project's name, and the URL takes its slug: the two differ for a folder like "My App".
+    const { slug: other, name: otherName } = rows.find((row) => row.checked !== "true")! as { slug: string; name: string }
+    await tap(`${LIST} [data-console-project-option="${other}"]`)
+    await closed()
+    const picked = await read()
+    assert.equal(picked.focus, "TEXTAREA")
+    assert.equal(picked.title, otherName)
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), other)
+    assert.notEqual(await caret(), "rgba(0, 0, 0, 0)")
+
+    // Escape, the scrim and a keystroke each put the list away, and none closes the page.
+    for (const close of [
+      () => page.keyboard.press("Escape"),
+      () => tap("[data-phone-project-list-scrim]"),
+      () => page.keyboard.type("x"),
+    ]) {
+      await tap(TITLE)
+      await page.waitForSelector(LIST)
+      await close()
+      await closed()
+      assert.equal((await read()).focus, "TEXTAREA")
+      assert.ok(await page.$("[data-phone-new-thread]"))
+    }
+
+    // A project's own page: the title is that project, and there is nothing to open.
+    await page.goto(`${baseUrl}/project/${other}`, { waitUntil: "networkidle2" })
+    await tap("[data-mobile-new-thread]")
+    await page.waitForSelector(TITLE)
+    // The square beside it draws the project's initials, so the name is read from its own span.
+    assert.deepEqual(await page.$eval(TITLE, (el) => ({ tag: el.tagName, name: el.querySelector(".truncate")?.textContent })), { tag: "DIV", name: otherName })
+
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
