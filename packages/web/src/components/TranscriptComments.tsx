@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { ChevronDown, ChevronUp, MessageSquare, MessageSquarePlus } from "lucide-react"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING } from "./ui/Popover.tsx"
 import { shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { matchesShortcut } from "../lib/shortcuts.ts"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
 import {
   COMMENT_UI_ATTR,
@@ -400,7 +401,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   useEffect(() => {
     if (!root || !controller) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "i" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return
+      if (!matchesShortcut(event, "comment")) return
       const passage = readSelection(root)
       if (!passage) return
       event.preventDefault()

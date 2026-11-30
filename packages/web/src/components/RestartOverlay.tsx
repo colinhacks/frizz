@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react"
 import { AlertTriangle, RefreshCw, X } from "lucide-react"
 import type { BootView } from "@frizz/shared"
 import { Z_RESTART } from "../lib/layers.ts"
+import { isAppWindow } from "../lib/displayMode.ts"
+import { pressesShortcut } from "../lib/shortcuts.ts"
 import { requestFrizzOpenNow } from "../api/restart.ts"
 import { BootProgressCard } from "./BootProgress.tsx"
 
@@ -26,9 +28,12 @@ export function stalledRestartCopy(silentFor: string | undefined): string {
 //    Space keyup, which no keydown guard sees — the only durable seal is to keep it unfocusable).
 //    This covers portaled surfaces (Radix dialogs/menus) that live outside the inert app subtree too.
 //  • Enter — a composer submit, belt-and-suspenders with the blur/focus move.
-//  • ⌘/Ctrl + K/I — the global palette/doc chords (App.tsx), which would otherwise open surfaces
-//    behind the scrim. NOT N: ⌘N is the browser's new-window shortcut and frizz no longer binds it,
-//    so swallowing it here would hijack the browser for no gain.
+//  • every chord Frizz answers in this window — the palette, the doc drawer, the "?" sheet, the pane's
+//    steps and fold, ⌘1–⌘9 and ⌘, in an app window — which would otherwise open, step or navigate
+//    something behind the scrim. They are lib/shortcuts.ts's list (pressesShortcut), so a chord added
+//    there is swallowed here too; this guard kept its own copy, ⌘K and ⌘I, until 2026-11-30, and the
+//    "?" sheet and the app window's chords got past it. A chord the browser keeps in a tab (⌘1–⌘9, ⌘,)
+//    is not Frizz's there, so it is not swallowed there either. NOT ⌘N: the browser's new window.
 //  • Escape is not in this list: it unwinds the page's drawers and leaves full screen from listeners
 //    outside the page, and PageFrame swallows it for as long as this overlay blocks (PageFrame.tsx).
 // The rpc-layer mutation gate remains as a final backstop; between these, the "Frizz is restarting"
@@ -37,14 +42,9 @@ export function stalledRestartCopy(silentFor: string | undefined): string {
 // The progress card is the one exception, because it carries a button of its own ("Open Frizz now"):
 // Tab cycles among the card's own buttons instead of leaving it, and Enter reaches whichever of them has
 // focus. Focus still can never leave the card.
-function swallowsInteractionKey(event: KeyboardEvent): boolean {
+export function swallowsInteractionKey(event: KeyboardEvent, appWindow = isAppWindow()): boolean {
   if (event.key === "Tab" || event.key === "Enter") return true
-  const meta = event.metaKey || event.ctrlKey
-  if (meta) {
-    const key = event.key.toLowerCase()
-    if (key === "k" || key === "i") return true
-  }
-  return false
+  return pressesShortcut(event, { appWindow })
 }
 
 /**

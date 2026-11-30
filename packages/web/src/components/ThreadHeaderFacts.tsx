@@ -1,10 +1,9 @@
 import type { MouseEvent, ReactNode } from "react"
-import { useQuery } from "@tanstack/react-query"
 import type { ThreadView } from "@frizz/shared"
-import { rpc } from "../api/rpc.ts"
 import { lastActiveLabelAt } from "../groups.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { projectHref } from "../lib/base-path.ts"
+import { useProjectsList } from "../lib/projectsQueries.ts"
 import { spaNavigate } from "../lib/router.ts"
 import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
@@ -78,7 +77,7 @@ export function HeaderFacts({
  * place, side by side, would be one hover too many.
  */
 function ThreadProject({ slug }: { slug: string }) {
-  const projects = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const projects = useProjectsList()
   const project = projects.data?.find((p) => p.slug === slug)
   const name = project?.name ?? slug
   const href = projectHref(slug)

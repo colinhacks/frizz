@@ -1,25 +1,45 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
-import { House, Plus } from "lucide-react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
+import { Copy, ExternalLink, House, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation, useNavigate } from "react-router"
 import { threadParam } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { useBoardLoaded, useBoardThreads } from "../hooks.ts"
-import { showToast } from "../store.ts"
+import { showToast, store } from "../store.ts"
 import { projectHref, projectSlug } from "../lib/base-path.ts"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
-import { projectIconKey, rememberProjectIcon, seenProjectIcon } from "../lib/projectIconSeen.ts"
+import {
+  captureProjectIcon,
+  forgetStoredProjectIcon,
+  projectIconKey,
+  holdProjectIconCopy,
+  rememberProjectIcon,
+  seenProjectIcon,
+  storedProjectIcon,
+  touchProjectIcon,
+  useProjectIconCopy,
+} from "../lib/projectIconSeen.ts"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { iconCornerAlphas, iconFillsTile } from "../lib/projectIconFit.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railReorder.ts"
 import { AddProjectDialog } from "./AddProjectDialog.tsx"
+import { homeDirOf } from "./MobileProjectRows.tsx"
+import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./ProjectActions.tsx"
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
+import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON } from "../lib/railControls.ts"
+import { useProjectRailShowing } from "../lib/projectRail.ts"
+import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
+import { useShortcutContext } from "../lib/shortcutContext.ts"
+import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 
 // THE PROJECT RAIL — every project on this machine as one icon square, always on screen.
 //
@@ -35,6 +55,13 @@ import { Z_CHROME } from "../lib/layers.ts"
 //
 // HIDDEN BELOW 800px, where the sidebar already stacks above the workpane and a permanent 56px column
 // would be a tenth of the viewport spent on navigation. The grid at `/` is the switcher there.
+//
+// IT HOLDS SETTINGS AND RELOAD AT ITS FOOT while it shows (2026-11-30). The gear stood at the right end of
+// the status row above the prompt box, and that row rides the sidebar column, which centers in the window
+// and resizes with it and with the pane: so the gear moved whenever the window or the pane did, and was
+// never where the hand last found it. The rail is fixed to the window's left edge, so its foot is the one
+// place on a desktop board that does not move. Where the rail does not show (turned off, under 800px, a
+// phone) the row keeps both; lib/projectRail.ts useProjectRailShowing decides for the two of them.
 // AND ON EVERY PHONE (`phone:`, lib/mobile.ts): one held sideways is 844px wide or more, so the width
 // alone kept the rail there, drawn under the phone's header with the board inset beside it.
 
@@ -48,7 +75,7 @@ import { Z_CHROME } from "../lib/layers.ts"
  * Exported as a pair so the reserved space and the painted width cannot drift apart.
  */
 export const RAIL_WIDTH_CLASS = "w-[57px]"
-export const RAIL_INSET_CLASS = "max-[800px]:pl-0 phone:pl-0 pl-[57px]"
+export const RAIL_INSET_CLASS = "max-columns:pl-0 phone:pl-0 pl-[57px]"
 /** What a fixed-position surface must clear to sit beside the rail rather than under it. */
 export const RAIL_WIDTH_PX = 57
 
@@ -89,6 +116,9 @@ export function projectIconSrc(project: ProjectCard, px?: number): string {
   return `/_frizz/project-icon?id=${encodeURIComponent(project.id)}${version}${size}`
 }
 
+/** How long a square waits before asking again for an icon that failed, once per failure. */
+const RETRY_FAILED_ICON_MS = [2_000, 15_000]
+
 /**
  * The square itself: the project's icon, or its monogram until we know there isn't one.
  *
@@ -99,13 +129,38 @@ export function projectIconSrc(project: ProjectCard, px?: number): string {
 export function ProjectSquare({ project, size }: { project: ProjectCard; size: number }) {
   const iconKey = projectIconKey(project)
   const seen = seenProjectIcon(iconKey)
-  const [loaded, setLoaded] = useState(seen !== undefined)
+  // Its EXACT size in device pixels — 80 for the rail at 2x — so the copy the server sends is drawn
+  // pixel for pixel. A copy any bigger is resampled again in the browser, and that softened the
+  // pixel-art marks. Not `srcset`: it offers a fixed list of densities, and a zoomed page (2.2x at
+  // 110%) falls between them.
+  const px = Math.round(size * useDevicePixelRatio())
+  const networkSrc = projectIconSrc(project, px)
+  // The copy this page already holds when its exact one is not loaded yet (lib/projectIconSeen.ts): a
+  // square mounting on a surface that has not drawn this size, a Working row or the new-thread menu,
+  // draws the picture at once instead of an empty tile while the network answers.
+  const shown = useProjectIconCopy(iconKey, networkSrc, px)
+  // And ahead of both, the picture itself when this device kept it, drawn from memory in the first frame
+  // of a reload, where the network's copy waits a round trip to be revalidated. Only for a picture drawn
+  // here before, so its fit is known and it never changes shape when it lands. Read when the square
+  // mounts or its icon changes, not on every render: a picture kept while it is on screen stays the
+  // network copy it already drew, rather than being swapped for the same picture.
+  const [forgot, forgotStored] = useReducer((n: number) => n + 1, 0)
+  const keptAtMount = useMemo(() => storedProjectIcon(iconKey, px), [iconKey, px, forgot])
+  const stored = seen === undefined ? undefined : keptAtMount
+  const src = stored ?? shown.src
+  // Keyed by the icon, so a square whose project moves to a new icon starts over instead of drawing
+  // the new picture with the old one's fit (colinhacks/frizz#97).
+  const [loadedKey, setLoadedKey] = useState<string | undefined>(seen !== undefined ? iconKey : undefined)
   // A near-square picture that is its own plate fills the tile; a letterboxed one or a free-standing
   // mark is contained and padded (lib/projectIconFit.ts). Measured: a 372x368 screenshot is 1.1% off square
   // and looked WRONG contained — object-contain letterboxed it and the 6% padding inset it again, so a
   // full-bleed square read as a stamp with a gap around it. A real logo (.github/logo.webp, 300x331) is
   // 9.4% off. A near-square mark on a transparent canvas, filled, had its outline clipped by the tile.
-  const [fills, setFills] = useState(seen ?? false)
+  const [filled, setFilled] = useState<{ key: string; fills: boolean } | undefined>(
+    seen !== undefined ? { key: iconKey, fills: seen } : undefined,
+  )
+  const loaded = seen !== undefined || loadedKey === iconKey
+  const fills = filled?.key === iconKey ? filled.fills : (seen ?? false)
   const isHome = project.builtin === "home"
   const hue = monogramHue(project.id)
   // Draw the image unless we KNOW there is nothing to draw. Skipping it for a project that has simply
@@ -113,17 +168,27 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   // no request means no scan means never any icon. `iconVersion` cannot decide this on its own: it is
   // stamped whenever a scan RAN, found or not. See ProjectCard.iconStatus.
   const hasIcon = project.iconStatus !== "none"
-  // Its EXACT size in device pixels — 80 for the rail at 2x — so the copy the server sends is drawn
-  // pixel for pixel. A copy any bigger is resampled again in the browser, and that softened the
-  // pixel-art marks. Not `srcset`: it offers a fixed list of densities, and a zoomed page (2.2x at
-  // 110%) falls between them.
-  const src = projectIconSrc(project, Math.round(size * useDevicePixelRatio()))
   // The URL that failed, not a flag. A flag outlived the failure: once one request 404'd, the square
   // rendered no image for the rest of the page's life, so a later rescan, an upload or a found icon
   // never showed until a reload. A new `iconVersion` is a new URL, and gets its own request.
-  const [failedSrc, setFailedSrc] = useState<string>()
-  const failed = failedSrc === src
-  const showFallback = !hasIcon || failed
+  const [failure, setFailure] = useState<{ src: string; tries: number; waiting: boolean }>()
+  const failed = failure?.src === networkSrc && failure.waiting
+  // And it is tried again, twice, a little later. A square may never remount to try again (the phone's
+  // Projects tab stays mounted behind the others), and over the relay a request fails with the connection
+  // as often as for want of an icon. A real miss settles itself: the request that 404s is the rescan,
+  // and the card it rewrites says `none`, which draws the monogram without asking.
+  useEffect(() => {
+    const wait = failure?.waiting ? RETRY_FAILED_ICON_MS[failure.tries - 1] : undefined
+    if (wait === undefined) return
+    const timer = setTimeout(() => setFailure({ ...failure!, waiting: false }), wait)
+    return () => clearTimeout(timer)
+  }, [failure])
+  // A square drawn from kept bytes asks the network for nothing, and the request is what runs the
+  // server's lazy rescan, so an icon committed later is still found: once a page, in the background.
+  useEffect(() => {
+    if (stored) touchProjectIcon(networkSrc)
+  }, [stored, networkSrc])
+  const showFallback = !hasIcon || failed || (project.iconStatus === "unknown" && !loaded)
   // Below ~22px two letters at 0.4em are 6–8px type, which is noise, not a monogram. A small square —
   // the Console's 16px row mark — carries the first letter alone, larger, the way Slack's do.
   const small = size < 22
@@ -144,7 +209,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
         // surface with a letter on it, not as a colour chip. The letter carries the same hue at full
         // brightness so the pairing stays legible at any hue. The built-in Home tile uses the same
         // elevated surface + hairline as All projects instead of a random-hue monogram.
-        background: hasIcon && !failed || isHome ? undefined : `hsl(${hue} 32% 24%)`,
+        background: !showFallback || isHome ? undefined : `hsl(${hue} 32% 24%)`,
       }}
     >
       {showFallback && (isHome ? (
@@ -200,16 +265,34 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
         // Not lazy: a rail is a handful of squares, all of them on screen, and deferring them is
         // half of what the swap looked like.
         loading="eager"
-        decoding="async"
+        decoding={loaded ? "sync" : "async"}
         onLoad={(event) => {
+          // A kept picture's fit is already remembered, and its bytes are what was kept.
+          if (src === stored) return
           const img = event.currentTarget
           // A sized copy keeps the original's proportions, so the ratio is the original's.
           const filling = img.naturalWidth > 0 && img.naturalHeight > 0 ? iconFillsTile(img.naturalWidth, img.naturalHeight, iconCornerAlphas(img)) : fills
-          setFills(filling)
-          setLoaded(true)
+          setFilled({ key: iconKey, fills: filling })
+          setLoadedKey(iconKey)
           rememberProjectIcon(iconKey, filling)
+          // The first time this page draws the picture it comes from the network; hold its bytes so no
+          // later square for it waits on a request (lib/projectIconSeen.ts).
+          if (!shown.held) holdProjectIconCopy(iconKey, networkSrc, px)
+          // And keep them on this device for the next page, at this square's own size only: from the
+          // network's copy or the page's held copy of it, never a stand-in from another size.
+          if (shown.px === px) void captureProjectIcon(project, px, networkSrc)
         }}
-        onError={() => setFailedSrc(src)}
+        onError={() => {
+          // Kept bytes the browser will not draw are forgotten, and the network is asked instead.
+          if (src === stored) {
+            forgetStoredProjectIcon(iconKey, px)
+            forgotStored()
+            return
+          }
+          // A stand-in that will not draw gives way to the exact copy loading behind it.
+          if (src !== networkSrc) return
+          setFailure((last) => ({ src: networkSrc, tries: last?.src === networkSrc ? last.tries + 1 : 1, waiting: true }))
+        }}
         // object-contain, never cover: a logo cropped to fill its square is a mangled logo, and the
         // scan admits some non-square marks (a 300×331 `.github/logo.webp` is a real case). The
         // padding keeps a full-bleed icon off the rounded corners without shrinking a letterboxed one
@@ -301,8 +384,10 @@ export function RailLink({
   index,
   drag,
   pinned = false,
+  hint,
   onPointerDown,
   onKeyDown,
+  onContextMenu,
 }: {
   project: ProjectCard
   current: boolean
@@ -312,8 +397,12 @@ export function RailLink({
   drag: DragState | null
   /** Pinned built-in project (Home): always first, never dragged out of its slot. */
   pinned?: boolean
+  /** The chord that jumps here, `⌘2` (lib/shortcuts.ts projectHint): only in an app window, and only for the first nine. */
+  hint?: string | null
   onPointerDown: (event: PointerEvent_<HTMLAnchorElement>, index: number) => void
   onKeyDown: (event: KeyboardEvent_<HTMLAnchorElement>, index: number) => void
+  /** A right-click (or the keyboard's menu key) on the square: the project's own menu (RailProjectMenu). */
+  onContextMenu?: (event: MouseEvent_<HTMLAnchorElement>, project: ProjectCard) => void
 }) {
   const held = !pinned && drag?.fromIndex === index
   const queued = counts?.queued ?? 0
@@ -334,6 +423,7 @@ export function RailLink({
       side="right"
       disabled={drag !== null}
       label={projectSquareLabel(project, queued, counts?.running ?? 0)}
+      shortcut={hint}
     >
       <Link
         to={projectHref(project.slug)}
@@ -343,16 +433,18 @@ export function RailLink({
         aria-grabbed={held || undefined}
         data-rail-reorderable={!pinned ? "" : undefined}
         onPointerDown={pinned ? undefined : (event: PointerEvent_<HTMLAnchorElement>) => onPointerDown(event, index)}
-        onKeyDown={pinned ? undefined : (event: KeyboardEvent_<HTMLAnchorElement>) => onKeyDown(event, index)}
+        // A pinned square never moves, but still takes the chord (index -1), so the pane does not step under it.
+        onKeyDown={(event: KeyboardEvent_<HTMLAnchorElement>) => onKeyDown(event, pinned ? -1 : index)}
         onClick={(event: MouseEvent_<HTMLAnchorElement>) => {
           // A drag ENDS over a link, so the browser fires a click on release. Without this, every
           // reorder also navigated to whatever square you dropped on — and under a real router that
           // navigation is instant, so the wrong board would already be mounting.
           if (!pinned && (drag || justDragged())) event.preventDefault()
         }}
+        onContextMenu={onContextMenu ? (event: MouseEvent_<HTMLAnchorElement>) => onContextMenu(event, project) : undefined}
         // Native image-drag would fight the pointer drag.
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
-        className={`group relative flex h-10 w-full items-center justify-center outline-none ${
+        className={`group relative flex h-10 w-full items-center justify-center outline-none ${RAIL_HIT_SQUARE} ${
           held ? "z-10 cursor-grabbing" : ""
         }`}
         style={{
@@ -420,6 +512,11 @@ export function RailLink({
 export function useProjectIconChange(project: ProjectCard): {
   fileInput: ReactNode
   choose: () => void
+  /**
+   * The browser's own file picker, skipping the native one: for a tap that must open it synchronously.
+   * `onUploaded` runs once the picked file is saved, and not on a cancel or a failed upload.
+   */
+  chooseFile: (onUploaded?: () => void) => void
   reset: () => void
   warm: () => void
   uploading: boolean
@@ -427,6 +524,9 @@ export function useProjectIconChange(project: ProjectCard): {
   resetLabel: string
 } {
   const input = useRef<HTMLInputElement>(null)
+  // The follow-up of the pick in flight. A ref, not state: it is read in the input's change handler, and a
+  // cancelled pick fires nothing at all, so the next pick simply replaces it.
+  const afterUpload = useRef<(() => void) | null>(null)
   const queryClient = useQueryClient()
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["projectsList"] })
   // A toast, not an inline line: the menu has closed by the time a pick or an upload fails, and the
@@ -481,11 +581,21 @@ export function useProjectIconChange(project: ProjectCard): {
           // Reset first: picking the same file twice in a row fires no change event otherwise, so a
           // failed upload could not be retried with the same file.
           event.target.value = ""
-          if (file) set.mutate(file)
+          const then = afterUpload.current
+          afterUpload.current = null
+          if (file) set.mutate(file, { onSuccess: () => then?.() })
         }}
       />
     ),
-    choose: () => pick.mutate(),
+    choose: () => {
+      // Its fallback clicks the same input, which must not carry a phone pick's follow-up.
+      afterUpload.current = null
+      pick.mutate()
+    },
+    chooseFile: (onUploaded) => {
+      afterUpload.current = onUploaded ?? null
+      input.current?.click()
+    },
     reset: () => clear.mutate(),
     // Opening the menu is the cue: "Choose an icon…" is one move away, and on macOS a panel built at the
     // click took most of a second to draw (server/directory-picker.ts). Speculative, so a failed request
@@ -553,11 +663,7 @@ function justDragged(): boolean {
  * would appear.
  */
 function useRailCounts(currentSlug: string | undefined, projects: readonly ProjectCard[]): (project: ProjectCard) => ProjectRailCounts | undefined {
-  const polled = useQuery({
-    queryKey: ["projectsRailCounts"],
-    queryFn: () => rpc.projectsRailCounts(),
-    refetchInterval: 5_000,
-  })
+  const polled = useProjectCounts()
   // Plain snapshots (hooks.ts § The board's threads, read without tracking): three filters over every
   // thread, Done ones included, are three walks nothing needs recorded.
   const board = useBoardLoaded()
@@ -592,7 +698,7 @@ export function warmProjectPicker(): void {
 
 export function ProjectRail() {
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const { data } = useProjectsList()
   const current = projectSlug()
   const [adding, setAdding] = useState(false)
   /** The typed-path dialog, open because the click got no picker, with why (AddProjectDialog.tsx). */
@@ -601,6 +707,15 @@ export function ProjectRail() {
   const [drag, setDrag] = useState<DragState | null>(null)
   /** The order the operator is looking at, which leads the server for the whole round trip. */
   const [optimistic, setOptimistic] = useState<ProjectCard[] | null>(null)
+  /** The square last right-clicked, and where: its menu (RailProjectMenu). A new `key` per click reopens it. */
+  const [menu, setMenu] = useState<{ project: ProjectCard; x: number; y: number; key: number } | null>(null)
+  const openMenu = useCallback((event: MouseEvent_<HTMLAnchorElement>, project: ProjectCard) => {
+    event.preventDefault()
+    setMenu({ project, x: event.clientX, y: event.clientY, key: Date.now() })
+  }, [])
+  // A read-and-answer session keeps the browser's own link menu: the server refuses every project action
+  // to it (remote-gate.ts), so the rail's menu would offer nothing that works beyond the links.
+  const onContextMenu = useMayChangeProjects() ? openMenu : undefined
   const bandRef = useRef<HTMLDivElement>(null)
   const pick = useMutation({
     mutationFn: () => rpc.projectPick({}),
@@ -640,6 +755,9 @@ export function ProjectRail() {
   const movable = drag?.list ?? optimistic ?? movableData
   const projects = [...pinned, ...movable]
   const countsFor = useRailCounts(current, projects)
+  // ⌘1–⌘9 count down the squares as drawn (lib/projectRail.ts railOrder), so each of the first nine says its
+  // chord in its tooltip — in an app window only, where the chord is Frizz's (lib/shortcuts.ts).
+  const keys = useShortcutContext()
   // The house always goes to the grid (lib/homeView.ts), so it is the current page only there — not on
   // the Console, and not on the launching project's unprefixed board, which names no slug either.
   const here = useLocation()
@@ -751,10 +869,12 @@ export function ProjectRail() {
    * it would make the rail a trap to tab through.
    */
   const onKeyDown = useCallback((event: KeyboardEvent_<HTMLAnchorElement>, index: number) => {
-    if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
-    const to = index + (event.key === "ArrowUp" ? -1 : 1)
-    if (to < 0 || to >= movable.length) return
+    if (!matchesShortcut(event, "moveProject")) return
+    // On a focused square the chord is a move even with no slot to move to (a pinned square, either end of
+    // the band): the pane steps the queue on the same chord unless something took it (ThreadPane.tsx).
     event.preventDefault()
+    const to = index + (event.key === "ArrowUp" ? -1 : 1)
+    if (index < 0 || to < 0 || to >= movable.length) return
     const next = moveItem(movable, index, to)
     setOptimistic(next)
     reorder.mutate([...pinned.map((project) => project.id), ...next.map((project) => project.id)])
@@ -767,7 +887,7 @@ export function ProjectRail() {
   return (
     <nav
       aria-label="Projects"
-      className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col items-center border-r border-border bg-panel/60 py-3 max-[800px]:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
+      className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col items-center border-r border-border bg-panel/60 py-3 max-columns:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
     >
       {/* A HOME GLYPH, not the Frizz mark. Two reasons, and the second is why it stopped being the
           mark: this slot is a destination ("all projects"), and the wordmark said whose app you are
@@ -788,9 +908,9 @@ export function ProjectRail() {
           aria-label="Projects"
           aria-current={onGrid ? "page" : undefined}
           data-rail-home
-          className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] text-muted-70 outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+          className={`${RAIL_ACTION} ${RAIL_HIT_HEAD}`}
         >
-          <House size={17} />
+          <House size={RAIL_ICON} />
         </Link>
       </Tooltip>
       <hr className="my-2.5 w-6 shrink-0 border-0 border-t border-border" />
@@ -806,6 +926,8 @@ export function ProjectRail() {
         data-overflowing={overflowing || undefined}
         // `pb-1.5` absorbs the last square's queue badge (5px below its square): without it the badge
         // extends the scroll height, which the bottom fade reads as "there is more" and dims the square.
+        // The band starts 10px under the hairline and clips there, so the strip between the two is the
+        // house's to hit, not a square's (lib/railControls.ts RAIL_HIT_HEAD).
         className="frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pb-1.5"
       >
         {pinned.map((project, index) => (
@@ -817,8 +939,10 @@ export function ProjectRail() {
             counts={countsFor(project)}
             drag={drag}
             pinned
+            hint={projectHint(index, keys)}
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
+            onContextMenu={onContextMenu}
           />
         ))}
         {movable.map((project, index) => (
@@ -829,8 +953,10 @@ export function ProjectRail() {
             current={project.slug === current}
             counts={countsFor(project)}
             drag={drag}
+            hint={projectHint(pinned.length + index, keys)}
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
+            onContextMenu={onContextMenu}
           />
         ))}
       </div>
@@ -847,12 +973,104 @@ export function ProjectRail() {
           // slot in the same list rather than a control bolted under it. Dotted and not dashed: at 40px
           // a dashed border resolves into four long strokes that read as a frame, where dots read as
           // "nothing here yet" — which is what it is.
-          className="mt-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50"
+          className={`${RAIL_HIT_ADD} relative mt-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50`}
         >
           <Plus size={16} />
         </button>
       </Tooltip>
+      <RailFoot />
       {fallback ? <AddProjectDialog reason={fallback.reason} onClose={() => setFallback(null)} /> : null}
+      {menu ? <RailProjectMenu key={menu.key} project={menu.project} x={menu.x} y={menu.y} home={homeDirOf(data)} /> : null}
     </nav>
+  )
+}
+
+/**
+ * A rail square's own menu, opened by a right-click where the pointer is, as a native context menu opens:
+ * the project's icon, its name and deleting it (ProjectActions.tsx), the same items as the home grid's ⋯.
+ * It replaces the browser's link menu on a link, so it opens with that menu's two rows, opening the
+ * project in a new tab and copying its address.
+ *
+ * It stays MOUNTED after it closes, until the next right-click replaces it: the dialog an item opens is
+ * hosted here, and the click that opens one is the click that closes the menu. Closed, it draws nothing.
+ * The anchor is a zero-size point at the click, fixed to the viewport, which the rail itself is too.
+ */
+function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: number; y: number; home: string | undefined }) {
+  const actions = useProjectActions(project, home)
+  const [open, setOpen] = useState(true)
+  const href = new URL(projectHref(project.slug), location.origin).href
+  const copyLink = () => {
+    copyTextToClipboard(href)
+      .then(() => showToast("Link copied"))
+      .catch((error) => showToast(`Couldn’t copy: ${(error as Error).message.slice(0, 80)}`))
+  }
+  // Opened by the right-click itself, so there is no onOpenChange(true) to warm the picker from.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => actions?.warm(), [])
+  if (!actions) return null
+  return (
+    <>
+      <Menu open={open} onOpenChange={setOpen}>
+        <MenuTrigger asChild>
+          <span aria-hidden data-rail-project-menu-anchor className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />
+        </MenuTrigger>
+        <MenuContent align="start" sideOffset={2}>
+          <MenuItem icon={<ExternalLink size={13} />} onSelect={() => window.open(href, "_blank", "noopener")}>
+            Open in a new tab
+          </MenuItem>
+          <MenuItem icon={<Copy size={13} />} onSelect={copyLink}>
+            Copy link
+          </MenuItem>
+          <MenuSeparator />
+          <ProjectMenuItems actions={actions} />
+        </MenuContent>
+      </Menu>
+      {actions.host}
+    </>
+  )
+}
+
+/**
+ * THE RAIL'S FOOT: reload, then Settings, pinned under the scrolling band as the house is pinned over it.
+ *
+ * The gear is LAST, in the window's bottom-left corner, so it is the one mark whose place depends on
+ * nothing: reload renders only once a supervisor has answered (RestartFrizzButton), and it comes and goes
+ * ABOVE the gear rather than pushing it. A hairline sets the two apart from the list, as the one under the
+ * house does at the top, so the column reads house │ projects │ controls.
+ *
+ * Rendered only while the rail actually shows. The rail stays MOUNTED below 800px and on a phone (hidden
+ * by its classes, so a narrower window does not rebuild it), and those are the widths where the status
+ * row draws its own reload and gear; drawing them here too would mount a second update control, with its
+ * own click state and its own failure card, inside a hidden column. It stays mounted on the `/` grid too
+ * (routes.tsx RootLayout hides its wrapper), and there the foot must be gone for another reason: the
+ * reload button's panels are portaled, so a failure card opened here would float over the grid.
+ *
+ * The gear opens Settings through the store, which App hosts. Every page that draws a showing rail is an
+ * App page — a board, the Console, a thread full screen — since the rail is hidden on the `/` grid and on a
+ * phone's thread page (lib/projectRail.ts routeShowsRail).
+ */
+function RailFoot() {
+  const showing = useProjectRailShowing()
+  const keys = useShortcutContext()
+  if (!showing) return null
+  return (
+    // The hairline's `my-2.5` is the head's (under the house), and `gap-2` the band's 8px between squares.
+    <div data-rail-foot className="flex w-full shrink-0 flex-col items-center">
+      <hr className="my-2.5 w-6 shrink-0 border-0 border-t border-border" />
+      <div className="flex flex-col items-center gap-2">
+        <RestartFrizzButton placement="rail" />
+        <Tooltip side="right" label="Settings" shortcut={shortcutHint("settings", keys)}>
+          <button
+            type="button"
+            aria-label="Settings"
+            data-rail-settings
+            onClick={() => (store.showSettings = true)}
+            className={`${RAIL_ACTION} ${RAIL_HIT_GEAR}`}
+          >
+            <SettingsIcon size={RAIL_ICON} aria-hidden="true" />
+          </button>
+        </Tooltip>
+      </div>
+    </div>
   )
 }

@@ -48,3 +48,22 @@ test("leaving replaces the history entry, so Back cannot return to the board", (
   leaveAfterSignOut((to, options) => (moves.push([to, options.replace]), true))
   assert.deepEqual(moves, [["/", true]])
 })
+
+test("leaving forgets the project icons this browser kept, and nothing else", () => {
+  const store = new Map([["frizz-project-icon:p:0123456789abcdef@68", "1 data:image/png;base64,AAAA"], ["frizz:theme", "dark"]])
+  const globals = globalThis as { localStorage?: unknown }
+  const previous = globals.localStorage
+  globals.localStorage = {
+    get length() { return store.size },
+    key: (i: number) => [...store.keys()][i] ?? null,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  }
+  try {
+    leaveAfterSignOut(() => true)
+    assert.deepEqual([...store.keys()], ["frizz:theme"])
+  } finally {
+    globals.localStorage = previous
+  }
+})

@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react"
+import { PHONE_QUERY } from "./breakpoints.ts"
 
 // THE PHONE BREAKPOINT, and why it is not the 800px one the layout already uses.
 //
-// The app has had a `max-[800px]` stack point for a long time: below it the sidebar and the workpane
-// stop sitting side by side and stack vertically. That is a TABLET layout — the same surfaces, one
-// above the other — and it is unchanged by anything here.
+// The app has had an 800px stack point for a long time (`max-columns:`, lib/breakpoints.ts): below it the
+// sidebar and the workpane stop sitting side by side and stack vertically. That is a TABLET layout — the
+// same surfaces, one above the other — and it is unchanged by anything here.
 //
 // This is a different question: below what width does the desktop's information model stop working at
 // all? A 390pt viewport cannot hold a rail AND a workpane in any arrangement, so the phone gets its own
@@ -20,13 +21,10 @@ import { useSyncExternalStore } from "react"
 // short window keeps its layout because its pointer is fine. The on-screen keyboard does not move the
 // answer: browsers shrink the visual viewport for it, and the query reads the layout viewport.
 //
-// THE SAME QUERY IS SPELLED TWICE MORE in styles.css: the `phone:` variant every phone-only class uses,
-// and the rule that makes a sheet the whole screen. Change the three together.
-export const MOBILE_MAX_PX = 700
-export const MOBILE_LANDSCAPE_MAX_HEIGHT_PX = 500
-/** A phone held sideways, by itself: for a query that already has its own width (ui/Sheet's narrow drawer). */
-export const MOBILE_LANDSCAPE_QUERY = `(pointer: coarse) and (max-height: ${MOBILE_LANDSCAPE_MAX_HEIGHT_PX}px)`
-export const MOBILE_QUERY = `(max-width: ${MOBILE_MAX_PX}px), ${MOBILE_LANDSCAPE_QUERY}`
+// The numbers and the query live in lib/breakpoints.ts with the rest of the layout ladder. styles.css
+// spells the same query twice more, because a media query cannot read a variable: the `phone:` variant
+// every phone-only class uses, and the rule that makes a sheet the whole screen. lib/mobile.guard.test.ts
+// fails when either stops matching PHONE_QUERY.
 
 const listeners = new Set<() => void>()
 let media: MediaQueryList | null = null
@@ -34,7 +32,7 @@ let media: MediaQueryList | null = null
 function subscribe(callback: () => void): () => void {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {}
   if (!media) {
-    media = window.matchMedia(MOBILE_QUERY)
+    media = window.matchMedia(PHONE_QUERY)
     // ONE MediaQueryList for the whole app, with the components subscribed to it — not one listener per
     // caller. Several surfaces ask this question (the shell, the grid, the status bar), and a query that
     // every one of them re-creates answers the same thing while costing a listener each.
@@ -45,7 +43,7 @@ function subscribe(callback: () => void): () => void {
 }
 
 function snapshot(): boolean {
-  return media ? media.matches : typeof window !== "undefined" && !!window.matchMedia?.(MOBILE_QUERY).matches
+  return media ? media.matches : typeof window !== "undefined" && !!window.matchMedia?.(PHONE_QUERY).matches
 }
 
 /** The same answer as `useIsMobile`, for code outside React that acts on a click (lib/local-file-links). */

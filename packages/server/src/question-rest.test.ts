@@ -196,7 +196,7 @@ test("a faded question beside a ```done fence or a bare rest queues the thread a
     assert.equal(t.needsYou, true, "a done handoff queues")
     assert.equal(t.lastFence?.kind, "done")
     assert.equal(needsAction(t), false, "…as a handoff, not as a question")
-    assert.equal(boardAskThread(t), false, "so it is not one of the board's \"N need you\"")
+    assert.equal(boardAskThread(t), false, "so it is not one of the board's asks")
   } finally { done.close() }
   const bare = await fadedQuestion()
   try {

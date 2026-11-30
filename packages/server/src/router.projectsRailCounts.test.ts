@@ -72,7 +72,7 @@ test("without a tenant map (a test context, a one-project server) it answers for
   assert.deepEqual(await router.projectsRailCounts.handler({ input: undefined }), { solo: { queued: 1, running: 1, asks: 0 } })
 })
 
-// The phone's projects list shows ASKS in the accent — the board header's "N need you" — not the queue,
+// The phone's projects list shows ASKS in the accent — what its Projects tab badge sums — not the queue,
 // which also counts a rested handoff that asks the human nothing.
 test("counts asks with the board's own rule: waiting on an answer, at rest, in the queue", async () => {
   const future = new Date(Date.now() + 3_600_000).toISOString()
