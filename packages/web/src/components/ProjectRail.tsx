@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
 import { Copy, ExternalLink, House, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation, useNavigate } from "react-router"
 import { threadParam } from "../lib/router.ts"
@@ -13,14 +13,17 @@ import { projectHref, projectSlug } from "../lib/base-path.ts"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
 import {
-  failedUnknownProjectIcon,
+  captureProjectIcon,
+  forgetStoredProjectIcon,
   projectIconKey,
   holdProjectIconCopy,
-  rememberFailedUnknownProjectIcon,
   rememberProjectIcon,
   seenProjectIcon,
+  storedProjectIcon,
+  touchProjectIcon,
   useProjectIconCopy,
 } from "../lib/projectIconSeen.ts"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { iconCornerAlphas, iconFillsTile } from "../lib/projectIconFit.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
@@ -111,6 +114,9 @@ export function projectIconSrc(project: ProjectCard, px?: number): string {
   return `/_frizz/project-icon?id=${encodeURIComponent(project.id)}${version}${size}`
 }
 
+/** How long a square waits before asking again for an icon that failed, once per failure. */
+const RETRY_FAILED_ICON_MS = [2_000, 15_000]
+
 /**
  * The square itself: the project's icon, or its monogram until we know there isn't one.
  *
@@ -121,17 +127,38 @@ export function projectIconSrc(project: ProjectCard, px?: number): string {
 export function ProjectSquare({ project, size }: { project: ProjectCard; size: number }) {
   const iconKey = projectIconKey(project)
   const seen = seenProjectIcon(iconKey)
+  // Its EXACT size in device pixels — 80 for the rail at 2x — so the copy the server sends is drawn
+  // pixel for pixel. A copy any bigger is resampled again in the browser, and that softened the
+  // pixel-art marks. Not `srcset`: it offers a fixed list of densities, and a zoomed page (2.2x at
+  // 110%) falls between them.
+  const px = Math.round(size * useDevicePixelRatio())
+  const networkSrc = projectIconSrc(project, px)
+  // The copy this page already holds when its exact one is not loaded yet (lib/projectIconSeen.ts): a
+  // square mounting on a surface that has not drawn this size, a Working row or the new-thread menu,
+  // draws the picture at once instead of an empty tile while the network answers.
+  const shown = useProjectIconCopy(iconKey, networkSrc, px)
+  // And ahead of both, the picture itself when this device kept it, drawn from memory in the first frame
+  // of a reload, where the network's copy waits a round trip to be revalidated. Only for a picture drawn
+  // here before, so its fit is known and it never changes shape when it lands. Read when the square
+  // mounts or its icon changes, not on every render: a picture kept while it is on screen stays the
+  // network copy it already drew, rather than being swapped for the same picture.
+  const [forgot, forgotStored] = useReducer((n: number) => n + 1, 0)
+  const keptAtMount = useMemo(() => storedProjectIcon(iconKey, px), [iconKey, px, forgot])
+  const stored = seen === undefined ? undefined : keptAtMount
+  const src = stored ?? shown.src
+  // Keyed by the icon, so a square whose project moves to a new icon starts over instead of drawing
+  // the new picture with the old one's fit (colinhacks/frizz#97).
   const [loadedKey, setLoadedKey] = useState<string | undefined>(seen !== undefined ? iconKey : undefined)
   // A near-square picture that is its own plate fills the tile; a letterboxed one or a free-standing
   // mark is contained and padded (lib/projectIconFit.ts). Measured: a 372x368 screenshot is 1.1% off square
   // and looked WRONG contained — object-contain letterboxed it and the 6% padding inset it again, so a
   // full-bleed square read as a stamp with a gap around it. A real logo (.github/logo.webp, 300x331) is
   // 9.4% off. A near-square mark on a transparent canvas, filled, had its outline clipped by the tile.
-  const [filledState, setFilledState] = useState<{ key: string; fills: boolean } | undefined>(
+  const [filled, setFilled] = useState<{ key: string; fills: boolean } | undefined>(
     seen !== undefined ? { key: iconKey, fills: seen } : undefined,
   )
   const loaded = seen !== undefined || loadedKey === iconKey
-  const fills = filledState?.key === iconKey ? filledState.fills : (seen ?? false)
+  const fills = filled?.key === iconKey ? filled.fills : (seen ?? false)
   const isHome = project.builtin === "home"
   const hue = monogramHue(project.id)
   // Draw the image unless we KNOW there is nothing to draw. Skipping it for a project that has simply
@@ -139,22 +166,26 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   // no request means no scan means never any icon. `iconVersion` cannot decide this on its own: it is
   // stamped whenever a scan RAN, found or not. See ProjectCard.iconStatus.
   const hasIcon = project.iconStatus !== "none"
-  // Its EXACT size in device pixels — 80 for the rail at 2x — so the copy the server sends is drawn
-  // pixel for pixel. A copy any bigger is resampled again in the browser, and that softened the
-  // pixel-art marks. Not `srcset`: it offers a fixed list of densities, and a zoomed page (2.2x at
-  // 110%) falls between them.
-  const px = Math.round(size * useDevicePixelRatio())
-  // The copy this page already holds when its exact one is not loaded yet (lib/projectIconSeen.ts): a
-  // square mounting on a surface that has not drawn this size, a Working row or the new-thread menu,
-  // draws the picture at once instead of an empty tile while the network answers.
-  const exactSrc = projectIconSrc(project, px)
-  const shown = useProjectIconCopy(iconKey, exactSrc, px)
-  const src = shown.src
   // The URL that failed, not a flag. A flag outlived the failure: once one request 404'd, the square
   // rendered no image for the rest of the page's life, so a later rescan, an upload or a found icon
   // never showed until a reload. A new `iconVersion` is a new URL, and gets its own request.
-  const [failedSrc, setFailedSrc] = useState<string>()
-  const failed = failedSrc === src || (project.iconStatus === "unknown" && failedUnknownProjectIcon(iconKey))
+  const [failure, setFailure] = useState<{ src: string; tries: number; waiting: boolean }>()
+  const failed = failure?.src === networkSrc && failure.waiting
+  // And it is tried again, twice, a little later. A square may never remount to try again (the phone's
+  // Projects tab stays mounted behind the others), and over the relay a request fails with the connection
+  // as often as for want of an icon. A real miss settles itself: the request that 404s is the rescan,
+  // and the card it rewrites says `none`, which draws the monogram without asking.
+  useEffect(() => {
+    const wait = failure?.waiting ? RETRY_FAILED_ICON_MS[failure.tries - 1] : undefined
+    if (wait === undefined) return
+    const timer = setTimeout(() => setFailure({ ...failure!, waiting: false }), wait)
+    return () => clearTimeout(timer)
+  }, [failure])
+  // A square drawn from kept bytes asks the network for nothing, and the request is what runs the
+  // server's lazy rescan, so an icon committed later is still found: once a page, in the background.
+  useEffect(() => {
+    if (stored) touchProjectIcon(networkSrc)
+  }, [stored, networkSrc])
   const showFallback = !hasIcon || failed || (project.iconStatus === "unknown" && !loaded)
   // Below ~22px two letters at 0.4em are 6–8px type, which is noise, not a monogram. A small square —
   // the Console's 16px row mark — carries the first letter alone, larger, the way Slack's do.
@@ -234,19 +265,31 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
         loading="eager"
         decoding={loaded ? "sync" : "async"}
         onLoad={(event) => {
+          // A kept picture's fit is already remembered, and its bytes are what was kept.
+          if (src === stored) return
           const img = event.currentTarget
           // A sized copy keeps the original's proportions, so the ratio is the original's.
           const filling = img.naturalWidth > 0 && img.naturalHeight > 0 ? iconFillsTile(img.naturalWidth, img.naturalHeight, iconCornerAlphas(img)) : fills
-          setFilledState({ key: iconKey, fills: filling })
+          setFilled({ key: iconKey, fills: filling })
           setLoadedKey(iconKey)
           rememberProjectIcon(iconKey, filling)
           // The first time this page draws the picture it comes from the network; hold its bytes so no
           // later square for it waits on a request (lib/projectIconSeen.ts).
-          if (!shown.held) holdProjectIconCopy(iconKey, exactSrc, px)
+          if (!shown.held) holdProjectIconCopy(iconKey, networkSrc, px)
+          // And keep them on this device for the next page, at this square's own size only: from the
+          // network's copy or the page's held copy of it, never a stand-in from another size.
+          if (shown.px === px) void captureProjectIcon(project, px, networkSrc)
         }}
         onError={() => {
-          if (project.iconStatus === "unknown") rememberFailedUnknownProjectIcon(iconKey)
-          setFailedSrc(src)
+          // Kept bytes the browser will not draw are forgotten, and the network is asked instead.
+          if (src === stored) {
+            forgetStoredProjectIcon(iconKey, px)
+            forgotStored()
+            return
+          }
+          // A stand-in that will not draw gives way to the exact copy loading behind it.
+          if (src !== networkSrc) return
+          setFailure((last) => ({ src: networkSrc, tries: last?.src === networkSrc ? last.tries + 1 : 1, waiting: true }))
         }}
         // object-contain, never cover: a logo cropped to fill its square is a mangled logo, and the
         // scan admits some non-square marks (a 300×331 `.github/logo.webp` is a real case). The
@@ -613,11 +656,7 @@ function justDragged(): boolean {
  * would appear.
  */
 function useRailCounts(currentSlug: string | undefined, projects: readonly ProjectCard[]): (project: ProjectCard) => ProjectRailCounts | undefined {
-  const polled = useQuery({
-    queryKey: ["projectsRailCounts"],
-    queryFn: () => rpc.projectsRailCounts(),
-    refetchInterval: 5_000,
-  })
+  const polled = useProjectCounts()
   // Plain snapshots (hooks.ts § The board's threads, read without tracking): three filters over every
   // thread, Done ones included, are three walks nothing needs recorded.
   const board = useBoardLoaded()
@@ -652,7 +691,7 @@ export function warmProjectPicker(): void {
 
 export function ProjectRail() {
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const { data } = useProjectsList()
   const current = projectSlug()
   const [adding, setAdding] = useState(false)
   /** The typed-path dialog, open because the click got no picker, with why (AddProjectDialog.tsx). */

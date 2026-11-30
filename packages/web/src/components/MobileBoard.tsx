@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { useParams } from "react-router"
-import { useQuery, type UseQueryResult } from "@tanstack/react-query"
+import { type UseQueryResult } from "@tanstack/react-query"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ProjectRailCounts, type ThreadView } from "@frizz/shared"
 import { openThread, store } from "../store.ts"
@@ -24,7 +24,8 @@ import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
-import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows, useProjectCounts } from "./MobileProjectRows.tsx"
+import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
@@ -554,7 +555,7 @@ export function MobileBoard() {
   // mark. Polled while the board is up, not only while the tab is open, because the badge reads them: the
   // desktop rail polls the same key the whole time (ProjectRail), so this costs a phone what it costs a
   // desktop.
-  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const registry = useProjectsList()
   const projectCounts = useProjectCounts()
   const projectsAsks = asksElsewhere(registry.data, projectCounts.data, scope)
 
@@ -632,6 +633,8 @@ export function MobileBoard() {
     openActions: setActionsFor,
   }
   const onProjects = tab === "projects" && !statusView
+  const projectsShown = useRef(false)
+  if (onProjects) projectsShown.current = true
 
   return (
     <div data-mobile-board className="relative min-h-dvh bg-bg">
@@ -709,12 +712,17 @@ export function MobileBoard() {
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
         }}
       >
-        {/* Mounted across tab switches, like the desktop rail in RootLayout: hiding it instead of tearing it
-            down keeps every project square and its decoded icon in the DOM as you move between Queue, Working,
-            Pinned and Projects. */}
-        <div className={onProjects ? "contents" : "hidden"}>
-          <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
-        </div>
+        {/* Mounted from its first visit on, like the desktop rail in RootLayout: hiding it instead of tearing
+            it down keeps every project square and its decoded icon in the DOM as you move between Queue,
+            Working, Pinned and Projects. Not before the first visit: mounted with the board, its squares asked
+            for every project's icon on every phone load, and on one connection those requests queued ahead of
+            the Queue's own (a Queue icon drew 300ms late, measured 2026-11-30). A first visit draws from the
+            icons this device kept (lib/projectIconSeen.ts). */}
+        {projectsShown.current ? (
+          <div className={onProjects ? "contents" : "hidden"}>
+            <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
+          </div>
+        ) : null}
         {onProjects ? null : statusView && !allDone ? (
           // A `/status/<name>` URL is a real route on both shells; answering it with the queue would be
           // the wrong list with nothing saying so. Same component the workpane renders.
