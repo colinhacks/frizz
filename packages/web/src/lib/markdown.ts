@@ -5,7 +5,7 @@ import { CODE_PANEL_CLASS, CODE_TAB_ACTIVE_CLASS, CODE_TAB_CLASS, CODE_TABLIST_C
 import { CODE_CLAMPED_CLASS, CODE_DIFF_CLASS, CODE_EXPAND_CLASS, CODE_FRAME_CLASS, CODE_LINED_CLASS, CODE_LONG_CLASS, codeTabsExtension, renderCodeBlock, withLongBlocksOpen } from "./codeBlock.ts"
 import { CODE_LINE_CLASS, CODE_LINE_MARKED_CLASS } from "./codeLines.ts"
 import { ANSI_STYLE_PATTERN } from "./ansi.ts"
-import { isLocalMarkdownFile, localImageUrlForTarget, localMarkdownTarget, resolveRelativeLocalPath } from "./markdownTargets.ts"
+import { isLocalHtmlFile, isLocalMarkdownFile, localFileHref, localImageUrlForTarget, localMarkdownTarget, resolveRelativeLocalPath } from "./markdownTargets.ts"
 import { prefixedAppRoute } from "./base-path.ts"
 import { githubRefFromUrl, linkifyGithubRefs, withGithubRepo } from "./githubAutolink.ts"
 import { restoreWindowsPathEscapes } from "./windowsPathEscapes.ts"
@@ -469,6 +469,7 @@ function walk(node: ParentNode, ctx: WalkContext) {
     // The file this element opens, when the walk resolved one. Written to `data-local-path` (and
     // `data-local-image`) after the allowlist loop, which strips whatever the author wrote there.
     let localPath: string | undefined
+    let htmlPath: string | undefined
     if (tag === "a") {
       const inApp = prefixedAppRoute(el.getAttribute("href"), undefined, ctx.project)
       if (inApp) el.setAttribute("href", inApp)
@@ -482,6 +483,14 @@ function walk(node: ParentNode, ctx: WalkContext) {
           el.setAttribute("href", imageUrl)
           el.setAttribute("title", target.display)
           localPath = target.filePath!
+        } else if (target.filePath && isLocalHtmlFile(target.filePath)) {
+          // An HTML page stays a LINK: the server serves it as a sandboxed page, so the browser showing
+          // Frizz opens it — in a tab, with its own context menu and modifier clicks — rather than the
+          // desktop opener handing it to whichever browser the OS calls the default. `data-local-path`
+          // is for the drag-out alone; the click handler leaves an anchor to the browser.
+          el.setAttribute("href", localFileHref(target.filePath, ctx.project))
+          el.setAttribute("title", target.display)
+          htmlPath = target.filePath
         } else {
           // Don't turn a filesystem path into a bogus localhost URL or inert code. The app-wide
           // same-origin click handler sends this explicit action to the server, which realpath-gates
@@ -543,12 +552,13 @@ function walk(node: ParentNode, ctx: WalkContext) {
       if (name === "href" && !isLinkDestination(attr.value)) el.removeAttribute(attr.name)
     }
     // Minted, so set LAST: the loop above is what strips a `data-local-path` an author hand-wrote, and
-    // these always describe the file the element really opens. A picture is the only thing that
-    // carries a path outside the button branch, as an `<img>` or as a link to one.
+    // these always describe the file the element really opens. Only two things carry a path outside
+    // the button branch: a picture, as an `<img>` or as a link to one, and a link to an HTML page.
     if (localPath !== undefined) {
       el.setAttribute("data-local-path", localPath)
       el.setAttribute("data-local-image", "true")
     }
+    if (htmlPath !== undefined) el.setAttribute("data-local-path", htmlPath)
     // The frame around a picture is ours too, and its classes are set outright; `el` stays the image.
     // Block prose only — see sanitize's `block`. An `<img>` that reaches this line is a local one.
     if (tag === "img" && block) frameImage(el)

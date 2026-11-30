@@ -231,7 +231,9 @@ export function App() {
       {/* NO FIXED CHROME IN EITHER TOP CORNER. Identity, settings, reload and both quota chips used to
           be a bar pinned to the upper-left, a screen's width from the column they describe; they are
           the StatusRow along the top of the prompt box now (Sidebar.tsx, and FirstTaskView's centered
-          first-task box on a brand-new project). Everything flows; the PAGE is the one and only scroll
+          first-task box on a brand-new project). While the project rail shows, settings and reload stand
+          at its foot instead (ProjectRail.tsx RailFoot, 2026-11-30): the rail is fixed to the window's
+          left edge, so the gear stops moving with the column. Everything flows; the PAGE is the one and only scroll
           container — a tall card simply runs off both edges. On a phone none of it renders at all: the
           project and the way to settings are already in the mobile nav bar. */}
       {/* (The old fixed "New thread" pill moved INTO the sidebar's top — one entry point, same modal

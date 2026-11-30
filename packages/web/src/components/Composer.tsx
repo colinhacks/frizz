@@ -734,8 +734,10 @@ export function Composer({
           spellCheck={false}
           style={textareaBox}
           // `flex-1` on the page: the textarea's snapped height is its basis, and it grows to fill the
-          // page, so a tap anywhere on the blank page below the prompt lands in it.
-          className={`relative block w-full resize-none bg-transparent ${typeClass} text-fg outline-none placeholder:text-faint scrollbar-none disabled:opacity-60 ${page ? "flex-1" : ""}`}
+          // page, so a tap anywhere on the blank page below the prompt lands in it. `overscroll-contain`
+          // on a phone: the bar's long draft scrolls inside its box and stops at its end, rather than
+          // panning the page under the keyboard (lib/touchPanGuard).
+          className={`relative block w-full resize-none bg-transparent ${typeClass} text-fg outline-none placeholder:text-faint scrollbar-none disabled:opacity-60 ${page ? "flex-1" : ""} ${phone ? "overscroll-contain" : ""}`}
         />
       </div>
     )
@@ -758,7 +760,9 @@ export function Composer({
     if (page) {
       return (
         <div ref={phoneRootRef} data-phone-composer="page" className={`flex min-h-0 flex-1 flex-col ${keyboardInset > 0 ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-none">
+          {/* `overscroll-contain`: a long prompt's scroll stops at its end rather than panning the page
+              under the keyboard (lib/touchPanGuard). */}
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scrollbar-none">
             {/* The menu's anchor is the LINE the `/` is on, not this page-tall column: anchored on the
                 column it had no room below and opened above the page's top edge, over the header. An
                 invisible copy of the prose up to the `/`, laid out exactly as the textarea's, says where
