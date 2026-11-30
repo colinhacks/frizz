@@ -1,9 +1,7 @@
-import { useQuery } from "@tanstack/react-query"
 import { Check } from "lucide-react"
 import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
-import { rpc } from "../api/rpc.ts"
-import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { CONSOLE_SCOPE, hasAllProjects, type PhoneScope } from "../lib/phoneScope.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
@@ -35,18 +33,6 @@ const ROW_ICON = 34
 
 /** The phone folder's inset at the list's 34px, the tile's: 1 + 3 + 11.5 + 3 + 11.5 + 3 + 1. */
 const ROW_FOLDER_INSET = 3
-
-/**
- * The rail's counts, under the rail's key: one poll feeds the rail on a board, every tile on the grid
- * and these rows. Shared by both places that draw the list.
- */
-export function useProjectCounts() {
-  return useQuery({
-    queryKey: ["projectsRailCounts"],
-    queryFn: () => rpc.projectsRailCounts(),
-    refetchInterval: 5_000,
-  })
-}
 
 /**
  * The rows: All projects first (once there are two open projects for it to gather), then every project.
@@ -235,7 +221,7 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
             project's row centres its numbers on a name and a path, they rode 1.75px above it (measured
             2026-11-19, 393px wide: 91.75 against 93.5). */}
         <span className="flex min-w-0 flex-1 items-baseline gap-3">
-          <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-fg">All projects</span>
+          <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-fg">{CONSOLE_LABEL}</span>
           <RowAsks asks={asks} />
         </span>
         {current ? <CurrentCheck /> : null}

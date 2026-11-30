@@ -16,15 +16,16 @@
 // databases opened. Answering a list request by opening forty projects is exactly the cost lazy
 // activation exists to avoid. (The server does open them all in the background about a second after
 // boot — server/tenant-prime.ts — but on its own clock, never on a request's.)
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode, type RefObject } from "react"
 import { Ellipsis, Loader2, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useNavigate } from "react-router"
 import { useSnapshot } from "valtio"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
-import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { useIsMobile } from "../lib/mobile.ts"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { cellShift, edgeScrollVelocity, moveItem, nearestCell, rowNeighbour, type CellSlot } from "../lib/railReorder.ts"
 import { showToast, store } from "../store.ts"
 import { AddProjectDialog } from "./AddProjectDialog.tsx"
@@ -33,7 +34,7 @@ import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
 import { ProjectSquare, projectSquareLabel, railCountsLabel, warmProjectPicker } from "./ProjectRail.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
-import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath, useProjectCounts } from "./MobileProjectRows.tsx"
+import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -334,7 +335,7 @@ function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[
   const shown = projects.filter((p) => !p.stale).sort((a, b) => inPlay(b) - inPlay(a)).slice(0, FOLDER_PROJECTS)
   const split = railCountsLabel(queued, running)
   return (
-    <Tooltip side="top" label={split ? `All projects — ${split}` : "All projects"}>
+    <Tooltip side="top" label={split ? `${CONSOLE_LABEL} — ${split}` : CONSOLE_LABEL}>
       <Link
         to={CONSOLE_PATH}
         data-home-console
@@ -355,7 +356,7 @@ function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[
           {queued + running > 0 ? <TileBadge queued={queued} running={running} /> : null}
         </span>
         <span data-home-console-name className="mt-3 max-w-full truncate text-[12px] leading-[15px] text-fg/90 group-hover/tile:text-fg">
-          All projects
+          {CONSOLE_LABEL}
         </span>
       </Link>
     </Tooltip>
@@ -665,10 +666,7 @@ export function ProjectGrid() {
     // A picker that throws is still a machine without a working picker.
     onError: (error) => setFallback({ reason: error instanceof Error ? error.message : String(error) }),
   })
-  const { data, isPending, error } = useQuery({
-    queryKey: ["projectsList"],
-    queryFn: () => rpc.projectsList(),
-  })
+  const { data, isPending, error } = useProjectsList()
   // The rail's poll, under the rail's key: one request feeds the rail on a board, every tile here and the
   // All projects tile's total.
   const counts = useProjectCounts()

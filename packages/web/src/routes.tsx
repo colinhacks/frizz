@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from "react"
 import { useSnapshot } from "valtio"
-import { useQuery } from "@tanstack/react-query"
 import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useParams, useRevalidator, useRouteError } from "react-router"
 import { App } from "./App.tsx"
 import { RootErrorPage } from "./components/ErrorBoundary.tsx"
@@ -19,7 +18,7 @@ import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjects
 import { useConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useIsMobile } from "./lib/mobile.ts"
 import { phoneHome, rememberedPhoneScope } from "./lib/phoneScope.ts"
-import { rpc } from "./api/rpc.ts"
+import { useProjectsList } from "./lib/projectsQueries.ts"
 
 // THE ROUTE TREE — and, more to the point, the LAYOUT that outlives a navigation.
 //
@@ -232,7 +231,7 @@ function GridRoute() {
  * project removed since it was remembered falls back instead of opening a board that is not there.
  */
 function PhoneHome() {
-  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const registry = useProjectsList()
   const [remembered] = useState(rememberedPhoneScope)
   if (registry.data === undefined && !registry.isError) return null
   const to = registry.data ? phoneHome(registry.data, remembered) : null
@@ -294,7 +293,7 @@ function ConsoleRoute() {
   // for that, through PROJECTS_HREF so the kept home becomes the grid and a bare `/` does not forward back
   // here. The registry's own list, not the Console's open projects: a project the server has not opened
   // yet is still a project.
-  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const registry = useProjectsList()
   if (registry.data?.length === 0) return <Navigate to={PROJECTS_HREF} replace />
   if (!ready) return null
   return <App key="@console" />
