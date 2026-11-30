@@ -179,7 +179,8 @@ test("the project rail sits under the Settings scrim", { skip: !url, timeout: 12
   try {
     await page.goto(url!, { waitUntil: "networkidle2" })
     await page.waitForSelector('nav[aria-label="Projects"]')
-    await page.click('[data-status-row] button[aria-label="Settings"]')
+    // With the rail showing, its foot holds the gear (ProjectRail.tsx RailFoot), not the status row.
+    await page.click("[data-rail-settings]")
     await page.waitForSelector('[role="dialog"][aria-label="Settings"]')
     await settle(500)
     const top = await page.evaluate(() => {

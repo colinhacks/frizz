@@ -2,6 +2,11 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useEffect } from "react"
 import { useLocation } from "react-router"
 import { rpc } from "../api/rpc.ts"
+import { innerPath, isConsolePath } from "./base-path.ts"
+import { useMediaQuery } from "./mediaQuery.ts"
+import { useIsMobile } from "./mobile.ts"
+import { isGridAddress } from "./router.ts"
+import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
 
 /**
  * The last answer the server gave, so the FIRST paint can be the right one.
@@ -68,4 +73,60 @@ export function useProjectRailVisible(): boolean {
     if (fromServer !== undefined) writeMirror(fromServer === true)
   }, [fromServer])
   return fromServer === undefined ? readMirror() : fromServer === true
+}
+
+/**
+ * The width the rail stands at: the complement of its own `max-[800px]:hidden`, which Tailwind 4 compiles
+ * to `@media (width < 800px)`. Spelled as a query so the status row can ask the same question in script.
+ * Change the two together.
+ */
+export const RAIL_WIDTH_QUERY = "(min-width: 800px)"
+
+/**
+ * Does this ROUTE draw the rail, given that it is on? Two pages hide it while it stays mounted
+ * (routes.tsx RootLayout keeps it in a `display: none` wrapper there, so leaving the page does not
+ * rebuild it):
+ *   · the `/` grid, which IS the rail, larger: every project's square with its queue badge. A column of
+ *     the same squares beside it says everything twice. Which addresses are the grid is
+ *     lib/router.ts `isGridAddress`.
+ *   · a phone's full-screen thread page, which had no rail when it was a route of its own.
+ * A pure function of the location, so a test can ask it without a router.
+ */
+export function routeShowsRail(pathname: string, search: string, phone: boolean): boolean {
+  const onPhoneThreadPage = phone && !isConsolePath(pathname) && parseStandaloneThreadPath(innerPath(pathname)) !== null
+  return !isGridAddress(pathname, search) && !onPhoneThreadPage
+}
+
+/**
+ * Is the rail drawn on THIS page: turned on, and not hidden by the route (`routeShowsRail`)? RootLayout
+ * reads it to show the rail and reserve its column, and `useProjectRailShowing` below starts from it, so
+ * the layout and the rail's foot cannot disagree about whether the rail is there.
+ */
+export function useProjectRailOnPage(): boolean {
+  const on = useProjectRailVisible()
+  const phone = useIsMobile()
+  const { pathname, search } = useLocation()
+  return on && routeShowsRail(pathname, search, phone)
+}
+
+/**
+ * Is the rail ON SCREEN right now, and therefore holding Settings and reload?
+ *
+ * `useProjectRailVisible` above answers whether the operator TURNED IT ON. The rail is also hidden by
+ * the route (`useProjectRailOnPage`: the `/` grid, a phone's thread page), below 800px, and on every
+ * phone (ProjectRail.tsx), and the status row above the prompt box has to know the difference: from
+ * 2026-11-30 the gear and the reload button stand at the rail's foot while the rail shows, and in the
+ * status row whenever it does not, so neither is ever drawn twice or nowhere. The rail and the row both
+ * read this one hook, so they cannot disagree about which of them is holding the two.
+ *
+ * THE ROUTE COUNTS. RootLayout keeps the rail MOUNTED on the grid, only hidden, so an answer that
+ * ignored the route left the rail's foot mounted there too, and with it the reload button's portaled
+ * panel: a restart-failure card opened at the rail followed the operator onto the grid when they
+ * clicked the house (pullfrog on #102, 2026-11-30). Asking the route unmounts the foot on those pages.
+ */
+export function useProjectRailShowing(): boolean {
+  const onPage = useProjectRailOnPage()
+  const phone = useIsMobile()
+  const wide = useMediaQuery(RAIL_WIDTH_QUERY)
+  return onPage && !phone && wide
 }
