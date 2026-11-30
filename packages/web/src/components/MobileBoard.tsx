@@ -460,7 +460,7 @@ function WorkingSection({ id, label, count, children }: { id: string; label: str
       <div
         data-mobile-section-header
         className="sticky z-10 flex items-baseline gap-1.5 border-b border-border/70 px-4 pb-1.5 pt-2.5 backdrop-blur-[20px] backdrop-saturate-150"
-        style={{ top: `calc(${HEADER_PX}px + env(safe-area-inset-top))`, background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
+        style={{ top: UNDER_HEADER, background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
       >
         <h2 className="m-0 text-[13px] font-medium text-muted">{label}</h2>
         <span className="text-[12.5px] font-medium tabular-nums text-faint">{count}</span>
@@ -497,7 +497,12 @@ const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[
 // its bottom by the same sum, so its last row scrolls clear of the bar.
 const BAR_SLOTS_PX = 49
 const BAR_PX = BAR_SLOTS_PX + 1
-const HEADER_PX = 56 + 1
+// THE HEADER'S MEASURE: a 56px row and a hairline under it, below the status bar's inset. The header's
+// row is drawn at this height, the list pads its top by the sum, and a Working section's header sticks at
+// it, so the three cannot drift apart (mobileStickySections.e2e.test.ts checks the painted edges agree).
+const HEADER_ROW_PX = 56
+const HEADER_PX = HEADER_ROW_PX + 1
+const UNDER_HEADER = `calc(${HEADER_PX}px + env(safe-area-inset-top))`
 
 /**
  * A tab of the bar: its icon over a 10.5px label, the open one in the foreground, the rest muted. Its
@@ -662,7 +667,7 @@ export function MobileBoard() {
           top of the viewport, and no headless shot has that inset — so this is a defect no screenshot
           here can show and every real device would. */}
       <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]`}>
-        <div className="flex h-[56px] items-center gap-0.5 pr-0.5">
+        <div className="flex items-center gap-0.5 pr-0.5" style={{ height: HEADER_ROW_PX }}>
           {allDone ? (
             <button
               type="button"
@@ -714,7 +719,7 @@ export function MobileBoard() {
         data-mobile-board-list={listKey}
         className="flex min-h-dvh flex-col"
         style={{
-          paddingTop: `calc(${HEADER_PX}px + env(safe-area-inset-top))`,
+          paddingTop: UNDER_HEADER,
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
         }}
       >
