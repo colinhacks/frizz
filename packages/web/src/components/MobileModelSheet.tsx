@@ -19,6 +19,7 @@ import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
+import { handleDialogEscape } from "../lib/selectOverlay.ts"
 
 // THE PHONE'S MODEL AND EFFORT PICKER — a bottom sheet in place of the desktop's grid popover.
 //
@@ -131,6 +132,8 @@ export function MobileModelSheet({
         <RadixDialog.Content
           data-mobile-model-sheet
           aria-describedby={undefined}
+          // Escape closes this sheet and not the new-thread page or drawer it opened from.
+          onEscapeKeyDown={handleDialogEscape}
           // Focus nothing on open (a focused row would draw a ring the tap did not ask for), and give it
           // back to nobody on close: returning it to the prompt would raise the keyboard again.
           onOpenAutoFocus={(event) => event.preventDefault()}

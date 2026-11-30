@@ -5,6 +5,7 @@ import { useNavigate } from "react-router"
 import { rpc } from "../api/rpc.ts"
 import { projectHref } from "../lib/base-path.ts"
 import { Z_DIALOG } from "../lib/layers.ts"
+import { handleDialogEscape } from "../lib/selectOverlay.ts"
 
 /**
  * ADD A PROJECT BY TYPING ITS FOLDER. The fallback, not the front door: it opens when the machine has
@@ -48,6 +49,8 @@ export function AddProjectDialog({
         <RadixDialog.Content
           aria-modal="true"
           aria-describedby={undefined}
+          // Escape closes this dialog and not a drawer under it.
+          onEscapeKeyDown={handleDialogEscape}
           className={`fixed left-1/2 top-1/2 ${Z_DIALOG} w-[460px] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none`}
         >
           <RadixDialog.Title className="mb-1 text-[14px] font-medium">
