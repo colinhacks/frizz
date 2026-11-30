@@ -752,7 +752,8 @@ test("a durable Update & Restart reports its build as it runs, and only then dra
     import { registerProjectLaunchDelegate, projectLaunchOwnerTokenFromEnvironment, projectLaunchTargetFromEnvironment } from ${JSON.stringify(projectLaunchUrl)}
     const target = projectLaunchTargetFromEnvironment(process.env); const token = projectLaunchOwnerTokenFromEnvironment(process.env)
     const delegate = registerProjectLaunchDelegate(target, token)
-    process.send?.({ type: "frizz-ready", pid: delegate.pid, processStart: delegate.processStart, port: Number(process.env.FRIZZ_DEV_PORT), bootId: "progress-" + process.pid })
+    // A callback, so a child restored as the test closes the supervisor cannot crash on a closed channel.
+    process.send?.({ type: "frizz-ready", pid: delegate.pid, processStart: delegate.processStart, port: Number(process.env.FRIZZ_DEV_PORT), bootId: "progress-" + process.pid }, () => {})
     const stop = () => { delegate.release(); process.exit(0) }
     process.on("SIGTERM", stop); process.on("disconnect", stop); setInterval(() => {}, 1000)
   `)
