@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { ExternalLink, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
+import { useBoard } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
@@ -75,7 +76,12 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
   const dismiss = useBackDismiss(onClose)
   // The way out to the repository, the desktop dropdown's other row (ProjectCrumb), on every project's
   // sheet: the card names its github.com repo (ProjectCard.githubRepo), host-strict as the desktop's.
-  const githubRepo = project.githubRepo ?? null
+  // A card names it only once the server has opened the project, and the list this card came from may be
+  // older than that: the server announces the opening (projects-changed.ts), but only to the streams open
+  // when it goes out, and a tab switching to that project can attach after it. The board in view carries
+  // the same repo from the same project, so its sheet reads it there when the card has none.
+  const board = useBoard()
+  const githubRepo = project.githubRepo ?? (board?.projectSlug === project.slug ? board.githubRepo : undefined) ?? null
   return (
     <MobileBottomSheet title={`${project.name} actions`} onRequestClose={() => dismiss()} dataAttr="data-mobile-project-sheet">
       <div className="flex items-center gap-3 px-[18px] pb-2.5 pt-1">

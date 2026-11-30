@@ -99,6 +99,30 @@ test("the phone header names the project, and its sheet opens the project's GitH
     await longPress(plain.slug)
     assert.equal(await page.$(GITHUB), null)
 
+    // THE BOARD IN VIEW, ON A LIST OLDER THAN ITS OPENING. The announcement above goes to the streams open
+    // when it is sent, and a tab switching to a project can attach to that project's stream after it went
+    // out. Its sheet reads the board's own repo then: every list this page reads arrives without repos.
+    const stale = await browser.newPage()
+    stale.on("pageerror", (e) => errors.push(String(e)))
+    await stale.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await stale.evaluateOnNewDocument(() => {
+      const real = window.fetch.bind(window)
+      window.fetch = async (input, init) => {
+        const response = await real(input, init)
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input)
+        if (!/\/rpc\/projectsList\b/.test(url)) return response
+        const body = (await response.clone().json()) as { result?: { githubRepo?: string }[] }
+        for (const card of body.result ?? []) delete card.githubRepo
+        return new Response(JSON.stringify(body), { status: response.status, headers: response.headers })
+      }
+    })
+    await stale.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
+    await stale.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "other-thing", { timeout: 10_000 })
+    await stale.click("[data-mobile-board-title]")
+    await stale.waitForSelector(GITHUB, { visible: true })
+    assert.equal(await stale.$eval(GITHUB, (a) => a.getAttribute("href")), `https://github.com/${longRepo}`)
+    await stale.close()
+
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
