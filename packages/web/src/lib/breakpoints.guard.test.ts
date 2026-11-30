@@ -3,7 +3,7 @@ import { globSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 import { compile } from "tailwindcss"
-import { COLUMNS_QUERY, SPLIT_QUERY, STACKED_QUERY, THEME_BREAKPOINTS, WIDE_QUERY } from "./breakpoints.ts"
+import { COLUMNS_QUERY, PHONE_QUERY, SPLIT_QUERY, STACKED_QUERY, THEME_BREAKPOINTS, WIDE_QUERY } from "./breakpoints.ts"
 
 // lib/breakpoints.ts is the app's one layout ladder, and styles.css's `@theme` is the same ladder for the
 // classes. Nothing but this file makes the two agree, and nothing but this file stops a class from
@@ -53,11 +53,18 @@ for (const [candidate, name, query] of [
 // A query is written once, in lib/breakpoints.ts: a string elsewhere that opens with a width or height
 // condition (`(min-width: …`, `(width < …`) is a band asked about by hand, which is how ui/Sheet's drawer
 // came to disagree with the layout by a pixel. Tests, fixtures and mockups set their own viewports.
-const QUERY_LITERAL = /[`"']\(\s*(?:(?:min|max)-(?:width|height)\s*:|(?:width|height)\s*[<>])/
+// The condition is caught wherever it sits in the query, not only first (`${PHONE_LANDSCAPE_QUERY},
+// (max-width: 800px)` is the same bug), and only with a length after it, which a comparison in code
+// (`if (width < 500)`) does not have.
+const QUERY_LITERAL = /\(\s*(?:(?:min|max)-(?:width|height)\s*:|(?:width|height)\s*[<>]=?)\s*(?:\d*\.?\d+|\$\{[^}]+\})\s*(?:px|r?em)\s*\)/
 
 test("no media query outside lib/breakpoints.ts spells a width of its own", () => {
-  assert.ok(QUERY_LITERAL.test("`(min-width: ${SPLIT_MIN_PX}px)`") && QUERY_LITERAL.test('"(width < 800px)"'), "the pattern catches a hand-written query")
-  assert.ok(!QUERY_LITERAL.test('"(prefers-reduced-motion: reduce)"') && !QUERY_LITERAL.test("`(pointer: coarse)`"), "and leaves other media features alone")
+  for (const caught of ["`(min-width: ${SPLIT_MIN_PX}px)`", '"(width < 800px)"', '"(width>=1200px)"', '"(max-height: 500px)"', "`${PHONE_LANDSCAPE_QUERY}, (max-width: 800px)`", '"(pointer: coarse) and (max-width: 40rem)"']) {
+    assert.ok(QUERY_LITERAL.test(caught), `the pattern catches ${caught}`)
+  }
+  for (const spared of ['"(prefers-reduced-motion: reduce)"', "`(pointer: coarse)`", "if (width < 500) return", "({ width: 1, height: 1 })", "max-width: 720px"]) {
+    assert.ok(!QUERY_LITERAL.test(spared), `the pattern leaves ${spared} alone`)
+  }
   const offenders: string[] = []
   for (const file of globSync("**/*.{ts,tsx}", { cwd: src })) {
     if (file.endsWith("lib/breakpoints.ts") || /\.test\.tsx?$/.test(file) || /fixture|mockup|-kit\./.test(file)) continue
@@ -66,6 +73,14 @@ test("no media query outside lib/breakpoints.ts spells a width of its own", () =
     })
   }
   assert.deepEqual(offenders, [], "these lines write a width into a media query; import the band's query from lib/breakpoints.ts")
+})
+
+// The stylesheet's own half: a hand-written `@media` that asks a width or height is the phone's query,
+// which no `--breakpoint-*` can say (mobile.guard.test.ts counts its two blocks), or a band the ladder
+// does not hold.
+test("no stylesheet `@media` asks a width but the phone's", () => {
+  const queries = stylesheets.flatMap((css) => [...css.matchAll(/@media\s+([^{]+?)\s*\{/g)].map(([, query]) => query))
+  assert.deepEqual(queries.filter((query) => /width|height/.test(query) && query !== PHONE_QUERY), [], "a width belongs in @theme as a `--breakpoint-*`, used through its variant")
 })
 
 test("a drawer turns modal at the stacked band's own line, not a width of its own", () => {

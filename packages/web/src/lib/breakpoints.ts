@@ -25,8 +25,8 @@
 // 800px` gives `columns:` as `(width >= 800px)` and `max-columns:` as `(width < 800px)`. The stacked rules
 // were `max-[800px]:`, which Tailwind v4 compiles to the same `(width < 800px)`, so they ended at 799 and
 // the columns begin at exactly 800. Each band a `matchMedia` must agree with has its query here too
-// (STACKED_QUERY, SPLIT_QUERY, WIDE_QUERY), in the same range syntax, and the guard test compiles the
-// class and compares, so no call site writes a width into a query of its own.
+// (STACKED_QUERY, COLUMNS_QUERY, SPLIT_QUERY, WIDE_QUERY), in the same range syntax, and the guard test
+// compiles the class and compares, so no call site writes a width into a query of its own.
 //
 // Tailwind's own `sm` (40rem), `md` (48rem) and `xl` (80rem) are left as they are and are not part of
 // this ladder: they are rem, so they move with the browser's default font size where these do not, and
