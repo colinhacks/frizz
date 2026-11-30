@@ -16,19 +16,20 @@ export interface TimeoutAt {
 
 export interface TimeoutAtClock {
   now: () => number
-  setTimer: (fn: () => void, ms: number) => { unref?(): unknown }
-  clearTimer: (timer: never) => void
+  setTimer: (fn: () => void, ms: number) => unknown
+  clearTimer: (timer: unknown) => void
 }
 
 const realClock: TimeoutAtClock = {
   now: () => Date.now(),
-  setTimer: (fn, ms) => setTimeout(fn, ms),
-  clearTimer: (timer) => clearTimeout(timer),
+  // Unref'd, like every deadline here: a pending one never holds the process open.
+  setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+  clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 }
 
-/** Runs `fn` once the wall clock reaches `dueMs`. The timer is unref'd, like every deadline here. */
+/** Runs `fn` once the wall clock reaches `dueMs`. */
 export function setTimeoutAt(dueMs: number, fn: () => void, clock: TimeoutAtClock = realClock): TimeoutAt {
-  let timer: ReturnType<TimeoutAtClock["setTimer"]> | null = null
+  let timer: unknown = null
   let cancelled = false
   const arm = (): void => {
     timer = clock.setTimer(() => {
@@ -37,13 +38,12 @@ export function setTimeoutAt(dueMs: number, fn: () => void, clock: TimeoutAtCloc
       timer = null
       fn()
     }, Math.max(1, dueMs - clock.now()))
-    timer.unref?.()
   }
   arm()
   return {
     cancel() {
       cancelled = true
-      if (timer) clock.clearTimer(timer as never)
+      if (timer !== null) clock.clearTimer(timer)
       timer = null
     },
   }
