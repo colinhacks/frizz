@@ -203,3 +203,56 @@ test("a failure card opened at the rail does not follow the operator onto the / 
     await browser.close()
   }
 })
+
+// NO DEAD SPACE IN THE RAIL'S COLUMN (lib/railControls.ts RAIL_HIT_*). A pointer anywhere from the window's
+// top edge to its bottom edge, at any x in the column, is over a control: beside a square, in the gap
+// between two, across a hairline, between reload and the gear. The one place allowed to hit nothing is the
+// band's own empty space under its last square, which is no gap between targets. Asked of the hit test
+// (elementFromPoint), the question the browser answers for a click.
+test("every point in the rail's column between its controls hits one of them", { skip: !boardUrl, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${boardUrl}/`)
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  const browser = await launchHeadless({ protocolTimeout: 60_000 })
+  try {
+    await api.mutate("settingsSet", { ...settings, projectRail: true })
+    const { page, errors } = await open(browser, 1440, 900)
+    await page.goto(boardUrl!, { waitUntil: "networkidle2" })
+    await page.waitForSelector('[data-restart-frizz="rail"] button')
+    const scan = await page.evaluate(() => {
+      const nav = document.querySelector('nav[aria-label="Projects"]')!
+      const column = nav.getBoundingClientRect()
+      const targets = [...nav.querySelectorAll<HTMLElement>("a, button")]
+      const squares = targets.filter((el) => el.closest(".frizz-rail-scroll"))
+      const lastSquare = squares[squares.length - 1]!.getBoundingClientRect()
+      const add = nav.querySelector('button[aria-label="Add a project"]')!.getBoundingClientRect()
+      const misses: string[] = []
+      const narrow: string[] = []
+      for (let y = 0; y < innerHeight; y++) {
+        const hits = [column.left + 0.5, column.left + 8, column.left + column.width / 2, column.right - 9, column.right - 1.5]
+          .map((x) => document.elementFromPoint(x, y)?.closest("a, button") ?? null)
+        const center = hits[2]
+        if (!center) {
+          // The band's empty space: below the last square's reach (6px of padding) and above the add button's (12px).
+          if (!(y >= lastSquare.bottom + 6 && y < add.top - 12)) misses.push(`y=${y}`)
+        } else if (hits.some((hit) => hit !== center)) narrow.push(`y=${y}`)
+      }
+      // Each control still owns its own square: the hit at its center is itself.
+      const owns = targets.every((el) => {
+        const r = el.getBoundingClientRect()
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("a, button") === el
+      })
+      return { targets: targets.length, misses, narrow, owns }
+    })
+    assert.ok(scan.targets >= 5, "the rail draws its head, squares, add, reload and the gear")
+    assert.deepEqual(scan.misses, [], "no dead rows between the rail's controls")
+    assert.deepEqual(scan.narrow, [], "each control spans the column's full width")
+    assert.equal(scan.owns, true, "each control is what its own center hits")
+    assert.deepEqual(errors, [])
+    await page.close()
+  } finally {
+    await api.mutate("settingsSet", settings)
+    await browser.close()
+  }
+})

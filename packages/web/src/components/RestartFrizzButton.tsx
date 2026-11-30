@@ -20,7 +20,7 @@ import {
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { showToast, store } from "../store.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { RAIL_ACTION, RAIL_ICON } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
@@ -374,7 +374,7 @@ export function RestartActionButton({
   onClick: () => void
 }) {
   const rail = placement === "rail"
-  const square = rail ? RAIL_ACTION : STATUS_ROW_ACTION
+  const square = rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
   if (preparing) {
     return (
       <button
@@ -713,7 +713,11 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
     // PANEL_ARROW_GEOMETRY.markCentre points the arrow.
     //
     // On the rail the square is a full 40px with no trim, so the ring fits inside it and needs no margin.
-    <div className={control.preparing && placement === "row" ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    //
+    // On the rail the wrapper takes the button's hit area too (lib/railControls.ts RAIL_HIT_RELOAD): when
+    // there is nothing to install the button takes no pointer, and the popover saying so opens on the
+    // wrapper's hover, which would otherwise stop at the square.
+    <div className={placement === "rail" ? `relative ${RAIL_HIT_RELOAD}` : control.preparing ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <RestartActionButton
         update={control.update}
         busy={control.busy}

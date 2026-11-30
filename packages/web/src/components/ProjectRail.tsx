@@ -20,7 +20,7 @@ import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railRe
 import { AddProjectDialog } from "./AddProjectDialog.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
-import { RAIL_ACTION, RAIL_ICON } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON } from "../lib/railControls.ts"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 
@@ -362,7 +362,7 @@ export function RailLink({
         }}
         // Native image-drag would fight the pointer drag.
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
-        className={`group relative flex h-10 w-full items-center justify-center outline-none ${
+        className={`group relative flex h-10 w-full items-center justify-center outline-none ${RAIL_HIT_SQUARE} ${
           held ? "z-10 cursor-grabbing" : ""
         }`}
         style={{
@@ -798,7 +798,7 @@ export function ProjectRail() {
           aria-label="Projects"
           aria-current={onGrid ? "page" : undefined}
           data-rail-home
-          className={RAIL_ACTION}
+          className={`${RAIL_ACTION} ${RAIL_HIT_HEAD}`}
         >
           <House size={RAIL_ICON} />
         </Link>
@@ -816,7 +816,9 @@ export function ProjectRail() {
         data-overflowing={overflowing || undefined}
         // `pb-1.5` absorbs the last square's queue badge (5px below its square): without it the badge
         // extends the scroll height, which the bottom fade reads as "there is more" and dims the square.
-        className="frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pb-1.5"
+        // `-mt-2.5 pt-2.5` starts the band at the hairline, so the first square's hit area reaches it
+        // (lib/railControls.ts RAIL_HIT_SQUARE); the stylesheet masks the padding.
+        className="frizz-rail-scroll -mt-2.5 flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pt-2.5 pb-1.5"
       >
         {pinned.map((project, index) => (
           <RailLink
@@ -857,7 +859,7 @@ export function ProjectRail() {
           // slot in the same list rather than a control bolted under it. Dotted and not dashed: at 40px
           // a dashed border resolves into four long strokes that read as a frame, where dots read as
           // "nothing here yet" — which is what it is.
-          className="mt-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50"
+          className={`${RAIL_HIT_ADD} relative mt-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50`}
         >
           <Plus size={16} />
         </button>
@@ -902,7 +904,7 @@ function RailFoot() {
             aria-label="Settings"
             data-rail-settings
             onClick={() => (store.showSettings = true)}
-            className={RAIL_ACTION}
+            className={`${RAIL_ACTION} ${RAIL_HIT_GEAR}`}
           >
             <SettingsIcon size={RAIL_ICON} aria-hidden="true" />
           </button>
