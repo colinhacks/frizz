@@ -234,9 +234,7 @@ function main(): void {
     }
     // A request from the agent (session/request_permission): remembered until a client answers it, so a
     // client that died holding the card can be replaced by one that gets the request again (below).
-    if (message.id !== undefined && message.method !== undefined) {
-      pendingFromChild.set(String(message.id), { line, queued: client === null })
-    }
+    if (message.id !== undefined && message.method !== undefined) pendingFromChild.set(String(message.id), line)
     toClient(line)
   }
 
@@ -244,7 +242,9 @@ function main(): void {
   // delivered to a client that then died (a restart with a card open) would otherwise wait forever:
   // the daemon only replays what it QUEUED while detached, and this one was delivered. On attach, any
   // entry that is not already in the queue is sent again, so the new runtime raises the card afresh.
-  const pendingFromChild = new Map<string, { line: string; queued: boolean }>()
+  // The queue itself says which: a flag set beside it went stale the moment `toClient` could queue with
+  // a client still set (one that is no longer `writable`), and sent that request twice.
+  const pendingFromChild = new Map<string, string>()
 
   // ---- client -> child ----------------------------------------------------------------------------
   const readClientLine = (line: string): void => {
@@ -313,10 +313,7 @@ function main(): void {
       // Flush everything the agent said while nobody was listening, in order, before live traffic —
       // then re-send any agent request an earlier client took delivery of and never answered.
       for (const line of queuedLines) sock.write(`${line}\n`)
-      for (const entry of pendingFromChild.values()) {
-        if (!entry.queued) sock.write(`${entry.line}\n`)
-        entry.queued = false
-      }
+      for (const line of pendingFromChild.values()) if (!queuedLines.includes(line)) sock.write(`${line}\n`)
     } catch {}
     queuedLines = []
     queuedBytes = 0
@@ -330,9 +327,10 @@ function main(): void {
       armIdleExit()
     }
     // A client DETACHES by ending its half (the bridge's close() ends stdin), and reads on until this side
-    // closes. From its FIN until `close`, every write here fails asynchronously, so the lines the agent
-    // says in between were lost: neither delivered nor queued, a tool call missing from a turn adopted
-    // across a restart (acp-bridge.test.ts, CI 2026-11-30). Detach at the FIN: they queue for the next.
+    // closes. From its FIN until `close`, every write here fails asynchronously, and the first one destroys
+    // the socket with whatever was still buffered for that client: lines neither delivered nor queued, a
+    // tool call missing from a turn adopted across a restart (acp-bridge.test.ts, CI 2026-11-30). Detach
+    // at the FIN: what was buffered drains to the client reading on, and what follows queues for the next.
     sock.on("end", drop)
     sock.on("close", drop)
     sock.on("error", drop)
