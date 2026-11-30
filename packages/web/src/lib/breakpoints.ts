@@ -24,7 +24,9 @@
 // HOW TAILWIND READS A NAME, which is why each value is the band's FIRST width: `--breakpoint-columns:
 // 800px` gives `columns:` as `(width >= 800px)` and `max-columns:` as `(width < 800px)`. The stacked rules
 // were `max-[800px]:`, which Tailwind v4 compiles to the same `(width < 800px)`, so they ended at 799 and
-// the columns begin at exactly 800. So `matchMedia("(min-width: 1200px)")` asks exactly what `split:` does.
+// the columns begin at exactly 800. Each band a `matchMedia` must agree with has its query here too
+// (STACKED_QUERY, SPLIT_QUERY, WIDE_QUERY), in the same range syntax, and the guard test compiles the
+// class and compares, so no call site writes a width into a query of its own.
 //
 // Tailwind's own `sm` (40rem), `md` (48rem) and `xl` (80rem) are left as they are and are not part of
 // this ladder: they are rem, so they move with the browser's default font size where these do not, and
@@ -78,6 +80,8 @@ export const STACKED_QUERY = `(width < ${COLUMNS_MIN_PX}px)`
  * specified 50/50 wins, and the mismatch shrinks to nothing by 1440.
  */
 export const SPLIT_MIN_PX = 1200
+/** `split:` as a query, spelled as Tailwind compiles it; the guard test compiles `split:` and compares. */
+export const SPLIT_QUERY = `(width >= ${SPLIT_MIN_PX}px)`
 
 /**
  * WHERE THE BOARD'S PANE IS THREE COLUMNS (maintainer 2026-11-06, "4C"): the sidebar's minimum 300, the
@@ -85,6 +89,8 @@ export const SPLIT_MIN_PX = 1200
  * show the rail. lib/threadPane.ts has what happens on either side of it.
  */
 export const WIDE_MIN_PX = 1360
+/** `wide:` as a query, spelled as Tailwind compiles it; the guard test compiles `wide:` and compares. */
+export const WIDE_QUERY = `(width >= ${WIDE_MIN_PX}px)`
 
 /**
  * Every `--breakpoint-*` the stylesheet's `@theme` declares, by name, in px. The guard test holds

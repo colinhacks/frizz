@@ -3,7 +3,7 @@ import { globSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 import { compile } from "tailwindcss"
-import { STACKED_QUERY, THEME_BREAKPOINTS } from "./breakpoints.ts"
+import { SPLIT_QUERY, STACKED_QUERY, THEME_BREAKPOINTS, WIDE_QUERY } from "./breakpoints.ts"
 
 // lib/breakpoints.ts is the app's one layout ladder, and styles.css's `@theme` is the same ladder for the
 // classes. Nothing but this file makes the two agree, and nothing but this file stops a class from
@@ -36,12 +36,37 @@ async function compiledQuery(candidate: string): Promise<string> {
   return query
 }
 
-test("STACKED_QUERY is exactly the query `max-columns:` compiles to", async () => {
-  assert.equal(await compiledQuery("max-columns:hidden"), STACKED_QUERY)
+// Every query a `matchMedia` asks is the one its class compiles to, string for string: the stacked band
+// opens a drawer as a modal (ui/Sheet), the split gates a file click beside the thread (StandaloneThreadPage,
+// ThreadPane, lib/threadPane.ts), and the wide band stands the pane's rail (lib/threadPane.ts).
+for (const [candidate, name, query] of [
+  ["max-columns:hidden", "STACKED_QUERY", STACKED_QUERY],
+  ["split:block", "SPLIT_QUERY", SPLIT_QUERY],
+  ["wide:block", "WIDE_QUERY", WIDE_QUERY],
+] as const) {
+  test(`${name} is exactly the query \`${candidate.split(":")[0]}:\` compiles to`, async () => {
+    assert.equal(await compiledQuery(candidate), query)
+  })
+}
+
+// A query is written once, in lib/breakpoints.ts: a string elsewhere that opens with a width or height
+// condition (`(min-width: …`, `(width < …`) is a band asked about by hand, which is how ui/Sheet's drawer
+// came to disagree with the layout by a pixel. Tests, fixtures and mockups set their own viewports.
+const QUERY_LITERAL = /[`"']\(\s*(?:(?:min|max)-(?:width|height)\s*:|(?:width|height)\s*[<>])/
+
+test("no media query outside lib/breakpoints.ts spells a width of its own", () => {
+  assert.ok(QUERY_LITERAL.test("`(min-width: ${SPLIT_MIN_PX}px)`") && QUERY_LITERAL.test('"(width < 800px)"'), "the pattern catches a hand-written query")
+  assert.ok(!QUERY_LITERAL.test('"(prefers-reduced-motion: reduce)"') && !QUERY_LITERAL.test("`(pointer: coarse)`"), "and leaves other media features alone")
+  const offenders: string[] = []
+  for (const file of globSync("**/*.{ts,tsx}", { cwd: src })) {
+    if (file.endsWith("lib/breakpoints.ts") || /\.test\.tsx?$/.test(file) || /fixture|mockup|-kit\./.test(file)) continue
+    readFileSync(`${src}/${file}`, "utf8").split("\n").forEach((line, i) => {
+      if (!/^\s*(\/\/|\/\*|\*)/.test(line) && QUERY_LITERAL.test(line)) offenders.push(`${file}:${i + 1}`)
+    })
+  }
+  assert.deepEqual(offenders, [], "these lines write a width into a media query; import the band's query from lib/breakpoints.ts")
 })
 
-// A drawer is a modal where the layout is stacked, and nowhere else: until 2026-11-30 its query was a
-// separate `(max-width: 800px)`, so a window exactly 800 wide drew the two columns AND a modal drawer.
 test("a drawer turns modal at the stacked band's own line, not a width of its own", () => {
   const sheet = readFileSync(`${src}/components/ui/Sheet.tsx`, "utf8")
   const built = /const NARROW_DRAWER_QUERY = (`[^`]*`)/.exec(sheet)?.[1]

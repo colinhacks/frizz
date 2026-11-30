@@ -13,7 +13,7 @@ import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { prefs } from "../lib/prefs.ts"
 import { ProjectScope } from "../lib/projectScope.tsx"
-import { SPLIT_MIN_PX } from "../lib/breakpoints.ts"
+import { SPLIT_QUERY } from "../lib/breakpoints.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
@@ -246,7 +246,7 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
   // the window past the wide line unfolded takes the room away, and an open file with it.
   useEffect(() => {
     if (!railRoom) return
-    const split = window.matchMedia?.(`(min-width: ${SPLIT_MIN_PX}px)`)
+    const split = window.matchMedia?.(SPLIT_QUERY)
     if (!split) return
     const apply = () => { store.splitFileViewer = split.matches }
     apply()

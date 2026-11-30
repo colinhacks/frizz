@@ -6,7 +6,7 @@ import { rpc } from "../api/rpc.ts"
 import { displayTitle } from "../groups.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
 import { setFaviconBadge } from "../lib/faviconBadge.ts"
-import { SPLIT_MIN_PX } from "../lib/breakpoints.ts"
+import { SPLIT_QUERY } from "../lib/breakpoints.ts"
 import { prefs } from "../lib/prefs.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { trackQueueDock } from "../lib/queueDockInset.ts"
@@ -55,7 +55,7 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
   // clicks; a panel already open stays (its layout degrades gracefully, and yanking it on resize
   // would lose the reader's place).
   useEffect(() => {
-    const wide = window.matchMedia?.(`(min-width: ${SPLIT_MIN_PX}px)`)
+    const wide = window.matchMedia?.(SPLIT_QUERY)
     if (!wide) return
     const apply = () => { store.splitFileViewer = wide.matches }
     apply()

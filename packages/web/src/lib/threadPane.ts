@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { proxy } from "valtio"
 import { closeDrawersById, showInPane, store } from "../store.ts"
-import { SPLIT_MIN_PX, WIDE_MIN_PX } from "./breakpoints.ts"
+import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
 import { prefersReducedMotion } from "./sheet.ts"
 
 // THE ONE-THREAD PANE (maintainer 2026-11-06: "we may just be optimized for only showing one card on the
@@ -139,12 +139,13 @@ export function sendAndNext(canSend: boolean, submit: () => void): void {
 // AT 1360PX AND WIDER THE PANE IS THREE COLUMNS (maintainer 2026-11-06, "4C"): the sidebar's minimum 300,
 // the thread's 720 and the rail's 340 add up to exactly 1360, so from there on nothing has to be put away
 // to show the rail. Narrower, the sidebar and the rail cannot both stand beside a thread, and only full
-// screen brings the rail back. The width is the ladder's `wide` band, WIDE_MIN_PX in lib/breakpoints.ts.
+// screen brings the rail back. The width is the ladder's `wide` band in lib/breakpoints.ts, asked below
+// as its WIDE_QUERY.
+
 // The thread's MINIMUM in the three columns, at every Thread width setting: the cap the setting raises is
 // lib/fullLayout.ts THREAD_WIDTH_PX, and a wider cap moves this line nowhere (ThreadPane.tsx PaneLayout).
 export const PANE_THREAD_PX = 720
 export const PANE_SIDEBAR_MAX_PX = 480
-const WIDE_QUERY = `(min-width: ${WIDE_MIN_PX}px)`
 
 // One MediaQueryList for every caller, as lib/mobile.ts keeps for the phone breakpoint.
 let wideMedia: MediaQueryList | null = null
@@ -205,10 +206,9 @@ export function setPaneRailShown(next: boolean): void {
   })
 }
 
-// THE RAIL HAS ROOM BESIDE A THREAD FROM THE SPLIT WIDTH UP (lib/breakpoints.ts SPLIT_MIN_PX), as on /full: with the
+// THE RAIL HAS ROOM BESIDE A THREAD FROM THE SPLIT WIDTH UP (lib/breakpoints.ts SPLIT_QUERY), as on /full: with the
 // sidebar beside them only at the three columns' width, full screen from here. Narrower, nothing stands
 // beside the thread, so there is nothing to show or hide.
-const SPLIT_QUERY = `(min-width: ${SPLIT_MIN_PX}px)`
 let splitMedia: MediaQueryList | null = null
 const splitListeners = new Set<() => void>()
 function subscribeSplit(callback: () => void): () => void {
