@@ -12,7 +12,7 @@ import { Dialog } from "./ui/Dialog.tsx"
 // tab the browser keeps ⌘1–⌘9 and ⌘,, and the sheet leaves them off and says why at its foot), and whether
 // the project rail is on screen.
 //
-// The shared Dialog (ui/Dialog.tsx): the app's centred modal, its header, its ×, its scrim, its layer, and
+// The shared Dialog (ui/Dialog.tsx): the app's centered modal, its header, its ×, its scrim, its layer, and
 // its Escape, which it answers itself and stops there, so a drawer under it stays open.
 //
 // The keys are keycaps, the transcript's `<kbd>` (styles.css `.md-body kbd`): panel fill, a strong hairline
@@ -64,7 +64,7 @@ export function ShortcutSheetBody({ context, onClose }: { context: ShortcutConte
                         <span aria-hidden="true" className="flex items-center gap-1">
                           {chordKeys(chord, context.mac).map((key) => (
                             <kbd key={key} className={KEYCAP}>
-                              {/* The cap band, not the line box, is what `items-center` centres: as a line box the
+                              {/* The cap band, not the line box, is what `items-center` centers: as a line box the
                                   glyphs rode 0.62px low in the face, every one of ⌘ ⌥ ⇧ ⏎ ↑ K I ? alike (sans,
                                   measured 2026-11-30). The rail's monogram has the same fix (ProjectRail.tsx). */}
                               <span style={CAP_BAND}>{key}</span>

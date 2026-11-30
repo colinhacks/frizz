@@ -116,7 +116,7 @@ export function Tooltip({
  * paint to their edges within a pixel, so the ink gap is the margin plus the two side bearings: measured
  * 2026-11-30 from canvas ink edges (sans, 11px label), 7.39px ("Hide sidebar ⌘\") to 7.92px ("Open
  * fullscreen ⌘\"), about two and a half word spaces, which reads as a footnote to the label rather than
- * more of it. The two cap bands' centres sit 0.18px apart, under the device grid, so the hint takes the
+ * more of it. The two cap bands' centers sit 0.18px apart, under the device grid, so the hint takes the
  * label's baseline and no nudge.
  */
 export function KeyHint({ keys, className = "ml-1.5 text-[0.955em]" }: { keys: string; /** Its margin and size, which a caller replaces whole: two `ml-*` on one element is a coin flip. */ className?: string }) {
