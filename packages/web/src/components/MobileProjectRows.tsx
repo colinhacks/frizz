@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, Plus } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -129,12 +129,21 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
  * (router `pickerOnAnotherScreen`). A phone-sized window ON the Frizz machine (a narrow window, a device
  * emulator) gets the native panel, which is right in front of its operator and beats typing a path. The
  * one case the server cannot tell apart is an SSH port-forward from a phone, loopback at both ends: the
- * panel opens on a screen nobody is watching. So while the picker is out the row stays live and says so,
- * and a second tap opens the dialog.
+ * panel opens on a screen nobody is watching. So once the picker has been out for PICK_STALLED_MS the row
+ * says so, and a second tap opens the dialog at any point.
  *
  * Not drawn under read and answer: the server refuses `projectPick` and `projectAdd` to such a session
  * (remote-gate.ts), so the row could only end in a refusal.
  */
+/**
+ * How long a pick stays unanswered before the row says it went to the computer. Not at once: every tap from
+ * a real phone is a round trip that ends in `unavailable`, and saying "on the computer running Frizz" for
+ * its length told the phone a panel had opened there when none had (colinhacks/frizz#101 review). 1.5s
+ * clears a relay round trip on a slow mobile connection, and a pick still pending after it is a panel on
+ * that screen. A panel nobody watches loses nothing by the wait: a second tap opens the dialog meanwhile.
+ */
+export const PICK_STALLED_MS = 1_500
+
 function MobileAddProjectRow() {
   const readAndAnswerHost = useReadAndAnswerHost()
   const [fallback, setFallback] = useState<{ reason?: string } | null>(null)
@@ -154,8 +163,17 @@ function MobileAddProjectRow() {
     // A picker that throws is still a machine without a working picker, as on the rail and the grid.
     onError: (error) => setFallback((open) => open ?? { reason: error instanceof Error ? error.message : String(error) }),
   })
+  const [stalled, setStalled] = useState(false)
+  useEffect(() => {
+    if (!pick.isPending) return
+    const timer = setTimeout(() => setStalled(true), PICK_STALLED_MS)
+    return () => {
+      clearTimeout(timer)
+      setStalled(false)
+    }
+  }, [pick.isPending])
   if (readAndAnswerHost) return null
-  const choosing = pick.isPending && !fallback
+  const choosing = stalled && pick.isPending && !fallback
   return (
     <li>
       <button
