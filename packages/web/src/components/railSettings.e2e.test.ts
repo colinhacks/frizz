@@ -283,12 +283,16 @@ test("a click just under the head's hairline goes to the house, however far the 
     const { page, errors } = await open(browser, 1440, 900)
     await page.goto(boardUrl!, { waitUntil: "networkidle2" })
     await page.waitForSelector('[data-restart-frizz="rail"] button')
-    // The band has to scroll. A stack with few projects gets a shorter window instead of more projects.
-    const spare = await page.evaluate(() => {
+    // The band has to scroll. A stack with few projects gets a shorter window instead of more projects,
+    // stepped down until the band overflows: a band that does not overflow reports its own height as its
+    // scrollHeight, so the room its squares leave cannot be read off it in one go.
+    const overflow = () => page.evaluate(() => {
       const band = document.querySelector(".frizz-rail-scroll")!
-      return band.clientHeight - band.scrollHeight
+      return band.scrollHeight - band.clientHeight
     })
-    if (spare > -60) await page.setViewport({ width: 1440, height: 900 - spare - 60 })
+    for (let height = 900; height >= 240 && (await overflow()) < 60; height -= 20) {
+      await page.setViewport({ width: 1440, height })
+    }
     await page.waitForFunction(() => {
       const band = document.querySelector(".frizz-rail-scroll")!
       return band.scrollHeight - band.clientHeight >= 60
@@ -334,6 +338,53 @@ test("a click just under the head's hairline goes to the house, however far the 
       assert.deepEqual(scan.narrow, [], `scrolled to ${scroll}: each control spans the column's full width`)
       assert.equal(scan.owns, true, `scrolled to ${scroll}: each control is what its own center hits`)
     }
+    assert.deepEqual(errors, [])
+    await page.close()
+  } finally {
+    await api.mutate("settingsSet", settings)
+    await browser.close()
+  }
+})
+
+// ONE CONTROL IN TWO PLACES: crossing 800px swaps the rail's copy of the update control for the row's, and
+// the click and its failure belong to neither copy (RestartFrizzButton.tsx updateSession), so a failure card
+// on screen moves with the control instead of vanishing with the copy that raised it.
+test("a failure card moves with the update control across 800px, both ways", { skip: !boardUrl, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${boardUrl}/`)
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  const browser = await launchHeadless({ protocolTimeout: 60_000 })
+  try {
+    await api.mutate("settingsSet", { ...settings, projectRail: true })
+    const { page, errors } = await open(browser, 1000, 800, true)
+    const card = () => page.evaluate(() => {
+      const r = [...document.querySelectorAll('[role="alert"]')].find((el) => el.textContent?.startsWith("Update failed"))?.getBoundingClientRect()
+      return r ? { left: r.left, top: r.top } : null
+    })
+    const button = (placement: "rail" | "row") => page.evaluate((selector) => {
+      const r = document.querySelector(selector)?.getBoundingClientRect()
+      return r && r.width > 0 ? { right: r.right, bottom: r.bottom } : null
+    }, `[data-restart-frizz="${placement}"] button`)
+    await page.goto(boardUrl!, { waitUntil: "networkidle2" })
+    await page.waitForSelector('[data-restart-frizz="rail"] button')
+    await page.click('[data-restart-frizz="rail"] button')
+    await page.mouse.move(700, 300)
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some((el) => el.textContent?.startsWith("Update failed")), { timeout: 5_000 })
+    const atRail = await card()
+    assert.ok(atRail && atRail.left > (await button("rail"))!.right, "the card opens to the right of the rail's reload")
+
+    await page.setViewport({ width: 760, height: 800 })
+    await page.waitForSelector('[data-restart-frizz="row"] button')
+    await page.waitForFunction(() => document.querySelector('[data-restart-frizz="rail"]') === null)
+    const atRow = await card()
+    assert.ok(atRow, "the card is still up once the row holds the control")
+    assert.ok(atRow.top > (await button("row"))!.bottom, "and it hangs below the row's reload")
+
+    await page.setViewport({ width: 1000, height: 800 })
+    await page.waitForSelector('[data-restart-frizz="rail"] button')
+    const back = await card()
+    assert.ok(back && back.left > (await button("rail"))!.right, "and back at the rail's foot it opens to the right again")
     assert.deepEqual(errors, [])
     await page.close()
   } finally {
