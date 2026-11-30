@@ -407,12 +407,15 @@ export function MobileModelSheet({
           )}
           {listedMore.length > 0 && !query && (
             <>
+              {/* The chevron is the label's handle, so it sits close: lucide's 16px chevron paints 8px of
+                  its box, so a 2px gap draws 6.6px of ink from "models" (gap-2 drew 12.6px, and the chevron
+                  read as a separate control). Measured in sans at 14px, 2026-12-01. */}
               <button
                 type="button"
                 aria-expanded={moreOpen}
                 data-mobile-model-more={group.id}
                 onClick={() => setExpandedMore((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
-                className="flex min-h-[44px] w-full items-center gap-2 px-[18px] text-left active:bg-hover"
+                className="flex min-h-[44px] w-full items-center gap-0.5 px-[18px] text-left active:bg-hover"
               >
                 <span className="min-w-0 truncate text-[14px] text-muted">{group.moreLabel ?? "Other models"}</span>
                 <ChevronDown aria-hidden size={16} className={`shrink-0 text-muted transition-transform ${moreOpen ? "rotate-180" : ""}`} />
