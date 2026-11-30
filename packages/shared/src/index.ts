@@ -5384,7 +5384,7 @@ export function hasStandingQuestion(t: { readonly questions?: readonly { readonl
 }
 
 // Moved here from web/src/groups.ts (which re-exports it) on 2026-09-30 so the SERVER can count a
-// project's asks for the phone's projects list with the rule the board's "N need you" uses.
+// project's asks for the phone's projects list with the rule the phone board's tab badges use.
 // A thread "needs action" when it is genuinely waiting on the human — and ONLY once the agent has
 // actually come to rest on that wait. A mid-turn thread is still working; surfacing it as a card
 // gives an empty "no ask" card because the ask text lands only when the turn ends. These sort to top.
@@ -5460,8 +5460,8 @@ export function needsAction(t: ThreadView): boolean {
 
 /**
  * An ASK on the board: a queue row (the Rested/Active section, or the pinned shelf the phone folds into
- * the top of it) that is waiting on the human by `needsAction`. The phone board's "N need you" and the
- * phone projects list's accent count are both this, so the two cannot disagree. Narrower than
+ * the top of it) that is waiting on the human by `needsAction`. The phone board's Pinned and Projects tab
+ * badges and the phone projects list's accent counts are all this, so they cannot disagree. Narrower than
  * `queuedThread`, which also counts a rested handoff that asks nothing.
  */
 export function boardAskThread(t: ThreadView): boolean {
@@ -7748,17 +7748,12 @@ export type GithubBatchResult = z.infer<typeof GithubBatchResult>
 // A one-thread status change ships one ThreadView, not the whole ~310KB board — that is the byte win.
 
 // Board-level (non-thread) fields, diffed as a unit and shipped only when they change (BoardDelta.meta).
-export const BoardMeta = z.object({
-  projectDir: z.string(),
-  projectName: z.string(),
-  projectLabel: z.string(),
-  errors: z.array(z.string()),
-  warnings: z.array(z.string()),
-  // Structured mirror of `errors` (see BoardErrorItem), diffed + shipped with the rest of the board
-  // meta so the repair affordance survives a delta (not just the connect keyframe). Optional for the
-  // same pre-restart back-compat reason as on BoardSnapshot.
-  errorItems: z.array(BoardErrorItem).optional(),
-})
+// EVERY field of the snapshot but its threads, by construction. It was a hand-kept list until 2026-11-30,
+// and the three fields the snapshot gained after it (`githubRepo`, `projectSlug`, `homeDir`) never joined:
+// a page already open never heard that its project was renamed, and kept drawing it over an address that
+// answered 404. `errorItems` is normalized to [] in the meta (delta.ts metaOf) so the repair affordance
+// survives a delta, not just the connect keyframe.
+export const BoardMeta = BoardSnapshot.omit({ threads: true })
 export type BoardMeta = z.infer<typeof BoardMeta>
 
 // Keyed per-thread delta. `upserts` are COMPLETE ThreadViews for threads whose serialization changed (or
@@ -7851,6 +7846,7 @@ export * from "./fence-head.ts"
 export * from "./drainable-worker.ts"
 export * from "./interactions.ts"
 export * from "./launch-prefix.ts"
+export * from "./local-file-kind.ts"
 export * from "./receipt-bus.ts"
 export * from "./relay-protocol.ts"
 export * from "./shell-writes.ts"
@@ -8470,8 +8466,8 @@ export type ProjectCard = z.infer<typeof ProjectCard>
  * projects list. A project absent from the map has no board open on this server — no badge, not a zero.
  *
  * `asks` is the phone's number, not the rail's: the threads waiting on a human ANSWER (`boardAskThread`,
- * the board header's "N need you"), a subset of `queued` that leaves out rested handoffs. The phone's
- * projects list draws it in the accent; the desktop rail does not read it.
+ * the rule the phone's Pinned and Projects tab badges count with), a subset of `queued` that leaves out
+ * rested handoffs. The phone's projects list draws it in the accent; the desktop rail does not read it.
  */
 export const ProjectRailCounts = z.object({
   queued: z.number().int().nonnegative(),

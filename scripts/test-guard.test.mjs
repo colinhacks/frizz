@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { reconcile } from "./lib/test-guard-reconcile.mjs";
+import { reconcile } from "./test-guard/reconcile.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
