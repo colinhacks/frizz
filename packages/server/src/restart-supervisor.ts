@@ -26,6 +26,7 @@ import {
   parseLocalHost,
   unlistedHostName,
   rejectWebSocketUpgrade,
+  VOUCHED_HEADER,
   type LocalAuthorityPolicy,
 } from "./local-origin.ts"
 import { ATTACHMENT_BAD_PAYLOAD, ATTACHMENT_INVALID_JSON, ATTACHMENT_MAX_BODY_BYTES, storeAttachment } from "./attachment-intake.ts"
@@ -221,8 +222,13 @@ function proxyHeaders(
   for (const name of FORWARDED_HEADERS) delete headers[name]
   // The browser could not stamp this one (see RestartSupervisorProxy.vouchesSameOrigin), and the
   // proxy has already checked what the stamp would have proved. Supply it so the child's own
-  // missing-Origin rules keep working instead of refusing the app's every read.
-  if (vouchSameOrigin) headers["sec-fetch-site"] = "same-origin"
+  // missing-Origin rules keep working instead of refusing the app's every read, and say it was
+  // supplied, so the child can ask an RPC read for the board's own header too (local-origin.ts).
+  delete headers[VOUCHED_HEADER]
+  if (vouchSameOrigin) {
+    headers["sec-fetch-site"] = "same-origin"
+    headers[VOUCHED_HEADER] = "1"
+  }
   delete headers.connection
   return headers
 }
@@ -573,9 +579,11 @@ export class RestartSupervisorProxy {
    * never fires for it; a plain-http one is in the same boat as a LAN address and needs the vouch.
    *
    * What this gives up, stated plainly: on an exposed board a cross-site GET carries no Origin and no
-   * Fetch Metadata, so it is indistinguishable from the app's own read and is allowed. The response is
-   * still opaque to the caller (no CORS), Frizz's GET procedures are reads, and every mutation is a POST
-   * — which a browser always stamps with an Origin, and which is therefore still refused.
+   * Fetch Metadata, so it looks like the app's own request. The response is still opaque to the caller
+   * (no CORS), and every mutation is a POST, which a browser always stamps with an Origin and which is
+   * therefore still refused. An RPC read is the one GET that also has to carry the board's own
+   * RPC_CALL_HEADER (local-origin.ts sameOriginVouchHolds), because some reads start a process: until
+   * 2026-11-30 an `<img>` on any page could start one on a LAN board.
    */
   private vouchesSameOrigin(req: IncomingMessage): boolean {
     if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) return false

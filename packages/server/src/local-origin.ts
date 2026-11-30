@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { isIP } from "node:net"
 import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
+import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared/routes"
 
 // Frizz deliberately binds its control plane to loopback. These are the only browser authorities the
 // product serves; DNS names that merely begin with "localhost" and alternate 127/8 spellings are not
@@ -67,6 +68,25 @@ export interface LocalAuthorityPolicy {
    * about who called, and Frizz refuses them until the operator names the somebody.
    */
   publicOrigin?: string
+}
+
+/**
+ * The launcher's mark on a request it vouched `Sec-Fetch-Site: same-origin` for because the browser could
+ * send no Fetch Metadata (restart-supervisor.ts vouchesSameOrigin). Any copy a client sent is removed
+ * before the launcher forwards, so only the launcher can set it. The server lets a vouched request read an
+ * RPC only when the board's own RPC_CALL_HEADER rides with it (app.ts).
+ */
+export const VOUCHED_HEADER = "x-frizz-vouched"
+
+/**
+ * May a request with no Origin, which says `Sec-Fetch-Site: same-origin`, have what it asks for?
+ *
+ * Yes when the browser said so itself. When the launcher said so for it, an RPC read also has to carry
+ * RPC_CALL_HEADER, which no page on another site can set without a preflight: that is the one difference
+ * left between the board's own read and an `<img>` some other page points at the same URL.
+ */
+export function sameOriginVouchHolds(request: { path: string; vouched: boolean; rpcCall: boolean }): boolean {
+  return !request.vouched || !request.path.startsWith(`${FRIZZ_ROUTE_PREFIX}/rpc/`) || request.rpcCall
 }
 
 /**
