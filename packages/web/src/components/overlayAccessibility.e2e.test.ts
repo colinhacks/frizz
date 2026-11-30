@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { MOBILE_MAX_PX } from "../lib/mobile.ts"
+import { PHONE_MAX_PX } from "../lib/breakpoints.ts"
 
 // Opt-in because this drives a real Frizz server and Chrome. Normal unit runs record the regression
 // without requiring a listener; local/live verification supplies a disposable URL and session rows.
@@ -87,7 +87,7 @@ test("Escape unwinds nested subagent drawers without dismissing their session, o
       return store.drawers.filter((drawer: { closing?: boolean }) => !drawer.closing).length === n
     }, {}, n)
     for (const [width, font] of [[1440, "sans"], [390, "sans"], [1440, "mono"], [390, "mono"]] as const) {
-      const desktop = width > MOBILE_MAX_PX
+      const desktop = width > PHONE_MAX_PX
       await page.setViewport({ width, height: 900 })
       if (desktop) {
         // THE PANE FIRST: the board's own link shows the thread in its pane, and a sub-agent opened from
@@ -112,7 +112,7 @@ test("Escape unwinds nested subagent drawers without dismissing their session, o
       await page.goto(`${sheetRoute}?thread=${nestedThreadSlug}`, { waitUntil: "domcontentloaded" })
       // Wait for the board to have drawn this thread with its live children. The desktop rail lists
       // each sub-agent as its own row (`data-subagent-parent`); the PHONE board (MobileBoard, below
-      // MOBILE_MAX_PX) deliberately draws no sub-agent rows — one row per thread, a "· N agents" count
+      // PHONE_MAX_PX) deliberately draws no sub-agent rows — one row per thread, a "· N agents" count
       // in their place — so there the thread's own row is the board's evidence. Either way the drill
       // under test is the TRANSCRIPT's Agent card below, which both widths render.
       await page.waitForSelector(desktop
