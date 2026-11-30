@@ -21,8 +21,13 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // which must outlive it, so `useProjectSheet` keeps the project's actions mounted until the next project
 // replaces them, and the sheet is only their list.
 
-/** The thread sheet's row (MobileThreadActionsSheet ROW_CLASS), so the phone's two action sheets read alike. */
-const ROW_CLASS = "flex min-h-[50px] w-full items-center gap-[14px] px-[18px] text-left text-[15.5px] leading-[21px] text-fg outline-none transition-colors active:bg-hover focus-visible:bg-hover disabled:opacity-45"
+/**
+ * The thread sheet's row (MobileThreadActionsSheet ROW_CLASS), so the phone's two action sheets read alike —
+ * less its color, which each row names: `text-fg` and an appended `text-danger` are one property, and the
+ * stylesheet's order, not the class list's, decides which wins. It was `text-fg`, and Delete drew white.
+ */
+const ROW_BASE = "flex min-h-[50px] w-full items-center gap-[14px] px-[18px] text-left text-[15.5px] leading-[21px] outline-none transition-colors active:bg-hover focus-visible:bg-hover disabled:opacity-45"
+const ROW_CLASS = `${ROW_BASE} text-fg`
 
 /**
  * The sheet's opener and the element to render for it. Read-and-answer sessions get no sheet at all: the
@@ -85,7 +90,7 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
           Rename
         </button>
         {actions.remove ? (
-          <button type="button" data-mobile-project-delete className={`${ROW_CLASS} text-danger`} onClick={() => dismiss(actions.remove!)}>
+          <button type="button" data-mobile-project-delete className={`${ROW_BASE} text-danger`} onClick={() => dismiss(actions.remove!)}>
             <Trash2 size={19} className="shrink-0" aria-hidden />
             Delete project
           </button>
