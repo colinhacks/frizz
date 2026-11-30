@@ -28,7 +28,7 @@ import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
-import { usePageViewScroll } from "../lib/pageViewScroll.ts"
+import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { Z_CHROME } from "../lib/layers.ts"
 import { isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -626,11 +626,15 @@ export function MobileBoard() {
     spaNavigate(queueDestination("/status/archived"))
   }
   const selectTab = (next: Tab) => {
-    if (statusView) leaveStatus()
     setOpenSwipe(null)
     setTabState(next)
-    // A tab is a different list: it starts at its top, and so does a tab picked again.
-    window.scrollTo({ top: 0, left: 0, behavior: "auto" })
+    // A tab is a different list: it starts at its top, and so does a tab picked again. Leaving a status
+    // list, the tab lands once the Back arrives (lib/pageViewScroll): scrolling here first would land while
+    // the status list is still on screen, which would keep that 0 as its own place for a Forward.
+    if (statusView) {
+      landNextViewAtTop()
+      leaveStatus()
+    } else window.scrollTo({ top: 0, left: 0, behavior: "auto" })
   }
 
   const workingRows = useMemo(() => [...lists.running, ...lists.snoozed, ...recent], [lists.running, lists.snoozed, recent])

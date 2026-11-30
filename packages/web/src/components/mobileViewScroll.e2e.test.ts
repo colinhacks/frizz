@@ -81,6 +81,15 @@ test("each phone list keeps its own scroll offset across the Done list and Back"
     await page.click('[data-mobile-tab="queue"]')
     await list("queue")
     near(await scrollY(), 0, "the Queue tab picked from the Done list")
+    // …and the Done list kept its own place for a Forward: the tab's landing did not overwrite it.
+    await page.goForward()
+    await list("all-done")
+    near(await scrollY(), 150, "Forward to the Done list after a tab was picked from it")
+
+    // The Working tab, picked from the Done list, is a tab picked again: its top, not its old place.
+    await page.click('[data-mobile-tab="working"]')
+    await list("working")
+    near(await scrollY(), 0, "the Working tab picked from the Done list")
 
     assert.deepEqual(errors, [])
   } finally {

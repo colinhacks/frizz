@@ -32,6 +32,15 @@ function keep(entry: string, view: string, y: number): void {
   if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value as string)
 }
 
+// Set by a caller whose own navigation must start the next view at its top even when it is a Back (a tab
+// tapped from a status list), and spent by the next change of view.
+let topNext = false
+
+/** Start the next view the page shows at its top, whatever it kept. */
+export function landNextViewAtTop(): void {
+  topNext = true
+}
+
 /**
  * Where the page lands when it starts showing `view`: the offset `entry` kept for it when the reader came
  * back to that entry by Back or Forward (`popped`) and it still showed this view, and otherwise the top.
@@ -83,7 +92,8 @@ export function usePageViewScroll(view: string): void {
       return
     }
     if (previous.view === view) return
-    scrollPageTo(viewLanding(kept.get(entry), view, popped.current))
+    scrollPageTo(topNext ? 0 : viewLanding(kept.get(entry), view, popped.current))
     popped.current = false
+    topNext = false
   }, [entry, view, navigation])
 }
