@@ -33,6 +33,16 @@ export function awaitingStatesNothing(fence: { body: string; hints: readonly Awa
 }
 const SILENT_HINT_KINDS: ReadonlySet<AwaitingHint["kind"]> = new Set(["status", "needs_input", "for"])
 
+/** …AND A CARD DRAWN WITH NO THREAD STATES ONLY WHAT ITS FENCE CARRIES (maintainer 2026-11-30, of the same
+ *  sentence: "That card would basically never show up. Is that the case now?"). A kept sign-off's card has
+ *  no thread behind it (ChatView Message), so the sub-agents and shells its fence names draw no rows, and a
+ *  handoff written above a fence that named only those still drew a heading over AWAITING_NO_PROSE once
+ *  the thread had moved on. Without a thread, the prose, the `title:`, the steps and the watched refs are
+ *  everything the card can say, so with none of them it draws nothing. */
+export function awaitingBareWithoutThread(fence: { body: string; hints: readonly AwaitingHint[] }): boolean {
+  return awaitingProseBlock(fence.body) === null && !fence.hints.some((h) => h.kind === "title" || h.kind === "step") && prWatchRefs(fence.hints).length === 0
+}
+
 /** The awaiting card's KIND (TranscriptCard's KindLabel, the small line over the title) — on every awaiting
  *  card that is not a shell-only rest or a steps card. It was the card's TITLE until 2026-10-13, and a LAST
  *  RESORT one: true of every park on the board and specific to none, so a fence that wrote its own `title:`
