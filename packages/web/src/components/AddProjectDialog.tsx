@@ -133,7 +133,7 @@ export function AddProjectDialog({
   })
   const error = add.error instanceof Error ? add.error.message : add.error ? String(add.error) : null
   // Under a finger both answers split the footer at 44px, the target ui/Dialog gives its ×.
-  const button = "rounded-md px-3 py-1.5 text-[12.5px] outline-none disabled:opacity-50 phone:min-h-[44px] phone:flex-1 phone:text-[15px]"
+  const button = "rounded-md px-3 py-1.5 text-[12.5px] outline-none disabled:opacity-50 phone:min-h-[44px] phone:flex-1 phone:text-[15px] phone:leading-5"
 
   return (
     <Dialog
@@ -167,7 +167,7 @@ export function AddProjectDialog({
             form={formId}
             data-dialog-default
             disabled={add.isPending || path.trim().length === 0}
-            className={`${button} flex items-center justify-center gap-1.5 border border-accent-fill bg-accent-fill font-medium text-on-accent hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60`}
+            className={`${button} flex items-center justify-center gap-1.5 bg-accent-fill font-medium text-on-accent hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60`}
           >
             {add.isPending && <Loader2 size={12} className="animate-spin" />}
             {proposed ? "Add it" : "Add project"}
