@@ -20,7 +20,8 @@ import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRo
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
-import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
+import { sessionIndicatorFor } from "./Sidebar.tsx"
+import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
@@ -610,14 +611,8 @@ export function MobileBoard() {
     if (pin) restoreReaderPin(pin)
   }, [rows, listKey])
 
-  const identity = projectIdentity(board)
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
-  // The Console's name comes from the path, not its board: the merged board waits for every project's first
-  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came.
-  const boardTitle = onConsole
-    ? CONSOLE_LABEL
-    : identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
   // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
   // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
   // from the first paint and its squares fill in when the registry answers; a project's square waits for
@@ -628,6 +623,13 @@ export function MobileBoard() {
     : scopeProject
       ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
       : null
+  // The Console's name comes from the path, not its board: the merged board waits for every project's first
+  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came. A project's is its own name
+  // (lib/projectName.ts), the one its row on the Projects tab, the new-thread page's title and the desktop
+  // crumb wear. It was the origin's owner/repo, which names the repository rather than the project, so the
+  // header disagreed with the row just tapped and never followed a rename. The repository is a row in the
+  // project's sheet, behind this title (MobileProjectActionsSheet).
+  const boardTitle = onConsole ? CONSOLE_LABEL : (projectDisplayName(scopeProject, board) ?? "Frizz")
   // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
   // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
   // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
