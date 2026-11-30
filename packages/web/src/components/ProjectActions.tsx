@@ -18,7 +18,7 @@
 // board: done from the grid that never mattered, but from the dropdown or the rail it is usually the
 // project on screen. So a rename of the project in view moves the address to the new slug, and a delete of it goes
 // home (`/`), rather than leaving the page on an address that no longer answers.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Fragment, useRef, useState, type ReactNode } from "react"
 import { ImagePlus, Loader2, Pencil, RotateCcw, Trash2, type LucideIcon } from "lucide-react"
 import { useLocation, useNavigate } from "react-router"
@@ -26,6 +26,7 @@ import { slugify, type ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { PROJECT_PREFIX, projectSlug } from "../lib/base-path.ts"
+import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
@@ -135,7 +136,7 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
 export function useCurrentProject(): { project: ProjectCard; home: string | undefined } | null {
   const { pathname } = useLocation()
   const slug = projectSlug(pathname)
-  const list = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const list = useProjectsList()
   if (!slug) return null
   const project = list.data?.find((p) => p.slug === slug)
   return project ? { project, home: homeDirOf(list.data) } : null

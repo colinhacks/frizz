@@ -1,12 +1,11 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
-import { useQuery } from "@tanstack/react-query"
 import { ArrowUpRight, Check, ChevronDown } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 import type { ProjectCard } from "@frizz/shared"
-import { rpc } from "../api/rpc.ts"
 import { projectHref } from "../lib/base-path.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
+import { useProjectsList } from "../lib/projectsQueries.ts"
 import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { useCurrentProject, useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
@@ -81,7 +80,7 @@ function CrumbMenu({
   /** What can be done to the project in view: the menu's last group. */
   actions?: ProjectActions
 }) {
-  const list = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const list = useProjectsList()
   const projects = (list.data ?? []).filter((project) => !project.stale)
   const current = currentSlug ? list.data?.find((project) => project.slug === currentSlug) : undefined
   const label = current?.name ?? name
