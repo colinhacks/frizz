@@ -5384,7 +5384,7 @@ export function hasStandingQuestion(t: { readonly questions?: readonly { readonl
 }
 
 // Moved here from web/src/groups.ts (which re-exports it) on 2026-09-30 so the SERVER can count a
-// project's asks for the phone's projects list with the rule the board's "N need you" uses.
+// project's asks for the phone's projects list with the rule the phone board's tab badges use.
 // A thread "needs action" when it is genuinely waiting on the human — and ONLY once the agent has
 // actually come to rest on that wait. A mid-turn thread is still working; surfacing it as a card
 // gives an empty "no ask" card because the ask text lands only when the turn ends. These sort to top.
@@ -5460,8 +5460,8 @@ export function needsAction(t: ThreadView): boolean {
 
 /**
  * An ASK on the board: a queue row (the Rested/Active section, or the pinned shelf the phone folds into
- * the top of it) that is waiting on the human by `needsAction`. The phone board's "N need you" and the
- * phone projects list's accent count are both this, so the two cannot disagree. Narrower than
+ * the top of it) that is waiting on the human by `needsAction`. The phone board's Pinned and Projects tab
+ * badges and the phone projects list's accent counts are all this, so they cannot disagree. Narrower than
  * `queuedThread`, which also counts a rested handoff that asks nothing.
  */
 export function boardAskThread(t: ThreadView): boolean {
@@ -8467,8 +8467,8 @@ export type ProjectCard = z.infer<typeof ProjectCard>
  * projects list. A project absent from the map has no board open on this server — no badge, not a zero.
  *
  * `asks` is the phone's number, not the rail's: the threads waiting on a human ANSWER (`boardAskThread`,
- * the board header's "N need you"), a subset of `queued` that leaves out rested handoffs. The phone's
- * projects list draws it in the accent; the desktop rail does not read it.
+ * the rule the phone's Pinned and Projects tab badges count with), a subset of `queued` that leaves out
+ * rested handoffs. The phone's projects list draws it in the accent; the desktop rail does not read it.
  */
 export const ProjectRailCounts = z.object({
   queued: z.number().int().nonnegative(),
