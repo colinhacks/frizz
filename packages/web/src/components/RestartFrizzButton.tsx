@@ -74,7 +74,7 @@ export const UPDATE_UNDONE = "Update undone"
 const launcherCopy = (latest: string) =>
   `The npx frizz command has a newer version, ${latest}. Stop Frizz and run npx frizz again to get it.`
 // While an update downloads ahead of its restart (FrizzSupervisorStatus.progress, kind "prepare").
-export const PREPARING_COPY = "Frizz keeps running while this downloads. The restart afterwards takes a few seconds."
+export const PREPARING_COPY = "Frizz keeps running while the update gets ready. The restart afterwards takes a few seconds."
 const undoneCopy = (rejected: string, version: string | undefined) =>
   `Frizz ${rejected} kept stopping after it was installed, so ${version ?? "the version before it"} is running again. The next version will be offered here.`
 

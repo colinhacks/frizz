@@ -18,6 +18,18 @@ import type { RuntimeDownload } from "./runtimes.ts"
 
 export type { BootView, BootViewKind, BootViewStep, RuntimeDownloadChip }
 
+/**
+ * One step of frizz-dev's source build while an update gets ready (src/artifacts.ts reports them).
+ * `startedAt` and `endedAt` are the launcher's clock, so a step's reading is measured where it ran.
+ */
+export interface BootBuildStep {
+  key: string
+  label: string
+  state: "todo" | "live" | "done" | "failed"
+  startedAt?: number
+  endedAt?: number
+}
+
 export interface BootViewInput {
   kind: BootViewKind
   /** The release being installed, for an update. */
@@ -33,6 +45,8 @@ export interface BootViewInput {
   installed?: boolean
   /** For a download ahead of an update: the runtimes it is fetching, in the same shape a boot reports. */
   runtimes?: Partial<Record<"claude" | "codex", BootRuntime>>
+  /** For an update built from source (frizz-dev): its steps, in place of an install and downloads. */
+  build?: BootBuildStep[]
   platform?: NodeJS.Platform
 }
 
@@ -150,6 +164,21 @@ export function bootView(input: BootViewInput): BootView {
   const platform = input.platform ?? process.platform
   const steps: BootViewStep[] = []
   const elapsedMs = Math.max(0, input.now - input.startedAt)
+
+  if (input.kind === "prepare" && input.build) {
+    // A build has no byte counts, and how long tsc takes depends on what changed (2s to 25s), so a
+    // step's reading is the time it has taken rather than a guess at the time it has left.
+    for (const step of input.build) {
+      const ms = step.startedAt === undefined ? undefined : (step.endedAt ?? input.now) - step.startedAt
+      steps.push({
+        key: step.key,
+        label: step.label,
+        state: step.state === "failed" ? "stalled" : step.state,
+        ...(ms !== undefined && step.state !== "todo" ? { note: step.state === "live" ? formatElapsed(ms) : formatStepDuration(ms) } : {}),
+      })
+    }
+    return { kind: "prepare", title: input.version ? `Building ${input.version}` : "Building the update", elapsedMs, steps, openNow: false }
+  }
 
   if (input.kind === "prepare") {
     steps.push({ key: "release", label: "Frizz", ...(input.version ? { version: input.version } : {}), ...(input.installed === false ? { state: "live", note: "installing" } : { state: "done", note: "installed" }) })

@@ -168,6 +168,36 @@ test("an update downloading ahead of its restart: the release installing, then i
   assert.equal(downloading.callout, undefined)
 })
 
+test("an update built from source (frizz-dev): each step with the time it took, or has taken so far", () => {
+  const view = bootView({
+    kind: "prepare",
+    startedAt: NOW - 6_000,
+    now: NOW,
+    progress: null,
+    installed: true,
+    runtimes: {},
+    build: [
+      { key: "capture", label: "Copying the source", state: "done", startedAt: NOW - 6_000, endedAt: NOW - 5_300 },
+      { key: "typecheck", label: "Type-checking", state: "live", startedAt: NOW - 5_300 },
+      { key: "web", label: "Building the web UI", state: "done", startedAt: NOW - 5_300, endedAt: NOW - 3_100 },
+      { key: "runtime", label: "Building the server", state: "failed", startedAt: NOW - 5_300, endedAt: NOW - 4_800 },
+      { key: "finalize", label: "Finishing the build", state: "todo" },
+    ],
+  })
+  assert.equal(view.title, "Building the update")
+  assert.deepEqual(view.steps.map((step) => [step.key, step.state, step.note]), [
+    ["capture", "done", "700ms"],
+    ["typecheck", "live", "5s"],
+    ["web", "done", "2s"],
+    ["runtime", "stalled", "500ms"],
+    ["finalize", "todo", undefined],
+  ])
+  // No install and no downloads: a build replaces both, and nothing can open early.
+  assert.ok(!view.steps.some((step) => step.key === "release"))
+  assert.equal(view.openNow, false)
+  assert.equal(bootView({ kind: "prepare", version: "a1b2c3d", startedAt: NOW, now: NOW, progress: null, installed: true, runtimes: {}, build: [] }).title, "Building a1b2c3d")
+})
+
 test("the status row's chip reads a background download as a share and a time left", () => {
   assert.deepEqual(runtimeDownloadChips({}), [])
   const chips = runtimeDownloadChips({

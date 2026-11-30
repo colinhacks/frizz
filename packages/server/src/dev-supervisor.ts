@@ -31,7 +31,7 @@ import { auditLogPathForStateDir, fileAuditLog } from "./audit.ts"
 import { RestartSupervisorProxy, type RestartResult } from "./restart-supervisor.ts"
 import { log as frizzLog } from "./logging.ts"
 import { BOOT_HARD_TIMEOUT_MS, BOOT_STALL_TIMEOUT_MS, bootIsDownloading, readBootProgress, requestBootOpenNow, type BootRuntime } from "./boot-progress.ts"
-import { bootView, type BootView, type BootViewKind } from "./boot-view.ts"
+import { bootView, type BootBuildStep, type BootView, type BootViewKind } from "./boot-view.ts"
 
 export const DEV_RESTART_DEBOUNCE_MS = 180
 export const DEV_CRASH_STABLE_MS = 5000
@@ -241,11 +241,14 @@ export interface DevSupervisorOptions {
 }
 
 export interface UpdatePrepareProgress {
-  version: string
+  /** The version being prepared, when the launcher can name one. */
+  version?: string
   startedAt: number
   /** The release's own package is on disk (the npm install is over). */
   installed: boolean
   runtimes: Partial<Record<"claude" | "codex", BootRuntime>>
+  /** frizz-dev's source build, step by step, in place of the install and downloads. */
+  build?: BootBuildStep[]
 }
 
 export interface DevSupervisor {
@@ -575,6 +578,8 @@ class Supervisor implements DevSupervisor {
   private restartCompletion: Promise<void> | null = null
   /** Serializes an update candidate with watcher/browser restart requests. */
   private updateChildRunning = false
+  /** frizz-dev's update is building its artifact while the old child serves (updateFromBrowser). */
+  private durableUpdatePreparing = false
   /** A candidate never joins crash-retry until its selection has committed. */
   private updateCandidate: ChildProcess | null = null
   private reloadLauncher = false
@@ -789,10 +794,19 @@ class Supervisor implements DevSupervisor {
 
   /** What an update is downloading while the old release still serves, for the board's update button. */
   private prepareProgress(): BootView | undefined {
-    if (!this.updateChildRunning || this.restartView) return undefined
+    if (!(this.updateChildRunning || this.durableUpdatePreparing) || this.restartView) return undefined
     const prepare = this.updateProgress?.()
     if (!prepare) return undefined
-    return bootView({ kind: "prepare", version: prepare.version, startedAt: prepare.startedAt, now: Date.now(), progress: null, installed: prepare.installed, runtimes: prepare.runtimes })
+    return bootView({
+      kind: "prepare",
+      ...(prepare.version ? { version: prepare.version } : {}),
+      startedAt: prepare.startedAt,
+      now: Date.now(),
+      progress: null,
+      installed: prepare.installed,
+      runtimes: prepare.runtimes,
+      ...(prepare.build ? { build: prepare.build } : {}),
+    })
   }
 
   /**
@@ -1062,7 +1076,15 @@ class Supervisor implements DevSupervisor {
     // beat cannot know which: it read "preparing the new build" for the registry launcher's npm
     // install (audit 2026-09-11, finding 6). The hook's own message, which does know, follows it.
     this.announceUpdate("updating", "preparing the update — the running Frizz is untouched until it is ready")
-    const candidate = await this.updateRestart()
+    // frizz-dev's source build runs off this event loop (src/artifacts.ts), so the board keeps serving
+    // through it and the status says what the build is doing (prepareProgress).
+    this.durableUpdatePreparing = true
+    let candidate: RestartResult
+    try {
+      candidate = await this.updateRestart()
+    } finally {
+      this.durableUpdatePreparing = false
+    }
     if (candidate.state !== "ready") {
       this.announceUpdate("failed", candidate.message ?? "the update could not be prepared")
       return candidate
