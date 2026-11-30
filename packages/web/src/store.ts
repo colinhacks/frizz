@@ -7,7 +7,7 @@ import { disarmFullscreenMorph } from "./lib/fullscreenMorph.ts"
 import { closeDrawerAnimated, focusDrawer } from "./lib/overlays.ts"
 import { resolveThreadRoute } from "./lib/threadRouteState.ts"
 import { parseStandaloneThreadPath, standaloneThreadHref } from "./lib/standaloneThreadRoute.ts"
-import { navigate } from "./lib/navigation.ts"
+import { navigate, spaNavigate } from "./lib/navigation.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { innerPath, isConsolePath, projectHref, projectSlug } from "./lib/base-path.ts"
 import { isMobileViewport } from "./lib/mobile.ts"
@@ -639,7 +639,8 @@ function followRename(held: Pick<BoardSnapshot, "projectSlug" | "projectDir">, n
   const here = projectSlug()
   if (!here || !next.projectSlug || next.projectSlug === here || held.projectSlug !== here || held.projectDir !== next.projectDir) return
   const path = `${projectHref(next.projectSlug)}${location.pathname.slice(projectHref(here).length)}`
-  navigate(`${path}${location.search}${location.hash}`, { replace: true, reason: "this page's project was renamed" })
+  // In place, as the rail switches projects: a document load here raced the renaming tab's own move.
+  spaNavigate(`${path}${location.search}${location.hash}`, { replace: true })
 }
 
 /**
