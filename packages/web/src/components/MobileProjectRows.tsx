@@ -1,14 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Check, Plus } from "lucide-react"
-import { useState } from "react"
-import { Link, useNavigate } from "react-router"
+import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
-import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { CONSOLE_SCOPE, type PhoneScope } from "../lib/phoneScope.ts"
-import { AddProjectDialog } from "./AddProjectDialog.tsx"
-import { ProjectSquare, warmProjectPicker } from "./ProjectRail.tsx"
+import { useAddProject } from "./AddProjectDialog.tsx"
+import { ProjectSquare } from "./ProjectRail.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
 // board to forward to (ProjectGrid MobileProjectList), and the Projects tab of the board's bottom bar
@@ -115,56 +113,29 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
  * "ADD A PROJECT" ON A PHONE, a row in the list's own shape: a dotted square where a project's square sits,
  * the label where its name sits. The phone had no way to add one until 2026-11-30, because adding opened
  * a native folder picker on the computer running Frizz (39db08a6, 2026-09-30). Since 5a58f118 a page on
- * another machine is answered `unavailable` at once and gets the typed-path dialog, which is the rail's
- * flow, so it is the phone's too.
+ * another machine gets the typed-path dialog, and on a touch screen the dialog is what the press opens
+ * (useAddProject, the rail's and the grid's flow too).
  *
  * FIRST IN THE LIST, as the grid's tile is first (maintainer 2026-10-10: "move the Add a project card to the
  * upper left"): after the projects it sat wherever the list happened to end. The rail's square is at the
  * bottom only because the rail pins it there, outside its scrolling band; a phone list scrolls whole, so
  * the bottom would put it off screen with a dozen projects.
  *
- * IT ASKS FOR THE PICKER FIRST, rather than opening the dialog straight away, because the SERVER knows
- * whether the picker would open on this screen and the viewport does not. A real phone always comes in
- * through the relay, a tunnel or an exposed bind, and is answered `unavailable` before anything is built
- * (router `pickerOnAnotherScreen`). A phone-sized window ON the Frizz machine (a narrow window, a device
- * emulator) gets the native panel, which is right in front of its operator and beats typing a path. The
- * one case the server cannot tell apart is an SSH port-forward from a phone, loopback at both ends: the
- * panel opens on a screen nobody is watching. So while the picker is out the row stays live and says so,
- * and a second tap opens the dialog.
- *
- * Not drawn under read and answer: the server refuses `projectPick` and `projectAdd` to such a session
- * (remote-gate.ts), so the row could only end in a refusal.
+ * Not drawn under read and answer, which the server refuses an add (useAddProject is null).
  */
 function MobileAddProjectRow() {
-  const readAndAnswerHost = useReadAndAnswerHost()
-  const [fallback, setFallback] = useState<{ reason?: string } | null>(null)
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const pick = useMutation({
-    mutationFn: () => rpc.projectPick({}),
-    onSuccess: (result) => {
-      if (result.kind === "picked") {
-        void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-        setFallback(null)
-        navigate(projectHref(result.project.slug))
-      } else if (result.kind === "unavailable") {
-        setFallback((open) => open ?? { reason: result.reason })
-      }
-    },
-    // A picker that throws is still a machine without a working picker, as on the rail and the grid.
-    onError: (error) => setFallback((open) => open ?? { reason: error instanceof Error ? error.message : String(error) }),
-  })
-  if (readAndAnswerHost) return null
-  const choosing = pick.isPending && !fallback
+  const add = useAddProject()
+  if (!add) return null
   return (
     <li>
       <button
         type="button"
         data-mobile-add-project
-        onPointerEnter={warmProjectPicker}
-        onFocus={warmProjectPicker}
-        onClick={() => (pick.isPending ? setFallback({}) : pick.mutate())}
-        className="flex min-h-[62px] w-full items-center gap-3 border-b border-border/70 px-[18px] py-2 text-left active:bg-hover"
+        onPointerEnter={add.warm}
+        onFocus={add.warm}
+        onClick={add.start}
+        disabled={add.choosing}
+        className="flex min-h-[62px] w-full items-center gap-3 border-b border-border/70 px-[18px] py-2 text-left active:bg-hover disabled:opacity-50"
       >
         {/* The rail's dotted squircle at the row's 34px, its 16px plus scaled with it. Dotted, not the
             grid's dashed: at this size dashes read as a frame (ProjectRail's add square has the reason). */}
@@ -175,18 +146,13 @@ function MobileAddProjectRow() {
         >
           <Plus size={14} />
         </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[15.5px] font-medium leading-[20px] text-muted">
-            {choosing ? "Choosing a folder…" : "Add a project"}
-          </span>
-          {choosing ? (
-            <span data-mobile-add-project-hint className="truncate text-[12.5px] leading-[17px] text-muted-70">
-              On the computer running Frizz · tap to type a path
-            </span>
-          ) : null}
+        {/* A mouse in a phone-sized window on the Frizz machine still gets the native panel, which is in
+            front of it: the grid's tile reads the same while it is out. */}
+        <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-muted">
+          {add.choosing ? "Choosing a folder…" : "Add a project"}
         </span>
       </button>
-      {fallback ? <AddProjectDialog reason={fallback.reason} onClose={() => setFallback(null)} /> : null}
+      {add.dialog}
     </li>
   )
 }
