@@ -55,6 +55,7 @@ import { createClaudeFloat, type ClaudeFloat } from "./claude-float.ts"
 import { runtimeVersionDir } from "./runtime-lease.ts"
 import { readClaudeModels } from "./backend/claude-models.ts"
 import { createTenantMap } from "./tenants.ts"
+import { Emitter } from "./bus.ts"
 import { openFrizzDatabase, type FrizzDatabase, type OpenFrizzDatabaseOptions } from "./frizz-db.ts"
 import { startTenantPrime, type TenantPrimeRun } from "./tenant-prime.ts"
 import { findProjectBySegment, listProjects, registryPath } from "./project-registry.ts"
@@ -693,6 +694,9 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
   // The standing announcement that tells every open tab the project list changed
   // (projects-changed.ts). Armed at the end of boot; disarmed by the "other projects" shutdown phase.
   let stopProjectAnnouncements: (() => void) | undefined
+  // Each project `tenants` opens, once it is serving: a card names its github.com repo only from then
+  // (ProjectCard.githubRepo), so the announcement above tells the open tabs to re-read the list.
+  const projectOpened = new Emitter<Project>()
   // Moves the server to newer Claude Code builds on its line while it serves (claude-float.ts). Started
   // after the runtimes phase for a provisioned Claude Code only; stopped with the announcements.
   let claudeFloat: ClaudeFloat | undefined
@@ -816,6 +820,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       // project as not being in a repo at all. Boot does this for the launching project; do not make
       // it block, for the same reason boot does not.
       void runtime.initGithub(tenantCtx).catch(() => undefined)
+      projectOpened.emit(tenantCtx.project)
     },
   })
   const appOptionsFor = (c: AppContext) => ({
@@ -1498,6 +1503,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     stopProjectAnnouncements = announceProjectListChanges({
       registryPath: registryPath(),
       buses: () => tenants.active().map((open) => open.ctx.bus),
+      opened: projectOpened,
     })
 
     // …and now open the OTHER registered projects, in the background, so the rail can badge every
