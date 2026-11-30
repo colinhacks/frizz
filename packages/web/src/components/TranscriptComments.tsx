@@ -400,11 +400,15 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   // stayed selected, with the browser's handles and menu over it, while the reader tapped around it.
   // A finger that lands on the passage, or within reach of its ends, is left alone: that is the reader
   // dragging a handle or pressing the passage for the browser's menu. The Comment button and card count
-  // as part of the passage. Cleared on the press rather than the tap, so the tap that follows is the
-  // control's to take and is not spent dismissing the selection first.
+  // as part of the passage. The press is read where it lands, and the selection cleared when that finger
+  // lifts, before the click it makes, so the tapped control still takes the tap. A finger that pans
+  // instead ends in `pointercancel` and leaves the selection alone: a phone keeps a selection while the
+  // reader scrolls, and so does this.
   useEffect(() => {
     if (!root) return
+    let away: number | null = null
     const down = (event: PointerEvent) => {
+      away = null
       if (event.pointerType !== "touch") return
       const selection = window.getSelection()
       if (!selection || selection.isCollapsed || !selection.rangeCount) return
@@ -412,10 +416,24 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
       if (!root.contains(range.commonAncestorContainer)) return
       if (event.target instanceof Element && event.target.closest(`[${COMMENT_UI_ATTR}]`)) return
       if (nearRange(range, event.clientX, event.clientY)) return
-      selection.removeAllRanges()
+      away = event.pointerId
+    }
+    const up = (event: PointerEvent) => {
+      if (event.pointerId !== away) return
+      away = null
+      window.getSelection()?.removeAllRanges()
+    }
+    const cancel = (event: PointerEvent) => {
+      if (event.pointerId === away) away = null
     }
     document.addEventListener("pointerdown", down, true)
-    return () => document.removeEventListener("pointerdown", down, true)
+    document.addEventListener("pointerup", up, true)
+    document.addEventListener("pointercancel", cancel, true)
+    return () => {
+      document.removeEventListener("pointerdown", down, true)
+      document.removeEventListener("pointerup", up, true)
+      document.removeEventListener("pointercancel", cancel, true)
+    }
   }, [root])
 
   const startDraft = useCallback((from: Selected) => {

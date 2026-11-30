@@ -287,7 +287,7 @@ export function backOutOfThread(slug: string, close: () => void): void {
   }
   let steps = 0
   const onPop = () => {
-    if (threadParam(currentSearch()) !== slug) {
+    if (addressedThread(window.location.pathname, currentSearch()) !== slug) {
       window.removeEventListener("popstate", onPop)
       return
     }

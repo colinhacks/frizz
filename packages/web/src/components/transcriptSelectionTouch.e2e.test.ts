@@ -57,8 +57,16 @@ test("a touch away from a transcript selection clears it, and a long press still
     await touch("[data-commentable]", box.right + 20, box.bottom + 10)
     assert.notEqual(await selected(), "", "a touch within a handle's reach keeps it")
 
-    // A touch on the header, far from the passage, clears it, and Comment goes with it.
+    // A finger that lands away from the passage and then pans the transcript ends in pointercancel: the
+    // browser took the touch for a scroll, and the selection stays, as a phone keeps it while scrolling.
     const header = await page.$eval("[data-mobile-thread-header]", (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+    await page.evaluate((x, y) => {
+      document.querySelector("[data-mobile-thread-header]")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: x, clientY: y }))
+      document.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch", clientX: x, clientY: y }))
+    }, header.x, header.y)
+    assert.notEqual(await selected(), "", "a touch that becomes a scroll keeps it")
+
+    // A tap on the header, far from the passage, clears it, and Comment goes with it.
     await touch("[data-mobile-thread-header]", header.x, header.y)
     assert.equal(await selected(), "", "a touch away from the passage clears it")
     await page.waitForFunction(() => !document.querySelector("[data-comment-button]"))
