@@ -27,8 +27,9 @@ import { useCurrentProject, useProjectActions, type ProjectActions } from "./Pro
 //
 // EVERY ROW IS A REAL LINK, as the rail's squares are, so hovering one shows its address and ⌘-click,
 // middle-click and "Open link in new tab" all work. (A rail square's right-click opens the project's own
-// menu instead, which starts with those two rows: ProjectRail.tsx.) A project whose directory is gone is left out: the
-// grid is where one of those is reopened or forgotten, and a switch into it would land on nothing.
+// menu instead, which starts with those two rows: ProjectRail.tsx.) A project whose directory is gone is
+// left out: the grid is where one of those is reopened or forgotten, and a switch into it would land on
+// nothing.
 //
 // The menu is the Console project chip's (ConsoleProjectChip.tsx) — the same surface and row — so the app's
 // two project menus read as one control. They are never on one screen: the Console's status row draws the
