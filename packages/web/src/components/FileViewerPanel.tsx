@@ -215,8 +215,10 @@ export function FileViewerPanel({ slug, path, active }: { slug: string; path: st
           </div>
         }
       />
-      {/* A PDF's frame fills the body edge to edge; its viewer scrolls and pads itself. */}
-      <div className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
+      {/* A PDF's frame fills the body edge to edge; its viewer scrolls and pads itself. Keyed by the view:
+          a line of the source sits nowhere near the same offset rendered, so the other view opens at its
+          top rather than at an unrelated place. */}
+      <div key={view} className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
         {pdf && body.data ? (
           <PdfView path={resolved} revision={body.data.modifiedAt} title={title} />
         ) : body.isLoading ? (

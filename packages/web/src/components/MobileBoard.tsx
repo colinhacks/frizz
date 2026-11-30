@@ -96,6 +96,10 @@ type Tab = "queue" | "working" | "pinned" | "projects"
 // it mounts a new one: without this it came back on the Queue whatever tab it had left. Per scope, so
 // picking another project in the Projects tab opens that project's Queue, and a reload opens the Queue.
 let keptTab: { scope: PhoneScope; tab: Tab } | null = null
+// And by history entry (react-router's location key), which Back returns: Back from the board the Projects
+// tab opened comes back on the Projects tab it was picked from, where the one kept tab above, already the
+// new project's, gave the Queue.
+const tabByEntry = new Map<string, Tab>()
 
 // The status-list history entries a board pushed over its own list, by react-router's location key, so
 // their ← pops back to that list (MobileBoard's leaveStatus).
@@ -559,10 +563,14 @@ export function MobileBoard() {
   useEffect(() => {
     if (scope) rememberPhoneScope(scope)
   }, [scope])
-  const [tab, setTabState] = useState<Tab>(() => (keptTab && keptTab.scope === scope ? keptTab.tab : "queue"))
+  const { key: entryKey } = useLocation()
+  const [tab, setTabState] = useState<Tab>(() => tabByEntry.get(entryKey) ?? (keptTab && keptTab.scope === scope ? keptTab.tab : "queue"))
   useEffect(() => {
     if (scope) keptTab = { scope, tab }
-  }, [scope, tab])
+    tabByEntry.delete(entryKey)
+    tabByEntry.set(entryKey, tab)
+    if (tabByEntry.size > 100) tabByEntry.delete(tabByEntry.keys().next().value as string)
+  }, [scope, tab, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
@@ -601,7 +609,6 @@ export function MobileBoard() {
   // second board entry over it, which would leave Back doing nothing once. Kept by history entry, not as
   // a flag: Back and then Forward return to the very entry this board pushed, and a flag Back had cleared
   // sent its ← to replace it instead, which put a second Working entry on the stack.
-  const { key: entryKey } = useLocation()
   // The entry the push left, until the pushed one has arrived: the store's view and the router's location
   // land in separate renders, in either order.
   const pushingFrom = useRef<string | null>(null)

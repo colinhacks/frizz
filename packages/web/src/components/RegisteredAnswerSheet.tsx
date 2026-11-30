@@ -74,6 +74,7 @@ export function RegisteredAnswerSheet({ questions, startAt, onClose }: {
       title={step ? `Question ${index + 1} of ${steps.length}` : "Review your answers"}
       onRequestClose={() => dismiss()}
       dataAttr="data-answer-sheet"
+      scrollKey={step ? step.key : "review"}
       footer={
         step ? (
           <StepFooter a={a} step={step} first={index === 0} writing={writing} onBack={() => go(steps[index - 1]?.key ?? step.key)} onNext={() => go(stepAfter(steps, step.key))} />

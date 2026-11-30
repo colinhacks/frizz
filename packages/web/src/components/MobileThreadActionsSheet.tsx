@@ -90,7 +90,7 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
   const title = useShownTitle(thread)
   if (!thread) return null
   return (
-    <MobileBottomSheet title={`Thread actions: ${title}`} onRequestClose={() => dismiss()} dataAttr="data-thread-actions-sheet">
+    <MobileBottomSheet title={`Thread actions: ${title}`} onRequestClose={() => dismiss()} dataAttr="data-thread-actions-sheet" scrollKey={view}>
       {view === "actions" ? (
         <ActionsList thread={thread} title={title} setView={setView} dismiss={dismiss} onArchived={onArchived} />
       ) : view === "snooze" ? (

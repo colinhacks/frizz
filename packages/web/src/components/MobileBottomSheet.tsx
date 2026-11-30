@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { Z_MODAL } from "../lib/layers.ts"
 
@@ -17,6 +17,10 @@ import { Z_MODAL } from "../lib/layers.ts"
 // `onRequestClose` is every dismissal the sheet itself sees — a scrim tap and Escape. It does not close
 // anything by itself: the caller decides (the ⋯ sheet routes it through the browser history, so that
 // Back and a scrim tap are the same close).
+//
+// `scrollKey` names what the sheet is showing, for a sheet that pages through several views in its one
+// scroller (a question's steps, the ⋯ sheet's sub-pages): each new one starts at its top, rather than as
+// far down as the last was scrolled.
 export function MobileBottomSheet({
   title,
   onRequestClose,
@@ -24,6 +28,7 @@ export function MobileBottomSheet({
   footer,
   className = "",
   dataAttr,
+  scrollKey,
 }: {
   // The accessible name. Rendered by the caller inside the sheet (it is often a row with a back arrow);
   // this is the screen-reader title only.
@@ -33,9 +38,14 @@ export function MobileBottomSheet({
   footer?: ReactNode
   className?: string
   dataAttr?: string
+  scrollKey?: string
 }) {
   const [shown, setShown] = useState(false)
   const contentRef = useRef<HTMLDivElement>(null)
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (scrollerRef.current) scrollerRef.current.scrollTop = 0
+  }, [scrollKey])
   // Slide up on the next frame — mounting already-open would skip the transition and read as a jump cut.
   useEffect(() => {
     const raf = requestAnimationFrame(() => setShown(true))
@@ -65,7 +75,7 @@ export function MobileBottomSheet({
         >
           <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
           <div aria-hidden className="mx-auto mt-[6px] mb-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+          <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
           {footer}
         </RadixDialog.Content>
       </RadixDialog.Portal>

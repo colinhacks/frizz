@@ -142,34 +142,33 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
       data-pane-layout={folded ? "folded" : wide ? "wide" : "narrow"}
       className={`flex h-dvh w-full overflow-hidden ${folded || fileBeside ? "" : "justify-center"}`}
     >
-      {/* The sidebar never unmounts across the wide line: the same docked column at every width. Full
-          screen it waits off the left edge, and a pointer at that edge peeks it over the thread. */}
-      {!folded ? (
+      {/* The sidebar never unmounts: not across the wide line, where it is the same docked column at every
+          width, and not across full screen, where the same element waits off the left edge and a pointer
+          at that edge peeks it over the thread. Swapping it for another element there remounted the whole
+          sidebar on every fold, and it came back scrolled to its top with the open thread's row out of
+          view. The edge strip is the only thing full screen adds, in a slot of its own. */}
+      {folded ? (
         <div
-          data-pane-sidebar
-          className={`h-full px-4 [view-transition-name:pane-sidebar] [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`}
-          style={{ flex: sidebarFlex, minWidth: sidebarMin, maxWidth: PANE_SIDEBAR_MAX_PX }}
-        >
-          {sidebar}
-        </div>
-      ) : (
-        <>
-          <div
-            aria-hidden="true"
-            data-pane-edge
-            onMouseEnter={() => setPeek(true)}
-            className="fixed inset-y-0 left-0 z-20 w-2"
-          />
-          <div
-            data-pane-sidebar-peek={peek ? "" : undefined}
-            inert={peek ? undefined : true}
-            onMouseLeave={() => setPeek(false)}
-            className={`fixed left-0 top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl transition-[translate,opacity] duration-150 ease-out ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`}
-          >
-            {sidebar}
-          </div>
-        </>
-      )}
+          aria-hidden="true"
+          data-pane-edge
+          onMouseEnter={() => setPeek(true)}
+          className="fixed inset-y-0 left-0 z-20 w-2"
+        />
+      ) : null}
+      <div
+        data-pane-sidebar={folded ? undefined : ""}
+        data-pane-sidebar-peek={folded && peek ? "" : undefined}
+        inert={folded && !peek ? true : undefined}
+        onMouseLeave={folded ? () => setPeek(false) : undefined}
+        className={
+          folded
+            ? `fixed left-0 top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl transition-[translate,opacity] duration-150 ease-out ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
+            : `h-full px-4 [view-transition-name:pane-sidebar] [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`
+        }
+        style={folded ? undefined : { flex: sidebarFlex, minWidth: sidebarMin, maxWidth: PANE_SIDEBAR_MAX_PX }}
+      >
+        {sidebar}
+      </div>
       <main
         id="workpane"
         className="h-full min-w-0"
