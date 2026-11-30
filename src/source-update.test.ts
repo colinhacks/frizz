@@ -212,15 +212,37 @@ test("two rounds of edits on one commit, and a build whose tree was never read, 
   await h.probe.refresh();
   h.set({ revision: "a".repeat(40), fingerprint: "2222222bbbb", dirty: true });
   await h.probe.refresh();
-  assert.equal(h.probe.version(), "aaaaaaa-dirty+1111111");
-  assert.equal(h.probe.updateVersion(), "aaaaaaa-dirty+2222222");
+  assert.equal(h.probe.version(), "aaaaaaa+1111");
+  assert.equal(h.probe.updateVersion(), "aaaaaaa+2222");
 
   // Built from edits made before the first reading, then reverted: both read as the commit alone.
   const unread = probeHarness({ revision: "a".repeat(40), fingerprint: "1111111aaaa" });
   unread.set({ revision: "a".repeat(40), fingerprint: "3333333cccc", dirty: false });
   await unread.probe.refresh();
-  assert.equal(unread.probe.version(), "aaaaaaa+1111111");
-  assert.equal(unread.probe.updateVersion(), "aaaaaaa+3333333");
+  assert.equal(unread.probe.version(), "aaaaaaa+1111");
+  assert.equal(unread.probe.updateVersion(), "aaaaaaa+3333");
+
+  // Trees that share a prefix are cut just past it.
+  const close = probeHarness({ revision: "a".repeat(40), fingerprint: "12345aaa" });
+  close.set({ revision: "a".repeat(40), fingerprint: "12345aaa", dirty: true });
+  await close.probe.refresh();
+  close.set({ revision: "a".repeat(40), fingerprint: "12345bbb", dirty: true });
+  await close.probe.refresh();
+  assert.equal(close.probe.version(), "aaaaaaa+12345a");
+  assert.equal(close.probe.updateVersion(), "aaaaaaa+12345b");
+});
+
+test("the pair the board draws stays short enough for the phone's Settings row", async () => {
+  const tree = (seed: string) => seed.repeat(64).slice(0, 64);
+  const h = probeHarness({ revision: "3cab2d7e".repeat(5), fingerprint: tree("9f3") });
+  h.set({ revision: "3cab2d7e".repeat(5), fingerprint: tree("9f3"), dirty: true });
+  await h.probe.refresh();
+  for (const [revision, dirty] of [["3cab2d7e".repeat(5), true], ["4d01aa9c".repeat(5), true], ["4d01aa9c".repeat(5), false]] as const) {
+    h.set({ revision, fingerprint: tree("a07"), dirty });
+    await h.probe.refresh();
+    const pair = `${h.probe.version()} → ${h.probe.updateVersion()}`;
+    assert.ok(pair.length <= 30, `${pair} is ${pair.length} characters`);
+  }
 });
 
 test("committing the edits a dirty build was made from keeps naming that build dirty", async () => {

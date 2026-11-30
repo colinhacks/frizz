@@ -170,9 +170,11 @@ export function createSourceUpdateProbe(options: {
     return latest.fingerprint !== running.fingerprint;
   };
   // The board draws `version → updateVersion`, so the two may never read the same while an update is
-  // offered. A commit label can repeat across different trees: two rounds of uncommitted edits on one
-  // commit, or a change git does not see at all (an ignored file the fingerprint reads). The
-  // fingerprint is what differs, so it names the two apart.
+  // offered. A commit label repeats across different trees: two rounds of uncommitted edits on one
+  // commit, which in a checkout other agents edit all day is the usual case, or a build whose own tree
+  // was never read. The fingerprints are what differ, so each side is named by its commit and its tree,
+  // cut just past the first character where the two differ. `-dirty` gives way to the tree there: the
+  // phone's Settings row has room for about 30 characters beside its label.
   const versions = (): { version?: string; updateVersion?: string } => {
     const available = updateAvailable();
     const running = options.running();
@@ -180,10 +182,13 @@ export function createSourceUpdateProbe(options: {
     if (!latest || !available) return { version };
     const updateVersion = sourceBuildLabel(latest.revision, latest.dirty);
     if (updateVersion !== version) return { version, updateVersion };
+    const ours = running?.fingerprint;
+    let length = 4;
+    while (ours && length < latest.fingerprint.length && ours.slice(0, length) === latest.fingerprint.slice(0, length)) length++;
     return {
-      // A build from before fingerprints has none to show, and the checkout's alone tells them apart.
-      version: running?.fingerprint ? `${version}+${running.fingerprint.slice(0, 7)}` : version,
-      updateVersion: `${updateVersion}+${latest.fingerprint.slice(0, 7)}`,
+      // A build from before fingerprints has no tree to show, and the checkout's alone tells them apart.
+      version: running && ours ? `${sourceBuildLabel(running.revision)}+${ours.slice(0, length)}` : version,
+      updateVersion: `${sourceBuildLabel(latest.revision)}+${latest.fingerprint.slice(0, length)}`,
     };
   };
 
