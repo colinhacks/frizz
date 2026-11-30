@@ -204,6 +204,40 @@ test("a failure card opened at the rail does not follow the operator onto the / 
   }
 })
 
+/**
+ * Scan the rail's column with the hit test, at whatever the band is scrolled to: the rows that hit nothing,
+ * the rows that hit different controls across the column's width, and whether each control owns its own
+ * square. A square scrolled out of the band is out of that last question, since the band clips it.
+ */
+function scanColumn() {
+  const nav = document.querySelector('nav[aria-label="Projects"]')!
+  const column = nav.getBoundingClientRect()
+  const band = nav.querySelector(".frizz-rail-scroll")!.getBoundingClientRect()
+  const targets = [...nav.querySelectorAll<HTMLElement>("a, button")]
+  const squares = targets.filter((el) => el.closest(".frizz-rail-scroll"))
+  const lastSquare = squares[squares.length - 1]!.getBoundingClientRect()
+  const add = nav.querySelector('button[aria-label="Add a project"]')!.getBoundingClientRect()
+  const misses: string[] = []
+  const narrow: string[] = []
+  for (let y = 0; y < innerHeight; y++) {
+    const hits = [column.left + 0.5, column.left + 8, column.left + column.width / 2, column.right - 9, column.right - 1.5]
+      .map((x) => document.elementFromPoint(x, y)?.closest("a, button") ?? null)
+    const center = hits[2]
+    if (!center) {
+      // The band's empty space: below the last square's reach (6px of padding) and above the add button's (12px).
+      if (!(y >= lastSquare.bottom + 6 && y < add.top - 12)) misses.push(`y=${y}`)
+    } else if (hits.some((hit) => hit !== center)) narrow.push(`y=${y}`)
+  }
+  // Each control still owns its own square: the hit at its center is itself.
+  const owns = targets.every((el) => {
+    const r = el.getBoundingClientRect()
+    const y = r.top + r.height / 2
+    if (squares.includes(el) && (y < band.top || y >= band.bottom)) return true
+    return document.elementFromPoint(r.left + r.width / 2, y)?.closest("a, button") === el
+  })
+  return { targets: targets.length, misses, narrow, owns }
+}
+
 // NO DEAD SPACE IN THE RAIL'S COLUMN (lib/railControls.ts RAIL_HIT_*). A pointer anywhere from the window's
 // top edge to its bottom edge, at any x in the column, is over a control: beside a square, in the gap
 // between two, across a hairline, between reload and the gear. The one place allowed to hit nothing is the
@@ -220,35 +254,86 @@ test("every point in the rail's column between its controls hits one of them", {
     const { page, errors } = await open(browser, 1440, 900)
     await page.goto(boardUrl!, { waitUntil: "networkidle2" })
     await page.waitForSelector('[data-restart-frizz="rail"] button')
-    const scan = await page.evaluate(() => {
-      const nav = document.querySelector('nav[aria-label="Projects"]')!
-      const column = nav.getBoundingClientRect()
-      const targets = [...nav.querySelectorAll<HTMLElement>("a, button")]
-      const squares = targets.filter((el) => el.closest(".frizz-rail-scroll"))
-      const lastSquare = squares[squares.length - 1]!.getBoundingClientRect()
-      const add = nav.querySelector('button[aria-label="Add a project"]')!.getBoundingClientRect()
-      const misses: string[] = []
-      const narrow: string[] = []
-      for (let y = 0; y < innerHeight; y++) {
-        const hits = [column.left + 0.5, column.left + 8, column.left + column.width / 2, column.right - 9, column.right - 1.5]
-          .map((x) => document.elementFromPoint(x, y)?.closest("a, button") ?? null)
-        const center = hits[2]
-        if (!center) {
-          // The band's empty space: below the last square's reach (6px of padding) and above the add button's (12px).
-          if (!(y >= lastSquare.bottom + 6 && y < add.top - 12)) misses.push(`y=${y}`)
-        } else if (hits.some((hit) => hit !== center)) narrow.push(`y=${y}`)
-      }
-      // Each control still owns its own square: the hit at its center is itself.
-      const owns = targets.every((el) => {
-        const r = el.getBoundingClientRect()
-        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("a, button") === el
-      })
-      return { targets: targets.length, misses, narrow, owns }
-    })
+    const scan = await page.evaluate(scanColumn)
     assert.ok(scan.targets >= 5, "the rail draws its head, squares, add, reload and the gear")
     assert.deepEqual(scan.misses, [], "no dead rows between the rail's controls")
     assert.deepEqual(scan.narrow, [], "each control spans the column's full width")
     assert.equal(scan.owns, true, "each control is what its own center hits")
+    assert.deepEqual(errors, [])
+    await page.close()
+  } finally {
+    await api.mutate("settingsSet", settings)
+    await browser.close()
+  }
+})
+
+// A SCROLLED SQUARE TAKES NO CLICK IN THE STRIP UNDER THE HEAD'S HAIRLINE. The 10px between the hairline and
+// the line where the list clips belong to the house (lib/railControls.ts RAIL_HIT_HEAD). Until a review of
+// #102 on 2026-11-30 they were the band's own top padding, hidden under a mask, so whichever square had
+// scrolled under them took the click there, unseen, even one scrolled almost all the way out. A mask hides
+// pixels and leaves the hit test alone, so this asks the hit test, at the top and scrolled.
+test("a click just under the head's hairline goes to the house, however far the band is scrolled", { skip: !boardUrl, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${boardUrl}/`)
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  const browser = await launchHeadless({ protocolTimeout: 60_000 })
+  try {
+    await api.mutate("settingsSet", { ...settings, projectRail: true })
+    const { page, errors } = await open(browser, 1440, 900)
+    await page.goto(boardUrl!, { waitUntil: "networkidle2" })
+    await page.waitForSelector('[data-restart-frizz="rail"] button')
+    // The band has to scroll. A stack with few projects gets a shorter window instead of more projects.
+    const spare = await page.evaluate(() => {
+      const band = document.querySelector(".frizz-rail-scroll")!
+      return band.clientHeight - band.scrollHeight
+    })
+    if (spare > -60) await page.setViewport({ width: 1440, height: 900 - spare - 60 })
+    await page.waitForFunction(() => {
+      const band = document.querySelector(".frizz-rail-scroll")!
+      return band.scrollHeight - band.clientHeight >= 60
+    }, { timeout: 5_000 })
+    // At the top; with the first square half under the strip; and with it all but gone. Every reading is
+    // kept and compared at the end, so a failure shows all three.
+    const strips: Record<number, string[]> = {}
+    const scans: Record<number, ReturnType<typeof scanColumn>> = {}
+    for (const scroll of [0, 30, 40]) {
+      const seen = await page.evaluate((scroll) => {
+        const nav = document.querySelector('nav[aria-label="Projects"]')!
+        const band = nav.querySelector<HTMLElement>(".frizz-rail-scroll")!
+        band.scrollTop = scroll
+        const head = nav.querySelector("[data-rail-home]")!
+        const hairline = nav.querySelector("hr")!.getBoundingClientRect()
+        const column = nav.getBoundingClientRect()
+        const strip: string[] = []
+        // Each row is asked at its half pixel, where a mouse lands on a 2x screen. That is the reading that
+        // needs the head's `z-[1]`: Chrome tests a fractional point against the band's clip by the whole
+        // pixel around it, so without it the strip's last half pixel went to the first square.
+        for (let y = hairline.bottom; y < hairline.bottom + 10; y++) {
+          const others = new Set<string>()
+          for (const x of [column.left + 0.5, column.left + column.width / 2, column.right - 1.5]) {
+            const hit = document.elementFromPoint(x, y + 0.5)?.closest("a, button") ?? null
+            if (hit === head) continue
+            const square = hit?.closest(".frizz-rail-scroll") ? hit.getBoundingClientRect() : null
+            others.add(square ? `a square drawn at ${square.top}..${square.bottom}` : (hit?.getAttribute("aria-label") ?? "nothing"))
+          }
+          if (others.size > 0) strip.push(`y=${y}: ${[...others].join(", ")}`)
+        }
+        const first = band.querySelector("a")!.getBoundingClientRect()
+        return { scrollTop: band.scrollTop, strip, firstTop: first.top + band.scrollTop - hairline.bottom }
+      }, scroll)
+      assert.equal(seen.scrollTop, scroll, `the band scrolls to ${scroll}`)
+      // The list starts where it always has: 10px under the hairline at rest.
+      assert.equal(seen.firstTop, 10, "the first square sits 10px under the hairline")
+      strips[scroll] = seen.strip
+      scans[scroll] = await page.evaluate(scanColumn)
+    }
+    assert.deepEqual(strips, { 0: [], 30: [], 40: [] }, "at every scroll, the strip under the hairline is the house's")
+    for (const [scroll, scan] of Object.entries(scans)) {
+      assert.deepEqual(scan.misses, [], `scrolled to ${scroll}: no dead rows between the rail's controls`)
+      assert.deepEqual(scan.narrow, [], `scrolled to ${scroll}: each control spans the column's full width`)
+      assert.equal(scan.owns, true, `scrolled to ${scroll}: each control is what its own center hits`)
+    }
     assert.deepEqual(errors, [])
     await page.close()
   } finally {

@@ -2659,11 +2659,6 @@ html[data-code-wrap="off"] {
    them, which costs nothing, and a JS-driven conditional mask would repaint on every scroll frame. */
 .frizz-rail-scroll {
   scrollbar-width: none;
-  /* The band's top padding (ProjectRail.tsx), there to hold the first square's hit area, never shows a
-     scrolled square: the list clips 10px under the hairline, as it did before the padding. A mask paints
-     nothing there and still lets the pointer through, which a clip-path would not. */
-  --rail-head: 10px;
-  mask-image: linear-gradient(to bottom, transparent var(--rail-head), #000 var(--rail-head));
   /* BOTTOM ONLY. A symmetric fade dimmed the top of the FIRST square permanently — it sits flush
      against the band's top edge — and a gradient darkening the top of a tile reads as a shadow
      falling on it, which is exactly what it was mistaken for. Nothing is needed up there anyway: the
@@ -2675,7 +2670,7 @@ html[data-code-wrap="off"] {
    it is a dimmed square — the same artifact, at the other end, as the top fade that read as a shadow
    falling on the first icon. ProjectRail sets the attribute from the band's own scroll geometry. */
 .frizz-rail-scroll[data-overflowing] {
-  mask-image: linear-gradient(to bottom, transparent var(--rail-head), #000 var(--rail-head), #000 calc(100% - var(--rail-fade)), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--rail-fade)), transparent 100%);
 }
 .frizz-rail-scroll::-webkit-scrollbar {
   display: none;

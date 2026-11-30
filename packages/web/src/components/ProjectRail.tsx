@@ -816,9 +816,9 @@ export function ProjectRail() {
         data-overflowing={overflowing || undefined}
         // `pb-1.5` absorbs the last square's queue badge (5px below its square): without it the badge
         // extends the scroll height, which the bottom fade reads as "there is more" and dims the square.
-        // `-mt-2.5 pt-2.5` starts the band at the hairline, so the first square's hit area reaches it
-        // (lib/railControls.ts RAIL_HIT_SQUARE); the stylesheet masks the padding.
-        className="frizz-rail-scroll -mt-2.5 flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pt-2.5 pb-1.5"
+        // The band starts 10px under the hairline and clips there, so the strip between the two is the
+        // house's to hit, not a square's (lib/railControls.ts RAIL_HIT_HEAD).
+        className="frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pb-1.5"
       >
         {pinned.map((project, index) => (
           <RailLink
