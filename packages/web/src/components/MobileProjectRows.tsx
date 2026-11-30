@@ -112,6 +112,15 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
 }
 
 /**
+ * How long a pick stays unanswered before the row says it went to the computer. Not at once: every tap from
+ * a real phone is a round trip that ends in `unavailable`, and saying "on the computer running Frizz" for
+ * its length told the phone a panel had opened there when none had (colinhacks/frizz#101 review). 1.5s
+ * clears a relay round trip on a slow mobile connection, and a pick still pending after it is a panel on
+ * that screen. A panel nobody watches loses nothing by the wait: a second tap opens the dialog meanwhile.
+ */
+export const PICK_STALLED_MS = 1_500
+
+/**
  * "ADD A PROJECT" ON A PHONE, a row in the list's own shape: a dotted square where a project's square sits,
  * the label where its name sits. The phone had no way to add one until 2026-11-30, because adding opened
  * a native folder picker on the computer running Frizz (39db08a6, 2026-09-30). Since 5a58f118 a page on
@@ -135,15 +144,6 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
  * Not drawn under read and answer: the server refuses `projectPick` and `projectAdd` to such a session
  * (remote-gate.ts), so the row could only end in a refusal.
  */
-/**
- * How long a pick stays unanswered before the row says it went to the computer. Not at once: every tap from
- * a real phone is a round trip that ends in `unavailable`, and saying "on the computer running Frizz" for
- * its length told the phone a panel had opened there when none had (colinhacks/frizz#101 review). 1.5s
- * clears a relay round trip on a slow mobile connection, and a pick still pending after it is a panel on
- * that screen. A panel nobody watches loses nothing by the wait: a second tap opens the dialog meanwhile.
- */
-export const PICK_STALLED_MS = 1_500
-
 function MobileAddProjectRow() {
   const readAndAnswerHost = useReadAndAnswerHost()
   const [fallback, setFallback] = useState<{ reason?: string } | null>(null)
