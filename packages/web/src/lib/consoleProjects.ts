@@ -104,7 +104,7 @@ function fileProject(path: string | undefined): { slug: string; path: string } |
 
 /**
  * A local file's bytes, through the `/local-file` route of the project `fileRpc` would ask: inline for a
- * PDF, a download for anything else (server/local-file.ts resolveServedLocalFile).
+ * PDF, a sandboxed page for an HTML file, a download for anything else (server/local-file.ts resolveServedLocalFile).
  */
 export function localFileUrl(path: string): string {
   const project = isConsolePath() ? fileProject(path) : undefined

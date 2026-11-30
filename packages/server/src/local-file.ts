@@ -209,37 +209,55 @@ export function readLocalTextFile(rawPath: string, roots: readonly LocalFileRoot
   }
 }
 
-export type ServedLocalFile = { path: string; size: number; name: string; pdf: boolean }
+export type ServedLocalFile = { path: string; size: number; name: string; pdf: boolean; html: boolean }
 
 /**
  * A local file's BYTES, for the `/local-file` route: behind the same openable roots as the readers,
- * which already hand any text file under them to the page. Two shapes, and only two:
+ * which already hand any text file under them to the page. Three shapes, and only three:
  *
  *   · a PDF — the requested AND the canonical path both `.pdf`, as the Markdown gate pairs them — is
  *     served inline as `application/pdf`, for the reader's PDF view and a phone's own viewer;
+ *   · an HTML page — paired the same way — is served inline as a SANDBOXED document, so a link to a
+ *     worker's mockup opens as a tab of the browser already showing Frizz (see localFileHeaders);
  *   · anything else is a DOWNLOAD (`application/octet-stream`, `attachment`, sandboxed), a phone's
  *     fall-through for a file Frizz cannot show, since the desktop opener there is the wrong machine.
- *
- * Nothing is ever served as a type the page could run: an `.html` under home comes back as a download,
- * never as a document on Frizz's origin (localFileHeaders).
  */
 export function resolveServedLocalFile(rawPath: string, roots: readonly LocalFileRoot[]): ServedLocalFile {
   const path = resolveLocalFile(rawPath, roots)
-  return { path, size: statSync(path).size, name: basename(path), pdf: PDF_FILE_EXT.test(rawPath.trim()) && PDF_FILE_EXT.test(path) }
+  const requested = rawPath.trim()
+  return {
+    path, size: statSync(path).size, name: basename(path),
+    pdf: PDF_FILE_EXT.test(requested) && PDF_FILE_EXT.test(path),
+    html: HTML_FILE_EXT.test(requested) && HTML_FILE_EXT.test(path),
+  }
 }
+
+// The sandbox an HTML page is served in. Scripts run — a worker's options page is often interactive —
+// but WITHOUT `allow-same-origin`, so the document gets an opaque origin: it cannot read Frizz's
+// cookies or storage, it cannot reach into the board's window, and every request it makes carries
+// `Origin: null` and `Sec-Fetch-Site: cross-site`, which the origin gate refuses (app.ts), exactly as
+// it refuses any other site. It is the same page the desktop opener used to hand a browser as
+// `file://`, with no more authority than it had there. `frame-ancestors 'none'`: nothing frames it.
+export const HTML_PAGE_CSP = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; frame-ancestors 'none'"
 
 export function localFileHeaders(file: ServedLocalFile): Record<string, string> {
   // RFC 6266 / 5987: the name percent-encoded, plus the characters encodeURIComponent leaves alone.
   const name = encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  const inline = file.pdf || file.html
   return {
-    "content-type": file.pdf ? "application/pdf" : "application/octet-stream",
+    "content-type": file.pdf ? "application/pdf" : file.html ? "text/html; charset=utf-8" : "application/octet-stream",
     "content-length": String(file.size),
-    "content-disposition": `${file.pdf ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
+    "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
     "x-content-type-options": "nosniff",
     "cache-control": "private, no-store",
-    // A CSP sandbox stops Chrome's PDF viewer from loading at all, so only the download carries one.
-    // The board's own reader frames a PDF, and nobody else may.
-    ...(file.pdf ? { "x-frame-options": "SAMEORIGIN" } : { "content-security-policy": "default-src 'none'; sandbox" }),
+    // A CSP sandbox stops Chrome's PDF viewer from loading at all, so only the page and the download
+    // carry one. The board's own reader frames a PDF, and nobody else may.
+    ...(file.pdf
+      ? { "x-frame-options": "SAMEORIGIN" }
+      : file.html
+        // The path is in this URL; a link out of the page must not hand it to the site it links to.
+        ? { "content-security-policy": HTML_PAGE_CSP, "referrer-policy": "no-referrer" }
+        : { "content-security-policy": "default-src 'none'; sandbox" }),
   }
 }
 

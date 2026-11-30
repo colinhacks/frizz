@@ -1,5 +1,5 @@
 import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared"
-import { apiBase, innerPath, projectSlug, APP_ROUTE_SEGMENTS } from "./base-path.ts"
+import { apiBase, innerPath, projectApiBase, projectSlug, APP_ROUTE_SEGMENTS } from "./base-path.ts"
 import { dirnameLike, isRooted, joinLike } from "./paths.ts"
 // Markdown is often written by tools that report local artifacts as links. A browser interprets a
 // POSIX absolute path as a same-origin URL path, which both navigates away from Frizz and produces a
@@ -110,6 +110,13 @@ export function localMarkdownTarget(raw: string | null | undefined): LocalMarkdo
 
 export function localImageUrl(path: string): string {
   return `${apiBase()}/local-image?path=${encodeURIComponent(path)}`
+}
+
+// Where a local file's bytes are served (server/local-file.ts resolveServedLocalFile): this page's
+// project, or on the Console the project the prose belongs to. An HTML page is served there as a
+// sandboxed document, so a link to one is an ordinary `<a>` the browser opens as a tab of its own.
+export function localFileHref(path: string, project?: string): string {
+  return `${project ? projectApiBase(project) : apiBase()}/local-file?path=${encodeURIComponent(path)}`
 }
 
 // Must match the server's image-content-type allowlist. The server still decides whether a path is
