@@ -279,7 +279,7 @@ import { liveChildThreads } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
-import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
+import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, boardQueuedThread } from "@frizz/shared"
@@ -806,7 +806,7 @@ function projectCard(entry: RegistryEntry, stale: boolean, home = homedir()): Pr
   return {
     id: entry.id,
     slug: entry.slug,
-    name: entry.name ?? basename(entry.path) ?? entry.path,
+    name: registryDisplayName(entry),
     path: entry.path,
     lastOpenedAt: entry.lastOpenedAt,
     stale,
@@ -1276,6 +1276,11 @@ export function createRouter(ctx: AppContext) {
 
   type OpenProject = ReturnType<NonNullable<AppContext["activeTenants"]>>[number]
   const projectSlugOf = (id: string) => findById(id)?.slug ?? id
+  /** `frizzctl threads` names a project as the board does: from the registry, which a rename in place changes. */
+  const projectRef = (project: { id: string; name: string }) => {
+    const entry = findById(project.id)
+    return { slug: entry?.slug ?? project.id, id: project.id, name: entry ? registryDisplayName(entry) : project.name }
+  }
   const otherOpenProjects = (): OpenProject[] => (ctx.activeTenants?.() ?? []).filter((open) => open.project.id !== ctx.project.id)
 
   /**
@@ -1324,7 +1329,7 @@ export function createRouter(ctx: AppContext) {
     const sources = [{ project: ctx.project, board: ctx.board }, ...otherOpenProjects()]
     const read = await Promise.all(sources.map(async ({ project, board }) => {
       const threads = await board.snapshot().then((snap) => snap.threads, () => undefined)
-      return threads ? { project: { slug: projectSlugOf(project.id), id: project.id, name: project.name }, threads } : undefined
+      return threads ? { project: projectRef(project), threads } : undefined
     }))
     return read.filter((b) => b !== undefined)
   }
@@ -4632,7 +4637,7 @@ export function createRouter(ctx: AppContext) {
         const open = input.project ? openProjectNamed(input.project, "its threads cannot be listed from here") : undefined
         const project = open?.project ?? ctx.project
         const { threads } = await (open?.board ?? ctx.board).snapshot()
-        return listBoardThreads(threads, { slug: projectSlugOf(project.id), id: project.id, name: project.name }, { all: input.all })
+        return listBoardThreads(threads, projectRef(project), { all: input.all })
       },
     }),
 

@@ -3,11 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { createBoard } from "./board.ts"
+import { Bus } from "./bus.ts"
 import type { AppContext } from "./context.ts"
 import { projectStateDir } from "./frizz-paths.ts"
+import { projectFromRegistryEntry } from "./project.ts"
 import { ensureHomeProject, listProjects, registerProject } from "./project-registry.ts"
 import { deleteProjectState } from "./project-teardown.ts"
 import { createRouter } from "./router.ts"
+import { createStorage } from "./storage.ts"
+import type { Tailer } from "./tailer.ts"
 
 const A = "029a30af-f126-40e3-b04c-d80e74e3e090"
 const B = "50577e5e-802f-4567-bd0e-cf7cbf3d2ed5"
@@ -257,4 +262,38 @@ test("renaming an open project in place rebuilds its board, so the board names t
   const closed = { ...ctx, activeTenants: () => [] } as unknown as AppContext
   assert.equal((await createRouter(closed).projectRename.handler({ input: { id: A, name: "Gamma" } })).slug, "gamma")
   assert.deepEqual(refreshed, [])
+})
+
+test("an open project's real board names it by its new name and slug once renamed in place", async (t) => {
+  const home = homeSandbox(t)
+  const dir = join(home, "code", "alpha")
+  mkdirSync(dir, { recursive: true })
+  const { entry } = registerProject({ dir, id: A }, home)
+  assert.ok(entry)
+  // The tenant's Project, as tenants.ts builds it: its name and label are copies taken now.
+  const project = projectFromRegistryEntry(entry, home)
+  const storage = createStorage(join(project.stateDir, "ui.db"), "p")
+  const tailer = { get: () => undefined, foreignIds: () => [], subAgent: () => undefined, forget: () => {}, start: () => {}, stop: () => {}, tick: () => {} } satisfies Tailer
+  const board = createBoard(project, storage, new Bus(), tailer, "rename-boot")
+  t.after(async () => {
+    await board.stop()
+    storage.close()
+  })
+  const named = async () => {
+    const { projectSlug, projectName, projectLabel } = await board.snapshot()
+    return { projectSlug, projectName, projectLabel }
+  }
+  assert.deepEqual(await named(), { projectSlug: "alpha", projectName: "alpha", projectLabel: "alpha" })
+
+  const ctx = {
+    project: { dir: home, stateDir: home, id: "own" },
+    storage: {},
+    board: {},
+    tailer: {},
+    activeTenants: () => [{ project, board }],
+  } as unknown as AppContext
+  await createRouter(ctx).projectRename.handler({ input: { id: A, name: "Beta" } })
+  // The slug alone followed before 2026-11-30: the name and the label were the tenant's copies, so a
+  // phone's title and `frizzctl threads` said "alpha" over `/project/beta` until Frizz restarted.
+  assert.deepEqual(await named(), { projectSlug: "beta", projectName: "Beta", projectLabel: "Beta" })
 })
