@@ -61,6 +61,37 @@ test("the stored snapshot keeps the newest drafts that fit in 2MB, skipping one 
   assert.equal(drafts.get("big-0"), chunk(85_000), "and the tab itself still holds the draft it could not store")
 })
 
+test("the stored snapshot fills 2MB to the byte: a draft that ends exactly on the limit is kept, one byte more and it is not", () => {
+  const limit = 2 * 1024 * 1024
+  const size = (text: string) => new TextEncoder().encode(text).byteLength
+  // Keys and values JSON escapes (a quote, a control character, a newline), multibyte text, an emoji and
+  // lone surrogates, which JSON.stringify writes as six-byte `\udXXX` escapes.
+  const keys = ["oldest\n", "é-key", "lone\ud800", "ctl\u0001\"k\"", "newest"]
+  const head = `é"\n\u0007\udc00😀`
+  const fill = (pad: number) => {
+    const storage = new MemoryStorage()
+    const drafts = new DraftStore(storage)
+    let now = 1_700_000_000_000
+    const realNow = Date.now
+    Date.now = () => now
+    try {
+      keys.forEach((key, i) => { now += 1; drafts.set(key, head + "x".repeat(400_000 + (i === 0 ? pad : 0))) })
+    } finally { Date.now = realNow }
+    const raw = storage.getItem(DRAFT_STORAGE_KEY)!
+    return { raw, stored: Object.keys(JSON.parse(raw).entries), whole: size(JSON.stringify({ version: 1, entries: drafts.getSnapshot().entries })) }
+  }
+  // Every draft stored, sized by serializing the whole snapshot: the oldest draft grows by exactly the room left.
+  const pad = limit - fill(0).whole
+
+  const exact = fill(pad)
+  assert.equal(exact.whole, limit)
+  assert.deepEqual(exact.stored.sort(), [...keys].sort(), "a snapshot of exactly 2MB stores every draft")
+  assert.equal(size(exact.raw), limit)
+
+  const over = fill(pad + 1)
+  assert.deepEqual(over.stored.sort(), keys.slice(1).sort(), "one byte over, the oldest draft is the one left out")
+})
+
 test("drafts hydrate, clear, evict older values, and remain project/session isolated", () => {
   const storage = new MemoryStorage()
   const first = new DraftStore(storage)

@@ -369,10 +369,14 @@ export function Composer({
   // Auto-grow on every value change: one measurement, in the commit that changed the text. Each
   // `snapHeight` forces a synchronous layout, so a keystroke pays for exactly one.
   const footerPresent = Boolean(footer)
+  // The phone page, the phone bar and the desktop box each render their OWN textarea, so a switch between
+  // them is a new element to size and to observe. No caller switches one box today; keying on it keeps the
+  // rechecks below, which bind the element once, from watching a detached one if one ever does.
+  const layoutVariant = phone?.layout ?? "desktop"
   useLayoutEffect(() => {
     const el = taRef.current
     if (el) snapHeight(el, maxHeight)
-  }, [value, maxHeight, footerPresent, leadIndent])
+  }, [value, maxHeight, footerPresent, leadIndent, layoutVariant])
 
   // The rechecks, set up once rather than per keystroke. A first layout pass can precede font
   // settlement or a narrow drawer's final width, leaving scrollHeight stale and the last wrapped line
@@ -419,7 +423,7 @@ export function Composer({
     // padding class. Some call sites rebuild the footer JSX every parent render (each board tick on
     // an open thread), and depending on the node itself tore down and rebuilt the ResizeObserver +
     // fonts.ready hook on every one of those renders for zero layout change.
-  }, [maxHeight, footerPresent, leadIndent])
+  }, [maxHeight, footerPresent, leadIndent, layoutVariant])
 
   // THE TOKEN BACKDROP: a metrics-identical mirror of the prose, absolutely positioned behind the
   // (transparent-backgrounded) textarea, in which everything renders as TRANSPARENT text except that
