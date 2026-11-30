@@ -148,7 +148,11 @@ test("every Radix content surface is portaled", () => {
   // nearest stacking context. Each one sits inside its namespace's own `<Ns.Portal>`.
   const found: string[] = []
   for (const [file, text] of sources) {
+    // A Radix primitive whose Content is an IN-FLOW panel, not a layer: a tab's panel (the phone model
+    // sheet's provider tabs) or an accordion's body. It has no Portal to sit in, and needs none.
+    const inFlow = new Set([...text.matchAll(/import \* as (\w+) from "@radix-ui\/react-(?:tabs|accordion|collapsible)"/g)].map((m) => m[1]!))
     for (const [, ns] of text.matchAll(/<(\w+)\.Content\b/g)) {
+      if (inFlow.has(ns!)) continue
       const contents = text.split(`<${ns}.Content`).length - 1
       const portals = text.split(`<${ns}.Portal`).length - 1
       if (portals < contents) found.push(`${file}: ${contents} <${ns}.Content, ${portals} <${ns}.Portal`)
