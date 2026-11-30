@@ -23,8 +23,9 @@ import ts from "typescript"
 // The scan reads the working tree (tracked files plus untracked ones git does not ignore), so a new file
 // fails here before it is committed. A hit is a whole word: a name (`bgColour`, `CATALOGUE`, `--colour-x`,
 // `codex-catalogue.mjs`) is not counted, because renaming one is a code change, not a
-// spelling fix. Nor is a string literal that is the word and nothing else ("cancelled", "Colour"): that
-// is a value some protocol or fixture chose. "cancelled" / "cancelling" are not on the list at all:
+// spelling fix. A quoted word on its own IS counted: `{ label: "Colour" }` and `title="Behaviour"` are
+// the commonest shape of menu, tab and column copy. A persisted or external value spelled British goes
+// in ALLOW with its reason. "cancelled" / "cancelling" are not on the list at all:
 // they are the product's own persisted status values, GitHub's run conclusion and node's test verdict,
 // and American dictionaries accept them.
 
@@ -71,16 +72,13 @@ const ALLOW = [
   // (none yet: add { file, word, why } here, and keep the reason honest)
 ]
 
-/** Every British word in `text`, skipping identifiers and a quoted value that is the word alone. */
+/** Every British word in `text`, skipping identifiers. */
 export function britishWords(text) {
   const found = []
   for (const m of text.matchAll(WORD)) {
     const word = m[0]
     // UPPER or camel inside the word (CATALOGUE, ColourMode) is an identifier, not prose.
     if (word.slice(1) !== word.slice(1).toLowerCase()) continue
-    const before = text[m.index - 1]
-    const after = text[m.index + word.length]
-    if (before !== undefined && before === after && `"'\``.includes(before)) continue
     found.push({ word, index: m.index })
   }
   return found
@@ -96,7 +94,11 @@ const COPY_DOCS = [/^README\.md$/, /^FRIZZ\.md$/, /^docs\/.*\.md$/, /^packages\/
 const COPY_SOURCE = /^(?:src|packages\/(?:web|server|shared|rpc|registrar|relay)\/src|cc-worker)\/.*\.(?:ts|tsx|mts|mjs)$/
 const NOT_SHIPPED = /(?:\.test\.|\.e2e\.|-fixtures?\.|\.fixtures\/|\/fixtures\/|\/_live_|\/_stress_|-mockup-kit\.)/
 
-const isCopyDoc = (file) => COPY_DOCS.some((pattern) => pattern.test(file))
+// The plugin manifests: their descriptions are what a person installing the plugin reads. Named one by
+// one, because the scan reads no other JSON (lockfiles, the baseline, fixtures).
+const COPY_MANIFESTS = [".claude-plugin/marketplace.json", "cc-worker/.claude-plugin/plugin.json"]
+
+const isCopyDoc = (file) => COPY_MANIFESTS.includes(file) || COPY_DOCS.some((pattern) => pattern.test(file))
 const isCopySource = (file) => COPY_SOURCE.test(file) && !NOT_SHIPPED.test(file)
 
 /** The British words in a source file's string literals and JSX text, by line. */
@@ -107,12 +109,13 @@ export function copyHits(file, text) {
   const visit = (node) => {
     const literal = ts.isJsxText(node) || ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)
     if (literal) {
-      // A literal that is the word alone is a value (see britishWords); so is a comment carried inside
-      // one, such as SQL `--` lines in a schema or a `/* */` in an inlined stylesheet.
-      const raw = node.getText(tree)
-      const prose = raw.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|\s)--\s[^\n]*/g, " ")
+      // A comment carried inside a literal is not copy: SQL `--` lines in a schema, a `/* */` in an
+      // inlined stylesheet. It is blanked to spaces with its newlines kept, so every later hit keeps the
+      // offset, and so the line, it has in the file.
+      const blank = (span) => span.replace(/[^\n]/g, " ")
+      const prose = node.getText(tree).replace(/\/\*[\s\S]*?\*\//g, blank).replace(/(^|\s)--\s[^\n]*/g, blank)
       for (const { word, index } of britishWords(prose)) {
-        const at = node.getStart(tree) + raw.slice(0, index).length
+        const at = node.getStart(tree) + index
         hits.push({ word, line: tree.getLineAndCharacterOfPosition(at).line + 1 })
       }
     }
@@ -127,7 +130,7 @@ export function copyHits(file, text) {
 const SCANNED = /\.(?:ts|tsx|mts|mjs|js|css|md|html)$/
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" })
   .split("\n")
-  .filter((file) => SCANNED.test(file) && file !== SELF)
+  .filter((file) => (SCANNED.test(file) || COPY_MANIFESTS.includes(file)) && file !== SELF)
   .filter((file) => {
     // CLAUDE.md is a symlink to AGENTS.md; count the file once, under its own name. A deleted file
     // is still in the index until the deletion is staged.
@@ -185,8 +188,10 @@ test("the matcher counts British prose and leaves names, values and American for
   // A lowercase name is indistinguishable from the word, so it counts toward the ratchet. Nobody has to
   // rename it; the count only keeps a new one from arriving.
   assert.deepEqual(words("const colourless = 1"), ["colourless"])
-  // A value that is the word alone, and the words this guard deliberately does not hold.
-  assert.deepEqual(words(`status === "cancelled" || answer === 'Colour' || state = \`centred\`; a cancelled turn`), [])
+  // A quoted word alone is copy as often as it is a value (a label, a title), so it counts.
+  assert.deepEqual(words(`{ label: "Colour" }; title='Behaviour'; state = \`centred\``), ["Colour", "Behaviour", "centred"])
+  // The words this guard deliberately does not hold.
+  assert.deepEqual(words(`status === "cancelled" || a cancelled turn, cancelling it`), [])
   // American spellings, and the English words that only look like a British suffix.
   assert.deepEqual(words("color center centered behavior normalize catalog gray labeled judgment dialog dialogue analyses emphasis promise exercise advertise otherwise license"), [])
 })
@@ -195,6 +200,23 @@ test("a string literal or JSX text in shipped source is copy, and a comment is n
   const hits = (text) => copyHits("x.tsx", text).map(({ word, line }) => `${line}:${word}`)
   assert.deepEqual(hits(`// the colour\nconst a = <p title="Pick a colour">Centred</p>\nconst b = \`labelled \${x} sections\``), ["2:colour", "2:Centred", "3:labelled"])
   assert.deepEqual(hits(`const sql = \`CREATE TABLE t ( -- the behaviour it pins\n  id TEXT )\`; const css = \`a{ /* centre it */ }\`; const v = "cancelled"`), [])
+  assert.deepEqual(hits(`const tabs = [{ label: "Colour" }, { label: "Spacing" }]\nconst t = <Tab title="Behaviour" />`), ["1:Colour", "2:Behaviour"])
+})
+
+test("a hit after a comment stripped from a literal keeps its own line", () => {
+  // A four-line block ahead of the word used to shift the offset: the word on line 7 was reported on line 4.
+  const text = "const css = `\n/* one\n   two\n   three\n   four */\na {}\n  the colour`"
+  assert.deepEqual(copyHits("x.ts", text).map(({ word, line }) => `${line}:${word}`), ["7:colour"])
+  const sql = "const s = `\n-- a note\n-- another\nSELECT 1 -- the behaviour\n, 'centre'`"
+  assert.deepEqual(copyHits("x.ts", sql).map(({ word, line }) => `${line}:${word}`), ["5:centre"])
+})
+
+test("the plugin manifests are scanned as copy, and no other JSON is", () => {
+  for (const manifest of COPY_MANIFESTS) {
+    assert.ok(files.includes(manifest), `${manifest} must be scanned`)
+    assert.ok(isCopyDoc(manifest), `${manifest} is copy`)
+  }
+  assert.deepEqual(files.filter((file) => file.endsWith(".json") && !COPY_MANIFESTS.includes(file)), [])
 })
 
 test("copy carries no British spelling", () => {
