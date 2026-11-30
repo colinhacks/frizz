@@ -174,8 +174,9 @@ const busy = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArray
 // still buffered for the client: lines neither delivered nor queued. On CI a tool call vanished from a
 // turn adopted across a restart ("59 !== 60", acp-bridge.test.ts, 2026-11-30). Each detach here comes
 // after 30ms of not reading, as from a runtime busy shutting down, so the daemon holds a backlog when the
-// FIN lands and the agent is still talking. Without the daemon's `end` handler, numbers went missing on
-// 20 runs of 20 (macOS, 2026-11-30); a client that read promptly caught it on 15 of 20.
+// FIN lands and the agent is still talking. Without both the daemon's `end` handler and its `writable`
+// check, numbers went missing on 20 runs of 20 (macOS, 2026-11-30), and a client that read promptly caught
+// it on 15 of 20. Either one alone passes (macOS and Linux, 2026-12-01).
 test("acp daemon: every line the agent says while clients detach and reattach reaches one of them, once and in order", { skip: NO_UNIX_SOCKET }, async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "acp-daemon-test-"))
   const COUNT = 15_000

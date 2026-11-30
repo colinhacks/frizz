@@ -186,9 +186,11 @@ function main(): void {
 
   // ---- child -> client ----------------------------------------------------------------------------
   // `writable`, not just a client: a write to a socket that is already ended or destroyed fails
-  // ASYNCHRONOUSLY, so the line would be neither delivered nor queued. It does NOT cover a client's FIN:
-  // `writable` stays true at `end` until node's own `end()` runs, which is why the `end` handler below
-  // detaches first. This only guards the gap between the socket's destroy and its `close`.
+  // ASYNCHRONOUSLY, so the line would be neither delivered nor queued. This covers a client's FIN on its
+  // own: with `allowHalfOpen: false` node runs this side's `end()` from the nextTick right after `end`,
+  // so `writable` is false before any later I/O callback, which is every line the agent sends. The `end`
+  // handler below detaches at the same moment. Either alone holds the detach test; without both it loses
+  // lines on every run (acp-daemon.test.ts, 2026-12-01).
   const toClient = (line: string): void => {
     if (client?.writable) { try { client.write(`${line}\n`); return } catch { /* fall through to queue */ } }
     if (queuedLines.length >= MAX_QUEUED_LINES || queuedBytes >= MAX_QUEUED_BYTES) { dropped++; return }
@@ -331,6 +333,7 @@ function main(): void {
     // the socket with whatever was still buffered for that client: lines neither delivered nor queued, a
     // tool call missing from a turn adopted across a restart (acp-bridge.test.ts, CI 2026-11-30). Detach
     // at the FIN: what was buffered drains to the client reading on, and what follows queues for the next.
+    // The `writable` check in `toClient` closes the same window; this says the detach where it happens.
     sock.on("end", drop)
     sock.on("close", drop)
     sock.on("error", drop)
