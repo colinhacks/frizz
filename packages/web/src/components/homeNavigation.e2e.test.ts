@@ -116,6 +116,8 @@ test("a bare / forwards to a board, and every board reaches All projects and eve
     opened.on("pageerror", (e) => errors.push(String(e)))
     await landsOn(opened, "/console")
     assert.equal(await at(page), `/project/${launching.slug}`, "a ⌘-click does not navigate the tab it was made in")
+    // The new tab's Console is now the board this browser last showed, so it is where `/` goes next.
+    assert.equal(await remembered(opened), "@console")
     await opened.close()
 
     // THE LAUNCHER'S OFFER stays on `/` with the dialog over the welcome page; "Not now" forwards.
@@ -127,13 +129,13 @@ test("a bare / forwards to a board, and every board reaches All projects and eve
     const offerRail = await offer.evaluate(() => document.querySelector('nav[aria-label="Projects"]')?.getBoundingClientRect().width ?? 0)
     assert.equal(offerRail, 0, "no rail beside the welcome page")
     await offer.evaluate(() => ([...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === "Not now") as HTMLButtonElement).click())
-    await landsOn(offer, `/project/${launching.slug}`)
+    await landsOn(offer, "/console")
     await offer.close()
 
     // THE SERVER'S UNKNOWN PROJECT: a toast says so, and `/` forwards as usual.
     const unknown = await open()
     await unknown.goto(`${baseUrl}/?unknown=nope`, { waitUntil: "networkidle2" })
-    await landsOn(unknown, `/project/${launching.slug}`)
+    await landsOn(unknown, "/console")
     await unknown.waitForFunction(() => document.body.textContent?.includes("No project named nope"), { timeout: 5_000 })
     await unknown.close()
 
