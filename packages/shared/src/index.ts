@@ -7852,6 +7852,7 @@ export * from "./relay-protocol.ts"
 export * from "./shell-writes.ts"
 export * from "./sign-off.ts"
 export * from "./thread-slug.ts"
+export * from "./run-at.ts"
 
 // ---- Rendered conversation (parsed mechanically from the session JSONL — no AI) ----
 
