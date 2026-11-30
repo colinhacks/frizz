@@ -84,7 +84,6 @@ const pinnedImages = new Map<string, HTMLImageElement>()
 const held = new Map<string, Map<string, number>>()
 const preloading = new Set<string>()
 const listeners = new Set<() => void>()
-let heldVersion = 0
 
 function pin(src: string): HTMLImageElement | undefined {
   if (typeof Image === "undefined") return undefined
@@ -108,7 +107,6 @@ function hold(key: string, src: string, px: number): void {
   if (copies?.get(src) === px) return
   if (!copies) held.set(key, (copies = new Map()))
   copies.set(src, px)
-  heldVersion++
   for (const listener of listeners) listener()
 }
 
@@ -161,10 +159,6 @@ export function subscribeProjectIconCopies(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-export function projectIconCopiesVersion(): number {
-  return heldVersion
-}
-
 /**
  * The URL a square draws for `key`: its exact copy `src` (`px` device pixels across) once the page holds
  * it or when nothing else is held, and otherwise the held copy of the same picture while the exact one
@@ -172,13 +166,14 @@ export function projectIconCopiesVersion(): number {
  * another surface already drew.
  */
 export function useProjectIconCopy(key: string, src: string, px: number): { src: string; px: number } {
-  useSyncExternalStore(subscribeProjectIconCopies, projectIconCopiesVersion, projectIconCopiesVersion)
-  const standIn = holdsProjectIconCopy(key, src) ? undefined : projectIconStandIn(key, px)
-  const standInSrc = standIn?.src
+  // The snapshot is this square's own answer, a string React compares by value, so a copy of some other
+  // picture arriving re-renders only the squares whose answer it changes.
+  const pick = () => (holdsProjectIconCopy(key, src) ? "" : (projectIconStandIn(key, px)?.src ?? ""))
+  const standInSrc = useSyncExternalStore(subscribeProjectIconCopies, pick, pick)
   useEffect(() => {
     if (standInSrc) preloadProjectIconCopy(key, src, px)
   }, [standInSrc, key, src, px])
-  return standIn ?? { src, px }
+  return standInSrc ? { src: standInSrc, px: held.get(key)?.get(standInSrc) ?? px } : { src, px }
 }
 
 /**
