@@ -50,7 +50,7 @@ export function AddProjectDialog({
           aria-modal="true"
           aria-describedby={undefined}
           // ON A PHONE IT HANGS FROM THE TOP, not the middle. The on-screen keyboard shrinks only the visual
-          // viewport (lib/keyboardInset.ts), so a dialog centred in the layout viewport of a 390x844 phone had
+          // viewport (lib/keyboardInset.ts), so a dialog centered in the layout viewport of a 390x844 phone had
           // its field and buttons under the keyboard the field had just summoned. From the top, the whole
           // dialog (~250px) sits above a ~380px keyboard with room to spare, and iOS has nothing to pan.
           className={`fixed left-1/2 top-1/2 ${Z_DIALOG} w-[460px] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none phone:top-[calc(env(safe-area-inset-top)+12px)] phone:w-auto phone:max-w-none phone:left-3 phone:right-3 phone:translate-x-0 phone:translate-y-0 phone:p-4`}
