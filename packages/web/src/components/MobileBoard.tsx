@@ -592,21 +592,19 @@ export function MobileBoard() {
   // `/status/archived` is the Working tab's "All done threads": every Done row, drawn as a phone list. Any
   // other status is a desktop list the phone has no tab for, drawn as the workpane draws it.
   const allDone = statusView === "archived"
-  // The list a status view replaced, pushed from here: leaving it goes Back to it rather than writing a
-  // second board entry over it, which would leave Back doing nothing once.
-  const pushedStatus = useRef(false)
+  // All done threads is the Working tab's page, however it was reached: a reload, a deep link and Forward
+  // arrive with another tab selected, and its ← must land on the tab the bar shows lit.
   useEffect(() => {
-    if (!statusView) pushedStatus.current = false
-  }, [statusView])
+    if (allDone) setTabState("working")
+  }, [allDone])
+  // Leaving All done threads pops the entry that opened it, as a thread's ← does (appPushedCurrentEntry: a
+  // reload or Forward on it still counts), rather than writing a second board entry over it, which would
+  // leave Back doing nothing once. Only this board opens it, so what is under it is this board.
   const leaveStatus = () => {
-    if (pushedStatus.current && appPushedCurrentEntry()) history.back()
+    if (allDone && appPushedCurrentEntry()) history.back()
     else spaNavigate(queueDestination("/"), { replace: true })
-    pushedStatus.current = false
   }
-  const openAllDone = () => {
-    pushedStatus.current = true
-    spaNavigate(queueDestination("/status/archived"))
-  }
+  const openAllDone = () => spaNavigate(queueDestination("/status/archived"))
   const selectTab = (next: Tab) => {
     if (statusView) leaveStatus()
     setOpenSwipe(null)

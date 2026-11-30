@@ -149,3 +149,57 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     await browser.close()
   }
 })
+
+test("All done threads' ← pops to the Working tab, however the page was reached", { skip: !url, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", error => errors.push(String(error)))
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    const boardPath = new URL(url!).pathname
+    const allDonePath = `${boardPath}/status/archived`
+    const entry = () => page.evaluate(() => (history.state as { idx?: number } | null)?.idx ?? -1)
+    const at = (path: string) => page.waitForFunction(path => location.pathname === path, {}, path)
+    const openAllDone = async () => {
+      await page.click('[data-mobile-tab="working"]')
+      await page.waitForSelector("[data-mobile-all-done]")
+      await page.click("[data-mobile-all-done]")
+      await at(allDonePath)
+      await page.waitForSelector("[data-mobile-status-back]")
+    }
+    /** ← must land on the board with Working lit, on the history entry the board already had. */
+    const back = async (idx: number, how: string) => {
+      await page.click("[data-mobile-status-back]")
+      await at(boardPath)
+      await page.waitForSelector('[data-mobile-tab="working"][aria-current=page]', { timeout: 5_000 })
+        .catch(() => assert.fail(`${how}: ← did not land on Working`))
+      assert.equal(await entry(), idx, `${how}: the entry ← landed on`)
+    }
+
+    await page.goto(url!, { waitUntil: "networkidle2" })
+    await openAllDone()
+    await back(0, "opened from the board")
+
+    await openAllDone()
+    await page.reload({ waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-mobile-status-back]")
+    await back(0, "after a reload")
+
+    await openAllDone()
+    await page.goBack()
+    await at(boardPath)
+    await page.click('[data-mobile-tab="queue"]')
+    await page.goForward()
+    await page.waitForSelector("[data-mobile-status-back]")
+    await back(0, "reached by Forward, from another tab")
+
+    await page.goto(`${url}/status/archived`, { waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-mobile-status-back]")
+    await back(0, "a cold link")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
