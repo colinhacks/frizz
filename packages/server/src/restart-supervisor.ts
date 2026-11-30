@@ -37,6 +37,7 @@ import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
 import { refuseTransforms } from "./no-transform.ts"
+import { answerThrows, dropOnThrow } from "./raw-listener.ts"
 import { type RelayAccess } from "@frizz/shared/relay-protocol"
 import { FRIZZ_ROUTE_PREFIX, frizzRoute } from "@frizz/shared/routes"
 
@@ -481,13 +482,13 @@ export class RestartSupervisorProxy {
 
   async listen(): Promise<void> {
     if (this.server) return
-    const server = createServer((req, res) => {
+    const server = createServer(answerThrows((req, res) => {
       refuseTransforms(res)
       this.handle(req, res)
-    })
+    }))
     server.keepAliveTimeout = 5_000
     server.headersTimeout = 10_000
-    server.on("upgrade", (req, socket, head) => this.handleUpgrade(req, socket, head))
+    server.on("upgrade", dropOnThrow((req, socket, head) => this.handleUpgrade(req, socket, head)))
     await new Promise<void>((resolveListen, rejectListen) => {
       server.once("error", rejectListen)
       server.listen(this.options.port, this.host, () => {
@@ -511,19 +512,19 @@ export class RestartSupervisorProxy {
    */
   relayListener(): Promise<number> {
     this.relayPort ??= new Promise<number>((resolveListen, rejectListen) => {
-      const server = createServer((req, res) => {
+      const server = createServer(answerThrows((req, res) => {
         refuseTransforms(res)
         if (this.admitRelayed(req)) return this.handle(req, res)
         res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
         res.end("Forbidden")
-      })
+      }))
       server.keepAliveTimeout = 5_000
       server.headersTimeout = 10_000
       server.on("connection", (socket) => this.relayedSockets.add(socket))
-      server.on("upgrade", (req, socket, head) => {
+      server.on("upgrade", dropOnThrow((req, socket, head) => {
         if (this.admitRelayed(req)) return this.handleUpgrade(req, socket, head)
         rejectWebSocketUpgrade(socket, 403, "Forbidden")
-      })
+      }))
       server.once("error", rejectListen)
       server.listen(0, LOOPBACK_BIND_HOST, () => {
         server.off("error", rejectListen)

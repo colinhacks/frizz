@@ -62,6 +62,7 @@ import { announceProjectListChanges } from "./projects-changed.ts"
 import { backfillRegistry, ensureHomeProject } from "./project-registry.ts"
 import { claimProjectServing, projectServedElsewhere } from "./project-serving.ts"
 import { deleteProjectState, stopProjectWorkers } from "./project-teardown.ts"
+import { answerThrows, dropOnThrow } from "./raw-listener.ts"
 
 export const SERVER_SHUTDOWN_TIMEOUT_MS = 4_000
 export const SERVER_FORCE_EXIT_MS = 5_000
@@ -327,8 +328,27 @@ export function unknownProjectPage(
 ): string | undefined {
   const match = /^\/project\/([^/?#]+)/u.exec(pathname)
   if (!match) return undefined
-  const slug = decodeURIComponent(match[1] ?? "")
+  const slug = decodedSegment(match[1] ?? "")
   return slug && !isKnownSlug(slug) ? slug : undefined
+}
+
+/**
+ * Vite's editor route, as its middleware matches it: `connect` compares the route prefix without case
+ * and without decoding, so `/__OPEN-IN-EDITOR?file=…` reaches it and `/%5F_open-in-editor` does not.
+ */
+export function isViteEditorRequest(url: string): boolean {
+  const path = (url.split(/[?#]/u, 1)[0] ?? "").toLowerCase()
+  return path === "/__open-in-editor" || path.startsWith("/__open-in-editor/")
+}
+
+// A path segment as text. One no slug can be (`%E0`, a lone `%`) is taken as written: it names no
+// project either way, and decodeURIComponent throws on it, which here ended the server (raw-listener.ts).
+function decodedSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
 }
 
 const MIME: Record<string, string> = {
@@ -1245,7 +1265,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     }
 
     accepting = true
-    httpServer = await phase("HTTP server", () => runtime.createHttpServer((req, res) => {
+    httpServer = await phase("HTTP server", () => runtime.createHttpServer(answerThrows((req, res) => {
       if (!accepting) {
         res.writeHead(503, { connection: "close" })
         res.end("server shutting down")
@@ -1307,6 +1327,16 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
           res.end(remoteRefusedMessage())
           return
         }
+        // Its editor route opens whatever file the URL names in the operator's editor, on a plain GET, and
+        // Vite's own host check cannot tell who asked: the launcher hands it every request as loopback.
+        // So it asks what the `/_frizz` gate asks of a request with no Origin, the browser's word that the
+        // page asking is this board. Until 2026-11-30 any page could open the operator's files with one
+        // `<img src="…/__open-in-editor?file=…">`. Vite's error overlay, its one caller, is the board.
+        if (isViteEditorRequest(url) && firstValue(req.headers["sec-fetch-site"]) !== "same-origin") {
+          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8", ...FRAME_REFUSED_HEADERS })
+          res.end("Forbidden")
+          return
+        }
         vite.middlewares(req, res, () => {
           try {
             const html = readFileSync(join(webRoot, "index.html"), "utf8")
@@ -1327,10 +1357,10 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       }
       res.writeHead(503)
       res.end("web assets unavailable (dev vite failed to load, no dist build)")
-    }), (value) => { httpServer = value })
+    })), (value) => { httpServer = value })
     httpServer.keepAliveTimeout = 5000
     httpServer.headersTimeout = 10000
-    httpServer.on("upgrade", (req, socket, head) => {
+    httpServer.on("upgrade", dropOnThrow((req, socket, head) => {
       if (!accepting) {
         socket.destroy()
         return
@@ -1347,7 +1377,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
           socket.destroy()
         })
         .catch(() => socket.destroy())
-    })
+    }))
 
     await phase("HTTP listen", () => new Promise<void>((resolveListen, rejectListen) => {
       const server = httpServer!

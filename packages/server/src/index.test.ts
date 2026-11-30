@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { describeBootTimings, describeServerStart, registeredTenantHealth, splitTenantRequest, unknownProjectPage } from "./index.ts"
+import { describeBootTimings, describeServerStart, isViteEditorRequest, registeredTenantHealth, splitTenantRequest, unknownProjectPage } from "./index.ts"
 
 // A project slug and one of Frizz's own route names occupy the same position, so `/_frizz/rpc/board`
 // and `/_frizz/nub/rpc/board` are indistinguishable until you know which slugs exist. The registry
@@ -98,6 +98,21 @@ test("unknownProjectPage names the slug of a project page that does not exist", 
   assert.equal(unknownProjectPage("/project", known), undefined, "no slug to be missing")
   assert.equal(unknownProjectPage("/project/", known), undefined)
   assert.equal(unknownProjectPage("/assets/index-D2Pc7U9B.js", known), undefined, "a bundle, not a page")
+  // A segment no slug can be is missing as written. decodeURIComponent throws on these, and that throw
+  // ended the server (2026-11-30).
+  assert.equal(unknownProjectPage("/project/%E0", known), "%E0")
+  assert.equal(unknownProjectPage("/project/%/thread/x", known), "%")
+})
+
+test("isViteEditorRequest names Vite's editor route the way its middleware matches it", () => {
+  assert.equal(isViteEditorRequest("/__open-in-editor?file=/etc/hosts"), true)
+  assert.equal(isViteEditorRequest("/__open-in-editor"), true)
+  assert.equal(isViteEditorRequest("/__OPEN-IN-EDITOR?file=x"), true, "connect matches without case")
+  assert.equal(isViteEditorRequest("/__open-in-editor/x"), true)
+  assert.equal(isViteEditorRequest("/%5F_open-in-editor?file=x"), false, "connect does not decode")
+  assert.equal(isViteEditorRequest("/__open-in-editorial"), false)
+  assert.equal(isViteEditorRequest("/project/nub/__open-in-editor"), false)
+  assert.equal(isViteEditorRequest("/"), false)
 })
 
 // A run log belongs to the launcher, which outlives every server it starts, so the server names itself.
