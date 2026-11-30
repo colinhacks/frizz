@@ -24,7 +24,7 @@ import { useSnapshot } from "valtio"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
-import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { cellShift, edgeScrollVelocity, moveItem, nearestCell, rowNeighbour, type CellSlot } from "../lib/railReorder.ts"
 import { showToast, store } from "../store.ts"
@@ -336,7 +336,7 @@ function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[
   const shown = projects.filter((p) => !p.stale).sort((a, b) => inPlay(b) - inPlay(a)).slice(0, FOLDER_PROJECTS)
   const split = railCountsLabel(queued, running)
   return (
-    <Tooltip side="top" label={split ? `All projects — ${split}` : "All projects"}>
+    <Tooltip side="top" label={split ? `${CONSOLE_LABEL} — ${split}` : CONSOLE_LABEL}>
       <Link
         to={CONSOLE_PATH}
         data-home-console
@@ -357,7 +357,7 @@ function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[
           {queued + running > 0 ? <TileBadge queued={queued} running={running} /> : null}
         </span>
         <span data-home-console-name className="mt-3 max-w-full truncate text-[12px] leading-[15px] text-fg/90 group-hover/tile:text-fg">
-          All projects
+          {CONSOLE_LABEL}
         </span>
       </Link>
     </Tooltip>
