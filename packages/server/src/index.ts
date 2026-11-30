@@ -43,7 +43,7 @@ import {
 } from "./project-launch.ts"
 import { serverAddressPathForStateDir } from "./frizz-paths.ts"
 import { CALLER_HEADER } from "./audit.ts"
-import { documentScriptPolicy, FRAME_REFUSED_HEADERS } from "./local-origin.ts"
+import { documentScriptPolicy, DOCUMENT_ISOLATION_HEADERS } from "./local-origin.ts"
 import { auditRemoteRefusal, callerAccess, isRemoteCaller } from "./remote-gate.ts"
 import { remoteRefusedMessage } from "./remote-refusal.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
@@ -580,7 +580,7 @@ export function serveStatic(distDir: string, req: IncomingMessage, res: ServerRe
       vary: "Accept-Encoding",
       // Before the 304 below: a browser keeps the frame policy of the response it revalidated from, and
       // an older copy of the page has none.
-      ...FRAME_REFUSED_HEADERS,
+      ...DOCUMENT_ISOLATION_HEADERS,
       // A document also says which scripts may run in it (local-origin.ts documentScriptPolicy). On the
       // 304 too, for the same reason as the line above.
       ...(extname(file) === ".html" ? { "content-security-policy": builtDocumentPolicy(file, etag) } : {}),
@@ -1323,7 +1323,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         // Vite's dev middleware serves `/@fs/` and opens an editor on request, which is more than reading
         // the board and answering. Full control can do that anyway.
         if (callerAccess(firstValue(req.headers[CALLER_HEADER])) === "read-and-answer") {
-          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8", ...FRAME_REFUSED_HEADERS })
+          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8", ...DOCUMENT_ISOLATION_HEADERS })
           res.end(remoteRefusedMessage())
           return
         }
@@ -1333,7 +1333,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         // page asking is this board. Until 2026-11-30 any page could open the operator's files with one
         // `<img src="…/__open-in-editor?file=…">`. Vite's error overlay, its one caller, is the board.
         if (isViteEditorRequest(url) && firstValue(req.headers["sec-fetch-site"]) !== "same-origin") {
-          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8", ...FRAME_REFUSED_HEADERS })
+          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8", ...DOCUMENT_ISOLATION_HEADERS })
           res.end("Forbidden")
           return
         }
@@ -1341,7 +1341,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
           try {
             const html = readFileSync(join(webRoot, "index.html"), "utf8")
             void vite!.transformIndexHtml(url, html).then((out) => {
-              res.writeHead(200, { "content-type": "text/html", ...FRAME_REFUSED_HEADERS })
+              res.writeHead(200, { "content-type": "text/html", ...DOCUMENT_ISOLATION_HEADERS })
               res.end(out)
             })
           } catch {

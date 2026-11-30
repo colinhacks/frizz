@@ -1781,14 +1781,14 @@ test("loopback can always list and end sessions, even with no public origin decl
   }
 })
 
-test("the supervisor's own pages refuse to be framed", async () => {
+test("the supervisor's own pages refuse to be framed, or to stay in reach of a page that opened them", async () => {
   const port = await freePort()
   let childPort: number | undefined
   const proxy = new RestartSupervisorProxy({ port, publicOrigin: PUBLIC, childPort: () => childPort, restart: async () => ({ state: "ready" }) })
   try {
     await proxy.listen()
-    const framing = (answer: { headers?: IncomingHttpHeaders }) => [answer.headers?.["x-frame-options"], answer.headers?.["content-security-policy"]]
-    const refused = ["DENY", "frame-ancestors 'none'"]
+    const framing = (answer: { headers?: IncomingHttpHeaders }) => [answer.headers?.["x-frame-options"], answer.headers?.["content-security-policy"], answer.headers?.["cross-origin-opener-policy"]]
+    const refused = ["DENY", "frame-ancestors 'none'", "same-origin"]
     const stranger = await proxied(port, "/", publicVisitor)
     assert.equal(stranger.status, 401)
     assert.deepEqual(framing(stranger), refused, "the sign-in page")

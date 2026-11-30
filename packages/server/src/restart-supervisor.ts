@@ -20,7 +20,7 @@ import {
   authoritySendsFetchMetadata,
   bindHostIsExposed,
   FORWARDED_HEADERS,
-  FRAME_REFUSED_HEADERS,
+  DOCUMENT_ISOLATION_HEADERS,
   isTrustedLocalHttpRequest,
   LOOPBACK_BIND_HOST,
   parseLocalHost,
@@ -1056,7 +1056,7 @@ export class RestartSupervisorProxy {
     if (!redeemed?.ok) {
       // Say WHICH failure. "This link was already used" and "no such link" send a person to very
       // different next actions, and the store keeps consumed codes precisely so we can tell them apart.
-      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(unauthorizedPage(redeemed?.reason))
       return true
     }
@@ -1102,14 +1102,14 @@ export class RestartSupervisorProxy {
     // reject the very request that is meant to establish the session.
     if (this.arrivedPublicly(req) && this.exchangeCode(req, res)) return
     if (this.arrivedPublicly(req) && !this.sessionAccepted(req)) {
-      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(unauthorizedPage())
       return
     }
     if (!this.authorityAccepted(req)) {
       const name = unlistedHostName(req.headers.host, this.options.port, this.policy)
       if (name) {
-        res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+        res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
         res.end(req.method === "HEAD" ? undefined : unlistedHostPage(name))
         return
       }
@@ -1134,7 +1134,7 @@ export class RestartSupervisorProxy {
     }
     const childPort = this.options.childPort()
     if (!childPort) {
-      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": "2", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": "2", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(recoveryPage(req.url ?? "/"))
       return
     }
@@ -1154,7 +1154,7 @@ export class RestartSupervisorProxy {
     }))
     upstream.once("error", () => {
       if (res.headersSent) return res.destroy()
-      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(recoveryPage(req.url ?? "/", "unreachable"))
     })
     req.pipe(upstream)

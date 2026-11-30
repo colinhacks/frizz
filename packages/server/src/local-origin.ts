@@ -70,16 +70,26 @@ export interface LocalAuthorityPolicy {
 }
 
 /**
- * What every document Frizz serves says about being put inside someone else's page: no.
+ * What every document Frizz serves says about being put inside someone else's page, or opened by one: no.
  *
  * The board is one click from starting work, and it answers on a name a visitor is signed in to. Framed
  * under an invisible page, a tap on what looks like something else lands on the board's own controls,
- * with the visitor's own session (`/?add=` is a prefilled form away from a new project). Both headers,
- * because they cover different browsers and neither costs anything.
+ * with the visitor's own session (`/?add=` is a prefilled form away from a new project). Both frame
+ * headers, because they cover different browsers and neither costs anything.
+ *
+ * A page that opens the board in a popup instead keeps a live handle on it unless the board says
+ * otherwise, and a handle reads the board's frame count, whether it closed, and when it navigates:
+ * enough to guess a `?thread=`, and to time a popup so the visitor's next click lands on it.
+ * `same-origin` gives a board opened by any other site a window of its own, with no handle back. The
+ * board's own popups lose theirs too, which costs it nothing: the local page and every outbound link
+ * open with `noopener`, and the MCP sign-in tab is pointed at its provider and never touched again
+ * (McpPlug.tsx). A browser applies it only on a secure origin, which loopback and the relay are and a
+ * plain-HTTP LAN board is not. Until 2026-11-30 no document sent it (found reviewing colinhacks/frizz#110).
  */
-export const FRAME_REFUSED_HEADERS = {
+export const DOCUMENT_ISOLATION_HEADERS = {
   "x-frame-options": "DENY",
   "content-security-policy": "frame-ancestors 'none'",
+  "cross-origin-opener-policy": "same-origin",
 } as const
 
 /**
@@ -106,7 +116,7 @@ export function documentScriptPolicy(html: string): string {
     inline.push(`'sha256-${createHash("sha256").update(script[2]!.replace(/\r\n?/g, "\n")).digest("base64")}'`)
   }
   return [
-    FRAME_REFUSED_HEADERS["content-security-policy"],
+    DOCUMENT_ISOLATION_HEADERS["content-security-policy"],
     ["script-src 'self'", ...inline].join(" "),
     "object-src 'none'",
     "base-uri 'none'",
