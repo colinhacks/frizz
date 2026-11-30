@@ -37,6 +37,8 @@ import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON } from "../lib/railControls.ts"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
+import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
+import { useShortcutContext } from "../lib/shortcutContext.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 
 // THE PROJECT RAIL — every project on this machine as one icon square, always on screen.
@@ -382,6 +384,7 @@ export function RailLink({
   index,
   drag,
   pinned = false,
+  hint,
   onPointerDown,
   onKeyDown,
   onContextMenu,
@@ -394,6 +397,8 @@ export function RailLink({
   drag: DragState | null
   /** Pinned built-in project (Home): always first, never dragged out of its slot. */
   pinned?: boolean
+  /** The chord that jumps here, `⌘2` (lib/shortcuts.ts projectHint): only in an app window, and only for the first nine. */
+  hint?: string | null
   onPointerDown: (event: PointerEvent_<HTMLAnchorElement>, index: number) => void
   onKeyDown: (event: KeyboardEvent_<HTMLAnchorElement>, index: number) => void
   /** A right-click (or the keyboard's menu key) on the square: the project's own menu (RailProjectMenu). */
@@ -418,6 +423,7 @@ export function RailLink({
       side="right"
       disabled={drag !== null}
       label={projectSquareLabel(project, queued, counts?.running ?? 0)}
+      shortcut={hint}
     >
       <Link
         to={projectHref(project.slug)}
@@ -427,7 +433,8 @@ export function RailLink({
         aria-grabbed={held || undefined}
         data-rail-reorderable={!pinned ? "" : undefined}
         onPointerDown={pinned ? undefined : (event: PointerEvent_<HTMLAnchorElement>) => onPointerDown(event, index)}
-        onKeyDown={pinned ? undefined : (event: KeyboardEvent_<HTMLAnchorElement>) => onKeyDown(event, index)}
+        // A pinned square never moves, but still takes the chord (index -1), so the pane does not step under it.
+        onKeyDown={(event: KeyboardEvent_<HTMLAnchorElement>) => onKeyDown(event, pinned ? -1 : index)}
         onClick={(event: MouseEvent_<HTMLAnchorElement>) => {
           // A drag ENDS over a link, so the browser fires a click on release. Without this, every
           // reorder also navigated to whatever square you dropped on — and under a real router that
@@ -748,6 +755,9 @@ export function ProjectRail() {
   const movable = drag?.list ?? optimistic ?? movableData
   const projects = [...pinned, ...movable]
   const countsFor = useRailCounts(current, projects)
+  // ⌘1–⌘9 count down the squares as drawn (lib/projectRail.ts railOrder), so each of the first nine says its
+  // chord in its tooltip — in an app window only, where the chord is Frizz's (lib/shortcuts.ts).
+  const keys = useShortcutContext()
   // The house always goes to the grid (lib/homeView.ts), so it is the current page only there — not on
   // the Console, and not on the launching project's unprefixed board, which names no slug either.
   const here = useLocation()
@@ -859,10 +869,12 @@ export function ProjectRail() {
    * it would make the rail a trap to tab through.
    */
   const onKeyDown = useCallback((event: KeyboardEvent_<HTMLAnchorElement>, index: number) => {
-    if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
-    const to = index + (event.key === "ArrowUp" ? -1 : 1)
-    if (to < 0 || to >= movable.length) return
+    if (!matchesShortcut(event, "moveProject")) return
+    // On a focused square the chord is a move even with no slot to move to (a pinned square, either end of
+    // the band): the pane steps the queue on the same chord unless something took it (ThreadPane.tsx).
     event.preventDefault()
+    const to = index + (event.key === "ArrowUp" ? -1 : 1)
+    if (index < 0 || to < 0 || to >= movable.length) return
     const next = moveItem(movable, index, to)
     setOptimistic(next)
     reorder.mutate([...pinned.map((project) => project.id), ...next.map((project) => project.id)])
@@ -927,6 +939,7 @@ export function ProjectRail() {
             counts={countsFor(project)}
             drag={drag}
             pinned
+            hint={projectHint(index, keys)}
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
             onContextMenu={onContextMenu}
@@ -940,6 +953,7 @@ export function ProjectRail() {
             current={project.slug === current}
             counts={countsFor(project)}
             drag={drag}
+            hint={projectHint(pinned.length + index, keys)}
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
             onContextMenu={onContextMenu}
@@ -1037,6 +1051,7 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
  */
 function RailFoot() {
   const showing = useProjectRailShowing()
+  const keys = useShortcutContext()
   if (!showing) return null
   return (
     // The hairline's `my-2.5` is the head's (under the house), and `gap-2` the band's 8px between squares.
@@ -1044,7 +1059,7 @@ function RailFoot() {
       <hr className="my-2.5 w-6 shrink-0 border-0 border-t border-border" />
       <div className="flex flex-col items-center gap-2">
         <RestartFrizzButton placement="rail" />
-        <Tooltip side="right" label="Settings">
+        <Tooltip side="right" label="Settings" shortcut={shortcutHint("settings", keys)}>
           <button
             type="button"
             aria-label="Settings"

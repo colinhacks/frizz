@@ -43,6 +43,7 @@ import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shif
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { queuedOnShelf } from "../lib/consoleBoard.ts"
+import { matchesShortcut } from "../lib/shortcuts.ts"
 import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
 
 // THE LEFT SIDEBAR — the thread list as a FLOATING column (no border, no fill: it floats in the
@@ -534,12 +535,14 @@ export function PinnedBand({ threads, railRef, activeId, shelf = "board", leadin
     window.addEventListener("pointercancel", onUp)
   }, [shown, railRef, commit])
 
-  // Alt+Arrow, not a bare arrow: a bare ArrowUp on a focused row is how the rail scrolls.
+  // Alt+Arrow, not a bare arrow: a bare ArrowUp on a focused row is how the rail scrolls. The chord is the
+  // rail square's (lib/shortcuts.ts "moveProject"), and it is the row's even at the band's ends, where there
+  // is nowhere to move it: the pane steps the queue on the same chord unless something took it (ThreadPane.tsx).
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>, index: number) => {
-    if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
+    if (!matchesShortcut(event, "moveProject")) return
+    event.preventDefault()
     const to = index + (event.key === "ArrowUp" ? -1 : 1)
     if (to < 0 || to >= shown.length) return
-    event.preventDefault()
     commit(moveItem(shown, index, to))
     // Focus follows the row, not the slot — otherwise a second press moves whatever landed here.
     requestAnimationFrame(() => {
