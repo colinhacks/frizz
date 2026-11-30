@@ -204,7 +204,7 @@ export async function reconcileCloudConfig(
   onNotice?.(
     isClaimedConfig(config)
       ? `${config.hostname} is served by the Frizz relay now; moving this board off its tunnel`
-      : `${config.hostname} is inside ${CLAIM_ZONE}, where names are claimed, not tunnelled; claiming ${label}`,
+      : `${config.hostname} is inside ${CLAIM_ZONE}, where names are claimed, not tunneled; claiming ${label}`,
   );
   return establishCloudConfig(label, port, home, origin, github, onFreshClaim ? { onFreshClaim } : {});
 }

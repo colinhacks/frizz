@@ -136,7 +136,7 @@ real error. The two rules to internalize:
 
 - **You are the first reviewer of your own screenshot.** Taking the shot is not reviewing the shot. Read
   it back and hunt for what is wrong with it — a glyph riding high or low, one mark visually heavier than
-  its neighbours, something colliding or clipping at a narrow width. Capture at a scale where the detail
+  its neighbors, something colliding or clipping at a narrow width. Capture at a scale where the detail
   is actually judgeable (a 40px component inside a 1400px frame cannot be reviewed). If you would not
   ship it to a design-conscious colleague without a caveat, fix the caveat instead of writing it.
 - **Icon-beside-text alignment is an INK problem, and every glyph differs.** `items-center` centers a

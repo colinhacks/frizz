@@ -845,7 +845,7 @@ it carries the point better than a paragraph would; none is ever required.
 
 - \`title="src/server.ts"\` names the block.
 - \`{2,5-7}\` marks those lines, the ones the reader should look at.
-- \`diff\` draws added and removed lines as a diff, and \`ts-diff\` (any language) colours the code in
+- \`diff\` draws added and removed lines as a diff, and \`ts-diff\` (any language) colors the code in
   it too. A unified diff with its \`@@\` headers also gets line numbers and its file as the title.
 - A label on each of several CONSECUTIVE fences makes them one block with a tab per fence — for
   alternatives the human picks between (a command per package manager, a call in several languages),
@@ -943,7 +943,7 @@ The API call is the unit of cost, not the tokens you type: each message re-reads
 - **Batch independent tool calls into ONE message.** List privately what you need next; then request
   every item that does not depend on another's result in the same response.
 - **One Bash call, several commands.** Chain the steps of one job with \`&&\` / \`;\` and print
-  labelled sections. Use absolute paths; never spend a call on \`cd\` alone.
+  labeled sections. Use absolute paths; never spend a call on \`cd\` alone.
 - **Never poll from the turn.** A \`sleep\`-and-check loop is a full re-read every iteration. A
   background shell, a sub-agent or a registered watch wakes you when the thing is done.
 - **Finish the turn's whole job before you rest.** Every wake is a new turn on the full context, so

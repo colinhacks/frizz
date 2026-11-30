@@ -172,7 +172,7 @@ const MESSAGES: Record<ClaimFailure, string> = {
   "one-name-per-key":
     "this machine already holds another custom name, which stays its own until 30 days after it was last served",
   "github-required": "claiming a custom name needs a GitHub sign-in — sign in to GitHub in Frizz's Settings and try again",
-  "github-rejected": "GitHub did not recognise that sign-in — try again",
+  "github-rejected": "GitHub did not recognize that sign-in — try again",
   "github-token-foreign":
     "a name is claimed with Frizz's own GitHub sign-in, and this was another kind of GitHub token — update Frizz, sign in to GitHub in its Settings, and try again",
   "github-too-new": "that GitHub account is too new to claim a name",
