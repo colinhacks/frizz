@@ -516,6 +516,12 @@ test("/_frizz/local-file serves a PDF inline, an HTML page as a sandboxed docume
   assert.match(csp, /^sandbox allow-scripts /u)
   assert.doesNotMatch(csp, /allow-same-origin|allow-top-navigation/u)
   assert.match(csp, /frame-ancestors 'none'/u)
+  // And it sends nothing back to Frizz: nothing it loads may name the board or plain `http:`, and no
+  // fetch, socket or form submission goes anywhere.
+  const directives = new Map(csp.split(/;\s*/u).map((d) => { const [name, ...values] = d.trim().split(/\s+/u); return [name!, values] as const }))
+  assert.deepEqual(directives.get("default-src")?.filter((v) => /^(?:'self'|http:|\*)$/u.test(v)), [])
+  assert.deepEqual(directives.get("connect-src"), ["'none'"])
+  assert.deepEqual(directives.get("form-action"), ["'none'"])
   assert.equal(page.headers.get("referrer-policy"), "no-referrer")
   assert.equal(page.headers.get("x-content-type-options"), "nosniff")
   // What that page's own requests look like to the gate: a POST stamped `Origin: null`.

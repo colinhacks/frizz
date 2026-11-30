@@ -137,8 +137,10 @@ export function openLocalPath(path: string, image = false): void {
     return
   }
   if (isLocalHtmlFile(path)) {
-    // Synchronously, inside the click: a browser blocks a window opened after an await.
-    window.open(localFileUrl(path), "_blank", "noopener")
+    // Synchronously, inside the click: a browser blocks a window opened after an await. No referrer,
+    // like the Markdown link's `rel="noopener noreferrer"`: the page's script would read the thread's
+    // URL off `document.referrer`.
+    window.open(localFileUrl(path), "_blank", "noopener,noreferrer")
     return
   }
   if (!store.splitFileViewer && !isMobileViewport()) {

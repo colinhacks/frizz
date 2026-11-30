@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query"
 import { subscribe } from "valtio"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc, rpcFor, type Api } from "../api/rpc.ts"
-import { apiBase, isConsolePath, projectApiBase } from "./base-path.ts"
+import { isConsolePath } from "./base-path.ts"
+import { localFileHref } from "./markdownTargets.ts"
 import { setConsoleProjects } from "../api/consoleFeed.ts"
 import { store } from "../store.ts"
 import { setProjectPathBases } from "./localPathBase.ts"
@@ -107,6 +108,5 @@ function fileProject(path: string | undefined): { slug: string; path: string } |
  * PDF, a sandboxed page for an HTML file, a download for anything else (server/local-file.ts resolveServedLocalFile).
  */
 export function localFileUrl(path: string): string {
-  const project = isConsolePath() ? fileProject(path) : undefined
-  return `${project ? projectApiBase(project.slug) : apiBase()}/local-file?path=${encodeURIComponent(path)}`
+  return localFileHref(path, isConsolePath() ? fileProject(path)?.slug : undefined)
 }

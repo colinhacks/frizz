@@ -1,4 +1,4 @@
-import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared"
+import { FRIZZ_ROUTE_PREFIX, HTML_FILE_EXT, MARKDOWN_FILE_EXT, PDF_FILE_EXT } from "@frizz/shared"
 import { apiBase, innerPath, projectApiBase, projectSlug, APP_ROUTE_SEGMENTS } from "./base-path.ts"
 import { dirnameLike, isRooted, joinLike } from "./paths.ts"
 // Markdown is often written by tools that report local artifacts as links. A browser interprets a
@@ -112,9 +112,11 @@ export function localImageUrl(path: string): string {
   return `${apiBase()}/local-image?path=${encodeURIComponent(path)}`
 }
 
-// Where a local file's bytes are served (server/local-file.ts resolveServedLocalFile): this page's
-// project, or on the Console the project the prose belongs to. An HTML page is served there as a
-// sandboxed document, so a link to one is an ordinary `<a>` the browser opens as a tab of its own.
+// Where a local file's bytes are served (server/local-file.ts resolveServedLocalFile): `project`'s route,
+// or this page's project when none is named. The one builder of that URL: the Markdown link passes the
+// project its prose belongs to, and lib/consoleProjects.ts `localFileUrl` the project that owns the path.
+// An HTML page is served there as a sandboxed document, so a link to one is an ordinary `<a>` the
+// browser opens as a tab of its own.
 export function localFileHref(path: string, project?: string): string {
   return `${project ? projectApiBase(project) : apiBase()}/local-file?path=${encodeURIComponent(path)}`
 }
@@ -138,35 +140,29 @@ export function isProxiedVideoPath(path: string): boolean {
   return PROXIED_VIDEO_PATH.test(path)
 }
 
-// Must match the server's `MARKDOWN_FILE_EXT`. A local path with this extension is rendered by Frizz's
-// own reader drawer instead of being handed to the desktop opener — the one local file kind the app
-// knows how to show. The strip mirrors an editor cursor suffix (`README.md:12`) the way
-// resolveOpenableFile does, so a line-anchored reference still reads as Markdown. `.mdx` counts: an MDX
-// doc is Markdown prose first (its imports and JSX render as inert text), and until 2026-08-25 it was
-// the one Markdown flavour that slipped past the reader to the OS opener — which on a Mac whose
-// Markdown handler is Cursor meant a blog post in `content/blog/*.mdx` opened an editor, whatever
-// the "Local file links" setting said.
-const MARKDOWN_FILE_PATH = /\.(?:md|mdx|markdown)$/i
-
+// Every kind below is the server's own rule (@frizz/shared local-file-kind.ts), so the board cannot route
+// a kind one way while the server serves it another.
+//
+// A Markdown path is rendered by Frizz's own reader drawer instead of being handed to the desktop opener.
+// The strip mirrors an editor cursor suffix (`README.md:12`) the way resolveOpenableFile does, so a
+// line-anchored reference still reads as Markdown. Until 2026-08-25 `.mdx` was the one Markdown flavour
+// that slipped past the reader to the OS opener, which on a Mac whose Markdown handler is Cursor meant a
+// blog post in `content/blog/*.mdx` opened an editor, whatever the "Local file links" setting said.
 export function isLocalMarkdownFile(path: string): boolean {
-  return MARKDOWN_FILE_PATH.test(path.trim().replace(/:\d+(?::\d+)?$/, ""))
+  return MARKDOWN_FILE_EXT.test(path.trim().replace(/:\d+(?::\d+)?$/, ""))
 }
 
-// Must match the server's `PDF_FILE_EXT`. The one BINARY document the reader shows itself, in the
-// browser's own PDF viewer — see lib/local-file-links.ts for where every other kind goes.
-const PDF_FILE_PATH = /\.pdf$/i
-
+// The one BINARY document the reader shows itself, in the browser's own PDF viewer — see
+// lib/local-file-links.ts for where every other kind goes.
 export function isLocalPdfFile(path: string): boolean {
-  return PDF_FILE_PATH.test(path.trim())
+  return PDF_FILE_EXT.test(path.trim())
 }
 
-// Must match the server's `HTML_FILE_EXT`. A page — the self-contained mockup, options page or report
-// a worker links for the human to open — whose only faithful view is the browser: Frizz never renders
-// one itself (`/local-file` serves it as a sandboxed download), so its source is the wrong thing to show.
-const HTML_FILE_PATH = /\.html?$/i
-
+// A page — the self-contained mockup, options page or report a worker links for the human to open —
+// whose only faithful view is the browser: Frizz never renders one itself, and `/local-file` serves it
+// as a sandboxed page, so a click opens it in a new tab (lib/local-file-links.ts).
 export function isLocalHtmlFile(path: string): boolean {
-  return HTML_FILE_PATH.test(path.trim())
+  return HTML_FILE_EXT.test(path.trim())
 }
 
 // The browser's own word on whether it renders a PDF inline. False where it would DOWNLOAD one instead —
