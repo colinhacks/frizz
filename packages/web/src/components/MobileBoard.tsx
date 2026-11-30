@@ -34,7 +34,7 @@ import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { Z_CHROME } from "../lib/layers.ts"
-import { isConsolePath } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { appPushedCurrentEntry, queueDestination, spaNavigate } from "../lib/router.ts"
 import { keyProject } from "../lib/threadKey.ts"
@@ -619,11 +619,13 @@ export function MobileBoard() {
     : scopeProject
       ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
       : null
-  // The project's own name (lib/projectName.ts), the one its row on the Projects tab, the new-thread page's
-  // title and the desktop crumb wear. It was the origin's owner/repo, which names the repository rather
-  // than the project, so the header disagreed with the row just tapped and never followed a rename. The
-  // repository is a row in the project's sheet, behind this title (MobileProjectActionsSheet).
-  const boardTitle = projectDisplayName(scopeProject, board) ?? "Frizz"
+  // The Console's name comes from the path, not its board: the merged board waits for every project's first
+  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came. A project's is its own name
+  // (lib/projectName.ts), the one its row on the Projects tab, the new-thread page's title and the desktop
+  // crumb wear. It was the origin's owner/repo, which names the repository rather than the project, so the
+  // header disagreed with the row just tapped and never followed a rename. The repository is a row in the
+  // project's sheet, behind this title (MobileProjectActionsSheet).
+  const boardTitle = onConsole ? CONSOLE_LABEL : (projectDisplayName(scopeProject, board) ?? "Frizz")
   // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
   // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
   // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;

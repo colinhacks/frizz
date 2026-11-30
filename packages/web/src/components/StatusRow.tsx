@@ -3,7 +3,7 @@ import { Link } from "react-router"
 import { store } from "../store.ts"
 import { useBoard } from "../hooks.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { projectSlug } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, projectSlug } from "../lib/base-path.ts"
 import { projectIdentity } from "./Sidebar.tsx"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
@@ -168,7 +168,7 @@ function RailCrumb({ onConsole }: { onConsole: boolean }) {
   // Host-STRICT, as Breadcrumb's: only a github.com origin is a right destination for a link to github.com.
   const githubRepo = board?.githubRepo ?? null
   if (onConsole) {
-    return <span data-rail-crumb="" className="min-w-0 truncate font-semibold text-fg/90">All projects</span>
+    return <span data-rail-crumb="" className="min-w-0 truncate font-semibold text-fg/90">{CONSOLE_LABEL}</span>
   }
   return (
     <span
