@@ -1,7 +1,7 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { type AccountBackend, type DispatchInput, type PermissionMode, type Settings } from "@frizz/shared"
+import { type AccountBackend, type DispatchInput, type PermissionMode, type ProjectCard, type Settings } from "@frizz/shared"
 import { rpc, rpcFor } from "../api/rpc.ts"
 import { fetchDispatchSkills } from "../lib/skillSources.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
@@ -32,7 +32,9 @@ import { runtimeDownloadNote } from "../lib/signIn.ts"
 import { beginDispatch, dispatchAnswered, dispatchedThreadId, dispatchFailed } from "../lib/pendingDispatch.ts"
 import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
 import { rememberDispatchedPrompt } from "../lib/dispatchedPrompt.ts"
-import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
+import { PhoneProjectList, PhoneProjectTitle, useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
+import { pickConsoleDispatchProject } from "../lib/consoleDispatchProject.ts"
+import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
 import { useTouchPanGuard } from "../lib/touchPanGuard.ts"
 
@@ -46,7 +48,7 @@ const NEW_THREAD_MARKS = <NewThreadAgentMarks />
 // The form's STATE and its dispatch live in useDispatchForm, so the phone's full-screen new-thread page
 // (PhoneNewThreadPage, below) runs the identical drafts, profile, sign-in gate, errors and pending
 // preview — only the layout around them differs.
-function useDispatchForm(onDispatched?: () => void, projectPicker?: ReactNode, agentMarks?: ReactNode) {
+function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   // The one durable new-thread profile, shared with the GitHub picker's own selector.
   const { resolved, codexList, claudeList, acpList, opencodeInstalled, opencodeProfile, firstGroup, signedOut, opencode, acp, antigravity, loadError: profileLoadError, saveProfile } = useDispatchProfile()
   // A settings write still in flight — a compaction window picked in the model picker a moment ago —
@@ -269,11 +271,9 @@ function useDispatchForm(onDispatched?: () => void, projectPicker?: ReactNode, a
     const profileGroups = dispatchProfileGroups(codexList, acpList, claudeList, firstGroup, opencode, signedOut, acp, antigravity)
     const showPermission = permissionMode !== null && resolved.backend === "claude" && !isMobile
     return (
-      // `gap-1.5` for the phone's tool row, where the project chip and the model chip stand side by side
-      // and can wrap. On a desktop the strip is the one line below, and the project chip stands inline at the
-      // start of the text (LocalDispatchForm).
+      // `gap-1.5` for the phone's tool row, where the model chip can wrap. On a desktop the strip is the one
+      // line below, and the Console's project chip stands inline at the start of the text (LocalDispatchForm).
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-        {projectPicker}
         {/* The dropdowns and the marks that answer to them hold ONE line, on which the model name truncates,
             so a long one in a 272px sidebar never strands them on a row of their own. A phone's tool row has
             no marks to keep, and its chips still wrap. */}
@@ -315,7 +315,7 @@ function useDispatchForm(onDispatched?: () => void, projectPicker?: ReactNode, a
         </div>
       </div>
     )
-  }, [resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, profileLoadError, saveProfile, projectPicker, agentMarks, permissionMode, isMobile, changePermission])
+  }, [resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, profileLoadError, saveProfile, agentMarks, permissionMode, isMobile, changePermission])
 
   const accountModals = (
     <>
@@ -382,7 +382,7 @@ function LocalDispatchForm({
    *  centred in its page, where a card in flow would lift everything above it by half its own height. */
   pendingCard?: boolean | "float"
 }) {
-  const form = useDispatchForm(onDispatched, undefined, NEW_THREAD_MARKS)
+  const form = useDispatchForm(onDispatched, NEW_THREAD_MARKS)
   return (
     <div className={`w-full flex flex-col gap-3 ${pendingCard === "float" ? "relative" : ""}`}>
       <Composer
@@ -429,7 +429,16 @@ function PendingDispatch({ prompt, className = "" }: { prompt: string; className
 // the prompt a third of the screen. × closes; "Start" in the header sends, disabled until there is text;
 // the prompt fills the page at 17px; the tool row — attach, the model chip, the GitHub picker — rides
 // on the keyboard. Start returns to the board when the server has the thread, as the dialog does.
-function PhoneNewThreadPage(props: { onDispatched: () => void; projectPicker?: ReactNode; project?: string }) {
+//
+// The header's title is the project the thread will run in (PhoneProjectTitle). On All projects it is also
+// the picker: its list drops into the band between the header and the keyboard, and the keyboard stays up.
+// Until 2026-11-30 the picker was a chip in the tool row whose menu took focus, so a press dropped the
+// keyboard and the page reflowed under a menu of 26px rows.
+type ConsoleTarget = { project: ProjectCard | undefined; projects: ProjectCard[] }
+/** What the page's dialog runs on Escape before closing the page: set while the project list is open. */
+type EscapeFirst = RefObject<(() => void) | null>
+
+function PhoneNewThreadPage(props: { onDispatched: () => void; consoleTarget?: ConsoleTarget; escapeFirst: EscapeFirst }) {
   const readAndAnswerHost = useReadAndAnswerHost()
   if (!readAndAnswerHost) return <LocalPhoneNewThreadPage {...props} />
   return (
@@ -442,20 +451,41 @@ function PhoneNewThreadPage(props: { onDispatched: () => void; projectPicker?: R
   )
 }
 
-function LocalPhoneNewThreadPage({ onDispatched, projectPicker, project }: { onDispatched: () => void; projectPicker?: ReactNode; project?: string }) {
-  const form = useDispatchForm(onDispatched, projectPicker)
+function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: { onDispatched: () => void; consoleTarget?: ConsoleTarget; escapeFirst: EscapeFirst }) {
+  const form = useDispatchForm(onDispatched)
   const board = useBoard()
   const identity = projectIdentity(board)
-  // On the Console the board is every project's, so the subtitle names the one the chip points at.
-  const projectName = project ?? (identity.state === "verified" ? identity.repo : identity.state === "local" ? identity.name : "")
+  // On the Console the board is every project's, so the title names the one the list points at. On a
+  // project's page it is that project, its square from the registry the rail reads.
+  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList(), enabled: !consoleTarget })
+  const titleProject = consoleTarget ? consoleTarget.project : registry.data?.find((p) => p.slug === board?.projectSlug)
+  const projectName = titleProject?.name ?? (identity.state === "verified" ? identity.repo : identity.state === "local" ? identity.name : "")
   const [uploading, setUploading] = useState(false)
   const canStart = form.prompt.trim().length > 0 && !form.busy && !uploading
+  const [listOpen, setListOpen] = useState(false)
+  const closeList = useCallback(() => setListOpen(false), [])
+  // Typing goes on into the prompt under the list, so a keystroke puts the list away.
+  useEffect(closeList, [form.prompt, closeList])
+  // Escape puts it away too, and leaves the page open (NewThreadDialog).
+  useEffect(() => {
+    if (!listOpen) return
+    escapeFirst.current = closeList
+    return () => {
+      escapeFirst.current = null
+    }
+  }, [listOpen, escapeFirst, closeList])
+  const pickable = consoleTarget !== undefined && consoleTarget.projects.length > 1
+  // The list stops where the keyboard starts. The page's bottom is the layout viewport's, as useKeyboardInset needs.
+  const pageRef = useRef<HTMLDivElement>(null)
+  const keyboardInset = useKeyboardInset(pageRef, listOpen)
   // A drag on the prompt must not pan the page under the keyboard (lib/touchPanGuard says why the
   // dialog's own scroll lock lets it through).
-  const pageRef = useRef<HTMLDivElement>(null)
   useTouchPanGuard(pageRef, true)
   return (
-    <div ref={pageRef} data-phone-new-thread className="flex h-full min-h-0 flex-col">
+    // While the list is open the prompt keeps focus, to keep the keyboard up, and iOS paints a focused
+    // field's caret in its own layer above the page: it blinked through the list over it. A transparent
+    // caret hides it, and the caret comes back where it was when the list closes.
+    <div ref={pageRef} data-phone-new-thread className={`flex h-full min-h-0 flex-col ${listOpen ? "[&_textarea]:caret-transparent" : ""}`}>
       <header className="flex min-h-[56px] shrink-0 items-center gap-0.5 border-b border-border py-1 pl-1 pr-2">
         <RadixDialog.Close asChild>
           <button
@@ -467,9 +497,17 @@ function LocalPhoneNewThreadPage({ onDispatched, projectPicker, project }: { onD
             <X size={21} strokeWidth={2.1} />
           </button>
         </RadixDialog.Close>
-        <div className="min-w-0 flex-1 pl-0.5 leading-[1.25]">
-          <RadixDialog.Title className="truncate text-[16.5px] font-semibold tracking-[-0.01em] text-fg">New thread</RadixDialog.Title>
-          {projectName && <div className="truncate text-[13px] text-muted">{projectName}</div>}
+        <RadixDialog.Title className="sr-only">{projectName ? `New thread in ${projectName}` : "New thread"}</RadixDialog.Title>
+        {/* `pr-2`: a name long enough to truncate keeps its chevron 13px of ink clear of Start, not 5px. */}
+        <div className="flex min-w-0 flex-1 pl-1 pr-2">
+          {projectName && (
+            <PhoneProjectTitle
+              project={titleProject}
+              name={projectName}
+              open={listOpen}
+              onToggle={pickable ? () => setListOpen((open) => !open) : undefined}
+            />
+          )}
         </div>
         <button
           type="button"
@@ -483,32 +521,37 @@ function LocalPhoneNewThreadPage({ onDispatched, projectPicker, project }: { onD
           Start
         </button>
       </header>
-      {form.error && <div className="shrink-0 px-[18px] pt-2 text-[13px] text-danger">{form.error}</div>}
-      {form.pendingDispatch && <PendingDispatch prompt={form.pendingDispatch} className="mx-3 mt-3 shrink-0" />}
-      <Composer
-        surface="newComposer"
-        autoFocus
-        value={form.prompt}
-        onChange={form.setPrompt}
-        onSubmit={form.submit}
-        placeholder="Describe the task…"
-        slashSuggest={form.slashSuggest}
-        minHeight={120}
-        maxHeight={100_000}
-        busy={form.busy}
-        onUploadingChange={setUploading}
-        phone={{
-          layout: "page",
-          // `[&>*]:flex-initial`: the shared footer strip is `flex-1` for the desktop box, which here
-          // would shove "Issue or PR" to the far edge instead of beside the model chip.
-          tools: (
-            <div className="flex min-w-0 items-center gap-2 [&>*]:flex-initial">
-              {form.footer}
-              <GithubTrigger variant="phoneChip" />
-            </div>
-          ),
-        }}
-      />
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {listOpen && consoleTarget && (
+          <PhoneProjectList project={consoleTarget.project} projects={consoleTarget.projects} onPick={pickConsoleDispatchProject} onClose={closeList} bottom={keyboardInset} />
+        )}
+        {form.error && <div className="shrink-0 px-[18px] pt-2 text-[13px] text-danger">{form.error}</div>}
+        {form.pendingDispatch && <PendingDispatch prompt={form.pendingDispatch} className="mx-3 mt-3 shrink-0" />}
+        <Composer
+          surface="newComposer"
+          autoFocus
+          value={form.prompt}
+          onChange={form.setPrompt}
+          onSubmit={form.submit}
+          placeholder="Describe the task…"
+          slashSuggest={form.slashSuggest}
+          minHeight={120}
+          maxHeight={100_000}
+          busy={form.busy}
+          onUploadingChange={setUploading}
+          phone={{
+            layout: "page",
+            // `[&>*]:flex-initial`: the shared footer strip is `flex-1` for the desktop box, which here
+            // would shove "Issue or PR" to the far edge instead of beside the model chip.
+            tools: (
+              <div className="flex min-w-0 items-center gap-2 [&>*]:flex-initial">
+                {form.footer}
+                <GithubTrigger variant="phoneChip" />
+              </div>
+            ),
+          }}
+        />
+      </div>
       {form.accountModals}
     </div>
   )
@@ -520,20 +563,25 @@ function LocalPhoneNewThreadPage({ onDispatched, projectPicker, project }: { onD
 // On the Console (⌘K → "New thread", and the phone's New thread button) the page names no project, so
 // the form runs inside the scope of the project the chip names (ConsoleProjectChip.tsx) — without it the
 // dispatch was refused and an attachment was uploaded to the LAUNCHING project first. The chip stands inline at
-// the start of the text, as the sidebar's does; a phone's page keeps it in the tool row, beside the model
-// chip it matches.
+// the start of the text, as the sidebar's does; a phone's page names the project in its header, whose
+// title opens the list (PhoneNewThreadPage).
 export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   const isMobile = useIsMobile()
   const onConsole = isConsolePath()
   const target = useConsoleDispatchTarget(onConsole)
   const contentRef = useRef<HTMLDivElement>(null)
+  // A panel the phone's page draws inside itself (its project list) closes before the page does. Its
+  // Escape comes through this dialog's handler and not a listener of its own, because Radix runs the
+  // handler only while this dialog is the top layer: with the sign-in modal open over the page, the
+  // Escape is the modal's (lib/layers.ts, rule 4).
+  const escapeFirst = useRef<(() => void) | null>(null)
   // Frizz opens this dialog by writing store state, not through RadixDialog.Trigger. Capture the real
   // opener during the mount render so close can restore it explicitly.
   const openerRef = useRef<HTMLElement | null>(
     typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null,
   )
   const form = isMobile ? (
-    <PhoneNewThreadPage onDispatched={onClose} projectPicker={target.phoneChip} project={target.project?.name} />
+    <PhoneNewThreadPage onDispatched={onClose} consoleTarget={onConsole ? { project: target.project, projects: target.projects } : undefined} escapeFirst={escapeFirst} />
   ) : (
     <>
       {/* No status row here, so the GitHub picker's door takes the title's line. */}
@@ -565,7 +613,13 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
           ref={contentRef}
           aria-modal="true"
           aria-describedby={undefined}
-          onEscapeKeyDown={handleDialogEscape}
+          onEscapeKeyDown={(event) => {
+            const first = escapeFirst.current
+            if (!first) return handleDialogEscape(event)
+            event.preventDefault()
+            event.stopPropagation()
+            first()
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             const opener = openerRef.current

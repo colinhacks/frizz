@@ -49,7 +49,7 @@ test("the phone's new-thread page cancels a drag on its prompt unless the prompt
     // A prompt long enough to scroll inside itself.
     await page.$eval(prompt, (el) => {
       const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
-      set.call(el, Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join("\n"))
+      set.call(el, Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join("\n"))
       el.dispatchEvent(new Event("input", { bubbles: true }))
     })
     await page.waitForFunction((sel) => { const el = document.querySelector(sel)!; return el.scrollHeight > el.clientHeight + 200 }, {}, prompt)
@@ -73,13 +73,15 @@ test("the phone's new-thread page cancels a drag on its prompt unless the prompt
     // takes its vertical part.
     const diagonal = await drag(-150, -120)
     assert.ok(takenFirst(diagonal), `a diagonal drag a long prompt can take is not cancelled: ${JSON.stringify(diagonal[0])}`)
-    const afterDiagonal = await settled()
-    assert.ok(afterDiagonal > 0, "the diagonal drag scrolled the prompt")
+    assert.ok((await settled()) > 0, "the diagonal drag scrolled the prompt")
 
+    // Back to the top first: a fling can carry the prompt to its end, and a drag with no room left is
+    // rightly cancelled.
+    await page.$eval(prompt, (el) => { el.scrollTop = 0 })
     // Finger up, straight: toward the end.
     const straight = await drag(0, -240)
     assert.ok(takenFirst(straight), `a drag toward the end of a long prompt is not cancelled: ${JSON.stringify(straight[0])}`)
-    assert.ok((await settled()) > afterDiagonal, "the straight drag scrolled the prompt further")
+    assert.ok((await settled()) > 0, "the straight drag scrolled the prompt")
 
     assert.deepEqual(errors, [])
   } finally {
