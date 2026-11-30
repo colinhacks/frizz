@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useEffect } from "react"
 import { useLocation } from "react-router"
+import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { innerPath, isConsolePath } from "./base-path.ts"
 import { useMediaQuery } from "./mediaQuery.ts"
@@ -130,4 +131,14 @@ export function useProjectRailShowing(): boolean {
   const phone = useIsMobile()
   const wide = useMediaQuery(RAIL_WIDTH_QUERY)
   return onPage && !phone && wide
+}
+
+/**
+ * The rail's order: the built-in projects pinned first (Home), then the rest as the registry lists them,
+ * which is the order the operator dragged them into. ProjectRail.tsx draws this, ⌘1–⌘9 count along it
+ * (lib/shortcuts.ts), and the ⌘K palette lists projects in it, so the Nth square, ⌘N and the palette's
+ * Nth row are one project.
+ */
+export function railOrder<T extends Pick<ProjectCard, "builtin">>(projects: readonly T[]): T[] {
+  return [...projects.filter((project) => project.builtin !== undefined), ...projects.filter((project) => project.builtin === undefined)]
 }

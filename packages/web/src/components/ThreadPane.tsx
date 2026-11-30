@@ -29,6 +29,8 @@ import { ThreadPageZone } from "./ThreadPageZone.tsx"
 import { LastActive } from "./LastActive.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
+import { matchesShortcut, shortcutHint } from "../lib/shortcuts.ts"
+import { useShortcutContext } from "../lib/shortcutContext.ts"
 
 // THE ONE-THREAD PANE (see lib/threadPane.ts): the board as a sidebar and one thread at full
 // height. The thread is the same ThreadView the drawer and /full draw; everything a queue card did about
@@ -107,25 +109,31 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   // queue card opened on), the Console's as a project's.
   const boardTop = "[&>aside]:!py-3"
 
+  // The chords are lib/shortcuts.ts's entries, which the "?" sheet lists and the full-screen doors' tooltips
+  // name; the conditions around them (a field, an overlay) are this handler's own.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "\\" && (e.metaKey || e.ctrlKey)) {
+      if (matchesShortcut(e, "fullScreen")) {
         e.preventDefault()
         setPaneFolded(!paneProto.folded)
         return
       }
-      if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      const step = matchesShortcut(e, "queueNext") ? 1 : matchesShortcut(e, "queuePrevious") ? -1 : 0
+      // ⌥↑/⌥↓ step from anywhere, a text field included, unless something took the key first: a focused
+      // rail square, or a pinned row, moves itself on the same chord (ProjectRail.tsx, Sidebar.tsx), and
+      // until 2026-11-30 the pane stepped as well, under the square being moved.
+      if (step !== 0 && e.altKey) {
+        if (e.defaultPrevented) return
         e.preventDefault()
-        stepPane(e.key === "ArrowDown" ? 1 : -1)
+        stepPane(step)
         return
       }
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
-      if (store.drawers.length > 0 || store.showPalette || store.showSettings || store.showNewThread) return
+      if (store.drawers.length > 0 || store.showPalette || store.showSettings || store.showNewThread || store.showShortcuts) return
       const target = e.target
       if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='menu'], [role='dialog']")) return
-      if (e.key === "j") stepPane(1)
-      else if (e.key === "k") stepPane(-1)
-      else if (e.key === "Enter" && !store.paneSlug && !(target instanceof HTMLButtonElement)) openFirstQueued()
+      if (step !== 0) stepPane(step)
+      else if (matchesShortcut(e, "openFirst") && !store.paneSlug && !(target instanceof HTMLButtonElement)) openFirstQueued()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -355,9 +363,11 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
 // of the column beside it. The left one is the header's full-screen door by another name.
 function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hidden: boolean; onToggle: () => void }) {
   const label = `${hidden ? "Show" : "Hide"} ${side === "left" ? "sidebar" : "artifacts"}`
+  // The left one is ⌘\ by another name (PaneLayout's handler), and says so.
+  const keys = useShortcutContext()
   const Icon = side === "left" ? (hidden ? PanelLeftOpen : PanelLeftClose) : (hidden ? PanelRightOpen : PanelRightClose)
   return (
-    <Tooltip label={label} side={side}>
+    <Tooltip label={label} side={side} shortcut={side === "left" ? shortcutHint("fullScreen", keys) : null}>
       <button
         type="button"
         data-pane-edge-toggle={side}

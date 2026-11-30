@@ -2,7 +2,7 @@ import { useContext, useRef, type MouseEvent } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
 import { Maximize2 } from "lucide-react"
 import { warmTranscript } from "../hooks.ts"
-import { paneEnabled } from "../store.ts"
+import { paneEnabled, store } from "../store.ts"
 import { foldPane } from "../lib/threadPane.ts"
 import { captureFullscreenEnterAnchor, rememberFullscreenOrigin } from "../lib/fullscreenHandoff.ts"
 import { armFullscreenMorph } from "../lib/fullscreenMorph.ts"
@@ -11,6 +11,8 @@ import { prefersReducedMotion } from "../lib/sheet.ts"
 import { isPlainLeftClick, standaloneThreadHref } from "../lib/standaloneThreadRoute.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { Tooltip } from "./Tooltip.tsx"
+import { shortcutHint } from "../lib/shortcuts.ts"
+import { useShortcutContext } from "../lib/shortcutContext.ts"
 
 // THE FULLSCREEN DOOR — one affordance, three surfaces (the sidebar row on hover, the queue card's
 // action strip, the drawer header), all opening the thread's full-screen page, `…/thread/<slug>`. It replaced the ↗
@@ -28,6 +30,12 @@ import { Tooltip } from "./Tooltip.tsx"
 // AFTER this click, so a click-time clear removed the very sheet the transition slides.
 export function ExpandThreadLink({ slug, size = 14, className, label = "Open fullscreen" }: { slug: string; size?: number; className?: string; label?: string }) {
   const href = standaloneThreadHref(slug)
+  // ⌘\ folds the PANE's thread (ThreadPane.tsx), so the door names it only when this is that thread: in the
+  // pane's header, or on its own row in the sidebar. A drawer's door, or another row's, would be promising
+  // a chord that folds something else. Read at render, not subscribed: the pane's header remounts per
+  // thread, and a row's hint catching up a render late costs nothing a hover will not fix.
+  const keys = useShortcutContext()
+  const hint = paneEnabled() && store.paneSlug === slug ? shortcutHint("fullScreen", keys) : null
   // Read off the context rather than through useQueryClient, which throws without a provider: the door
   // renders in bare tests (the sidebar row's), and with no client there is nothing to warm.
   const queryClient = useContext(QueryClientContext)
@@ -82,7 +90,7 @@ export function ExpandThreadLink({ slug, size = 14, className, label = "Open ful
     spaNavigate(href, { viewTransition: animate })
   }
   return (
-    <Tooltip label={label}>
+    <Tooltip label={label} shortcut={hint}>
       <a
         href={href}
         aria-label={label}

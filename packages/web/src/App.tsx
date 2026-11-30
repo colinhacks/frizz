@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react"
+import { useQuery } from "@tanstack/react-query"
 import { useNavigate } from "react-router"
 import { useSnapshot } from "valtio"
 import { closeGithubPicker, openGithubPicker, store, pushDrawer, resolveRoutedThread, topDrawer, topThreadSlug, showToast, toastShowing } from "./store.ts"
@@ -29,6 +30,12 @@ import { StatusListView } from "./components/StatusListView.tsx"
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx"
 import { PageFrame } from "./components/PageFrame.tsx"
 import { FrizzLoader } from "./components/FrizzLoader.tsx"
+import { ShortcutSheet } from "./components/ShortcutSheet.tsx"
+import { rpc } from "./api/rpc.ts"
+import { projectHref } from "./lib/base-path.ts"
+import { isAppWindow, useAppWindow } from "./lib/displayMode.ts"
+import { railOrder } from "./lib/projectRail.ts"
+import { globalChord } from "./lib/shortcuts.ts"
 
 // The not-signed-in hint fires at most once per page load. A module-scoped flag (not React state)
 // keeps it from re-firing across re-renders, effect re-runs, or a StrictMode double-invoke.
@@ -38,6 +45,9 @@ import { FrizzLoader } from "./components/FrizzLoader.tsx"
 // every visit. It carries its own Sign in, because the words it used to end on ("the GitHub button by the
 // prompt box") name a button the phone's board does not have. And it waits for a toast that is still up:
 // the board mounts as the phone's Done leaves a thread's page, and the hint replaced that toast's Undo.
+// Where a "?" is not the shortcut sheet's: a field it types into, and a menu or dialog with keys of its own.
+const KEYS_OF_THEIR_OWN = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='menu'], [role='menubar'], [role='listbox'], [role='dialog'], [role='alertdialog']"
+
 const SIGN_IN_HINT_KEY = "frizz:github-sign-in-hint-at"
 const SIGN_IN_HINT_EVERY_MS = 24 * 60 * 60 * 1000
 let signInHintShown = false
@@ -140,42 +150,75 @@ export function App() {
   }, [github.data?.inRepo, github.data?.authed])
 
   // THE KEYBOARD MODEL (post-machine): the sidebar is mouse-driven and text surfaces own their own
-  // keys, so the app-level keyboard reduces to global chords + Esc unwinding:
-  //   ⌘K palette (its "New thread" item opens the modal) · ⌘I frizz-doc drawer for the topmost thread
-  //   NOTE: no ⌘N binding. ⌘N is the BROWSER's new-window shortcut — reserved, and ours to leave
-  //   alone. Hijacking it either loses to the browser outright (a plain tab never delivers the event)
-  //   or, in a standalone/PWA window, steals a system shortcut the user expects. New-thread keeps
+  // keys, so the app-level keyboard reduces to global chords + Esc unwinding. Every chord is listed, with
+  // what it does, in lib/shortcuts.ts, which this handler matches against and the "?" sheet
+  // (components/ShortcutSheet.tsx) and the tooltips' key hints read, so what is shown is what is bound:
+  //   ⌘K palette (its "New thread" item opens the modal; its Projects group goes anywhere the rail does)
+  //   ⌘I frizz-doc drawer for the topmost thread
+  //   ?  the shortcut sheet, from anywhere but a text field, a menu or a dialog
+  //   ⌘1–⌘9 the Nth project in rail order, and ⌘, Settings — IN AN INSTALLED APP WINDOW ONLY
+  // THE RULE (2026-11-30): IN A BROWSER TAB, FRIZZ NEVER TAKES A CHORD THE BROWSER ITSELF USES. ⌘1–⌘9 /
+  //   Ctrl+1–9 switch tabs in every major browser and ⌘, opens the browser's settings on macOS; taking them
+  //   either loses to the browser outright or steals a shortcut the user relies on. An installed app window
+  //   (display-mode standalone, window-controls-overlay or minimal-ui: lib/displayMode.ts) has no tabs,
+  //   so there they are Frizz's. In a tab the ⌘K palette is the keyboard's way to a project and to Settings.
+  //   ⌘N is the first chord this rule kept: the BROWSER's new-window shortcut, and ours to leave alone
+  //   even in an app window, where it is the system's "new window" the user expects. New-thread keeps
   //   three doors that cost us nothing: ⌘K → "New thread", the sidebar pill, and the visible composer.
   //   Esc — overlays first (palette/modal/settings), then the drawer stack topmost-first. That chain
   //   belongs to <DrawerStack> (the standalone /full page needs the identical unwinding), so only the
-  //   chords are handled here.
+  //   chords are handled here. The shortcut sheet is the shared Dialog, which answers its own Escape.
   //   ⌘/Ctrl-Enter submits in a composer; every other Enter newlines (Composer's own handler)
   // (The xstate focus machine — nav selection, arrow-walk, chevron, step-in/out, focus registry — was
   // DELETED when the sidebar went mouse-only: the queue is always visible, clicking a row opens its
   // drawer, and a composer's Esc simply blurs it. No virtual focus, no zombie states.)
+  // The project list the rail draws, for ⌘1–⌘9: the same query, so the Nth square and ⌘N are one project.
+  const projects = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const projectsRef = useRef(projects.data)
+  projectsRef.current = projects.data
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (!(e.metaKey || e.ctrlKey)) return
-      const key = e.key.toLowerCase()
-      if (key === "k") {
+      // Not while typing (a "?" is a character there), and not from inside a menu or a dialog, whose keys
+      // are their own. Which chords are Frizz's in this window is lib/shortcuts.ts globalChord's to say.
+      const target = e.target
+      const ownKeys = target instanceof Element && target.closest(KEYS_OF_THEIR_OWN) !== null
+      const chord = globalChord(e, { appWindow: isAppWindow(), ownKeys })
+      if (!chord) return
+      if (chord.kind === "palette") {
         e.preventDefault()
+        // The sheet is a dialog, a layer above the palette's: opening one over the other would draw it under.
+        store.showShortcuts = false
         store.showPalette = !store.showPalette
-      } else if (key === "i") {
+      } else if (chord.kind === "details") {
         // ⌘I: frizz document for the topmost open thread (stacks another layer / pops its own).
         const top = topDrawer()
-        const target = topThreadSlug()
+        const slug = topThreadSlug()
         if (top?.kind === "doc") {
           e.preventDefault()
           if (!closeDrawerAnimated(top.id)) store.drawers.pop()
-        } else if (target) {
+        } else if (slug) {
           e.preventDefault()
-          pushDrawer("doc", target)
+          pushDrawer("doc", slug)
         }
+      } else if (chord.kind === "settings") {
+        e.preventDefault()
+        store.showPalette = false
+        store.showShortcuts = false
+        store.showSettings = true
+      } else if (chord.kind === "project") {
+        // Past the last project the chord does nothing, and it is still ours: the window has no tab to switch to.
+        e.preventDefault()
+        const project = railOrder(projectsRef.current ?? [])[chord.index]
+        if (project && project.slug !== projectSlug()) navigate(projectHref(project.slug))
+      } else {
+        e.preventDefault()
+        store.showPalette = false
+        store.showShortcuts = true
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [])
+  }, [navigate])
 
   const board = useBoard()
 
@@ -212,11 +255,12 @@ export function App() {
   // ordinary browser tab there's no prefix, so the title carries it as a trailing mark
   // ("nubjs/nub — Frizz") — the repo LEADS because a tab truncates from the end, and it is the repo
   // that tells two open boards apart. StandaloneThreadPage uses the same trailing mark.
+  // "App window" is lib/displayMode.ts's answer, which follows the page if it moves between a tab and a window.
   const projectLabel = board?.projectLabel ?? board?.projectName
+  const appWindow = useAppWindow()
   useEffect(() => {
-    const standalone = window.matchMedia?.("(display-mode: standalone)").matches
-    document.title = standalone ? (projectLabel ?? "Frizz") : projectLabel ? `${projectLabel} — Frizz` : "Frizz"
-  }, [projectLabel])
+    document.title = appWindow ? (projectLabel ?? "Frizz") : projectLabel ? `${projectLabel} — Frizz` : "Frizz"
+  }, [projectLabel, appWindow])
 
   // NOTE: there is deliberately NO "this repo has no .frizz/" branch here. Threads are session-first
   // (the registry in ui.db IS the board); `.frizz/` only holds thread scratch dirs, and dispatch
@@ -328,6 +372,7 @@ export function App() {
       {snap.showNewThread && <NewThreadDialog onClose={() => { store.showNewThread = false }} />}
       {snap.showGithubPicker && <GithubPickerModal onClose={closeGithubPicker} />}
       <CommandPalette />
+      <ShortcutSheet />
     </PageFrame>
   )
 }
