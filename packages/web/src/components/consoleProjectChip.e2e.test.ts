@@ -180,7 +180,7 @@ test("the phone's new-thread title opens a project list that never takes the pro
     const LIST = "[data-phone-project-list]"
     const read = () => page.evaluate((title, list) => ({
       focus: document.activeElement?.tagName,
-      title: document.querySelector(title)?.textContent,
+      title: document.querySelector(title)?.querySelector(".truncate")?.textContent,
       expanded: document.querySelector(title)?.getAttribute("aria-expanded"),
       list: document.querySelector(list) !== null,
     }), TITLE, LIST)
@@ -199,24 +199,26 @@ test("the phone's new-thread title opens a project list that never takes the pro
     await page.waitForSelector(LIST)
     const rows = await page.$$eval(`${LIST} [role="radio"]`, (els) => els.map((el) => ({
       slug: el.getAttribute("data-console-project-option"),
+      name: el.querySelector(".truncate")?.textContent,
       checked: el.getAttribute("aria-checked"),
       height: Math.round(el.getBoundingClientRect().height),
     })))
     assert.equal(rows.length, projects.length)
     assert.ok(rows.every((row) => row.height === 48), JSON.stringify(rows))
     assert.equal(rows.filter((row) => row.checked === "true").length, 1)
-    assert.deepEqual(await read(), { focus: "TEXTAREA", title: (await page.$eval(TITLE, (el) => el.textContent)), expanded: "true", list: true })
+    assert.deepEqual(await read(), { focus: "TEXTAREA", title: rows.find((row) => row.checked === "true")!.name, expanded: "true", list: true })
     // iOS paints a focused field's caret above everything on the page, so the list hides it by color.
     const caret = () => page.$eval("[data-phone-new-thread] textarea", (el) => getComputedStyle(el).caretColor)
     assert.equal(await caret(), "rgba(0, 0, 0, 0)")
 
     // A pick names the project in the title, is remembered, and leaves the caret where it was.
-    const other = rows.find((row) => row.checked !== "true")!.slug!
+    // The title shows the project's name, and the URL takes its slug: the two differ for a folder like "My App".
+    const { slug: other, name: otherName } = rows.find((row) => row.checked !== "true")! as { slug: string; name: string }
     await tap(`${LIST} [data-console-project-option="${other}"]`)
     await closed()
     const picked = await read()
     assert.equal(picked.focus, "TEXTAREA")
-    assert.ok(picked.title?.endsWith(other), `${picked.title} names ${other}`)
+    assert.equal(picked.title, otherName)
     assert.equal(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), other)
     assert.notEqual(await caret(), "rgba(0, 0, 0, 0)")
 
@@ -238,8 +240,8 @@ test("the phone's new-thread title opens a project list that never takes the pro
     await page.goto(`${baseUrl}/project/${other}`, { waitUntil: "networkidle2" })
     await tap("[data-mobile-new-thread]")
     await page.waitForSelector(TITLE)
-    // The square draws the project's initials, so the name is the title's last text.
-    assert.deepEqual(await page.$eval(TITLE, (el) => ({ tag: el.tagName, name: el.lastElementChild?.textContent })), { tag: "DIV", name: other })
+    // The square beside it draws the project's initials, so the name is read from its own span.
+    assert.deepEqual(await page.$eval(TITLE, (el) => ({ tag: el.tagName, name: el.querySelector(".truncate")?.textContent })), { tag: "DIV", name: otherName })
 
     assert.deepEqual(errors, [])
   } finally {
