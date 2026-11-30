@@ -26,25 +26,36 @@ export function formatBootElapsed(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`
 }
 
-// THE COUNTERS KEEP THEIR OWN CLOCK (2026-12-01). A counter used to take each poll's reading, or a new
+// THE COUNTERS KEEP THEIR OWN CLOCK (2026-11-30). A counter used to take each poll's reading, or a new
 // anchor from each poll ticked by a 1s interval. A poll lands about a second after the last one plus
 // its own round trip, so the counter now and then went from 5s to 7s (seen on a phone during a
 // frizz-dev build). Now the first reading fixes when the clock STARTED on this page's clock, later
 // readings that agree leave that start alone, and the reading is redrawn every 250ms, which cannot
 // step over a whole second however late a timer fires.
+//
+// A reading can reach the page late but never early, so the start it implies is never earlier than
+// the true one. A LATER start is therefore a slow answer and never moves the clock: taking it made the
+// count run backwards by however long the answer was held up. Only a reading whose elapsed time went
+// DOWN starts the clock over, since within one run each reading is taken after the last.
 
-/** Two readings of one clock whose starts are further apart than this belong to different runs. */
+/** An earlier start closer than this to the held one is poll jitter, and moving to it could skip a second. */
 const SAME_START_TOLERANCE_MS = 1500
 const TICK_MS = 250
 
+/** When a running clock started on this page's clock, and the launcher's last reading of it. */
+export interface ClockAnchor {
+  start: number
+  elapsedMs: number
+}
+
 /**
- * When a clock that read `elapsedMs` at `receivedAt` started, on this page's clock. A start already
- * held stays put while a new reading agrees with it, so poll jitter never moves the count. A reading
- * that disagrees (a new restart, a tab that slept) starts over from it.
+ * Where a clock that read `elapsedMs` when its answer arrived at `receivedAt` started, given the
+ * anchor already held. Within one run the start only ever moves earlier, and only past the jitter.
  */
-export function anchorStart(held: number | undefined, elapsedMs: number, receivedAt: number): number {
+export function anchorStart(held: ClockAnchor | undefined, elapsedMs: number, receivedAt: number): ClockAnchor {
   const start = receivedAt - elapsedMs
-  return held !== undefined && Math.abs(held - start) <= SAME_START_TOLERANCE_MS ? held : start
+  if (held === undefined || elapsedMs < held.elapsedMs) return { start, elapsedMs }
+  return { start: start < held.start - SAME_START_TOLERANCE_MS ? start : held.start, elapsedMs }
 }
 
 /** Redraws every 250ms while `on`, and says what time it is. */
@@ -60,17 +71,17 @@ function useClock(on: boolean): number {
 
 /** The view's elapsed reading, counted on this page's clock between polls. */
 export function useTickingElapsed(view: BootView | undefined): string | undefined {
-  const start = useRef<number | undefined>(undefined)
+  const anchor = useRef<ClockAnchor | undefined>(undefined)
   const base = view?.elapsedMs
   // Anchored per READING, not per render or per object: a view redrawn between polls (useTickingSteps
   // hands out a new one every tick) carries the same old reading, and taking it as new would hold the
   // clock still.
   useMemo(() => {
-    start.current = base === undefined ? undefined : anchorStart(start.current, base, Date.now())
+    anchor.current = base === undefined ? undefined : anchorStart(anchor.current, base, Date.now())
   }, [base])
   const now = useClock(base !== undefined)
-  if (base === undefined || start.current === undefined) return undefined
-  return formatBootElapsed(now - start.current)
+  if (base === undefined || anchor.current === undefined) return undefined
+  return formatBootElapsed(now - anchor.current.start)
 }
 
 /** Each running step's `note`, from the start `starts` holds for it: the pure half of useTickingSteps. */
@@ -86,19 +97,20 @@ export function tickSteps(steps: BootViewStep[], starts: ReadonlyMap<string, num
  * launcher reads some other way (a download's percentage) are left as they came.
  */
 export function useTickingSteps(view: BootView | undefined): BootView | undefined {
-  const starts = useRef(new Map<string, number>())
-  useMemo(() => {
-    const next = new Map<string, number>()
+  const anchors = useRef(new Map<string, ClockAnchor>())
+  const starts = useMemo(() => {
+    const next = new Map<string, ClockAnchor>()
     const receivedAt = Date.now()
     for (const step of view?.steps ?? []) {
       if (step.state === "live" && step.elapsedMs !== undefined)
-        next.set(step.key, anchorStart(starts.current.get(step.key), step.elapsedMs, receivedAt))
+        next.set(step.key, anchorStart(anchors.current.get(step.key), step.elapsedMs, receivedAt))
     }
-    starts.current = next
+    anchors.current = next
+    return new Map([...next].map(([key, anchor]) => [key, anchor.start]))
   }, [view])
-  const now = useClock(starts.current.size > 0)
-  if (!view || starts.current.size === 0) return view
-  return { ...view, steps: tickSteps(view.steps, starts.current, now) }
+  const now = useClock(starts.size > 0)
+  if (!view || starts.size === 0) return view
+  return { ...view, steps: tickSteps(view.steps, starts, now) }
 }
 
 /** The mark column's three marks and a hollow ring for what has not started. */
