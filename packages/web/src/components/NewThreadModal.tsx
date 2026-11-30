@@ -24,7 +24,7 @@ import { parseAccountAlias } from "../lib/signIn.ts"
 import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "../lib/promptControlTypography.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { useBoard } from "../hooks.ts"
-import { projectIdentity } from "./Sidebar.tsx"
+import { projectDisplayName } from "../lib/projectName.ts"
 import { X } from "lucide-react"
 import { isConsolePath } from "../lib/base-path.ts"
 import { ProjectScope, scopedKey, useProjectScope } from "../lib/projectScope.tsx"
@@ -453,12 +453,13 @@ function PhoneNewThreadPage(props: { onDispatched: () => void; consoleTarget?: C
 function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: { onDispatched: () => void; consoleTarget?: ConsoleTarget; escapeFirst: EscapeFirst }) {
   const form = useDispatchForm(onDispatched)
   const board = useBoard()
-  const identity = projectIdentity(board)
   // On the Console the board is every project's, so the title names the one the list points at. On a
-  // project's page it is that project, its square from the registry the rail reads.
+  // project's page it is that project, its square from the registry the rail reads, and its name the
+  // board's until the list answers (lib/projectName.ts): the repo's half, which this read until
+  // colinhacks/frizz#125, changed under the reader the moment it did.
   const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList(), enabled: !consoleTarget })
   const titleProject = consoleTarget ? consoleTarget.project : registry.data?.find((p) => p.slug === board?.projectSlug)
-  const projectName = titleProject?.name ?? (identity.state === "verified" ? identity.repo : identity.state === "local" ? identity.name : "")
+  const projectName = projectDisplayName(titleProject, board) ?? ""
   const [uploading, setUploading] = useState(false)
   const canStart = form.prompt.trim().length > 0 && !form.busy && !uploading
   const [listOpen, setListOpen] = useState(false)

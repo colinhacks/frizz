@@ -21,6 +21,7 @@ import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
+import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
@@ -618,12 +619,11 @@ export function MobileBoard() {
     : scopeProject
       ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
       : null
-  // The project's own name, the one its row on the Projects tab and the new-thread page's title wear
-  // (ConsoleProjectChip), and the desktop crumb's (ProjectCrumb). It was the origin's owner/repo, which
-  // names the repository rather than the project, so the header disagreed with the row just tapped and
-  // never followed a rename. The board's name stands in until the registry answers; the repository is
-  // a row in the project's sheet, behind this title (MobileProjectActionsSheet).
-  const boardTitle = scopeProject?.name ?? (board?.projectName?.trim() || "Frizz")
+  // The project's own name (lib/projectName.ts), the one its row on the Projects tab, the new-thread page's
+  // title and the desktop crumb wear. It was the origin's owner/repo, which names the repository rather
+  // than the project, so the header disagreed with the row just tapped and never followed a rename. The
+  // repository is a row in the project's sheet, behind this title (MobileProjectActionsSheet).
+  const boardTitle = projectDisplayName(scopeProject, board) ?? "Frizz"
   // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
   // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
   // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
