@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { ImagePlus, Pencil, RotateCcw, Trash2 } from "lucide-react"
+import { ImagePlus, Loader2, Pencil, RotateCcw, Trash2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
@@ -17,9 +17,15 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // a row of the Projects list (MobileProjectRows), and a tap on a project board's title (MobileBoard), the
 // phone's counterpart of clicking the desktop crumb.
 //
-// THE SHEET CLOSES, THE HOST STAYS. A picked row closes the sheet and opens a dialog or the file picker,
-// which must outlive it, so `useProjectSheet` keeps the project's actions mounted until the next project
-// replaces them, and the sheet is only their list.
+// THE SHEET CLOSES, THE HOST STAYS. A picked row closes the sheet and opens a dialog, which must outlive
+// it, so `useProjectSheet` keeps the project's actions mounted until the next project replaces them, and the
+// sheet is only their list.
+//
+// EXCEPT THE ICON, WHICH KEEPS THE SHEET UP. iOS opens its file picker as a menu over the row that was
+// tapped (Photo Library, Take Photo, Choose File), and a sheet that closed under it left that menu
+// floating over the board, with nothing to say what it was for. So the sheet stays through the pick and
+// the upload, the row saying "Uploading…" once a file is chosen, and closes when the icon is saved. A
+// cancelled pick changes nothing: the sheet is where it was, as a cancelled iOS menu leaves its sheet.
 
 /**
  * The thread sheet's row (MobileThreadActionsSheet ROW_CLASS), so the phone's two action sheets read alike —
@@ -74,10 +80,19 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
         </div>
       </div>
       <div className="border-t border-border/70 pt-1">
-        {/* The file picker opens INSIDE the tap, before the sheet goes: Safari refuses one opened later. */}
-        <button type="button" data-mobile-project-icon className={ROW_CLASS} onClick={() => { actions.chooseIcon(); dismiss() }}>
-          <ImagePlus size={19} className="shrink-0 text-muted" aria-hidden />
-          Choose an icon
+        {/* The file picker opens INSIDE the tap: Safari refuses one opened later. */}
+        <button
+          type="button"
+          data-mobile-project-icon
+          className={ROW_CLASS}
+          // Busy, not disabled: a disabled row is drawn at 45%, and "Uploading…" is what the row has to say.
+          aria-disabled={actions.uploading || undefined}
+          onClick={() => { if (!actions.uploading) actions.chooseIconFile(() => dismiss()) }}
+        >
+          {actions.uploading
+            ? <Loader2 size={19} className="shrink-0 animate-spin text-muted" aria-hidden />
+            : <ImagePlus size={19} className="shrink-0 text-muted" aria-hidden />}
+          {actions.uploading ? "Uploading…" : "Choose an icon"}
         </button>
         {actions.canResetIcon ? (
           <button type="button" data-mobile-project-reset-icon className={ROW_CLASS} onClick={() => dismiss(actions.resetIcon)}>

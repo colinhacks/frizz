@@ -37,6 +37,11 @@ export interface ProjectActions {
   /** The menu's opening: "Choose an icon…" is one move away, so the server builds its picker now. */
   warm: () => void
   chooseIcon: () => void
+  /**
+   * The browser's own file picker, then `onUploaded` once the icon is saved: the phone sheet stays up
+   * through the pick and the upload, and closes on this (MobileProjectActionsSheet.tsx).
+   */
+  chooseIconFile: (onUploaded: () => void) => void
   resetIcon: () => void
   /** An icon upload is in flight. */
   uploading: boolean
@@ -82,7 +87,8 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     // `unavailable` to a phone (it would open on the computer, not in the hand), and the fallback then
     // clicks the file input — after a network round trip, by which time Safari has dropped the tap's user
     // activation and refuses to open a picker at all. Clicked inside the tap, it opens.
-    chooseIcon: isMobile ? icon.chooseFile : icon.choose,
+    chooseIcon: isMobile ? () => icon.chooseFile() : icon.choose,
+    chooseIconFile: icon.chooseFile,
     resetIcon: icon.reset,
     uploading: icon.uploading,
     canResetIcon: icon.canReset,
@@ -138,6 +144,15 @@ export function ProjectMenuItems({ actions }: { actions: ProjectActions }) {
     </>
   )
 }
+
+// ON A PHONE the two dialogs are sized for a finger. They HANG FROM THE TOP: the keyboard shrinks only
+// the visual viewport (lib/keyboardInset.ts), so a dialog centered in a 390x844 layout viewport had its
+// button under the keyboard the rename field summons. Their text is 14px, their one button a 44px target
+// across the footer, and the rename field 16px, because iOS zooms the page into any field set smaller and
+// leaves it zoomed after the dialog closes.
+const PHONE_DIALOG = "phone:top-[calc(env(safe-area-inset-top)+12px)] phone:translate-y-0"
+const PHONE_BODY = "phone:text-[14px]"
+const PHONE_BUTTON = "phone:min-h-[44px] phone:flex-1 phone:justify-center phone:text-[15px]"
 
 /** The last path segment, on either separator: the registry stores native paths and Windows uses `\\`. */
 function folderName(path: string): string {
@@ -198,7 +213,7 @@ function RenameProjectDialog({
       open
       onOpenChange={(open) => { if (!open && !rename.isPending) onClose() }}
       title={`Rename ${project.name}`}
-      className="w-[440px] max-w-[92vw]"
+      className={`w-[440px] max-w-[92vw] ${PHONE_DIALOG}`}
       // The field, selected, so typing replaces the name — the header's Close button is what Radix
       // would focus otherwise, and a rename dialog that opens with nothing to type into is a click short.
       onOpenAutoFocus={(event) => {
@@ -212,7 +227,7 @@ function RenameProjectDialog({
           form="rename-project"
           data-dialog-default
           disabled={rename.isPending || trimmed.length === 0}
-          className="flex items-center gap-1.5 rounded-md border border-accent-fill bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-on-accent outline-none hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60 disabled:opacity-50"
+          className={`flex items-center gap-1.5 rounded-md border border-accent-fill bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-on-accent outline-none hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60 disabled:opacity-50 ${PHONE_BUTTON}`}
         >
           {rename.isPending && <Loader2 size={12} className="animate-spin" />}
           {offerFolder && renameDirectory ? "Rename project and folder" : "Rename project"}
@@ -225,22 +240,28 @@ function RenameProjectDialog({
           event.preventDefault()
           if (!rename.isPending && trimmed.length > 0) rename.mutate()
         }}
-        className="flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted"
+        className={`flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted ${PHONE_BODY}`}
       >
         <input
           ref={inputRef}
           value={name}
           onChange={(event) => setName(event.target.value)}
           spellCheck={false}
+          // A name, typed over a selection: a phone's keyboard must not capitalize its first letter or
+          // "correct" it into a word.
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoComplete="off"
+          enterKeyHint="done"
           aria-label="Project name"
-          className={`w-full rounded-md border bg-bg px-2.5 py-2 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-accent-60 ${
+          className={`w-full rounded-md border bg-bg px-2.5 py-2 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-accent-60 phone:min-h-[44px] phone:text-[16px] ${
             error ? "border-danger-fill/60" : "border-border-strong"
           }`}
         />
         <p>
           Its address becomes{" "}
-          <span className="font-mono text-[11.5px] text-fg/80">/project/{slug}</span>
-          {slug !== project.slug ? <> — links to <span className="font-mono text-[11.5px]">/project/{project.slug}</span> stop working.</> : "."}
+          <span className="font-mono text-[11.5px] phone:text-[13px] text-fg/80">/project/{slug}</span>
+          {slug !== project.slug ? <> — links to <span className="font-mono text-[11.5px] phone:text-[13px]">/project/{project.slug}</span> stop working.</> : "."}
         </p>
         {offerFolder ? (
           <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
@@ -253,15 +274,15 @@ function RenameProjectDialog({
             />
             <span className="flex flex-col gap-0.5">
               <span>Also rename the folder</span>
-              <span className="text-[11.5px] text-muted-80">
+              <span className="text-[11.5px] text-muted-80 phone:text-[13px]">
                 {renameDirectory
-                  ? <><span className="font-mono text-[11px]">{shortPath(project.path, home)}</span> becomes <span className="font-mono text-[11px]">{shortPath(parent + trimmed, home)}</span>. Running workers keep going.</>
+                  ? <><span className="font-mono text-[11px] phone:text-[12.5px]">{shortPath(project.path, home)}</span> becomes <span className="font-mono text-[11px] phone:text-[12.5px]">{shortPath(parent + trimmed, home)}</span>. Running workers keep going.</>
                   : "Left off, the folder keeps its name and only what Frizz calls it changes."}
               </span>
             </span>
           </label>
         ) : null}
-        {error ? <p className="text-[11.5px] text-danger">{error}</p> : null}
+        {error ? <p className="text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
       </form>
     </Dialog>
   )
@@ -316,23 +337,23 @@ function DeleteProjectDialog({
       open
       onOpenChange={(open) => { if (!open && !remove.isPending) onClose() }}
       title={`Delete ${project.name}?`}
-      className="w-[440px] max-w-[92vw]"
+      className={`w-[440px] max-w-[92vw] ${PHONE_DIALOG}`}
       footer={
         <button
           type="button"
           onClick={() => remove.mutate()}
           disabled={remove.isPending}
-          className="button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60"
+          className={`button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60 ${PHONE_BUTTON}`}
         >
           {remove.isPending && <Loader2 size={12} className="animate-spin" />}
           {deleteData ? "Delete project and threads" : "Delete project"}
         </button>
       }
     >
-      <div className="flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted">
+      <div className={`flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted ${PHONE_BODY}`}>
         <p>
           Frizz forgets this project. The folder itself is not touched — nothing inside{" "}
-          <span className="font-mono text-[11.5px] text-fg/80">{shortPath(project.path, home)}</span> is
+          <span className="font-mono text-[11.5px] phone:text-[13px] text-fg/80">{shortPath(project.path, home)}</span> is
           changed or removed.
         </p>
         <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
@@ -349,14 +370,14 @@ function DeleteProjectDialog({
           />
           <span className="flex flex-col gap-0.5">
             <span>Also delete its threads and history</span>
-            <span className="text-[11.5px] text-muted-80">
+            <span className="text-[11.5px] text-muted-80 phone:text-[13px]">
               {deleteData
                 ? "Everything Frizz has stored for this project, and any workers still running are stopped. This cannot be undone."
                 : "Left off, its threads are kept — adding the folder again brings the board back."}
             </span>
           </span>
         </label>
-        {error ? <p className="text-[11.5px] text-danger">{error}</p> : null}
+        {error ? <p className="text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
       </div>
     </Dialog>
   )

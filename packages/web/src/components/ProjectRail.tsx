@@ -427,8 +427,11 @@ export function RailLink({
 export function useProjectIconChange(project: ProjectCard): {
   fileInput: ReactNode
   choose: () => void
-  /** The browser's own file picker, skipping the native one: for a tap that must open it synchronously. */
-  chooseFile: () => void
+  /**
+   * The browser's own file picker, skipping the native one: for a tap that must open it synchronously.
+   * `onUploaded` runs once the picked file is saved, and not on a cancel or a failed upload.
+   */
+  chooseFile: (onUploaded?: () => void) => void
   reset: () => void
   warm: () => void
   uploading: boolean
@@ -436,6 +439,9 @@ export function useProjectIconChange(project: ProjectCard): {
   resetLabel: string
 } {
   const input = useRef<HTMLInputElement>(null)
+  // The follow-up of the pick in flight. A ref, not state: it is read in the input's change handler, and a
+  // cancelled pick fires nothing at all, so the next pick simply replaces it.
+  const afterUpload = useRef<(() => void) | null>(null)
   const queryClient = useQueryClient()
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["projectsList"] })
   // A toast, not an inline line: the menu has closed by the time a pick or an upload fails, and the
@@ -490,12 +496,21 @@ export function useProjectIconChange(project: ProjectCard): {
           // Reset first: picking the same file twice in a row fires no change event otherwise, so a
           // failed upload could not be retried with the same file.
           event.target.value = ""
-          if (file) set.mutate(file)
+          const then = afterUpload.current
+          afterUpload.current = null
+          if (file) set.mutate(file, { onSuccess: () => then?.() })
         }}
       />
     ),
-    choose: () => pick.mutate(),
-    chooseFile: () => input.current?.click(),
+    choose: () => {
+      // Its fallback clicks the same input, which must not carry a phone pick's follow-up.
+      afterUpload.current = null
+      pick.mutate()
+    },
+    chooseFile: (onUploaded) => {
+      afterUpload.current = onUploaded ?? null
+      input.current?.click()
+    },
     reset: () => clear.mutate(),
     // Opening the menu is the cue: "Choose an icon…" is one move away, and on macOS a panel built at the
     // click took most of a second to draw (server/directory-picker.ts). Speculative, so a failed request
