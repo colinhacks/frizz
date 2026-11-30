@@ -144,7 +144,7 @@ test("broker routes a permission escalation and DENIES on the human decision", {
 
 // An unanswered approval must not hold the turn forever: past its deadline the store expires the card,
 // the daemon is answered with a DENY carrying the lapsed message (never an allow), and the turn moves on.
-test("an approval nobody answers is denied at its deadline and the turn carries on", { timeout: 25_000 }, async () => {
+async function lapseCase() {
   const dir = mkdtempSync(join(tmpdir(), "cbrk-lapse-"))
   const exe = join(dir, "fake-claude--permission.mjs")
   copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
@@ -183,6 +183,23 @@ test("an approval nobody answers is denied at its deadline and the turn carries 
     bridge.close()
     try { const r = readBrokerRecord(claudeBrokerRecordPath(dir, sessionId)); if (r) process.kill(r.daemonPid, "SIGKILL") } catch {}
     await rmEventually(dir)
+  }
+}
+
+test("an approval nobody answers is denied at its deadline and the turn carries on", { timeout: 25_000 }, lapseCase)
+
+// Node can run a timer a millisecond before `Date.now()` reaches its deadline, and the store expires only
+// what is due. A deadline timer that swept then expired nothing and never fired again, so the card sat until
+// the next reconcile; on CI this test timed out that way on most runs. Every timer here runs early on
+// purpose, by more than the clock's slack, so the early wake happens every time instead of now and then.
+test("an approval still lapses when its deadline timer fires early", { timeout: 25_000 }, async () => {
+  const realSetTimeout = globalThis.setTimeout
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
+    realSetTimeout(fn, Math.max(0, (ms ?? 0) - 5), ...args)) as typeof setTimeout
+  try {
+    await lapseCase()
+  } finally {
+    globalThis.setTimeout = realSetTimeout
   }
 })
 
