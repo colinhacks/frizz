@@ -34,6 +34,7 @@ import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
 import { rememberDispatchedPrompt } from "../lib/dispatchedPrompt.ts"
 import { PhoneProjectList, PhoneProjectTitle, useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { pickConsoleDispatchProject } from "../lib/consoleDispatchProject.ts"
+import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
 
@@ -456,7 +457,7 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
   const identity = projectIdentity(board)
   // On the Console the board is every project's, so the title names the one the list points at. On a
   // project's page it is that project, its square from the registry the rail reads.
-  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList(), enabled: !consoleTarget })
+  const registry = useProjectsList({ enabled: !consoleTarget })
   const titleProject = consoleTarget ? consoleTarget.project : registry.data?.find((p) => p.slug === board?.projectSlug)
   const projectName = titleProject?.name ?? (identity.state === "verified" ? identity.repo : identity.state === "local" ? identity.name : "")
   const [uploading, setUploading] = useState(false)
