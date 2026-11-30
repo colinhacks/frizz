@@ -8,7 +8,7 @@ import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
-import { doneAt, sectionThreads, sessionIndicatorKind } from "../groups.ts"
+import { sectionThreads, sessionIndicatorKind } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { clearArchived, markArchived, useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
@@ -21,10 +21,11 @@ import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
 import { phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
-import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
+import { sessionIndicatorFor } from "./Sidebar.tsx"
+import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
-import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
+import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
@@ -32,6 +33,7 @@ import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
+import { canUpdateRestart } from "../api/restart.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
@@ -85,10 +87,12 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 //   · QUEUE — the rail's Queue band, ordered by time alone as the desktop cue is (lib/mobileTriage
 //     phoneBands, which the Done button's triage loop walks too). Its badge counts its rows, in a neutral
 //     fill: the rail's Queue header carries that one number (2026-11-19).
-//   · WORKING — what is not waiting on you: Running, then Snoozed by when each wakes, then what was done
-//     in the last day (at most five, newest first) and a row that opens every Done thread. Running and
-//     Snoozed were tabs of their own (2026-11-11 split Queue from Running); Done was the fifth tab. Its
-//     badge counts the Running section, in Queue's neutral fill: a spinning thread asks nothing of you,
+//   · WORKING — what is not waiting on you: Running, then Snoozed by when each wakes, then one row that
+//     opens every Done thread. Running and Snoozed were tabs of their own (2026-11-11 split Queue from
+//     Running); Done was the fifth tab. Until 2026-11-30 a Done section above that row listed what was
+//     done in the last day (at most five): its header read "5" beside the row's "118", two counts for
+//     what reads as one list, and the bottom of the tab churned all day with threads that ask nothing.
+//     Its badge counts the Running section, in Queue's neutral fill: a spinning thread asks nothing of you,
 //     so it never takes the accent.
 //   · PINNED — the rail's Pinned shelf, ALWAYS in the bar, so its slot never moves the others. Its badge
 //     counts the pinned threads asking for an answer, in the accent, the one thing the accent means.
@@ -418,32 +422,28 @@ function EmptyBand({ label }: { label: string }) {
 /**
  * A section of the Working tab: its band's name and count, the kit's group header (13px, sentence case,
  * muted), then a full-width hairline over its rows.
+ *
+ * THE HEADER STICKS under the board's fixed header until the next section's pushes it off, so a long
+ * Running or Snoozed list still says which band you are scrolling through. It carries its own hairline
+ * and the bottom bar's fill (the page's at 92% under a blur), so a row passing under it reads as a shape
+ * and never as text. The 16px above it is split: 6px on the section, which scrolls away, and 10px inside
+ * the header, so a stuck header is 10px shorter than the gap it leaves between two unstuck ones. Under
+ * the chrome layer (lib/layers.ts: the page's own sticky headers stay ≤ 20).
  */
 function WorkingSection({ id, label, count, children }: { id: string; label: string; count: number; children: React.ReactNode }) {
   return (
-    <section data-mobile-working-section={id}>
-      <div className="flex items-baseline gap-1.5 px-4 pb-1.5 pt-4">
+    <section data-mobile-working-section={id} className="pt-1.5">
+      <div
+        data-mobile-section-header
+        className="sticky z-10 flex items-baseline gap-1.5 border-b border-border/70 px-4 pb-1.5 pt-2.5 backdrop-blur-[20px] backdrop-saturate-150"
+        style={{ top: UNDER_HEADER, background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
+      >
         <h2 className="m-0 text-[13px] font-medium text-muted">{label}</h2>
         <span className="text-[12.5px] font-medium tabular-nums text-faint">{count}</span>
       </div>
-      <div className="h-px bg-border/70" />
       {children}
     </section>
   )
-}
-
-/** How long a finished thread stays in the Working tab's Done section, and how many of them it shows. */
-const RECENT_DONE_MS = 24 * 60 * 60 * 1000
-const RECENT_DONE_MAX = 5
-
-/** The Done rows the Working tab shows: done in the last day, newest first, at most five. */
-function recentDone(done: readonly ThreadView[], nowMs: number): ThreadView[] {
-  const recent: ThreadView[] = []
-  for (const t of done) {
-    if (recent.length === RECENT_DONE_MAX || nowMs - doneAt(t) > RECENT_DONE_MS) break
-    recent.push(t)
-  }
-  return recent
 }
 
 // The gear's update dot. Placed from the gear's PAINTED ink, not its box (dsf-8 pixel scan, dark,
@@ -459,7 +459,12 @@ const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[
 // its bottom by the same sum, so its last row scrolls clear of the bar.
 const BAR_SLOTS_PX = 49
 const BAR_PX = BAR_SLOTS_PX + 1
-const HEADER_PX = 56 + 1
+// THE HEADER'S MEASURE: a 56px row and a hairline under it, below the status bar's inset. The header's
+// row is drawn at this height, the list pads its top by the sum, and a Working section's header sticks at
+// it, so the three cannot drift apart (mobileStickySections.e2e.test.ts checks the painted edges agree).
+const HEADER_ROW_PX = 56
+const HEADER_PX = HEADER_ROW_PX + 1
+const UNDER_HEADER = `calc(${HEADER_PX}px + env(safe-area-inset-top))`
 
 // THE HEADER'S BUTTONS REACH ITS EDGES. Back and the gear are 44px circles in the 56px row, so a tap 6px
 // above or below either hit nothing until 2026-11-30. Each now takes the row's full height through a
@@ -516,10 +521,10 @@ export function MobileBoard() {
   const board = useBoard()
   const snap = useSnapshot(store)
   const now = useNowMs()
-  // The desktop badge rule exactly (`isBadgeRelease`): a new release line lights the gear, a patch
-  // does not — frizz-server ships those most days, and a dot that is always on says nothing. A frizz-dev
-  // build names no version and never lights it. The update itself, patch or not, is in Settings.
-  const updateBadge = showsUpdateBadge(useSupervisorStatus().data ?? null)
+  // Any update the launcher names lights the gear, a patch included, as it lights the Settings row the
+  // gear opens: the gear is the phone's only sign of an update (updateNews has the rule and its history).
+  const supervisor = useSupervisorStatus().data ?? null
+  const updateBadge = updateNews({ update: canUpdateRestart(supervisor), version: supervisor?.version, updateVersion: supervisor?.updateVersion }) !== "none"
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
@@ -555,7 +560,6 @@ export function MobileBoard() {
   // relative to another only when one of them passes.
   const minute = Math.floor(now / 60_000)
   const lists = useMemo(() => phoneLists(sections, queueOrder, minute * 60_000), [sections, queueOrder, minute])
-  const recent = useMemo(() => recentDone(lists.done, minute * 60_000), [lists.done, minute])
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
   // counts for the projects list's accent numbers, so the Pinned and Projects badges count one thing.
   const pinnedAsks = useMemo(() => lists.pinned.filter(boardAskThread).length, [lists.pinned])
@@ -568,7 +572,7 @@ export function MobileBoard() {
   const projectsAsks = asksElsewhere(registry.data, projectCounts.data, scope)
 
   const statusView = snap.view.startsWith("status:") ? snap.view.slice(7) : null
-  // `/status/archived` is the Working tab's "All done threads": every Done row, drawn as a phone list. Any
+  // `/status/archived` is the Working tab's Done row: every Done thread, drawn as a phone list. Any
   // other status is a desktop list the phone has no tab for, drawn as the workpane draws it.
   const allDone = statusView === "archived"
   // The list a status view replaced, pushed from here: leaving it goes Back to it rather than writing a
@@ -603,7 +607,7 @@ export function MobileBoard() {
     } else window.scrollTo({ top: 0, left: 0, behavior: "auto" })
   }
 
-  const workingRows = useMemo(() => [...lists.running, ...lists.snoozed, ...recent], [lists.running, lists.snoozed, recent])
+  const workingRows = useMemo(() => [...lists.running, ...lists.snoozed], [lists.running, lists.snoozed])
   const rows = allDone ? lists.done : tab === "queue" ? lists.queue : tab === "working" ? workingRows : tab === "pinned" ? lists.pinned : null
 
   // A ROW ARRIVING, MOVING OR CHANGING HEIGHT ABOVE THE READER NEVER MOVES THEM (lib/readerPin). A thread
@@ -628,14 +632,8 @@ export function MobileBoard() {
   // project's list is a different list.
   usePageViewScroll(`${scope ?? ""}|${listKey}`)
 
-  const identity = projectIdentity(board)
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
-  // The Console's name comes from the path, not its board: the merged board waits for every project's first
-  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came.
-  const boardTitle = onConsole
-    ? CONSOLE_LABEL
-    : identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
   // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
   // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
   // from the first paint and its squares fill in when the registry answers; a project's square waits for
@@ -646,6 +644,13 @@ export function MobileBoard() {
     : scopeProject
       ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
       : null
+  // The Console's name comes from the path, not its board: the merged board waits for every project's first
+  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came. A project's is its own name
+  // (lib/projectName.ts), the one its row on the Projects tab, the new-thread page's title and the desktop
+  // crumb wear. It was the origin's owner/repo, which names the repository rather than the project, so the
+  // header disagreed with the row just tapped and never followed a rename. The repository is a row in the
+  // project's sheet, behind this title (MobileProjectActionsSheet).
+  const boardTitle = onConsole ? CONSOLE_LABEL : (projectDisplayName(scopeProject, board) ?? "Frizz")
   // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
   // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
   // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
@@ -667,7 +672,7 @@ export function MobileBoard() {
           top of the viewport, and no headless shot has that inset — so this is a defect no screenshot
           here can show and every real device would. */}
       <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]`}>
-        <div className="flex h-[56px] items-center gap-0.5 pr-0.5">
+        <div className="flex items-center gap-0.5 pr-0.5" style={{ height: HEADER_ROW_PX }}>
           {allDone ? (
             <button
               type="button"
@@ -733,7 +738,7 @@ export function MobileBoard() {
         data-mobile-board-list={listKey}
         className="flex min-h-dvh flex-col"
         style={{
-          paddingTop: `calc(${HEADER_PX}px + env(safe-area-inset-top))`,
+          paddingTop: UNDER_HEADER,
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
         }}
       >
@@ -774,24 +779,36 @@ export function MobileBoard() {
                 </WorkingSection>
               ) : null}
               {lists.done.length > 0 ? (
-                <WorkingSection id="done" label="Done" count={recent.length}>
-                  <ThreadRows rows={recent} list="done" rowProps={rowProps} />
-                  <button
-                    type="button"
-                    data-mobile-all-done
-                    onClick={openAllDone}
-                    className={`flex min-h-[48px] w-full items-center gap-3 pl-[46px] pr-3.5 text-left active:bg-hover ${recent.length > 0 ? "border-t border-border/70" : ""}`}
-                  >
-                    <span className="min-w-0 flex-1 truncate text-[15px] text-fg">All done threads</span>
-                    {/* The count and its chevron are the thread sheet's "Files and links 3 ›" (MobileThreadActionsSheet
-                        ActionRow): 4px of box, ~9.5px of ink. A 12px gap and a 17px chevron drew 18.4px of
-                        ink between them (dsf 8, 2026-11-29), and the chevron read as a column of its own. */}
-                    <span className="flex shrink-0 items-center gap-1 text-[14px] tabular-nums text-muted">
-                      {lists.done.length}
-                      <ChevronRight size={15} className="text-muted-70" />
-                    </span>
-                  </button>
-                </WorkingSection>
+                // EVERY DONE THREAD BEHIND ONE ROW, with the one count. Not a section: a header that sticks over
+                // a single row says nothing the row does not. Its check sits in the rows' mark column, so
+                // "Done" starts on the titles' 46px line.
+                <button
+                  type="button"
+                  data-mobile-all-done
+                  onClick={openAllDone}
+                  className={`flex min-h-[48px] w-full items-center gap-3 border-b border-border/70 pl-4 pr-3.5 text-left active:bg-hover ${workingRows.length > 0 ? "mt-[22px] border-t" : ""}`}
+                >
+                  {/* MARKS ON THE CAP BAND BY THE BROWSER'S OWN ARITHMETIC, not a fitted pixel. `self-baseline`
+                      puts a 15px glyph's box bottom on its label's baseline, and `7.5px − 0.5cap` moves the
+                      box's centre onto the cap band's in whatever face renders (the derivation is
+                      mobile-mockup-kit's CAP_ALIGN), so neither tracks where the row lands as the text snaps
+                      to whole pixels. A fixed 1px drop on a box-centred check read 0.5–1.5px low as the row
+                      moved (sans, 15px, dsf 3, 2026-11-30); this reads within 0.06px at every position.
+                      The check adds 0.31px more: lucide's path spans y 6–17 of 24, so its ink sits half a
+                      unit above its box's centre (the chevron's 6–18 is centred). 1.5px either side fills
+                      the rows' 18px mark column, so "Done" starts on the titles' 46px line. */}
+                  <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[15px]">
+                    <Check size={15} strokeWidth={2.2} className="mx-[1.5px] shrink-0 self-baseline translate-y-[calc(7.81px_-_0.5cap)] text-muted-70" />
+                    <span className="text-fg">Done</span>
+                  </span>
+                  {/* The count and its chevron are the thread sheet's "Files and links 3 ›" (MobileThreadActionsSheet
+                      ActionRow): 4px of box, ~9.5px of ink. A 12px gap and a 17px chevron drew 18.4px of
+                      ink between them (dsf 8, 2026-11-29), and the chevron read as a column of its own. */}
+                  <span className="flex shrink-0 items-baseline gap-1 text-[14px] tabular-nums text-muted">
+                    {lists.done.length}
+                    <ChevronRight size={15} className="shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" />
+                  </span>
+                </button>
               ) : null}
             </div>
           )

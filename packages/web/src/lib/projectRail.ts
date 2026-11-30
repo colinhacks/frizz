@@ -1,8 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useEffect } from "react"
 import { useLocation } from "react-router"
+import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { innerPath, isConsolePath } from "./base-path.ts"
+import { COLUMNS_QUERY } from "./breakpoints.ts"
 import { useMediaQuery } from "./mediaQuery.ts"
 import { useIsMobile } from "./mobile.ts"
 import { threadParam } from "./router.ts"
@@ -76,11 +78,11 @@ export function useProjectRailVisible(): boolean {
 }
 
 /**
- * The width the rail stands at: the complement of its own `max-[800px]:hidden`, which Tailwind 4 compiles
- * to `@media (width < 800px)`. Spelled as a query so the status row can ask the same question in script.
- * Change the two together.
+ * The width the rail stands at: the complement of its own `max-columns:hidden`, which is the `columns` band
+ * of the ladder in lib/breakpoints.ts. The status row asks the same question in script, so it reads the
+ * ladder's query rather than spelling a width, and breakpoints.guard.test.ts holds the query to the class.
  */
-export const RAIL_WIDTH_QUERY = "(min-width: 800px)"
+export const RAIL_WIDTH_QUERY = COLUMNS_QUERY
 
 /**
  * Does this ROUTE draw the rail, given that it is on? Two pages hide it while it stays mounted
@@ -130,4 +132,30 @@ export function useProjectRailShowing(): boolean {
   const phone = useIsMobile()
   const wide = useMediaQuery(RAIL_WIDTH_QUERY)
   return onPage && !phone && wide
+}
+
+/**
+ * The rail's order: the built-in projects pinned first (Home), then the rest as the registry lists them,
+ * which is the order the operator dragged them into. ProjectRail.tsx draws this, ⌘1–⌘9 count along it
+ * (lib/shortcuts.ts), and the ⌘K palette lists projects in it, so the Nth square, ⌘N and the palette's
+ * Nth row are one project.
+ */
+export function railOrder<T extends Pick<ProjectCard, "builtin">>(projects: readonly T[]): T[] {
+  return [...projects.filter((project) => project.builtin !== undefined), ...projects.filter((project) => project.builtin === undefined)]
+}
+
+/**
+ * Where ⌘N goes: the slug of the Nth square (0-based `index`), or null when there is no Nth square or it is
+ * the project already on screen. `here` is the board's own slug, NOT the URL's alone: the launching project
+ * is served unprefixed, so on its board `projectSlug()` is undefined, and an answer read from the URL sent
+ * ⌘N on its own square to `/project/<slug>`, which remounts the whole board through `<App key>` (pullfrog on
+ * #103). The caller passes `store.board?.projectSlug ?? projectSlug()`, as the palette marks its current row.
+ */
+export function projectChordTarget<T extends Pick<ProjectCard, "builtin" | "slug">>(
+  projects: readonly T[],
+  index: number,
+  here: string | undefined,
+): string | null {
+  const project = railOrder(projects)[index]
+  return project && project.slug !== here ? project.slug : null
 }
