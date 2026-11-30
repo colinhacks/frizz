@@ -1,9 +1,9 @@
 // The ACP daemon's socket ownership, driven against the REAL daemon process over its REAL socket with
 // the fake agent standing in for `opencode acp`. The rest of the daemon's wire (reattach, adopt,
-// replay) is exercised through the bridge in acp-bridge.test.ts; these two are about which socket FILE
-// a daemon may consider its own — the question that lost a Claude thread's messages on 2026-09-30
-// (socket-ownership.ts). The end-to-end reproduction, for codex and ACP both, is
-// scripts/verify-daemon-socket-takeover.mjs.
+// replay) is exercised through the bridge in acp-bridge.test.ts, except the detach itself, which the last
+// test here pins. The first two are about which socket FILE a daemon may consider its own — the question
+// that lost a Claude thread's messages on 2026-09-30 (socket-ownership.ts). The end-to-end reproduction,
+// for codex and ACP both, is scripts/verify-daemon-socket-takeover.mjs.
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { existsSync, mkdtempSync, readFileSync, unlinkSync } from "node:fs"
@@ -135,3 +135,92 @@ for (const [kind, reason, what] of [
     }
   })
 }
+
+type Attachment = Awaited<ReturnType<typeof daemonAcpHost>>
+
+/** Every line an attachment's stdout carries, parsed, and a promise that settles when the attachment
+ *  reports its connection gone (the bridge reads that as the agent's exit). */
+function collect(attachment: Attachment): { frames: Array<Record<string, unknown>>; gone: Promise<void> } {
+  const frames: Array<Record<string, unknown>> = []
+  let buf = ""
+  attachment.process.stdout!.on("data", (chunk: Buffer | string) => {
+    buf += String(chunk)
+    for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+      const line = buf.slice(0, i)
+      buf = buf.slice(i + 1)
+      if (line.trim()) frames.push(JSON.parse(line) as Record<string, unknown>)
+    }
+  })
+  const gone = new Promise<void>((resolve) => attachment.process.on("exit", () => resolve()))
+  return { frames, gone }
+}
+
+const send = (attachment: Attachment, frame: Record<string, unknown>): void => {
+  attachment.process.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`)
+}
+
+const said = (frames: Array<Record<string, unknown>>): number[] =>
+  frames.flatMap((f) => {
+    const update = (f.params as { update?: { sessionUpdate?: string; content?: { text?: string } } } | undefined)?.update
+    return f.method === "session/update" && update?.sessionUpdate === "agent_message_chunk" ? [Number(update.content?.text)] : []
+  })
+
+/** Block this thread without spinning: a runtime too busy to read its socket. */
+const busy = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+
+// WHAT THE AGENT SAYS WHILE A RUNTIME DETACHES REACHES THE NEXT ONE. The bridge detaches by ending its
+// half of the socket, and with node's default `allowHalfOpen: false` the daemon's socket then fails every
+// `write` ASYNCHRONOUSLY until its `close` arrives, and the first such write destroys it with whatever was
+// still buffered for the client: lines neither delivered nor queued. On CI a tool call vanished from a
+// turn adopted across a restart ("59 !== 60", acp-bridge.test.ts, 2026-11-30). Each detach here comes
+// after 30ms of not reading, as from a runtime busy shutting down, so the daemon holds a backlog when the
+// FIN lands and the agent is still talking. Without both the daemon's `end` handler and its `writable`
+// check, numbers went missing on 20 runs of 20 (macOS, 2026-11-30), and a client that read promptly caught
+// it on 15 of 20. Either one alone passes (macOS and Linux, 2026-12-01).
+test("acp daemon: every line the agent says while clients detach and reattach reaches one of them, once and in order", { skip: NO_UNIX_SOCKET }, async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "acp-daemon-test-"))
+  const COUNT = 15_000
+  const heard: number[] = []
+  // Every client's frames: the prompt's answer goes to whichever client holds the socket when it is said.
+  const everyone: Array<Array<Record<string, unknown>>> = []
+  try {
+    let client = await daemonAcpHost(options(stateDir))
+    let c = collect(client)
+    everyone.push(c.frames)
+    send(client, { id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } })
+    send(client, { id: 2, method: "session/new", params: { cwd: stateDir, mcpServers: [] } })
+    for (let i = 0; i < 200 && !c.frames.some((f) => f.id === 2); i++) await delay(10)
+    const sessionId = (c.frames.find((f) => f.id === 2)?.result as { sessionId?: string } | undefined)?.sessionId
+    assert.ok(sessionId, "the session opened")
+    send(client, { id: 3, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text: `FLOOD${COUNT}` }] } })
+    const answered = (): boolean => everyone.some((frames) => frames.some((f) => f.id === 3 && (f.result as { stopReason?: string } | undefined)?.stopReason !== undefined))
+    // Detach and reattach over and over while the agent talks, each time the way the bridge's close()
+    // does it: end our half, and read on until the daemon closes the rest. Each time the client first
+    // stops reading as soon as the agent is talking to it, so the daemon still has lines to send when
+    // the FIN lands: a flood that finished first would have nothing left to lose.
+    for (let round = 0; round < 8 && !answered(); round++) {
+      for (let i = 0; i < 500 && said(c.frames).length === 0 && !answered(); i++) await delay(2)
+      busy(30)
+      client.process.stdin!.end()
+      await c.gone
+      heard.push(...said(c.frames))
+      client = await daemonAcpHost(options(stateDir))
+      assert.equal(client.reattached, true)
+      c = collect(client)
+      everyone.push(c.frames)
+    }
+    for (let i = 0; i < 1_000 && !answered(); i++) await delay(10)
+    assert.ok(answered(), "the prompt's answer reached a client")
+    client.process.kill()
+    heard.push(...said(c.frames))
+    const reached = new Set(heard)
+    const missing = Array.from({ length: COUNT }, (_, i) => i + 1).filter((n) => !reached.has(n))
+    assert.deepEqual(missing.slice(0, 20), [], `${missing.length} of ${COUNT} lines reached no client`)
+    assert.equal(heard.length, COUNT, "and none reached two")
+    // Each client's lines, in the order the clients attached, are the agent's own order.
+    const outOfOrder = heard.findIndex((n, i) => n !== i + 1)
+    assert.equal(outOfOrder, -1, `line ${heard[outOfOrder]} arrived where line ${outOfOrder + 1} belonged`)
+  } finally {
+    await stopAcpDaemon(stateDir, SESSION)
+  }
+})
