@@ -3,7 +3,8 @@ import { mkdirSync } from "node:fs"
 import test from "node:test"
 
 // RETURN ON A TOUCH SCREEN (lib/composerKeyboard.ts): a newline in every multi-line box, with the box's
-// own button as the send; on a desktop the same key still sends. Each box is typed into on a real stack,
+// own button as the send; on a desktop the same key still sends. (An open `/` menu's Return is
+// composerSkillsTypeahead.e2e.test.ts's.) Each box is typed into on a real stack,
 // so what is read back is the box, the thread and the worker's own transcript.
 //
 // Real server, real broker, real delivery; the worker is the scripted one, so nothing signs in:
@@ -96,19 +97,6 @@ test("Return is a newline in every multi-line box on a touch screen, and sends o
     await shot(page, "phone-thread")
     await page.tap("[data-phone-send]")
     await until("the two lines reached the worker as one message", async () => (await received(idle)).includes("phone one\\ntwo"))
-    await page.close()
-
-    // A `/` menu takes Return as its own accept, so nothing is sent and no line is added.
-    page = await open(PHONE, `${boardUrl}?thread=${idle}`)
-    await page.waitForSelector(composer)
-    await page.focus(composer)
-    await page.keyboard.type("/co")
-    if (await page.waitForSelector("[data-suggest-index]", { timeout: 5_000 }).catch(() => null)) {
-      await page.keyboard.press("Enter")
-      await page.waitForFunction(() => !document.querySelector("[data-suggest-index]"))
-      const accepted = await page.$eval(composer, (el) => (el as HTMLTextAreaElement).value)
-      assert.match(accepted, /^\/\S+ ?$/)
-    }
     await page.close()
 
     // Mid-turn: a tap queues, a hold sends now.

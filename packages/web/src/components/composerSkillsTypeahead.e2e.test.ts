@@ -230,6 +230,28 @@ test("ArrowDown+Enter completes the highlighted skill instead of sending, and th
   assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
 })
 
+// On a touch screen Return is the newline (lib/composerKeyboard.ts), and the open menu still has it first.
+test("a touch screen's Return accepts the open menu's row, then makes a line", {
+  skip: !baseUrl,
+  timeout: 150_000,
+}, async () => {
+  try {
+    await page!.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+    await open()
+    await page!.type(BOX, "/head")
+    await page!.waitForSelector(MENU)
+    await page!.keyboard.press("Enter")
+    assert.equal(await boxValue(), "/headless-browser ")
+    await waitForCaretAtEnd()
+    await page!.keyboard.press("Enter")
+    assert.equal(await boxValue(), "/headless-browser \n")
+    assert.deepEqual((await hooks()).submitted, [])
+    assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+  } finally {
+    await page!.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 })
+  }
+})
+
 test("⌘-Enter overrides the open menu and sends the draft as typed", {
   skip: !baseUrl,
   timeout: 150_000,
