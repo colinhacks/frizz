@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { boxTakesScroll, type ScrollBox } from "./touchPanGuard.ts"
+import { boxTakesScroll, LONG_PRESS_MS, mayBeTextGesture, touchesCaret, type ScrollBox } from "./touchPanGuard.ts"
 
 const box = (over: Partial<ScrollBox> = {}): ScrollBox => ({
   overflowX: "visible",
@@ -45,4 +45,20 @@ test("a mostly sideways drag on a long prompt is still taken by its vertical com
   assert.equal(boxTakesScroll(long, 20, 4), true)
   assert.equal(boxTakesScroll(long, 20, -4), false, "at the top, its vertical component has nowhere to go")
   assert.equal(boxTakesScroll(long, 20, 0), false)
+})
+
+test("a drag that may be one of the phone's text gestures is never cancelled", () => {
+  const pan = { rangeSelected: false, onCaret: false, heldMs: 20 }
+  assert.equal(mayBeTextGesture(pan), false, "a finger that moves at once, off the caret, with nothing selected, pans")
+  assert.equal(mayBeTextGesture({ ...pan, rangeSelected: true }), true, "with a range selected the finger may be on a handle")
+  assert.equal(mayBeTextGesture({ ...pan, onCaret: true }), true, "a finger on the caret picks it up")
+  assert.equal(mayBeTextGesture({ ...pan, heldMs: LONG_PRESS_MS }), true, "a long press raises the loupe")
+})
+
+test("a touch picks up the caret within a finger's reach of it, and not past that", () => {
+  const caret = { x: 100, top: 200, height: 25 }
+  assert.equal(touchesCaret(caret, 100, 212), true)
+  assert.equal(touchesCaret(caret, 121, 191), true, "a 44px target around a 25px line")
+  assert.equal(touchesCaret(caret, 123, 212), false, "too far along the line")
+  assert.equal(touchesCaret(caret, 100, 236), false, "a line below")
 })

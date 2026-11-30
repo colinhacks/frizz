@@ -36,7 +36,6 @@ import { PhoneProjectList, PhoneProjectTitle, useConsoleDispatchTarget } from ".
 import { pickConsoleDispatchProject } from "../lib/consoleDispatchProject.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
-import { useTouchPanGuard } from "../lib/touchPanGuard.ts"
 
 // One element for every desktop form, so it never invalidates the footer's memo below.
 const NEW_THREAD_MARKS = <NewThreadAgentMarks />
@@ -478,9 +477,6 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
   // The list stops where the keyboard starts. The page's bottom is the layout viewport's, as useKeyboardInset needs.
   const pageRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(pageRef, listOpen)
-  // A drag on the prompt must not pan the page under the keyboard (lib/touchPanGuard says why the
-  // dialog's own scroll lock lets it through).
-  useTouchPanGuard(pageRef, true)
   return (
     // While the list is open the prompt keeps focus, to keep the keyboard up, and iOS paints a focused
     // field's caret in its own layer above the page: it blinked through the list over it. A transparent

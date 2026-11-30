@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { BoardSnapshot, CodexModel, DispatchPreferences, SetDispatchPreferenceInput } from "@frizz/shared"
 import { DispatchForm, NewThreadDialog } from "./components/NewThreadModal.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
+import { useKeyboardPanGuard } from "./lib/touchPanGuard.ts"
 import { store } from "./store.ts"
 import "./styles.css"
 
@@ -80,13 +81,19 @@ store.board = { projectDir: "/fixture/dispatch-composer" } as BoardSnapshot
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
 
 // `?phone` mounts the whole new-thread dialog instead, which below the phone breakpoint is the phone's
-// full-screen new-thread page (phoneNewThreadPan.e2e.test.ts).
+// full-screen new-thread page (phoneNewThreadPan.e2e.test.ts), with the keyboard's pan guard that
+// PageHosts mounts on every page of the app.
 const phone = new URL(window.location.href).searchParams.has("phone")
+
+function PhonePage() {
+  useKeyboardPanGuard()
+  return <NewThreadDialog onClose={() => {}} />
+}
 
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
-      {phone ? <NewThreadDialog onClose={() => {}} /> : (
+      {phone ? <PhonePage /> : (
         <main className="min-h-screen bg-bg p-6">
           <section className="mx-auto max-w-xl rounded-xl border border-border bg-panel p-5">
             <h1 className="mb-3 text-sm font-medium">New thread</h1>
