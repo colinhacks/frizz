@@ -11,6 +11,8 @@ import { ProjectCrumb } from "./ProjectCrumb.tsx"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
+import { shortcutHint } from "../lib/shortcuts.ts"
+import { useShortcutContext } from "../lib/shortcutContext.ts"
 
 // THE STATUS ROW — one loose line along the TOP OF THE PROMPT BOX: where you are at the left, the
 // controls at the right.
@@ -96,6 +98,7 @@ import { useProjectRailShowing } from "../lib/projectRail.ts"
 export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolean; railShown?: boolean } = {}) {
   const live = useProjectRailShowing()
   const rail = railShown ?? live
+  const settingsKey = shortcutHint("settings", useShortcutContext())
   return (
     <div
       data-status-row
@@ -124,7 +127,8 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
           <button
             type="button"
             aria-label="Settings"
-            title="Settings"
+            // ⌘, in an app window (lib/shortcuts.ts); a title, as the row's other icons carry theirs.
+            title={settingsKey ? `Settings ${settingsKey}` : "Settings"}
             className={STATUS_ROW_ACTION}
             onClick={() => (store.showSettings = true)}
           >
