@@ -8,7 +8,7 @@ import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
-import { doneAt, sectionThreads, sessionIndicatorKind } from "../groups.ts"
+import { sectionThreads, sessionIndicatorKind } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { clearArchived, markArchived, useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
@@ -78,9 +78,11 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 //   · QUEUE — the rail's Queue band, ordered by time alone as the desktop cue is (lib/mobileTriage
 //     phoneBands, which the Done button's triage loop walks too). Its badge counts its rows, in a neutral
 //     fill: the rail's Queue header carries that one number (2026-11-19).
-//   · WORKING — what is not waiting on you: Running, then Snoozed by when each wakes, then what was done
-//     in the last day (at most five, newest first) and a row that opens every Done thread. Running and
-//     Snoozed were tabs of their own (2026-11-11 split Queue from Running); Done was the fifth tab.
+//   · WORKING — what is not waiting on you: Running, then Snoozed by when each wakes, then one row that
+//     opens every Done thread. Running and Snoozed were tabs of their own (2026-11-11 split Queue from
+//     Running); Done was the fifth tab. Until 2026-11-30 a Done section above that row listed what was
+//     done in the last day (at most five): its header read "5" beside the row's "118", two counts for
+//     what reads as one list, and the bottom of the tab churned all day with threads that ask nothing.
 //   · PINNED — the rail's Pinned shelf, ALWAYS in the bar, so its slot never moves the others. Its badge
 //     counts the pinned threads asking for an answer, in the accent, the one thing the accent means.
 //     Pinning is in the long-press sheet (MobileThreadActionsSheet), which is how an always-present tab
@@ -460,20 +462,6 @@ function WorkingSection({ id, label, count, children }: { id: string; label: str
   )
 }
 
-/** How long a finished thread stays in the Working tab's Done section, and how many of them it shows. */
-const RECENT_DONE_MS = 24 * 60 * 60 * 1000
-const RECENT_DONE_MAX = 5
-
-/** The Done rows the Working tab shows: done in the last day, newest first, at most five. */
-function recentDone(done: readonly ThreadView[], nowMs: number): ThreadView[] {
-  const recent: ThreadView[] = []
-  for (const t of done) {
-    if (recent.length === RECENT_DONE_MAX || nowMs - doneAt(t) > RECENT_DONE_MS) break
-    recent.push(t)
-  }
-  return recent
-}
-
 // The gear's update dot. Placed from the gear's PAINTED ink, not its box (dsf-8 pixel scan, dark,
 // 2026-10-08): lucide's six-tooth Settings at 21px paints 17.4 × 19.1px, and its upper-right teeth sit
 // at 0° and 60°, so the 45° notch between them is empty. A 5px dot at right/top 9.5/10.5px sits in that
@@ -579,7 +567,6 @@ export function MobileBoard() {
   // relative to another only when one of them passes.
   const minute = Math.floor(now / 60_000)
   const lists = useMemo(() => phoneLists(sections, queueOrder, minute * 60_000), [sections, queueOrder, minute])
-  const recent = useMemo(() => recentDone(lists.done, minute * 60_000), [lists.done, minute])
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
   // counts for the projects list's accent number, so the list and this header cannot disagree.
   const askCount = useMemo(() => all.filter(boardAskThread).length, [all])
@@ -589,7 +576,7 @@ export function MobileBoard() {
   const working = useMemo(() => all.filter(activeBandThread).length, [all])
 
   const statusView = snap.view.startsWith("status:") ? snap.view.slice(7) : null
-  // `/status/archived` is the Working tab's "All done threads": every Done row, drawn as a phone list. Any
+  // `/status/archived` is the Working tab's Done row: every Done thread, drawn as a phone list. Any
   // other status is a desktop list the phone has no tab for, drawn as the workpane draws it.
   const allDone = statusView === "archived"
   // The list a status view replaced, pushed from here: leaving it goes Back to it rather than writing a
@@ -615,7 +602,7 @@ export function MobileBoard() {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" })
   }
 
-  const workingRows = useMemo(() => [...lists.running, ...lists.snoozed, ...recent], [lists.running, lists.snoozed, recent])
+  const workingRows = useMemo(() => [...lists.running, ...lists.snoozed], [lists.running, lists.snoozed])
   const rows = allDone ? lists.done : tab === "queue" ? lists.queue : tab === "working" ? workingRows : tab === "pinned" ? lists.pinned : null
 
   // A ROW ARRIVING, MOVING OR CHANGING HEIGHT ABOVE THE READER NEVER MOVES THEM (lib/readerPin). A thread
@@ -736,24 +723,27 @@ export function MobileBoard() {
                 </WorkingSection>
               ) : null}
               {lists.done.length > 0 ? (
-                <WorkingSection id="done" label="Done" count={recent.length}>
-                  <ThreadRows rows={recent} list="done" rowProps={rowProps} />
-                  <button
-                    type="button"
-                    data-mobile-all-done
-                    onClick={openAllDone}
-                    className={`flex min-h-[48px] w-full items-center gap-3 pl-[46px] pr-3.5 text-left active:bg-hover ${recent.length > 0 ? "border-t border-border/70" : ""}`}
-                  >
-                    <span className="min-w-0 flex-1 truncate text-[15px] text-fg">All done threads</span>
-                    {/* The count and its chevron are the thread sheet's "Files and links 3 ›" (MobileThreadActionsSheet
-                        ActionRow): 4px of box, ~9.5px of ink. A 12px gap and a 17px chevron drew 18.4px of
-                        ink between them (dsf 8, 2026-11-29), and the chevron read as a column of its own. */}
-                    <span className="flex shrink-0 items-center gap-1 text-[14px] tabular-nums text-muted">
-                      {lists.done.length}
-                      <ChevronRight size={15} className="text-muted-70" />
-                    </span>
-                  </button>
-                </WorkingSection>
+                // EVERY DONE THREAD BEHIND ONE ROW, with the one count. Not a section: a header that sticks over
+                // a single row says nothing the row does not. Its check sits in the rows' mark column, so
+                // "Done" starts on the titles' 46px line.
+                <button
+                  type="button"
+                  data-mobile-all-done
+                  onClick={openAllDone}
+                  className={`flex min-h-[48px] w-full items-center gap-3 border-b border-border/70 pl-4 pr-3.5 text-left active:bg-hover ${workingRows.length > 0 ? "mt-[22px] border-t" : ""}`}
+                >
+                  <span className="flex w-[18px] shrink-0 justify-center text-muted-70">
+                    <Check size={15} strokeWidth={2.2} />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[15px] text-fg">Done</span>
+                  {/* The count and its chevron are the thread sheet's "Files and links 3 ›" (MobileThreadActionsSheet
+                      ActionRow): 4px of box, ~9.5px of ink. A 12px gap and a 17px chevron drew 18.4px of
+                      ink between them (dsf 8, 2026-11-29), and the chevron read as a column of its own. */}
+                  <span className="flex shrink-0 items-center gap-1 text-[14px] tabular-nums text-muted">
+                    {lists.done.length}
+                    <ChevronRight size={15} className="text-muted-70" />
+                  </span>
+                </button>
               ) : null}
             </div>
           )
