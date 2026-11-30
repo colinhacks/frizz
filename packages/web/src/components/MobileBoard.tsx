@@ -33,7 +33,7 @@ import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { Z_CHROME } from "../lib/layers.ts"
-import { isConsolePath } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { appPushedCurrentEntry, queueDestination, spaNavigate } from "../lib/router.ts"
 import { keyProject } from "../lib/threadKey.ts"
@@ -609,7 +609,11 @@ export function MobileBoard() {
   const identity = projectIdentity(board)
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
-  const boardTitle = identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
+  // The Console's name comes from the path, not its board: the merged board waits for every project's first
+  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came.
+  const boardTitle = onConsole
+    ? CONSOLE_LABEL
+    : identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
   // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
   // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
   // from the first paint and its squares fill in when the registry answers; a project's square waits for
