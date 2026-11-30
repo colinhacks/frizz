@@ -278,12 +278,47 @@ test("the store→URL sync never writes over a phone's fullscreen page", async (
     assert.deepEqual(navigated, [] as string[], "no write while the address bar names a full-screen page")
 
     // CONTROL — the same writes on the board DO drive the URL, so the guard is the only difference.
-    globals.location = { pathname: "/", search: "" } as unknown as Location
+    globals.location = { pathname: "/project/demo", search: "" } as unknown as Location
     const stopBoard = startRouter((path) => navigated.push(path))
     store.drawers = [{ id: 2, kind: "thread", slug: "focus" } as never]
     await settle()
     stopBoard()
-    assert.deepEqual(navigated, ["/?thread=focus"])
+    assert.deepEqual(navigated, ["/project/demo?thread=focus"])
+  } finally {
+    restore()
+    globals.location = previous
+    resetStore()
+  }
+})
+
+// A BARE `/` IS NO BOARD'S ADDRESS (routes.tsx HomeRoute forwards from it or draws the welcome), so a board
+// still mounted as the page leaves it must not write its own address back. Deleting the project in view went
+// to `/` and straight back to the deleted board, because the success toast is a store write.
+test("the store→URL sync never writes over a bare /, and still writes the launching board's /?thread=", async () => {
+  resetStore()
+  const globals = globalThis as typeof globalThis & { location?: Location }
+  const previous = globals.location
+  const navigated: string[] = []
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const restore = mountPage()
+  try {
+    globals.location = { pathname: "/", search: "" } as unknown as Location
+    store.board = { projectSlug: "demo", threads: [] } as unknown as BoardSnapshot
+    const stop = startRouter((path) => navigated.push(path))
+    store.view = "todos"
+    store.drawers = []
+    await settle()
+    stop()
+    assert.deepEqual(navigated, [] as string[], "no write while the address bar says `/`")
+
+    // CONTROL — the launching project's board at `/?thread=` is still a board, and its writes still land.
+    globals.location = { pathname: "/", search: "?thread=focus" } as unknown as Location
+    const stopBoard = startRouter((path) => navigated.push(path))
+    store.board = { projectSlug: "demo", threads: [{ id: "focus", needsYou: false }] } as unknown as BoardSnapshot
+    await settle()
+    stopBoard()
+    assert.equal(navigated.length, 1, "the board's own address written")
+    assert.match(navigated[0], /^\/project\/demo/, "with its project's prefix")
   } finally {
     restore()
     globals.location = previous
@@ -472,14 +507,15 @@ test("the unprefixed drawer address takes its project prefix without a history e
 // router used to park A and leave B up, and the store→URL sync then pushed B's URL over A's (and
 // settling A pushed A's over that): every Back press grew the history by two and flipped between the
 // threads, on the phone and the desktop alike. Back must be a pure pop: no write, and A on top. (The
-// desktop board's pane has the same rule, in the test below this one.)
+// desktop board's pane has the same rule, in the test below this one.) The board is a project's path:
+// a bare `/` is no board's since 2026-11-30, and the store→URL sync leaves it alone.
 test("Back onto a thread a lateral move replaced pops without writing history", async () => {
   resetStore()
   const globals = globalThis as typeof globalThis & { location?: Location }
   const previous = globals.location
   const writes: Array<{ path: string; replace: boolean }> = []
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-  globals.location = { pathname: "/", search: "" } as unknown as Location
+  globals.location = { pathname: "/project/demo", search: "" } as unknown as Location
   const stop = startRouter((path, { replace }) => {
     writes.push({ path, replace })
     globals.location = at(path)
@@ -491,14 +527,14 @@ test("Back onto a thread a lateral move replaced pops without writing history", 
     await settle()
     pushDrawer("thread", "thread-b")
     await settle()
-    assert.deepEqual(writes, [{ path: "/?thread=thread-a", replace: false }, { path: "/?thread=thread-b", replace: false }])
+    assert.deepEqual(writes, [{ path: "/project/demo?thread=thread-a", replace: false }, { path: "/project/demo?thread=thread-b", replace: false }])
     assert.deepEqual(store.drawers.map((d) => d.slug), ["thread-b"], "the lateral move replaced A")
 
     // Back: the browser is already on A's entry; the route tree applies it (routes.tsx useRouteToStore),
     // then App settles the parked slug once the board is there (resolveRoutedThread).
     writes.length = 0
-    globals.location = { pathname: "/", search: "?thread=thread-a" } as unknown as Location
-    primeRoute("/", "?thread=thread-a")
+    globals.location = { pathname: "/project/demo", search: "?thread=thread-a" } as unknown as Location
+    primeRoute("/project/demo", "?thread=thread-a")
     await settle()
     resolveRoutedThread()
     await settle()
@@ -506,8 +542,8 @@ test("Back onto a thread a lateral move replaced pops without writing history", 
     assert.deepEqual(store.drawers.filter((d) => !d.closing).map((d) => d.slug), ["thread-a"])
 
     // And the next Back reaches the board, again without a write.
-    globals.location = { pathname: "/", search: "" } as unknown as Location
-    primeRoute("/")
+    globals.location = { pathname: "/project/demo", search: "" } as unknown as Location
+    primeRoute("/project/demo")
     await settle()
     assert.deepEqual(writes, [])
     assert.equal(store.drawers.filter((d) => !d.closing).length, 0)
@@ -527,7 +563,7 @@ test("in the board's pane, Back onto the thread before pops without writing hist
   const previous = globals.location
   const writes: Array<{ path: string; replace: boolean }> = []
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-  globals.location = { pathname: "/", search: "" } as unknown as Location
+  globals.location = { pathname: "/project/demo", search: "" } as unknown as Location
   const stop = startRouter((path, { replace }) => {
     writes.push({ path, replace })
     globals.location = at(path)
@@ -541,19 +577,19 @@ test("in the board's pane, Back onto the thread before pops without writing hist
     await settle()
     assert.equal(store.drawers.length, 0, "the pane, not a drawer")
     assert.equal(store.paneSlug, "queued-b")
-    assert.deepEqual(writes, [{ path: "/?thread=thread-a", replace: false }, { path: "/?thread=queued-b", replace: false }])
+    assert.deepEqual(writes, [{ path: "/project/demo?thread=thread-a", replace: false }, { path: "/project/demo?thread=queued-b", replace: false }])
 
     writes.length = 0
-    globals.location = { pathname: "/", search: "?thread=thread-a" } as unknown as Location
-    primeRoute("/", "?thread=thread-a")
+    globals.location = { pathname: "/project/demo", search: "?thread=thread-a" } as unknown as Location
+    primeRoute("/project/demo", "?thread=thread-a")
     await settle()
     resolveRoutedThread()
     await settle()
     assert.deepEqual(writes, [], "Back pushes nothing — it was a pop")
     assert.equal(store.paneSlug, "thread-a")
 
-    globals.location = { pathname: "/", search: "" } as unknown as Location
-    primeRoute("/")
+    globals.location = { pathname: "/project/demo", search: "" } as unknown as Location
+    primeRoute("/project/demo")
     await settle()
     assert.deepEqual(writes, [])
     assert.equal(store.paneSlug, null, "the board, with the pane offering the first item")

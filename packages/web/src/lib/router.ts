@@ -280,6 +280,12 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     // 2026-08-28: a plain click on the door left the URL exactly where it was). A desktop's thread path
     // is this board's own, and is written below.
     if (threadPageIsStandalone()) return
+    // Nor is a bare `/`: it is no board's address since 2026-11-30, but the page that forwards to one or
+    // draws the welcome (routes.tsx HomeRoute). A board on its way out still hears the store, and a write
+    // after the address bar said `/` (a toast, a card's state) put the board it was leaving back: deleting
+    // the project in view landed on that deleted project's board, and a launcher's `?add=` never showed.
+    // `/?thread=<slug>` is the launching project's board, and stays its to write.
+    if (location.pathname === "/" && threadParam(currentSearch()) === null) return
     const thread = currentThread()
     // The pane's layout is written only where there is a pane: a drawer's address is its query alone.
     const pane = thread !== null && paneEnabled()
