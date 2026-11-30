@@ -94,6 +94,40 @@ export function projectIconSrc(project: ProjectCard, px?: number): string {
 }
 
 /**
+ * A stroke glyph drawn on a tile of `size`: the Home square's house and the All projects tile's grid. A tile
+ * reads as one mark only if its glyph scales with it, and thin type-size strokes vanish on a small tile, so
+ * the stroke thickens as the tile shrinks.
+ */
+function tileGlyph(size: number): { size: number; strokeWidth: number } {
+  return {
+    size: size >= 56 ? 30 : size >= 34 ? Math.round(size * 0.5) : size >= 20 ? 13 : Math.max(8, Math.round(size * 0.68)),
+    strokeWidth: size >= 56 ? 1.85 : size >= 34 ? 2 : size >= 20 ? 2.2 : 2.5,
+  }
+}
+
+/**
+ * ALL PROJECTS AS A TILE, where it stands in a list of project squares: the phone's Projects list and the
+ * phone board's header. The desktop's own glyph, the rail's top button and the project dropdown's row
+ * (ProjectCrumb.tsx), on the Home square's plate: the elevated surface and hairline, glyph at 80% ink.
+ *
+ * It was a folder of up to four open projects' squares, the busiest first, until 2026-11-30. That made the
+ * phone's mark for All projects differ from the desktop's, and change with whatever was running.
+ */
+export function AllProjectsMark({ size }: { size: number }) {
+  const glyph = tileGlyph(size)
+  return (
+    <span
+      aria-hidden
+      data-all-projects-mark=""
+      className="flex shrink-0 items-center justify-center rounded-[30%] border border-border bg-elevated text-fg/80"
+      style={{ width: size, height: size }}
+    >
+      <LayoutGrid size={glyph.size} strokeWidth={glyph.strokeWidth} />
+    </span>
+  )
+}
+
+/**
  * The square itself: the project's icon, or its monogram until we know there isn't one.
  *
  * The monogram is what renders if the icon never loads. A picture arriving for the first time fades
@@ -135,8 +169,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   // It was a geometric tilde (`~`) from 2026-11-24 until 2026-11-30, while the house meant "Projects", the
   // grid at `/` that the rail's top slot and the status row linked to; one icon cannot mean two places on one
   // screen. The grid went, and those doors became All projects, with a grid glyph of their own.
-  const homeGlyphSize = size >= 56 ? 30 : size >= 34 ? Math.round(size * 0.5) : size >= 20 ? 13 : Math.max(8, Math.round(size * 0.68))
-  const homeStrokeWidth = size >= 56 ? 1.85 : size >= 34 ? 2 : size >= 20 ? 2.2 : 2.5
+  const homeGlyph = tileGlyph(size)
   return (
     <span
       className={`relative block overflow-hidden rounded-[30%] bg-elevated ${
@@ -158,7 +191,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
           data-home-project-icon=""
           className="absolute inset-0 flex items-center justify-center text-fg/80"
         >
-          <House size={homeGlyphSize} strokeWidth={homeStrokeWidth} />
+          <House size={homeGlyph.size} strokeWidth={homeGlyph.strokeWidth} />
         </span>
       ) : (
         <span
@@ -814,7 +847,9 @@ export function ProjectRail() {
                 aria-label="All projects"
                 aria-current={onConsole ? "page" : undefined}
                 data-rail-all-projects
-                className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] text-muted-70 outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 aria-[current=page]:text-fg"
+                // Its hit area, a transparent `::before`, runs up to the window's top edge, across the column
+                // and down through the hairline, so no click near it falls in dead space.
+                className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] text-muted-70 outline-none transition-colors before:absolute before:-inset-x-2 before:-top-3 before:-bottom-[11px] hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 aria-[current=page]:text-fg"
               >
                 <LayoutGrid size={17} />
               </Link>

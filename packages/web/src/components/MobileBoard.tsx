@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { useParams } from "react-router"
 import { useQuery } from "@tanstack/react-query"
-import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
+import { Activity, ArrowLeft, Check, ChevronRight, Clock, Folders, Inbox, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
@@ -765,7 +765,9 @@ export function MobileBoard() {
             <span className="text-[10.5px] font-semibold leading-[13px] tracking-[-0.005em]">New</span>
           </button>
           <BarTab tab="pinned" label="Pinned" icon={Pin} active={tab === "pinned" && !statusView} badge={{ count: pinnedAsks, ask: true }} onClick={() => selectTab("pinned")} />
-          <BarTab tab="projects" label="Projects" icon={LayoutGrid} active={onProjects} onClick={() => selectTab("projects")} />
+          {/* Folders, because a project is one. The tab wore the four-square grid until 2026-11-30, which is All
+              projects' glyph (ProjectRail.tsx AllProjectsMark), and the list it opens starts with that row. */}
+          <BarTab tab="projects" label="Projects" icon={Folders} active={onProjects} onClick={() => selectTab("projects")} />
         </div>
       </nav>
       {actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}

@@ -7,7 +7,7 @@ import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { CONSOLE_SCOPE, hasAllProjects, type HomeScope } from "../lib/homeScope.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
-import { ProjectSquare } from "./ProjectRail.tsx"
+import { AllProjectsMark, ProjectSquare } from "./ProjectRail.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
 // board to forward to (WelcomePage MobileProjectList), and the Projects tab of the board's bottom bar
@@ -27,15 +27,8 @@ export function homeDirOf(projects: readonly ProjectCard[] | undefined): string 
     ?? projects?.map((p) => p.path.match(/^(\/(?:Users|home)\/[^/]+)\//u)?.[1]).find(Boolean)
 }
 
-/** How many projects the All projects folder shows, two by two. */
-export const FOLDER_PROJECTS = 4
-
 /** The phone list's icon, the rail's square at list-row size. */
 const ROW_ICON = 34
-
-/** The phone folder's insides, the tile's at the list's 34px: 1 + 3 + 11.5 + 3 + 11.5 + 3 + 1. */
-const ROW_FOLDER_ICON = 11.5
-const ROW_FOLDER_INSET = 3
 
 /**
  * The rail's counts, under the rail's key: one poll feeds the rail on a board and these rows. Shared by
@@ -176,8 +169,6 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
     asks += counts?.[p.id]?.asks ?? 0
     running += counts?.[p.id]?.running ?? 0
   }
-  const inPlay = (p: ProjectCard) => (counts?.[p.id]?.queued ?? 0) + (counts?.[p.id]?.running ?? 0)
-  const shown = [...open].sort((a, b) => inPlay(b) - inPlay(a)).slice(0, FOLDER_PROJECTS)
   return (
     <li>
       <Link
@@ -187,15 +178,7 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
         aria-current={current ? "page" : undefined}
         className="flex min-h-[62px] items-center gap-3 border-b border-border/70 px-[18px] py-2 active:bg-hover"
       >
-        <span
-          aria-hidden
-          className="grid shrink-0 content-start rounded-[30%] border border-border bg-elevated"
-          style={{ width: ROW_ICON, height: ROW_ICON, padding: ROW_FOLDER_INSET, gap: ROW_FOLDER_INSET, gridTemplateColumns: `repeat(2, ${ROW_FOLDER_ICON}px)` }}
-        >
-          {shown.map((project) => (
-            <ProjectSquare key={project.id} project={project} size={ROW_FOLDER_ICON} />
-          ))}
-        </span>
+        <AllProjectsMark size={ROW_ICON} />
         {/* One line of text, so the numbers share the name's BASELINE. Centred as two boxes, the way a
             project's row centres its numbers on a name and a path, they rode 1.75px above it (measured
             2026-11-19, 393px wide: 91.75 against 93.5). */}
