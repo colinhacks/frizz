@@ -43,7 +43,7 @@ test("no ui/Dialog carries a Cancel", () => {
   // The scan is only worth its answer while it finds the dialogs: an import it stopped recognising would
   // empty the list and pass.
   const names = dialogs.map((tree) => tree.fileName)
-  for (const known of ["components/ThreadLifecycle.tsx", "components/PhoneDoneButton.tsx", "components/ProjectGrid.tsx", "components/SnoozeMenu.tsx", "components/SignOutThisDeviceRow.tsx", "components/AddProjectDialog.tsx"]) {
+  for (const known of ["components/ThreadLifecycle.tsx", "components/PhoneDoneButton.tsx", "components/ProjectActions.tsx", "components/SnoozeMenu.tsx", "components/SignOutThisDeviceRow.tsx", "components/AddProjectDialog.tsx"]) {
     assert.ok(names.includes(known), `${known} is a dialog the scan must read (it read ${names.join(", ")})`)
   }
   assert.deepEqual(dialogs.flatMap(cancelLabels), [], "the header's × is the Cancel: drop the button, and name any other answer by what it does")
