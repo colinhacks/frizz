@@ -256,9 +256,26 @@ test("the rail's top button is All projects, and a right-click on a square is th
     await page.waitForFunction(() => [...document.querySelectorAll('[role="menuitem"]')].some((i) => i.textContent?.includes("Rename…")), { timeout: 5_000 })
     const items = await page.$$eval('[role="menuitem"]', (rows) => rows.map((r) => r.textContent?.trim()))
     assert.ok(items.includes("Choose an icon…") && items.includes("Delete project…"), `the project's menu (${items})`)
+    assert.deepEqual(items.slice(0, 2), ["Open in a new tab", "Copy link"], "the browser's two link rows lead it")
     assert.equal(await at(page), `/project/${launching.slug}`, "a right-click does not navigate")
     await page.keyboard.press("Escape")
     await page.waitForFunction(() => document.querySelector('[role="menu"]') === null, { timeout: 5_000 })
+
+    // Its link rows do what the browser's own menu would have: copy the project's address, open it in a tab.
+    const address = `${baseUrl}/project/${launching.slug}`
+    await browser.defaultBrowserContext().overridePermissions(baseUrl!, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"])
+    const chooseRow = async (label: string) => {
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" })
+      await page.waitForFunction((l) => [...document.querySelectorAll('[role="menuitem"]')].some((i) => i.textContent?.trim() === l), { timeout: 5_000 }, label)
+      await page.$$eval('[role="menuitem"]', (rows, l) => (rows.find((r) => r.textContent?.trim() === l) as HTMLElement).click(), label)
+    }
+    await chooseRow("Copy link")
+    await page.waitForFunction(() => document.body.textContent?.includes("Link copied"), { timeout: 5_000 })
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), address, "the copied address")
+    const opened = browser.waitForTarget((t) => t !== page.target() && t.url() === address, { timeout: 5_000 })
+    await chooseRow("Open in a new tab")
+    await (await (await opened).page())?.close()
+    assert.equal(await at(page), `/project/${launching.slug}`, "the tab it opened from stays put")
 
     await page.click("[data-rail-all-projects]")
     await landsOn(page, "/console")

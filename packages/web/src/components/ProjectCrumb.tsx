@@ -36,7 +36,8 @@ import { DeleteProjectDialog, useCurrentProject, useProjectActions, type Project
 // Console's status row draws it too, reading "All projects" (StatusRow.tsx Breadcrumb).
 //
 // EVERY PLACE IS A REAL LINK, as the rail's squares are, so hovering one shows its address and ⌘-click,
-// middle-click and "Open link in new tab" all work.
+// middle-click and "Open link in new tab" all work. (A rail square's right-click opens the project's own
+// menu instead, which starts with those two rows: ProjectRail.tsx.)
 //
 // The menu is the Console project chip's (ConsoleProjectChip.tsx) — the same surface and row — so the app's
 // two project menus read as one control. On the Console both are on screen, and they answer different
