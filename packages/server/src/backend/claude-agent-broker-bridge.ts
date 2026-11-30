@@ -5,6 +5,7 @@
 // auto-allow, honoring the thread's permission mode — matching the retired argv path's
 // `--permission-mode auto`), and sends follow-up turns.
 import { frizzGithubWorkerEnv } from "../github-credential.ts"
+import { setTimeoutAt, type TimeoutAt } from "../timeout-at.ts"
 import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { adoptOrForkBroker, brokerLivenessSnapshot, killBroker, lastKnownBrokerDaemon, liveBrokerRecord, liveBrokerRecords, claudeBrokerRecordPath, resolveClaudeExecutableAbsolute, takeBrokerRetirement, type BrokerRetirementMark, type BrokerRetirementReason } from "./claude-broker-host.ts"
@@ -430,19 +431,19 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
   // lands as `expired` through the same subscriber every other ending takes and the daemon is answered
   // there. The timer is only a prompt: the board's reconcile and the boot sweep run `expireDue` too.
   const deadlineMs = deps.permissionDeadlineMs ?? CLAUDE_PERMISSION_DEADLINE_MS
-  const deadlineTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  // `setTimeoutAt`, not a plain setTimeout: the sweep finds a card due only once the WALL clock has
+  // reached its `expiresAt`, and a plain timer can fire a millisecond before that (timeout-at.ts).
+  const deadlineTimers = new Map<string, TimeoutAt>()
   const armDeadline = (id: string, expiresAt: string | null): void => {
     if (expiresAt === null || deadlineTimers.has(id)) return
-    const timer = setTimeout(() => {
+    deadlineTimers.set(id, setTimeoutAt(Date.parse(expiresAt), () => {
       deadlineTimers.delete(id)
       try { deps.interactions!.expireDue() } catch { /* the next reconcile sweeps it */ }
-    }, Math.max(0, Date.parse(expiresAt) - Date.now()))
-    timer.unref?.()
-    deadlineTimers.set(id, timer)
+    }))
   }
   const disarmDeadline = (id: string): void => {
     const timer = deadlineTimers.get(id)
-    if (timer) { clearTimeout(timer); deadlineTimers.delete(id) }
+    if (timer) { timer.cancel(); deadlineTimers.delete(id) }
   }
 
   // Route a Claude tool-permission escalation to the dashboard: reuse the still-pending journal entry on
@@ -1126,6 +1127,6 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       return s !== undefined
     },
 
-    close() { unsubInteractions?.(); pendingPerms.clear(); for (const timer of deadlineTimers.values()) clearTimeout(timer); deadlineTimers.clear(); for (const s of sessions.values()) s.client.close(); sessions.clear() },
+    close() { unsubInteractions?.(); pendingPerms.clear(); for (const timer of deadlineTimers.values()) timer.cancel(); deadlineTimers.clear(); for (const s of sessions.values()) s.client.close(); sessions.clear() },
   }
 }
