@@ -45,16 +45,16 @@ export function isBadgeRelease(currentVersion: string | undefined, updateVersion
 
 /**
  * Should a PASSIVE update mark show — a dot on a control that is not itself the update? The phone board's
- * gear wears one (MobileBoard.tsx); the rule is the desktop button's, so a patch, a version-less
- * frizz-dev build and a supervisor with no update verb all stay dark.
+ * gear wears one (MobileBoard.tsx); the rule is the desktop button's, so a patch, a frizz-dev build
+ * (named by commit, never a release line) and a supervisor with no update verb all stay dark.
  */
 export function showsUpdateBadge(status: Pick<FrizzSupervisorStatus, "updateRestart" | "updateAvailable" | "version" | "updateVersion"> | null): boolean {
   return canUpdateRestart(status as FrizzSupervisorStatus | null) && isBadgeRelease(status?.version, status?.updateVersion)
 }
 
-// The generic spelling, kept for the launchers that cannot name versions: frizz-dev (an update
-// rebuilds from source, so there is no version to name) and a registry launcher whose registry probe
-// has not answered yet. A registry launcher that HAS observed a newer version gets the specific
+// The generic spelling, kept for a launcher that has not named the target yet: a registry launcher
+// whose registry probe has not answered, frizz-dev before its first reading of the checkout, and an
+// older launcher that never names one. A launcher that HAS observed a newer version gets the specific
 // sentence below instead, which is what actually tells the operator they are behind.
 const updateCopy = "Install the latest version of Frizz. Your running threads will not be affected."
 const newerVersionCopy = "A newer version of Frizz is available. Your running threads will not be affected."

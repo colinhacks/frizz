@@ -23,7 +23,10 @@ export interface BuiltSource {
   fingerprint?: string;
 }
 
-/** One reading of the checkout. `dirty` is whether the fingerprinted inputs differ from `revision`. */
+/**
+ * One reading of the checkout. `dirty` is whether git sees uncommitted changes under the fingerprinted
+ * inputs. The fingerprint also reads files git ignores, so a tree can move with `dirty` still false.
+ */
 export interface SourceObservation {
   revision: string;
   fingerprint: string;
@@ -76,7 +79,10 @@ export function statusTouchesFingerprint(porcelainZ: string): boolean {
 export async function observeSource(sourceDir: string): Promise<SourceObservation> {
   const [head, status, fingerprint] = await Promise.all([
     gitOutput(sourceDir, ["rev-parse", "HEAD"]),
-    gitOutput(sourceDir, ["status", "--porcelain", "-z", "--ignored=matching", "--", ...FRIZZ_SOURCE_INPUTS]),
+    // --no-optional-locks: a plain `git status` refreshes the index under `.git/index.lock`, and this
+    // runs every few seconds in a checkout where other processes commit, so it would make their git
+    // commands fail on the lock it holds.
+    gitOutput(sourceDir, ["--no-optional-locks", "status", "--porcelain", "-z", "--ignored=matching", "--", ...FRIZZ_SOURCE_INPUTS]),
     relevantSourceFingerprintAsync(sourceDir),
   ]);
   return { revision: head?.trim() || "unknown", fingerprint, dirty: status ? statusTouchesFingerprint(status) : false };
@@ -87,11 +93,14 @@ export interface SourceUpdateProbe {
   updateAvailable(): boolean;
   /** The running build's label, for the board's version line. */
   version(): string | undefined;
-  /** What an update would serve, while one is available. */
+  /** What an update would serve, while one is available. Never the same string as `version()`. */
   updateVersion(): string | undefined;
   /** The label of any build, with its `-dirty` mark when this probe has seen its source. */
   label(source: BuiltSource): string;
-  /** Take a fresh reading now (coalesced with one already running). */
+  /**
+   * Take a reading that starts after this call. One already running is waited out first, since it
+   * may have started before the edit that prompted the call.
+   */
   refresh(): Promise<void>;
 }
 
@@ -108,23 +117,31 @@ export function createSourceUpdateProbe(options: {
   let latest: SourceObservation | undefined;
   let observedAt = -Infinity;
   let inFlight: Promise<void> | null = null;
+  let lastError: string | undefined;
   // A build's manifest records its commit and fingerprint but not whether the tree was clean. Every
-  // reading that matches a fingerprint says so, and the running build is read within seconds of its
-  // launch, so this names it correctly unless its source was edited before the first reading.
-  const dirtyByFingerprint = new Map<string, boolean>();
+  // reading of that same commit and fingerprint says so, and the running build is read within seconds
+  // of its launch, so this names it correctly unless its source was edited before the first reading.
+  // Keyed on both: committing the edits a dirty build was made from keeps its fingerprint, and the
+  // clean reading of the new commit must not rename the running build as its old commit, clean.
+  const dirtyBySource = new Map<string, boolean>();
+  const sourceKey = (revision: string, fingerprint: string) => `${revision}\0${fingerprint}`;
 
-  const refresh = (): Promise<void> => {
+  const read = (): Promise<void> => {
     inFlight ??= options
       .observe()
       .then((observation) => {
         latest = observation;
-        dirtyByFingerprint.set(observation.fingerprint, observation.dirty);
+        lastError = undefined;
+        dirtyBySource.set(sourceKey(observation.revision, observation.fingerprint), observation.dirty);
       })
       .catch((error) => {
-        // Forget the last answer rather than keep it: an edit or a checkout that raced this walk is
-        // exactly when the checkout moved, and a stale "current" would refuse the click it needs.
+        // Unknown again, rather than the answer before it: an edit or a checkout racing the walk is the
+        // usual failure, and exactly when the checkout moved, so a stale "current" would refuse the click.
         latest = undefined;
-        options.onError?.(error);
+        // Once per distinct failure, not on every status read while it lasts.
+        const message = error instanceof Error ? error.message : String(error);
+        if (message !== lastError) options.onError?.(error);
+        lastError = message;
       })
       .finally(() => {
         observedAt = now();
@@ -132,12 +149,19 @@ export function createSourceUpdateProbe(options: {
       });
     return inFlight;
   };
+  const refresh = async (): Promise<void> => {
+    if (inFlight) await inFlight;
+    await read();
+  };
   // Status reads are synchronous and frequent: answer from the last reading, and refresh behind it.
   const poke = () => {
-    if (!inFlight && now() - observedAt >= maxAgeMs) void refresh();
+    if (!inFlight && now() - observedAt >= maxAgeMs) void read();
   };
   const label = (source: BuiltSource) =>
-    sourceBuildLabel(source.revision, source.fingerprint ? dirtyByFingerprint.get(source.fingerprint) : undefined);
+    sourceBuildLabel(
+      source.revision,
+      source.fingerprint ? dirtyBySource.get(sourceKey(source.revision, source.fingerprint)) : undefined
+    );
   const updateAvailable = () => {
     poke();
     const running = options.running();
@@ -145,16 +169,29 @@ export function createSourceUpdateProbe(options: {
     if (!latest || !running?.fingerprint) return true;
     return latest.fingerprint !== running.fingerprint;
   };
+  // The board draws `version → updateVersion`, so the two may never read the same while an update is
+  // offered. A commit label can repeat across different trees: two rounds of uncommitted edits on one
+  // commit, or a change git does not see at all (an ignored file the fingerprint reads). The
+  // fingerprint is what differs, so it names the two apart.
+  const versions = (): { version?: string; updateVersion?: string } => {
+    const available = updateAvailable();
+    const running = options.running();
+    const version = running ? label(running) : undefined;
+    if (!latest || !available) return { version };
+    const updateVersion = sourceBuildLabel(latest.revision, latest.dirty);
+    if (updateVersion !== version) return { version, updateVersion };
+    return {
+      // A build from before fingerprints has none to show, and the checkout's alone tells them apart.
+      version: running?.fingerprint ? `${version}+${running.fingerprint.slice(0, 7)}` : version,
+      updateVersion: `${updateVersion}+${latest.fingerprint.slice(0, 7)}`,
+    };
+  };
 
-  void refresh();
+  void read();
   return {
     updateAvailable,
-    version: () => {
-      const running = options.running();
-      return running ? label(running) : undefined;
-    },
-    updateVersion: () =>
-      latest && updateAvailable() ? sourceBuildLabel(latest.revision, latest.dirty) : undefined,
+    version: () => versions().version,
+    updateVersion: () => versions().updateVersion,
     label,
     refresh,
   };
