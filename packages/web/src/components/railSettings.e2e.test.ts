@@ -392,3 +392,60 @@ test("a failure card moves with the update control across 800px, both ways", { s
     await browser.close()
   }
 })
+
+// FULL SCREEN'S SIDEBAR PEEKS FROM THE RAIL'S EDGE WHILE THE RAIL STANDS (ThreadPane.tsx). The strip that
+// brings the sidebar back sat at the window's left edge, under the rail, so once the rail was on by default
+// the peek could not be reached at all (2026-11-30). It stands at the rail's right side now, through the
+// `--rail-inset` the rail's inset sets (ProjectRail.tsx), and a pointer leaving the rail for the page crosses
+// it without opening anything. With the rail off it is back at the window's edge.
+test("full screen's sidebar peeks from the rail's right edge, not for a pointer leaving the rail, and from the window's edge without one", { skip: !boardUrl, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${boardUrl}/`)
+  await api.waitForHealth()
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  const board = (await api.query("board")) as { threads: { id: string; archived?: boolean }[] }
+  const thread = board.threads.find((t) => !t.archived)?.id
+  assert.ok(thread, "the board has a thread to open")
+  const browser = await launchHeadless({ protocolTimeout: 60_000 })
+  const peeked = (page: Page) => page.evaluate(() => document.querySelector("[data-pane-sidebar-peek]") !== null)
+  const strip = (page: Page) => page.evaluate(() => {
+    const r = document.querySelector("[data-pane-edge]")!.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, innerHeight / 2)
+    return { left: r.left, hit: hit?.matches("[data-pane-edge]") ?? false }
+  })
+  try {
+    for (const rail of [true, false]) {
+      await api.mutate("settingsSet", { ...settings, projectRail: rail })
+      const { page, errors } = await open(browser, 1440, 900)
+      await page.goto(`${boardUrl}/thread/${thread}`, { waitUntil: "networkidle2" })
+      await page.waitForSelector('[data-pane-layout="folded"] [data-pane-edge]', { timeout: 20_000 })
+      const where = rail ? "with the rail" : "without the rail"
+      const edge = rail ? 57 : 0
+      assert.deepEqual(await strip(page), { left: edge, hit: true }, `${where}: the strip stands at ${edge}px and nothing covers it`)
+
+      // From the page toward the edge: the sidebar peeks, beside the rail rather than under it.
+      await page.mouse.move(700, 450)
+      await page.mouse.move(edge + 4, 450)
+      await page.waitForSelector("[data-pane-sidebar-peek]", { timeout: 5_000 })
+      await page.waitForFunction((left) => Math.abs(document.querySelector("[data-pane-sidebar-peek]")!.getBoundingClientRect().left - left) < 0.5, { timeout: 5_000 }, edge)
+      // Away across the panel, as a hand moves: the panel opened under a still pointer, so a single jump
+      // past it would never have entered it, and would leave nothing to close it.
+      await page.mouse.move(1300, 450, { steps: 12 })
+      await page.waitForFunction(() => document.querySelector("[data-pane-sidebar-peek]") === null, { timeout: 5_000 })
+
+      if (rail) {
+        // Out of the rail and onto the strip: a pointer on its way to the page, so nothing opens.
+        await page.mouse.move(28, 450)
+        await page.mouse.move(edge + 4, 450)
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        assert.equal(await peeked(page), false, "a pointer leaving the rail does not peek the sidebar")
+      }
+      assert.deepEqual(errors, [], `${where}: no page errors`)
+      await page.close()
+    }
+  } finally {
+    await api.mutate("settingsSet", settings)
+    await browser.close()
+  }
+})

@@ -143,7 +143,11 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
       className={`flex h-dvh w-full overflow-hidden ${folded || fileBeside ? "" : "justify-center"}`}
     >
       {/* The sidebar never unmounts across the wide line: the same docked column at every width. Full
-          screen it waits off the left edge, and a pointer at that edge peeks it over the thread. */}
+          screen it waits off the left edge, and a pointer at that edge peeks it over the thread. The edge
+          is the project rail's right side while the rail stands (`--rail-inset`, ProjectRail.tsx): at the
+          window's own edge the rail covered the strip, and the peek could not be reached. A pointer that
+          crosses the strip on its way OUT of the rail is going to the page, not reaching for the sidebar,
+          so only one arriving from the page side opens it. */}
       {!folded ? (
         <div
           data-pane-sidebar
@@ -157,14 +161,17 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
           <div
             aria-hidden="true"
             data-pane-edge
-            onMouseEnter={() => setPeek(true)}
-            className="fixed inset-y-0 left-0 z-20 w-2"
+            onMouseEnter={(e) => {
+              if (e.relatedTarget instanceof Element && e.relatedTarget.closest("[data-project-rail]")) return
+              setPeek(true)
+            }}
+            className="fixed inset-y-0 left-[var(--rail-inset,0px)] z-20 w-2"
           />
           <div
             data-pane-sidebar-peek={peek ? "" : undefined}
             inert={peek ? undefined : true}
             onMouseLeave={() => setPeek(false)}
-            className={`fixed left-0 top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl transition-[translate,opacity] duration-150 ease-out ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`}
+            className={`fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl transition-[translate,opacity] duration-150 ease-out ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`}
           >
             {sidebar}
           </div>
