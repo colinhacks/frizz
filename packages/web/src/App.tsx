@@ -10,7 +10,7 @@ import { captureReaderPin, readerPinDrift } from "./lib/readerPin.ts"
 import { startRouter } from "./lib/router.ts"
 import { CONSOLE_MIRROR, nextSidebarPresence, readSidebarMirror, writeSidebarMirror, type SidebarPresence } from "./lib/sidebarPresence.ts"
 import { consoleFeedPending } from "./api/consoleFeed.ts"
-import { isConsolePath, projectSlug } from "./lib/base-path.ts"
+import { CONSOLE_LABEL, isConsolePath, projectSlug } from "./lib/base-path.ts"
 import { BOARD_PAIR_CLASS, WORKPANE_WIDTH_CLASS } from "./lib/boardColumns.ts"
 import { CONSOLE_SIDEBAR_COLUMN_CLASS, ConsoleSidebar } from "./components/ConsoleSidebar.tsx"
 import { SIDEBAR_COLUMN_CLASS, Sidebar } from "./components/Sidebar.tsx"
@@ -252,8 +252,9 @@ export function App() {
   // ordinary browser tab there's no prefix, so the title carries it as a trailing mark
   // ("nubjs/nub — Frizz") — the repo LEADS because a tab truncates from the end, and it is the repo
   // that tells two open boards apart. StandaloneThreadPage uses the same trailing mark.
+  // The Console's name is known from the path, so the tab does not read "Frizz" while its feed gathers.
   // "App window" is lib/displayMode.ts's answer, which follows the page if it moves between a tab and a window.
-  const projectLabel = board?.projectLabel ?? board?.projectName
+  const projectLabel = onConsole ? CONSOLE_LABEL : (board?.projectLabel ?? board?.projectName)
   const appWindow = useAppWindow()
   useEffect(() => {
     document.title = appWindow ? (projectLabel ?? "Frizz") : projectLabel ? `${projectLabel} — Frizz` : "Frizz"

@@ -7,9 +7,9 @@ import { disarmFullscreenMorph } from "./lib/fullscreenMorph.ts"
 import { closeDrawerAnimated, focusDrawer } from "./lib/overlays.ts"
 import { resolveThreadRoute } from "./lib/threadRouteState.ts"
 import { parseStandaloneThreadPath, standaloneThreadHref } from "./lib/standaloneThreadRoute.ts"
-import { navigate } from "./lib/navigation.ts"
+import { navigate, spaNavigate } from "./lib/navigation.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
-import { innerPath, isConsolePath } from "./lib/base-path.ts"
+import { innerPath, isConsolePath, projectHref, projectSlug } from "./lib/base-path.ts"
 import { isMobileViewport } from "./lib/mobile.ts"
 import { bareSlug, splitThreadKey } from "./lib/threadKey.ts"
 import { setGithubRepo } from "./lib/githubAutolink.ts"
@@ -614,12 +614,35 @@ export function isPlainThreadArray(threads: unknown): boolean {
 export function setBoard(board: BoardSnapshot): boolean {
   // The Console's board is EVERY project's, merged by its own feed (api/consoleFeed.ts). One project's
   // board arriving through this door on the Console is a page connection that has not finished closing.
-  if (isConsolePath() || !ownedByThisPage(board.projectSlug)) return false
+  if (isConsolePath()) return false
+  if (!ownedByThisPage(board.projectSlug)) {
+    if (store.board) followRename(store.board, board)
+    return false
+  }
   setGithubRepo(board.githubRepo)
   setLocalPathBase(board.projectDir, board.homeDir)
   plainArray(plainThreads(board.threads))
   store.board = board
   return true
+}
+
+/**
+ * THIS PAGE'S PROJECT, RENAMED: the address follows it.
+ *
+ * The board this page holds (`held`, stamped with this address's slug), then the same project — the same
+ * folder — under another slug (`next`, a keyframe or a delta's meta), is that project renamed in place:
+ * the server rebuilds its board with the new slug (router projectRename), and the old address answers
+ * 404. Left there, every other tab and phone on the board kept drawing it over an API that no longer
+ * answered, so the next thing sent from one failed. The address moves to the new slug instead, and the
+ * binding rebinds there (routes.tsx useProjectBinding). The folder is the payload's own evidence, as the
+ * slug is for the refusal: a board from the project just left names another folder, and still goes nowhere.
+ */
+function followRename(held: Pick<BoardSnapshot, "projectSlug" | "projectDir">, next: Pick<BoardSnapshot, "projectSlug" | "projectDir">): void {
+  const here = projectSlug()
+  if (!here || !next.projectSlug || next.projectSlug === here || held.projectSlug !== here || held.projectDir !== next.projectDir) return
+  const path = `${projectHref(next.projectSlug)}${location.pathname.slice(projectHref(here).length)}`
+  // In place, as the rail switches projects: a document load here raced the renaming tab's own move.
+  spaNavigate(`${path}${location.search}${location.hash}`, { replace: true })
 }
 
 /**
@@ -671,6 +694,9 @@ export function applyDelta(delta: BoardDelta): boolean {
   if (isConsolePath()) return true
   const board = store.board
   if (board === null) return false
+  // A delta continues the stream of the board this page holds, so a new slug in its meta is that board's
+  // project renamed: the address follows it (followRename), in the same task as the delta lands.
+  if (delta.meta) followRename(board, delta.meta)
   plainThreads(delta.upserts)
   const current = board.threads
   // A board that came through setBoard holds a plain array: the delta is applied to a COPY, which then
