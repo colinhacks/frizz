@@ -150,7 +150,7 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
   }
 })
 
-test("All done threads' ← pops to the Working tab, however the page was reached", { skip: !url, timeout: 120_000 }, async () => {
+test("The Done list's ← pops to the Working tab, however the page was reached", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -181,6 +181,17 @@ test("All done threads' ← pops to the Working tab, however the page was reache
     await page.goto(url!, { waitUntil: "networkidle2" })
     await openAllDone()
     await back(0, "opened from the board")
+
+    // The Done row is the board's one way to a finished thread: that thread's ← pops to the Done list,
+    // and the list's ← then pops to the board.
+    await openAllDone()
+    await page.click('[data-mobile-thread-row="done-thread"]')
+    await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
+    await page.click("[data-mobile-thread-back]")
+    await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), {}, allDonePath)
+    assert.equal(await entry(), 1, "a done thread's ← popped to the Done list")
+    await page.waitForSelector("[data-mobile-status-back]", { visible: true })
+    await back(0, "a done thread opened from the Done list")
 
     await openAllDone()
     await page.reload({ waitUntil: "networkidle2" })
