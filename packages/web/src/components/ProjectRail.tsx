@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
-import { House, Plus } from "lucide-react"
+import { Copy, ExternalLink, House, Plus } from "lucide-react"
 import { Link, useLocation, useNavigate } from "react-router"
 import { threadParam } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
+import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { useBoardLoaded, useBoardThreads } from "../hooks.ts"
 import { showToast } from "../store.ts"
 import { projectHref, projectSlug } from "../lib/base-path.ts"
@@ -20,7 +22,7 @@ import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railRe
 import { AddProjectDialog } from "./AddProjectDialog.tsx"
 import { homeDirOf } from "./MobileProjectRows.tsx"
 import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
-import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 
@@ -632,6 +634,9 @@ export function ProjectRail() {
     event.preventDefault()
     setMenu({ project, x: event.clientX, y: event.clientY, key: Date.now() })
   }, [])
+  // A read-and-answer session keeps the browser's own link menu: the server refuses every project action
+  // to it (remote-gate.ts), so the rail's menu would offer nothing that works beyond the links.
+  const onContextMenu = useReadAndAnswerHost() === null ? openMenu : undefined
   const bandRef = useRef<HTMLDivElement>(null)
   const pick = useMutation({
     mutationFn: () => rpc.projectPick({}),
@@ -850,7 +855,7 @@ export function ProjectRail() {
             pinned
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
-            onContextMenu={openMenu}
+            onContextMenu={onContextMenu}
           />
         ))}
         {movable.map((project, index) => (
@@ -863,7 +868,7 @@ export function ProjectRail() {
             drag={drag}
             onPointerDown={startDrag}
             onKeyDown={onKeyDown}
-            onContextMenu={openMenu}
+            onContextMenu={onContextMenu}
           />
         ))}
       </div>
@@ -894,6 +899,8 @@ export function ProjectRail() {
 /**
  * A rail square's own menu, opened by a right-click where the pointer is, as a native context menu opens:
  * the project's icon, its name and deleting it (ProjectActions.tsx), the same items as the home grid's ⋯.
+ * It replaces the browser's link menu on a link, so it opens with that menu's two rows, opening the
+ * project in a new tab and copying its address.
  *
  * It stays MOUNTED after it closes, until the next right-click replaces it: the dialog an item opens is
  * hosted here, and the click that opens one is the click that closes the menu. Closed, it draws nothing.
@@ -902,6 +909,12 @@ export function ProjectRail() {
 function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: number; y: number; home: string | undefined }) {
   const actions = useProjectActions(project, home)
   const [open, setOpen] = useState(true)
+  const href = new URL(projectHref(project.slug), location.origin).href
+  const copyLink = () => {
+    copyTextToClipboard(href)
+      .then(() => showToast("Link copied"))
+      .catch((error) => showToast(`Couldn’t copy: ${(error as Error).message.slice(0, 80)}`))
+  }
   // Opened by the right-click itself, so there is no onOpenChange(true) to warm the picker from.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => actions.warm(), [])
@@ -912,6 +925,13 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
           <span aria-hidden data-rail-project-menu-anchor className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />
         </MenuTrigger>
         <MenuContent align="start" sideOffset={2}>
+          <MenuItem icon={<ExternalLink size={13} />} onSelect={() => window.open(href, "_blank", "noopener")}>
+            Open in a new tab
+          </MenuItem>
+          <MenuItem icon={<Copy size={13} />} onSelect={copyLink}>
+            Copy link
+          </MenuItem>
+          <MenuSeparator />
           <ProjectMenuItems actions={actions} />
         </MenuContent>
       </Menu>

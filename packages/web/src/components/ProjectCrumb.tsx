@@ -26,7 +26,8 @@ import { useCurrentProject, useProjectActions, type ProjectActions } from "./Pro
 // finding what can be done to it is where Slack and Linear keep a workspace's own settings.
 //
 // EVERY ROW IS A REAL LINK, as the rail's squares are, so hovering one shows its address and ⌘-click,
-// middle-click and "Open link in new tab" all work. A project whose directory is gone is left out: the
+// middle-click and "Open link in new tab" all work. (A rail square's right-click opens the project's own
+// menu instead, which starts with those two rows: ProjectRail.tsx.) A project whose directory is gone is left out: the
 // grid is where one of those is reopened or forgotten, and a switch into it would land on nothing.
 //
 // The menu is the Console project chip's (ConsoleProjectChip.tsx) — the same surface and row — so the app's
