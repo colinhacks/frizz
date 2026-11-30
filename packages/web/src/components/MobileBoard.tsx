@@ -19,6 +19,7 @@ import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
+import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
@@ -450,9 +451,6 @@ const BAR_SLOTS_PX = 49
 const BAR_PX = BAR_SLOTS_PX + 1
 const HEADER_PX = 56 + 1
 
-/** The scope's mark in the header, and the title row it sits in. */
-const HEADER_ICON = 26
-const HEADER_TITLE = "flex min-w-0 max-w-full items-center gap-2.5 text-[16.5px] font-semibold leading-[21px] tracking-[-0.01em] text-fg"
 // THE HEADER'S BUTTONS REACH ITS EDGES. Back and the gear are 44px circles in the 56px row, so a tap 6px
 // above or below either hit nothing until 2026-11-30. Each now takes the row's full height through a
 // transparent `::before`, and the gear also takes the 2px to the screen's right edge.
@@ -618,13 +616,15 @@ export function MobileBoard() {
   // the registry, rather than a placeholder that would swap under the reader.
   const scopeProject = onConsole ? undefined : registry.data?.find((p) => p.slug === scope)
   const scopeMark = onConsole
-    ? <AllProjectsFolder projects={registry.data ?? []} counts={projectCounts.data} size={HEADER_ICON} />
+    ? <AllProjectsFolder projects={registry.data ?? []} counts={projectCounts.data} size={PHONE_TITLE_MARK} />
     : scopeProject
-      ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={HEADER_ICON} /></span>
+      ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
       : null
   // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
-  // `items-center` centers it on: there it sat 0.69px high (sans, 16.5px, dsf 8, 2026-11-30), 0.042em.
-  const headerIcon = scopeMark ? <span className="flex shrink-0 translate-y-[0.042em]">{scopeMark}</span> : null
+  // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
+  // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
+  // the 0.042em first measured under an emulated scale put it 0.55px low at 2x.
+  const headerIcon = scopeMark ? <span className="flex shrink-0 translate-y-[0.025em]">{scopeMark}</span> : null
   const rowProps: RowListProps = {
     project: (t) => (onConsole ? consoleProjects.bySlug.get(keyProject(t.id) ?? "") : undefined),
     openSwipe,
@@ -673,13 +673,13 @@ export function MobileBoard() {
                     // edge past the 18px inset that lines the mark up with the rows below. The empty stretch
                     // between it and the gear stays inert, so a stray tap there opens nothing. The truncation
                     // is the inner span's: on the button, its overflow clip would clip this.
-                    className={`${HEADER_TITLE} relative rounded text-left active:opacity-70 before:absolute before:-left-[18px] before:right-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 before:content-['']`}
+                    className={`${PHONE_TITLE} relative rounded text-left active:opacity-70 before:absolute before:-left-[18px] before:right-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 before:content-['']`}
                   >
                     {headerIcon}
                     <span className="truncate">{boardTitle}</span>
                   </button>
                 ) : (
-                  <div data-mobile-board-title className={HEADER_TITLE}>
+                  <div data-mobile-board-title className={PHONE_TITLE}>
                     {onProjects ? null : headerIcon}
                     <span className="truncate">{onProjects ? "Projects" : boardTitle}</span>
                   </div>

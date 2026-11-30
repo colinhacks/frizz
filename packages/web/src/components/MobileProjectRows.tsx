@@ -4,7 +4,7 @@ import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
-import { CONSOLE_SCOPE, type PhoneScope } from "../lib/phoneScope.ts"
+import { CONSOLE_SCOPE, hasAllProjects, type PhoneScope } from "../lib/phoneScope.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
@@ -154,8 +154,16 @@ function RowAsks({ asks }: { asks: number }) {
  */
 export function asksElsewhere(projects: readonly ProjectCard[] | undefined, counts: Record<string, ProjectRailCounts> | undefined, scope: PhoneScope | null): number {
   if (!projects || !counts || scope === null || scope === CONSOLE_SCOPE) return 0
+  return openAsks(projects, counts, scope)
+}
+
+/**
+ * The asks of every open project, but `except`'s: the one sum behind All projects' number and the Projects
+ * badge, so the badge cannot come to count anything the rows do not.
+ */
+function openAsks(projects: readonly ProjectCard[], counts: Record<string, ProjectRailCounts> | undefined, except?: string): number {
   let asks = 0
-  for (const p of projects) if (!p.stale && p.slug !== scope) asks += counts[p.id]?.asks ?? 0
+  for (const p of projects) if (!p.stale && p.slug !== except) asks += counts?.[p.id]?.asks ?? 0
   return asks
 }
 
@@ -211,10 +219,8 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
   current: boolean
   onClick: (e: React.MouseEvent) => void
 }) {
-  const open = projects.filter((p) => !p.stale)
-  if (open.length < 2) return null
-  let asks = 0
-  for (const p of open) asks += counts?.[p.id]?.asks ?? 0
+  if (!hasAllProjects(projects)) return null
+  const asks = openAsks(projects, counts)
   return (
     <li>
       <Link
