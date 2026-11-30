@@ -34,6 +34,7 @@ import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
 import { rememberDispatchedPrompt } from "../lib/dispatchedPrompt.ts"
 import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
+import { useTouchPanGuard } from "../lib/touchPanGuard.ts"
 
 // One element for every desktop form, so it never invalidates the footer's memo below.
 const NEW_THREAD_MARKS = <NewThreadAgentMarks />
@@ -449,8 +450,12 @@ function LocalPhoneNewThreadPage({ onDispatched, projectPicker, project }: { onD
   const projectName = project ?? (identity.state === "verified" ? identity.repo : identity.state === "local" ? identity.name : "")
   const [uploading, setUploading] = useState(false)
   const canStart = form.prompt.trim().length > 0 && !form.busy && !uploading
+  // A drag on the prompt must not pan the page under the keyboard (lib/touchPanGuard says why the
+  // dialog's own scroll lock lets it through).
+  const pageRef = useRef<HTMLDivElement>(null)
+  useTouchPanGuard(pageRef, true)
   return (
-    <div data-phone-new-thread className="flex h-full min-h-0 flex-col">
+    <div ref={pageRef} data-phone-new-thread className="flex h-full min-h-0 flex-col">
       <header className="flex min-h-[56px] shrink-0 items-center gap-0.5 border-b border-border py-1 pl-1 pr-2">
         <RadixDialog.Close asChild>
           <button
