@@ -45,10 +45,11 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
       await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), {}, boardPath)
       assert.ok(await page.$("[data-mobile-board]"))
     }
-    // The seed marks the thread done as it runs, so it is in the Working tab's Done section, which shows
-    // the last day's.
+    // The seed marks the thread done as it runs, so it is behind the Working tab's Done row.
     const openFromBoard = async () => {
       await page.click('[data-mobile-tab="working"]')
+      await page.waitForSelector("[data-mobile-all-done]")
+      await page.click("[data-mobile-all-done]")
       await page.waitForSelector('[data-mobile-thread-row="done-thread"]')
       await page.click('[data-mobile-thread-row="done-thread"]')
       await waitForThread()
