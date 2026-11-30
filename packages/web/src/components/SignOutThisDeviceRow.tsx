@@ -46,25 +46,15 @@ export function SignOutThisDeviceRow({ className = "" }: { className?: string })
         title="Sign out this device?"
         className="w-[390px] max-w-[92vw]"
         footer={
-          <>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirmOpen(false)}
-              className="button-outline rounded-md px-3 py-1.5 text-[12px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-45"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => signOut.mutate()}
-              className="button-outline rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60"
-            >
-              {/* Words rather than a spinner: nothing in the phone's chrome animates. */}
-              {busy ? "Signing out…" : "Sign out"}
-            </button>
-          </>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => signOut.mutate()}
+            className="button-outline rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60"
+          >
+            {/* Words rather than a spinner: nothing in the phone's chrome animates. */}
+            {busy ? "Signing out…" : "Sign out"}
+          </button>
         }
       >
         <div className="flex flex-col gap-2 p-4 text-[12.5px] leading-relaxed text-muted">

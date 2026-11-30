@@ -443,26 +443,16 @@ function RenameProjectDialog({
         inputRef.current?.select()
       }}
       footer={
-        <>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={rename.isPending}
-            className="button-outline rounded-md px-3 py-1.5 text-[12px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-45"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            form="rename-project"
-            data-dialog-default
-            disabled={rename.isPending || trimmed.length === 0}
-            className="flex items-center gap-1.5 rounded-md border border-accent-fill bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-on-accent outline-none hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60 disabled:opacity-50"
-          >
-            {rename.isPending && <Loader2 size={12} className="animate-spin" />}
-            {offerFolder && renameDirectory ? "Rename project and folder" : "Rename project"}
-          </button>
-        </>
+        <button
+          type="submit"
+          form="rename-project"
+          data-dialog-default
+          disabled={rename.isPending || trimmed.length === 0}
+          className="flex items-center gap-1.5 rounded-md border border-accent-fill bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-on-accent outline-none hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60 disabled:opacity-50"
+        >
+          {rename.isPending && <Loader2 size={12} className="animate-spin" />}
+          {offerFolder && renameDirectory ? "Rename project and folder" : "Rename project"}
+        </button>
       }
     >
       <form
@@ -555,25 +545,15 @@ function DeleteProjectDialog({
       title={`Delete ${project.name}?`}
       className="w-[440px] max-w-[92vw]"
       footer={
-        <>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={remove.isPending}
-            className="button-outline rounded-md px-3 py-1.5 text-[12px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg disabled:opacity-45"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => remove.mutate()}
-            disabled={remove.isPending}
-            className="button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60"
-          >
-            {remove.isPending && <Loader2 size={12} className="animate-spin" />}
-            {deleteData ? "Delete project and threads" : "Delete project"}
-          </button>
-        </>
+        <button
+          type="button"
+          onClick={() => remove.mutate()}
+          disabled={remove.isPending}
+          className="button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60"
+        >
+          {remove.isPending && <Loader2 size={12} className="animate-spin" />}
+          {deleteData ? "Delete project and threads" : "Delete project"}
+        </button>
       }
     >
       <div className="flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted">

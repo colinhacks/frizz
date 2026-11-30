@@ -123,3 +123,27 @@ for (const query of ["mode=executing&ops=one", "mode=executing&ops=one&phone=1"]
     }
   })
 }
+
+// With no Cancel in the footer the header's × is the way to answer nothing, and its box is 23px: a finger
+// needs the 44px around it (ui/Dialog). 18px off its centre is inside the one and outside the other.
+test("under a finger, a tap 18px off the × still closes the dialog", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const page = await browser!.newPage()
+  try {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.goto(`${baseUrl}/completion-lifecycle-fixture.html?mode=executing&ops=one&phone=1`, { waitUntil: "networkidle0" })
+    await page.tap("[data-phone-done]")
+    await page.waitForSelector("[role=dialog] [data-dialog-default]")
+    // The dialog pops in on a transform, so its × is measured once it has come to rest.
+    await page.waitForFunction(() => document.querySelector("[role=dialog]")!.getAnimations().length === 0)
+    assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true, "the page is under a finger")
+    const x = await page.$eval("[role=dialog] button[aria-label=Close]", (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    await page.touchscreen.tap(x.x - 18, x.y)
+    await page.waitForSelector("[role=dialog]", { hidden: true, timeout: 5_000 })
+    assert.equal(await calls(page), "RPC calls: initial", "closing ended nothing")
+  } finally {
+    await page.close()
+  }
+})
