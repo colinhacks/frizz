@@ -61,13 +61,19 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   const navigate = useNavigate()
   const inView = projectSlug(location.pathname) === project.slug
 
+  // A TASK LATER, not in the dialog's success handler. The handler also raises a toast, which is a store
+  // write, and the board under the dialog writes the address from the store (lib/router.ts startRouter) a
+  // microtask after any write, for as long as it is mounted. Navigating in the same tick put that write
+  // after ours: the board read its own project's address back over `/` and went straight back to the
+  // project just deleted. A task later, that write has found the address unchanged and done nothing.
+  const leave = (to: { pathname: string; search?: string }) => setTimeout(() => navigate(to, { replace: true }), 0)
   const onRenamed = (updated: ProjectCard) => {
     if (!inView || updated.slug === project.slug) return
     const from = `${PROJECT_PREFIX}/${project.slug}`
-    navigate({ pathname: `${PROJECT_PREFIX}/${updated.slug}${location.pathname.slice(from.length)}`, search: location.search }, { replace: true })
+    leave({ pathname: `${PROJECT_PREFIX}/${updated.slug}${location.pathname.slice(from.length)}`, search: location.search })
   }
   const onDeleted = () => {
-    if (inView) navigate("/", { replace: true })
+    if (inView) leave({ pathname: "/" })
   }
 
   return {
@@ -169,6 +175,9 @@ function RenameProjectDialog({
   const rename = useMutation({
     mutationFn: () => rpc.projectRename({ id: project.id, name: name.trim(), renameDirectory }),
     onSuccess: (updated) => {
+      // Into the cached list at once, for the reason the delete dialog drops it there: a refetch sent from
+      // this project's page goes to its OLD slug's API address, which a rename just retired.
+      queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.map((p) => (p.id === updated.id ? updated : p)))
       void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
       showToast(`Renamed ${project.name} to ${updated.name}`)
       onRenamed?.(updated)
@@ -283,6 +292,11 @@ function DeleteProjectDialog({
   const remove = useMutation({
     mutationFn: () => rpc.projectRemove({ id: project.id, deleteData }),
     onSuccess: (result) => {
+      // OUT OF THE CACHED LIST AT ONCE, before `onDeleted` leaves the page. `/` forwards from this list,
+      // and a refetch cannot be relied on to drop it in time: sent from the deleted project's own page, it
+      // goes to that project's API address (lib/base-path.ts apiBase), which now answers 404, so the list
+      // kept the project and `/` forwarded straight back to the board just deleted.
+      queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.filter((p) => p.id !== project.id))
       void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
       // The worker count is the part the operator could not have known they were asking for, so it is
       // reported rather than folded into a generic success.
