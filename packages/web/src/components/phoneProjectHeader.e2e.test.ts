@@ -19,11 +19,7 @@ const baseUrl = process.env.FRIZZ_PHONE_PROJECT_HEADER_E2E_URL
 test("the phone header names the project, and its sheet opens the project's GitHub repository", { skip: !baseUrl, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
-  // A card names its repo once the server has opened the project, which a real server does for every one
-  // shortly after boot (tenant-prime.ts) and the adhoc stack leaves to the first read.
-  const registered = (await createRpcClient(`${baseUrl}/`).query("projectsList")) as { id: string }[]
-  await Promise.all(registered.map((project) => createRpcClient(`${baseUrl}/`, project.id).query("board")))
-  const projects = (await createRpcClient(`${baseUrl}/`).query("projectsList")) as { slug: string; name: string }[]
+  const projects = (await createRpcClient(`${baseUrl}/`).query("projectsList")) as { id: string; slug: string; name: string }[]
   const app = projects.find((p) => p.name === "my-app")
   const other = projects.find((p) => p.name === "other-thing")
   const plain = projects.find((p) => p.name === "plain")
@@ -40,6 +36,12 @@ test("the phone header names the project, and its sheet opens the project's GitH
     // The project's name, not its repository's, once the registry answers. (The title's square draws a
     // monogram, so the name is read off its own span.)
     await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "my-app", { timeout: 10_000 })
+
+    // A card names its repo once the server has opened the project. A real server opens every one a few
+    // seconds after boot (tenant-prime.ts), and the adhoc stack leaves it to the first read, so a page can
+    // hold a list read before they opened: opening them now, after this page read its list, is that case,
+    // and the server has to say so (projects-changed.ts) for the other projects' sheets below to name theirs.
+    await Promise.all(projects.filter((p) => p.id !== app.id).map((project) => createRpcClient(`${baseUrl}/`, project.id).query("board")))
 
     // The title opens the sheet, whose first row is the repository: a link to a new tab, the act on one line
     // and the repo on the next.
@@ -88,6 +90,7 @@ test("the phone header names the project, and its sheet opens the project's GitH
       await page.waitForFunction(() => !document.querySelector("[data-mobile-project-sheet]"), { timeout: 5_000 })
     }
     await longPress(other.slug)
+    await page.waitForSelector(GITHUB, { visible: true, timeout: 5_000 })
     const longRepo = "a-rather-long-organization-name/a-repository-name-that-will-not-fit"
     assert.deepEqual(await readRow(), { href: `https://github.com/${longRepo}`, target: "_blank", lines: ["Open on GitHub", longRepo], first: true, repoClipped: true })
     await closeSheet()

@@ -8461,6 +8461,7 @@ export const ProjectCard = z.object({
    * same host-strict answer as `BoardSnapshot.githubRepo`, read off the project as the server OPENED it,
    * so the list stays one file read. Absent for a project with no github.com origin, and for one this
    * server has not opened (another Frizz serves it, its folder is gone, or the boot has not reached it).
+   * Opening one with a repo announces `projects-changed`, so a tab holding the list re-reads it.
    */
   githubRepo: z.string().optional(),
 })
