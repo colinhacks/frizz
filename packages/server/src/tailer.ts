@@ -544,23 +544,53 @@ export async function probeShellVerdicts(
 // So the shell's process is a live process forked inside its launch window — after the tool_use, before
 // the ack — whose parent's argv names this session. That is an identity, not a threshold: nothing about
 // age or output enters it, and the `until …; do sleep 5; done` waiter frizz's own contract recommends is
-// as alive here as anywhere. `ps` reports fork time in whole seconds, and never late, so the window is
-// widened by one second each way: the instrument's resolution, not a tolerance for slow work. A Mac's
-// reading is under 1s early. Linux's can be nearly 2s early: procps adds whole seconds since boot to
-// /proc/stat's `btime`, itself whole seconds, so it floors twice. The window's start still holds there,
-// because an integer reading less than 2s below a fork after the launch is never below
-// `floor(launch) - 1s` (tailer.test.ts pins this arithmetic with a scripted procps).
+// as alive here as anywhere. `ps` prints fork times in whole seconds, and never late, so the window is
+// widened to what the instrument can print (shellForkWindow), not as a tolerance for slow work.
 //
-// IT IS BIASED ALIVE, LIKE EVERYTHING ELSE HERE. Two shells the same session launched close together
-// share a window, so a dead one reads alive while its sibling runs: a sibling forked up to about 2s past
-// the dead one's ack on a Mac, and up to about 3s on Linux, since that sibling's early
-// reading can land before the window's end. A foreground command still running from that span does the
+// IT IS BIASED ALIVE, LIKE EVERYTHING ELSE HERE. Two shells the same session launched within a couple of
+// seconds of each other share a window (shellForkWindowClosesAt says exactly how long, per platform), so a
+// dead one reads alive while its sibling runs; a foreground command still running from then does the
 // same. Each costs a slower demotion, never a false one. And a shell
 // whose CLI has died reads gone even if its process lingers as an orphan — correctly, since nothing will
 // ever deliver its completion notice, and the board's owner-death rule (paneDead) agrees.
 //
 // Returns per path: true = such a process exists, false = none does, undefined = `ps` could not answer
 // (BusyBox `ps` has no `lstart`, for one), which the caller reads as "keep the holder verdict".
+
+// HOW EARLY `ps` CAN PRINT A FORK, per platform. It never prints one late, and the window below and the
+// moment it stops catching new forks are both built from this number. macOS's `lstart` is the fork's own wall-clock instant truncated to the second,
+// so it is up to 1s early. Linux procps adds the start time since boot to `btime` from /proc/stat, and
+// `btime` is itself whole seconds, so the boot's lost fraction comes off as well: up to 2s early.
+// Measured 2026-11-30 in a Linux container (node:26-bookworm), 1,422ms early at worst, against 994ms on
+// this Mac. Read as 1s on Linux, the window is a second shorter than what `ps` can print there, which is
+// how a test that spaced two forks 2.5s apart passed on macOS and failed one CI run in two on Linux.
+export function psForkTimeEarlyMs(platform: NodeJS.Platform = process.platform): number {
+  return platform === "linux" ? 2000 : 1000
+}
+// The far edge waits a second past the ack. Nothing `ps` prints can be late, but a Linux fork time is
+// re-derived from the CURRENT clock on every read, so a small forward step of the system clock since the
+// fork would push it past the ack. That edge is the one a live shell could fall off, so it keeps a margin.
+const SHELL_FORK_LATE_SLACK_MS = 1000
+
+/** The span of printed `ps` fork times that could be this shell's fork: a fork at T prints in
+ *  (T - psForkTimeEarlyMs, T], and the shell forked between its tool_use and its ack. `from` is the
+ *  first whole second the earliest-printing `ps` (Linux's) can show for a fork at the tool_use, which is
+ *  `floor(launched) - 1s`, on every platform. On macOS that is a second wider than it needs to be, which
+ *  can only keep a shell alive. */
+export function shellForkWindow(launch: ShellLaunch, nowMs: number): { from: number; to: number } {
+  const from = Math.floor((launch.launchedAtMs! - psForkTimeEarlyMs("linux")) / 1000) * 1000 + 1000
+  const to = (launch.ackedAtMs ?? nowMs) + SHELL_FORK_LATE_SLACK_MS
+  return { from, to }
+}
+
+/** The instant after which a NEW fork can no longer print inside this launch's window, so it cannot keep
+ *  this shell alive. Before it, a sibling the same session forks shares the window (the alive bias in
+ *  findShellProcesses). Exported so a test that needs two launches apart spaces them by the probe's own
+ *  arithmetic rather than by a pause that restates it. */
+export function shellForkWindowClosesAt(launch: ShellLaunch, platform: NodeJS.Platform = process.platform): number {
+  return shellForkWindow(launch, launch.ackedAtMs ?? Infinity).to + psForkTimeEarlyMs(platform)
+}
+
 export async function findShellProcesses(
   shells: readonly ShellLaunch[],
   opts: Parameters<typeof findShellProcessPids>[1] = {},
@@ -609,8 +639,7 @@ async function findShellProcessPids(
   }
   const candidates = new Map<string, Array<{ pid: number; ppid: number }>>()
   for (const s of shells) {
-    const from = Math.floor(s.launchedAtMs! / 1000) * 1000 - 1000
-    const to = (s.ackedAtMs ?? nowMs) + 1000
+    const { from, to } = shellForkWindow(s, nowMs)
     candidates.set(s.outputFile, forks.filter((f) => f.at >= from && f.at <= to))
   }
   const parents = [...new Set([...candidates.values()].flat().map((c) => c.ppid))]
