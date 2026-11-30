@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
-import { Loader2 } from "lucide-react"
+import { ExternalLink, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
+import { useBoard } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
@@ -73,6 +74,14 @@ function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectC
 function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCard; home: string | undefined; actions: ProjectActions; onClose: () => void }) {
   // Its own history entry, so a phone's Back closes the sheet before it leaves the page (lib/backDismiss).
   const dismiss = useBackDismiss(onClose)
+  // The way out to the repository, the desktop dropdown's other row (ProjectCrumb), on every project's
+  // sheet: the card names its github.com repo (ProjectCard.githubRepo), host-strict as the desktop's.
+  // A card names it only once the server has opened the project, and the list this card came from may be
+  // older than that: the server announces the opening (projects-changed.ts), but only to the streams open
+  // when it goes out, and a tab switching to that project can attach after it. The board in view carries
+  // the same repo from the same project, so its sheet reads it there when the card has none.
+  const board = useBoard()
+  const githubRepo = project.githubRepo ?? (board?.projectSlug === project.slug ? board.githubRepo : undefined) ?? null
   return (
     <MobileBottomSheet title={`${project.name} actions`} onRequestClose={() => dismiss()} dataAttr="data-mobile-project-sheet">
       <div className="flex items-center gap-3 px-[18px] pb-2.5 pt-1">
@@ -86,6 +95,29 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
         </div>
       </div>
       <div className="border-t border-border/70 pt-1">
+        {githubRepo ? (
+          // A link, so the browser opens the repository in a tab of its own. The sheet closes behind it,
+          // so coming back to Frizz finds the board rather than the sheet.
+          //
+          // TWO LINES, so the act is never what gets cut off: "Open on GitHub", and the repo under it as the
+          // header names the path, keeping its END, the repo's own name, when it does not fit.
+          <a
+            href={`https://github.com/${githubRepo}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-mobile-project-github=""
+            className={`${ROW_CLASS} py-1.5 no-underline`}
+            onClick={() => dismiss()}
+          >
+            <ExternalLink size={19} className="shrink-0 text-muted" aria-hidden />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span>Open on GitHub</span>
+              <span data-mobile-project-github-repo="" className="truncate text-left font-mono-keep text-[12.5px] leading-[17px] text-muted [direction:rtl]">
+                <bdi>{githubRepo}</bdi>
+              </span>
+            </span>
+          </a>
+        ) : null}
         {actions.items.map((item) =>
           item.key === "icon" ? (
             // The file picker opens INSIDE the tap: Safari refuses one opened later.

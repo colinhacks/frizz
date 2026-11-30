@@ -2,7 +2,25 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { RestartOverlay, STALLED_HEADING, stalledRestartCopy } from "./RestartOverlay.tsx"
+import { RestartOverlay, STALLED_HEADING, stalledRestartCopy, swallowsInteractionKey } from "./RestartOverlay.tsx"
+import { SHORTCUTS } from "../lib/shortcuts.ts"
+
+test("the blocking overlay swallows every chord Frizz answers in this window, and leaves the browser its own", () => {
+  const press = (key: string, mods: { meta?: boolean; alt?: boolean; shift?: boolean } = {}) =>
+    ({ key, metaKey: !!mods.meta, ctrlKey: false, altKey: !!mods.alt, shiftKey: !!mods.shift }) as KeyboardEvent
+  // Walk the whole list, so a chord added to lib/shortcuts.ts is held to this without a second list here.
+  for (const entry of SHORTCUTS) {
+    if (entry.id === "close") continue
+    for (const chord of entry.chords as readonly (readonly string[])[]) {
+      const key = chord.find((part) => !["mod", "shift", "alt"].includes(part))!
+      const event = press(key === "1-9" ? "2" : key, { meta: chord.includes("mod"), alt: chord.includes("alt"), shift: chord.includes("shift") || key === "?" })
+      assert.equal(swallowsInteractionKey(event, true), true, `${entry.id} in an app window`)
+      assert.equal(swallowsInteractionKey(event, false), entry.availability !== "app-window", `${entry.id} in a tab, where ⌘1–⌘9 and ⌘, are the browser's`)
+    }
+  }
+  assert.equal(swallowsInteractionKey(press("Tab"), false), true)
+  assert.equal(swallowsInteractionKey(press("n", { meta: true }), true), false, "⌘N is the browser's new window")
+})
 
 test("closed overlay renders nothing", () => {
   assert.equal(renderToStaticMarkup(createElement(RestartOverlay, { open: false })), "")

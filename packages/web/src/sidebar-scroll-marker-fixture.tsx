@@ -18,7 +18,7 @@ const thread = {
 
 function Fixture() {
   return (
-    <main className="min-h-screen bg-bg p-8 text-fg max-[800px]:p-3">
+    <main className="min-h-screen bg-bg p-8 text-fg max-columns:p-3">
       <aside className="w-[360px] max-w-full">
         <p className="mb-3 text-[11px] text-muted">The yellow reading-position rule spans the entire active row, including its wrapped title and subtitle.</p>
         <div data-sidebar-rail className="max-h-44 overflow-y-auto overflow-x-hidden rounded-lg border border-border bg-panel">

@@ -26,7 +26,7 @@
 // below is scoped to the stacked breakpoint.
 
 /** On the stacked `<aside>`: not a scroll anchor while the workpane is on screen. */
-export const STACKED_RAIL_ANCHOR_CLASS = "max-[800px]:data-[queue-in-view]:[overflow-anchor:none]"
+export const STACKED_RAIL_ANCHOR_CLASS = "max-columns:data-[queue-in-view]:[overflow-anchor:none]"
 
 /**
  * The `<aside>`'s ref: keeps `data-queue-in-view` on it while the workpane (`#workpane`) intersects

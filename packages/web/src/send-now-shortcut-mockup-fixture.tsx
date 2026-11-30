@@ -382,6 +382,8 @@ const TODAY: Candidate = {
 
 // A round's lines side by side at 2x, so they can be compared without scrolling between frames. Each
 // is a real button, so hover works here; ⌘⏎ is the frames' below.
+// This strip and the sections below wrap at their own width, sized to their tiles, not at a band of the
+// app's layout ladder (lib/breakpoints.ts); breakpoints.guard.test.ts lists it in GALLERY_WRAPS.
 function Strip({ tiles, note = {} }: { tiles: Candidate[]; note?: Record<string, string> }) {
   const noop = () => {}
   return (
