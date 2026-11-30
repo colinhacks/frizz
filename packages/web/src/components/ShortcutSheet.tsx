@@ -9,8 +9,13 @@ import { Dialog } from "./ui/Dialog.tsx"
 // THE "?" SHEET: every keyboard shortcut that works in THIS window, read from lib/shortcuts.ts, the list
 // the handlers and the tooltips read too, so the sheet cannot promise a chord nothing answers. "This
 // window" is the keyboard (⌘ on a Mac, Ctrl elsewhere), whether the page is an installed app or a tab (in a
-// tab the browser keeps ⌘1–⌘9 and ⌘,, and the sheet leaves them off and says why at its foot), and whether
-// the project rail is on screen.
+// tab the browser keeps ⌘1–⌘9 and ⌘,, and the sheet leaves them off), and whether the project rail is on
+// screen.
+//
+// A row is its label and its keys, and nothing that narrates them: no line under a row saying where it
+// works, and no note saying where the app window's chords went (maintainer 2026-11-16, of the comments
+// popover's captions: no labels that explain what the reader is looking at). Where a chord only works on
+// something, the label names that thing ("Move the focused project", "Comment on the selected text").
 //
 // The shared Dialog (ui/Dialog.tsx): the app's centered modal, its header, its ×, its scrim, its layer, and
 // its Escape, which it answers itself and stops there, so a drawer under it stays open.
@@ -40,7 +45,10 @@ export function ShortcutSheetBody({ context, onClose }: { context: ShortcutConte
       open
       onOpenChange={(open) => { if (!open) onClose() }}
       title="Keyboard shortcuts"
-      className="w-[640px] max-w-[92vw] max-h-[82vh]"
+      // 760px: every row on one line, on a Mac and with Ctrl/Shift/Enter spelled out, the widest pair being
+      // "Send and go to the next thread" beside Ctrl Shift Enter (at 640px it wrapped there, and "Move the
+      // focused project" beside Alt ↑ or Alt ↓ did on both).
+      className="w-[760px] max-w-[92vw] max-h-[82vh]"
     >
       <div data-shortcut-sheet="" className="px-5 pb-4 pt-3 sm:columns-2 sm:gap-x-8">
         {groups.map(({ group, shortcuts }) => (
@@ -50,10 +58,11 @@ export function ShortcutSheetBody({ context, onClose }: { context: ShortcutConte
             <ul className="m-0 list-none p-0">
               {shortcuts.map((entry) => (
                 <li key={entry.id} data-shortcut={entry.id} className="flex items-center gap-3 py-[5px]">
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="text-[12.5px] leading-[17px] text-fg/90">{entry.label}</span>
-                    {entry.where ? <span className="text-[11.5px] leading-[15px] text-muted-70">{entry.where}</span> : null}
-                  </span>
+                  {/* `-translate-y-px`: `items-center` centers the label's 17px line on the keycap's box, which put
+                      its cap band 1.1px below the cap's face (the face sits 0.5px above the box's centre, over
+                      the 2px bottom lip) and 1.5px below the keycaps' glyphs, on every row (sans, 12.5px, measured
+                      2026-11-30). A whole pixel, because text lands on whole pixels. */}
+                  <span className="min-w-0 flex-1 -translate-y-px text-[12.5px] leading-[17px] text-fg/90">{entry.label}</span>
                   <span
                     className="flex shrink-0 items-center gap-1.5"
                     aria-label={entry.chords.map((chord) => formatChord(chord, context.mac)).join(" or ")}
@@ -80,12 +89,6 @@ export function ShortcutSheetBody({ context, onClose }: { context: ShortcutConte
           </section>
         ))}
       </div>
-      {context.appWindow ? null : (
-        <p data-shortcut-sheet-tab-note="" className="m-0 border-t border-border px-5 py-3 text-[11.5px] leading-relaxed text-muted">
-          In a browser tab, {formatChord(["mod", "1-9"], context.mac)} and {formatChord(["mod", ","], context.mac)} belong to the
-          browser. Installed as an app, Frizz uses them to go to a project and to open Settings; here, {formatChord(["mod", "k"], context.mac)} does both.
-        </p>
-      )}
     </Dialog>
   )
 }

@@ -5,12 +5,21 @@
 // third copy free to drift. The prompt box's keys stay in lib/composerKeyboard.ts, which has IME and
 // empty-box cases no chord can say, and shortcuts.test.ts holds the entries here to what that file does.
 //
-// THE GOVERNING RULE: IN A BROWSER TAB, FRIZZ NEVER TAKES A CHORD THE BROWSER ITSELF USES. ⌘1–⌘9 (Ctrl+1–9
-// off a Mac) switch tabs in every major browser, and ⌘, opens the browser's own settings on macOS, so in a
-// tab those are the browser's and the ⌘K palette is the keyboard's way to a project and to Settings. In an
-// installed app window there are no tabs and nothing of the browser's to take, so there they are Frizz's
-// (lib/displayMode.ts says which windows count). App.tsx's KEYBOARD MODEL comment states the same rule
-// beside the handler, with ⌘N, the first chord it kept Frizz away from.
+// THE GOVERNING RULE: IN A BROWSER TAB, FRIZZ NEVER TAKES A CHORD THAT DRIVES THE BROWSER ITSELF — its tabs
+// and windows (⌘1–⌘9, ⌘N, ⌘T, ⌘W) and its settings (⌘,). ⌘1–⌘9 (Ctrl+1–9 off a Mac) switch tabs in every
+// major browser, and ⌘, opens the browser's own settings on macOS, so in a tab those are the browser's and
+// the ⌘K palette is the keyboard's way to a project and to Settings. In an installed app window there are no
+// tabs and nothing of the browser's to take, so there they are Frizz's (lib/displayMode.ts says which
+// windows count). App.tsx's KEYBOARD MODEL comment states the same rule beside the handler, with ⌘N, the
+// first chord it kept Frizz away from.
+//
+// IT IS NARROWER THAN "ANY CHORD A BROWSER BINDS", on purpose. ⌘K and ⌘I predate it and stay Frizz's in a
+// tab, as most web apps take ⌘K: Firefox binds ⌘K/Ctrl+K to web search and ⌘I/Ctrl+I to Page Info, and Chrome
+// and Edge off a Mac bind Ctrl+K to address-bar search, all with other doors in the browser and all handed
+// to a page that calls preventDefault (Chromium keeps only tab/window open, close and cycle; Firefox only the
+// keys it marks reserved, the same set). Checked against each vendor's shortcut list and source 2026-11-30.
+// No browser binds ⌘\ in a page, but 1Password's desktop app takes ⌘\ (Ctrl+\) system-wide for Autofill,
+// so with it running the fold chord never reaches the page.
 //
 // ⌘ AND CTRL ARE ONE MODIFIER, as everywhere else in the app (lib/composerKeyboard.ts): a handler accepts
 // either, and the label says the one this machine's keyboard calls it.
@@ -34,32 +43,32 @@ export type Shortcut = {
   /** Every chord that does it. The first is the one a tooltip names. */
   readonly chords: readonly Chord[]
   readonly availability: Availability
-  /** When it only works somewhere, the sheet's second line says where. */
-  readonly where?: string
 }
 
 export const SHORTCUTS = [
   // GENERAL
   { id: "palette", group: "General", label: "Command palette", chords: [["mod", "k"]], availability: "always" },
-  { id: "shortcuts", group: "General", label: "Keyboard shortcuts", chords: [["?"]], availability: "always", where: "Outside a text field" },
+  { id: "shortcuts", group: "General", label: "Keyboard shortcuts", chords: [["?"]], availability: "always" },
   { id: "settings", group: "General", label: "Settings", chords: [["mod", ","]], availability: "app-window" },
-  { id: "close", group: "General", label: "Close the top layer, or leave full screen", chords: [["Escape"]], availability: "always" },
+  { id: "close", group: "General", label: "Close", chords: [["Escape"]], availability: "always" },
   // NAVIGATION
-  { id: "project", group: "Navigation", label: "Go to a project, in rail order", chords: [["mod", "1-9"]], availability: "app-window" },
-  { id: "moveProject", group: "Navigation", label: "Move a project", chords: [["alt", "ArrowUp"], ["alt", "ArrowDown"]], availability: "rail", where: "On a focused rail square" },
+  { id: "project", group: "Navigation", label: "Go to a project", chords: [["mod", "1-9"]], availability: "app-window" },
+  // A focused rail square moves on it (ProjectRail.tsx), and so does a focused pinned row (Sidebar.tsx).
+  { id: "moveProject", group: "Navigation", label: "Move the focused project", chords: [["alt", "ArrowUp"], ["alt", "ArrowDown"]], availability: "rail" },
   // QUEUE — the one-thread pane's (ThreadPane.tsx): they step it through the queue.
-  { id: "queueNext", group: "Queue", label: "Next thread in the queue", chords: [["j"], ["alt", "ArrowDown"]], availability: "always", where: "j outside a text field" },
-  { id: "queuePrevious", group: "Queue", label: "Previous thread in the queue", chords: [["k"], ["alt", "ArrowUp"]], availability: "always", where: "k outside a text field" },
-  { id: "openFirst", group: "Queue", label: "Open the first thread in the queue", chords: [["Enter"]], availability: "always", where: "With no thread open" },
+  { id: "queueNext", group: "Queue", label: "Next thread in the queue", chords: [["j"], ["alt", "ArrowDown"]], availability: "always" },
+  { id: "queuePrevious", group: "Queue", label: "Previous thread in the queue", chords: [["k"], ["alt", "ArrowUp"]], availability: "always" },
+  { id: "openFirst", group: "Queue", label: "Open the first thread in the queue", chords: [["Enter"]], availability: "always" },
   // THREAD
-  { id: "fullScreen", group: "Thread", label: "Toggle full screen", chords: [["mod", "\\"]], availability: "always" },
+  { id: "fullScreen", group: "Thread", label: "Toggle fullscreen", chords: [["mod", "\\"]], availability: "always" },
   { id: "details", group: "Thread", label: "Thread details", chords: [["mod", "i"]], availability: "always" },
-  { id: "comment", group: "Thread", label: "Comment on the selected text", chords: [["mod", "i"]], availability: "always", where: "With transcript text selected" },
+  // TranscriptComments.tsx and FileViewerPanel.tsx answer it, each over a selection of its own.
+  { id: "comment", group: "Thread", label: "Comment on the selected text", chords: [["mod", "i"]], availability: "always" },
   // COMPOSER — lib/composerKeyboard.ts answers these; the entries are its documentation.
   { id: "send", group: "Composer", label: "Send", chords: [["Enter"]], availability: "always" },
   { id: "newline", group: "Composer", label: "New line", chords: [["shift", "Enter"]], availability: "always" },
-  { id: "sendNow", group: "Composer", label: "Send now, interrupting the worker", chords: [["mod", "Enter"]], availability: "always", where: "In an empty box, presses Send now" },
-  { id: "sendAndNext", group: "Composer", label: "Send and go to the next thread", chords: [["shift", "mod", "Enter"]], availability: "always", where: "In a thread's reply box" },
+  { id: "sendNow", group: "Composer", label: "Send now", chords: [["mod", "Enter"]], availability: "always" },
+  { id: "sendAndNext", group: "Composer", label: "Send and go to the next thread", chords: [["shift", "mod", "Enter"]], availability: "always" },
 ] as const satisfies readonly Shortcut[]
 
 export type ShortcutId = (typeof SHORTCUTS)[number]["id"]
@@ -81,7 +90,7 @@ export function shortcut(id: ShortcutId): Shortcut {
   return SHORTCUTS.find((entry) => entry.id === id)!
 }
 
-export function isAvailable(entry: Shortcut, context: ShortcutContext): boolean {
+export function isAvailable(entry: Shortcut, context: Pick<ShortcutContext, "appWindow" | "rail">): boolean {
   if (entry.availability === "app-window") return context.appWindow
   if (entry.availability === "rail") return context.rail === true
   return true
@@ -171,6 +180,29 @@ export function matchesShortcut(event: KeyEventLike, id: ShortcutId): boolean {
 /** ⌘1–⌘9: which project, 0 to 8, this keystroke asks for; null for anything else. */
 export function projectIndexOf(event: KeyEventLike): number | null {
   return matchesShortcut(event, "project") ? Number(event.key) - 1 : null
+}
+
+/**
+ * Does this keystroke press any shortcut that works in this window? The restart overlay swallows each one
+ * (components/RestartOverlay.tsx), so no chord opens, steps or navigates anything behind its scrim, and a
+ * chord added to this list is swallowed there with no second list to update. Escape is left out: it
+ * unwinds from listeners of its own, which PageFrame holds back while the overlay blocks.
+ */
+export function pressesShortcut(event: KeyEventLike, context: Pick<ShortcutContext, "appWindow">): boolean {
+  // The rail's own chord counts whether or not the rail shows: swallowing it costs nothing while blocked.
+  return SHORTCUTS.some((entry) => entry.id !== "close" && isAvailable(entry, { ...context, rail: true }) && entry.chords.some((chord) => matchesChord(event, chord)))
+}
+
+/**
+ * Where a key is not Frizz's to take: a field it types into, and a menu, a listbox or a dialog with keys of
+ * its own. App's "?" and the pane's j, k and Enter (ThreadPane.tsx) both stand down inside one.
+ */
+export const OWN_KEYS_SELECTOR =
+  "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='menu'], [role='menubar'], [role='listbox'], [role='dialog'], [role='alertdialog']"
+
+/** Is this event's target inside an element that keeps its keys (OWN_KEYS_SELECTOR)? */
+export function targetOwnsKeys(target: EventTarget | null): boolean {
+  return typeof Element !== "undefined" && target instanceof Element && target.closest(OWN_KEYS_SELECTOR) !== null
 }
 
 /** What App's window-level handler does with a keystroke (App.tsx), decided here so a test can ask it. */

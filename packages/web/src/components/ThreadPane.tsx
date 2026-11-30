@@ -29,7 +29,7 @@ import { ThreadPageZone } from "./ThreadPageZone.tsx"
 import { LastActive } from "./LastActive.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
-import { matchesShortcut, shortcutHint } from "../lib/shortcuts.ts"
+import { matchesShortcut, shortcutHint, targetOwnsKeys } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 
 // THE ONE-THREAD PANE (see lib/threadPane.ts): the board as a sidebar and one thread at full
@@ -131,7 +131,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
       if (store.drawers.length > 0 || store.showPalette || store.showSettings || store.showNewThread || store.showShortcuts) return
       const target = e.target
-      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='menu'], [role='dialog']")) return
+      if (targetOwnsKeys(target)) return
       if (step !== 0) stepPane(step)
       else if (matchesShortcut(e, "openFirst") && !store.paneSlug && !(target instanceof HTMLButtonElement)) openFirstQueued()
     }

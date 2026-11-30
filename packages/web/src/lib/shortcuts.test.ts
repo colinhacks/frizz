@@ -3,8 +3,8 @@ import test from "node:test"
 import { shouldInterruptSubmitComposerEnter, shouldSubmitComposerEnter } from "./composerKeyboard.ts"
 import { projectChordTarget, railOrder } from "./projectRail.ts"
 import {
-  chordKeys, formatChord, globalChord, isMacPlatform, matchesChord, matchesShortcut, projectHint, projectIndexOf,
-  shortcut, shortcutHint, shortcutsByGroup, SHORTCUTS, type Chord,
+  chordKeys, formatChord, globalChord, isMacPlatform, matchesChord, matchesShortcut, OWN_KEYS_SELECTOR, pressesShortcut,
+  projectHint, projectIndexOf, shortcut, shortcutHint, shortcutsByGroup, SHORTCUTS, targetOwnsKeys, type Chord,
 } from "./shortcuts.ts"
 
 // lib/shortcuts.ts is the one list the "?" sheet, the tooltips and App's and the pane's handlers read. These
@@ -99,15 +99,49 @@ test("a tooltip names a chord only where it works", () => {
 
 test("the sheet lists only what works in this window, in the groups' order", () => {
   const ids = (context: Parameters<typeof shortcutsByGroup>[0]) => shortcutsByGroup(context).flatMap((group) => group.shortcuts.map((entry) => entry.id))
-  assert.deepEqual(shortcutsByGroup(TAB_MAC).map((group) => group.group), ["General", "Navigation", "Queue", "Thread", "Composer"].filter((g) => g !== "Navigation"), "in a tab without the rail, Navigation has nothing in it")
+  assert.deepEqual(shortcutsByGroup(TAB_MAC).map((group) => group.group), ["General", "Queue", "Thread", "Composer"], "in a tab without the rail, Navigation has nothing in it")
   assert.ok(!ids(TAB_MAC).includes("settings") && !ids(TAB_MAC).includes("project"))
   assert.ok(ids(APP_MAC).includes("settings") && ids(APP_MAC).includes("project"))
   assert.ok(!ids(APP_MAC).includes("moveProject"), "moving a rail square needs the rail")
-  assert.ok(ids({ ...APP_MAC, rail: true }).includes("moveProject"))
+  assert.ok(ids({ ...TAB_MAC, rail: true }).includes("moveProject"))
   // Every entry is reachable in some window, and every id is unique.
-  const everywhere = ids({ mac: true, appWindow: true, rail: true })
+  const everywhere = ids({ ...APP_MAC, rail: true })
   assert.equal(everywhere.length, SHORTCUTS.length)
   assert.equal(new Set(everywhere).size, everywhere.length)
+})
+
+test("a focused rail square or pinned row moves on ⌥↑/⌥↓, and nothing with another modifier does", () => {
+  assert.ok(matchesShortcut(press("ArrowUp", { alt: true }), "moveProject"))
+  assert.ok(matchesShortcut(press("ArrowDown", { alt: true }), "moveProject"))
+  assert.ok(!matchesShortcut(press("ArrowUp", { alt: true, shift: true }), "moveProject"), "⌥⇧↑ selects to the paragraph's start in a field")
+  assert.ok(!matchesShortcut(press("ArrowUp"), "moveProject"), "a bare arrow scrolls")
+})
+
+test("the comment chord is ⌘I or Ctrl+I alone, as the transcript and the file viewer answer it", () => {
+  assert.ok(matchesShortcut(press("i", { meta: true }), "comment"))
+  assert.ok(matchesShortcut(press("I", { ctrl: true }), "comment"))
+  assert.ok(!matchesShortcut(press("I", { ctrl: true, shift: true }), "comment"), "Ctrl+Shift+I is the browser's developer tools")
+  assert.ok(!matchesShortcut(press("i", { meta: true, alt: true }), "comment"))
+})
+
+test("every shortcut but Escape is pressed by its own chords, and the browser's chords only in an app window", () => {
+  for (const entry of SHORTCUTS) {
+    for (const chord of entry.chords as readonly (readonly string[])[]) {
+      const key = chord.find((part) => !["mod", "shift", "alt"].includes(part))!
+      const event = press(key === "1-9" ? "4" : key, { meta: chord.includes("mod"), alt: chord.includes("alt"), shift: chord.includes("shift") || key === "?" })
+      const expected = entry.id !== "close"
+      assert.equal(pressesShortcut(event, { appWindow: true }), expected, `${entry.id} in an app window`)
+      assert.equal(pressesShortcut(event, { appWindow: false }), expected && entry.availability !== "app-window", `${entry.id} in a tab`)
+    }
+  }
+  assert.equal(pressesShortcut(press("n", { meta: true }), { appWindow: true }), false, "⌘N is the browser's new window")
+  assert.equal(pressesShortcut(press("0", { meta: true }), { appWindow: true }), false, "⌘0 is the browser's zoom reset")
+})
+
+test("a field, a menu, a listbox and a dialog keep their own keys", () => {
+  assert.match(OWN_KEYS_SELECTOR, /input/)
+  for (const role of ["menu", "menubar", "listbox", "dialog", "alertdialog"]) assert.match(OWN_KEYS_SELECTOR, new RegExp(`\\[role='${role}'\\]`))
+  assert.equal(targetOwnsKeys(null), false)
 })
 
 test("the handlers' chords: ⌘\\, j/k and ⌥↑/↓, Enter — and nothing with an extra modifier", () => {

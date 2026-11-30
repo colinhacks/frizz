@@ -103,16 +103,12 @@ test("keyboard shortcuts: the palette's projects, the ? sheet, and ⌘1–9 / �
       await settle(600)
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
 
-      // ?: the sheet, without the app window's chords, saying why; Escape closes it.
+      // ?: the sheet, without the app window's chords; Escape closes it.
       await page.keyboard.press("?")
       await page.waitForSelector("[data-shortcut-sheet]", { timeout: 5_000 })
-      const sheet = await page.evaluate(() => ({
-        ids: [...document.querySelectorAll("[data-shortcut]")].map((row) => row.getAttribute("data-shortcut")),
-        note: document.querySelector("[data-shortcut-sheet-tab-note]") !== null,
-      }))
-      assert.ok(!sheet.ids.includes("settings") && !sheet.ids.includes("project"), "⌘, and ⌘1–9 are not listed in a tab")
-      assert.ok(sheet.ids.includes("palette") && sheet.ids.includes("moveProject"), "the palette, and the rail's own keys while it shows")
-      assert.equal(sheet.note, true, "the sheet says where ⌘1–9 and ⌘, went")
+      const ids = await page.evaluate(() => [...document.querySelectorAll("[data-shortcut]")].map((row) => row.getAttribute("data-shortcut")))
+      assert.ok(!ids.includes("settings") && !ids.includes("project"), "⌘, and ⌘1–9 are not listed in a tab")
+      assert.ok(ids.includes("palette") && ids.includes("moveProject"), `the palette, and the rail's own keys while it shows: ${JSON.stringify(ids)}`)
       await page.keyboard.press("Escape")
       await page.waitForFunction(() => !document.querySelector("[data-shortcut-sheet]"), { timeout: 5_000 })
       // A ? typed into the prompt box is a character.
@@ -168,18 +164,28 @@ test("keyboard shortcuts: the palette's projects, the ? sheet, and ⌘1–9 / �
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
       await page.keyboard.press("?")
       await page.waitForSelector("[data-shortcut-sheet]", { timeout: 5_000 })
-      const sheet = await page.evaluate(() => ({
-        ids: [...document.querySelectorAll("[data-shortcut]")].map((row) => row.getAttribute("data-shortcut")),
-        note: document.querySelector("[data-shortcut-sheet-tab-note]") !== null,
-      }))
-      assert.ok(sheet.ids.includes("settings") && sheet.ids.includes("project"), "⌘, and ⌘1–9 are listed in an app window")
-      assert.equal(sheet.note, false)
+      const ids = await page.evaluate(() => [...document.querySelectorAll("[data-shortcut]")].map((row) => row.getAttribute("data-shortcut")))
+      assert.ok(ids.includes("settings") && ids.includes("project"), "⌘, and ⌘1–9 are listed in an app window")
       await page.keyboard.press("Escape")
       await settle(300)
       await chord(page, "k")
       await page.waitForSelector("[cmdk-input]")
       const hints = await page.evaluate(() => [...document.querySelectorAll("[data-palette-project] [data-key-hint]")].map((hint) => hint.textContent))
       assert.deepEqual(hints.slice(0, 3), ["⌘1", "⌘2", "⌘3"], "the palette names each project's chord")
+      await page.keyboard.press("Escape")
+      await settle(300)
+
+      // The launching project's own board, unprefixed (`/status/…`): ⌘N on its own square stays put. Its path
+      // names no slug, and the handler once compared against the path and remounted the board to "go" there.
+      const launcher = ((await createRpcClient(`${new URL(boardUrl!).origin}/`).query("board")) as { projectSlug?: string }).projectSlug!
+      await page.goto(`${new URL(boardUrl!).origin}/status/active`, { waitUntil: "networkidle2" })
+      await page.waitForSelector("[data-status-row]", { timeout: 20_000 })
+      await settle(600)
+      await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); document.querySelector("[data-status-row]")!.setAttribute("data-e2e-mark", "") })
+      await chord(page, String(order.indexOf(launcher) + 1) as Key)
+      await settle(1_000)
+      assert.equal(await path(page), "/status/active", "⌘N on the board's own project does not navigate")
+      assert.ok(await page.$("[data-status-row][data-e2e-mark]"), "and the board is not remounted")
       assert.deepEqual(errors, [])
       await page.close()
     }
@@ -191,8 +197,8 @@ test("keyboard shortcuts: the palette's projects, the ? sheet, and ⌘1–9 / �
 
 // ⌥↑/⌥↓ IS THREE THINGS' CHORD: it steps the pane through the queue from anywhere, and on a focused rail
 // square or pinned row it moves that square or row instead (ProjectRail.tsx, Sidebar.tsx, ThreadPane.tsx).
-// At a band's END there is nowhere to move, and the key is still the square's: the pane stepped there
-// until the handlers took it before checking the ends (pullfrog on #103).
+// At a band's END, and on the pinned Home square, there is nowhere to move, and the key is still the square's:
+// the pane stepped there until the handlers took it before checking the ends (pullfrog on #103).
 test("⌥↑ on the first and ⌥↓ on the last rail square or pinned row leave the pane where it is", { skip: !boardUrl, timeout: 240_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
@@ -209,6 +215,8 @@ test("⌥↑ on the first and ⌥↓ on the last rail square or pinned row leave
   const pins = live.slice(-2)
   assert.ok(live.length >= 4 && !pins.some((t) => t.id === first || t.id === second), "the board has two threads to pin beyond the first two")
   const SQUARE = 'nav[aria-label="Projects"] a[data-rail-reorderable]'
+  // The pinned Home square: a project's square that is never reorderable (the rail's top link is the grid's).
+  const PINNED = 'nav[aria-label="Projects"] a[href*="/project/"]:not([data-rail-reorderable])'
   // A row's door, its first button, which is what the band focuses after a move: the hover strip's Unpin
   // takes no focus until the row is hovered.
   const ROW = "[data-pinned-band] > [data-pinned-row]"
@@ -217,6 +225,7 @@ test("⌥↑ on the first and ⌥↓ on the last rail square or pinned row leave
     ["the last rail square", SQUARE, "last", "ArrowDown"],
     ["the first pinned row", ROW, "first", "ArrowUp"],
     ["the last pinned row", ROW, "last", "ArrowDown"],
+    ["the pinned Home square", PINNED, "first", "ArrowDown"],
   ]
   const browser = await launchHeadless({ protocolTimeout: 60_000 })
   try {

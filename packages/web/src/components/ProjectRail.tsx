@@ -22,7 +22,7 @@ import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 import { RAIL_ACTION, RAIL_ICON } from "../lib/railControls.ts"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
-import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
+import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 
@@ -359,7 +359,8 @@ export function RailLink({
         aria-grabbed={held || undefined}
         data-rail-reorderable={!pinned ? "" : undefined}
         onPointerDown={pinned ? undefined : (event: PointerEvent_<HTMLAnchorElement>) => onPointerDown(event, index)}
-        onKeyDown={pinned ? undefined : (event: KeyboardEvent_<HTMLAnchorElement>) => onKeyDown(event, index)}
+        // A pinned square never moves, but still takes the chord (index -1), so the pane does not step under it.
+        onKeyDown={(event: KeyboardEvent_<HTMLAnchorElement>) => onKeyDown(event, pinned ? -1 : index)}
         onClick={(event: MouseEvent_<HTMLAnchorElement>) => {
           // A drag ENDS over a link, so the browser fires a click on release. Without this, every
           // reorder also navigated to whatever square you dropped on — and under a real router that
@@ -770,13 +771,12 @@ export function ProjectRail() {
    * it would make the rail a trap to tab through.
    */
   const onKeyDown = useCallback((event: KeyboardEvent_<HTMLAnchorElement>, index: number) => {
-    if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
-    // Taken BEFORE the ends are checked. ⌥↑ on the first square or ⌥↓ on the last moves nothing, but it is
-    // still this square's chord: the pane steps the queue on ⌥↑/↓ unless something took the key first
-    // (ThreadPane.tsx), and at the ends it stepped under a focused square (pullfrog on #103).
+    if (!matchesShortcut(event, "moveProject")) return
+    // On a focused square the chord is a move even with no slot to move to (a pinned square, either end of
+    // the band): the pane steps the queue on the same chord unless something took it (ThreadPane.tsx).
     event.preventDefault()
     const to = index + (event.key === "ArrowUp" ? -1 : 1)
-    if (to < 0 || to >= movable.length) return
+    if (index < 0 || to < 0 || to >= movable.length) return
     const next = moveItem(movable, index, to)
     setOptimistic(next)
     reorder.mutate([...pinned.map((project) => project.id), ...next.map((project) => project.id)])

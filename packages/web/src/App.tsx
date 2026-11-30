@@ -35,7 +35,7 @@ import { rpc } from "./api/rpc.ts"
 import { projectHref } from "./lib/base-path.ts"
 import { isAppWindow, useAppWindow } from "./lib/displayMode.ts"
 import { projectChordTarget } from "./lib/projectRail.ts"
-import { globalChord } from "./lib/shortcuts.ts"
+import { globalChord, targetOwnsKeys } from "./lib/shortcuts.ts"
 
 // The not-signed-in hint fires at most once per page load. A module-scoped flag (not React state)
 // keeps it from re-firing across re-renders, effect re-runs, or a StrictMode double-invoke.
@@ -45,9 +45,6 @@ import { globalChord } from "./lib/shortcuts.ts"
 // every visit. It carries its own Sign in, because the words it used to end on ("the GitHub button by the
 // prompt box") name a button the phone's board does not have. And it waits for a toast that is still up:
 // the board mounts as the phone's Done leaves a thread's page, and the hint replaced that toast's Undo.
-// Where a "?" is not the shortcut sheet's: a field it types into, and a menu or dialog with keys of its own.
-const KEYS_OF_THEIR_OWN = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='menu'], [role='menubar'], [role='listbox'], [role='dialog'], [role='alertdialog']"
-
 const SIGN_IN_HINT_KEY = "frizz:github-sign-in-hint-at"
 const SIGN_IN_HINT_EVERY_MS = 24 * 60 * 60 * 1000
 let signInHintShown = false
@@ -157,11 +154,12 @@ export function App() {
   //   ⌘I frizz-doc drawer for the topmost thread
   //   ?  the shortcut sheet, from anywhere but a text field, a menu or a dialog
   //   ⌘1–⌘9 the Nth project in rail order, and ⌘, Settings — IN AN INSTALLED APP WINDOW ONLY
-  // THE RULE (2026-11-30): IN A BROWSER TAB, FRIZZ NEVER TAKES A CHORD THE BROWSER ITSELF USES. ⌘1–⌘9 /
-  //   Ctrl+1–9 switch tabs in every major browser and ⌘, opens the browser's settings on macOS; taking them
-  //   either loses to the browser outright or steals a shortcut the user relies on. An installed app window
-  //   (display-mode standalone, window-controls-overlay or minimal-ui: lib/displayMode.ts) has no tabs,
-  //   so there they are Frizz's. In a tab the ⌘K palette is the keyboard's way to a project and to Settings.
+  // THE RULE (2026-11-30): IN A BROWSER TAB, FRIZZ NEVER TAKES A CHORD THAT DRIVES THE BROWSER ITSELF, its
+  //   tabs, windows and settings. ⌘1–⌘9 / Ctrl+1–9 switch tabs in every major browser and ⌘, opens the
+  //   browser's settings on macOS; taking them steals a shortcut the user relies on. (⌘K and ⌘I, which
+  //   Firefox and Ctrl+K browsers give to search and page info, stay ours: lib/shortcuts.ts says why.)
+  //   An installed app window (display-mode standalone, window-controls-overlay or minimal-ui:
+  //   lib/displayMode.ts) has no tabs, so there they are Frizz's. In a tab the ⌘K palette is the keyboard's way to a project and to Settings.
   //   ⌘N is the first chord this rule kept: the BROWSER's new-window shortcut, and ours to leave alone
   //   even in an app window, where it is the system's "new window" the user expects. New-thread keeps
   //   three doors that cost us nothing: ⌘K → "New thread", the sidebar pill, and the visible composer.
@@ -180,9 +178,7 @@ export function App() {
     function onKey(e: KeyboardEvent) {
       // Not while typing (a "?" is a character there), and not from inside a menu or a dialog, whose keys
       // are their own. Which chords are Frizz's in this window is lib/shortcuts.ts globalChord's to say.
-      const target = e.target
-      const ownKeys = target instanceof Element && target.closest(KEYS_OF_THEIR_OWN) !== null
-      const chord = globalChord(e, { appWindow: isAppWindow(), ownKeys })
+      const chord = globalChord(e, { appWindow: isAppWindow(), ownKeys: targetOwnsKeys(e.target) })
       if (!chord) return
       if (chord.kind === "palette") {
         e.preventDefault()
