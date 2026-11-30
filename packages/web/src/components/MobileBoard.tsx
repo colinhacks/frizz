@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { useParams } from "react-router"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, type UseQueryResult } from "@tanstack/react-query"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
-import { activeBandThread, boardAskThread, type ProjectCard, type ThreadView } from "@frizz/shared"
+import { boardAskThread, type ProjectCard, type ProjectRailCounts, type ThreadView } from "@frizz/shared"
 import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
@@ -19,11 +19,12 @@ import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
+import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
-import { homeDirOf, MobileProjectRows, useProjectCounts } from "./MobileProjectRows.tsx"
+import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows, useProjectCounts } from "./MobileProjectRows.tsx"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
@@ -83,14 +84,23 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 //     fill: the rail's Queue header carries that one number (2026-11-19).
 //   · WORKING — what is not waiting on you: Running, then Snoozed by when each wakes, then what was done
 //     in the last day (at most five, newest first) and a row that opens every Done thread. Running and
-//     Snoozed were tabs of their own (2026-11-11 split Queue from Running); Done was the fifth tab.
+//     Snoozed were tabs of their own (2026-11-11 split Queue from Running); Done was the fifth tab. Its
+//     badge counts the Running section, in Queue's neutral fill: a spinning thread asks nothing of you,
+//     so it never takes the accent.
 //   · PINNED — the rail's Pinned shelf, ALWAYS in the bar, so its slot never moves the others. Its badge
 //     counts the pinned threads asking for an answer, in the accent, the one thing the accent means.
 //     Pinning is in the long-press sheet (MobileThreadActionsSheet), which is how an always-present tab
 //     stays something a phone can fill.
 //   · PROJECTS — the Projects page's list (MobileProjectRows), the scope in view checked. It was the
 //     header's ←, and the page the phone opened on; a phone opens on the Queue of the board it last
-//     showed now (lib/phoneScope.ts).
+//     showed now (lib/phoneScope.ts). Its badge counts the asks this board's Queue cannot show: every
+//     other open project's, in the accent (MobileProjectRows asksElsewhere), none on All projects.
+//
+// CHANGED 2026-11-30: THE HEADER SAYS WHERE YOU ARE, ON ONE LINE, and the bar says which list. The scope's
+// mark and name (the Projects tab, which is above any scope, says "Projects"), and the gear. Its second
+// line, "3 need you · 5 working", is gone: the Queue badge already counts what needs you, the Working
+// badge what is running, and a header two lines tall on three tabs and one on the fourth jumped under the
+// reader's thumb.
 
 type Tab = "queue" | "working" | "pinned" | "projects"
 
@@ -441,6 +451,11 @@ const BAR_SLOTS_PX = 49
 const BAR_PX = BAR_SLOTS_PX + 1
 const HEADER_PX = 56 + 1
 
+// THE HEADER'S BUTTONS REACH ITS EDGES. Back and the gear are 44px circles in the 56px row, so a tap 6px
+// above or below either hit nothing until 2026-11-30. Each now takes the row's full height through a
+// transparent `::before`, and the gear also takes the 2px to the screen's right edge.
+const HEADER_HIT_Y = "before:absolute before:-inset-y-1.5 before:left-0"
+
 /**
  * A tab of the bar: its icon over a 10.5px label, the open one in the foreground, the rest muted. Its
  * badge sits off the icon's top-right corner, with a 2px cut-out of the bar's own fill: the accent pair
@@ -533,12 +548,15 @@ export function MobileBoard() {
   const lists = useMemo(() => phoneLists(sections, queueOrder, minute * 60_000), [sections, queueOrder, minute])
   const recent = useMemo(() => recentDone(lists.done, minute * 60_000), [lists.done, minute])
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
-  // counts for the projects list's accent number, so the list and this header cannot disagree.
-  const askCount = useMemo(() => all.filter(boardAskThread).length, [all])
+  // counts for the projects list's accent numbers, so the Pinned and Projects badges count one thing.
   const pinnedAsks = useMemo(() => lists.pinned.filter(boardAskThread).length, [lists.pinned])
-  // "Working" is the maintainer's ACTIVE band — the rows that are spinning — counted with the predicate
-  // the desktop rail's tooltip uses (activeBandThread), so the phone and the rail cannot disagree.
-  const working = useMemo(() => all.filter(activeBandThread).length, [all])
+  // The registry and every project's counts, for the Projects tab's rows, its badge and the header's
+  // mark. Polled while the board is up, not only while the tab is open, because the badge reads them: the
+  // desktop rail polls the same key the whole time (ProjectRail), so this costs a phone what it costs a
+  // desktop.
+  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const projectCounts = useProjectCounts()
+  const projectsAsks = asksElsewhere(registry.data, projectCounts.data, scope)
 
   const statusView = snap.view.startsWith("status:") ? snap.view.slice(7) : null
   // `/status/archived` is the Working tab's "All done threads": every Done row, drawn as a phone list. Any
@@ -592,6 +610,21 @@ export function MobileBoard() {
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
   const boardTitle = identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
+  // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
+  // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
+  // from the first paint and its squares fill in when the registry answers; a project's square waits for
+  // the registry, rather than a placeholder that would swap under the reader.
+  const scopeProject = onConsole ? undefined : registry.data?.find((p) => p.slug === scope)
+  const scopeMark = onConsole
+    ? <AllProjectsFolder projects={registry.data ?? []} counts={projectCounts.data} size={PHONE_TITLE_MARK} />
+    : scopeProject
+      ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
+      : null
+  // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
+  // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
+  // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
+  // the 0.042em first measured under an emulated scale put it 0.55px low at 2x.
+  const headerIcon = scopeMark ? <span className="flex shrink-0 translate-y-[0.025em]">{scopeMark}</span> : null
   const rowProps: RowListProps = {
     project: (t) => (onConsole ? consoleProjects.bySlug.get(keyProject(t.id) ?? "") : undefined),
     openSwipe,
@@ -613,7 +646,7 @@ export function MobileBoard() {
               aria-label="Back"
               data-mobile-status-back
               onClick={leaveStatus}
-              className="flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong"
+              className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${HEADER_HIT_Y} before:right-0`}
             >
               <ArrowLeft size={21} strokeWidth={2.1} />
             </button>
@@ -628,34 +661,29 @@ export function MobileBoard() {
               <>
                 {/* ON A PROJECT'S BOARD THE TITLE IS A BUTTON: the project's sheet (MobileProjectActionsSheet),
                     the phone's counterpart of the desktop crumb's dropdown, and the door to it that is not a
-                    gesture (the Projects list's long-press is the other). */}
+                    gesture (the Projects list's long-press is the other). The mark is in the button too, so
+                    the whole of it is the target. */}
                 {!onProjects && currentProject && projectSheet.open ? (
                   <button
                     type="button"
                     data-mobile-board-title
                     aria-label={`${boardTitle}: project actions`}
                     onClick={() => projectSheet.open?.(currentProject.project)}
-                    // The 21px line is the ink; the TARGET is the header's whole 56px, from the screen's edge,
-                    // over the subtitle below it (a status line nothing else answers a tap on): the title
-                    // sits 9px under the header's top and the subtitle's 17px line ends 9px above its foot.
-                    // The truncation is the inner span's: on the button, its overflow clip would clip this.
-                    className="relative block max-w-full rounded text-left text-[16.5px] font-semibold leading-[21px] tracking-[-0.01em] text-fg after:absolute after:-top-[9px] after:-bottom-[26px] after:-left-[18px] after:-right-[12px] after:content-[''] active:opacity-70"
+                    // The 21px line is the ink; the TARGET is the header's whole 56px, out to the screen's left
+                    // edge past the 18px inset that lines the mark up with the rows below. The empty stretch
+                    // between it and the gear stays inert, so a stray tap there opens nothing. The truncation
+                    // is the inner span's: on the button, its overflow clip would clip this.
+                    className={`${PHONE_TITLE} relative rounded text-left active:opacity-70 before:absolute before:-left-[18px] before:right-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 before:content-['']`}
                   >
-                    <span className="block truncate">{boardTitle}</span>
+                    {headerIcon}
+                    <span className="truncate">{boardTitle}</span>
                   </button>
                 ) : (
-                  <div data-mobile-board-title className="truncate text-[16.5px] font-semibold leading-[21px] tracking-[-0.01em] text-fg">
-                    {onProjects ? "Projects" : boardTitle}
+                  <div data-mobile-board-title className={PHONE_TITLE}>
+                    {onProjects ? null : headerIcon}
+                    <span className="truncate">{onProjects ? "Projects" : boardTitle}</span>
                   </div>
                 )}
-                {board && !onProjects ? (
-                  <div data-mobile-board-subtitle className="truncate text-[13px] leading-[17px] text-muted">
-                    {askCount > 0 ? <span className="font-semibold text-accent">{askCount} need you</span> : null}
-                    {askCount > 0 && working > 0 ? " · " : null}
-                    {working > 0 ? `${working} working` : null}
-                    {askCount === 0 && working === 0 ? "Nothing needs you" : null}
-                  </div>
-                ) : null}
               </>
             )}
           </div>
@@ -663,7 +691,7 @@ export function MobileBoard() {
             aria-label={updateBadge ? "Settings, update available" : "Settings"}
             data-mobile-settings
             onClick={() => (store.showSettings = true)}
-            className="relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong"
+            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${HEADER_HIT_Y} before:right-[-2px]`}
           >
             <SettingsIcon size={21} strokeWidth={1.9} />
             {updateBadge ? (
@@ -688,7 +716,7 @@ export function MobileBoard() {
             <StatusListView status={statusView} />
           </div>
         ) : onProjects ? (
-          <ProjectsTab current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
+          <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
         ) : !board ? (
           <EmptyBand label="Loading…" />
         ) : allDone ? (
@@ -751,7 +779,7 @@ export function MobileBoard() {
       >
         <div className="flex items-stretch" style={{ height: BAR_SLOTS_PX }}>
           <BarTab tab="queue" label="Queue" icon={Inbox} active={tab === "queue" && !statusView} badge={{ count: lists.queue.length, ask: false }} onClick={() => selectTab("queue")} />
-          <BarTab tab="working" label="Working" icon={Activity} active={(tab === "working" && !statusView) || allDone} onClick={() => selectTab("working")} />
+          <BarTab tab="working" label="Working" icon={Activity} active={(tab === "working" && !statusView) || allDone} badge={{ count: lists.running.length, ask: false }} onClick={() => selectTab("working")} />
           {/* NOT the accent: a permanent yellow pill would out-shout every ask in the list above it, and
               the accent means exactly one thing in this product. The app's own primary-button fill, and
               labelled like every other slot: the verb is the one thing on this screen that is not a
@@ -769,7 +797,7 @@ export function MobileBoard() {
             <span className="text-[10.5px] font-semibold leading-[13px] tracking-[-0.005em]">New</span>
           </button>
           <BarTab tab="pinned" label="Pinned" icon={Pin} active={tab === "pinned" && !statusView} badge={{ count: pinnedAsks, ask: true }} onClick={() => selectTab("pinned")} />
-          <BarTab tab="projects" label="Projects" icon={LayoutGrid} active={onProjects} onClick={() => selectTab("projects")} />
+          <BarTab tab="projects" label="Projects" icon={LayoutGrid} active={onProjects} badge={{ count: projectsAsks, ask: true }} onClick={() => selectTab("projects")} />
         </div>
       </nav>
       {actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}
@@ -783,9 +811,12 @@ export function MobileBoard() {
  * that project's board on its Queue, All projects the Console's; the checked one goes back to this
  * board's Queue rather than reloading it.
  */
-function ProjectsTab({ current, onPickCurrent }: { current: PhoneScope | undefined; onPickCurrent: () => void }) {
-  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
-  const counts = useProjectCounts()
+function ProjectsTab({ registry, counts, current, onPickCurrent }: {
+  registry: UseQueryResult<ProjectCard[]>
+  counts: Record<string, ProjectRailCounts> | undefined
+  current: PhoneScope | undefined
+  onPickCurrent: () => void
+}) {
   if (!registry.data) return <EmptyBand label={registry.error ? `Could not read the project registry: ${String(registry.error)}` : "Loading…"} />
-  return <MobileProjectRows projects={registry.data} home={homeDirOf(registry.data)} counts={counts.data} current={current} onPickCurrent={onPickCurrent} />
+  return <MobileProjectRows projects={registry.data} home={homeDirOf(registry.data)} counts={counts} current={current} onPickCurrent={onPickCurrent} />
 }
