@@ -1,6 +1,6 @@
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { ArrowUp, FileText, Loader2, Mic, Paperclip, Plus, X } from "lucide-react"
+import { ArrowUp, FileText, Keyboard, Loader2, Mic, Paperclip, Plus, X } from "lucide-react"
 import { ATTACHMENT_ACCEPT, ATTACHMENT_MAX_BYTES, isAllowedAttachmentName, type ThreadSkill } from "@frizz/shared"
 import { showToast } from "../store.ts"
 import { joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
@@ -20,6 +20,8 @@ import { localImageUrl } from "../lib/markdownTargets.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { basename } from "../lib/paths.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
+import { attachTrayHeight, keyboardSlot, latchKeyboard, yieldDelay, type AttachTrayState, type KeyboardLatch } from "../lib/attachTray.ts"
+import { PhoneAttachTray, type AttachTrayRow } from "./PhoneAttachTray.tsx"
 import { useFileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { BELOW_LINE, useSlashTypeahead } from "./SlashTypeahead.tsx"
 
@@ -85,6 +87,11 @@ async function uploadAttachment(file: File, name: string, project: string | unde
 //
 // Both ride the software keyboard: a spacer under the bar, sized by useKeyboardInset, lifts it onto
 // the keyboard while the panel above shrinks.
+//
+// Both + buttons open the ATTACH TRAY (PhoneAttachTray.tsx) in that spacer's place, at the keyboard's
+// height, rather than iOS's file menu: the keyboard goes down behind the tray and the tool row stays where
+// it was (lib/attachTray.ts). While the tray is open the + is a keyboard key, which focuses the prompt
+// inside the tap so iOS raises the keyboard, and the tray keeps the slot until the keyboard has filled it.
 export interface PhoneBarApi {
   /** Switch the bar back to the prompt and focus it (opens the keyboard: call it from a tap). */
   editReply: () => void
@@ -110,6 +117,10 @@ export type PhoneComposerLayout =
   | { layout: "page"; tools?: ReactNode }
 
 const LONG_PRESS_MS = 500
+
+// The phone's keyboard as last measured, for the attach tray's height. One for the page, not one per
+// composer: it is the device's keyboard, so the reply bar can use what the new-thread page measured.
+let keyboardLatch: KeyboardLatch | null = null
 
 // HOLDING THE BAR OPEN. The open box's toolbar is only there while the field has focus or text — but a
 // control in it that opens a sheet (the model chip) closes the keyboard first, which blurs an empty
@@ -236,6 +247,11 @@ export function Composer({
   const contextRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
+  // The phone's attach tray (lib/attachTray.ts), declared up here because the intake below reads it. The ref
+  // is for callbacks that outlive their render: the upload's refocus, the prompt's focus handler.
+  const [tray, setTray] = useState<AttachTrayState>("closed")
+  const trayStateRef = useRef(tray)
+  trayStateRef.current = tray
   // The project an attachment is uploaded to, on the Console (undefined on a project's page).
   const project = useProjectScope()
 
@@ -318,9 +334,15 @@ export function Composer({
     } finally {
       setUploading(false)
     }
+    // Focus goes back to the prompt after an upload — except under the phone's attach tray, which stays up
+    // after a pick: a focused prompt would hand the tray's slot back to a keyboard iOS does not raise for a
+    // focus nobody tapped for, and the next pick would be a tap further away.
+    const refocus = () => requestAnimationFrame(() => {
+      if (trayStateRef.current === "closed") taRef.current?.focus()
+    })
     if (paths.length && baseValue !== "" && valueRef.current === "") {
       showToast("Attachment discarded — the message was sent before the upload finished")
-      requestAnimationFrame(() => taRef.current?.focus())
+      refocus()
       return
     }
     // Commit against the LATEST value (valueRef), not this callback's render-time closure — the user
@@ -332,7 +354,7 @@ export function Composer({
       const latest = splitComposerValue(valueRef.current)
       onChange(joinComposerValue(latest.prose, [...latest.attachments.map((a) => a.path), ...paths]))
     }
-    requestAnimationFrame(() => taRef.current?.focus())
+    refocus()
   }
 
   // Drag-and-drop intake: the box's own zone, or the surface's (see `fileDrop`). The surface reaches
@@ -656,6 +678,69 @@ export function Composer({
   onUploadingChangeRef.current = onUploadingChange
   useEffect(() => { onUploadingChangeRef.current?.(uploading) }, [uploading])
 
+  // THE ATTACH TRAY (lib/attachTray.ts, PhoneAttachTray.tsx). `tray` is declared with the intake, above.
+  const trayId = useId()
+  const trayRef = useRef<HTMLDivElement>(null)
+  // The + in whichever row draws it (the bar's resting row, or a toolbar): one is mounted at a time.
+  const attachRef = useRef<HTMLButtonElement>(null)
+  const [trayHeight, setTrayHeight] = useState(0)
+  const [trayRow, setTrayRow] = useState<AttachTrayRow | null>(null)
+  const openTray = () => {
+    // The keyboard is still up at the tap, settled, so this is the reading the tray must match. Not while
+    // the tray is yielding, though: a keyboard still sliding up would latch a fraction of itself, and the
+    // tray already has its height.
+    if (tray === "closed") {
+      const width = window.innerWidth
+      keyboardLatch = latchKeyboard(keyboardLatch, keyboardInset, width)
+      setTrayHeight(attachTrayHeight(keyboardLatch, { width, height: window.innerHeight }))
+    }
+    setTray("open")
+    // Inside the tap: the prompt lets go and iOS puts the keyboard away, behind the tray this same render
+    // draws. The tray takes the focus once it is mounted (below).
+    taRef.current?.blur()
+  }
+  const closeTray = () => setTray("closed")
+  // Opened, the tray takes the focus the prompt gave up: a hardware keyboard's Escape then has somewhere to
+  // land that is the tray's (below), and a screen reader is moved to it.
+  const trayWasOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (tray === "open" && !trayWasOpen.current) trayRef.current?.focus({ preventScroll: true })
+    trayWasOpen.current = tray === "open"
+  }, [tray])
+  // YIELDING: the prompt has the focus back and the keyboard is on its way. The tray holds the slot until the
+  // keyboard's inset has held still for a moment, then goes with the keyboard covering it; with no keyboard at
+  // all it goes after a timeout. The keyboard it gave way to is the latch's next reading.
+  useEffect(() => {
+    if (tray !== "yielding") return
+    const timer = setTimeout(() => {
+      keyboardLatch = latchKeyboard(keyboardLatch, keyboardInset, window.innerWidth)
+      setTray("closed")
+    }, yieldDelay(keyboardInset))
+    return () => clearTimeout(timer)
+  }, [tray, keyboardInset])
+  // ESCAPE CLOSES THE TRAY FIRST, before the drawer or the new-thread page it sits in. Those take Escape from
+  // Radix at document CAPTURE, ahead of any handler on the tray, so this listens on the window, a step earlier.
+  // Only for a key aimed at the tray: the tray itself, inside it, or the vacuum around it (the body, a dialog's
+  // container) — a sign-in modal opened over the page owns its own Escape (lib/layers.ts, rule 4).
+  useEffect(() => {
+    if (tray === "closed") return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return
+      const el = trayRef.current
+      const target = event.target
+      if (!el || !(target instanceof Node) || !(el.contains(target) || target.contains(el))) return
+      event.preventDefault()
+      event.stopPropagation()
+      closeTray()
+      requestAnimationFrame(() => attachRef.current?.focus({ preventScroll: true }))
+    }
+    window.addEventListener("keydown", onKeyDown, true)
+    return () => window.removeEventListener("keydown", onKeyDown, true)
+  }, [tray])
+  // A window widened past the phone breakpoint has no tray to draw.
+  const isPhone = Boolean(phone)
+  useEffect(() => { if (!isPhone) setTray("closed") }, [isPhone])
+
   if (phone) {
     const canSend = hasContent && !busy && !uploading
     // The textarea's type is 16px on a phone, not the mockup's 15.5: iOS Safari zooms the whole page
@@ -664,7 +749,9 @@ export function Composer({
     // THE BAR opens (a box with a toolbar) while the field has focus or anything in it, and is a single
     // row otherwise. The textarea is the SAME element in both — every child before it keeps its slot (a
     // `false` holds one) — so opening the box never remounts it and never costs the caret.
-    const expanded = !page && (focused || held || hasContent || attachments.length > 0)
+    // The tray holds the bar open as the model sheet does (`held`): the prompt has let go of the focus, and
+    // the toolbar the tray hangs under must not fold away with it.
+    const expanded = !page && (focused || held || tray !== "closed" || hasContent || attachments.length > 0)
     // Resting, the field is a 42px pill: 40px of textarea inside its 1px border, one 20px line.
     const typeClass = page
       ? "px-[18px] py-[14px] text-[17px] leading-[25px]"
@@ -672,34 +759,32 @@ export function Composer({
         ? "px-3 pt-[10px] pb-1 text-[16px] leading-[22px]"
         : "px-[14px] py-[10px] text-[16px] leading-[20px]"
     const textareaBox = page ? { minHeight, maxHeight } : expanded ? { minHeight: 44, maxHeight: 176 } : { minHeight: 40, maxHeight: 40 }
-    const fileInput = (
-      <input
-        ref={fileRef}
-        type="file"
-        multiple
-        accept={ATTACHMENT_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          void takeFiles(e.target.files)
-          e.target.value = "" // reset so re-picking the same file fires change again
-        }}
-      />
-    )
-    // The + is the paperclip's own path: the same hidden file input, the same intake.
+    const trayOpen = tray === "open"
+    // The + opens the attach tray; with the tray open it is the keyboard's key, and its tap focuses the prompt
+    // INSIDE the tap, which is the only focus iOS raises a keyboard for. (It opened the file input directly
+    // until 2026-12-01: lib/attachTray.ts has why it no longer does.) An upload in flight spins it, and it
+    // waits — except as the keyboard key, which is never a reason to wait.
     const attachButton = (size: 36 | 42) => (
       <button
+        ref={attachRef}
         type="button"
-        data-phone-attach
+        data-phone-attach={trayOpen ? "keyboard" : ""}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => fileRef.current?.click()}
-        disabled={busy || uploading}
-        title="Attach files"
-        aria-label="Attach files"
+        onClick={() => (trayOpen ? taRef.current?.focus({ preventScroll: true }) : openTray())}
+        disabled={busy || (uploading && !trayOpen)}
+        title={trayOpen ? "Show keyboard" : "Attach files"}
+        aria-label={trayOpen ? "Show keyboard" : "Attach files"}
+        aria-expanded={trayOpen}
+        aria-controls={trayOpen ? trayId : undefined}
         className={`relative flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel text-fg active:bg-hover disabled:opacity-45 ${
           size === 42 ? "size-[42px]" : "size-[36px] after:absolute after:-inset-[4px] after:content-['']"
         }`}
       >
-        {uploading ? <Loader2 size={17} strokeWidth={2.2} className="animate-spin" /> : <Plus size={size === 42 ? 19 : 17} strokeWidth={2.2} />}
+        {trayOpen
+          ? <Keyboard size={size === 42 ? 19 : 17} strokeWidth={2} />
+          : uploading
+            ? <Loader2 size={17} strokeWidth={2.2} className="animate-spin" />
+            : <Plus size={size === 42 ? 19 : 17} strokeWidth={2.2} />}
       </button>
     )
     const textarea = (
@@ -730,7 +815,11 @@ export function Composer({
           }}
           onKeyDown={onKeyDown}
           onSelect={(e) => slash.noteCaret(e.currentTarget)}
-          onFocus={() => setFocused(true)}
+          onFocus={() => {
+            setFocused(true)
+            // Back to typing: the tray holds the slot until the keyboard has filled it (lib/attachTray.ts).
+            if (trayStateRef.current === "open") setTray("yielding")
+          }}
           onBlur={() => setFocused(false)}
           onPaste={(e) => {
             const files = [...e.clipboardData.items].filter((i) => i.kind === "file").map((i) => i.getAsFile()!).filter(Boolean)
@@ -765,11 +854,26 @@ export function Composer({
     )
     // Under the bar: the strip the keyboard covers (0 without one), else the device's home-indicator
     // inset. Inside this root, so the panel above shrinks rather than the bar floating over it.
-    const keyboardSpacer = keyboardInset > 0 ? <div aria-hidden data-keyboard-spacer style={{ height: keyboardInset }} /> : null
+    // While the attach tray is up it IS that strip, at the keyboard's height, so the row never moves for
+    // the keyboard going down behind it or coming back over it.
+    const slot = keyboardSlot(tray, trayHeight, keyboardInset)
+    const keyboardSpacer = tray !== "closed" ? (
+      <PhoneAttachTray
+        ref={trayRef}
+        id={trayId}
+        height={slot}
+        uploading={uploading}
+        uploadingRow={trayRow}
+        onFiles={(files, row) => {
+          setTrayRow(row)
+          void takeFiles(files)
+        }}
+      />
+    ) : keyboardInset > 0 ? <div aria-hidden data-keyboard-spacer style={{ height: keyboardInset }} /> : null
 
     if (page) {
       return (
-        <div ref={phoneRootRef} data-phone-composer="page" className={`flex min-h-0 flex-1 flex-col ${keyboardInset > 0 ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
+        <div ref={phoneRootRef} data-phone-composer="page" className={`flex min-h-0 flex-1 flex-col ${slot > 0 ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
           {/* `overscroll-contain`: a long prompt's scroll stops at its end rather than panning the page
               under the keyboard (lib/touchPanGuard). */}
           <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scrollbar-none">
@@ -789,7 +893,6 @@ export function Composer({
             {attachButton(36)}
             {phone.tools}
           </div>
-          {fileInput}
           {keyboardSpacer}
         </div>
       )
@@ -811,6 +914,7 @@ export function Composer({
           pressTimerRef.current = setTimeout(() => {
             longPressedRef.current = true
             navigator.vibrate?.(12)
+            closeTray()
             fire()
           }, LONG_PRESS_MS)
         }}
@@ -823,6 +927,8 @@ export function Composer({
             longPressedRef.current = false
             return
           }
+          // Sent from under the tray: what it was open for has gone with the message.
+          closeTray()
           onSubmit()
         }}
         disabled={!canSend}
@@ -841,7 +947,7 @@ export function Composer({
 
     return (
       <div ref={phoneRootRef} data-phone-composer="bar" data-phone-composer-open={expanded ? "" : undefined} className="relative bg-bg">
-        <div className={`px-2.5 pt-2 ${keyboardInset > 0 ? "pb-2.5" : "pb-[max(10px,env(safe-area-inset-bottom))]"}`}>
+        <div className={`px-2.5 pt-2 ${slot > 0 ? "pb-2.5" : "pb-[max(10px,env(safe-area-inset-bottom))]"}`}>
           {override && <div data-phone-bar-override className="flex min-w-0 items-end gap-2">{override}</div>}
           <div
             // Hidden, not unmounted, under an override: `editReply` focuses this textarea inside the
@@ -868,7 +974,6 @@ export function Composer({
             </div>
             {!expanded && primary(false)}
           </div>
-          {fileInput}
         </div>
         {keyboardSpacer}
       </div>

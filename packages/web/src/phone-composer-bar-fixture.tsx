@@ -1,0 +1,75 @@
+import { useState } from "react"
+import { createRoot } from "react-dom/client"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { Composer } from "./components/Composer.tsx"
+import { PhoneProfileSelector } from "./components/MobileModelSheet.tsx"
+import { TooltipProvider } from "./components/Tooltip.tsx"
+import { initFont } from "./lib/font.ts"
+import type { ProfileGridGroup, ProfileGridSelection } from "./lib/profileGrid.ts"
+import { useKeyboardPanGuard } from "./lib/touchPanGuard.ts"
+import "./styles.css"
+
+// A THREAD'S PHONE REPLY BAR, alone: the real <Composer> in its "bar" layout at the bottom of a fixed,
+// full-height thread page, with the real model chip in its toolbar — the shape ThreadComposerBox gives it
+// in every one of a thread's surfaces, without a board, a thread or a server behind it. For the attach tray
+// (phoneAttachTray.e2e.test.ts) and its screenshots. `/attach` answers after `?attachDelay=` ms (400 by
+// default), so the tray's "Uploading…" can be seen; `/local-image` paints a small solid PNG.
+initFont()
+const PNG = Uint8Array.from(
+  atob("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAF0lEQVR42mNk+M/wn4EIwDiqEF3hKAUAxvcH/eKt6jkAAAAASUVORK5CYII="),
+  (c) => c.charCodeAt(0),
+)
+const attachDelay = Number(new URL(location.href).searchParams.get("attachDelay") ?? 400)
+const nativeFetch = window.fetch.bind(window)
+window.fetch = async (input, init) => {
+  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.origin)
+  if (url.pathname === "/_frizz/local-image") return new Response(PNG, { headers: { "content-type": "image/png" } })
+  if (url.pathname === "/_frizz/attach") {
+    const { name } = JSON.parse(String(init?.body ?? "{}")) as { name?: string }
+    await new Promise((resolve) => setTimeout(resolve, attachDelay))
+    return new Response(JSON.stringify({ path: `/tmp/frizz-att/${name ?? "file"}` }), { headers: { "content-type": "application/json" } })
+  }
+  if (url.pathname.startsWith("/_frizz/rpc/")) return new Response(JSON.stringify({ result: {} }), { headers: { "content-type": "application/json" } })
+  return nativeFetch(input, init)
+}
+
+const GROUPS: ProfileGridGroup[] = [{
+  id: "claude",
+  label: "Claude",
+  options: [{ model: "opus", label: "Opus 5.5", edition: "5.5", efforts: ["low", "medium", "high"], defaultEffort: "high" }],
+}]
+
+function Bar() {
+  useKeyboardPanGuard()
+  const [value, setValue] = useState("")
+  const [profile, setProfile] = useState<ProfileGridSelection>({ provider: "claude", model: "opus", effort: "high" })
+  return (
+    <div data-fixture-thread-page className="fixed inset-0 flex flex-col bg-bg text-fg">
+      <header className="flex min-h-[56px] shrink-0 items-center border-b border-border px-4 text-[15px] font-semibold">Fix the flaky upload</header>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[15px] leading-[22px] text-fg/85">
+        {Array.from({ length: 12 }, (_, i) => <p key={i} className="mb-3">Message {i + 1} of the transcript, long enough to wrap onto a second line at a phone's width.</p>)}
+      </div>
+      <div data-thread-composer-box="fixture" data-phone-thread-bar="">
+        <Composer
+          surface="chatComposer"
+          value={value}
+          onChange={setValue}
+          onSubmit={() => setValue("")}
+          placeholder="Reply…"
+          phone={{
+            layout: "bar",
+            tools: <PhoneProfileSelector groups={GROUPS} value={profile} onValueChange={setProfile} ariaLabel="Model" />,
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
+createRoot(document.getElementById("root")!).render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <TooltipProvider>
+      <Bar />
+    </TooltipProvider>
+  </QueryClientProvider>,
+)
