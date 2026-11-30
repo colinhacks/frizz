@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, store } from "../store.ts"
 import { appPushedCurrentEntry, boardThreadHref, isGridAddress, primeRoute, queueDestination, startRouter, threadParam, withThreadParam } from "./router.ts"
-import { paneProto, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
+import { paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 
 // A stubbed address bar for a URL the router wrote: its path and its query, as the browser splits them.
 function at(url: string): Location {
@@ -440,23 +440,68 @@ test("on a window too narrow for both, showing the rail puts the sidebar away an
     store.paneSlug = "focus"
     setPaneRailShown(true)
     await settle()
-    assert.deepEqual({ folded: paneProto.folded, artifacts: paneProto.artifacts }, { folded: true, artifacts: "shown" })
+    // Full screen shows the rail by itself, so the address needs no choice to say so.
+    assert.deepEqual({ folded: paneProto.folded, artifacts: paneProto.artifacts }, { folded: true, artifacts: "default" })
     setPaneFolded(false)
     await settle()
     assert.deepEqual({ folded: paneProto.folded, artifacts: paneProto.artifacts }, { folded: false, artifacts: "default" })
-    assert.deepEqual(writes, ["/project/demo/thread/focus?artifacts=shown", "/project/demo?thread=focus"])
+    assert.deepEqual(writes, ["/project/demo/thread/focus", "/project/demo?thread=focus"])
 
-    // Full screen, the rail put away again is this window's own choice, and leaves the sidebar where it is.
+    // Full screen, the rail put away is the reader's choice, and leaves the sidebar where it is.
     setPaneFolded(true)
-    setPaneRailShown(true)
     setPaneRailShown(false)
     await settle()
-    assert.deepEqual({ folded: paneProto.folded, artifacts: paneProto.artifacts }, { folded: true, artifacts: "default" })
+    assert.deepEqual({ folded: paneProto.folded, artifacts: paneProto.artifacts }, { folded: true, artifacts: "hidden" })
+    assert.equal(paneRailWanted(paneProto.artifacts, false, true), false)
   } finally {
     stop()
     restore()
     globals.location = previous
     resetStore()
+  }
+})
+
+// "when someone fullscreens a thread it should always show artifacts" (maintainer 2026-11-30).
+test("full screen shows the rail at every width, whatever was chosen about it beside the sidebar", async () => {
+  for (const width of [1440, 1280]) {
+    resetStore()
+    const globals = globalThis as typeof globalThis & { location?: Location }
+    const previous = globals.location
+    const writes: string[] = []
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+    globals.location = at("/project/demo?thread=focus")
+    const restore = mountPage({ width })
+    const stop = startRouter((path) => {
+      writes.push(path)
+      globals.location = at(path)
+    })
+    try {
+      store.paneSlug = "focus"
+      // Beside the sidebar the rail stands only where the three columns fit.
+      assert.equal(paneRailWanted(paneProto.artifacts, width >= 1360, false), width >= 1360, `${width}px beside the sidebar`)
+      if (width >= 1360) {
+        setPaneRailShown(false)
+        await settle()
+        assert.equal(paneProto.artifacts, "hidden", `${width}px: put away beside the sidebar`)
+      }
+      setPaneFolded(true)
+      await settle()
+      assert.equal(paneProto.artifacts, "default", `${width}px: entering full screen drops the choice`)
+      assert.equal(paneRailWanted(paneProto.artifacts, width >= 1360, true), true, `${width}px full screen shows the rail`)
+      assert.equal(writes.at(-1), "/project/demo/thread/focus", `${width}px: and the address needs no choice to say so`)
+
+      // A reload of a full-screen address the reader put the rail away on keeps it away.
+      setPaneRailShown(false)
+      await settle()
+      assert.equal(writes.at(-1), "/project/demo/thread/focus?artifacts=hidden")
+      primeRoute("/project/demo/thread/focus", "?artifacts=hidden")
+      assert.equal(paneRailWanted(paneProto.artifacts, width >= 1360, true), false, `${width}px: hidden on reload`)
+    } finally {
+      stop()
+      restore()
+      globals.location = previous
+      resetStore()
+    }
   }
 })
 
