@@ -10,6 +10,7 @@ import { showToast, store } from "../store.ts"
 import { Composer } from "./Composer.tsx"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { NewThreadAgentMarks } from "./AgentMarks.tsx"
+import { PhonePermissionNote, PhoneQuotaGauge } from "./PhoneNewThreadFacts.tsx"
 import { ProfileGridSelector } from "./ProfileGridSelector.tsx"
 import { SETTINGS_WRITE_KEY, settingsQuery, useSettingsAutosave } from "../hooks/useSettingsAutosave.tsx"
 import { LogoutConfirmModal, SignInModal } from "./SignInModal.tsx"
@@ -95,7 +96,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
     void queryClient.invalidateQueries({ queryKey: settingsQuery(project).queryKey })
   }, [settingsSaveState, project, queryClient])
   // A stored mode outside the two reads as Auto, which is exactly what would be dispatched (workerDispatchPermission).
-  const permissionMode = settings.data ? (settings.data.permissionMode === "bypassPermissions" ? "bypassPermissions" : "auto") : null
+  const permissionMode: "auto" | "bypassPermissions" | null = settings.data ? (settings.data.permissionMode === "bypassPermissions" ? "bypassPermissions" : "auto") : null
   // When submit is gated, the built dispatch is stashed here and the sign-in modal opens for this
   // backend; a successful re-check runs the stashed dispatch unchanged.
   const [signInFor, setSignInFor] = useState<AccountBackend | null>(null)
@@ -275,8 +276,8 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
       // line below, and the Console's project chip stands inline at the start of the text (LocalDispatchForm).
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {/* The dropdowns and the marks that answer to them hold ONE line, on which the model name truncates,
-            so a long one in a 272px sidebar never strands them on a row of their own. A phone's tool row has
-            no marks to keep, and its chips still wrap. */}
+            so a long one in a 272px sidebar never strands them on a row of their own. A phone's page draws its
+            gauge itself, after this strip, in its tool row (LocalPhoneNewThreadPage). */}
         <div className={agentMarks ? "flex min-w-0 max-w-full items-center gap-x-1.5" : "contents"}>
           <PromptControlGroup>
             <ProfileGridSelector
@@ -355,6 +356,10 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
     pendingDispatch,
     accountModals,
     slashSuggest,
+    // What the phone's page reads back instead of drawing the selector: the mode a new Claude thread starts in
+    // (PhonePermissionNote), and the agent, since only Claude's threads start in it. Null and undefined until loaded.
+    permissionMode,
+    backend: resolved?.backend,
   }
 }
 
@@ -427,8 +432,9 @@ function PendingDispatch({ prompt, className = "" }: { prompt: string; className
 // THE PHONE'S NEW-THREAD PAGE (approved phone design, 2026-09-30, "New thread"). Full screen, because a
 // new-thread screen never appears without the keyboard, and a card at the top of a blurred board left
 // the prompt a third of the screen. × closes; "Start" in the header sends, disabled until there is text;
-// the prompt fills the page at 17px; the tool row — attach, the model chip, the GitHub picker — rides
-// on the keyboard. Start returns to the board when the server has the thread, as the dialog does.
+// the prompt fills the page at 17px; the tool row — attach, the model chip and its quota gauge, the GitHub
+// picker — rides on the keyboard. Start returns to the board when the server has the thread, as the dialog does.
+// Under the project's name, a Claude thread's page says which permission mode it starts in (PhoneNewThreadFacts.tsx).
 //
 // The header's title is the project the thread will run in (PhoneProjectTitle). On All projects it is also
 // the picker: its list drops into the band between the header and the keyboard, and the keyboard stays up.
@@ -476,6 +482,8 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
     }
   }, [listOpen, escapeFirst, closeList])
   const pickable = consoleTarget !== undefined && consoleTarget.projects.length > 1
+  // Claude's only, as the desktop's selector is: Codex's axis is a sandbox, and the other agents keep their own.
+  const permission = form.backend === "claude" ? form.permissionMode : null
   // The list stops where the keyboard starts. The page's bottom is the layout viewport's, as useKeyboardInset needs.
   const pageRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(pageRef, listOpen)
@@ -496,16 +504,19 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           </button>
         </RadixDialog.Close>
         <RadixDialog.Title className="sr-only">{projectName ? `New thread in ${projectName}` : "New thread"}</RadixDialog.Title>
-        {/* `pr-2`: a name long enough to truncate keeps its chevron 13px of ink clear of Start, not 5px. */}
+        {/* `pr-2`: a name long enough to truncate keeps its chevron 13px of ink clear of Start, not 5px.
+            Under the name, for a Claude thread, the mode it starts in (PhonePermissionNote): the project's setting,
+            so it reads as the project's, and a second line here costs the prompt no height. */}
         <div className="flex min-w-0 flex-1 pl-1 pr-2">
-          {projectName && (
+          {projectName ? (
             <PhoneProjectTitle
               project={titleProject}
               name={projectName}
               open={listOpen}
               onToggle={pickable ? () => setListOpen((open) => !open) : undefined}
+              subtitle={permission ? <PhonePermissionNote mode={permission} /> : undefined}
             />
-          )}
+          ) : permission && <PhonePermissionNote mode={permission} />}
         </div>
         <button
           type="button"
@@ -539,11 +550,16 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           onUploadingChange={setUploading}
           phone={{
             layout: "page",
-            // `[&>*]:flex-initial`: the shared footer strip is `flex-1` for the desktop box, which here
-            // would shove "Issue or PR" to the far edge instead of beside the model chip.
+            // `[&>:first-child]:flex-initial`: the shared footer strip is `flex-1` for the desktop box, which
+            // here would shove "Issue or PR" to the far edge instead of beside the model chip. The footer alone:
+            // set on every child, it also undid the gauge's and the GitHub chip's `shrink-0`, so on a 375px
+            // screen a Codex model's name squeezed "Issue or PR" onto two lines instead of truncating.
             tools: (
-              <div className="flex min-w-0 items-center gap-2 [&>*]:flex-initial">
+              <div className="flex min-w-0 items-center gap-2 [&>:first-child]:flex-initial">
                 {form.footer}
+                {/* The selected model's quota, after its chip, as the desktop box draws it (PhoneNewThreadFacts.tsx).
+                    It takes no width the model name needs: the chip is what truncates. */}
+                <PhoneQuotaGauge />
                 <GithubTrigger variant="phoneChip" />
               </div>
             ),

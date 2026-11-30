@@ -22,8 +22,30 @@ const writes: SetDispatchPreferenceInput[] = []
 // The project settings the model picker's gear edits (AgentSettingsPopover). Every settingsSet the
 // panel makes is recorded, in order, so a test can prove a pick writes once and writes the whole
 // object — and `?settingsDelay=N` holds each write for N ms, which is how the dispatch gate is driven.
-let settings: Record<string, unknown> = { permissionMode: "bypassPermissions", notifications: true, autoCompactWindow: 500000, promptCacheTtl: "auto" }
+// `?permission=auto` starts the project in Auto instead (the phone page's PhonePermissionNote).
+let settings: Record<string, unknown> = { permissionMode: params().get("permission") === "auto" ? "auto" : "bypassPermissions", notifications: true, autoCompactWindow: 500000, promptCacheTtl: "auto" }
 const settingsWrites: Record<string, unknown>[] = []
+function params() {
+  return new URL(window.location.href).searchParams
+}
+// THE PHONE PAGE'S FACTS (phoneNewThreadFacts.e2e.test.ts). `?quota` answers a quota reading for both providers,
+// signed in, so the gauge after the model chip draws; without it the read 404s and the gauge draws nothing, as
+// it does for a machine with no reading. `?remaining=N` sets what every window has left. `?github` puts the
+// project in a GitHub repo, so the tool row carries its "Issue or PR" chip. `?project=<name>` names the project,
+// with its square, in the page's header; `?project=long` names it something that has to truncate.
+const quotaRemaining = Number(params().get("remaining") ?? 62)
+const quotaWindows = () => {
+  const now = Math.floor(Date.now() / 1000)
+  return [
+    { key: "5h", label: "5h", usedPercent: 100 - quotaRemaining, resetsAt: now + 2 * 3600 },
+    { key: "weekly", label: "Weekly", usedPercent: Math.min(100, 100 - quotaRemaining + 20), resetsAt: now + 3 * 86400 },
+  ]
+}
+const projectParam = params().get("project")
+const projectName = projectParam === "long" ? "a-project-with-a-name-long-enough-to-truncate" : projectParam
+const fixtureProject = projectName
+  ? { id: "id-fixture", slug: "fixture", name: projectName, path: "/fixture/dispatch-composer", lastOpenedAt: "2026-11-30T00:00:00.000Z", stale: false, iconStatus: "none" }
+  : undefined
 const settingsDelay = Number(new URL(window.location.href).searchParams.get("settingsDelay") ?? 0)
 const outcome = new URL(window.location.href).searchParams.get("outcome") === "failure" ? "failure" : "success"
 
@@ -54,6 +76,14 @@ window.fetch = async (input, init) => {
     return json(preferences)
   }
   if (url.pathname === "/_frizz/rpc/settingsGet") return json(settings)
+  if (params().has("quota") && url.pathname === "/_frizz/rpc/quota") {
+    return json({ claude: { status: "ok", planType: "max", windows: quotaWindows() }, codex: { status: "ok", planType: "pro", windows: quotaWindows() } })
+  }
+  if (params().has("quota") && url.pathname === "/_frizz/rpc/authStatus") {
+    return json({ claude: "authed", codex: "authed", emails: { claude: "someone@example.com", codex: "someone@example.com" } })
+  }
+  if (url.pathname === "/_frizz/rpc/githubStatus") return json({ inRepo: params().has("github"), authed: true })
+  if (url.pathname === "/_frizz/rpc/projectsList") return json(fixtureProject ? [fixtureProject] : [])
   if (url.pathname === "/_frizz/rpc/settingsSet") {
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
     if (settingsDelay > 0) await new Promise((resolve) => window.setTimeout(resolve, settingsDelay))
@@ -76,7 +106,7 @@ function json(result: unknown): Response {
   return new Response(JSON.stringify({ result }), { headers: { "content-type": "application/json", "x-frizz-boot": "fixture" } })
 }
 
-store.board = { projectDir: "/fixture/dispatch-composer" } as BoardSnapshot
+store.board = { projectDir: "/fixture/dispatch-composer", ...(fixtureProject ? { projectSlug: fixtureProject.slug, projectLabel: fixtureProject.name } : {}) } as BoardSnapshot
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
 

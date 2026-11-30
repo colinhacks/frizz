@@ -8,7 +8,7 @@ import type { MarkPanel } from "./AgentMarks.tsx"
 import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 import { PROVIDER_LABEL } from "../lib/signIn.ts"
 import { CLAUDE_MODELS } from "../lib/options.ts"
-import { GAUGE_GLYPH, GAUGE_MARK } from "../lib/iconRhythm.ts"
+import { GAUGE_GLYPH, GAUGE_MARK, PHONE_GAUGE_MARK, PHONE_GAUGE_SIZE } from "../lib/iconRhythm.ts"
 import { GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, modelFamily, remainingPercent, windowsMetering } from "../lib/quotaGauge.ts"
 
 // THE FUEL GAUGE — the quota readout beside the prompt box's model chip (AgentMarks.tsx): ONE gauge for the
@@ -107,7 +107,14 @@ function modelWords(backend: GaugeBackend, model: string | undefined): string {
   return model
 }
 
-export function QuotaGauge({ selected, side, panel }: { selected: GaugeModel; side: "top" | "bottom"; panel: MarkPanel }) {
+export function QuotaGauge({ selected, side, panel, phone = false }: {
+  selected: GaugeModel
+  side: "top" | "bottom"
+  panel: MarkPanel
+  /** The phone's new-thread tool row (PhoneNewThreadFacts.tsx): a tap opens and shuts the breakdown, and never
+   *  takes the prompt's focus. See the click handler below. */
+  phone?: boolean
+}) {
   const { backend, model } = selected
   const antigravity = backend === "antigravity"
   const queryClient = useQueryClient()
@@ -229,8 +236,20 @@ export function QuotaGauge({ selected, side, panel }: { selected: GaugeModel; si
           onPointerLeave={(event) => { if (event.pointerType !== "touch") closeSoon() }}
           // Keyboard reaches the same panel the pointer does: tab to the gauge and the breakdown shows.
           onFocus={openNow}
+          // THE PHONE'S TAP KEEPS THE KEYBOARD UP: a press that moved focus here would blur the prompt, iOS
+          // would drop the keyboard, and the page would reflow under the panel as it opened. The model chip
+          // and Start hold the caret the same way.
+          onMouseDown={phone ? (event) => event.preventDefault() : undefined}
           onClick={() => {
             clearTimeout(closeTimer.current)
+            // A phone has no hover, so its tap is the hover's LOOK, not the desktop click's recheck: it shows
+            // the reading the 30s poll already holds and spends no forced read, which would cost the usage
+            // endpoint's per-token budget (or a `codex app-server`) every time someone glanced at the gauge. A
+            // second tap shuts the panel, as a tap outside it does.
+            if (phone) {
+              setOpen(!open)
+              return
+            }
             setOpen(true)
             // The CLICK is the recheck — a true server-side cache bypass, not a replay of the last cached
             // failure with a decorative spinner. The hover is not: it shows the reading the 30s poll
@@ -240,9 +259,9 @@ export function QuotaGauge({ selected, side, panel }: { selected: GaugeModel; si
             // must not cost either.
             recheck()
           }}
-          className={GAUGE_MARK}
+          className={phone ? PHONE_GAUGE_MARK : GAUGE_MARK}
         >
-          <FuelGauge remaining={remaining} />
+          <FuelGauge remaining={remaining} size={phone ? PHONE_GAUGE_SIZE : undefined} />
         </button>
       </PopoverAnchor>
       {/* Hangs from the gauge's left edge: the gauge sits at the left of the box's footer, so the panel
@@ -258,7 +277,11 @@ export function QuotaGauge({ selected, side, panel }: { selected: GaugeModel; si
         // Hover opened it, so focus stays where the operator left it: pulling focus into the panel would
         // steal the caret from the prompt box the pointer merely passed over on its way up.
         onOpenAutoFocus={(event) => event.preventDefault()}
-        className="w-[min(15rem,calc(100vw-1.5rem))] p-3 text-[11px] leading-relaxed text-fg"
+        // A phone reads it at the tool row's own type rather than the desktop's 11px, which is footnote size
+        // at arm's length.
+        className={phone
+          ? "w-[min(17.5rem,calc(100vw-1.5rem))] p-3.5 text-[13.5px] leading-relaxed text-fg"
+          : "w-[min(15rem,calc(100vw-1.5rem))] p-3 text-[11px] leading-relaxed text-fg"}
       >
         <QuotaBreakdown
           backend={backend}
@@ -278,7 +301,7 @@ export function QuotaGauge({ selected, side, panel }: { selected: GaugeModel; si
  * chip spent it — amber in the warn zone, the danger colour when nearly empty — and a healthy tank takes
  * the mark's own icon tone from the button around it, so it hovers to full fg like its neighbours.
  */
-export function FuelGauge({ remaining }: { remaining: number }) {
+export function FuelGauge({ remaining, size = GAUGE_GLYPH.size }: { remaining: number; size?: number }) {
   const level = gaugeAngle(remaining)
   const tone = remaining <= 8 ? "text-danger" : remaining <= HEALTHY_MIN ? "text-accent" : undefined
   return (
@@ -286,8 +309,8 @@ export function FuelGauge({ remaining }: { remaining: number }) {
     // inside an even box.
     <svg
       viewBox={GAUGE_GLYPH.viewBox}
-      width={GAUGE_GLYPH.size}
-      height={GAUGE_GLYPH.size}
+      width={size}
+      height={size}
       fill="none"
       stroke="currentColor"
       strokeWidth={GAUGE_GLYPH.strokeWidth}
@@ -373,8 +396,9 @@ function QuotaBreakdown({
 /**
  * THE PHONE'S QUOTA READING — every window of every provider that has one, as a labelled meter.
  *
- * The phone's prompt boxes carry no gauge, and it has no hover to open a popover, so its Settings
- * page leads with the whole breakdown instead (phone design 2026-09-30, § 6): one row per backend
+ * A phone's thread bar carries no gauge, and a phone has no hover to open a popover, so its Settings
+ * page leads with the whole breakdown instead (phone design 2026-09-30, § 6). The new-thread page has the one
+ * gauge, for the model its chip selects, opened by a tap (PhoneNewThreadFacts.tsx). Settings has every window: one row per backend
  * window, a bar and a number. The number is REMAINING quota, like the desktop breakdown's — a phone
  * that read 38% where the desktop reads 62% for the same window would be two answers to one question —
  * and the bar fills with what is left. Same query keys and the same no-reading rule as the gauge, so it
