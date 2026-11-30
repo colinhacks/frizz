@@ -145,6 +145,25 @@ dispatches a worker", never "frizz dispatches a worker". Lowercase survives only
 identifiers, where it is part of the name: `npx frizz`, `FRIZZ.md`, `.frizz/`, `~/.frizz/`,
 `frizz-<slug>` session names, the `frizz`/`frizz-update` CLIs, and the `frizz:*` skill and sub-agent profile names.
 
+# Spelling: American English, everywhere you write
+
+Write American English in copy, comments, commit messages and docs: "color", "center", "centered",
+"behavior", "labeled", "recognize", "catalog", "gray", "judgment". The comments here drifted British
+(on 2026-11-30, the two main packages spelled "centered" the British way 127 times to 54), and the
+drift feeds itself: most of this text is written by agents, and an agent writes what it has just read.
+So every new line should be one fewer British example for the next agent to copy.
+
+- **Copy is held at zero.** A string a person or a worker reads — UI text, an `aria-label`, a toast, an
+  error, CLI output, the worker prompt, a README, a doc page, a skill — has no British spelling.
+- **Existing British words in comments stay** unless you are rewriting that text anyway. Do not sweep
+  them: a repo-wide rewrite conflicts with every agent landing on `main` at once.
+- **Names are not spelling.** Never rename an identifier, a CSS property, a settings key, a file, or a
+  value that is persisted or belongs to an outside API to fix its spelling. `"cancelled"` is one: it is
+  the product's own stored status and GitHub's run conclusion, so it stays.
+- `scripts/american-spelling.guard.test.mjs` fails on a British word in copy, and on any file whose
+  count of them rises above its baseline. Its header has the word list, what it skips, and the command
+  that regenerates the baseline.
+
 # Durations: ONE grammar, every reading — `40m`, `2h 35m`
 
 Every duration and relative age the product renders uses one spelling, and it is not negotiable per surface (maintainer 2026-08-31, after finding five of them in one app: *`"40 minutes" -> "40m"` … `2hr 35m` … Use this stylization everywhere. EVERYWHERE*, then, hours corrected the same evening: *h is better than hr*).
