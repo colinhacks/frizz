@@ -51,9 +51,12 @@ test("a phone adds a project from both lists by typing its folder, and lands on 
   timeout: 180_000,
 }, async () => {
   const scratch = mkdtempSync(join(tmpdir(), "frizz-phone-add-"))
-  const fromPage = repo(scratch, "phone-add-page")
-  const fromTab = repo(scratch, "phone-add-tab")
-  const plain = repo(scratch, "phone-add-plain", false)
+  // A name of its own each run: a folder named like one an earlier run registered gets a longer slug.
+  const run = Math.random().toString(36).slice(2, 8)
+  const [pageName, tabName, plainName] = ["page", "tab", "plain"].map((name) => `phone-add-${name}-${run}`)
+  const fromPage = repo(scratch, pageName!)
+  const fromTab = repo(scratch, tabName!)
+  const plain = repo(scratch, plainName!, false)
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless({ protocolTimeout: 30_000 })
   try {
@@ -118,7 +121,7 @@ test("a phone adds a project from both lists by typing its folder, and lands on 
     assert.ok(shape.buttons.every((b) => b.height >= 44), `the footer's answers are 44px targets: ${JSON.stringify(shape.buttons)}`)
     await type(fromPage)
     await page.tap('[role="dialog"] button[type="submit"]')
-    await landedOn("phone-add-page")
+    await landedOn(pageName!)
 
     // The board's Projects tab: the same row. A folder that is not there keeps the dialog open and says so,
     // and Enter submits.
@@ -130,22 +133,22 @@ test("a phone adds a project from both lists by typing its folder, and lands on 
       .catch(() => assert.fail("a missing folder showed no error"))
     await type(fromTab)
     await page.keyboard.press("Enter")
-    await landedOn("phone-add-tab")
+    await landedOn(tabName!)
 
     // A folder that is already a project opens its board, and the list still holds it once.
     await projectsTab()
     await open()
     await type(fromPage)
     await page.keyboard.press("Enter")
-    await landedOn("phone-add-page")
+    await landedOn(pageName!)
     await projectsTab()
-    assert.equal((await page.$$('[data-mobile-board-list] [data-mobile-project-row="phone-add-page"]')).length, 1, "one row for a folder added twice")
+    assert.equal((await page.$$(`[data-mobile-board-list] [data-mobile-project-row="${pageName}"]`)).length, 1, "one row for a folder added twice")
 
     // A plain folder, not a repository, is a project of its own.
     await open()
     await type(plain)
     await page.keyboard.press("Enter")
-    await landedOn("phone-add-plain")
+    await landedOn(plainName!)
 
     // The × closes it, and nothing was added.
     await projectsTab()
