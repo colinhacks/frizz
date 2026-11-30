@@ -13,11 +13,12 @@ import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
 import {
   failedUnknownProjectIcon,
-  pinProjectIconImage,
   projectIconKey,
+  rememberDrawnProjectIcon,
   rememberFailedUnknownProjectIcon,
   rememberProjectIcon,
   seenProjectIcon,
+  useProjectIconCopy,
 } from "../lib/projectIconSeen.ts"
 import { iconCornerAlphas, iconFillsTile } from "../lib/projectIconFit.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
@@ -128,7 +129,12 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   // pixel for pixel. A copy any bigger is resampled again in the browser, and that softened the
   // pixel-art marks. Not `srcset`: it offers a fixed list of densities, and a zoomed page (2.2x at
   // 110%) falls between them.
-  const src = projectIconSrc(project, Math.round(size * useDevicePixelRatio()))
+  const px = Math.round(size * useDevicePixelRatio())
+  // The copy this page already holds when its exact one is not loaded yet (lib/projectIconSeen.ts): a
+  // square mounting on a surface that has not drawn this size, a Working row or the new-thread menu,
+  // draws the picture at once instead of an empty tile while the network answers.
+  const shown = useProjectIconCopy(iconKey, projectIconSrc(project, px), px)
+  const src = shown.src
   // The URL that failed, not a flag. A flag outlived the failure: once one request 404'd, the square
   // rendered no image for the rest of the page's life, so a later rescan, an upload or a found icon
   // never showed until a reload. A new `iconVersion` is a new URL, and gets its own request.
@@ -219,7 +225,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
           setFilledState({ key: iconKey, fills: filling })
           setLoadedKey(iconKey)
           rememberProjectIcon(iconKey, filling)
-          pinProjectIconImage(src)
+          rememberDrawnProjectIcon(iconKey, src, shown.px)
         }}
         onError={() => {
           if (project.iconStatus === "unknown") rememberFailedUnknownProjectIcon(iconKey)
