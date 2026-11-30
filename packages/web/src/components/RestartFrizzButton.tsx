@@ -1,5 +1,5 @@
-import React, { useRef, useState, type CSSProperties, type ReactNode } from "react"
-import { useSnapshot } from "valtio"
+import React, { useState, type CSSProperties, type ReactNode } from "react"
+import { proxy, useSnapshot } from "valtio"
 import { AlertTriangle, Check, Download, RefreshCw, Undo2, X } from "lucide-react"
 import type { BootView } from "@frizz/shared"
 import {
@@ -20,7 +20,7 @@ import {
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { showToast, store } from "../store.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { RAIL_ACTION, RAIL_ICON } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
@@ -374,7 +374,7 @@ export function RestartActionButton({
   onClick: () => void
 }) {
   const rail = placement === "rail"
-  const square = rail ? RAIL_ACTION : STATUS_ROW_ACTION
+  const square = rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
   if (preparing) {
     return (
       <button
@@ -464,6 +464,28 @@ function PrepareRing({ fraction }: { fraction: number | undefined }) {
 }
 
 /**
+ * THIS PAGE'S CLICK AND WHAT CAME OF IT, held by the module rather than by any one copy of the control
+ * (2026-11-30). The control is drawn in one place at a time: the status row, the project rail's foot while
+ * the rail shows (lib/projectRail.ts useProjectRailShowing), or the phone's Settings page. A window resized across
+ * 800px, or narrowed onto a phone, swaps one copy for another, and in component state the swap dropped a
+ * failure card mid-read and forgot the click that a supervisor's later "failed" is read against, so that
+ * reason never came back. Here every copy reads the same click. The page reloads at the end of every
+ * restart that works, which is what clears it.
+ */
+const updateSession = proxy<{
+  busy: boolean
+  /** A rejected POST's reason, from the server that was clicked on. */
+  error?: string
+  // The dismissed message, not a boolean: the supervisor keeps reporting "failed" on every poll, so a
+  // boolean would either re-open the panel one poll after the close or swallow the NEXT, different
+  // failure. Keyed on the text, a repeat of the same reason stays closed and a new reason re-opens.
+  dismissed?: string
+  // Set at click, with the version that was running THEN: a later "failed" is read against it to
+  // tell "the old launcher gave up" from "the new version came up and failed" (finding 11).
+  requested: { version?: string } | null
+}>({ busy: false, requested: null })
+
+/**
  * The update control's state and its one verb, shared by the desktop status-row button below and the
  * phone Settings page's "Update Frizz" row (SettingsDrawer.tsx), so a click means the same thing on
  * both: the same request, the same blocking RestartOverlay (PageFrame.tsx), the same reload-after-ready
@@ -476,15 +498,7 @@ function PrepareRing({ fraction }: { fraction: number | undefined }) {
  */
 export function useUpdateRestart() {
   const snap = useSnapshot(store)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | undefined>()
-  // The dismissed message, not a boolean: the supervisor keeps reporting "failed" on every poll, so a
-  // boolean would either re-open the panel one poll after the close or swallow the NEXT, different
-  // failure. Keyed on the text, a repeat of the same reason stays closed and a new reason re-opens.
-  const [dismissed, setDismissed] = useState<string | undefined>()
-  // Set at click, with the version that was running THEN: a later "failed" is read against it to
-  // tell "the old launcher gave up" from "the new version came up and failed" (finding 11).
-  const requested = useRef<{ version?: string } | null>(null)
+  const { busy, error, dismissed, requested } = useSnapshot(updateSession)
 
   // Read straight off the shared supervisor poll (api/supervisorStatus.ts) rather than a private probe
   // copied into local state on mount. Two things follow. This control no longer contributes one of the
@@ -503,14 +517,14 @@ export function useUpdateRestart() {
   // when a poll observes "failed". Its only trace was a 7-second toast, which is why a broken update
   // read as "the modal flashed and nothing happened". Once this session has asked for an update,
   // keep the supervisor's own reason on screen. It clears itself when the state leaves "failed".
-  const reported = requested.current !== null && snap.controlPlaneState === "failed"
+  const reported = requested !== null && snap.controlPlaneState === "failed"
   const reportedFailure = reported ? snap.controlPlaneMessage ?? "Frizz did not become ready" : undefined
   const failure = error ?? reportedFailure
   const shownError = failure && failure !== dismissed ? failure : undefined
   // A rejected POST (`error`) came from the server we clicked on, so the previous version is by
   // definition still running; only a failure the POLL reports can be the successor's.
-  const outcome: RestartFailureOutcome = !error && reported && requested.current
-    ? restartFailureOutcome(requested.current.version, { version: status?.version })
+  const outcome: RestartFailureOutcome = !error && reported && requested
+    ? restartFailureOutcome(requested.version, { version: status?.version })
     : PREVIOUS_KEPT
 
   // Greyed once it says the running version is the newest. A click in flight or a failure on screen
@@ -520,10 +534,11 @@ export function useUpdateRestart() {
 
   const updateAndRestart = async () => {
     if (busy || current || preparing) return
-    requested.current = { version: status?.version }
-    setBusy(true)
-    setError(undefined)
-    setDismissed(undefined)
+    const from = { version: status?.version }
+    updateSession.requested = from
+    updateSession.busy = true
+    updateSession.error = undefined
+    updateSession.dismissed = undefined
     const destination = `${window.location.pathname}${window.location.search}${window.location.hash}`
     // A launcher that reports its prepare phase (`prepareProgress`) keeps the board serving through it,
     // so the click raises no overlay: the button shows the download, and the overlay rises when the
@@ -558,12 +573,12 @@ export function useUpdateRestart() {
         // a "failed" from a poll that was already in flight at the click (the retry-from-failed path,
         // pullfrog on #35) can no longer settle this attempt (nextControlPlane in api/restart.ts).
         sessionStorage.setItem(RELOAD_AFTER_UPDATE_RESTART, destination)
-        if (requested.current.version) sessionStorage.setItem(UPDATE_RESTART_FROM_VERSION, requested.current.version)
+        if (from.version) sessionStorage.setItem(UPDATE_RESTART_FROM_VERSION, from.version)
         else sessionStorage.removeItem(UPDATE_RESTART_FROM_VERSION)
         const attempt = store.controlPlaneRestartAttempt
         if (attempt) store.controlPlaneRestartAttempt = { ...attempt, ackedAt: Date.now() }
         window.dispatchEvent(new Event(FRIZZ_SUPERVISOR_STATUS_WAKE_EVENT))
-        setBusy(false)
+        updateSession.busy = false
       } else {
         navigate(destination, { replace: true, reason: "Restart Frizz" })
       }
@@ -576,8 +591,8 @@ export function useUpdateRestart() {
         store.controlPlaneMessage = null
       }
       const message = (caught as Error).message.slice(0, 140)
-      setBusy(false)
-      setError(message)
+      updateSession.busy = false
+      updateSession.error = message
       // The reason goes in the failure panel, not the toast — see the same call in PageFrame.tsx.
       showToast(`${updateAvailable ? "Update & Restart" : "Restart Frizz"} failed`)
     }
@@ -601,7 +616,7 @@ export function useUpdateRestart() {
     quiet: updateAvailable && status?.prepareProgress === true,
     shownError,
     outcome,
-    dismiss: () => setDismissed(shownError),
+    dismiss: () => { updateSession.dismissed = shownError },
     run: updateAndRestart,
   }
 }
@@ -713,7 +728,11 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
     // PANEL_ARROW_GEOMETRY.markCentre points the arrow.
     //
     // On the rail the square is a full 40px with no trim, so the ring fits inside it and needs no margin.
-    <div className={control.preparing && placement === "row" ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    //
+    // On the rail the wrapper takes the button's hit area too (lib/railControls.ts RAIL_HIT_RELOAD): when
+    // there is nothing to install the button takes no pointer, and the popover saying so opens on the
+    // wrapper's hover, which would otherwise stop at the square.
+    <div className={placement === "rail" ? `relative ${RAIL_HIT_RELOAD}` : control.preparing ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <RestartActionButton
         update={control.update}
         busy={control.busy}
