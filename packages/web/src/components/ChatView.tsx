@@ -539,9 +539,6 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
 // trackpad momentum between discrete events, short enough that it never outlives the gesture itself.
 const READER_GESTURE_MS = 700
 
-// The longest the phone header's scroll to the top runs before it lands at the top in one step.
-const TRANSCRIPT_TOP_MAX_MS = 600
-
 // …and a press or a key ON A CONTROL in the transcript is not one. Done, Send answers, an option, a
 // question's text box: each starts the very changes the tail follow exists to absorb — the card folding
 // into its message, the bubble, the Working row — and a click read as the reader taking the scroller
@@ -673,9 +670,10 @@ function prependPageLanded(anchor: PrependAnchor, rows: readonly { key: string }
 // One hold on the transcript's scroller (see claimScroller in VirtualizedThreadTranscript).
 type ScrollClaim = {
   // What tail-follow does while it holds: stand ASIDE for a hold that is putting the reader somewhere, since
-  // the height it would reconcile against is in transit, or PIN the reader to the tail for one taking them there.
-  // A move to the tail ends an ASIDE hold and leaves a PIN one (releaseHoldsForTail).
-  tail: "aside" | "pin"
+  // the height it would reconcile against is in transit, or PIN the reader to the tail for one taking them there,
+  // or keep them at the TOP for one taking them there. A move to the tail leaves a PIN hold and ends any other
+  // (releaseHoldsForTail).
+  tail: "aside" | "pin" | "top"
   // Stops the hold: its frames, its listeners, and whatever it set on the scroller. Run once, by whichever
   // comes first: the hold letting go, a newer claim, a move to the tail, or the unmount.
   end: () => void
@@ -1429,10 +1427,14 @@ function VirtualizedThreadTranscript({
   // passes it by for the page, and macOS rubber-banded the whole app with every one (up to 8px down and
   // back, replayed wheel events in headless Chromium, 2026-11-27).
   // A new gesture ends the hold at once: a touch, a press, or a wheel that turns or picks up again.
-  const holdAgainstMomentum = useCallback((scroller: HTMLElement) => {
+  // The phone header's jump to the top is the same at the other end, but for two things. A wheel that turns
+  // can only be on its way up, where there is nowhere to go, so it ends nothing. And what the virtualizer saved
+  // up meanwhile goes with the hold (jumpToTop says why): a fling's last frame off the top has it measure rows
+  // above the reader. `settled` runs once the hold has run out on its own.
+  const holdAgainstMomentum = useCallback((scroller: HTMLElement, end: "tail" | "top", settled?: () => void) => {
     let timer = 0
     const claim = claimScroller({
-      tail: "pin",
+      tail: end === "tail" ? "pin" : "top",
       end: () => {
         window.clearTimeout(timer)
         scroller.removeEventListener("wheel", onWheel)
@@ -1440,6 +1442,7 @@ function VirtualizedThreadTranscript({
         scroller.removeEventListener("pointerdown", release)
         scroller.style.overflowY = overflowY
         scroller.style.overscrollBehaviorY = overscrollBehaviorY
+        if (end === "top" && aliveRef.current) virtualizer.scrollToOffset(scroller.scrollTop, { behavior: "instant" })
       },
     })
     // Read once the claim is in: a hold from an earlier press has put back what it set.
@@ -1450,7 +1453,7 @@ function VirtualizedThreadTranscript({
     let lastDelta = Infinity
     const onWheel = (event: WheelEvent) => {
       const delta = Math.abs(event.deltaY)
-      if (event.deltaY > 0 || delta > lastDelta * 1.5 + 2) return release()
+      if ((end === "tail" && event.deltaY > 0) || delta > lastDelta * 1.5 + 2) return release()
       lastWheel = performance.now()
       lastDelta = delta
     }
@@ -1464,6 +1467,7 @@ function VirtualizedThreadTranscript({
       if (now - started >= JUMP_MOMENTUM_MAX_MS || (now - started >= JUMP_MOMENTUM_MIN_MS && now - lastWheel >= JUMP_MOMENTUM_QUIET_MS)) {
         readerScrollUntilRef.current = 0
         release()
+        settled?.()
       } else timer = window.setTimeout(check, 16)
     }
     scroller.style.overflowY = "hidden"
@@ -1472,7 +1476,7 @@ function VirtualizedThreadTranscript({
     scroller.addEventListener("touchstart", release, { passive: true })
     scroller.addEventListener("pointerdown", release, { passive: true })
     timer = window.setTimeout(check, 16)
-  }, [claimScroller, releaseClaim])
+  }, [claimScroller, releaseClaim, virtualizer])
 
   const requestEarlier = useCallback(() => {
     const scroller = transcriptRef.current
@@ -1697,7 +1701,7 @@ function VirtualizedThreadTranscript({
   // their own ways, said at each.
   const releaseHoldsForTail = useCallback(() => {
     const claim = claimRef.current
-    if (claim?.tail === "aside") releaseClaim(claim)
+    if (claim?.tail !== "pin") releaseClaim(claim)
     readerScrollUntilRef.current = 0
     followingTailRef.current = true
     setAtEnd(true)
@@ -1854,6 +1858,11 @@ function VirtualizedThreadTranscript({
     // position it is still correcting.
     const claim = claimRef.current
     if (claim?.tail === "aside") return
+    // The phone header's jump keeps them at the top, for the reason the tail's does below.
+    if (claim?.tail === "top") {
+      if (scroller.scrollTop > 0) virtualizer.scrollToOffset(0, { behavior: "instant" })
+      return
+    }
     // One taking the reader to the tail keeps them there. A scroller "Jump to latest" holds is not the
     // reader's to move (holdAgainstMomentum): what moves it is the momentum the jump interrupted, in the
     // frame before the hold reaches the compositor. That frame read as the reader leaving the tail and left
@@ -1904,7 +1913,7 @@ function VirtualizedThreadTranscript({
         openFolds: openFoldsRef.current,
       })
     }
-  }, [captureReaderAnchor, slug, transcriptRef])
+  }, [captureReaderAnchor, slug, transcriptRef, virtualizer])
 
   // OPENING A FOLD KEEPS THE PAGE WHERE IT WAS. The rows it stood for mount under the row above it, and a
   // reader at the tail is otherwise tail-follow's: the growth read as content arriving under them, the
@@ -2138,50 +2147,32 @@ function VirtualizedThreadTranscript({
     }
   }, [hasEarlier, loadingEarlier, readPrependAnchor, requestEarlier, syncTailFollow, transcriptRef, windowStart])
 
-  // THE PHONE HEADER'S TAP (lib/transcriptTop): the reader's own scroll to the top, eased over a few frames.
-  // It steps from where the scroller IS on each frame rather than gliding with `behavior: "smooth"`, because
-  // a row the virtualizer measures on the way up writes its own correction, and that write ended a native
-  // glide part way up. Its frames claim the scroller, which ends a hold still keeping the reader where the
-  // thread opened; a tap in the first second otherwise came straight back. Its own effect, on deps that never
-  // change, because the reader-intent effect above re-runs while a scroll is under way, and its cleanup cut
-  // this one off part way up. A finger on the transcript stops it.
-  useEffect(() => {
+  // THE PHONE HEADER'S TAP (lib/transcriptTop) takes the reader to the top of what is loaded at once, the way
+  // "Jump to latest" takes them to the tail, and outranks any hold in flight the same way. Their own move, so
+  // tail-follow leaves them there, and a trim of the window's head has no earlier place to put them back on.
+  // Through the virtualizer, never a bare `scrollTop`: on an iPhone it saves up the corrections for rows
+  // measured during a scroll and applies them 150ms after the scroll ends, and only `scrollToOffset` drops
+  // what is saved up. A scroll that climbed there over frames, measuring rows on the way, came back down by
+  // 2,158px on a 14,000px thread (iOS 27 Safari, 2026-11-30; mobileThreadTop.e2e.test.ts).
+  // It does not ask for an earlier page: one landing over a reader who has just asked for the top would put
+  // the top somewhere else. Their next touch there does, as any touch near the top does.
+  const jumpToTop = useCallback(() => {
     const scroller = transcriptRef.current
     if (!scroller) return
-    let claim: ScrollClaim | null = null
-    const scrollToTop = () => {
-      const started = performance.now()
-      let frame = 0
-      const own: ScrollClaim = claimScroller({ tail: "aside", end: () => cancelAnimationFrame(frame) })
-      claim = own
-      const step = () => {
-        if (!aliveRef.current || claimRef.current !== own) return
-        // The reader's own scroll, as a gesture's is (markReaderIntent), so tail-follow leaves it be.
-        readerMovedRef.current = true
-        readerInputAtRef.current = performance.now()
-        readerScrollUntilRef.current = readerInputAtRef.current + READER_GESTURE_MS
-        const top = scroller.scrollTop
-        if (top <= 1 || performance.now() - started >= TRANSCRIPT_TOP_MAX_MS) {
-          scroller.scrollTop = 0
-          releaseClaim(own)
-        } else {
-          scroller.scrollTop = Math.floor(top * 0.7)
-          frame = requestAnimationFrame(step)
-        }
-      }
-      step()
-    }
-    const stop = () => releaseClaim(claim)
-    scroller.addEventListener(TRANSCRIPT_TOP_EVENT, scrollToTop)
-    scroller.addEventListener("touchstart", stop, { passive: true })
-    scroller.addEventListener("wheel", stop, { passive: true })
-    return () => {
-      releaseClaim(claim)
-      scroller.removeEventListener(TRANSCRIPT_TOP_EVENT, scrollToTop)
-      scroller.removeEventListener("touchstart", stop)
-      scroller.removeEventListener("wheel", stop)
-    }
-  }, [claimScroller, releaseClaim, transcriptRef])
+    readerMovedRef.current = true
+    readerInputAtRef.current = performance.now()
+    readerAnchorRef.current = null
+    nearTopLoadArmedRef.current = false
+    followingTailRef.current = scroller.scrollHeight - scroller.clientHeight <= TAIL_FOLLOW_PX
+    setAtEnd(followingTailRef.current)
+    holdAgainstMomentum(scroller, "top", syncTailFollow)
+    virtualizer.scrollToOffset(0, { behavior: "instant" })
+  }, [holdAgainstMomentum, syncTailFollow, transcriptRef, virtualizer])
+  useEffect(() => {
+    const scroller = transcriptRef.current
+    scroller?.addEventListener(TRANSCRIPT_TOP_EVENT, jumpToTop)
+    return () => scroller?.removeEventListener(TRANSCRIPT_TOP_EVENT, jumpToTop)
+  }, [jumpToTop, transcriptRef])
 
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
@@ -2286,7 +2277,7 @@ function VirtualizedThreadTranscript({
           readerMovedRef.current = true
           tailHeightRef.current = -1
           const scroller = transcriptRef.current
-          if (scroller) holdAgainstMomentum(scroller)
+          if (scroller) holdAgainstMomentum(scroller, "tail")
           virtualizer.scrollToEnd({ behavior: "instant" })
         }}
       />

@@ -86,10 +86,15 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
       >
         <ArrowLeft size={21} strokeWidth={2.1} />
       </button>
-      {/* A tap on the title scrolls the conversation to its top: the status bar's tap, which iOS gives
-          only to the page's own scroll and never to this panel's (lib/transcriptTop). */}
-      <div data-mobile-thread-heading onClick={(e) => scrollTranscriptToTop(e.currentTarget)} className="min-w-0 flex-1 self-stretch flex flex-col justify-center pl-0.5 leading-[1.25]">
-        <div data-mobile-thread-title className="truncate text-[16.5px] font-semibold tracking-[-0.01em]" title={title}>{title}</div>
+      {/* A TAP ON THE TITLE TAKES THE CONVERSATION TO ITS TOP: the status bar's tap, which iOS gives only to the
+          page's own scroll and never to this panel's (lib/transcriptTop). A button over the words rather than
+          around them, so a screen reader hears the title and where the thread stands as text, then the button
+          by what it does. Last, so nothing in the words takes the tap from it: the project's square is
+          positioned, and stands over anything before it. It reaches the boxes of ← and ⋯ and no further, so its
+          focus ring clears the words and no part of either is under it. The desktop header has none: there a
+          press on the title renames the thread, and Home takes a focused conversation to its top. */}
+      <div className="relative min-w-0 flex-1 self-stretch flex flex-col justify-center pl-0.5 leading-[1.25]" title={title}>
+        <div data-mobile-thread-title className="truncate text-[16.5px] font-semibold tracking-[-0.01em]">{title}</div>
         <div data-mobile-thread-subtitle data-state={state} className="truncate text-[13px] text-muted">
           <span className={stateClass}>{MOBILE_STATE_WORD[state]}</span>
           {age && <> · {age}</>}
@@ -108,6 +113,13 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
           )}
           {modelEffort && <> · {modelEffort}</>}
         </div>
+        <button
+          type="button"
+          aria-label="Scroll to the top"
+          data-mobile-thread-heading
+          onClick={(e) => scrollTranscriptToTop(e.currentTarget)}
+          className="absolute inset-y-0 -inset-x-0.5 rounded-md outline-none focus-visible:inset-ring-1 focus-visible:inset-ring-focus-ink-60"
+        />
       </div>
       <button
         type="button"
