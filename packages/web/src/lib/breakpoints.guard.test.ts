@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { globSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
-import { THEME_BREAKPOINTS } from "./breakpoints.ts"
+import { compile } from "tailwindcss"
+import { STACKED_QUERY, THEME_BREAKPOINTS } from "./breakpoints.ts"
 
 // lib/breakpoints.ts is the app's one layout ladder, and styles.css's `@theme` is the same ladder for the
 // classes. Nothing but this file makes the two agree, and nothing but this file stops a class from
@@ -12,7 +13,9 @@ import { THEME_BREAKPOINTS } from "./breakpoints.ts"
 // ladder, in both places) rather than widening the scan.
 
 const src = fileURLToPath(new URL("..", import.meta.url))
-const stylesheets = ["styles.css", "theme.css"].map((file) => readFileSync(`${src}/${file}`, "utf8"))
+// Comments stripped: the ladder's header comment names declarations in prose, and a scan that read it would
+// take a sentence for a value.
+const stylesheets = ["styles.css", "theme.css"].map((file) => readFileSync(`${src}/${file}`, "utf8").replace(/\/\*[\s\S]*?\*\//g, ""))
 
 test("the stylesheet declares exactly the ladder lib/breakpoints.ts holds, at the same pixels", () => {
   const declared: Record<string, string> = {}
@@ -21,6 +24,28 @@ test("the stylesheet declares exactly the ladder lib/breakpoints.ts holds, at th
   }
   const expected = Object.fromEntries(Object.entries(THEME_BREAKPOINTS).map(([name, px]) => [name, `${px}px`]))
   assert.deepEqual(declared, expected, "each `--breakpoint-*` in @theme is a width in lib/breakpoints.ts THEME_BREAKPOINTS, and each of those is declared")
+})
+
+// The query a class compiles to, asked of Tailwind itself with the stylesheet's own declarations, so a
+// change to the ladder or to how Tailwind spells a breakpoint reaches the TypeScript that must agree.
+async function compiledQuery(candidate: string): Promise<string> {
+  const declarations = [...stylesheets.join("\n").matchAll(/--breakpoint-[\w-]+\s*:\s*[^;]+;/g)].map(([line]) => line)
+  const compiler = await compile(`@theme {\n${declarations.join("\n")}\n}\n@tailwind utilities;`)
+  const query = /@media ([^{]+?)\s*\{/.exec(compiler.build([candidate]))?.[1]
+  assert.ok(query, `Tailwind compiled no media query for ${candidate}`)
+  return query
+}
+
+test("STACKED_QUERY is exactly the query `max-columns:` compiles to", async () => {
+  assert.equal(await compiledQuery("max-columns:hidden"), STACKED_QUERY)
+})
+
+// A drawer is a modal where the layout is stacked, and nowhere else: until 2026-11-30 its query was a
+// separate `(max-width: 800px)`, so a window exactly 800 wide drew the two columns AND a modal drawer.
+test("a drawer turns modal at the stacked band's own line, not a width of its own", () => {
+  const sheet = readFileSync(`${src}/components/ui/Sheet.tsx`, "utf8")
+  const built = /const NARROW_DRAWER_QUERY = (`[^`]*`)/.exec(sheet)?.[1]
+  assert.equal(built, "`${STACKED_QUERY}, ${PHONE_LANDSCAPE_QUERY}`", "ui/Sheet.tsx builds NARROW_DRAWER_QUERY from STACKED_QUERY and the sideways phone")
 })
 
 // A viewport width written into a class: `max-[800px]:`, `min-[1200px]:`, or an arbitrary

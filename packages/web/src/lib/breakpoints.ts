@@ -49,6 +49,11 @@ export const HEADER_ROW_MIN_PX = 640
  * and a different question from the phone's (lib/mobile.ts).
  */
 export const COLUMNS_MIN_PX = 800
+/**
+ * The stacked band as a query, spelled the way Tailwind compiles `max-columns:` (range syntax, so 800
+ * itself is NOT in it). breakpoints.guard.test.ts compiles `max-columns:` and fails if the two differ.
+ */
+export const STACKED_QUERY = `(width < ${COLUMNS_MIN_PX}px)`
 
 /**
  * WHERE THE PAGE BECOMES TWO COLUMNS. Below this /full is one thread column at the drawer's own width;

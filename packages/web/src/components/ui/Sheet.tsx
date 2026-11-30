@@ -5,7 +5,7 @@ import { store, markDrawerClosing, removeDrawerAfterExit } from "../../store.ts"
 import { registerDrawerClose } from "../../lib/overlays.ts"
 import { useBackClosesLayer } from "../../lib/backDismiss.ts"
 import { useIsMobile } from "../../lib/mobile.ts"
-import { COLUMNS_MIN_PX, PHONE_LANDSCAPE_QUERY } from "../../lib/breakpoints.ts"
+import { PHONE_LANDSCAPE_QUERY, STACKED_QUERY } from "../../lib/breakpoints.ts"
 import { drawerZ } from "../../lib/layers.ts"
 import {
   SHEET_CLOSE_MS,
@@ -45,10 +45,12 @@ export function useIsTopDrawer(id: number): boolean {
 // Where a drawer is a modal (the comment at the top of this file). A PHONE HELD SIDEWAYS IS NARROW TOO,
 // whatever its width: its sheet is the whole screen (styles.css, the phone's sheet rule), so it takes the
 // same modal dialog and the same lock.
-// The width is the ladder's `columns` line (lib/breakpoints.ts), with one pixel of difference kept as it
-// was: `max-width` includes 800 itself, where `max-columns:` (`width < 800px`) stops at 799, so a window
-// exactly 800 wide lays the sidebar beside the workpane and still opens a drawer as a modal.
-const NARROW_DRAWER_QUERY = `(max-width: ${COLUMNS_MIN_PX}px), ${PHONE_LANDSCAPE_QUERY}`
+// The width is the stacked band itself, STACKED_QUERY in lib/breakpoints.ts, the query `max-columns:`
+// compiles to. Until 2026-11-30 it was a separate `(max-width: 800px)`, which includes 800 where
+// `max-columns:` (`width < 800px`) stops at 799, so a window exactly 800 wide laid the sidebar beside
+// the workpane and still opened every drawer as a modal, scroll lock and all. One query now answers
+// both, and breakpoints.guard.test.ts fails if this line spells a width of its own again.
+const NARROW_DRAWER_QUERY = `${STACKED_QUERY}, ${PHONE_LANDSCAPE_QUERY}`
 
 export function useNarrowDrawer(): boolean {
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(NARROW_DRAWER_QUERY).matches)
