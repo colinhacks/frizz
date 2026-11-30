@@ -5,6 +5,7 @@ import { Link } from "react-router"
 import { rpc } from "../api/rpc.ts"
 import { projectHref } from "../lib/base-path.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
+import { readProjectsListMirror, writeProjectsListMirror } from "../lib/projectIconSeen.ts"
 import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 
@@ -44,7 +45,15 @@ export function ProjectCrumb({
   /** owner/repo when the origin is github.com: the menu's way out to the repo. */
   githubRepo: string | null
 }) {
-  const list = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const list = useQuery({
+    queryKey: ["projectsList"],
+    queryFn: async () => {
+      const projects = await rpc.projectsList()
+      writeProjectsListMirror(projects)
+      return projects
+    },
+    placeholderData: readProjectsListMirror,
+  })
   const projects = (list.data ?? []).filter((project) => !project.stale)
   const current = currentSlug ? list.data?.find((project) => project.slug === currentSlug) : undefined
   const label = current?.name ?? name

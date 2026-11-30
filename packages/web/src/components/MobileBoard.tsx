@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { useParams } from "react-router"
-import { useQuery } from "@tanstack/react-query"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openThread, store } from "../store.ts"
@@ -23,7 +22,7 @@ import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
-import { homeDirOf, MobileProjectRows, useProjectCounts } from "./MobileProjectRows.tsx"
+import { homeDirOf, MobileProjectRows, useProjectCounts, useProjectsList } from "./MobileProjectRows.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
@@ -708,14 +707,18 @@ export function MobileBoard() {
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
         }}
       >
-        {statusView && !allDone ? (
+        {/* Mounted across tab switches, like the desktop rail in RootLayout: hiding it instead of tearing it
+            down keeps every project square and its decoded icon in the DOM as you move between Queue, Working,
+            Pinned and Projects. */}
+        <div className={onProjects ? "contents" : "hidden"}>
+          <ProjectsTab active={onProjects} current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
+        </div>
+        {onProjects ? null : statusView && !allDone ? (
           // A `/status/<name>` URL is a real route on both shells; answering it with the queue would be
           // the wrong list with nothing saying so. Same component the workpane renders.
           <div className="flex min-h-0 flex-1 flex-col">
             <StatusListView status={statusView} />
           </div>
-        ) : onProjects ? (
-          <ProjectsTab current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
         ) : !board ? (
           <EmptyBand label="Loading…" />
         ) : allDone ? (
@@ -809,9 +812,9 @@ export function MobileBoard() {
  * that project's board on its Queue, All projects the Console's; the checked one goes back to this
  * board's Queue rather than reloading it.
  */
-function ProjectsTab({ current, onPickCurrent }: { current: PhoneScope | undefined; onPickCurrent: () => void }) {
-  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
-  const counts = useProjectCounts()
+function ProjectsTab({ active, current, onPickCurrent }: { active: boolean; current: PhoneScope | undefined; onPickCurrent: () => void }) {
+  const registry = useProjectsList()
+  const counts = useProjectCounts(active)
   if (!registry.data) return <EmptyBand label={registry.error ? `Could not read the project registry: ${String(registry.error)}` : "Loading…"} />
   return <MobileProjectRows projects={registry.data} home={homeDirOf(registry.data)} counts={counts.data} current={current} onPickCurrent={onPickCurrent} />
 }
