@@ -6,19 +6,16 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
 
-// AMERICAN ENGLISH, HELD AS A RATCHET. The comments and docs here mix British and American spellings
-// (2026-11-30, in packages/web/src + packages/server/src: ~230 "colour" to 1,000+ "color", 127 "centred"
-// to 54 "centered"). Most of that text is written by agents, and an agent that reads British forms writes
-// them, so the drift feeds itself. A sweep would conflict with every agent landing on `main` at once, so
-// this guard holds the line instead of moving it (AGENTS.md § "Spelling: American English"):
+// AMERICAN ENGLISH IN COPY. The comments and docs here mix British and American spellings (2026-11-30,
+// in packages/web/src + packages/server/src: ~230 "colour" to 1,000+ "color", 127 "centred" to 54
+// "centered"). Most of that text is written by agents, and an agent that reads British forms writes them,
+// so the drift feeds itself (AGENTS.md § "Spelling: American English").
 //
-//   1. COPY IS HELD AT ZERO. A string literal or JSX text in shipped source, and every line of a doc page
-//      (README, docs/, a skill), is something a person or a worker reads. No British spelling there.
-//   2. EVERYTHING ELSE IS A RATCHET. Each file's count may not rise above american-spelling.baseline.json,
-//      and a file missing from it must have none. Lowering a count needs nothing; regenerate the baseline
-//      when you want the lower number held:
-//
-//        FRIZZ_SPELLING_BASELINE=write nub --test scripts/american-spelling.guard.test.mjs
+// COPY IS HELD AT ZERO: a string literal or JSX text in shipped source, the plugin manifests, and every
+// line of a doc page (README, docs/, a skill, AGENTS.md) is something a person or a worker reads. No
+// British spelling there. Comments are not held. AGENTS.md asks for American spelling in new ones, but a
+// per-file count over them would have failed 14 of the 77 commits on main from 2026-11-23 to 2026-11-30,
+// most often on a file that was only moved or split.
 //
 // The scan reads the working tree (tracked files plus untracked ones git does not ignore), so a new file
 // fails here before it is committed. A hit is a whole word: a name (`bgColour`, `CATALOGUE`, `--colour-x`,
@@ -31,7 +28,6 @@ import ts from "typescript"
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const SELF = "scripts/american-spelling.guard.test.mjs"
-const BASELINE = "scripts/american-spelling.baseline.json"
 
 // ── The words ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -86,8 +82,9 @@ export function britishWords(text) {
 
 // ── What is copy ───────────────────────────────────────────────────────────────────────────────────
 
-// Doc pages: every line is read by a person or a worker.
-const COPY_DOCS = [/^README\.md$/, /^FRIZZ\.md$/, /^docs\/.*\.md$/, /^packages\/[^/]+\/README\.md$/, /^site\/docs\/.*\.html$/, /^cc-worker\/skills\/.*\.md$/, /^\.agents\/skills\/.*\.md$/]
+// Doc pages: every line is read by a person or a worker. AGENTS.md is the page every agent here reads
+// first, so it is where a British form is copied from most.
+const COPY_DOCS = [/^README\.md$/, /^FRIZZ\.md$/, /^AGENTS(?:\.local)?\.md$/, /^docs\/.*\.md$/, /^packages\/[^/]+\/README\.md$/, /^site\/docs\/.*\.html$/, /^cc-worker\/skills\/.*\.md$/, /^\.agents\/skills\/.*\.md$/]
 // Shipped source, whose string literals and JSX text are copy: UI text, errors, CLI output, logs an
 // operator reads, and everything the server and the worker plugin send to a worker. Not tests, fixtures,
 // or the `_live_` / `_stress_` harnesses, whose strings are test data.
@@ -95,7 +92,7 @@ const COPY_SOURCE = /^(?:src|packages\/(?:web|server|shared|rpc|registrar|relay)
 const NOT_SHIPPED = /(?:\.test\.|\.e2e\.|-fixtures?\.|\.fixtures\/|\/fixtures\/|\/_live_|\/_stress_|-mockup-kit\.)/
 
 // The plugin manifests: their descriptions are what a person installing the plugin reads. Named one by
-// one, because the scan reads no other JSON (lockfiles, the baseline, fixtures).
+// one, because the scan reads no other JSON (lockfiles, fixtures).
 const COPY_MANIFESTS = [".claude-plugin/marketplace.json", "cc-worker/.claude-plugin/plugin.json"]
 
 const isCopyDoc = (file) => COPY_MANIFESTS.includes(file) || COPY_DOCS.some((pattern) => pattern.test(file))
@@ -145,37 +142,27 @@ const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclud
 const allowed = (file, word) => ALLOW.some((entry) => entry.file === file && entry.word.toLowerCase() === word.toLowerCase())
 
 function scan() {
-  const counts = {}
   const copy = []
   for (const file of files) {
-    const text = fs.readFileSync(path.join(root, file), "utf8")
-    const words = britishWords(text).filter(({ word }) => !allowed(file, word))
-    if (words.length > 0) counts[file] = words.length
     if (isCopyDoc(file)) {
-      for (const { word, index } of words) copy.push(`${file}:${text.slice(0, index).split("\n").length}  ${word}`)
+      const text = fs.readFileSync(path.join(root, file), "utf8")
+      for (const { word, index } of britishWords(text)) if (!allowed(file, word)) copy.push(`${file}:${text.slice(0, index).split("\n").length}  ${word}`)
     } else if (isCopySource(file)) {
+      const text = fs.readFileSync(path.join(root, file), "utf8")
       for (const { word, line } of copyHits(file, text)) if (!allowed(file, word)) copy.push(`${file}:${line}  ${word}`)
     }
   }
-  return { counts, copy }
+  return copy
 }
 
-const { counts, copy } = scan()
-
-if (process.env.FRIZZ_SPELLING_BASELINE === "write") {
-  fs.writeFileSync(path.join(root, BASELINE), `${JSON.stringify(counts, null, 2)}\n`)
-  const total = Object.values(counts).reduce((sum, n) => sum + n, 0)
-  console.log(`wrote ${BASELINE}: ${total} British spellings in ${Object.keys(counts).length} files`)
-}
-
-const baseline = JSON.parse(fs.readFileSync(path.join(root, BASELINE), "utf8"))
+const copy = scan()
 
 test("the scan sees the tree it is meant to guard", () => {
   assert.ok(files.length > 1000, `only ${files.length} files matched — the listing has stopped finding the tree`)
-  for (const known of ["AGENTS.md", "README.md", "packages/web/src/styles.css", "packages/server/src/workerPrompt.ts", "cc-worker/lib/frizz-tools.mjs"]) {
+  for (const known of ["AGENTS.md", "README.md", "FRIZZ.md", "packages/server/src/workerPrompt.ts", "cc-worker/lib/frizz-tools.mjs"]) {
     assert.ok(files.includes(known), `${known} must be scanned`)
+    assert.ok(isCopyDoc(known) || isCopySource(known), `${known} must be read as copy`)
   }
-  assert.ok(files.some(isCopyDoc) && files.some(isCopySource), "no file was read as copy")
   for (const entry of ALLOW) assert.ok(entry.why, `the allowlist entry for ${entry.file} needs its reason`)
 })
 
@@ -185,8 +172,7 @@ test("the matcher counts British prose and leaves names, values and American for
   assert.deepEqual(words("a colour-coded row, the model catalogue."), ["colour", "catalogue"])
   // Identifiers, paths and properties.
   assert.deepEqual(words("const x = CATALOGUE; bgColour; --colour-x; scripts/pin-bump/codex-catalogue.mjs; md-task-centred; a.centre; colour_x"), [])
-  // A lowercase name is indistinguishable from the word, so it counts toward the ratchet. Nobody has to
-  // rename it; the count only keeps a new one from arriving.
+  // A lowercase name is indistinguishable from the word. Outside a string or a doc page it is never read.
   assert.deepEqual(words("const colourless = 1"), ["colourless"])
   // A quoted word alone is copy as often as it is a value (a label, a title), so it counts.
   assert.deepEqual(words(`{ label: "Colour" }; title='Behaviour'; state = \`centred\``), ["Colour", "Behaviour", "centred"])
@@ -221,11 +207,4 @@ test("the plugin manifests are scanned as copy, and no other JSON is", () => {
 
 test("copy carries no British spelling", () => {
   assert.deepEqual(copy, [], "user-visible copy is American English (AGENTS.md § Spelling): fix the word, or add an ALLOW entry with its reason if it is a quotation or a third-party name")
-})
-
-test("no file has more British spellings than its baseline", () => {
-  const rose = Object.entries(counts)
-    .filter(([file, n]) => n > (baseline[file] ?? 0))
-    .map(([file, n]) => `${file}: ${n} (baseline ${baseline[file] ?? 0}) — ${[...new Set(britishWords(fs.readFileSync(path.join(root, file), "utf8")).map(({ word }) => word.toLowerCase()))].join(", ")}`)
-  assert.deepEqual(rose, [], "write new text in American English (AGENTS.md § Spelling). Existing British words may stay; only the count is held")
 })
