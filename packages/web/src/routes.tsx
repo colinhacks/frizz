@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from "react"
 import { useSnapshot } from "valtio"
-import { useQuery } from "@tanstack/react-query"
 import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useParams, useRevalidator, useRouteError } from "react-router"
 import { App } from "./App.tsx"
 import { RootErrorPage } from "./components/ErrorBoundary.tsx"
@@ -10,17 +9,16 @@ import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
 import { applyPath, registerNavigate, threadParam } from "./lib/router.ts"
-import { CONSOLE_PATH, innerPath, isConsolePath } from "./lib/base-path.ts"
-import { parseStandaloneThreadPath } from "./lib/standaloneThreadRoute.ts"
+import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
-import { useProjectRailVisible } from "./lib/projectRail.ts"
+import { useProjectRailOnPage, useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useIsMobile } from "./lib/mobile.ts"
 import { phoneHome, rememberedPhoneScope } from "./lib/phoneScope.ts"
-import { rpc } from "./api/rpc.ts"
+import { useProjectsList } from "./lib/projectsQueries.ts"
 
 // THE ROUTE TREE — and, more to the point, the LAYOUT that outlives a navigation.
 //
@@ -57,16 +55,10 @@ function RootLayout() {
   // 57px lane of nothing down the left of every board. A hidden rail has to be gone from the layout,
   // not merely invisible in it.
   const railOn = useProjectRailVisible()
-  const { pathname, search } = useLocation()
-  // THE GRID IS THE RAIL, LARGER: every project's square with its queue badge (ProjectGrid). A column of
-  // the same squares beside it says everything twice, so on `/` the rail is hidden — mounted still, so
-  // leaving the grid does not rebuild it — and the page takes no inset for it. (`/?thread=<slug>` is the
-  // launching project's board, not the grid: RootRoute.)
-  const onGrid = pathname === "/" && threadParam(search) === null
-  // A phone's thread page has no rail either, as it had none when it was a route of its own (BoardRoute).
-  const isMobile = useIsMobile()
-  const onThreadPage = isMobile && !isConsolePath(pathname) && parseStandaloneThreadPath(innerPath(pathname)) !== null
-  const railVisible = railOn && !onGrid && !onThreadPage
+  // THE GRID IS THE RAIL, LARGER, and a phone's thread page has none: on both the rail stays mounted,
+  // so leaving the page does not rebuild it, but hidden, and the page takes no inset for it. Which pages
+  // those are is lib/projectRail.ts `routeShowsRail`, the same answer the rail's own foot reads.
+  const railVisible = useProjectRailOnPage()
   return (
     <TooltipProvider>
       {/* Outside the <Outlet/> on purpose: this is the element that must survive the navigation.
@@ -74,7 +66,7 @@ function RootLayout() {
           you are in, so it is off unless asked for. Hidden, the way back is the status bar's home
           crumb (StatusRow's home button), which costs a click exactly when you meant to switch. */}
       {railOn ? (
-        <div className={onGrid || onThreadPage ? "hidden" : "contents"}>
+        <div className={railVisible ? "contents" : "hidden"}>
           <ProjectRail />
         </div>
       ) : null}
@@ -239,7 +231,7 @@ function GridRoute() {
  * project removed since it was remembered falls back instead of opening a board that is not there.
  */
 function PhoneHome() {
-  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const registry = useProjectsList()
   const [remembered] = useState(rememberedPhoneScope)
   if (registry.data === undefined && !registry.isError) return null
   const to = registry.data ? phoneHome(registry.data, remembered) : null
@@ -301,7 +293,7 @@ function ConsoleRoute() {
   // for that, through PROJECTS_HREF so the kept home becomes the grid and a bare `/` does not forward back
   // here. The registry's own list, not the Console's open projects: a project the server has not opened
   // yet is still a project.
-  const registry = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const registry = useProjectsList()
   if (registry.data?.length === 0) return <Navigate to={PROJECTS_HREF} replace />
   if (!ready) return null
   return <App key="@console" />
@@ -338,7 +330,7 @@ function useRegisterNavigate(): void {
 /**
  * A phone's full-screen page for a thread. Inside the layout since 2026-11-11, when a desktop's thread
  * path became the board's (BoardRoute): the layout registers the navigator and mounts the page hosts, and
- * draws no project rail here (RootLayout `onThreadPage`).
+ * draws no project rail here (lib/projectRail.ts `routeShowsRail`).
  */
 function ThreadPageRoute() {
   const { thread, slug } = useParams()

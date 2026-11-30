@@ -1,5 +1,6 @@
 import type { FrizzSupervisorStatus } from "./restart.ts"
 import { navigate } from "../lib/navigation.ts"
+import { forgetProjectIcons } from "../lib/projectIconSeen.ts"
 
 // ── "Sign out this device" ─────────────────────────────────────────────────────────────────────────────
 // Ends the remote-access session of the browser that asks, and no other. The supervisor reads the id
@@ -59,7 +60,11 @@ export async function signOutThisDevice(fetcher: typeof fetch = fetch): Promise<
  * Where a signed-out browser goes: the root, which the supervisor now answers with the same
  * "needs a current access link" page any visitor without a session gets. `replace`, so Back cannot
  * return to a board this browser can no longer load.
+ *
+ * The project icons this browser kept go first (lib/projectIconSeen.ts): a device that has signed out
+ * keeps no picture of the machine's projects, on an origin whose name may later serve another board.
  */
 export function leaveAfterSignOut(go: typeof navigate = navigate): void {
+  forgetProjectIcons()
   go("/", { replace: true, reason: "this device signed out" })
 }

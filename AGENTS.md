@@ -254,8 +254,10 @@ global copy of the same name, or they drift and the agent lists it twice.
 
 Prefer Nub over direct `node`, `npm`, `npx`, `pnpm`, `yarn`, `tsx`, or `ts-node` commands. Run
 JavaScript and TypeScript files with `nub <file>`, package scripts with `nub run <script>`, installed
-CLIs with `nubx <tool>`, tests with `nub --test`, and installs with `nub install`. Nub transpiles
-TypeScript but does not typecheck it, so keep `tsc --noEmit` and project typecheck gates separate.
+CLIs with `nubx <tool>`, tests with `nub run test` (one file: `nub run test <file>`), and installs
+with `nub install`. A bare `nub --test` runs whatever node's default patterns match instead of the
+suite's globs, and skips the suite's completeness guard. Nub transpiles TypeScript but does not
+typecheck it, so keep `tsc --noEmit` and project typecheck gates separate.
 
 # Agent completion invariant
 
