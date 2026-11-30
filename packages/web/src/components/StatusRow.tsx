@@ -1,4 +1,4 @@
-import { House, Settings as SettingsIcon } from "lucide-react"
+import { ArrowUpRight, House, Settings as SettingsIcon } from "lucide-react"
 import { Link } from "react-router"
 import { store } from "../store.ts"
 import { useBoard } from "../hooks.ts"
@@ -10,6 +10,7 @@ import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
 import { ProjectCrumb } from "./ProjectCrumb.tsx"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { GithubTrigger } from "./GithubTrigger.tsx"
+import { useProjectRailShowing } from "../lib/projectRail.ts"
 
 // THE STATUS ROW — one loose line along the TOP OF THE PROMPT BOX: where you are at the left, the
 // controls at the right.
@@ -33,6 +34,24 @@ import { GithubTrigger } from "./GithubTrigger.tsx"
 // and this project as a dropdown that switches to any other (ProjectCrumb.tsx, which also carries the
 // repo link the right end used to be) — and the right end is the row's controls: reload, the GitHub
 // picker's door (GithubTrigger.tsx), and settings last, in the corner.
+//
+// WHILE THE PROJECT RAIL SHOWS, THE RAIL HOLDS NAVIGATION AND THE ROW SAYS WHERE YOU ARE (2026-11-30):
+//
+//   frizz ↗                                                                          GitHub
+//
+// The gear and reload moved to the rail's foot (ProjectRail.tsx RailFoot), because this row rides a column
+// that centres and resizes with the window and the pane, so a gear at its right end was never in the same
+// place twice. The crumb stopped being a switcher: the rail beside it is one, every project a click away,
+// and two switchers a few hundred px apart said the same thing twice with no reason to pick either. So the
+// left end is the project's NAME, plain, which still says where the prompt box below sends a thread, and
+// on a github.com origin it is the link to the repo that used to be the crumb menu's last row (RailCrumb).
+// The house and its slash went too: the rail's own house stands at the top of the same column. On the
+// Console the left end reads "All projects", the page the rail's house does not mark, so the row keeps
+// its height on both pages and the prompt box does not jump when the rail is turned on.
+//
+// WHERE THE RAIL DOES NOT SHOW — turned off (its default), under 800px, a phone — nothing above changes:
+// the house, the crumb as a switcher, reload and the gear all stay here, so navigation is never gone.
+// lib/projectRail.ts useProjectRailShowing is the one answer both the rail and this row read.
 //
 // NOTHING HERE DEPENDS ON THE SELECTED MODEL. The usage gauge and the MCP plug rode this row until 2026-11-06,
 // when they moved beside the model chip they answer to (AgentMarks.tsx).
@@ -70,17 +89,26 @@ import { GithubTrigger } from "./GithubTrigger.tsx"
  * very different trees — the sidebar column and the fresh-project centered box — and the second one
  * (FirstTaskView) subscribes to no store state of its own. valtio's useSnapshot tracks the properties
  * actually READ, so this re-renders on a board change and on nothing else.
+ *
+ * `railShown` overrides the live answer, for a static render (StatusRow.test.ts) and the fixture, which
+ * have no window to measure. The app never passes it.
  */
-export function StatusRow({ onConsole = false }: { onConsole?: boolean } = {}) {
+export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolean; railShown?: boolean } = {}) {
+  const live = useProjectRailShowing()
+  const rail = railShown ?? live
   return (
     <div
       data-status-row
+      data-rail-shown={rail || undefined}
       // `mb-2.5` is the only thing holding the row off the prompt box, and the row carries no padding
       // of its own: it is flush with the composer's border on both sides, so the column reads as one
       // block rather than a strip parked above a box.
-      className="mb-2.5 flex min-w-0 items-center gap-3 text-[12px]"
+      //
+      // `h-6` holds the row at its icons' 24px when the rail has taken them and the left end is a line of
+      // text: without it the row shrank by 6px and the prompt box below moved with the setting.
+      className="mb-2.5 flex h-6 min-w-0 items-center gap-3 text-[12px]"
     >
-      {onConsole ? <HomeLink /> : <Breadcrumb />}
+      {rail ? <RailCrumb onConsole={onConsole} /> : onConsole ? <HomeLink /> : <Breadcrumb />}
       {/* THE ICONS, right-justified, with settings in the corner. Each is shrink-0, so the crumb gives way
           before any of them does. */}
       <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -88,42 +116,105 @@ export function StatusRow({ onConsole = false }: { onConsole?: boolean } = {}) {
             the gap collapses and the row stays even. */}
         {/* A runtime the board opened without ("Open Frizz now"), still downloading: nothing otherwise. */}
         <RuntimeDownloadChips />
-        <RestartFrizzButton />
+        {/* At the rail's foot while the rail shows (ProjectRail.tsx RailFoot): never in both places. */}
+        {!rail && <RestartFrizzButton />}
         {/* Not on the Console: the picker it opens is one project's, mounted by that project's page. */}
         {!onConsole && <GithubTrigger />}
-        <button
-          type="button"
-          aria-label="Settings"
-          title="Settings"
-          className={STATUS_ROW_ACTION}
-          onClick={() => (store.showSettings = true)}
-        >
-          <SettingsIcon size={STATUS_ROW_ICON} aria-hidden="true" />
-        </button>
+        {!rail && (
+          <button
+            type="button"
+            aria-label="Settings"
+            title="Settings"
+            className={STATUS_ROW_ACTION}
+            onClick={() => (store.showSettings = true)}
+          >
+            <SettingsIcon size={STATUS_ROW_ICON} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </div>
   )
 }
 
-/** The way out and this project, as a dropdown: a project board's alone (above). */
-function Breadcrumb() {
+/** The project's name, read off the board: its own, or the repo half of its label. Null until one arrives. */
+function useProjectName(): { name: string | null; identity: ReturnType<typeof projectIdentity> } {
   const board = useBoard()
   // A missing board is not evidence that this project is named "frizz". Keep the crumb neutral until a
   // board keyframe supplies an actual name; reconnects retain their adopted board.
   const identity = projectIdentity(board)
-  // Host-STRICT: the board carries `githubRepo` only when the origin remote is github.com (see
-  // BoardSnapshot), which is exactly the case where a link to github.com is a right destination. The
-  // display label alone cannot decide this — a GitLab origin yields an owner/repo there too.
-  const githubRepo = board?.githubRepo ?? null
-
-  // The crumb reads the project's own name — owner/repo is the repo, not the project, and lives in the
-  // crumb's menu — falling back to the repo half of the label for a board that predates `projectName`.
+  // The crumb reads the project's own name — owner/repo is the repo, not the project — falling back to the
+  // repo half of the label for a board that predates `projectName`.
   const name =
     identity.state === "verified"
       ? board?.projectName?.trim() || identity.repo
       : identity.state === "local"
         ? identity.name
         : null
+  return { name, identity }
+}
+
+/**
+ * The row's left end while the rail shows: where the prompt box sends a thread, as words, not a control.
+ *
+ * On a github.com origin the name is the way to the repo, which was the last row of the crumb's menu: the
+ * menu is gone here, and the name is where that link reads least surprising — the project, opening its
+ * own repository. The arrow says so: muted at rest, as the GitHub picker's repo link wears it
+ * (GithubPickerModal.tsx RepoLink), and the underline comes with the pointer. With no github.com origin
+ * there is nowhere honest to send it (a GitLab owner/repo has a label but no `githubRepo`), so the name is
+ * plain text and takes no pointer at all.
+ *
+ * The name keeps the crumb's weight and tone, so turning the rail on swaps the chevron for an arrow and
+ * nothing else about how the project is named.
+ */
+function RailCrumb({ onConsole }: { onConsole: boolean }) {
+  const board = useBoard()
+  const { name, identity } = useProjectName()
+  // Host-STRICT, as Breadcrumb's: only a github.com origin is a right destination for a link to github.com.
+  const githubRepo = board?.githubRepo ?? null
+  if (onConsole) {
+    return <span data-rail-crumb="" className="min-w-0 truncate font-semibold text-fg/90">All projects</span>
+  }
+  return (
+    <span
+      data-rail-crumb=""
+      className="flex min-w-0 items-center"
+      data-project-identity-state={identity.state}
+      aria-busy={identity.state === "loading" || undefined}
+    >
+      {name === null ? (
+        <span className="identity-placeholder w-24" aria-hidden="true" />
+      ) : githubRepo ? (
+        // `items-baseline` so the arrow can stand on the name's cap band: `self-baseline` and the
+        // browser-computed `0.5em - 0.5cap` put a symmetric 1em glyph's ink there in any font (STATUS_ROW_CRUMB_CHEVRON
+        // does the same). The arrow paints 10 of its 24 units, centred, so `-mx-[0.29em]` collapses its box onto
+        // its ink and the `gap-1` is 4px of INK between the name and the arrow — RepoLink's numbers.
+        <a
+          href={`https://github.com/${githubRepo}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`Open ${githubRepo} on GitHub`}
+          aria-label={`${name}: open ${githubRepo} on GitHub`}
+          data-rail-crumb-github=""
+          className="group flex min-w-0 items-baseline gap-1 rounded-sm font-semibold text-fg/90 no-underline outline-none transition-colors hover:text-fg focus-visible:text-fg focus-visible:ring-1 focus-visible:ring-border-strong"
+        >
+          <span className="min-w-0 truncate underline-offset-2 group-hover:underline group-focus-visible:underline">{name}</span>
+          <ArrowUpRight aria-hidden="true" className="-mx-[0.29em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] text-muted-70 transition-colors group-hover:text-fg group-focus-visible:text-fg" />
+        </a>
+      ) : (
+        <span className="min-w-0 truncate font-semibold text-fg/90">{name}</span>
+      )}
+    </span>
+  )
+}
+
+/** The way out and this project, as a dropdown: a project board's alone (above). */
+function Breadcrumb() {
+  const board = useBoard()
+  const { name, identity } = useProjectName()
+  // Host-STRICT: the board carries `githubRepo` only when the origin remote is github.com (see
+  // BoardSnapshot), which is exactly the case where a link to github.com is a right destination. The
+  // display label alone cannot decide this — a GitLab origin yields an owner/repo there too.
+  const githubRepo = board?.githubRepo ?? null
   // The launching project is served unprefixed, so its path names no slug; the board carries it.
   const currentSlug = board?.projectSlug ?? projectSlug()
 

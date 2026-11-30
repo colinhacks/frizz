@@ -20,6 +20,7 @@ import {
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { showToast, store } from "../store.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
+import { RAIL_ACTION, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
@@ -84,6 +85,10 @@ const undoneCopy = (rejected: string, version: string | undefined) =>
 // corner chrome, and would still push it across the sidebar now. (The stacked layout, where the sidebar
 // is the page's full width, is the one place it has to slide back: anchoredPanelPlacement.)
 //
+// AT THE PROJECT RAIL'S FOOT (from 2026-11-30, while the rail shows) the button stands at the bottom of the
+// window, so its panels open to its RIGHT, out over the page, and hang upward from an arrow on its left
+// edge (rightPanelPlacement, PANEL_ARROW_RIGHT). Everything below about the row's arrow is the row's.
+//
 // BOTH PANELS ARE PORTALED TO <body> (AnchoredPanel, below), at the anchored-popover tier. They were
 // `absolute z-50` inside the status row until 2026-10-30, on the belief that z-50 was a root-level z
 // there. It was not: the sidebar column is `position: sticky`, and a sticky box is a stacking context of
@@ -132,6 +137,20 @@ const PANEL_DROP = "0.65rem"
 // moves. `nub scripts/shot.mjs http://localhost:<vite>/restart-frizz-button-fixture.html?failure
 // out.png --clip=.rotate-45 --pad=18 --dsf=8` is the crop that shows the join.
 const PANEL_ARROW = "absolute -top-[7px] left-4 h-3 w-3 translate-x-[var(--panel-shift,0px)] rotate-45 border-l border-t bg-elevated"
+
+// THE RAIL'S ARROW: the same tent turned to point LEFT, for the panel that opens beside the button at the
+// project rail's foot (2026-11-30). `border-l border-b` because rotate-45 turns the square's bottom-left
+// corner to the left. `-left-[7px]` puts the square's centre on the panel's left border edge, as `-top-[7px]`
+// does above, and `--panel-arrow-top` (placeRightPanel) puts its centre on the button's glyph whatever
+// height the panel grows to.
+const PANEL_ARROW_RIGHT = "absolute -left-[7px] top-[var(--panel-arrow-top,0px)] h-3 w-3 rotate-45 border-b border-l bg-elevated"
+
+/**
+ * Which way a panel hangs off the button: `below` it in the status row (PANEL_ARROW), or to its `right` at
+ * the project rail's foot (PANEL_ARROW_RIGHT), where below is off the bottom of the window.
+ */
+export type PanelSide = "below" | "right"
+const arrowFor = (side: PanelSide) => (side === "right" ? PANEL_ARROW_RIGHT : PANEL_ARROW)
 
 /**
  * The same geometry as numbers, in CSS px, so the focused test can check the ARITHMETIC above rather
@@ -183,6 +202,7 @@ export function UpdateRestartPopover({
   rejected,
   launcherUpdate,
   preparing,
+  side = "below",
 }: {
   open: boolean
   update: boolean
@@ -198,6 +218,8 @@ export function UpdateRestartPopover({
   launcherUpdate?: string
   /** The update is downloading ahead of its restart: the launcher's checklist instead of the verb. */
   preparing?: BootView
+  /** Which way the panel hangs off the button, and so which way its arrow points. */
+  side?: PanelSide
 }) {
   if (!open) return null
   if (preparing) {
@@ -209,7 +231,7 @@ export function UpdateRestartPopover({
         data-preparing
         className={`${ANCHORED_PANEL} ${POPOVER_WIDTH} ${PANEL_SURFACE} border border-border-strong`}
       >
-        <span aria-hidden="true" className={`${PANEL_ARROW} border-border-strong`} />
+        <span aria-hidden="true" className={`${arrowFor(side)} border-border-strong`} />
         <div className="relative flex items-center gap-2.5">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-fg/10 text-fg">
             <Download aria-hidden="true" size={14} strokeWidth={2.25} />
@@ -237,7 +259,7 @@ export function UpdateRestartPopover({
       // The arrow's apex tracks the button's glyph; PANEL_ARROW owns the geometry.
       className={`${ANCHORED_PANEL} ${POPOVER_WIDTH} ${PANEL_SURFACE} border border-border-strong`}
     >
-      <span aria-hidden="true" className={`${PANEL_ARROW} border-border-strong`} />
+      <span aria-hidden="true" className={`${arrowFor(side)} border-border-strong`} />
       <div className="relative flex items-center gap-2.5">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-fg/10 text-fg">
           {/* Not the check: that says all is well, and this says the launcher took an update back. */}
@@ -280,6 +302,7 @@ export function RestartFailureNotice({
   outcome = PREVIOUS_KEPT,
   onDismiss,
   mobile = false,
+  side = "below",
 }: {
   update: boolean
   message: string
@@ -288,10 +311,12 @@ export function RestartFailureNotice({
   onDismiss: () => void
   /** The phone Settings page: the card sits inline under its row, at the page's 18px gutter, with no arrow. */
   mobile?: boolean
+  /** Which way the panel hangs off the button, and so which way its arrow points. */
+  side?: PanelSide
 }) {
   return (
     <div role="alert" className={`${mobile ? "mx-[18px] my-3 text-left font-sans" : `${ANCHORED_PANEL} ${NOTICE_WIDTH}`} ${PANEL_SURFACE} border border-danger-fill/45`}>
-      {!mobile && <span aria-hidden="true" className={`${PANEL_ARROW} border-danger-fill/45`} />}
+      {!mobile && <span aria-hidden="true" className={`${arrowFor(side)} border-danger-fill/45`} />}
       <div className="relative flex items-center gap-2.5">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger-fill/15 text-danger-soft">
           <AlertTriangle aria-hidden="true" size={14} strokeWidth={2.25} />
@@ -325,12 +350,15 @@ export function RestartActionButton({
   updateVersion,
   rejected,
   preparing,
+  placement = "row",
   onFocus,
   onBlur,
   onClick,
 }: {
   update: boolean
   busy: boolean
+  /** The status row's 24px square (the default), or the project rail's 40px one. */
+  placement?: "row" | "rail"
   /** The update is downloading ahead of its restart: the button carries its progress and takes no click. */
   preparing?: BootView
   /** Nothing to install: greyed and inert, but still focusable and hoverable so its popover can say why. */
@@ -345,6 +373,8 @@ export function RestartActionButton({
   onBlur?: () => void
   onClick: () => void
 }) {
+  const rail = placement === "rail"
+  const square = rail ? RAIL_ACTION : STATUS_ROW_ACTION
   if (preparing) {
     return (
       <button
@@ -355,7 +385,7 @@ export function RestartActionButton({
         // does nothing — the update is already under way — so it paints no hover fill either.
         aria-disabled
         data-preparing
-        className={`relative ${STATUS_ROW_ACTION} cursor-default hover:bg-transparent`}
+        className={`relative ${square} cursor-default hover:bg-transparent`}
         onFocus={onFocus}
         onBlur={onBlur}
       >
@@ -374,20 +404,29 @@ export function RestartActionButton({
       // that explains the grey hangs off this button's focus and its wrapper's hover. The button
       // itself takes no pointer, so it paints no hover fill and a click never reaches it.
       aria-disabled={current || undefined}
-      className={`relative ${STATUS_ROW_ACTION}${current ? " pointer-events-none opacity-40" : ""}`}
+      className={`relative ${square}${current ? " pointer-events-none opacity-40" : ""}`}
       onFocus={onFocus}
       onBlur={onBlur}
       onClick={current ? undefined : onClick}
     >
-      <RefreshCw size={STATUS_ROW_ICON} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
+      <RefreshCw size={rail ? RAIL_ICON : STATUS_ROW_ICON} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
       {/* The popover only opens on hover, so the mark calls out a new RELEASE LINE, not routine patch
           churn. frizz-dev remains unbadged because it has no package versions to compare. */}
       {/* 4px at a 2px inset, both MEASURED (dsf-8 crop + geometry, 2026-08-24): RefreshCw's ink corner
           sits at 4.75px inset, so a 5px dot at 2.5px touched the top-right arrowhead tip; this circle's
           ink clears that tip by ~1.9px, and the 2px inset keeps the whole dot inside the focus ring's
           rounded-md corner arc (an inset under ~1.76px pokes through it at 45°). */}
+      {/* On the rail the glyph is 17px in a 40px square, so the row's placement scaled by 17/14: a 5px dot,
+          7px in from the square's top and right edges. Measured 2026-11-30 against the arrowhead's round cap
+          (centre 26.4px, 13.6px into the square, radius 0.7): 2.6px of clearance, the row's 1.9 scaled up;
+          at 8px in it was 1.2 and read as touching. Its far edge stays 6px from the 12px corner arc's centre,
+          inside the focus ring. */}
       {update && !busy && isBadgeRelease(version, updateVersion) && (
-        <span aria-hidden="true" className="absolute right-[2px] top-[2px] h-[4px] w-[4px] rounded-full bg-accent" />
+        <span
+          aria-hidden="true"
+          data-update-dot=""
+          className={rail ? "absolute right-[7px] top-[7px] h-[5px] w-[5px] rounded-full bg-accent" : "absolute right-[2px] top-[2px] h-[4px] w-[4px] rounded-full bg-accent"}
+        />
       )}
     </button>
   )
@@ -598,8 +637,8 @@ export function anchoredPanelPlacement(
  * while it stays up (the failure card stays until dismissed; in the stacked layout the sidebar scrolls
  * with the page). Mounted only while its panel shows: the hover popover closes as the pointer leaves.
  */
-export function AnchoredPanel({ children }: { children: ReactNode }) {
-  return <AnchoredLayer place={placeUpdatePanel}>{children}</AnchoredLayer>
+export function AnchoredPanel({ children, side = "below" }: { children: ReactNode; side?: PanelSide }) {
+  return <AnchoredLayer place={side === "right" ? placeRightPanel : placeUpdatePanel}>{children}</AnchoredLayer>
 }
 
 function placeUpdatePanel(anchor: AnchorRect, size: LayerSize, viewport: Viewport): CSSProperties {
@@ -607,8 +646,58 @@ function placeUpdatePanel(anchor: AnchorRect, size: LayerSize, viewport: Viewpor
   return { left: placement.left, top: placement.top, "--panel-shift": `${placement.shift}px` } as CSSProperties
 }
 
-/** The desktop status row's update action: an icon button, its hover popover, and its anchored failure card. */
-export function RestartFrizzButton() {
+/**
+ * The rail's panel geometry, in CSS px, for the test that checks the arithmetic (as PANEL_ARROW_GEOMETRY
+ * does for the row's). The tent is the same 12px square, so its apex stands 8.49px out from the panel's
+ * left border edge.
+ */
+export const RIGHT_PANEL_GEOMETRY = {
+  /** The apex's distance from the button's right edge: the rail tooltips' own 5px `sideOffset`. */
+  apexGap: 5,
+  /** Half the rotated square's diagonal: how far the apex stands out from the panel's border edge. */
+  tent: 8.49,
+  /** The arrow's centre is kept this far inside the panel's top and bottom edges: the 12px corner arc and half the tent. */
+  arrowInset: 21,
+  /** The panel's least distance from the window's top and bottom. */
+  margin: PANEL_VIEWPORT_MARGIN,
+  /** `h-3`: half of it is how far `--panel-arrow-top` sits above the arrow's centre. */
+  square: 12,
+} as const
+
+/**
+ * Where a panel hanging off the rail's button goes: to its RIGHT, out over the page, with its arrow on the
+ * glyph's centre. The button stands at the foot of the window, so below it is off screen and a panel the
+ * row's way would be clipped. The panel hangs UP from the arrow, its arrow near its own bottom, and only
+ * slides down when it would run off the top; the arrow then moves within it to stay on the glyph.
+ */
+export function rightPanelPlacement(
+  anchor: { right: number; top: number; height: number },
+  height: number,
+  viewportHeight = Number.POSITIVE_INFINITY,
+): { left: number; top: number; arrowCentre: number } {
+  const g = RIGHT_PANEL_GEOMETRY
+  const left = anchor.right + g.apexGap + Math.round(g.tent)
+  const centre = anchor.top + anchor.height / 2
+  const natural = centre - (height - g.arrowInset)
+  const top = Math.max(g.margin, Math.min(natural, viewportHeight - g.margin - height))
+  const arrowCentre = Math.max(g.arrowInset, Math.min(height - g.arrowInset, centre - top))
+  return { left, top, arrowCentre }
+}
+
+function placeRightPanel(anchor: AnchorRect, size: LayerSize, viewport: Viewport): CSSProperties {
+  const placement = rightPanelPlacement(anchor, size.height, viewport.height)
+  // Measured from the panel's PADDING edge, as every absolute offset is: one border in, then half the square.
+  const arrowTop = placement.arrowCentre - 1 - RIGHT_PANEL_GEOMETRY.square / 2
+  return { left: placement.left, top: placement.top, "--panel-arrow-top": `${arrowTop}px` } as CSSProperties
+}
+
+/**
+ * The desktop update action: an icon button, its hover popover, and its anchored failure card. In the
+ * status row above the prompt box, or at the project rail's foot while the rail is showing
+ * (lib/projectRail.ts useProjectRailShowing), where its panels open to the right instead of below.
+ */
+export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | "rail" } = {}) {
+  const side: PanelSide = placement === "rail" ? "right" : "below"
   const [open, setOpen] = useState(false)
   const control = useUpdateRestart()
   if (!control.visible) return null
@@ -622,7 +711,9 @@ export function RestartFrizzButton() {
     // side and sat 8px from its neighbours' against the row's 12px. The margin goes on the WRAPPER, not
     // the button, because the panels anchor to it: the ring's centre stays 6px into it, where
     // PANEL_ARROW_GEOMETRY.markCentre points the arrow.
-    <div className={control.preparing ? "mx-1" : undefined} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    //
+    // On the rail the square is a full 40px with no trim, so the ring fits inside it and needs no margin.
+    <div className={control.preparing && placement === "row" ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <RestartActionButton
         update={control.update}
         busy={control.busy}
@@ -631,6 +722,7 @@ export function RestartFrizzButton() {
         updateVersion={control.updateVersion}
         rejected={control.rejected}
         preparing={control.preparing}
+        placement={placement}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onClick={() => {
@@ -642,12 +734,12 @@ export function RestartFrizzButton() {
         }}
       />
       {control.shownError ? (
-        <AnchoredPanel>
-          <RestartFailureNotice update={control.update} message={control.shownError} outcome={control.outcome} onDismiss={control.dismiss} />
+        <AnchoredPanel side={side}>
+          <RestartFailureNotice update={control.update} message={control.shownError} outcome={control.outcome} onDismiss={control.dismiss} side={side} />
         </AnchoredPanel>
       ) : open ? (
-        <AnchoredPanel>
-          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} />
+        <AnchoredPanel side={side}>
+          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} />
         </AnchoredPanel>
       ) : null}
     </div>

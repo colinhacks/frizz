@@ -35,6 +35,8 @@ import "./styles.css"
 //   ?download=live|stalled|connecting — a runtime the board opened without ("Open Frizz now"), still
 //                                    downloading: the chip before the update button.
 //   ?update=preparing|installing   — an update downloading ahead of its restart: the button's ring.
+//   ?rail=on                       — the row while the project rail shows: the project's name (a link to
+//                                    the repo on a github.com origin), no house, no reload, no gear.
 //   ?font=mono                     — the stylesheet still keys its sans rules on html[data-font]; the
 //                                    product pins sans, so mono is only for the day that attribute goes.
 
@@ -191,13 +193,17 @@ store.board = (identityMode === "loading"
         ? { projectName: "frizz", projectLabel: "colinhacks/frizz", projectSlug: "frizz", threads: [] }
         : { projectName: "frizz", projectLabel: "colinhacks/frizz", githubRepo: "colinhacks/frizz", projectSlug: "frizz", threads: [] }) as never
 const width = Number(params.get("width") ?? 489)
+// The row cannot measure a rail in a fixture with none beside it, so the param answers for it, both ways:
+// left to the live hook, the answer would come from this browser's localStorage mirror of the setting
+// (lib/projectRail.ts), which a fixture has no business reading.
+const railShown = params.get("rail") === "on"
 
 /** The Console's row and box, with the chip ConsoleSidebar.tsx gives the box. */
 function ConsoleRowAndBox() {
   const { chip } = useConsoleDispatchTarget()
   return (
     <>
-      <StatusRow onConsole />
+      <StatusRow onConsole railShown={railShown} />
       <DispatchForm projectPicker={chip} pendingCard={false} />
     </>
   )
@@ -218,7 +224,7 @@ createRoot(document.getElementById("root")!).render(
         <div style={{ width }}>
           {identityMode === "console" ? <ConsoleRowAndBox /> : (
             <>
-              <StatusRow />
+              <StatusRow railShown={railShown} />
               <DispatchForm pendingCard={false} />
             </>
           )}

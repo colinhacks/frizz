@@ -2,6 +2,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useEffect } from "react"
 import { useLocation } from "react-router"
 import { rpc } from "../api/rpc.ts"
+import { useMediaQuery } from "./mediaQuery.ts"
+import { useIsMobile } from "./mobile.ts"
 
 /**
  * The last answer the server gave, so the FIRST paint can be the right one.
@@ -68,4 +70,30 @@ export function useProjectRailVisible(): boolean {
     if (fromServer !== undefined) writeMirror(fromServer === true)
   }, [fromServer])
   return fromServer === undefined ? readMirror() : fromServer === true
+}
+
+/**
+ * The width the rail stands at: the complement of its own `max-[800px]:hidden`, which Tailwind 4 compiles
+ * to `@media (width < 800px)`. Spelled as a query so the status row can ask the same question in script.
+ * Change the two together.
+ */
+export const RAIL_WIDTH_QUERY = "(min-width: 800px)"
+
+/**
+ * Is the rail ON SCREEN right now, and therefore holding Settings and reload?
+ *
+ * `useProjectRailVisible` above answers whether the operator TURNED IT ON. The rail is also hidden below
+ * 800px and on every phone (ProjectRail.tsx), and the status row above the prompt box has to know the
+ * difference: from 2026-11-30 the gear and the reload button stand at the rail's foot while the rail
+ * shows, and in the status row whenever it does not, so neither is ever drawn twice or nowhere. The rail
+ * and the row both read this one hook, so they cannot disagree about which of them is holding the two.
+ *
+ * It does not ask about the route. The rail is also hidden on the `/` grid and on a phone's thread page
+ * (routes.tsx RootLayout), and neither of those draws a status row, so the answer is never read there.
+ */
+export function useProjectRailShowing(): boolean {
+  const on = useProjectRailVisible()
+  const phone = useIsMobile()
+  const wide = useMediaQuery(RAIL_WIDTH_QUERY)
+  return on && !phone && wide
 }
