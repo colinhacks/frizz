@@ -134,6 +134,7 @@ import {
   transcriptLandingEpoch,
 } from "../lib/transcriptScrollMemory.ts"
 import { fetchEarlierPage } from "../lib/loadEarlier.ts"
+import { TRANSCRIPT_TOP_EVENT } from "../lib/transcriptTop.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, nextTailFollow, TAIL_FOLLOW_PX, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
@@ -537,6 +538,9 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
 // How long after a wheel/touch/key gesture the reader still owns the scroller. Long enough to cover
 // trackpad momentum between discrete events, short enough that it never outlives the gesture itself.
 const READER_GESTURE_MS = 700
+
+// The longest the phone header's scroll to the top runs before it lands at the top in one step.
+const TRANSCRIPT_TOP_MAX_MS = 600
 
 // …and a press or a key ON A CONTROL in the transcript is not one. Done, Send answers, an option, a
 // question's text box: each starts the very changes the tail follow exists to absorb — the card folding
@@ -2133,6 +2137,51 @@ function VirtualizedThreadTranscript({
       scroller.removeEventListener("keydown", markKeyboardIntent)
     }
   }, [hasEarlier, loadingEarlier, readPrependAnchor, requestEarlier, syncTailFollow, transcriptRef, windowStart])
+
+  // THE PHONE HEADER'S TAP (lib/transcriptTop): the reader's own scroll to the top, eased over a few frames.
+  // It steps from where the scroller IS on each frame rather than gliding with `behavior: "smooth"`, because
+  // a row the virtualizer measures on the way up writes its own correction, and that write ended a native
+  // glide part way up. Its frames claim the scroller, which ends a hold still keeping the reader where the
+  // thread opened; a tap in the first second otherwise came straight back. Its own effect, on deps that never
+  // change, because the reader-intent effect above re-runs while a scroll is under way, and its cleanup cut
+  // this one off part way up. A finger on the transcript stops it.
+  useEffect(() => {
+    const scroller = transcriptRef.current
+    if (!scroller) return
+    let claim: ScrollClaim | null = null
+    const scrollToTop = () => {
+      const started = performance.now()
+      let frame = 0
+      const own: ScrollClaim = claimScroller({ tail: "aside", end: () => cancelAnimationFrame(frame) })
+      claim = own
+      const step = () => {
+        if (!aliveRef.current || claimRef.current !== own) return
+        // The reader's own scroll, as a gesture's is (markReaderIntent), so tail-follow leaves it be.
+        readerMovedRef.current = true
+        readerInputAtRef.current = performance.now()
+        readerScrollUntilRef.current = readerInputAtRef.current + READER_GESTURE_MS
+        const top = scroller.scrollTop
+        if (top <= 1 || performance.now() - started >= TRANSCRIPT_TOP_MAX_MS) {
+          scroller.scrollTop = 0
+          releaseClaim(own)
+        } else {
+          scroller.scrollTop = Math.floor(top * 0.7)
+          frame = requestAnimationFrame(step)
+        }
+      }
+      step()
+    }
+    const stop = () => releaseClaim(claim)
+    scroller.addEventListener(TRANSCRIPT_TOP_EVENT, scrollToTop)
+    scroller.addEventListener("touchstart", stop, { passive: true })
+    scroller.addEventListener("wheel", stop, { passive: true })
+    return () => {
+      releaseClaim(claim)
+      scroller.removeEventListener(TRANSCRIPT_TOP_EVENT, scrollToTop)
+      scroller.removeEventListener("touchstart", stop)
+      scroller.removeEventListener("wheel", stop)
+    }
+  }, [claimScroller, releaseClaim, transcriptRef])
 
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
