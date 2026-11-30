@@ -732,7 +732,9 @@ export function MobileBoard() {
                   onClick={openAllDone}
                   className={`flex min-h-[48px] w-full items-center gap-3 border-b border-border/70 pl-4 pr-3.5 text-left active:bg-hover ${workingRows.length > 0 ? "mt-[22px] border-t" : ""}`}
                 >
-                  <span className="flex w-[18px] shrink-0 justify-center text-muted-70">
+                  {/* 1px down: centered by its box, the check's ink rode 1.02px above "Done"'s cap band
+                      (sans, 15px, dsf 3, 2026-11-30). */}
+                  <span className="flex w-[18px] shrink-0 translate-y-px justify-center text-muted-70">
                     <Check size={15} strokeWidth={2.2} />
                   </span>
                   <span className="min-w-0 flex-1 truncate text-[15px] text-fg">Done</span>
