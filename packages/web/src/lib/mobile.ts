@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { TOUCH_QUERY } from "./touch.ts"
 
 // THE PHONE BREAKPOINT, and why it is not the 800px one the layout already uses.
 //
@@ -25,7 +26,7 @@ import { useSyncExternalStore } from "react"
 export const MOBILE_MAX_PX = 700
 export const MOBILE_LANDSCAPE_MAX_HEIGHT_PX = 500
 /** A phone held sideways, by itself: for a query that already has its own width (ui/Sheet's narrow drawer). */
-export const MOBILE_LANDSCAPE_QUERY = `(pointer: coarse) and (max-height: ${MOBILE_LANDSCAPE_MAX_HEIGHT_PX}px)`
+export const MOBILE_LANDSCAPE_QUERY = `${TOUCH_QUERY} and (max-height: ${MOBILE_LANDSCAPE_MAX_HEIGHT_PX}px)`
 export const MOBILE_QUERY = `(max-width: ${MOBILE_MAX_PX}px), ${MOBILE_LANDSCAPE_QUERY}`
 
 const listeners = new Set<() => void>()

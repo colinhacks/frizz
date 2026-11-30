@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react"
 import { ChevronDown, ChevronUp, MessageSquare, MessageSquarePlus } from "lucide-react"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING } from "./ui/Popover.tsx"
-import { shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { isTouchPrimary } from "../lib/touch.ts"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
 import {
   COMMENT_UI_ATTR,
@@ -194,7 +195,7 @@ function useRangeAnchor(read: () => Range | null) {
   return anchor
 }
 
-const COARSE = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches
+const COARSE = isTouchPrimary()
 const HOVER_CLOSE_MS = 180
 const FLASH_MS = 1600
 
@@ -697,15 +698,7 @@ function CommentCard({ saved, onSave, onCancel, onDelete, onDirty, onEngage }: {
           event.stopPropagation()
           // Enter (or ⌘/Ctrl-Enter) presses the white button, as Enter does in every popover and dialog
           // (lib/dialogDefault.ts); Shift/Option-Enter make the newline, as in every box (2026-08-26).
-          if (shouldSubmitStagedEnter({
-            key: event.key,
-            altKey: event.altKey,
-            ctrlKey: event.ctrlKey,
-            metaKey: event.metaKey,
-            shiftKey: event.shiftKey,
-            isComposing: event.nativeEvent.isComposing,
-            keyCode: event.nativeEvent.keyCode,
-          })) {
+          if (shouldSubmitStagedEnter(boxKey(event))) {
             event.preventDefault()
             save()
           }

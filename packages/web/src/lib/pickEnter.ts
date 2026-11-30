@@ -1,4 +1,4 @@
-import { shouldSubmitStagedEnter, type ComposerKeyboardEvent } from "./composerKeyboard.ts"
+import { isSubmitEnter, type ComposerKeyboardEvent } from "./composerKeyboard.ts"
 
 // ENTER AFTER A PICK SENDS, WHEREVER THE FOCUS ENDED UP (maintainer 2026-11-12: "If I click on an answer
 // inside of a question card and then I hit Enter, it should just submit it, always … It shouldn't matter
@@ -26,7 +26,7 @@ export function pickEnterStep(
   where: { keepsOwnEnter: boolean; surfaceGone: boolean },
 ): "keep" | "spend" | "send" {
   if (MODIFIER_KEYS.has(event.key)) return "keep"
-  if (event.repeat || event.defaultPrevented || !shouldSubmitStagedEnter(event)) return "spend"
+  if (event.repeat || event.defaultPrevented || !isSubmitEnter(event)) return "spend"
   if (where.keepsOwnEnter || where.surfaceGone) return "spend"
   return "send"
 }

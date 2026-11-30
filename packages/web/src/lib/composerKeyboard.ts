@@ -1,4 +1,6 @@
+import type { KeyboardEvent as ReactKeyboardEvent } from "react"
 import { backendFollowUps } from "@frizz/shared"
+import { isTouchPrimary } from "./touch.ts"
 
 export type ComposerKeyboardEvent = {
   key: string
@@ -29,16 +31,41 @@ export type ComposerKeyboardEvent = {
 // Enter and the forced chord — a question card exists while the worker waits, so there is nothing to
 // interrupt and "send now" and "send" are the same act.
 //
-// ON A TOUCH KEYBOARD, RETURN IS A NEWLINE. A phone's keyboard has no Shift-Enter a thumb can reach, so
-// the plain Enter that sends on a desktop left a phone no way to start a second line, and a Return
-// pressed out of habit sent a half-written message. A phone sends from the Send button. The forced
-// chord still sends, so an iPad with a keyboard attached keeps ⌘-Enter. This is the prompt box's rule
-// only: the staged-answer boxes below hold one-line inputs and checkbox lists, where Enter is the send.
-export const TOUCH_KEYBOARD_QUERY = "(hover: none) and (pointer: coarse)"
+// ON A TOUCH SCREEN, RETURN IS A NEWLINE IN EVERY MULTI-LINE BOX (#94): the prompt boxes, a question's
+// answer, the Goal, a transcript comment, a snooze's prompt, a permission form's long field. A phone's
+// keyboard has no Shift-Enter a thumb can reach, so an Enter that sends left a phone no way to start a
+// second line, and a Return pressed out of habit sent a half-written message. The box's own button sends.
+// A one-line input, a ticked checkbox and a picked option have no newline to give, so Enter stays the send
+// there. What decides is the element the key was typed in, read here (`boxKey`), so no box can be given a
+// different Enter by its caller.
+//
+// The forced chord still sends on a touch screen, so an iPad with a keyboard keeps ⌘-Enter. It is the
+// FORCED send there as everywhere: on a running Claude turn it interrupts, and the Send button queues.
+//
+// Two Enters are not this file's, on a touch screen or off it: the open `/` menu takes a plain Enter as
+// "accept" ahead of the box (SlashTypeahead), and a thread title is one line, whose Enter commits it though
+// its editor is a textarea (hooks/useThreadRename).
 
-/** Whether the primary input is a finger, whose keyboard is on screen. Read at the keypress. */
-export function isTouchKeyboard(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(TOUCH_KEYBOARD_QUERY).matches
+/** A key typed in some box, with whether that box has a newline to give. `boxKey` is the only maker. */
+export type BoxKeyboardEvent = ComposerKeyboardEvent & { multiline: boolean }
+
+/** The key as the predicates below read it, off the DOM or the React event. */
+export function boxKey(event: KeyboardEvent | ReactKeyboardEvent): BoxKeyboardEvent {
+  const native = "nativeEvent" in event ? event.nativeEvent : event
+  return {
+    key: native.key,
+    altKey: native.altKey,
+    ctrlKey: native.ctrlKey,
+    metaKey: native.metaKey,
+    shiftKey: native.shiftKey,
+    isComposing: native.isComposing,
+    keyCode: native.keyCode,
+    multiline: (native.target as Element | null)?.tagName === "TEXTAREA",
+  }
+}
+
+function returnIsNewline(event: BoxKeyboardEvent, touch: boolean): boolean {
+  return touch && event.multiline && !event.metaKey && !event.ctrlKey
 }
 
 function isEnter(event: ComposerKeyboardEvent): boolean {
@@ -52,10 +79,10 @@ function isEnter(event: ComposerKeyboardEvent): boolean {
 /**
  * Submit only an unmodified, non-IME Enter when the composer can actually send. Shift-Enter and
  * Option-Enter fall through to the textarea's browser default and insert a newline; ⌘/Ctrl-Enter is
- * the forced send (see shouldInterruptSubmitComposerEnter). On a touch keyboard Enter is a newline.
+ * the forced send (see shouldInterruptSubmitComposerEnter). On a touch screen Enter is a newline.
  */
-export function shouldSubmitComposerEnter(event: ComposerKeyboardEvent, canSubmit: boolean, touch = isTouchKeyboard()): boolean {
-  return canSubmit && !touch && isEnter(event) && !event.metaKey && !event.ctrlKey
+export function shouldSubmitComposerEnter(event: BoxKeyboardEvent, canSubmit: boolean, touch = isTouchPrimary()): boolean {
+  return canSubmit && isEnter(event) && !returnIsNewline(event, touch) && !event.metaKey && !event.ctrlKey
 }
 
 /**
@@ -93,10 +120,16 @@ export function canInterruptAndSend(thread: { runtime?: string; backend?: string
 /**
  * The staged-answer counterpart, for the free-text box inside a ```question card, the card around
  * it, and the typed interaction form. Enter AND ⌘/Ctrl-Enter send (nothing there can be
- * interrupted, so the two are one act); Shift/Option-Enter stay newlines. The caller owns the
- * "anything staged to send" gate.
+ * interrupted, so the two are one act); Shift/Option-Enter stay newlines, and so does Enter in a
+ * textarea on a touch screen. The caller owns the "anything staged to send" gate.
  */
-export function shouldSubmitStagedEnter(event: ComposerKeyboardEvent): boolean {
+export function shouldSubmitStagedEnter(event: BoxKeyboardEvent, touch = isTouchPrimary()): boolean {
+  return isEnter(event) && !returnIsNewline(event, touch)
+}
+
+/** The same two keys where no text box has the focus: a dialog's default button (lib/dialogDefault) and
+ *  the send a pick arms (lib/pickEnter). Both stand down for a focused textarea before they ask. */
+export function isSubmitEnter(event: ComposerKeyboardEvent): boolean {
   return isEnter(event)
 }
 
