@@ -1,4 +1,4 @@
-import { useEffect, useState, type Ref } from "react"
+import { useEffect, useMemo, useRef, useState, type Ref } from "react"
 import { AlertTriangle, Check } from "lucide-react"
 import type { BootView, BootViewStep } from "@frizz/shared"
 import { LiveDot } from "./LiveDot.tsx"
@@ -26,24 +26,79 @@ export function formatBootElapsed(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`
 }
 
+// THE COUNTERS KEEP THEIR OWN CLOCK (2026-12-01). A counter used to take each poll's reading, or a new
+// anchor from each poll ticked by a 1s interval. A poll lands about a second after the last one plus
+// its own round trip, so the counter now and then went from 5s to 7s (seen on a phone during a
+// frizz-dev build). Now the first reading fixes when the clock STARTED on this page's clock, later
+// readings that agree leave that start alone, and the reading is redrawn every 250ms, which cannot
+// step over a whole second however late a timer fires.
+
+/** Two readings of one clock whose starts are further apart than this belong to different runs. */
+const SAME_START_TOLERANCE_MS = 1500
+const TICK_MS = 250
+
 /**
- * The view's elapsed reading, ticked locally between polls: the launcher measured `elapsedMs` when it
- * answered, and the clock carries on from there rather than jumping once a second per poll.
+ * When a clock that read `elapsedMs` at `receivedAt` started, on this page's clock. A start already
+ * held stays put while a new reading agrees with it, so poll jitter never moves the count. A reading
+ * that disagrees (a new restart, a tab that slept) starts over from it.
  */
-export function useTickingElapsed(view: BootView | undefined): string | undefined {
-  const [anchor, setAnchor] = useState<{ base: number; at: number } | null>(null)
-  const [, setTick] = useState(0)
-  const base = view?.elapsedMs
+export function anchorStart(held: number | undefined, elapsedMs: number, receivedAt: number): number {
+  const start = receivedAt - elapsedMs
+  return held !== undefined && Math.abs(held - start) <= SAME_START_TOLERANCE_MS ? held : start
+}
+
+/** Redraws every 250ms while `on`, and says what time it is. */
+function useClock(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    setAnchor(base === undefined ? null : { base, at: Date.now() })
-  }, [base])
-  useEffect(() => {
-    if (base === undefined) return
-    const timer = window.setInterval(() => setTick((n) => n + 1), 1000)
+    if (!on) return
+    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
     return () => window.clearInterval(timer)
-  }, [base === undefined])
-  if (base === undefined) return undefined
-  return formatBootElapsed(anchor ? anchor.base + Date.now() - anchor.at : base)
+  }, [on])
+  return on ? Math.max(now, Date.now()) : now
+}
+
+/** The view's elapsed reading, counted on this page's clock between polls. */
+export function useTickingElapsed(view: BootView | undefined): string | undefined {
+  const start = useRef<number | undefined>(undefined)
+  const base = view?.elapsedMs
+  // Anchored per READING, not per render or per object: a view redrawn between polls (useTickingSteps
+  // hands out a new one every tick) carries the same old reading, and taking it as new would hold the
+  // clock still.
+  useMemo(() => {
+    start.current = base === undefined ? undefined : anchorStart(start.current, base, Date.now())
+  }, [base])
+  const now = useClock(base !== undefined)
+  if (base === undefined || start.current === undefined) return undefined
+  return formatBootElapsed(now - start.current)
+}
+
+/** Each running step's `note`, from the start `starts` holds for it: the pure half of useTickingSteps. */
+export function tickSteps(steps: BootViewStep[], starts: ReadonlyMap<string, number>, now: number): BootViewStep[] {
+  return steps.map((step) => {
+    const start = step.state === "live" ? starts.get(step.key) : undefined
+    return start === undefined ? step : { ...step, note: formatBootElapsed(now - start) }
+  })
+}
+
+/**
+ * The view with every running step that carries `elapsedMs` counted up on this page's clock. Steps the
+ * launcher reads some other way (a download's percentage) are left as they came.
+ */
+export function useTickingSteps(view: BootView | undefined): BootView | undefined {
+  const starts = useRef(new Map<string, number>())
+  useMemo(() => {
+    const next = new Map<string, number>()
+    const receivedAt = Date.now()
+    for (const step of view?.steps ?? []) {
+      if (step.state === "live" && step.elapsedMs !== undefined)
+        next.set(step.key, anchorStart(starts.current.get(step.key), step.elapsedMs, receivedAt))
+    }
+    starts.current = next
+  }, [view])
+  const now = useClock(starts.current.size > 0)
+  if (!view || starts.current.size === 0) return view
+  return { ...view, steps: tickSteps(view.steps, starts.current, now) }
 }
 
 /** The mark column's three marks and a hollow ring for what has not started. */

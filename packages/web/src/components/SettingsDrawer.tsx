@@ -16,6 +16,7 @@ import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { isRemoteSession } from "../api/signOut.ts"
 import { QuotaMeters } from "./QuotaBar.tsx"
 import { RestartFailureNotice, UPDATE_UNDONE, useUpdateRestart } from "./RestartFrizzButton.tsx"
+import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountField } from "./GithubAccountField.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
@@ -497,6 +498,8 @@ function MobileSettingsPage({
  */
 export function MobileUpdateRow() {
   const control = useUpdateRestart()
+  // Before the early return: a hook runs on every render or on none.
+  const total = useTickingElapsed(control.preparing)
   if (!control.visible) return null
   // The launcher installed this version and went back from it: the row says so, with the step it undid.
   const undone = control.current ? control.rejected : undefined
@@ -507,7 +510,11 @@ export function MobileUpdateRow() {
     : control.busy
       ? control.update ? "Updating…" : "Restarting…"
       : undone ? UPDATE_UNDONE : control.current ? "Frizz is up to date" : control.update ? "Update Frizz" : "Restart Frizz"
-  const reading = preparing?.steps.find((step) => step.state === "live" || step.state === "stalled")?.note
+  // One line has no room to say WHICH step a count belongs to, so a build's row counts the whole build:
+  // the running step's own count fell back to 0s each time one step handed over to the next.
+  // A download's share stays its own.
+  const live = preparing?.steps.find((step) => step.state === "live" || step.state === "stalled")
+  const reading = live?.elapsedMs !== undefined ? total : live?.note
   const newer = control.update && !preparing ? control.updateVersion : undefined
   return (
     <div data-mobile-update>

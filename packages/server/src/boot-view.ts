@@ -175,6 +175,7 @@ export function bootView(input: BootViewInput): BootView {
         label: step.label,
         state: step.state === "failed" ? "stalled" : step.state,
         ...(ms !== undefined && step.state !== "todo" ? { note: step.state === "live" ? formatElapsed(ms) : formatStepDuration(ms) } : {}),
+        ...(ms !== undefined && step.state === "live" ? { elapsedMs: ms } : {}),
       })
     }
     return { kind: "prepare", title: input.version ? `Building ${input.version}` : "Building the update", elapsedMs, steps, openNow: false }

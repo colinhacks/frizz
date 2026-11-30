@@ -192,6 +192,8 @@ test("an update built from source (frizz-dev): each step with the time it took, 
     ["runtime", "stalled", "500ms"],
     ["finalize", "todo", undefined],
   ])
+  // Only the running step carries its age, for a surface that counts it up between polls.
+  assert.deepEqual(view.steps.map((step) => step.elapsedMs), [undefined, 5_300, undefined, undefined, undefined])
   // No install and no downloads: a build replaces both, and nothing can open early.
   assert.ok(!view.steps.some((step) => step.key === "release"))
   assert.equal(view.openNow, false)
