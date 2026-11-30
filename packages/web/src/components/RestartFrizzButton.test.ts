@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
-import { anchoredPanelPlacement, isBadgeRelease, PANEL_ARROW_GEOMETRY, PREPARING_COPY, showsUpdateBadge, RestartActionButton, RestartFailureNotice, RestartFrizzButton, UPDATE_RESTART_ICON_ROTATION, UpdateRestartPopover } from "./RestartFrizzButton.tsx"
+import { anchoredPanelPlacement, isBadgeRelease, PANEL_ARROW_GEOMETRY, PREPARING_COPY, RIGHT_PANEL_GEOMETRY, rightPanelPlacement, showsUpdateBadge, RestartActionButton, RestartFailureNotice, RestartFrizzButton, UPDATE_RESTART_ICON_ROTATION, UpdateRestartPopover } from "./RestartFrizzButton.tsx"
 
 test("Update Frizz presents one calm sentence whose highlight is that threads are untouched", () => {
   const html = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, update: true }))
@@ -395,4 +395,27 @@ test("the popover while an update downloads ahead is its checklist and one sente
   assert.match(html, /143 of 348 MB · 520 KB\/s · about 7m left/)
   assert.ok(html.includes(PREPARING_COPY))
   assert.doesNotMatch(html, /Update Frizz|<button/)
+})
+
+// AT THE RAIL'S FOOT the panels open to the button's RIGHT and hang up from an arrow near their own bottom
+// (rightPanelPlacement), because below the button is off the bottom of the window.
+test("the rail's panel opens right of the button, its arrow on the glyph, and stays on screen", () => {
+  const g = RIGHT_PANEL_GEOMETRY
+  // The rail's reload square at a 900px window: 40px, 100px up from the bottom.
+  const anchor = { right: 48, top: 800, height: 40 }
+  const placed = rightPanelPlacement(anchor, 113, 900)
+  // The tent's apex stands `apexGap` (rounding the 8.49px tent to 8) past the button's right edge.
+  assert.equal(placed.left, anchor.right + g.apexGap + 8)
+  // The arrow's center is on the button's center, `arrowInset` above the panel's bottom.
+  assert.equal(placed.top + placed.arrowCentre, anchor.top + anchor.height / 2)
+  assert.equal(placed.arrowCentre, 113 - g.arrowInset)
+  // A tall panel that would run off the TOP slides down to the margin, and the arrow moves within it to
+  // stay on the glyph.
+  const tall = rightPanelPlacement({ right: 48, top: 100, height: 40 }, 400, 900)
+  assert.equal(tall.top, g.margin)
+  assert.equal(tall.top + tall.arrowCentre, 120)
+  // One that would run off the BOTTOM is held above the margin, and the arrow never leaves the corner arc's clearance.
+  const low = rightPanelPlacement({ right: 48, top: 880, height: 40 }, 200, 900)
+  assert.equal(low.top + 200, 900 - g.margin)
+  assert.equal(low.arrowCentre, 200 - g.arrowInset)
 })
