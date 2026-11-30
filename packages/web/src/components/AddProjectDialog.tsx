@@ -45,10 +45,13 @@ const touchScreen = () => typeof matchMedia === "function" && matchMedia(TOUCH_Q
  * to five minutes (server directory-picker.ts PICKER_TIMEOUT_MS), and a pick made at the Mac after a path was
  * typed added a second project. A touch screen is never the Frizz machine, so it skips the picker.
  *
- * `proposed` is a folder the launcher asked about (`?add=`): the dialog opens on it.
+ * `proposed` is a folder the launcher asked about (`?add=`): the dialog opens on it, once. Closed, the offer
+ * is spent, and every later add browses: the grid keeps `proposed` for as long as it is mounted, and held
+ * here too it put that same question back up at every press until a reload (colinhacks/frizz#101 review).
  */
 export function useAddProject({ proposed }: { proposed?: string } = {}): AddProject | null {
   const readAndAnswerHost = useReadAndAnswerHost()
+  const [offered, setOffered] = useState(proposed)
   const [open, setOpen] = useState(Boolean(proposed))
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -76,7 +79,7 @@ export function useAddProject({ proposed }: { proposed?: string } = {}): AddProj
     warm: () => {
       if (!touchScreen()) warmProjectPicker()
     },
-    dialog: open ? <AddProjectDialog proposed={proposed} onClose={() => setOpen(false)} /> : null,
+    dialog: open ? <AddProjectDialog proposed={offered} onClose={() => { setOpen(false); setOffered(undefined) }} /> : null,
   }
 }
 

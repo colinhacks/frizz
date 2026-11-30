@@ -209,6 +209,42 @@ test("a phone adds projects by tapping through folders and suggestions, and land
   }
 })
 
+// A TABLET gets the grid, and the launcher's `?add=` asks about its one folder there. It asks once: after Not
+// now, the Add tile browses as it does with no offer, where it used to ask about that folder again until a
+// reload (colinhacks/frizz#101 review).
+test("a tablet answers the launcher's folder once, and then the Add tile browses", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const headers = { origin: baseUrl!, "content-type": "application/json" }
+  const home = ((await (await fetch(`${baseUrl}/_frizz/rpc/projectFolders?input=${encodeURIComponent("{}")}`, { headers })).json()) as { result: { path: string } }).result.path
+  const offered = join(home, `offered-${Math.random().toString(36).slice(2, 8)}`)
+  mkdirSync(offered)
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless({ protocolTimeout: 30_000 })
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(String(error)))
+    await page.setViewport({ width: 820, height: 1180, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    const { asked } = await answerPicker(page)
+    const dialog = '[role="dialog"]'
+    await page.goto(`${baseUrl}/?add=${encodeURIComponent(offered)}`, { waitUntil: "networkidle2" })
+    await page.waitForFunction((selector) => document.querySelector(selector)?.textContent?.includes("Add this folder as a project?"), { timeout: 30_000 }, dialog)
+      .catch(() => assert.fail(`the launcher's folder was not offered, at ${page.url()}`))
+    await page.tap(`${dialog} footer button::-p-text(Not now)`)
+    await page.waitForFunction((selector) => document.querySelector(selector) === null, { timeout: 5_000 }, dialog)
+    await page.tap("[data-home-add]")
+    await page.waitForSelector(`${dialog} [data-folder-list]`, { timeout: 5_000 })
+      .catch(async () => assert.fail(`the Add tile opened ${await page.evaluate((selector) => document.querySelector(selector)?.textContent ?? "nothing", dialog)}`))
+    assert.deepEqual(asked.filter((procedure) => procedure === "projectPick"), [], "a finger never asks for the native panel")
+    assert.deepEqual(errors, [], "no page errors")
+  } finally {
+    await browser.close()
+    rmSync(offered, { recursive: true, force: true })
+  }
+})
+
 // A phone-sized WINDOW on the Frizz machine draws the same list, under a mouse. The panel would open in front
 // of it, so it is asked for first, as the rail and the grid ask: the row says it is out and takes no second
 // press, and a machine with no panel answers with the folder browser, its field ready to type into.
