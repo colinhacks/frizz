@@ -446,15 +446,25 @@ function EmptyBand({ label }: { label: string }) {
 /**
  * A section of the Working tab: its band's name and count, the kit's group header (13px, sentence case,
  * muted), then a full-width hairline over its rows.
+ *
+ * THE HEADER STICKS under the board's fixed header until the next section's pushes it off, so a long
+ * Running or Snoozed list still says which band you are scrolling through. It carries its own hairline
+ * and the bottom bar's fill (the page's at 92% under a blur), so a row passing under it reads as a shape
+ * and never as text. The 16px above it is split: 6px on the section, which scrolls away, and 10px inside
+ * the header, so a stuck header is 10px shorter than the gap it leaves between two unstuck ones. Under
+ * the chrome layer (lib/layers.ts: the page's own sticky headers stay ≤ 20).
  */
 function WorkingSection({ id, label, count, children }: { id: string; label: string; count: number; children: React.ReactNode }) {
   return (
-    <section data-mobile-working-section={id}>
-      <div className="flex items-baseline gap-1.5 px-4 pb-1.5 pt-4">
+    <section data-mobile-working-section={id} className="pt-1.5">
+      <div
+        data-mobile-section-header
+        className="sticky z-10 flex items-baseline gap-1.5 border-b border-border/70 px-4 pb-1.5 pt-2.5 backdrop-blur-[20px] backdrop-saturate-150"
+        style={{ top: `calc(${HEADER_PX}px + env(safe-area-inset-top))`, background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
+      >
         <h2 className="m-0 text-[13px] font-medium text-muted">{label}</h2>
         <span className="text-[12.5px] font-medium tabular-nums text-faint">{count}</span>
       </div>
-      <div className="h-px bg-border/70" />
       {children}
     </section>
   )
