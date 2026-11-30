@@ -56,6 +56,11 @@ export const COLUMNS_MIN_PX = 800
  * itself is NOT in it). breakpoints.guard.test.ts compiles `max-columns:` and fails if the two differ.
  */
 export const STACKED_QUERY = `(width < ${COLUMNS_MIN_PX}px)`
+/**
+ * Its complement, the side-by-side band, spelled the way Tailwind compiles `columns:`: what a script asks
+ * when it needs to know whether the project rail is on screen. breakpoints.guard.test.ts checks it too.
+ */
+export const COLUMNS_QUERY = `(width >= ${COLUMNS_MIN_PX}px)`
 
 /**
  * WHERE THE PAGE BECOMES TWO COLUMNS. Below this /full is one thread column at the drawer's own width;

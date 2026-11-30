@@ -3,7 +3,7 @@ import { globSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 import { compile } from "tailwindcss"
-import { SPLIT_QUERY, STACKED_QUERY, THEME_BREAKPOINTS, WIDE_QUERY } from "./breakpoints.ts"
+import { COLUMNS_QUERY, SPLIT_QUERY, STACKED_QUERY, THEME_BREAKPOINTS, WIDE_QUERY } from "./breakpoints.ts"
 
 // lib/breakpoints.ts is the app's one layout ladder, and styles.css's `@theme` is the same ladder for the
 // classes. Nothing but this file makes the two agree, and nothing but this file stops a class from
@@ -41,6 +41,7 @@ async function compiledQuery(candidate: string): Promise<string> {
 // ThreadPane, lib/threadPane.ts), and the wide band stands the pane's rail (lib/threadPane.ts).
 for (const [candidate, name, query] of [
   ["max-columns:hidden", "STACKED_QUERY", STACKED_QUERY],
+  ["columns:block", "COLUMNS_QUERY", COLUMNS_QUERY],
   ["split:block", "SPLIT_QUERY", SPLIT_QUERY],
   ["wide:block", "WIDE_QUERY", WIDE_QUERY],
 ] as const) {
