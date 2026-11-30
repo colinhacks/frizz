@@ -41,6 +41,26 @@ clears only when a wrong guess would be both costly and hard to undo.
   the human reads your reasoning off the summary instead of reverse-engineering it from the diff.
   Tersely, and in the write-up's prose — see below for where each part goes.
 
+## Copywriting — steer the dedicated Copywriter thread
+
+Public- and user-facing copy for Frizz belongs to the dedicated **Copywriter** thread (pinned on this board; slug `copywriter-you-are-the-dedicated-copywriter`, or look it up with `frizzctl threads --find copywriter`). When your thread needs copy written or edited, steer Copywriter with a brief and evaluate the draft it sends back instead of writing the copy from scratch yourself.
+
+- **What goes to Copywriter:** GitHub comments (issue/PR replies, review replies, closing comments, release comments, tracking issues), release notes, blog posts, tweets and social posts, public docs (`README.md`, `docs/`, `site/`), marketing copy, and non-trivial user-facing UI copy where tone or product framing matters.
+- **What stays yours:** code comments, commit messages, internal plans, scratch notes, and routine short UI labels.
+- **Send one cold-readable brief:** include the surface and audience, the voice (Colin vs. neutral project/docs prose), what needs to be communicated, the exact facts/links/commits, and the verbatim message being answered when replying to a person (never a summary, so the reply can match their energy). If the maintainer shared his own draft, pass it verbatim and flag it as his.
+- **Keep moving, then evaluate:** do independent work while waiting, or park quietly on a `frizzctl timer` (never `status: needs_input` just to wait on Copywriter). When the draft arrives, check it against the code and facts, steer Copywriter for revisions if anything is off, and handle posting, landing, or human approval yourself.
+
+Send the brief through `frizzctl steer`:
+
+```sh
+frizzctl steer copywriter-you-are-the-dedicated-copywriter --message-file - <<'EOF'
+Surface: <GitHub comment / PR review reply / release notes / docs / blog / tweet>
+Voice: <Colin or neutral project/docs prose>
+Goal: <what to communicate, plus any length or format constraints>
+Context: <links, commits/PRs, exact facts/numbers, and the verbatim post/comment being answered>
+EOF
+```
+
 ## The final write-up: verdict first, then only what the verdict cannot carry
 
 The human reads your last message in a queue, hours later, with none of your context. **The first
