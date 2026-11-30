@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type AccountBackend, type DispatchInput, type PermissionMode, type ProjectCard, type Settings } from "@frizz/shared"
 import { rpc, rpcFor } from "../api/rpc.ts"
@@ -431,11 +431,13 @@ function PendingDispatch({ prompt, className = "" }: { prompt: string; className
 //
 // The header's title is the project the thread will run in (PhoneProjectTitle). On All projects it is also
 // the picker: its list drops into the band between the header and the keyboard, and the keyboard stays up.
-// Until 2026-12-01 the picker was a chip in the tool row whose menu took focus, so a press dropped the
+// Until 2026-11-30 the picker was a chip in the tool row whose menu took focus, so a press dropped the
 // keyboard and the page reflowed under a menu of 26px rows.
 type ConsoleTarget = { project: ProjectCard | undefined; projects: ProjectCard[] }
+/** What the page's dialog runs on Escape before closing the page: set while the project list is open. */
+type EscapeFirst = RefObject<(() => void) | null>
 
-function PhoneNewThreadPage(props: { onDispatched: () => void; consoleTarget?: ConsoleTarget }) {
+function PhoneNewThreadPage(props: { onDispatched: () => void; consoleTarget?: ConsoleTarget; escapeFirst: EscapeFirst }) {
   const readAndAnswerHost = useReadAndAnswerHost()
   if (!readAndAnswerHost) return <LocalPhoneNewThreadPage {...props} />
   return (
@@ -448,7 +450,7 @@ function PhoneNewThreadPage(props: { onDispatched: () => void; consoleTarget?: C
   )
 }
 
-function LocalPhoneNewThreadPage({ onDispatched, consoleTarget }: { onDispatched: () => void; consoleTarget?: ConsoleTarget }) {
+function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: { onDispatched: () => void; consoleTarget?: ConsoleTarget; escapeFirst: EscapeFirst }) {
   const form = useDispatchForm(onDispatched)
   const board = useBoard()
   const identity = projectIdentity(board)
@@ -463,6 +465,14 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget }: { onDispatched
   const closeList = useCallback(() => setListOpen(false), [])
   // Typing goes on into the prompt under the list, so a keystroke puts the list away.
   useEffect(closeList, [form.prompt, closeList])
+  // Escape puts it away too, and leaves the page open (NewThreadDialog).
+  useEffect(() => {
+    if (!listOpen) return
+    escapeFirst.current = closeList
+    return () => {
+      escapeFirst.current = null
+    }
+  }, [listOpen, escapeFirst, closeList])
   const pickable = consoleTarget !== undefined && consoleTarget.projects.length > 1
   // The list stops where the keyboard starts. The page's bottom is the layout viewport's, as useKeyboardInset needs.
   const pageRef = useRef<HTMLDivElement>(null)
@@ -484,7 +494,8 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget }: { onDispatched
           </button>
         </RadixDialog.Close>
         <RadixDialog.Title className="sr-only">{projectName ? `New thread in ${projectName}` : "New thread"}</RadixDialog.Title>
-        <div className="flex min-w-0 flex-1 pl-1">
+        {/* `pr-2`: a name long enough to truncate keeps its chevron 13px of ink clear of Start, not 5px. */}
+        <div className="flex min-w-0 flex-1 pl-1 pr-2">
           {projectName && (
             <PhoneProjectTitle
               project={titleProject}
@@ -555,13 +566,18 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   const onConsole = isConsolePath()
   const target = useConsoleDispatchTarget(onConsole)
   const contentRef = useRef<HTMLDivElement>(null)
+  // A panel the phone's page draws inside itself (its project list) closes before the page does. Its
+  // Escape comes through this dialog's handler and not a listener of its own, because Radix runs the
+  // handler only while this dialog is the top layer: with the sign-in modal open over the page, the
+  // Escape is the modal's (lib/layers.ts, rule 4).
+  const escapeFirst = useRef<(() => void) | null>(null)
   // Frizz opens this dialog by writing store state, not through RadixDialog.Trigger. Capture the real
   // opener during the mount render so close can restore it explicitly.
   const openerRef = useRef<HTMLElement | null>(
     typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null,
   )
   const form = isMobile ? (
-    <PhoneNewThreadPage onDispatched={onClose} consoleTarget={onConsole ? { project: target.project, projects: target.projects } : undefined} />
+    <PhoneNewThreadPage onDispatched={onClose} consoleTarget={onConsole ? { project: target.project, projects: target.projects } : undefined} escapeFirst={escapeFirst} />
   ) : (
     <>
       {/* No status row here, so the GitHub picker's door takes the title's line. */}
@@ -593,7 +609,13 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
           ref={contentRef}
           aria-modal="true"
           aria-describedby={undefined}
-          onEscapeKeyDown={handleDialogEscape}
+          onEscapeKeyDown={(event) => {
+            const first = escapeFirst.current
+            if (!first) return handleDialogEscape(event)
+            event.preventDefault()
+            event.stopPropagation()
+            first()
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             const opener = openerRef.current

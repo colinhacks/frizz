@@ -158,9 +158,10 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
 })
 
 // ON A PHONE THE PROJECT IS THE NEW-THREAD PAGE'S TITLE (ConsoleProjectChip.tsx PhoneProjectTitle), and the
-// prompt keeps the caret through every press on it and its list: a press that took focus closed the iOS
-// keyboard and reflowed the page under the menu it opened. No headless browser has a software keyboard, so
-// focus staying on the textarea is the reading that stands for it.
+// prompt keeps the caret through every press on the page: a press that took focus closed the iOS keyboard and
+// reflowed the page under the menu it opened, which is what the tool row's project chip did until 2026-11-30.
+// No headless browser has a software keyboard, so focus staying on the textarea is the reading that stands
+// for it.
 test("the phone's new-thread title opens a project list that never takes the prompt's focus", { skip: !baseUrl, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
@@ -193,10 +194,21 @@ test("the phone's new-thread title opens a project list that never takes the pro
     // The tool row no longer carries a project chip, and the header has one line.
     assert.equal(await page.$("[data-phone-tool-row] [data-console-project-chip]"), null)
     assert.equal((await page.$eval(TITLE, (el) => el.tagName)), "BUTTON")
+    // EVERY CONTROL ON THE PAGE, not only the title: each cancels the mousedown that would move focus to it, so
+    // one added later cannot take the keyboard down either. Close is the exception, since it takes the page
+    // down, keyboard and all. (The model chip keeps the caret on the press, then closes the keyboard itself
+    // before its sheet slides up: MobileModelSheet.tsx.)
+    const takingFocus = (selector: string) => page.$$eval(selector, (els) => els
+      .filter((el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })))
+      .map((el) => el.getAttribute("aria-label") ?? el.textContent))
+    const CONTROLS = "[data-phone-new-thread] header button:not([data-phone-new-thread-close]):not(:disabled), [data-phone-tool-row] button"
+    assert.ok((await page.$$(CONTROLS)).length >= 3)
+    assert.deepEqual(await takingFocus(CONTROLS), [])
 
     // Open: the list's rows are 48px, the chosen one checked, and the prompt still has the caret.
     await tap(TITLE)
     await page.waitForSelector(LIST)
+    assert.deepEqual(await takingFocus(`${LIST} button`), [])
     const rows = await page.$$eval(`${LIST} [role="radio"]`, (els) => els.map((el) => ({
       slug: el.getAttribute("data-console-project-option"),
       name: el.querySelector(".truncate")?.textContent,
