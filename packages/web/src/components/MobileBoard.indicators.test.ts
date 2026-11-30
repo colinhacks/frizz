@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ThreadView } from "@frizz/shared"
-import { MobileThreadMark } from "./MobileBoard.tsx"
+import { MobileThreadMark, phoneMarkOf } from "./MobileBoard.tsx"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 
 const base = {
@@ -14,38 +14,59 @@ const pr = (running: number, gated = 0) => [{
   id: "demo-pr", kind: "github", target: "example/demo#1", state: "armed",
   github: { checks: running || gated ? "running" : "passing", running, gated, state: "open" },
 }] as unknown as ThreadView["watches"]
-const cases: { name: string; over: Partial<ThreadView>; glyph: string; spins: boolean }[] = [
-  { name: "own running turn", over: { runtime: "running", needsYou: false }, glyph: 'viewBox="0 0 15 15"', spins: true },
-  { name: "spawning", over: { runtime: "spawning", needsYou: false }, glyph: 'viewBox="0 0 15 15"', spins: true },
-  { name: "live child", over: { needsYou: false, subAgents: [{ id: "child", kind: "AGENT", state: "running", label: "Sample child" }] as never }, glyph: "lucide-ellipsis", spins: true },
-  { name: "background shell", over: { waitStatus: "working", needsYou: false, awaitingBackground: true, bgShells: [{ state: "running" }] as never }, glyph: "frizz-rail-dot", spins: true },
-  { name: "queued background shell", over: { awaitingBackground: true, bgShells: [{ state: "running" }] as never }, glyph: "frizz-rail-dot", spins: false },
-  { name: "running PR checks", over: { waitStatus: "working", needsYou: false, awaitingBackground: true, watches: pr(1) }, glyph: "lucide-github", spins: true },
-  { name: "settled PR checks", over: { watches: pr(0) }, glyph: "lucide-github", spins: false },
-  { name: "watching PR checks", over: { needsYou: false, waitStatus: "watching", awaitingBackground: true, watches: pr(1) }, glyph: "lucide-github", spins: false },
-  { name: "approval-gated checks", over: { watches: pr(0, 1) }, glyph: "lucide-github", spins: false },
-  { name: "plain rest", over: {}, glyph: "lucide-ellipsis", spins: false },
-  { name: "question", over: { pendingQuestion: true }, glyph: ">?</span>", spins: false },
-  { name: "permission prompt", over: { runtime: "perm-prompt" }, glyph: ">?</span>", spins: false },
-  { name: "stalled", over: { runtime: "exited" }, glyph: ">!</span>", spins: false },
-  { name: "done", over: { lastFence: { kind: "done", body: "Done", hints: [] } }, glyph: "lucide-check", spins: false },
-  { name: "archived", over: { state: "archived" }, glyph: "lucide-check", spins: false },
-  { name: "operator snooze", over: { needsYou: false, snoozedUntil: "2099-01-01T00:00:00Z" }, glyph: "lucide-alarm-clock", spins: false },
-  { name: "worker timer", over: { awaitingBackground: true, watches: [{ kind: "timer", state: "armed", timer: { fireAt: "2099-01-01T00:00:00Z" } }] as never }, glyph: "lucide-hourglass", spins: false },
-  { name: "usage limit", over: { runtime: "exited", limitPause: { backend: "claude", autoResume: true } as never }, glyph: "lucide-hourglass", spins: false },
+type Mark = "working" | "ask" | "stopped" | "done" | "quiet"
+const SPINNER = 'viewBox="0 0 15 15"'
+const cases: { name: string; over: Partial<ThreadView>; mark: Mark; glyph: string; not?: string }[] = [
+  { name: "own running turn", over: { runtime: "running", needsYou: false }, mark: "working", glyph: SPINNER },
+  { name: "spawning", over: { runtime: "spawning", needsYou: false }, mark: "working", glyph: SPINNER },
+  // The desktop puts the wait inside the frame (an ellipsis, a dot, the Octocat); the phone's second line
+  // names it, so the frame spins empty.
+  { name: "live child", over: { needsYou: false, subAgents: [{ id: "child", kind: "AGENT", state: "running", label: "Sample child" }] as never }, mark: "working", glyph: SPINNER, not: "lucide-ellipsis" },
+  { name: "background shell", over: { waitStatus: "working", needsYou: false, awaitingBackground: true, bgShells: [{ state: "running" }] as never }, mark: "working", glyph: SPINNER, not: "frizz-rail-dot" },
+  { name: "running PR checks", over: { waitStatus: "working", needsYou: false, awaitingBackground: true, watches: pr(1) }, mark: "working", glyph: SPINNER, not: "lucide-github" },
+  // Every wait on something other than you is the one quiet mark.
+  { name: "queued background shell", over: { awaitingBackground: true, bgShells: [{ state: "running" }] as never }, mark: "quiet", glyph: "lucide-ellipsis", not: "frizz-rail-dot" },
+  { name: "settled PR checks", over: { watches: pr(0) }, mark: "quiet", glyph: "lucide-ellipsis", not: "lucide-github" },
+  { name: "watching PR checks", over: { needsYou: false, waitStatus: "watching", awaitingBackground: true, watches: pr(1) }, mark: "quiet", glyph: "lucide-ellipsis", not: "lucide-github" },
+  { name: "approval-gated checks", over: { watches: pr(0, 1) }, mark: "quiet", glyph: "lucide-ellipsis", not: "lucide-github" },
+  { name: "operator snooze", over: { needsYou: false, snoozedUntil: "2099-01-01T00:00:00Z" }, mark: "quiet", glyph: "lucide-ellipsis", not: "lucide-alarm-clock" },
+  { name: "worker timer", over: { awaitingBackground: true, watches: [{ kind: "timer", state: "armed", timer: { fireAt: "2099-01-01T00:00:00Z" } }] as never }, mark: "quiet", glyph: "lucide-ellipsis", not: "lucide-hourglass" },
+  { name: "plain rest", over: {}, mark: "quiet", glyph: "lucide-ellipsis" },
+  { name: "question", over: { pendingQuestion: true }, mark: "ask", glyph: ">?</span>" },
+  { name: "permission prompt", over: { runtime: "perm-prompt" }, mark: "ask", glyph: ">?</span>" },
+  // Both ways a thread stops wear the stall's [!]; the second line says which (mobileBoardRow.test).
+  { name: "stalled", over: { runtime: "exited" }, mark: "stopped", glyph: ">!</span>" },
+  { name: "usage limit", over: { runtime: "exited", limitPause: { backend: "claude", autoResume: true } as never }, mark: "stopped", glyph: ">!</span>", not: "lucide-hourglass" },
+  { name: "done", over: { lastFence: { kind: "done", body: "Done", hints: [] } }, mark: "done", glyph: "lucide-check" },
+  { name: "archived", over: { state: "archived" }, mark: "done", glyph: "lucide-check" },
 ]
-for (const { name, over, glyph, spins } of cases) {
-  test(`mobile matches desktop: ${name}`, () => {
+for (const { name, over, mark, glyph, not } of cases) {
+  test(`phone mark: ${name} → ${mark}`, () => {
     const t = { ...base, ...over }
-    const desktop = renderToStaticMarkup(sessionIndicatorFor(t).node)
+    assert.equal(phoneMarkOf(t), mark)
     const mobile = renderToStaticMarkup(createElement(MobileThreadMark, { t }))
-    // Pin mobile's delegation to the desktop renderer, not a second copy of its glyph rules.
-    assert.ok(mobile.includes(desktop), "the exact desktop glyph, geometry and tone")
+    assert.ok(mobile.includes(`data-mobile-mark="${mark}"`))
     assert.ok(mobile.includes(glyph), "the expected state symbol")
-    assert.equal(mobile.includes("data-box-spinner"), spins, "only moving work spins")
-    assert.match(mobile, /role="img" aria-label="[^"]+"/, "the state is spoken on touch devices")
+    if (not) assert.ok(!mobile.includes(not), `no ${not}: the second line names that wait`)
+    assert.equal(mobile.includes("data-box-spinner"), mark === "working", "only moving work spins")
+    // A mark both surfaces draw is the desktop's own node, not a second copy of its glyph rules.
+    if (mark === "ask" || mark === "done" || name === "stalled" || name === "own running turn") {
+      assert.ok(mobile.includes(renderToStaticMarkup(sessionIndicatorFor(t).node)), "the exact desktop glyph, geometry and tone")
+    }
+    // The spoken state is still the desktop's precise sentence, whichever mark is drawn: a timer's row
+    // is drawn […] and still says what it waits on.
+    const label = renderToStaticMarkup(createElement("span", { "aria-label": sessionIndicatorFor(t).tip?.split("\n\n")[0] ?? "At rest" }))
+    assert.ok(mobile.includes(label.slice("<span ".length, -"></span>".length)), "the desktop's state sentence is the spoken label")
   })
 }
+
+test("phone mark: a working thread with an open question keeps the desktop's [?] in its spinner", () => {
+  const t = { ...base, runtime: "running", needsYou: false, questions: [{ id: "q", standing: true, spec: { question: "Which?" } }] } as unknown as ThreadView
+  const desktop = renderToStaticMarkup(sessionIndicatorFor(t).node)
+  assert.ok(desktop.includes(">?</span>") && desktop.includes("data-box-spinner"), "negative control: the fixture reaches the desktop's working-with-a-question arm")
+  const mobile = renderToStaticMarkup(createElement(MobileThreadMark, { t }))
+  assert.ok(mobile.includes(desktop))
+})
 
 for (const name of ["background shell", "running PR checks", "worker timer"]) {
   test(`mobile label omits worker prose: ${name}`, () => {

@@ -1529,6 +1529,13 @@ const alarmMark = <StatusBox><AlarmClock size={9} className="text-muted/70" /></
 // measures it in the `monitor` and `monitor-snoozed` slots.
 const monitorMark = <StatusBox><Radio size={9} className="text-muted-70" /></StatusBox>
 
+// THE PHONE'S FEWER MARKS (MobileBoard phoneMarkFor) are cut from this family rather than redrawn, so a
+// mark the two surfaces share is the same glyph, box and tone on both. The phone folds every wait into
+// the bare-rest ellipsis, and both ways a thread stops into the stall's yellow [!].
+export const RAIL_REST_MARK = <StatusBox>{ellipsisGlyph}</StatusBox>
+export const RAIL_STOPPED_MARK = <StatusBox accent><Glyph ch="!" /></StatusBox>
+export const RAIL_SPINNER_MARK = <BoxSpinner />
+
 /** "fires in 34m" for the SOONEST armed timer — the resting card's TimerRow countdown, so the rail's
  *  hover and the card never count down in two vocabularies. The row drops the verb its "Timers" heading
  *  implies ("in 34m"); this tooltip is a sentence with no heading, so it keeps it. A due-but-undelivered

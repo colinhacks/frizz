@@ -8,7 +8,7 @@ import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
-import { doneAt, sectionThreads, sessionIndicatorKind } from "../groups.ts"
+import { doneAt, restIsWorking, sectionThreads, sessionIndicatorKind, workingWithOpenQuestion, type SessionIndicatorKind } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { clearArchived, markArchived, useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
@@ -19,7 +19,7 @@ import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
-import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
+import { projectIdentity, RAIL_REST_MARK, RAIL_SPINNER_MARK, RAIL_STOPPED_MARK, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
@@ -33,7 +33,6 @@ import { isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { appPushedCurrentEntry, queueDestination, spaNavigate } from "../lib/router.ts"
 import { keyProject } from "../lib/threadKey.ts"
-import { ProjectSquare } from "./ProjectRail.tsx"
 import { useShownTitle } from "../lib/pendingRename.ts"
 
 // THE PHONE'S BOARD — a header, ONE list, and a bar at the bottom: Queue · Working · New · Pinned · Projects.
@@ -96,12 +95,62 @@ type Tab = "queue" | "working" | "pinned" | "projects"
 // picking another project in the Projects tab opens that project's Queue, and a reload opens the Queue.
 let keptTab: { scope: PhoneScope; tab: Tab } | null = null
 
-/** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
+/**
+ * The five marks a phone row can wear, from the desktop's twelve-way `sessionIndicatorKind`.
+ *
+ * CHANGED 2026-11-30: the phone drew the desktop rail's exact mark from 2026-10-08 (#51) until this, and
+ * its column could show thirteen glyphs. Most of them say what a parked thread waits ON (a timer's
+ * hourglass, a snooze's alarm clock, the Octocat, a monitor's radio, a shell's dot), which the phone
+ * already says twice: the section the row sits in, and its second line in words ("Waiting on a timer",
+ * "Snoozed by you", the PR's name). On a 390pt row with no hover, the column keeps only what changes what
+ * the reader does next:
+ *
+ *   · working — something of this thread is moving: its turn, its sub-agents, or a shell or CI run it
+ *     rested `working` on. The spinner, with the desktop's "?" in it when a question is open meanwhile.
+ *   · ask — it is waiting on you: the desktop's muted [?].
+ *   · stopped — it cannot move without you: a stall and a usage-limit kill both wear the yellow [!],
+ *     and the second line says which (rowSecondLine).
+ *   · done — the desktop's check.
+ *   · quiet — at rest, or waiting on something that is not you: the bare-rest […], so a Snoozed list is
+ *     a calm column of one mark rather than five pictures or an empty gutter.
+ *
+ * The DATA stays the desktop's: one kind per thread from the same function, and the spoken label is
+ * still the desktop's state sentence, which names the precise wait.
+ */
+export type PhoneMark = "working" | "ask" | "stopped" | "done" | "quiet"
+export function phoneMarkOf(t: ThreadView, kind: SessionIndicatorKind = sessionIndicatorKind(t)): PhoneMark {
+  switch (kind) {
+    case "working": return "working"
+    case "needs-input": return "ask"
+    case "stalled":
+    case "limit": return "stopped"
+    case "done":
+    case "archived": return "done"
+    // A shell or a PR's checks the worker rested `working` on spin on the desktop too: motion is motion.
+    case "background":
+    case "pr": return restIsWorking(t) ? "working" : "quiet"
+    case "monitor":
+    case "timer":
+    case "snoozed":
+    case "rest": return "quiet"
+  }
+}
+
+/** The row's mark (phoneMarkOf), with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
+  const kind = sessionIndicatorKind(t)
+  const mark = phoneMarkOf(t, kind)
   const { node, tip } = sessionIndicatorFor(t)
+  const drawn =
+    mark === "quiet" ? RAIL_REST_MARK
+    : mark === "stopped" ? RAIL_STOPPED_MARK
+    // The working arm's own node, but only the plain spinner or the open-question one: the sub-agent
+    // ellipsis, the shell's dot and the Octocat inside the frame are waits the second line names.
+    : mark === "working" ? (kind === "working" && workingWithOpenQuestion(t) ? node : RAIL_SPINNER_MARK)
+    : node
   // The popover's first paragraph describes the state (and park); its worker prose is not an icon label.
   const label = tip?.split("\n\n")[0] ?? "At rest"
-  return <span className="inline-flex" data-mobile-thread-indicator={sessionIndicatorKind(t)} role="img" aria-label={label}>{node}</span>
+  return <span className="inline-flex" data-mobile-thread-indicator={kind} data-mobile-mark={mark} role="img" aria-label={label}>{drawn}</span>
 }
 
 
@@ -393,13 +442,15 @@ function MobileThreadRow({
                 </span>
               ) : null}
               {agents ? <span className="shrink-0 whitespace-pre">{line ? ` · ${agents}` : agents}</span> : null}
-              {/* WHOSE THREAD IT IS, on the all-projects board: the project's square, the mark the desktop
-                  Console leads each row with (ConsoleSidebar RowSquare). Until 2026-11-19 the phone drew
-                  none, and 29 rows from five projects read as one project's. Under the rest time, so the
-                  row's right edge says when and where, and the title keeps its width. */}
+              {/* WHOSE THREAD IT IS, on the all-projects board. Until 2026-11-19 the phone drew none, and 29
+                  rows from five projects read as one project's. It was the project's colored square (the
+                  desktop Console's RowSquare) until 2026-11-30: a filled tile on every row was the loudest
+                  thing on rows that mostly ask nothing. The name is quieter and says it in words. Under
+                  the rest time, in its tone, so the row's right edge reads when, then where, and the title
+                  keeps its width; a long name truncates before it crowds the line. */}
               {project ? (
-                <span data-mobile-row-project={project.slug} className="ml-auto flex h-[19px] shrink-0 items-center pl-2.5" title={project.name}>
-                  <ProjectSquare project={project} size={16} />
+                <span data-mobile-row-project={project.slug} className="ml-auto max-w-[7.5rem] shrink-0 truncate pl-2.5 text-[12px] text-faint">
+                  {project.name}
                 </span>
               ) : null}
             </span>

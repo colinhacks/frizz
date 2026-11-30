@@ -168,3 +168,13 @@ test("the agent count counts running children only", () => {
   assert.equal(agentSuffix(1, 1), "1 agent · 1 child thread")
   assert.equal(agentSuffix(0, 2), "2 child threads")
 })
+
+test("a stopped row says why, since the phone draws one [!] for a stall and a usage limit", () => {
+  assert.deepEqual(rowSecondLine(thread({ runtime: "exited", crashed: true, lastAssistantLine: "Running the suite" }), "stalled", false, now), { lead: "Stalled", text: "— the agent exited mid-turn" })
+  assert.deepEqual(rowSecondLine(thread({ runtime: "exited" }), "stalled", false, now), { lead: "Stalled", text: "— the agent's process exited" })
+  const resumesAt = Math.floor(now / 1000) + 3600
+  const limited = rowSecondLine(thread({ runtime: "exited", limitPause: { backend: "claude", window: "session", autoResume: true, resumesAt } as never }), "limit", false, now)
+  assert.equal(limited?.lead, "5-hour limit")
+  assert.match(limited!.text, /^— continues at \S/)
+  assert.deepEqual(rowSecondLine(thread({ runtime: "exited", limitPause: { backend: "codex", window: "weekly", autoResume: false } as never }), "limit", false, now), { lead: "Weekly limit", text: "— Retry to continue" })
+})

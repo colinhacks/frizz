@@ -2,6 +2,7 @@ import { HEAD_MARKERS, awaitingFenceTitle, futureSnoozedUntil, type ThreadView }
 import type { SessionIndicatorKind } from "../groups.ts"
 import { awaitingProse, awaitingWaitClause, hintGloss } from "./awaitingPresentation.ts"
 import { toolActivityLabel } from "./toolActivity.ts"
+import { limitResumeClock } from "./activityTime.ts"
 
 // THE PHONE BOARD ROW'S SECOND LINE — what the thread wants, in one line.
 //
@@ -209,6 +210,16 @@ export function rowSecondLine(
     const gloss = t.lastFence?.kind === "awaiting" ? hintGloss(t.lastFence.hints, t.watches) : null
     return gloss ? { text: gloss } : handoff()
   }
+  // A STOPPED ROW SAYS WHY. The phone draws one yellow [!] for both ways a thread stops (MobileBoard
+  // phoneMarkOf), where the desktop draws a [!] for a stall and an hourglass for a usage limit, so the
+  // line carries the difference, in the desktop tooltip's words.
+  if (kind === "limit") {
+    const p = t.limitPause
+    const which = p?.window === "weekly" ? "Weekly limit" : p?.window === "session" ? "5-hour limit" : "Usage limit"
+    const resume = p?.autoResume ? (p.resumesAt ? `continues at ${limitResumeClock(p.resumesAt)}` : "continues once it resets") : "Retry to continue"
+    return { lead: which, text: `— ${resume}` }
+  }
+  if (kind === "stalled") return { lead: "Stalled", text: t.crashed === true ? "— the agent exited mid-turn" : "— the agent's process exited" }
   // The live line is the call the agent is waiting on, labelled exactly as the chat's working indicator
   // labels it (toolActivityLabel: the Bash call's own description, else "Reading <path>", "Searching for
   // <pattern>", …), paths made project-relative the same way. Between calls there is none, and the line
