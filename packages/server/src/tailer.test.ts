@@ -5630,11 +5630,13 @@ test("tailer: the real probe finds an exec'd shell that redirected away from its
   const sid = randomUUID()
   const cli = await fakeClaudeCli(sid)
   try {
-    // FIRST the one that dies, so its launch window cannot contain the live one's fork: `ps` reads fork
-    // times to the second and the window is widened a second each way, so they must sit >2s apart.
+    // FIRST the one that dies, so its launch window cannot contain the live one's fork. That window ends a
+    // second past the dead one's ack, and on Linux `ps` can read a fork up to 2s EARLY (the next test has
+    // the arithmetic), so the live one is forked at least 3s past that ack. At 2.5s, CI's Linux runners
+    // read the dead shell alive on most runs; a Mac's `ps` is never more than 1s early and never did.
     const exited = await cli.launch(join(dir, "exited.output"), `exec true > ${join(dir, "exited.log")} 2>&1`)
     await until(() => isGone(exited.pid))
-    await new Promise((r) => setTimeout(r, 2500))
+    await new Promise((r) => setTimeout(r, 3500))
     const live = await cli.launch(join(dir, "live.output"), `exec sleep 60 > ${join(dir, "live.log")} 2>&1`)
     const held = await cli.launch(join(dir, "held.output"), "sleep 60")
     await new Promise((r) => setTimeout(r, 300)) // let each `sh` finish its redirect and exec
@@ -5661,6 +5663,41 @@ test("tailer: the real probe finds an exec'd shell that redirected away from its
   } finally {
     cli.close()
   }
+})
+
+// LINUX'S `ps` READS A FORK UP TO 2s EARLY. procps builds `lstart` from /proc/stat's `btime`, which the
+// kernel floors to the second, plus WHOLE seconds since boot, floored again: so it reads more than 2s
+// below the real fork time at worst, where a Mac's reads under 1s below. The probe's window still holds a
+// live shell (its start is a whole second under the launch, and the reading is an integer more than 2s
+// below the fork), but two shells need more than the 2s the real-process test above once left between
+// them, or the later one's early reading falls inside the earlier one's window and keeps it alive.
+test("tailer: a fork Linux's ps reads 2s early stays in its own window, and out of a window that ended 3s before it", async () => {
+  const sid = "11111111-2222-4333-8444-555555555555"
+  const base = Date.parse("2026-11-30T15:38:30.000Z")
+  // The worst case: a boot whose true time is .999 into its second, so the floored btime loses the most.
+  const bootMs = base - 3_600_000 + 999
+  const linuxLstartMs = (forkMs: number) => Math.floor(bootMs / 1000) * 1000 + Math.floor((forkMs - bootMs) / 1000) * 1000
+  const exited = { outputFile: "/t/exited.output", sessionId: sid, launchedAtMs: base + 100, ackedAtMs: base + 400 }
+  const probe = async (forkMs: number, launch: ShellLaunch) => {
+    const table = [
+      `  100     1 ${lstartOf(base - 120_000)}    `, // the session's CLI
+      `  700   100 ${lstartOf(linuxLstartMs(forkMs))}    `, // the live shell, as Linux's ps reports it
+    ].join("\n")
+    const ps = (async (_file: string, args: string[]) => args[0] === "-ax"
+      ? { stdout: table, stderr: "" }
+      : { stdout: `  100 /x/claude --session-id=${sid}`, stderr: "" }) as never
+    return (await findShellProcesses([launch], { exec: ps, nowMs: base + 600_000 })).get(launch.outputFile)
+  }
+  // 2.5s past the dead shell's ack, the live fork reads 1.1s early, inside the dead one's window: alive.
+  assert.equal(linuxLstartMs(exited.ackedAtMs + 2500), base + 1000)
+  assert.equal(await probe(exited.ackedAtMs + 2500, exited), true, "the spacing that flaked: the dead shell reads alive")
+  // 3.5s past it, the reading clears the window: the dead shell reads gone.
+  assert.equal(await probe(exited.ackedAtMs + 3500, exited), false, "the spacing the real-process test uses now")
+  // And the live shell is still found in its own window, at the earliest Linux can read it.
+  const forkMs = exited.ackedAtMs + 3500
+  const live = { outputFile: "/t/live.output", sessionId: sid, launchedAtMs: forkMs - 5, ackedAtMs: forkMs + 300 }
+  assert.equal(linuxLstartMs(forkMs), Math.floor(live.launchedAtMs / 1000) * 1000 - 1000, "the reading sits exactly on the window's start")
+  assert.equal(await probe(forkMs, live), true, "a live shell is never read out of its own window")
 })
 
 // END TO END THROUGH THE TAILER: the transcript a real worker writes, the real (async, batched) probe,
