@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
-import { anchoredPanelPlacement, isBadgeRelease, PANEL_ARROW_GEOMETRY, PREPARING_COPY, showsUpdateBadge, RestartActionButton, RestartFailureNotice, RestartFrizzButton, UPDATE_RESTART_ICON_ROTATION, UpdateRestartPopover } from "./RestartFrizzButton.tsx"
+import { anchoredPanelPlacement, isBadgeRelease, PANEL_ARROW_GEOMETRY, PREPARING_COPY, showsPhoneUpdateDot, RestartActionButton, RestartFailureNotice, RestartFrizzButton, UPDATE_RESTART_ICON_ROTATION, UpdateRestartPopover } from "./RestartFrizzButton.tsx"
 
 test("Update Frizz presents one calm sentence whose highlight is that threads are untouched", () => {
   const html = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, update: true }))
@@ -102,18 +102,20 @@ test("release-line comparison handles pre-1.0 minors, majors, and unknown versio
   assert.equal(isBadgeRelease("checkout", "0.5.0"), false)
 })
 
-// The phone board's gear (MobileBoard.tsx) is a passive mark on a control that is not the update, so it
-// follows the desktop button's dot rule exactly: frizz-server ships patches most days.
-test("a passive update mark lights only for a new release line the supervisor can install", () => {
-  assert.equal(showsUpdateBadge({ updateRestart: true, updateAvailable: true, version: "0.13.8", updateVersion: "0.14.0" }), true)
+// The phone board's gear (MobileBoard.tsx) is the phone's only sight of an update, so unlike the desktop
+// button's dot it lights for a patch too, by the rule of the Settings row it opens.
+test("the phone gear's dot lights for any named version the supervisor can install, a patch included", () => {
+  for (const updateVersion of ["0.14.0", "0.13.9"]) {
+    assert.equal(showsPhoneUpdateDot({ updateRestart: true, updateAvailable: true, updateVersion }), true, updateVersion)
+  }
   for (const [name, status] of [
-    ["a routine patch", { updateRestart: true, updateAvailable: true, version: "0.13.8", updateVersion: "0.13.9" }],
     ["frizz-dev, which names no version", { updateRestart: true }],
-    ["an up-to-date install", { updateRestart: true, updateAvailable: false, version: "0.14.0" }],
-    ["a supervisor with no update verb", { updateAvailable: true, version: "0.13.8", updateVersion: "0.14.0" }],
+    ["an up-to-date install", { updateRestart: true, updateAvailable: false }],
+    ["an update the launcher went back from", { updateRestart: true, updateAvailable: false, updateVersion: "0.14.1" }],
+    ["a supervisor with no update verb", { updateAvailable: true, updateVersion: "0.14.0" }],
     ["no supervisor", null],
-  ] as [string, Parameters<typeof showsUpdateBadge>[0]][]) {
-    assert.equal(showsUpdateBadge(status), false, name)
+  ] as [string, Parameters<typeof showsPhoneUpdateDot>[0]][]) {
+    assert.equal(showsPhoneUpdateDot(status), false, name)
   }
 })
 

@@ -8,10 +8,11 @@ import test from "node:test"
 // `FRIZZ_MOBILE_UPDATE_E2E_URL=<board URL> nub run test packages/web/src/components/mobileUpdate.e2e.test.ts`.
 //
 // The phone shape is the maintainer's (2026-10-08, on #52): the board header keeps its gear, the gear
-// wears a dot for a new release line only, and "Update Frizz" is a row on the phone Settings page.
+// wears a dot, and "Update Frizz" is a row on the phone Settings page. The dot was for a new release line
+// only until 2026-12-01; it now lights for a patch too, as the row does, while desktop's stays release-line.
 const url = process.env.FRIZZ_MOBILE_UPDATE_E2E_URL
 
-test("the phone updates from Settings, and the board gear's dot follows the desktop badge rule", { skip: !url, timeout: 120_000 }, async () => {
+test("the phone updates from Settings, and the board gear's dot lights for any named update", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless({ protocolTimeout: 30_000 })
   try {
@@ -63,10 +64,10 @@ test("the phone updates from Settings, and the board gear's dot follows the desk
       assert.ok(rect.left >= 0 && rect.right <= width && rect.height >= 44, JSON.stringify(rect))
     }
 
-    // A patch: no gear dot (frizz-server ships those most days), but Settings still offers it.
+    // A patch: the gear is dotted too (unlike desktop's button), and Settings offers it.
     await load(390, { ...minor, updateVersion: "0.13.9" })
-    await page.waitForFunction(() => document.querySelector("[data-mobile-settings]")?.getAttribute("aria-label") === "Settings")
-    assert.equal(await gearDot(), false)
+    await page.waitForSelector("[data-mobile-settings] [data-mobile-update-notification]")
+    assert.equal(await page.$eval("[data-mobile-settings]", (el) => el.getAttribute("aria-label")), "Settings, update available")
     await openSettings()
     await page.waitForSelector("[data-mobile-update-row]")
     assert.deepEqual(await rowText(), { text: "Update Frizz0.13.8 → 0.13.9", disabled: false, dot: true })

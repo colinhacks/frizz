@@ -44,12 +44,18 @@ export function isBadgeRelease(currentVersion: string | undefined, updateVersion
 }
 
 /**
- * Should a PASSIVE update mark show — a dot on a control that is not itself the update? The phone board's
- * gear wears one (MobileBoard.tsx); the rule is the desktop button's, so a patch, a version-less
- * frizz-dev build and a supervisor with no update verb all stay dark.
+ * Should the phone board's gear (MobileBoard.tsx) wear its update dot? For any newer version the
+ * supervisor can install and has NAMED, patches included: the same rule as the dot on the "Update Frizz"
+ * row the gear leads to (SettingsDrawer.tsx MobileUpdateRow). A version-less frizz-dev build, an
+ * up-to-date install and a supervisor with no update verb stay dark.
+ *
+ * Unlike the desktop button's dot (`isBadgeRelease`, a new release line only). The desktop button
+ * shows a patch anyway: it is greyed out when Frizz is up to date and full strength when anything newer
+ * is out. The phone's update is behind the gear, which looks the same either way, so until 2026-12-01,
+ * when the gear followed the desktop rule, a patch (all of 0.15.x) had no mark outside Settings.
  */
-export function showsUpdateBadge(status: Pick<FrizzSupervisorStatus, "updateRestart" | "updateAvailable" | "version" | "updateVersion"> | null): boolean {
-  return canUpdateRestart(status as FrizzSupervisorStatus | null) && isBadgeRelease(status?.version, status?.updateVersion)
+export function showsPhoneUpdateDot(status: Pick<FrizzSupervisorStatus, "updateRestart" | "updateAvailable" | "updateVersion"> | null): boolean {
+  return canUpdateRestart(status as FrizzSupervisorStatus | null) && Boolean(status?.updateVersion)
 }
 
 // The generic spelling, kept for the launchers that cannot name versions: frizz-dev (an update

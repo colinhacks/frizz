@@ -22,7 +22,7 @@ import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phone
 import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
-import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
+import { showsPhoneUpdateDot } from "./RestartFrizzButton.tsx"
 import { homeDirOf, MobileProjectRows, useProjectCounts } from "./MobileProjectRows.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
@@ -539,10 +539,11 @@ export function MobileBoard() {
   const board = useBoard()
   const snap = useSnapshot(store)
   const now = useNowMs()
-  // The desktop badge rule exactly (`isBadgeRelease`): a new release line lights the gear, a patch
-  // does not — frizz-server ships those most days, and a dot that is always on says nothing. A frizz-dev
-  // build names no version and never lights it. The update itself, patch or not, is in Settings.
-  const updateBadge = showsUpdateBadge(useSupervisorStatus().data ?? null)
+  // Any newer version the supervisor names lights the gear, a patch included, as it lights the Settings
+  // row the gear opens. The gear is the phone's only way to see an update, and the desktop's greyed
+  // button has no counterpart here (showsPhoneUpdateDot). A frizz-dev build names no version and never
+  // lights it.
+  const updateBadge = showsPhoneUpdateDot(useSupervisorStatus().data ?? null)
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
