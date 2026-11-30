@@ -9,7 +9,7 @@ import { captureReaderPin, readerPinDrift } from "./lib/readerPin.ts"
 import { startRouter } from "./lib/router.ts"
 import { CONSOLE_MIRROR, nextSidebarPresence, readSidebarMirror, writeSidebarMirror, type SidebarPresence } from "./lib/sidebarPresence.ts"
 import { consoleFeedPending } from "./api/consoleFeed.ts"
-import { isConsolePath, projectSlug } from "./lib/base-path.ts"
+import { CONSOLE_LABEL, isConsolePath, projectSlug } from "./lib/base-path.ts"
 import { BOARD_PAIR_CLASS, WORKPANE_WIDTH_CLASS } from "./lib/boardColumns.ts"
 import { CONSOLE_SIDEBAR_COLUMN_CLASS, ConsoleSidebar } from "./components/ConsoleSidebar.tsx"
 import { SIDEBAR_COLUMN_CLASS, Sidebar } from "./components/Sidebar.tsx"
@@ -212,7 +212,8 @@ export function App() {
   // ordinary browser tab there's no prefix, so the title carries it as a trailing mark
   // ("nubjs/nub — Frizz") — the repo LEADS because a tab truncates from the end, and it is the repo
   // that tells two open boards apart. StandaloneThreadPage uses the same trailing mark.
-  const projectLabel = board?.projectLabel ?? board?.projectName
+  // The Console's name is known from the path, so the tab does not read "Frizz" while its feed gathers.
+  const projectLabel = onConsole ? CONSOLE_LABEL : (board?.projectLabel ?? board?.projectName)
   useEffect(() => {
     const standalone = window.matchMedia?.("(display-mode: standalone)").matches
     document.title = standalone ? (projectLabel ?? "Frizz") : projectLabel ? `${projectLabel} — Frizz` : "Frizz"
@@ -236,7 +237,9 @@ export function App() {
       {/* NO FIXED CHROME IN EITHER TOP CORNER. Identity, settings, reload and both quota chips used to
           be a bar pinned to the upper-left, a screen's width from the column they describe; they are
           the StatusRow along the top of the prompt box now (Sidebar.tsx, and FirstTaskView's centered
-          first-task box on a brand-new project). Everything flows; the PAGE is the one and only scroll
+          first-task box on a brand-new project). While the project rail shows, settings and reload stand
+          at its foot instead (ProjectRail.tsx RailFoot, 2026-11-30): the rail is fixed to the window's
+          left edge, so the gear stops moving with the column. Everything flows; the PAGE is the one and only scroll
           container — a tall card simply runs off both edges. On a phone none of it renders at all: the
           project and the way to settings are already in the mobile nav bar. */}
       {/* (The old fixed "New thread" pill moved INTO the sidebar's top — one entry point, same modal

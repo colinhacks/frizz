@@ -13,7 +13,7 @@
 // without it". That leak was a product bug (a six-hour idle timer re-armed after shutdown, fixed in
 // b89f6146c on 2026-10-01), and for the six weeks after the fix the flag did only harm: it hid a file
 // that never exits, and it ended each child before the errors its tests left behind could be raised.
-// scripts/test-guard-preload.mjs now does the flag's one useful job without the rest: a file that is
+// scripts/test-guard/preload.mjs now does the flag's one useful job without the rest: a file that is
 // still running ten seconds after its last `after` hook is failed, with a list of what holds it open.
 //
 // The reconciliation stays. A child still exits early when a test calls process.exit(), and when the
@@ -29,7 +29,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { reconcile } from "./lib/test-guard-reconcile.mjs";
+import { reconcile } from "./test-guard/reconcile.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -73,13 +73,13 @@ const runner = spawn(
   "nub",
   [
     "--import",
-    pathToFileURL(path.join(here, "test-guard-preload.mjs")).href,
+    pathToFileURL(path.join(here, "test-guard", "preload.mjs")).href,
     "--test",
     // Pinned explicitly because naming any reporter drops node's defaults. `spec` is what node
     // already chose here, to a terminal and through a pipe alike, so the output is unchanged.
     "--test-reporter=spec",
     "--test-reporter-destination=stdout",
-    `--test-reporter=${pathToFileURL(path.join(here, "test-guard-reporter.mjs")).href}`,
+    `--test-reporter=${pathToFileURL(path.join(here, "test-guard", "reporter.mjs")).href}`,
     `--test-reporter-destination=${receivedPath}`,
     ...targets,
   ],
@@ -128,7 +128,7 @@ runner.on("exit", (code, signal) => {
     console.error("  Each test file tallies the verdicts it emits and writes that tally");
     console.error("  synchronously at exit; the reporter counts what the parent received. A");
     console.error("  shortfall means a child exited with part of its report still in the pipe");
-    console.error("  (nodejs/node#64833). Re-run; if it persists, see scripts/test-guard-preload.mjs.");
+    console.error("  (nodejs/node#64833). Re-run; if it persists, see scripts/test-guard/preload.mjs.");
     process.exit(1);
   }
 

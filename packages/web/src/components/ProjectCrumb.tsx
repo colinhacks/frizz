@@ -1,12 +1,14 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
-import { useQuery } from "@tanstack/react-query"
 import { ArrowUpRight, Check, ChevronDown } from "lucide-react"
+import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { rpc } from "../api/rpc.ts"
+import type { ProjectCard } from "@frizz/shared"
 import { projectHref } from "../lib/base-path.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
+import { useProjectsList } from "../lib/projectsQueries.ts"
 import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { useCurrentProject, useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
 
 // THE BREADCRUMB'S LAST CRUMB — `<home> / <this>` at the head of the status row above the prompt box: the
 // page you are on, as a dropdown that switches to any other project (maintainer 2026-10-26: "instead make
@@ -18,9 +20,15 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // "colinhacks/frizz" over a menu that lists "frizz" would be two names for one place. Until the list
 // answers it falls back to the name the board carries.
 //
+// Its last group acts on that project — its icon, its name, deleting it (ProjectActions.tsx) — since
+// 2026-11-30, when those left the home grid's tile menu: clicking the name of the place you are in and
+// finding what can be done to it is where Slack and Linear keep a workspace's own settings.
+//
 // EVERY ROW IS A REAL LINK, as the rail's squares are, so hovering one shows its address and ⌘-click,
-// middle-click and "Open link in new tab" all work. A project whose directory is gone is left out: the
-// grid is where one of those is reopened or forgotten, and a switch into it would land on nothing.
+// middle-click and "Open link in new tab" all work. (A rail square's right-click opens the project's own
+// menu instead, which starts with those two rows: ProjectRail.tsx.) A project whose directory is gone is
+// left out: the grid is where one of those is reopened or forgotten, and a switch into it would land on
+// nothing.
 //
 // The menu is the Console project chip's (ConsoleProjectChip.tsx) — the same surface and row — so the app's
 // two project menus read as one control. They are never on one screen: the Console's status row draws the
@@ -32,10 +40,36 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 const ROW =
   "flex h-[26px] cursor-pointer items-center gap-2 rounded px-1.5 text-[12.5px] outline-none no-underline data-[highlighted]:bg-panel-2"
 
-export function ProjectCrumb({
+export function ProjectCrumb(props: Parameters<typeof CrumbMenu>[0]) {
+  // The menu's last group acts on the project in view (ProjectActions.tsx): its icon, its name, deleting it.
+  // Only where one is in view (useCurrentProject) and this session may change it (useProjectActions), so
+  // the hook that needs a project is behind a component that has one.
+  const current = useCurrentProject()
+  return current ? (
+    <WithProjectActions project={current.project} home={current.home}>
+      {(actions) => <CrumbMenu {...props} actions={actions} />}
+    </WithProjectActions>
+  ) : (
+    <CrumbMenu {...props} />
+  )
+}
+
+/** The actions, and their dialogs hosted OUTSIDE the menu, which unmounts its items as it closes. */
+function WithProjectActions({ project, home, children }: { project: ProjectCard; home: string | undefined; children: (actions: ProjectActions | undefined) => ReactNode }) {
+  const actions = useProjectActions(project, home) ?? undefined
+  return (
+    <>
+      {children(actions)}
+      {actions?.host}
+    </>
+  )
+}
+
+function CrumbMenu({
   name,
   currentSlug,
   githubRepo,
+  actions,
 }: {
   /** What the crumb reads before the project list answers. */
   name: string
@@ -43,13 +77,15 @@ export function ProjectCrumb({
   currentSlug: string | undefined
   /** owner/repo when the origin is github.com: the menu's way out to the repo. */
   githubRepo: string | null
+  /** What can be done to the project in view: the menu's last group. */
+  actions?: ProjectActions
 }) {
-  const list = useQuery({ queryKey: ["projectsList"], queryFn: () => rpc.projectsList() })
+  const list = useProjectsList()
   const projects = (list.data ?? []).filter((project) => !project.stale)
   const current = currentSlug ? list.data?.find((project) => project.slug === currentSlug) : undefined
   const label = current?.name ?? name
   return (
-    <RadixDropdown.Root modal={false}>
+    <RadixDropdown.Root modal={false} onOpenChange={(open) => { if (open) actions?.warm() }}>
       <RadixDropdown.Trigger asChild>
         {/* THE SAME HOVER SURFACE AS THE HOUSE beside it (STATUS_ROW_ACTION): 24px tall, `rounded-md`,
             `bg-hover-strong`, so the breadcrumb's two controls light up as one family rather than a square
@@ -118,8 +154,31 @@ export function ProjectCrumb({
               </RadixDropdown.Item>
             </>
           )}
+          {actions && (
+            <>
+              <RadixDropdown.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
+              {actions.items.map((item) => (
+                <ActionRow key={item.key} icon={<item.icon size={14} />} onSelect={item.run} data={item.key} danger={item.danger}>
+                  {item.label}
+                </ActionRow>
+              ))}
+            </>
+          )}
         </RadixDropdown.Content>
       </RadixDropdown.Portal>
     </RadixDropdown.Root>
+  )
+}
+
+/** An action on the project in view, in the GitHub row's shape: its glyph in the squares' 16px column. */
+function ActionRow({ icon, onSelect, data, danger, children }: { icon: ReactNode; onSelect: () => void; data: string; danger?: boolean; children: ReactNode }) {
+  return (
+    <RadixDropdown.Item onSelect={onSelect} data-project-crumb-action={data} className={`${ROW} ${danger ? "text-danger data-[highlighted]:text-danger-soft" : "text-muted data-[highlighted]:text-fg"}`}>
+      {/* Lifted 0.2px onto the label's cap band. Beside 12.5px sans, these 14px glyphs read +0.42px low
+          (Pencil, Trash2, RotateCcw) and 0 (ImagePlus), dark and light, 2026-11-30: one lift puts all four
+          within 0.25px. */}
+      <span className="flex w-4 shrink-0 -translate-y-[0.2px] justify-center">{icon}</span>
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+    </RadixDropdown.Item>
   )
 }

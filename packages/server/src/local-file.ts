@@ -2,7 +2,7 @@ import { spawn, type SpawnOptions } from "node:child_process"
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
-import type { LocalFileOpener } from "@frizz/shared"
+import { HTML_FILE_EXT, MARKDOWN_FILE_EXT, PDF_FILE_EXT, type LocalFileOpener } from "@frizz/shared"
 import { normalizeLocalPath } from "./local-path.ts"
 
 // `revealed`: the file was shown in the file manager and NOT opened, because the system opener would
@@ -103,9 +103,9 @@ export function resolveOpenableFile(
 // desktop opener, so its bytes are the only ones this gate lets into the page. Both the requested path
 // and its canonical real path must carry the extension: a normal `.md` symlink (a skill file linked out
 // of `.agents/`) still reads, while a symlink whose target is some other file cannot ride a `.md` href
-// into the reader. `.mdx` is Markdown here too — see the web's `MARKDOWN_FILE_PATH`, which this must
-// match.
-export const MARKDOWN_FILE_EXT = /\.(?:md|mdx|markdown)$/i
+// into the reader. The extension rules, this one included, live in @frizz/shared (local-file-kind.ts),
+// the copy the web's link routing reads too.
+export { HTML_FILE_EXT, MARKDOWN_FILE_EXT, PDF_FILE_EXT }
 
 // Ceiling on one click's read. A rendered document is prose a person is about to read, not a data
 // channel — past a megabyte the renderer is the wrong tool and the browser pays for the whole string.
@@ -126,13 +126,11 @@ export type LocalTextRead = { path: string; text: string; truncated: boolean; bi
 
 // A PDF is the one BINARY document Frizz shows itself — in the browser's own PDF viewer, fed by the
 // `/local-file` route (resolveServedLocalFile) — so the text reader never sends one's bytes as source,
-// even a PDF whose first 8 KiB happen to hold no NUL. The web's `PDF_FILE_PATH` must match.
-export const PDF_FILE_EXT = /\.pdf$/i
-
+// even a PDF whose first 8 KiB happen to hold no NUL (PDF_FILE_EXT).
+//
 // An HTML page is text, but the browser is its viewer: a worker links a mockup or a report for the
-// human to open, never to edit. So an editor preference hands one to the system opener, as it does a
-// binary file (openLocalFile). The web's `HTML_FILE_PATH` must match.
-export const HTML_FILE_EXT = /\.html?$/i
+// human to open, never to edit. So `/local-file` serves one as a sandboxed page, and an editor
+// preference hands one to the system opener, as it does a binary file (openLocalFile) (HTML_FILE_EXT).
 
 // The binary sniff: a NUL in the first 8 KiB, git's own tell. Compressed and media formats carry one
 // within a few bytes; UTF-8 text never does.
@@ -209,37 +207,70 @@ export function readLocalTextFile(rawPath: string, roots: readonly LocalFileRoot
   }
 }
 
-export type ServedLocalFile = { path: string; size: number; name: string; pdf: boolean }
+export type ServedLocalFile = { path: string; size: number; name: string; pdf: boolean; html: boolean }
 
 /**
  * A local file's BYTES, for the `/local-file` route: behind the same openable roots as the readers,
- * which already hand any text file under them to the page. Two shapes, and only two:
+ * which already hand any text file under them to the page. Three shapes, and only three:
  *
  *   · a PDF — the requested AND the canonical path both `.pdf`, as the Markdown gate pairs them — is
  *     served inline as `application/pdf`, for the reader's PDF view and a phone's own viewer;
+ *   · an HTML page — paired the same way — is served inline as a SANDBOXED document, so a link to a
+ *     worker's mockup opens as a tab of the browser already showing Frizz (see localFileHeaders);
  *   · anything else is a DOWNLOAD (`application/octet-stream`, `attachment`, sandboxed), a phone's
  *     fall-through for a file Frizz cannot show, since the desktop opener there is the wrong machine.
- *
- * Nothing is ever served as a type the page could run: an `.html` under home comes back as a download,
- * never as a document on Frizz's origin (localFileHeaders).
  */
 export function resolveServedLocalFile(rawPath: string, roots: readonly LocalFileRoot[]): ServedLocalFile {
   const path = resolveLocalFile(rawPath, roots)
-  return { path, size: statSync(path).size, name: basename(path), pdf: PDF_FILE_EXT.test(rawPath.trim()) && PDF_FILE_EXT.test(path) }
+  const requested = rawPath.trim()
+  return {
+    path, size: statSync(path).size, name: basename(path),
+    pdf: PDF_FILE_EXT.test(requested) && PDF_FILE_EXT.test(path),
+    html: HTML_FILE_EXT.test(requested) && HTML_FILE_EXT.test(path),
+  }
 }
+
+// The sandbox an HTML page is served in. Scripts run — a worker's options page is often interactive —
+// but WITHOUT `allow-same-origin`, so the document gets an opaque origin: it cannot read Frizz's
+// cookies or storage, it cannot reach into the board's window, and every request it makes carries
+// `Origin: null` and `Sec-Fetch-Site: cross-site`, which the origin gate refuses (app.ts), exactly as
+// it refuses any other site. It is the same page the desktop opener used to hand a browser as
+// `file://`, with no more authority than it had there. `frame-ancestors 'none'`: nothing frames it.
+//
+// And it sends nothing back to Frizz at all, refused or not. A page is self-contained (the worker
+// prompt asks for one file carrying everything it shows), so it needs no network, and what the board
+// serves next to it can be judged without it: anything the page loads comes from `data:`, `blob:` or an
+// `https:` CDN, which a loopback or LAN board on plain `http:` never is; `fetch`, XHR, sockets and event
+// streams reach nowhere; and a form's submit event still runs its script while the submission itself
+// goes nowhere. Over the relay the board IS `https:`, and there the page's subresource carries no
+// session (the cookie is SameSite=Lax), so the launcher answers 401 before any route sees it.
+// Navigation is the one way out CSP cannot close, and the gate refuses it on every `/_frizz` route.
+export const HTML_PAGE_CSP = [
+  "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads",
+  "default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'",
+  "connect-src 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ")
 
 export function localFileHeaders(file: ServedLocalFile): Record<string, string> {
   // RFC 6266 / 5987: the name percent-encoded, plus the characters encodeURIComponent leaves alone.
   const name = encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  const inline = file.pdf || file.html
   return {
-    "content-type": file.pdf ? "application/pdf" : "application/octet-stream",
+    "content-type": file.pdf ? "application/pdf" : file.html ? "text/html; charset=utf-8" : "application/octet-stream",
     "content-length": String(file.size),
-    "content-disposition": `${file.pdf ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
+    "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
     "x-content-type-options": "nosniff",
     "cache-control": "private, no-store",
-    // A CSP sandbox stops Chrome's PDF viewer from loading at all, so only the download carries one.
-    // The board's own reader frames a PDF, and nobody else may.
-    ...(file.pdf ? { "x-frame-options": "SAMEORIGIN" } : { "content-security-policy": "default-src 'none'; sandbox" }),
+    // A CSP sandbox stops Chrome's PDF viewer from loading at all, so only the page and the download
+    // carry one. The board's own reader frames a PDF, and nobody else may.
+    ...(file.pdf
+      ? { "x-frame-options": "SAMEORIGIN" }
+      : file.html
+        // The path is in this URL; a link out of the page must not hand it to the site it links to.
+        ? { "content-security-policy": HTML_PAGE_CSP, "referrer-policy": "no-referrer" }
+        : { "content-security-policy": "default-src 'none'; sandbox" }),
   }
 }
 
