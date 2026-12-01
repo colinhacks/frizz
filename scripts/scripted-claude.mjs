@@ -33,6 +33,10 @@
 //                  and its result keeps `originalFile`; the second edits `src/cache.ts` with `originalFile`
 //                  null (`contentNotInModelContext`), so only the patch says where it was; the third is a
 //                  MultiEdit, whose card cannot know its file lines. None of them writes the file
+//   replyedit=1    the agent's follow-up in every later turn: one more `Edit`, to the lines the first edit
+//                  changed (`src/resolver.ts`, 39-44), where `lookup(key)` becomes `load(key)` and every other
+//                  row stays. A sent comment on the first edit's kept rows, or on its `}`, reads the same as
+//                  rows of this one
 //   thinking=1     a thinking block before the final message (a "Thought for Ns" row)
 //   think=MS       how long the model "thinks" before its first record (default 1500)
 //   startms=MS     how long the session takes to write the dispatch prompt to its transcript at all
@@ -154,7 +158,7 @@ function write(record) {
 const now = () => new Date().toISOString()
 
 // ---- the script ----
-const defaults = { edit: 0, startms: 0, agents: 0, shells: 0, replyagents: 0, replyshells: 0, agentms: 4000, agentsteps: 2, agenttext: 1, narrate: 0, shellms: 4000, notifyparas: 1, notifythink: 1000, ending: "done", paras: 3, tools: 0, toolms: 1500, thinking: 0, think: 1500, thinkms: 2000, replythinking: 0, gapms: 0, reply: "done", replyparas: 2, replytools: 0, replythink: 1500, disklag: 15, resultlag: 30 }
+const defaults = { edit: 0, replyedit: 0, startms: 0, agents: 0, shells: 0, replyagents: 0, replyshells: 0, agentms: 4000, agentsteps: 2, agenttext: 1, narrate: 0, shellms: 4000, notifyparas: 1, notifythink: 1000, ending: "done", paras: 3, tools: 0, toolms: 1500, thinking: 0, think: 1500, thinkms: 2000, replythinking: 0, gapms: 0, reply: "done", replyparas: 2, replytools: 0, replythink: 1500, disklag: 15, resultlag: 30 }
 let config = null
 function parseScript(text) {
   const token = /\[script([^\]]*)\]/.exec(text)?.[1] ?? ""
@@ -265,9 +269,12 @@ function structuredPatch(file, at, before, after) {
   const newLines = lines.filter((l) => l[0] !== "-").length
   return [{ oldStart: at - lead.length, oldLines, newStart: at - lead.length, newLines, lines }]
 }
-async function runEdits(n, s) {
-  for (let i = 0; i < Math.min(n, EDITS.length); i++) {
-    const spec = EDITS[i]
+// `replyedit=1`: the follow-up to the first edit, on the same lines.
+const RESOLVER_FOLLOW_UP = RESOLVER_AFTER.map((line) => line.replace("hit ?? lookup(key)", "hit ?? load(key)"))
+const REPLY_EDITS = [{ name: "Edit", file: "src/resolver.ts", at: 39, size: 60, before: RESOLVER_AFTER, after: RESOLVER_FOLLOW_UP, keepFile: true }]
+async function runEdits(n, s, specs = EDITS) {
+  for (let i = 0; i < Math.min(n, specs.length); i++) {
+    const spec = specs[i]
     const id = `toolu_scripted_${turnNumber}_e${i}`
     const filePath = join(cwd, spec.file)
     if (spec.name === "MultiEdit") {
@@ -484,6 +491,7 @@ async function runTurn(kind) {
     deliverAtToolBoundary()
   }
   if (first && s.edit) await runEdits(s.edit, s)
+  if (!first && !notify && s.replyedit) await runEdits(s.replyedit, s, REPLY_EDITS)
   const messageId = `msg_scripted_${turnNumber}`
   if (first && s.thinking) await assistantRecord(messageId, { type: "thinking", thinking: "", signature: "scripted" }, null, s)
   const fence = ending === "question" ? questionFence(turnNumber) : FENCES[ending] ?? ""
