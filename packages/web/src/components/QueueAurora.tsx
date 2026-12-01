@@ -50,13 +50,14 @@ function ribbonColors(el: Element, g: CanvasRenderingContext2D): Rgb[] {
  * ASLEEP WHILE `covered`: a thread drawer hides the whole board on a phone, and answering the last ask in
  * one empties the queue under it. The loop stops without stepping, so the sky rises when the drawer goes.
  */
-export function QueueAurora({ empty, covered, boardLoaded, headerPx, barPx }: {
+export function QueueAurora({ empty, covered, boardLoaded = true, headerPx, barPx }: {
   empty: boolean
   covered: boolean
   /** Whether the board had landed when this mounted (read once). MobileBoard draws the Queue empty before
    *  its board arrives when the counts say it is; one drawn after the board waited fades in with the
-   *  board's rows (styles.css `data-board-arriving`), and one drawn before it is already there. */
-  boardLoaded: boolean
+   *  board's rows (styles.css `data-board-arriving`), and one drawn before it is already there. Omitted,
+   *  it is drawn over a board, as it always was. */
+  boardLoaded?: boolean
   headerPx: number
   barPx: number
 }) {
