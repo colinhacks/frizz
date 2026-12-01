@@ -11,7 +11,7 @@
 // settled card's record of one past rest (StepsList), whose boxes are controls only for what the list
 // still owes, and the human's reply (StepsReportCard), what one send said.
 import { useContext, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
-import { Check, ChevronRight } from "lucide-react"
+import { Check, ChevronsDownUp, ChevronsUpDown } from "lucide-react"
 import type { AwaitingStep, HumanTodo } from "@frizz/shared"
 import { useThreadHumanTodos } from "../hooks.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
@@ -19,7 +19,6 @@ import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import { sameStep, tickHumanTodo, useHumanTodos, useStepsAnswer, type StepsReply } from "../lib/stepsAnswer.ts"
 import { ThreadSlugContext } from "../lib/threadContexts.ts"
-import { transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { ReplyCard } from "./AnswersCard.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -203,10 +202,13 @@ export function LiveSteps({ thread, onReplied, onReplyFailed }: {
               aria-expanded={showEarlier}
               onClick={() => setShowEarlier((shown) => !shown)}
               onMouseDown={(event) => event.preventDefault()}
-              className="group mb-2 flex w-fit items-baseline gap-1.5 rounded text-[12px] leading-[18px] text-muted-70 outline-none transition-colors hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+              className="mb-2 flex w-fit items-baseline gap-2 rounded text-[12px] leading-[18px] text-muted-70 outline-none transition-colors hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
             >
+              {/* The expand/collapse pair the header's collapse button wears, in the boxes' 16px column
+                  (2px either side of its 1em) so the words start where the steps' do. Set on the cap band
+                  the way transcriptMetaChevronClass derives it: baseline, then up by 0.5em - 0.5cap. */}
+              <ExpandIcon open={showEarlier} />
               <span>{showEarlier ? "Hide completed" : `Show ${earlier.length} completed`}</span>
-              <ChevronRight aria-hidden="true" size={12} className={transcriptMetaChevronClass(showEarlier)} />
             </button>
           )}
           <ul className="frizz-todos">
@@ -217,6 +219,11 @@ export function LiveSteps({ thread, onReplied, onReplyFailed }: {
       )}
     </TickFrame>
   )
+}
+
+function ExpandIcon({ open }: { open: boolean }) {
+  const Icon = open ? ChevronsDownUp : ChevronsUpDown
+  return <Icon aria-hidden="true" className="mx-[2px] size-[1em] shrink-0 self-baseline -mt-[calc(1em_-_1cap)] translate-y-[calc(0.5em_-_0.5cap)]" />
 }
 
 /** A list whose boxes answer: Enter on a ticked box sends, and with no prompt box in reach the list draws
