@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// A PHONE REMOVES A PROJECT IN ITS SHEET (MobileProjectActionsSheet RemoveConfirmation). "Remove project"
+// A PHONE REMOVES A PROJECT IN ITS SHEET (MobileProjectActionsSheet RemovePage). "Remove project"
 // turns the project's sheet into its confirmation, at the bottom of the screen, rather than closing it for
-// a dialog that hung from the top. Back returns to the actions; the switch adds deleting the threads,
+// a dialog that hung from the top. Its ‹ returns to the actions; the switch adds deleting the threads,
 // and says what that means; the act removes the project, and from its own board the page leaves for `/`.
 //
 // Real server, two projects:
@@ -35,6 +35,8 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     }
     const SHEET = "[data-mobile-project-sheet]"
     const CONFIRM = `${SHEET} [data-mobile-project-remove-confirm]`
+    // The act sits under the page, in the sheet's footer.
+    const GO = `${SHEET} [data-mobile-project-remove-go]`
     const text = (sel: string) => page.$eval(sel, (el) => el.textContent?.trim() ?? "")
 
     // FROM THE PROJECTS TAB: a long-press on the row, then Remove project.
@@ -55,9 +57,9 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     assert.equal(await page.$$eval('[role="dialog"]', (d) => d.length), 1, "no dialog rises over the sheet")
     // The hint and the act's label follow the switch. Compared with themselves, not with their words.
     const keptHint = await text(`${CONFIRM} [data-mobile-project-remove-hint]`)
-    const keptLabel = await text(`${CONFIRM} [data-mobile-project-remove-go]`)
+    const keptLabel = await text(GO)
     // The confirmation's buttons are at the bottom of the screen, where the thumb is.
-    const go = (await (await page.$(`${CONFIRM} [data-mobile-project-remove-go]`))!.boundingBox())!
+    const go = (await (await page.$(GO))!.boundingBox())!
     assert.ok(go.y > 844 / 2, `the act is in the lower half (y=${go.y})`)
     await shot("2-confirm")
 
@@ -65,12 +67,12 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.click(`${CONFIRM} label span`)
     assert.equal(await page.$eval(`${CONFIRM} [data-switch="delete-threads"]`, (s) => s.getAttribute("aria-checked")), "true")
     assert.notEqual(await text(`${CONFIRM} [data-mobile-project-remove-hint]`), keptHint)
-    assert.notEqual(await text(`${CONFIRM} [data-mobile-project-remove-go]`), keptLabel)
+    assert.notEqual(await text(GO), keptLabel)
     if (shots) await new Promise((r) => setTimeout(r, 300)) // the switch's color transition
     await shot("3-confirm-delete-threads")
 
-    // Back returns to the actions, and a fresh confirmation starts with the threads kept.
-    await page.click(`${CONFIRM} [data-mobile-project-remove-back]`)
+    // ‹ returns to the actions, and a fresh confirmation starts with the threads kept.
+    await page.click(`${CONFIRM} [data-sheet-back]`)
     await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(CONFIRM, { visible: true })
@@ -91,9 +93,9 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(CONFIRM, { visible: true })
     await page.click(`${CONFIRM} [data-switch="delete-threads"]`)
-    await page.click(`${CONFIRM} [data-mobile-project-remove-go]`)
+    await page.click(GO)
     await page.waitForSelector(`${CONFIRM} [data-mobile-project-remove-error]`, { visible: true, timeout: 5_000 })
-    await page.click(`${CONFIRM} [data-mobile-project-remove-back]`)
+    await page.click(`${CONFIRM} [data-sheet-back]`)
     await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(CONFIRM, { visible: true })
@@ -117,8 +119,8 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.click("[data-mobile-board-title]")
     await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
     await page.click(`${SHEET} [data-mobile-project-remove]`)
-    await page.waitForSelector(`${CONFIRM} [data-mobile-project-remove-go]`, { visible: true })
-    await page.click(`${CONFIRM} [data-mobile-project-remove-go]`)
+    await page.waitForSelector(GO, { visible: true })
+    await page.click(GO)
     await page.evaluate(() => history.back())
     await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 10_000 }, SHEET)
     await page.waitForFunction((slug) => !location.pathname.startsWith(`/project/${slug}`), { timeout: 10_000 }, other.slug)

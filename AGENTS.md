@@ -176,7 +176,7 @@ Anything drawn over the page — a menu, a popover, a sheet, a modal, a toast �
 On the maintainer's Frizz board, public- and user-facing copy goes through the dedicated **Copywriter** thread (pinned on the `frizz` board; slug `copywriter-you-are-the-dedicated-copywriter`, or find it with `frizzctl threads --find copywriter`). Instead of drafting public copy from scratch in a feature, review, or release thread, steer Copywriter with a description of what needs to be written, evaluate the draft it sends back for technical accuracy, and then post, land, or hand it to the maintainer yourself.
 
 - **Surfaces Copywriter drafts:** GitHub comments (issue/PR replies, review replies, closing comments, release comments, tracking issues), release notes, blog posts, tweets and social posts, public docs (`README.md`, `docs/`, `site/`), marketing copy, and non-trivial user-facing UI copy where tone or framing matters. Code comments, commit messages, internal plans, scratch notes, and routine short UI labels stay in the originating thread.
-- **What to put in the brief:** the surface and audience, whether it goes out in Colin's voice (`colin-voice`) or neutral project/docs prose (`prose-writing`), the goal and any constraints, exact verified facts/links/commits, and the verbatim post or comment being answered when replying to a person. If the maintainer wrote a draft himself, pass it verbatim and mark it as his.
+- **What to put in the brief:** the surface and audience, whether it goes out in Colin's voice (`colin-voice`) or neutral project/docs prose (`copywriting`), the goal and any constraints, exact verified facts/links/commits, and the verbatim post or comment being answered when replying to a person. If the maintainer wrote a draft himself, pass it verbatim and mark it as his.
 - **Round-trip:** send one self-contained `frizzctl steer copywriter-you-are-the-dedicated-copywriter --message-file - <<'EOF' … EOF` message, continue independent work (or park quietly on a `frizzctl timer`), review the returned draft against the code and facts, and steer back if anything needs revision.
 
 # Copy capitalization: sentence case, never title case
@@ -303,7 +303,9 @@ JavaScript and TypeScript files with `nub <file>`, package scripts with `nub run
 CLIs with `nubx <tool>`, tests with `nub run test` (one file: `nub run test <file>`), and installs
 with `nub install`. A bare `nub --test` runs whatever node's default patterns match instead of the
 suite's globs, and skips the suite's completeness guard. Nub transpiles TypeScript but does not
-typecheck it, so keep `tsc --noEmit` and project typecheck gates separate.
+typecheck it, so type-check with `nub run typecheck`, which runs TypeScript 7 (the root's
+`typescript7`) by path, cold every time. The root's `typescript` stays on 5.x only for the guard tests
+that import its JS API, so never run a bare `tsc`: the root's is 7 under pnpm and 5.9 under nub.
 
 # Agent completion invariant
 

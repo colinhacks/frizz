@@ -612,11 +612,14 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
       // The server's probe has already written why npm could not be asked.
     }
   };
+  /** When the registry last answered, for the page's "checked 4m ago". */
+  let updateCheckedAt: number | undefined;
   const refreshUpdateAvailable = async (): Promise<void> => {
     try {
       const checkedVersion = active.version;
       const plan = await planRegistryUpdate(spec.package, checkedVersion, installer);
       probeFailure = undefined;
+      updateCheckedAt = Date.now();
       if (active.version !== checkedVersion) return;
       const offered = plan && plan.latestVersion !== rejected ? plan : null;
       updateAvailable = offered !== null;
@@ -632,8 +635,18 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     }
     await refreshLauncherUpdate();
   };
-  void refreshUpdateAvailable();
-  const updateAvailablePoll = setInterval(() => void refreshUpdateAvailable(), 30 * 60 * 1000);
+  // "Check for updates" on the page runs the same probe now. Every probe goes through `probe`, the boot one
+  // and the half-hourly one included, so repeat clicks and a click during a scheduled probe share the one in
+  // flight instead of racing a second request to write the same answer. A registry that could not be asked
+  // is the click's answer. (refreshUpdateAvailable never throws: it records the failure in probeFailure.)
+  let checking: Promise<void> | null = null;
+  const probe = (): Promise<void> => (checking ??= refreshUpdateAvailable().finally(() => (checking = null)));
+  const checkForUpdate = async (): Promise<void> => {
+    await probe();
+    if (probeFailure) throw new Error(`Could not reach npm: ${probeFailure}`);
+  };
+  void probe();
+  const updateAvailablePoll = setInterval(() => void probe(), 30 * 60 * 1000);
   updateAvailablePoll.unref();
 
   // Persisted in Frizz's own state folder, so a restart does not sign every device out — and neither
@@ -693,6 +706,8 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     version: () => active.version,
     launcherVersion: PACKAGE_VERSION,
     updateVersion: () => updateVersion,
+    checkForUpdate,
+    updateCheckedAt: () => updateCheckedAt,
     updateProgress: () => preparing,
     // The terminal that owns the board says so when the board goes down and comes back. Everything
     // here is triggered from a browser tab or by a crash, so without this the foreground process is

@@ -1,0 +1,73 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+
+// A PHONE RENAMES A PROJECT IN ITS SHEET (MobileProjectActionsSheet RenamePage). iOS raises the keyboard
+// only for a focus made inside the tap, and the rename used to open the desktop's dialog after the sheet's
+// history pop, so its field took the focus with no keyboard. So the one thing this pins is WHEN the field
+// is focused: by the time the tap's click handler returns, with its text selected. Then the rename itself
+// goes through, and the page follows the new slug.
+//
+// Real server, two projects:
+//   git init app && git init other
+//   nub scripts/adhoc-stack.mjs --port=<port> --project=<abs app> --also-project=<abs other>
+//   FRIZZ_PHONE_PROJECT_RENAME_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
+const baseUrl = process.env.FRIZZ_PHONE_PROJECT_RENAME_E2E_URL
+
+type Project = { id: string; slug: string; name: string }
+
+test("a phone renames a project in its sheet, its field focused inside the tap", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${baseUrl}/`)
+  const projects = (await api.query("projectsList")) as Project[]
+  const other = projects.find((p) => p.name === "other")
+  assert.ok(other, `the stack lists other: ${JSON.stringify(projects)}`)
+  const browser = await launchHeadless()
+  const errors: string[] = []
+  try {
+    const page = await browser.newPage()
+    page.on("pageerror", (e) => errors.push(String(e)))
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
+    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
+    const SHEET = "[data-mobile-project-sheet]"
+    const PAGE = `${SHEET} [data-mobile-project-rename-page]`
+    const FIELD = `${PAGE} input[aria-label="Project name"]`
+
+    // From its own board: the title's sheet, then Rename.
+    await page.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
+    await page.click('[data-mobile-tab="queue"]')
+    await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "other", { timeout: 10_000 })
+    await page.click("[data-mobile-board-title]")
+    await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
+
+    // THE TAP: the field holds the focus, its text selected, the moment the click handler has returned.
+    const inTap = await page.$eval(`${SHEET} [data-mobile-project-rename]`, (row) => {
+      ;(row as HTMLElement).click()
+      const active = document.activeElement
+      return active instanceof HTMLInputElement
+        ? { label: active.getAttribute("aria-label"), selected: active.selectionStart === 0 && active.selectionEnd === active.value.length, value: active.value }
+        : { label: null, selected: false, value: null }
+    })
+    assert.deepEqual(inTap, { label: "Project name", selected: true, value: "other" })
+    assert.equal(await page.$$eval('[role="dialog"]', (d) => d.length), 1, "no dialog rises over the sheet")
+
+    // ‹ goes back to the actions, and the next visit starts from the project's own name again.
+    await page.type(FIELD, "scratch")
+    await page.click(`${PAGE} [data-sheet-back]`)
+    await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
+    await page.$eval(`${SHEET} [data-mobile-project-rename]`, (row) => (row as HTMLElement).click())
+    assert.equal(await page.$eval(FIELD, (f) => (f as HTMLInputElement).value), "other")
+
+    // The act renames it: the sheet closes and the page follows the new slug.
+    await page.keyboard.type("renamed")
+    await page.click(`${SHEET} [data-mobile-project-rename-go]`)
+    await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 10_000 }, SHEET)
+    await page.waitForFunction(() => location.pathname.startsWith("/project/renamed"), { timeout: 10_000 })
+    const after = ((await api.query("projectsList")) as Project[]).find((p) => p.id === other.id)
+    assert.deepEqual({ name: after?.name, slug: after?.slug }, { name: "renamed", slug: "renamed" })
+
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

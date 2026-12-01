@@ -114,8 +114,10 @@ export function App() {
     // THE PHONE KEEPS THE DANCE. iOS Safari scrolls a page under `overflow: hidden` by touch, and the
     // phone's list holds the reader's row through a pinned page (lib/readerPin), which reads the pin.
     // A page with nothing to scroll takes no lock: there is nothing to stop, and pinning is not free.
+    // The offset is the lock's reading, not the window's: the phone's Settings sheet pins `#root` in its
+    // own effect, which runs before this one, and under that pin the window reads 0 (lib/pageScrollLock).
     if (!pageHasScrollRange()) return
-    const y = window.scrollY
+    const y = pageScrollY()
     const body = document.body
     // The phone row the reader was in as the overlay opened. Nothing anchors a pinned page, so whatever
     // arrives, grows or leaves above it meanwhile would otherwise hand the reader a different row on the

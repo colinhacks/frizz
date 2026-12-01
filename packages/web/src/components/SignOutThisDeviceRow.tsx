@@ -4,7 +4,7 @@ import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { isRemoteSession, leaveAfterSignOut, signOutThisDevice } from "../api/signOut.ts"
 import { Dialog } from "./ui/Dialog.tsx"
 
-// The phone Settings row that ends THIS browser's remote-access session (approved in the 2026-09-30
+// The phone Settings row (Account group) that ends THIS browser's remote-access session (approved in the 2026-09-30
 // phone redesign, "This device" section). It signs out only the browser that taps it: the supervisor
 // takes the id from this request's own cookie. Signing out OTHER devices stays `frizz --sign-out` on the
 // host, loopback only, so a stolen phone cannot evict the laptop.
@@ -36,7 +36,7 @@ export function SignOutThisDeviceRow({ className = "" }: { className?: string })
         type="button"
         data-sign-out-this-device
         onClick={() => setConfirmOpen(true)}
-        className={`flex min-h-[52px] w-full items-center border-y border-border px-[18px] text-left text-[15.5px] text-danger outline-none active:bg-danger-fill/10 ${className}`}
+        className={`flex min-h-[52px] w-full items-center px-[14px] text-left text-[15.5px] text-danger outline-none active:bg-danger-fill/10 ${className}`}
       >
         Sign out this device
       </button>

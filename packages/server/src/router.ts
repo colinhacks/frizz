@@ -90,6 +90,7 @@ import {
   ClaudeModel,
   CodexModel,
   ProviderQuota,
+  OpencodeUsage,
   QuotaSnapshot,
   AuthSnapshot,
   AccountLogoutInput,
@@ -234,6 +235,7 @@ import { reopenArchivedThreadForFollowUp, resumeThread, wakeParkedThreadForFollo
 import { opencodeModeOf } from "./backend/opencode-types.ts"
 import { antigravityProfileOf } from "./backend/antigravity-types.ts"
 import { opencodeNativeAvailable } from "./backend/opencode-service.ts"
+import { sharedOpencodeUsageReader } from "./backend/opencode-usage.ts"
 import { appendDelivery, beginDelivery, cancelDelivery, deliverOutstandingDeliveries, deliveryItem, dismissFailedDelivery, dropHeldDelivery, failHeldDeliveries, forgetDelivery, holdStrandedDeliveries, heldDeliveries, heldSendMustWait, holdDelivery, nextHeldRelease, noteHeldRelease, parseDeliveryLedger, recordDeliveryFailure, retireOutstandingDeliveries } from "./delivery-ledger.ts"
 import { noteSubAgentsEndedByInterrupt, runningSubAgentsOf } from "./interrupt-ended.ts"
 import {
@@ -268,7 +270,7 @@ import { codexSandbox } from "./backend/codex.ts"
 import { liveBrokerRecords } from "./backend/claude-broker-host.ts"
 import { hibernationVerdict } from "./thread-hibernation.ts"
 import type { CodexSandboxMode } from "./backend/codex-app-server.ts"
-import { readQuota } from "./quota.ts"
+import { readQuota, withHelperAccounts } from "./quota.ts"
 import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
 import { threadProfileOptions, validateThreadProfile } from "./backend/thread-profiles.ts"
@@ -5865,6 +5867,13 @@ export function createRouter(ctx: AppContext) {
         ? ctx.antigravityBridge.quota(ctx.project.dir, { force: input?.force === true })
         : { status: "unavailable" as const, windows: [], detail: "The Antigravity bridge is unavailable" },
     }),
+    // What OpenCode spent today, from its own `opencode stats` ledger (held a minute in the reader). Asked
+    // only by a usage card that shows OpenCode, because the user ran a thread on it or picked it.
+    opencodeUsage: query({
+      input: z.object({ force: z.boolean().optional() }).strict().optional(),
+      output: OpencodeUsage,
+      handler: async ({ input }) => sharedOpencodeUsageReader().usage({ force: input?.force === true }),
+    }),
     // The models one ACP agent advertises — read by opening a throwaway session in the project dir
     // (cached in the bridge), so it is a separate query the composer asks only once a model picker
     // needs it, never on every board load.
@@ -5884,7 +5893,7 @@ export function createRouter(ctx: AppContext) {
     quota: query({
       input: z.object({ force: z.union([z.boolean(), z.enum(["claude", "codex"])]).optional() }).strict().optional(),
       output: QuotaSnapshot,
-      handler: async ({ input }) => readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }),
+      handler: async ({ input }) => withHelperAccounts(await readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }), ctx.accountHelper),
     }),
 
     // Per-provider LOCAL credential presence for the new-thread dispatch gate. Distinct from `quota`

@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client"
-import { useState } from "react"
-import { CODEX_MODELS_FALLBACK, type AcpAgent, type AntigravityModels, type ClaudeModel, type CodexModel, type OpencodeModels } from "@frizz/shared"
+import { useMemo, useState } from "react"
+import { CODEX_MODELS_FALLBACK, type AcpAgent, type AcpAgentModels, type AntigravityModels, type ClaudeModel, type CodexModel, type OpencodeModel, type OpencodeModels } from "@frizz/shared"
 import { ProfileGridSelector, type ProfileGridUpgrade } from "./components/ProfileGridSelector.tsx"
 import { dispatchProfileGroups } from "./lib/dispatchPreferences.ts"
 import "./styles.css"
@@ -12,6 +12,11 @@ import "./styles.css"
 //                     open menu carries the upgrade row. `?state=` picks it: available (the button),
 //                     blocked (the button disabled by a running turn), staged (no live worker — the next
 //                     turn starts on the new edition by itself), current (no row at all).
+//   ?opencode=large — OpenCode with the 80-model list measured on a real machine (two providers that list
+//                     many of the same names), fetched LAZILY: nothing until the group asks, then 400ms of
+//                     loading, as `useOpencodeModels` behaves. The phone sheet's folded OpenCode row, its
+//                     provider headings and its pinned effort footer are judged on it.
+//   ?acp=2          — two installed ACP agents beside the rest, each a folded dropdown group on the phone.
 //   ?theme=light|dark. Sans always: the app pins `data-font="sans"` and a fixture that leaves it unset
 //   renders the mono default nobody sees.
 
@@ -37,17 +42,67 @@ const codexModels: CodexModel[] = params.get("codex") === "full"
       { slug: "gpt-6-sol", displayName: "GPT-6 Sol", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
     ]
 
-const opencodeNative = params.get("opencode") === "native"
-const acpAgents: AcpAgent[] = opencodeNative
-  ? [{ id: "opencode", label: "OpenCode", command: "opencode", available: true, native: true }]
-  : []
-const opencodeModels: OpencodeModels | undefined = opencodeNative
+const opencodeMode = params.get("opencode")
+const opencodeNative = opencodeMode === "native" || opencodeMode === "large"
+const acpCount = Number(params.get("acp") ?? 0)
+const acpAgents: AcpAgent[] = [
+  ...(opencodeNative ? [{ id: "opencode", label: "OpenCode", command: "opencode", available: true, native: true }] : []),
+  ...[
+    { id: "cursor", label: "Cursor", command: "cursor-agent", available: true },
+    { id: "gemini", label: "Gemini CLI", command: "gemini", available: true },
+  ].slice(0, acpCount),
+]
+
+// The ids `opencode models` printed on the machine the phone sheet was measured on (2026-12-01): 50 from
+// the `opencode` provider and 30 from `opencode-go`, many of them the same model under both.
+const OPENCODE_LARGE: Record<string, string[]> = {
+  opencode: [
+    "beam-free", "big-pickle", "claude-fable-5-1", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5",
+    "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v4.1-flash-free", "flint-40b-free", "gemini-3.5-flash-lite", "gemini-3.8-flash",
+    "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "glm-5.3", "glm-5.3-flash", "gpt-5.3-codex",
+    "gpt-5.3-codex-spark", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.5", "gpt-5.5-pro", "gpt-5.6-terra", "gpt-6-astra", "gpt-6-luna",
+    "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "grok-4.7", "grok-build-0.1", "hy4-flash-free", "iceman-free", "kimi-k2.7-code",
+    "kimi-k3", "kimi-k3.1-pro", "mimo-v2.6-flash-free", "minimax-m3", "mistral-large-4", "muse-ember-1.0", "muse-spark-1.3",
+    "muse-wonder-1.0", "nemotron-3.5-lightning-free", "nemotron-3.5-super-vl-free", "qwen3.6-plus", "qwen3.8-flash",
+    "seaglass-alpha-free", "tidepool-alpha-free",
+  ],
+  "opencode-go": [
+    "beam-free", "claude-haiku-5-5", "deepseek-v4-pro", "deepseek-v4.1-flash", "gemini-4-argon", "glm-5.3", "glm-5.3-flash",
+    "gpt-5.6-luna", "gpt-6-luna", "grok-4.7", "hy3", "hy4", "hy4-flash", "hy4-preview", "iceman-contributor-free", "kimi-k2.7-code",
+    "kimi-k3", "kimi-k3.1-pro", "longcat-2.5", "mimo-v2.6-flash", "mimo-v2.6-pro", "minimax-m3", "minimax-m3.1-flash",
+    "muse-spark-1.2-contributor", "muse-spark-1.3-contributor", "qwen3.7-plus", "qwen3.8-flash", "qwen3.8-max", "qwen4-max", "step-5",
+  ],
+}
+// "gpt-6-luna" → "GPT-6 Luna", "claude-opus-5-5" → "Claude Opus 5.5": OpenCode's own display names.
+function opencodeName(id: string): string {
+  const claude = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id)
+  if (claude) return `Claude ${claude[1]![0]!.toUpperCase()}${claude[1]!.slice(1)} ${claude[2]}.${claude[3]}`
+  const gpt = /^gpt-([\d.]+)-?(.*)$/.exec(id)
+  if (gpt) return `GPT-${gpt[1]}${gpt[2] ? ` ${gpt[2].split("-").map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ")}` : ""}`
+  return id.split("-").map((w) => (/^[a-z]/.test(w) ? w[0]!.toUpperCase() + w.slice(1) : w)).join(" ")
+}
+const opencodeLarge: OpencodeModels = {
+  available: true,
+  defaultModel: "opencode:opencode-go/step-5",
+  models: Object.entries(OPENCODE_LARGE).flatMap(([providerID, ids]) => ids.map((id, index): OpencodeModel => ({
+    providerID,
+    id,
+    name: opencodeName(id),
+    // Each model's own levels, which line up with nothing else: the menu shows what it is given.
+    variants: index % 3 === 0 ? [] : index % 3 === 1 ? ["low", "medium", "high"] : ["minimal", "low", "medium", "high", "xhigh", "max"],
+  }))),
+}
+const opencodeModels: OpencodeModels | undefined = opencodeMode === "native"
   ? {
       available: true,
       defaultModel: "opencode:opencode/big-pickle",
       models: [{ providerID: "opencode", id: "big-pickle", name: "Big Pickle", variants: [] }],
     }
   : undefined
+const acpModels: Record<string, AcpAgentModels> = {
+  cursor: { agentId: "cursor", current: "gpt-5.5", probedAt: "", models: [{ id: "gpt-5.5", name: "OpenAI/GPT-5.5" }, { id: "sonnet-5", name: "Anthropic/Sonnet 5" }] },
+  gemini: { agentId: "gemini", current: "gemini-4-neon", probedAt: "", models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }, { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }] },
+}
 
 const antigravityMode = params.get("antigravity")
 const antigravityModels: AntigravityModels | undefined = antigravityMode === "ultra"
@@ -74,30 +129,55 @@ const antigravityModels: AntigravityModels | undefined = antigravityMode === "ul
     ? { available: true, models: [], error: "Antigravity is not signed in. Run `agy` in a terminal and sign in." }
     : undefined
 
-// `?signedOut=codex` (or `claude,codex`) marks those providers signed out, as useDispatchProfile does.
-const allGroups = dispatchProfileGroups(
-  codexModels,
-  acpAgents,
-  claudeModels,
-  undefined,
-  opencodeModels ? { models: opencodeModels } : undefined,
-  (params.get("signedOut") ?? "").split(",").filter(Boolean),
-  undefined,
-  antigravityModels ? { installed: true, models: antigravityModels } : undefined,
-)
-// A running thread's picker holds only its own backend's rows (useThreadComposerControls).
-const threadGroups = allGroups.filter((group) => group.id === (antigravityModels ? "antigravity" : "claude"))
-
 const initialProfile = params.get("selected") === "gemini"
   ? { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "high" }
   : params.get("selected") === "other"
     ? { provider: "antigravity", model: "antigravity:claude-opus-5-5", effort: "medium" }
     : params.get("selected") === "orchestrator"
       ? { provider: "antigravity", model: "antigravity:gemini-pro-orchestrator-neon", effort: "" }
-      : { provider: "claude", model: "opus", effort: "high" }
+      : params.get("selected") === "opencode"
+        ? { provider: "opencode", model: "opencode:opencode-go/gpt-6-luna", effort: "high" }
+        : { provider: "claude", model: "opus", effort: "high" }
+
+// `?signedOut=codex` (or `claude,codex`) marks those providers signed out, as useDispatchProfile does.
+const signedOut = (params.get("signedOut") ?? "").split(",").filter(Boolean)
 
 function Fixture() {
   const [profile, setProfile] = useState(initialProfile)
+  // The lazy lists: asked for by the group, answered 400ms later, as the RPC hooks answer.
+  const [opencodeAsked, setOpencodeAsked] = useState<"no" | "loading" | "done">("no")
+  const [acpAsked, setAcpAsked] = useState<Record<string, "loading" | "done">>({})
+  const allGroups = useMemo(() => dispatchProfileGroups(
+    codexModels,
+    acpAgents,
+    claudeModels,
+    undefined,
+    opencodeMode === "large"
+      ? {
+          ...(opencodeAsked === "done" ? { models: opencodeLarge } : {}),
+          loading: opencodeAsked === "loading",
+          saved: profile.provider === "opencode" ? `${profile.model}${profile.effort ? `#${profile.effort}` : ""}` : undefined,
+          onRequestOptions: () => {
+            if (opencodeAsked !== "no") return
+            setOpencodeAsked("loading")
+            setTimeout(() => setOpencodeAsked("done"), 400)
+          },
+        }
+      : opencodeModels ? { models: opencodeModels } : undefined,
+    signedOut,
+    {
+      models: Object.fromEntries(Object.entries(acpAsked).filter(([, state]) => state === "done").map(([id]) => [id, acpModels[id]])),
+      loading: Object.fromEntries(Object.entries(acpAsked).map(([id, state]) => [id, state === "loading"])),
+      request: (id) => {
+        if (acpAsked[id]) return
+        setAcpAsked((prev) => ({ ...prev, [id]: "loading" }))
+        setTimeout(() => setAcpAsked((prev) => ({ ...prev, [id]: "done" })), 400)
+      },
+    },
+    antigravityModels ? { installed: true, models: antigravityModels } : undefined,
+  ), [opencodeAsked, acpAsked, profile])
+  // A running thread's picker holds only its own backend's rows (useThreadComposerControls).
+  const threadGroups = allGroups.filter((group) => group.id === (antigravityModels ? "antigravity" : "claude"))
   const [upgraded, setUpgraded] = useState(false)
   const upgrade: ProfileGridUpgrade | undefined = view === "thread" && state !== "current"
     ? {
@@ -110,7 +190,7 @@ function Fixture() {
     : undefined
   return (
     <main className="flex min-h-screen items-end justify-center bg-bg p-6 pb-10">
-      <section data-fixture-composer="" className="w-[min(560px,100%)] rounded-lg border border-border bg-panel p-3 shadow-xl">
+      <section data-fixture-composer="" data-fixture-profile={JSON.stringify(profile)} className="w-[min(560px,100%)] rounded-lg border border-border bg-panel p-3 shadow-xl">
         <p className="mb-8 text-[13px] text-muted">{view === "thread" ? "Reply to this thread…" : "Describe a new task…"}</p>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <ProfileGridSelector

@@ -219,6 +219,10 @@ export interface DevSupervisorOptions {
   rejectedUpdate?: () => string | undefined
   /** A newer launcher version the registry has, if the launcher saw one; see RestartSupervisorProxy. */
   launcherUpdate?: () => string | undefined
+  /** Look for a newer version now; see RestartSupervisorProxy. */
+  checkForUpdate?: () => Promise<void>
+  /** When the launcher last finished looking; see RestartSupervisorProxy. */
+  updateCheckedAt?: () => number | undefined
   /**
    * Replace the durable owner after a successful immutable update.  This is deliberately separate
    * from a child recycle: a promoted artifact also contains the CLI/supervisor implementation.
@@ -756,6 +760,8 @@ class Supervisor implements DevSupervisor {
       updateVersion: opts.updateVersion,
       rejectedUpdate: opts.rejectedUpdate,
       launcherUpdate: opts.launcherUpdate,
+      checkForUpdate: opts.checkForUpdate,
+      updateCheckedAt: opts.updateCheckedAt,
       dev: opts.dev,
       prepareProgress: opts.updateProgress !== undefined,
       status: () => {

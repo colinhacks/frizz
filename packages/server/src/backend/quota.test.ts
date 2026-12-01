@@ -471,7 +471,7 @@ test("claude: modern limits[] body (live 2026-07 shape) — session + model-scop
   assert.equal(q.status, "ok")
   assert.deepEqual(q.windows.map((w) => [w.key, w.label, w.usedPercent]), [
     ["5h", "5h", 40],
-    ["weekly-fable", "Fable wk", 49],
+    ["weekly-fable", "Weekly (Fable)", 49],
   ])
   assert.equal(q.windows[0]?.resetsAt, Math.round(Date.parse("2026-07-24T03:00:00.417680+00:00") / 1000))
   assert.equal(q.windows[1]?.resetsAt, Math.round(Date.parse("2026-07-27T08:00:00.417999+00:00") / 1000))
@@ -544,7 +544,7 @@ test("claude CLI usage: parses independent session, weekly, and model-scoped win
   assert.deepEqual(q.windows.map((w) => [w.key, w.label, w.usedPercent]), [
     ["5h", "5h", 20],
     ["weekly", "Weekly", 44],
-    ["weekly-sonnet", "Sonnet wk", 61],
+    ["weekly-sonnet", "Weekly (Sonnet)", 61],
   ])
   assert.equal(q.windows[0]?.resetsAt, Math.round(new Date("2026-07-22T16:00:00").getTime() / 1000))
 })
@@ -1027,7 +1027,7 @@ test("claude quota: a session's report newer than the endpoint's reading takes o
     windows: [
       { key: "5h", label: "5h", usedPercent: 20, resetsAt: 1791757200 },
       { key: "weekly", label: "Weekly", usedPercent: 40, resetsAt: 1791792000 },
-      { key: "weekly-fable", label: "Fable wk", usedPercent: 1, resetsAt: 1791792000 },
+      { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 1, resetsAt: 1791792000 },
     ],
   }
   const report = (at: number) => ({ at, windows: [{ key: "5h", label: "5h", usedPercent: 35, resetsAt: 1791757200, at }] })
@@ -1036,7 +1036,7 @@ test("claude quota: a session's report newer than the endpoint's reading takes o
   assert.equal(withObservedClaudeQuota(served, T, report(T - SEC), T + 9 * MIN), served, "a report older than the endpoint's reading changes nothing")
   assert.equal(withObservedClaudeQuota(served, undefined, report(T + MIN), T + 9 * MIN), served, "nor does one beside a reading taken just now")
   assert.equal(
-    withObservedClaudeQuota(served, T, { at: T + MIN, windows: [{ key: "weekly-opus", label: "Opus wk", usedPercent: 9, at: T + MIN }] }, T + 9 * MIN),
+    withObservedClaudeQuota(served, T, { at: T + MIN, windows: [{ key: "weekly-opus", label: "Weekly (Opus)", usedPercent: 9, at: T + MIN }] }, T + 9 * MIN),
     served,
     "nor one for a window the endpoint's reading does not carry",
   )
@@ -1183,4 +1183,27 @@ test("claude quota: a token Frizz can read is still the first source — the con
   })
   assert.equal(q.status, "ok")
   assert.equal(routeAsked, 0)
+}))
+
+// Every Frizz process on the machine shares the cache file, and one still running code from before
+// 6253da5d (a worktree off an older main, an ad hoc stack) rewrites it with "Fable wk". This build's
+// spelling is the one Settings shows.
+test("claude quota: a reading another process wrote with the old weekly label reads in this build's spelling", () => withCache(async (cacheDir) => {
+  const saved = process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR = join(cacheDir, "claude")
+  try {
+    const profile = createHash("sha256").update(process.env.CLAUDE_CONFIG_DIR).digest("hex").slice(0, 12)
+    await writeFile(join(cacheDir, `claude-${profile}.json`), JSON.stringify({
+      at: 1_000,
+      quota: { status: "ok", windows: [
+        { key: "weekly", label: "Weekly", usedPercent: 46 },
+        { key: "weekly-fable", label: "Fable wk", usedPercent: 21 },
+      ] },
+    }))
+    const q = await readClaudeQuota("claude-test", { cacheDir, now: () => 2_000, readToken: signedIn, fetchImpl: unreachable })
+    assert.deepEqual(q.windows.map((w) => w.label), ["Weekly", "Weekly (Fable)"])
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = saved
+  }
 }))

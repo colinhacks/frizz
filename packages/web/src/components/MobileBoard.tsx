@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { useLocation, useParams } from "react-router"
-import { type UseQueryResult } from "@tanstack/react-query"
+import { type UseQueryResult, useQueryClient } from "@tanstack/react-query"
+import { prefetchUsage } from "../lib/usage.ts"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ProjectRailCounts, type ThreadView } from "@frizz/shared"
 import { openThread, store } from "../store.ts"
@@ -29,7 +30,7 @@ import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
-import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
+import { AllProjectsFolder, asksElsewhere, asksLabel, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
@@ -707,7 +708,7 @@ function BarTab({ tab, label, icon: Icon, active, badge, onClick }: {
       type="button"
       data-mobile-tab={tab}
       aria-current={active ? "page" : undefined}
-      aria-label={shownBadge ? `${label}, ${shownBadge.count}${shownBadge.ask ? " need you" : ""}` : label}
+      aria-label={shownBadge ? `${label}, ${shownBadge.ask ? asksLabel(shownBadge.count) : shownBadge.count}` : label}
       onClick={onClick}
       className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-[3px] pt-1 active:opacity-70 ${active ? "text-fg" : "text-muted"}`}
     >
@@ -741,6 +742,10 @@ export function MobileBoard() {
   useEffect(() => {
     if (scope) rememberPhoneScope(scope)
   }, [scope])
+  // The usage card in Settings opens on readings already in the cache (lib/usage.ts): nothing else on a
+  // phone asks for them, and the first Codex read can start a server.
+  const queryClient = useQueryClient()
+  useEffect(() => prefetchUsage(queryClient), [queryClient])
   const { key: entryKey } = useLocation()
   const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, scope) ?? "queue")
   useEffect(() => tabMemory.remember(entryKey, scope, tab), [scope, tab, entryKey])
@@ -767,7 +772,7 @@ export function MobileBoard() {
   const minute = Math.floor(now / 60_000)
   const lists = useMemo(() => phoneLists(sections, queueOrder, minute * 60_000), [sections, queueOrder, minute])
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
-  // counts for the projects list's accent numbers, so the Pinned and Projects badges count one thing.
+  // counts for the projects list's badges, so the Pinned and Projects badges count one thing.
   const pinnedAsks = useMemo(() => lists.pinned.filter(boardAskThread).length, [lists.pinned])
   // The registry and every project's counts, for the Projects tab's rows, its badge and the header's
   // mark. Polled while the board is up, not only while the tab is open, because the badge reads them: the

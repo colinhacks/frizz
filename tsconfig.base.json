@@ -9,13 +9,16 @@
     "rewriteRelativeImportExtensions": true,
     "verbatimModuleSyntax": true,
     "noEmit": true,
-    // Every project here is `noEmit`, so `tsc -b` has no output file to date-stamp: without this it
-    // asked for `src/index.js`, never found one, and declared each project out of date on EVERY run.
-    // The .tsbuildinfo files were written and never read, so the "incremental" typecheck was a full
-    // cold check every time — 39.5s, and 16.5s of it on the critical path of every Frizz restart that
-    // rebuilds its artifact (measured 2026-09-04 across the boot logs). With the flag, an unchanged
-    // tree resolves in 0.2s and a one-file edit in packages/server in 3.9s.
-    "incremental": true,
+    // NO "incremental", so every type-check is cold and reads nothing an earlier one left (2026-12-01).
+    // The check runs on TypeScript 7 (the root's `typescript7`), and 7.0.2's incremental builder does
+    // not re-check what depends on a file that affects the global scope, such as
+    // packages/relay/src/workerd.d.ts or a `declare global`: an edit there passed a type error, and
+    // once reverted kept failing on the error it no longer had, update after update
+    // (microsoft/typescript-go#4664, fixed after 7.0.2). Cold, 7 checks the workspace in about 3s,
+    // which is less than 5.9 took for an edit to packages/shared with its state carried (19-40s).
+    // Without the flag `tsc -b` finds no build-info and checks every project on every run, which is
+    // the point. Turn it back on only with a 7 that carries the fix, and a planted edit to workerd.d.ts
+    // failing a warm check.
     "types": ["node"]
   }
 }

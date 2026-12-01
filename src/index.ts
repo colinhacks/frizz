@@ -393,6 +393,9 @@ async function runSupervisor(
           alreadyCurrent,
           version: probe.version,
           updateVersion: probe.updateVersion,
+          // A fresh reading of the checkout. The probe already rereads it on any status older than 5s, so
+          // this only makes the click's answer certain to postdate the click.
+          checkForUpdate: () => probe.refresh(),
           updateProgress: () => preparing,
           updateRestart: async () => {
             const current = await alreadyCurrent();
