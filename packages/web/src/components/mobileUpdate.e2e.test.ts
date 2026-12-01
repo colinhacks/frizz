@@ -193,6 +193,8 @@ test("a phone's update reads as under way from the tap until the reload", { skip
     await page.goto(url!, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-mobile-board]")
     await page.click("[data-mobile-settings]")
+    // The page slides in from the right; tap the row where it lands.
+    await page.waitForFunction(() => Math.abs(document.querySelector("[data-mobile-settings-page]")?.getBoundingClientRect().left ?? 1) < 0.5)
     await page.waitForSelector("[data-mobile-update-row]:not([disabled])")
     tapped = true
     const reloaded = page.waitForNavigation({ timeout: 30_000 })
