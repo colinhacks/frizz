@@ -92,7 +92,7 @@ const readRecord = () => {
 
 try {
   log("building a real artifact…")
-  const artifact = buildFrizzArtifact(SOURCE, join(root, "artifacts"))
+  const artifact = await buildFrizzArtifact(SOURCE, join(root, "artifacts"))
   log("artifact", artifact.digest)
 
   const target = { projectId: randomUUID(), projectDir: PROJECT_DIR, stateDir }

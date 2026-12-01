@@ -533,7 +533,7 @@ function readFence(body: string, fence: "`" | "~"): { read: QuestionFenceRead; d
   // still matches case-insensitively when that finds one option (followUpOption).
   const labels = new Set<string>()
   for (const o of options) {
-    if (labels.has(o.label)) faults.push(`two options are labelled \`${o.label}\` — labels must differ, the answer names the one picked`)
+    if (labels.has(o.label)) faults.push(`two options are labeled \`${o.label}\` — labels must differ, the answer names the one picked`)
     labels.add(o.label)
   }
   if (kind === "choice" || kind === "multi") {

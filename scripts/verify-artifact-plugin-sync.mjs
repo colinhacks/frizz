@@ -125,7 +125,7 @@ const brokerRecord = () => {
 
 try {
   log("building a real artifact…")
-  const artifact = buildFrizzArtifact(SOURCE, join(root, "artifacts"))
+  const artifact = await buildFrizzArtifact(SOURCE, join(root, "artifacts"))
   log("artifact", artifact.digest)
   const generationOne = join(artifact.runtimeDir, "cc-worker")
   // The next version's plugin: the same closure with one more skill, at its own immutable path. Its

@@ -779,12 +779,12 @@ export function MobileBoard() {
                 >
                   {/* MARKS ON THE CAP BAND BY THE BROWSER'S OWN ARITHMETIC, not a fitted pixel. `self-baseline`
                       puts a 15px glyph's box bottom on its label's baseline, and `7.5px − 0.5cap` moves the
-                      box's centre onto the cap band's in whatever face renders (the derivation is
+                      box's center onto the cap band's in whatever face renders (the derivation is
                       mobile-mockup-kit's CAP_ALIGN), so neither tracks where the row lands as the text snaps
-                      to whole pixels. A fixed 1px drop on a box-centred check read 0.5–1.5px low as the row
+                      to whole pixels. A fixed 1px drop on a box-centered check read 0.5–1.5px low as the row
                       moved (sans, 15px, dsf 3, 2026-11-30); this reads within 0.06px at every position.
                       The check adds 0.31px more: lucide's path spans y 6–17 of 24, so its ink sits half a
-                      unit above its box's centre (the chevron's 6–18 is centred). 1.5px either side fills
+                      unit above its box's center (the chevron's 6–18 is centered). 1.5px either side fills
                       the rows' 18px mark column, so "Done" starts on the titles' 46px line. */}
                   <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[15px]">
                     <Check size={15} strokeWidth={2.2} className="mx-[1.5px] shrink-0 self-baseline translate-y-[calc(7.81px_-_0.5cap)] text-muted-70" />

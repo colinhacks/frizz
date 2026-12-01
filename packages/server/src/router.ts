@@ -133,6 +133,8 @@ import {
   ThreadSlug,
   isDirectSubAgent,
   DirectoryPickResult,
+  FolderListing,
+  FolderRow,
   ThreadLocation,
   parseAwaitingDurationRaw,
   AWAITING_FOR_MAX_MS,
@@ -290,6 +292,7 @@ import { resolveProjectLabel } from "./project-identity.ts"
 import { registerProject, seedProjectId } from "./project-registry.ts"
 import { detectProjectIcon } from "./project-icon.ts"
 import { pickDirectory, pickImageFile, warmDirectoryPicker, warmImagePicker } from "./directory-picker.ts"
+import { listFolder, suggestFolders } from "./folder-browse.ts"
 import Database from "./sqlite.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { leaveRelocationLink, stampRelocation } from "./project-relocation.ts"
@@ -908,7 +911,7 @@ function storeProjectIcon(id: string, name: string, bytes: Buffer): ProjectCard 
  * drew its panel on a screen nobody was watching while the page showed "Choosing a folder…" until the
  * five-minute timeout reaped it, and only then offered the typed path. So such a caller is told at once
  * that there is no picker for it, and no panel is built ahead of its click either. Every page that asks
- * already has the fallback: the typed-path dialog for a folder, the browser's file input for an icon.
+ * already has the fallback: the folder browser for a folder, the browser's file input for an icon.
  *
  * An SSH port-forward is loopback at both ends and cannot be told from a tab on this machine, so it
  * keeps the panel. Exported for its test.
@@ -6239,6 +6242,23 @@ export function createRouter(ctx: AppContext) {
       input: z.object({}),
       output: z.object({ warming: z.boolean() }),
       handler: async () => ({ warming: pickerOnAnotherScreen("folder") ? false : warmDirectoryPicker() }),
+    }),
+
+    /**
+     * One folder's subfolders, for the add dialog to browse down to a project where no folder picker opens
+     * (a phone, a page on another computer). No path is the home folder; `match` narrows a folder too big
+     * for one listing. Names only (folder-browse.ts).
+     */
+    projectFolders: query({
+      input: z.object({ path: z.string().optional(), match: z.string().optional() }),
+      output: FolderListing,
+      handler: async ({ input }) => listFolder(input.path, listProjects(), undefined, input.match),
+    }),
+
+    /** The folders the add dialog offers first: where Claude Code and Codex recently ran, and repos beside the projects. */
+    projectFolderSuggestions: query({
+      output: z.array(FolderRow),
+      handler: async () => suggestFolders(listProjects()),
     }),
 
     /**
