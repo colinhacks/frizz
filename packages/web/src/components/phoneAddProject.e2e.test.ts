@@ -95,7 +95,7 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     }
     // A tap into a folder asks the server for it: its rows are read once its name heads the list.
     const inFolder = async (display: string) => {
-      await page.waitForFunction((selector, display) => document.querySelector(selector)?.textContent === display && !document.querySelector(".animate-spin"), { timeout: 10_000 }, `${dialog} [data-folder-back]`, display)
+      await page.waitForFunction((selector, display) => document.querySelector(selector)?.textContent === display && !document.querySelector("[data-folder-loading]"), { timeout: 10_000 }, `${dialog} [data-folder-back]`, display)
         .catch(async () => assert.fail(`never reached ${display}, at ${page.url()}: ${await page.evaluate((selector) => document.querySelector(selector)?.textContent ?? "no dialog", dialog)}`))
     }
     const landedOn = async (name: string) => {
@@ -116,7 +116,8 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     assert.equal(order[0], "add", "Add a project is the first row")
     await open()
     // The browser opens on suggestions when there are any, and on the home folder when there are none, as
-    // on a fresh stack. The home folder's footer adds it; suggestions have no footer, a row is the answer.
+    // on a fresh stack. Neither has an add row: a row is the answer to suggestions, and home is a built-in
+    // project already, which the row there could only open (2026-12-01).
     await page.waitForSelector(`${dialog} [data-folder-browse], ${dialog} [data-folder-back]`, { timeout: 10_000 })
     const suggested = (await page.$(`${dialog} [data-folder-browse]`)) !== null
     const shape = await page.$eval(dialog, (box) => {
@@ -150,13 +151,19 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     assert.equal(shape.expanded, "true", "the row says it is open")
     assert.ok(shape.under >= 0 && shape.under <= 8, `the field sits under the row (${shape.under}px)`)
     assert.ok(!/\bCancel\b/.test(shape.text), "the row closes it; there is no Cancel")
-    assert.equal(shape.adds, suggested ? 0 : 1, "an add row only where a folder is shown")
+    assert.equal(shape.adds, 0, "no add row on the suggestions or on home")
     assert.ok(shape.rowHeight >= 48, `rows are finger targets (${shape.rowHeight}px)`)
     assert.deepEqual(shape.sticky, ["sticky", "sticky"], "the add row and the browser's head stay put")
     assert.equal(shape.stacked, 0, "the head sticks right under the add row")
     assert.equal(shape.foldersInHead, 0, "the folders scroll under the head")
 
+    await browseInto()
+    await inFolder("~")
+    assert.equal(await page.$$eval(`${dialog} [data-folder-add]`, (rows) => rows.length), 0, "home offers no add")
+
     // Browse folders → the fixture's folder → a repository: a tap on a folder goes in, a tap on a repo adds it.
+    // Back to the suggestions, where there are any; with none, home is where the browser opened.
+    if (suggested) await page.tap(`${dialog} [data-folder-back]`)
     await browseInto(root)
     await inFolder(`~/${root}`)
     assert.deepEqual(await shown(), [alpha, beta, gamma, nested, plain], "subfolders by name")
@@ -195,6 +202,12 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     await browseInto(root, nested)
     await inFolder(`~/${root}/${nested}`)
     assert.deepEqual(await shown(), ["deep"])
+    // A folder with nothing in it says so, rather than drawing nothing.
+    await tapRow("deep")
+    await inFolder(`~/${root}/${nested}/deep`)
+    assert.equal(await page.$eval(`${dialog} [data-folder-empty]`, (line) => line.textContent), "No folders in here")
+    await page.tap(`${dialog} [data-folder-back]`)
+    await inFolder(`~/${root}/${nested}`)
     await page.tap(`${dialog} [data-folder-back]`)
     await inFolder(`~/${root}`)
     await tapRow(plain)
@@ -220,6 +233,22 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     await landedOn(alpha)
     await projectsTab()
     assert.equal((await page.$$(`[data-mobile-board-list] [data-mobile-project-row="${alpha}"]`)).length, 1, "one row for a folder added twice")
+
+    // Closed without adding, it opens again where it was left: the folder, and the search typed into it.
+    await open()
+    await browseInto(root)
+    await inFolder(`~/${root}`)
+    await page.tap(field)
+    await page.type(field, "ALPHA-")
+    await page.waitForFunction((selector) => document.querySelectorAll(selector).length === 1, {}, `${dialog} [data-folder-row]`)
+    await page.tap(addRow)
+    await closed("the row did not close the browser")
+    await open()
+    await inFolder(`~/${root}`)
+    assert.equal(await page.$eval(field, (input) => (input as HTMLInputElement).value), "ALPHA-", "the search is still in the field")
+    assert.deepEqual(await shown(), [alpha], "and still narrows the folder")
+    await page.tap(addRow)
+    await closed("the row did not close the browser")
 
     // The row it opened from closes it, and nothing was added: the projects come back under it.
     const before = (await page.$$("[data-mobile-board-list] [data-mobile-project-row]")).length

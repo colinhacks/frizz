@@ -6,8 +6,9 @@ import { useNavigate } from "react-router"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { projectHref } from "../lib/base-path.ts"
-import { folderSubmit, isPathQuery, splitPathQuery } from "../lib/folderBrowse.ts"
+import { addsAProject, folderSubmit, isPathQuery, mayAddAProject, splitPathQuery } from "../lib/folderBrowse.ts"
 import { isTouchPrimary } from "../lib/touch.ts"
+import { FrizzLoader } from "./FrizzLoader.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
@@ -222,11 +223,31 @@ function useVisibleHeight(enabled: boolean): number | null {
  * list itself (InlineFolderBrowser), where the tab bar stays live under it.
  */
 function useFolderBrowser(onClose: () => void) {
-  const [query, setQuery] = useState("")
+  const [query, setQuery] = useState(() => leftAt?.query ?? "")
   // The folders gone into, newest last; empty is the suggestions. Back pops one.
-  const [trail, setTrail] = useState<string[]>([])
+  const [trail, setTrail] = useState<Step[]>(() => leftAt?.trail ?? [])
   const field = useRef<HTMLInputElement>(null)
-  const add = useAddFolder(onClose)
+  const added = useRef(false)
+  const add = useAddFolder(() => {
+    added.current = true
+    onClose()
+  })
+  // Closed without adding, it opens again where it was left; an add starts the next one afresh.
+  const now = useRef({ trail, query })
+  useEffect(() => {
+    now.current = { trail, query }
+  }, [trail, query])
+  useEffect(() => () => {
+    leftAt = added.current ? null : now.current
+  }, [])
+  // The field on a computer, with what was typed before still in it: the caret goes after it, where the next
+  // keystroke belongs, not before its first letter.
+  const focusField = (options?: FocusOptions) => {
+    const input = field.current
+    if (!input) return
+    input.focus(options)
+    input.setSelectionRange(input.value.length, input.value.length)
+  }
 
   const pathMode = isPathQuery(query)
   const typed = pathMode ? splitPathQuery(query) : null
@@ -241,7 +262,7 @@ function useFolderBrowser(onClose: () => void) {
     retry: false,
   })
   // With nothing to suggest, or no answer, the browser opens on the home folder instead.
-  const location = typed?.folder ?? trail.at(-1) ?? (suggestions.isError || suggestions.data?.length === 0 ? "~" : null)
+  const location = typed?.folder ?? trail.at(-1)?.path ?? (suggestions.isError || suggestions.data?.length === 0 ? "~" : null)
   const listing = useQuery({
     queryKey: ["projectFolders", location, ""],
     queryFn: () => rpc.projectFolders({ path: location ?? undefined }),
@@ -269,30 +290,44 @@ function useFolderBrowser(onClose: () => void) {
   const rows = (location === null ? (suggestions.data ?? []) : (shown?.rows ?? [])).filter(matches)
   const listingError = location === null ? null : errorText(listing.error)
   const error = errorText(add.error) ?? listingError
-  const loading = location === null ? suggestions.isPending : listing.isPending
+  // A big folder searched on the server, before its answer: the rows the last answer or the first listing
+  // leaves are drawn meanwhile, and an empty list there is not yet "nothing matches".
+  const narrowing = location !== null && filter !== "" && listing.data?.truncated === true && (narrowed.isPending || narrowed.isPlaceholderData)
+  // Still on its way: the suggestions, a folder stepped into, and a typed path's folder or a search that has
+  // nothing to draw meanwhile. A typed path's last folder stays up while it has rows the next may keep.
+  const waiting = location === null ? suggestions.isPending : listing.isPending || ((placeholder || narrowing) && !listingError)
+  const loading = location === null ? suggestions.isPending : listing.isPending || (waiting && rows.length === 0)
+  // NOTHING TO SHOW, said rather than left blank: a folder with no folders in it, or a search none match.
+  // Only on an answer that is the folder's own, so it never flashes up before the rows do.
+  const empty = !waiting && !listingError && rows.length === 0
+    ? filter ? `No folders match “${(typed ? typed.name : query).trim()}”` : location === null ? null : "No folders in here"
+    : null
+  // The path an add is out for, so the spinner goes on what was pressed (a row, or the folder's own add).
+  const adding = add.isPending ? (add.variables ?? null) : null
 
   const choose = (row: FolderRow) => {
     if (add.isPending) return
     if (row.repo || row.project) return add.mutate(row.path)
     if (pathMode) setQuery(`${row.display}/`)
     else {
-      setTrail((trail) => [...trail, row.path])
+      setTrail((trail) => [...trail, { path: row.path, display: row.display }])
       setQuery("")
     }
   }
-  // Back undoes the last step into a folder. A path typed in, or the home folder opened because there was
-  // nothing to suggest, has no step to undo, so back there is up.
+  // Back undoes the last step into a folder, and is there from the moment of the step: while the folder
+  // loads, and when it cannot be read, which before left no way out of it but closing the browser. A path
+  // typed in, or the home folder opened because there was nothing to suggest, has no step to undo, so back
+  // there is up.
   const up = shown?.parentDisplay ?? null
-  const back = !shown
-    ? null
-    : pathMode
-      ? up === null ? null : () => setQuery(up === "/" ? "/" : `${up}/`)
-      : trail.length > 0
-        ? () => {
-          setTrail((trail) => trail.slice(0, -1))
-          setQuery("")
-        }
-        : shown.parent === null ? null : () => setTrail([shown.parent!])
+  const back = pathMode
+    ? up === null ? null : () => setQuery(up === "/" ? "/" : `${up}/`)
+    : trail.length > 0
+      ? () => {
+        setTrail((trail) => trail.slice(0, -1))
+        setQuery("")
+      }
+      : !shown || shown.parent === null ? null : () => setTrail([{ path: shown.parent!, display: shown.parentDisplay ?? shown.parent! }])
+  const backLabel = pathMode ? shown?.display : (shown?.display ?? trail.at(-1)?.display)
   // A step into a folder starts at its top, not at the scroll the last folder was left at, and an add that
   // failed in the last one is not this one's error.
   const form = useRef<HTMLFormElement>(null)
@@ -303,12 +338,16 @@ function useFolderBrowser(onClose: () => void) {
     form.current?.parentElement?.scrollTo({ top: 0 })
     reset()
   }, [location, reset])
-  const footerName = shown ? (shown.adds.name === "~" ? "home folder" : shown.adds.name) : null
   // What Add registers is the checkout the folder sits in (server chosenProjectRoot), so that is the name it
-  // carries: inside `~/code/app/packages` it reads "Add app".
-  const addShown = shown && !listingError && !placeholder
-    ? { label: shown.adds.project ? `Open ${footerName}` : `Add ${footerName}`, run: () => add.mutate(shown.adds.path) }
+  // carries: inside `~/code/app/packages` it reads "Add app". Home and the root offer none (addsAProject).
+  const addShown = shown && !listingError && !placeholder && addsAProject(shown)
+    ? { label: shown.adds.project ? `Open ${shown.adds.name}` : `Add ${shown.adds.name}`, path: shown.adds.path, run: () => add.mutate(shown.adds.path) }
     : null
+  // Where the folder's own add will stand, kept while the folder loads, so stepping into one does not take
+  // the footer away and put it back a moment later. Not for a folder that will not have one.
+  const addSlot = location !== null && !listingError && (shown && !placeholder ? addsAProject(shown) : mayAddAProject(typed?.folder ?? trail.at(-1)?.display ?? "~"))
+  // The spinner goes on the row whose add is out; anything else (the folder's add, a typed path) on the add.
+  const addingRow = adding !== null && rows.some((row) => row.path === adding)
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (add.isPending) return
@@ -316,8 +355,21 @@ function useFolderBrowser(onClose: () => void) {
     if (action?.kind === "choose") choose(action.row)
     else if (action?.kind === "add") add.mutate(action.path)
   }
-  return { query, setQuery, field, form, add, error, loading, rows, location, filter, shown, back, choose, addShown, submit, browseHome: () => setTrail(["~"]) }
+  return {
+    query, setQuery, field, focusField, form, add, adding, addingRow, error, loading, empty, rows, location, filter, shown, back, backLabel, choose, addShown, addSlot, submit,
+    browseHome: () => setTrail([{ path: "~", display: "~" }]),
+  }
 }
+
+/** A folder stepped into: what is asked for, and what the way back reads until its listing is back. */
+type Step = { path: string; display: string }
+
+/**
+ * WHERE THE BROWSER WAS LEFT, for the next one to open on (2026-12-01). Closing it (the ×, Escape, the
+ * phone's row) used to throw the folder and the search away, so a reopen started over from the suggestions
+ * with the field empty. Once per page: an add clears it, and a reload starts afresh.
+ */
+let leftAt: { trail: Step[]; query: string } | null = null
 
 type FolderBrowser = ReturnType<typeof useFolderBrowser>
 
@@ -360,24 +412,29 @@ function FolderBrowserBody({ b, formId, inline, stickyTop }: { b: FolderBrowser;
     <>
       {b.location === null ? (
         b.filter ? null : (
-          <FolderButton inset={inset} data-folder-browse icon={<Folder size={15} />} trailing={<ChevronRight size={15} />} onClick={b.browseHome}>
+          <FolderButton inset={inset} data-folder-browse icon={<Folder size={15} />} trailing={<ChevronRight size={15} />} disabled={b.add.isPending} onClick={b.browseHome}>
             Browse folders
           </FolderButton>
         )
-      ) : b.shown && b.back ? (
-        <FolderButton inset={inset} data-folder-back icon={<ChevronLeft size={15} />} onClick={b.back}>
-          <span className="font-mono text-[12px] text-muted phone:text-[14px]">{b.shown.display}</span>
+      ) : b.back && b.backLabel ? (
+        <FolderButton inset={inset} data-folder-back icon={<ChevronLeft size={15} />} disabled={b.add.isPending} onClick={b.back}>
+          <span className="font-mono text-[12px] text-muted phone:text-[14px]">{b.backLabel}</span>
         </FolderButton>
       ) : null}
-      {inline && b.addShown ? (
+      {inline && b.addSlot ? (
+        // Held in place, unseen, until the folder is back and says what it adds (useFolderBrowser addSlot).
         <FolderButton
           inset={inset}
           data-folder-add
-          icon={b.add.isPending ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} className="text-accent" />}
-          disabled={b.add.isPending}
-          onClick={b.addShown.run}
+          icon={b.add.isPending && !b.addingRow ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} className="text-accent" />}
+          disabled={!b.addShown || (b.add.isPending && b.addingRow)}
+          aria-busy={b.add.isPending && !b.addingRow}
+          aria-hidden={!b.addShown}
+          tabIndex={b.addShown ? undefined : -1}
+          style={b.addShown ? undefined : { visibility: "hidden" }}
+          onClick={b.addShown?.run}
         >
-          <span className="font-medium text-accent">{b.addShown.label}</span>
+          <span className="font-medium text-accent">{b.addShown?.label ?? " "}</span>
         </FolderButton>
       ) : null}
     </>
@@ -385,23 +442,31 @@ function FolderBrowserBody({ b, formId, inline, stickyTop }: { b: FolderBrowser;
   const rows = (
     <>
       {b.loading ? (
-        <div className="flex justify-center py-6 text-muted"><Loader2 size={16} className="animate-spin" /></div>
+        // The house loader, which fades in only once a wait has gone on long enough to see (FrizzLoader): a
+        // folder on this machine lists in a few milliseconds, and a ring drawn at once flashed at every step.
+        <div data-folder-loading className="flex justify-center py-6"><FrizzLoader label="Loading folders" size={32} /></div>
       ) : (
-        b.rows.map((row) => (
-          <FolderButton
-            key={row.path}
-            inset={inset}
-            data-folder-row={row.name}
-            icon={row.repo ? <FolderGit2 size={15} /> : <Folder size={15} />}
-            trailing={row.project ? <Check size={15} /> : row.repo ? <Plus size={15} className="text-accent" /> : <ChevronRight size={15} />}
-            sub={b.location === null ? row.where : undefined}
-            disabled={b.add.isPending}
-            onClick={() => b.choose(row)}
-          >
-            {row.name}
-          </FolderButton>
-        ))
+        b.rows.map((row) => {
+          const adding = b.adding === row.path
+          return (
+            <FolderButton
+              key={row.path}
+              inset={inset}
+              data-folder-row={row.name}
+              icon={row.repo ? <FolderGit2 size={15} /> : <Folder size={15} />}
+              trailing={adding ? <Loader2 size={15} className="animate-spin" /> : row.project ? <Check size={15} /> : row.repo ? <Plus size={15} className="text-accent" /> : <ChevronRight size={15} />}
+              sub={b.location === null ? row.where : undefined}
+              // The row whose add is out stays at full strength, spinning, while the rest dim.
+              disabled={b.add.isPending && !adding}
+              aria-busy={adding}
+              onClick={() => b.choose(row)}
+            >
+              {row.name}
+            </FolderButton>
+          )
+        })
       )}
+      {b.empty ? <p data-folder-empty className={`m-0 ${inset} py-3 text-[12.5px] text-muted [overflow-wrap:anywhere] phone:text-[14px]`}>{b.empty}</p> : null}
       {b.shown?.truncated && !b.filter ? <p className={`m-0 ${inset} py-2 text-[11.5px] text-muted phone:text-[13px]`}>Type a name to find the rest</p> : null}
     </>
   )
@@ -451,19 +516,22 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
       // cover the rows a tap is the quick way through.
       onOpenAutoFocus={(event) => {
         event.preventDefault()
-        if (!touch) b.field.current?.focus()
+        if (!touch) b.focusField()
       }}
       footer={
-        b.addShown ? (
+        b.addSlot ? (
+          // Held in place, unseen, until the folder is back and says what it adds (useFolderBrowser addSlot).
           <button
             type="button"
             data-dialog-default
-            disabled={b.add.isPending}
-            onClick={b.addShown.run}
-            className={`${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0`}
+            disabled={!b.addShown || b.add.isPending}
+            aria-hidden={!b.addShown}
+            tabIndex={b.addShown ? undefined : -1}
+            onClick={b.addShown?.run}
+            className={`${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0 ${b.addShown ? "" : "invisible"}`}
           >
-            {b.add.isPending && <Loader2 size={12} className="shrink-0 animate-spin" />}
-            <span className="truncate">{b.addShown.label}</span>
+            {b.add.isPending && !b.addingRow && <Loader2 size={12} className="shrink-0 animate-spin" />}
+            <span className="truncate">{b.addShown?.label ?? " "}</span>
           </button>
         ) : undefined
       }
@@ -483,10 +551,11 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
  */
 export function InlineFolderBrowser({ onClose, stickyTop }: { onClose: () => void; stickyTop: string }) {
   const b = useFolderBrowser(onClose)
-  const { field, form, location } = b
+  const { focusField, form, location } = b
+  const focusOnce = useRef(focusField)
   useEffect(() => {
-    if (!touchScreen()) field.current?.focus({ preventScroll: true })
-  }, [field])
+    if (!touchScreen()) focusOnce.current({ preventScroll: true })
+  }, [])
   // A step into a folder shows it from its first row. The folders scroll with the page here, not in a box
   // of their own as in the dialog, so a step taken from far down a long folder would land mid-way through
   // the next: when the head is stuck, the page comes back to where the browser's top meets it.
