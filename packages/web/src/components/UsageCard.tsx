@@ -5,6 +5,8 @@ import type { OpencodeUsage, ProviderAuth, ProviderQuota, QuotaWindow } from "@f
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
 import { HEALTHY_MIN } from "../lib/quotaGauge.ts"
+import { relativeAge } from "../lib/activityTime.ts"
+import { useNowMs } from "../lib/liveClock.ts"
 import {
   antigravityQuery, authQuery, lastUsedIn, mergeUse, opencodeQuery, quotaQuery, rememberUse, usageProviderOf, usageProviders,
   USAGE_LABEL, type UsageProvider,
@@ -33,6 +35,9 @@ interface Scale {
   gap: string
   note: string
   more: string
+  /** Always draw the freshness line, saying when the reading was checked when the server has no note (see
+   *  LimitsBlock). */
+  reserveNote: boolean
 }
 
 const PHONE: Scale = {
@@ -43,6 +48,7 @@ const PHONE: Scale = {
   gap: "gap-2.5",
   note: "text-[12.5px] leading-[17px]",
   more: "px-[14px] py-3 text-[14px] leading-[19px]",
+  reserveNote: true,
 }
 
 const DESKTOP: Scale = {
@@ -53,6 +59,7 @@ const DESKTOP: Scale = {
   gap: "gap-2",
   note: "text-[11px] leading-[15px]",
   more: "px-3 py-2 text-[11px] leading-[15px]",
+  reserveNote: false,
 }
 
 const POLL_MS = 30_000
@@ -93,6 +100,7 @@ export function UsageCard({ phone, lead, reading, rechecking }: {
         key={p}
         provider={p}
         quota={p === "antigravity" ? antigravity.data : quota.data?.[p]}
+        checkedAt={p === "antigravity" ? antigravity.dataUpdatedAt : quota.dataUpdatedAt}
         signedIn={signedIn}
         email={p === "antigravity" ? undefined : auth.data?.emails?.[p]}
         reading={p === lead ? reading : undefined}
@@ -135,9 +143,11 @@ function BlockHead({ provider, plan, fetching, scale }: { provider: UsageProvide
   )
 }
 
-function LimitsBlock({ provider, quota, signedIn, email, reading, fetching, scale }: {
+function LimitsBlock({ provider, quota, checkedAt, signedIn, email, reading, fetching, scale }: {
   provider: UsageProvider
   quota: ProviderQuota | undefined
+  /** When this reading was read: now for a fresh one, the kept one's own time for a reading the device kept. */
+  checkedAt: number
   signedIn: ProviderAuth | undefined
   email: string | undefined
   reading: string | undefined
@@ -148,7 +158,7 @@ function LimitsBlock({ provider, quota, signedIn, email, reading, fetching, scal
   const plan = quota?.planType && signedIn !== "signed-out" ? `${cap(quota.planType)} plan` : undefined
   let body
   if (signedIn === "signed-out") body = <p className={`m-0 text-muted ${scale.note}`}>Signed out</p>
-  else if (!quota) body = <Placeholder rows={2} scale={scale} />
+  else if (!quota) body = <Placeholder rows={2} note={scale.reserveNote} scale={scale} />
   else if (quota.status !== "ok" || quota.windows.length === 0) body = <p className={`m-0 truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail ?? "No reading yet"}</p>
   else {
     body = (
@@ -164,11 +174,16 @@ function LimitsBlock({ provider, quota, signedIn, email, reading, fetching, scal
             </Fragment>
           )
         })}
-        {/* The server's word on how fresh this reading is ("Could not refresh · last updated 12m ago", "From
-            the last local session — sign-in state unconfirmed"): after an account switch it is the only sign
-            that the numbers above may be someone else's. It changes when the freshness does, not when a
-            reading lands. */}
-        {quota.detail && <li data-quota-detail="" className={`truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail}</li>}
+        {/* HOW FRESH THIS READING IS. The server's own note comes first ("Could not refresh · last updated 12m
+            ago", "From the last local session — sign-in state unconfirmed"): after an account switch it is the
+            only sign that the numbers above may be someone else's. It comes and goes as readings land: a server
+            cache that sat idle answers "Refreshing · last updated 12m ago" once, and the next poll drops it. So
+            the phone always draws the line, and says when the reading was checked when there is no note, which
+            also tells a kept reading from hours ago from a fresh one, and Settings never moves. The desktop
+            panel draws the note alone: a hover panel growing by a line is not the page moving. */}
+        {quota.detail
+          ? <li data-quota-detail="" className={`truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail}</li>
+          : scale.reserveNote && <CheckedLine at={checkedAt} scale={scale} />}
       </ul>
     )
   }
@@ -230,8 +245,14 @@ function SpendBlock({ usage, fetching, scale }: { usage: OpencodeUsage | undefin
   )
 }
 
+function CheckedLine({ at, scale }: { at: number; scale: Scale }) {
+  const now = useNowMs()
+  const age = at && now - at >= 60_000 ? relativeAge(new Date(at).toISOString(), now) : "just now"
+  return <li data-quota-detail="checked" className={`truncate text-muted ${scale.note}`}>Checked {age}</li>
+}
+
 /** The shape of a reading before the first one lands: the same rows, in the border's gray. */
-function Placeholder({ rows, bar = true, scale }: { rows: number; bar?: boolean; scale: Scale }) {
+function Placeholder({ rows, bar = true, note = false, scale }: { rows: number; bar?: boolean; note?: boolean; scale: Scale }) {
   return (
     <div data-usage-placeholder="" aria-label="Loading usage" role="status" className={`flex flex-col ${scale.gap}`}>
       {Array.from({ length: rows }, (_, i) => (
@@ -243,6 +264,7 @@ function Placeholder({ rows, bar = true, scale }: { rows: number; bar?: boolean;
           {bar && <span className="mt-1 block h-1 rounded-full bg-border" />}
         </div>
       ))}
+      {note && <div aria-hidden className={scale.note}>{"\u00a0"}</div>}
     </div>
   )
 }

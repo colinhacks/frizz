@@ -14,6 +14,9 @@ import test from "node:test"
 const url = process.env.FRIZZ_USAGE_CARD_E2E_URL
 
 const NOW_S = Math.floor(Date.now() / 1000)
+// The first phase's reading carries the note an idle server cache answers with once, and the second's drops
+// it, as the next poll does: the kept reading has the note and the fresh one does not.
+const NOTE = "Refreshing · last updated 12m ago"
 const QUOTA = {
   claude: { status: "ok", planType: "max", windows: [{ key: "5h", label: "5h", usedPercent: 34, resetsAt: NOW_S + 3 * 3600 }, { key: "weekly", label: "Weekly", usedPercent: 61, resetsAt: NOW_S + 3 * 86400 }] },
   codex: { status: "ok", planType: "pro", windows: [{ key: "5h", label: "5h", usedPercent: 12, resetsAt: NOW_S + 4 * 3600 }, { key: "weekly", label: "Weekly", usedPercent: 47, resetsAt: NOW_S + 5 * 86400 }] },
@@ -32,11 +35,12 @@ test("the phone's Usage group keeps one height while its readings land", { skip:
     // The readings answer READING_DELAY_MS late; the sign-in state and the new-thread default answer at
     // once, as they do on a board that asked for them when it opened.
     let readingDelayMs = 0
+    let quotaNote: string | undefined = NOTE
     let readingsAnswered = 0
     await page.setRequestInterception(true)
     page.on("request", (request) => {
       const name = new URL(request.url()).pathname.match(/\/rpc\/([A-Za-z]+)$/)?.[1]
-      const body = name === "quota" ? QUOTA : name === "authStatus" ? AUTH : name === "opencodeUsage" ? OPENCODE : name === "dispatchPreferencesGet" && request.method() === "GET" ? PREFS : undefined
+      const body = name === "quota" ? { ...QUOTA, claude: { ...QUOTA.claude, detail: quotaNote } } : name === "authStatus" ? AUTH : name === "opencodeUsage" ? OPENCODE : name === "dispatchPreferencesGet" && request.method() === "GET" ? PREFS : undefined
       if (!body) return request.continue()
       const reading = name === "quota" || name === "opencodeUsage"
       setTimeout(() => {
@@ -51,6 +55,8 @@ test("the phone's Usage group keeps one height while its readings land", { skip:
       height: el.getBoundingClientRect().height,
       placeholder: Boolean(el.querySelector("[data-usage-placeholder]")),
       placeholders: el.querySelectorAll("[data-usage-placeholder]").length,
+      // "" while Claude's note is drawn, "checked" while the line says when the reading was checked.
+      note: el.querySelector('[data-usage-provider="claude"] [data-quota-detail]')?.getAttribute("data-quota-detail") ?? null,
       blocks: [...el.querySelectorAll<HTMLElement>("[data-usage-provider]")].map((b) => b.dataset.usageProvider),
     }))
     const openSettingsAndMeasure = async () => {
@@ -83,6 +89,7 @@ test("the phone's Usage group keeps one height while its readings land", { skip:
     assert.equal(fresh.first.placeholder, true, "nothing kept, so the card opens on its placeholder")
     assert.equal(fresh.first.placeholders, fresh.first.blocks.length, `every block is a placeholder: ${JSON.stringify(fresh.first)}`)
     assert.ok(fresh.first.blocks.includes("claude"), JSON.stringify(fresh.first))
+    assert.equal(fresh.last.note, "", "the fresh reading's note is drawn")
     assert.equal(fresh.last.height, fresh.first.height, `the placeholder is the reading's height: ${JSON.stringify(fresh)}`)
 
     // The same device again, with the readings late: it opens on the kept reading, and the fresh one
@@ -94,8 +101,10 @@ test("the phone's Usage group keeps one height while its readings land", { skip:
       localStorage.setItem("frizz.usage.v1", JSON.stringify(saved))
     })
     readingDelayMs = 2500
+    quotaNote = undefined
     const kept = await openSettingsAndMeasure()
     assert.equal(kept.first.placeholder, false, "the kept reading is drawn at once")
+    assert.deepEqual([kept.first.note, kept.last.note], ["", "checked"], "the kept note goes when the fresh reading lands without one")
     assert.equal(kept.last.height, kept.first.height, `the fresh reading lands in place: ${JSON.stringify(kept)}`)
     assert.equal(kept.first.height, fresh.last.height)
     assert.deepEqual(errors, [])
