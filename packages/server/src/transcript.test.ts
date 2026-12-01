@@ -398,9 +398,69 @@ test("Edit → structured edit payload (old/new captured)", () => {
   assert.deepEqual(call.edit, { file: "/x/a.ts", old: "foo", new: "bar", added: 1, removed: 1 })
 })
 
-test("Write → edit with empty old side (whole file new)", () => {
+test("Write → edit with empty old side (whole file new), starting on the file's first line", () => {
   const msgs = parseTranscript(toolLine("Write", { file_path: "/x/n.ts", content: "hello" }))
-  assert.deepEqual(msgs[0].tools[0].edit, { file: "/x/n.ts", old: "", new: "hello", added: 1, removed: 0 })
+  assert.deepEqual(msgs[0].tools[0].edit, { file: "/x/n.ts", old: "", new: "hello", added: 1, removed: 0, line: 1 })
+})
+
+// WHERE AN EDIT SAT IN ITS FILE (TranscriptEdit.line), from the Edit's own structured result, in the shape
+// Claude Code 2.1.317 records: `originalFile` when it kept the file, null with `contentNotInModelContext`
+// when it did not, and `structuredPatch` either way.
+function editWithResult(name: string, input: Record<string, unknown>, toolUseResult: Record<string, unknown>): string {
+  return [
+    JSON.stringify({ type: "assistant", timestamp: "2026-12-01T00:00:00.000Z", message: { id: "m-edit", content: [{ type: "tool_use", id: "edit-1", name, input }] } }),
+    JSON.stringify({
+      type: "user",
+      timestamp: "2026-12-01T00:00:01.000Z",
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "edit-1", content: `The file ${String(input.file_path)} has been updated successfully.` }] },
+      toolUseResult,
+    }),
+  ].join("\n")
+}
+const RESOLVER = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`)
+RESOLVER.splice(40, 2, "  const key = projectId", "  return lookup(key)")
+const RESOLVER_FILE = `${RESOLVER.join("\n")}\n`
+const RESOLVER_OLD = "  const key = projectId\n  return lookup(key)"
+const RESOLVER_NEW = "  const key = projectId\n  const hit = cache.get(key)\n  return hit ?? lookup(key)"
+const RESOLVER_PATCH = [{
+  oldStart: 38, oldLines: 7, newStart: 38, newLines: 8,
+  lines: [" line 38", " line 39", " line 40", "   const key = projectId", "-  return lookup(key)", "+  const hit = cache.get(key)", "+  return hit ?? lookup(key)", " line 43", " line 44", " line 45"],
+}]
+const editLine = (input: Record<string, unknown>, result: Record<string, unknown>, name = "Edit") =>
+  parseTranscript(editWithResult(name, { file_path: "/x/resolver.ts", ...input }, { filePath: "/x/resolver.ts", userModified: false, replaceAll: false, ...result })).flatMap((m) => m.tools).map((t) => t.edit?.line)
+
+test("a completed Edit carries the file line its old string started on, from the file it recorded", () => {
+  const input = { old_string: RESOLVER_OLD, new_string: RESOLVER_NEW }
+  assert.deepEqual(editLine(input, { oldString: RESOLVER_OLD, newString: RESOLVER_NEW, originalFile: RESOLVER_FILE, structuredPatch: RESOLVER_PATCH }), [41])
+  // A string that starts part-way into a line is on that line.
+  assert.deepEqual(editLine({ old_string: "lookup(key)", new_string: "find(key)" }, { oldString: "lookup(key)", newString: "find(key)", originalFile: RESOLVER_FILE, structuredPatch: [] }), [42])
+})
+
+test("without the file, the patch places the edit where exactly one placement agrees with it", () => {
+  const input = { old_string: RESOLVER_OLD, new_string: RESOLVER_NEW }
+  assert.deepEqual(editLine(input, { oldString: RESOLVER_OLD, newString: RESOLVER_NEW, originalFile: null, contentNotInModelContext: true, structuredPatch: RESOLVER_PATCH }), [41])
+  // The patch spells a tab as two spaces; the old string keeps it.
+  const tabbed = [{ oldStart: 10, oldLines: 3, newStart: 10, newLines: 3, lines: ["   if (ok) {", "-    return a", "+    return b", "   }"] }]
+  assert.deepEqual(editLine({ old_string: "\t\treturn a", new_string: "\t\treturn b" }, { oldString: "\t\treturn a", newString: "\t\treturn b", originalFile: null, structuredPatch: tabbed }), [11])
+  // A one-line string the hunk shows twice could be either: unknown, never a guess.
+  const twice = [{ oldStart: 5, oldLines: 3, newStart: 5, newLines: 3, lines: ["   }", "-  }", "+  },", "   }"] }]
+  assert.deepEqual(editLine({ old_string: "}", new_string: "}," }, { oldString: "}", newString: "},", originalFile: null, structuredPatch: twice }), [undefined])
+  // Nothing to read it from.
+  assert.deepEqual(editLine(input, { oldString: RESOLVER_OLD, newString: RESOLVER_NEW, originalFile: null, structuredPatch: [] }), [undefined])
+  assert.deepEqual(editLine(input, {}), [undefined])
+})
+
+test("an Edit's line stays unset for replace_all, a string the file holds twice, a MultiEdit and a failed edit", () => {
+  const input = { old_string: RESOLVER_OLD, new_string: RESOLVER_NEW }
+  const result = { oldString: RESOLVER_OLD, newString: RESOLVER_NEW, originalFile: RESOLVER_FILE, structuredPatch: RESOLVER_PATCH }
+  assert.deepEqual(editLine({ ...input, replace_all: true }, { ...result, replaceAll: true }), [undefined])
+  assert.deepEqual(editLine(input, { ...result, originalFile: `${RESOLVER_FILE}${RESOLVER_OLD}\n` }), [undefined])
+  assert.deepEqual(editLine({ edits: [input, { old_string: "line 3", new_string: "line three" }] }, result, "MultiEdit"), [undefined, undefined])
+  const failed = [
+    JSON.stringify({ type: "assistant", timestamp: "2026-12-01T00:00:00.000Z", message: { id: "m-edit", content: [{ type: "tool_use", id: "edit-1", name: "Edit", input: { file_path: "/x/resolver.ts", ...input } }] } }),
+    JSON.stringify({ type: "user", timestamp: "2026-12-01T00:00:01.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "edit-1", is_error: true, content: "String to replace not found in file." }] }, toolUseResult: result }),
+  ].join("\n")
+  assert.equal(parseTranscript(failed).flatMap((m) => m.tools)[0].edit?.line, undefined)
 })
 
 test("MultiEdit → one tool call per sub-edit", () => {
