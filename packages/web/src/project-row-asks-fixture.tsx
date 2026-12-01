@@ -11,6 +11,7 @@ import "./styles.css"
 //
 //   /project-row-asks-fixture.html               — the dark theme
 //   /project-row-asks-fixture.html?theme=light   — the light theme
+//   /project-row-asks-fixture.html?current=nub   — the check on a row with no badge (any slug, or "@console")
 
 const params = new URLSearchParams(location.search)
 setThemePreference(params.get("theme") === "light" ? "light" : "dark")
@@ -37,7 +38,7 @@ createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={new QueryClient()}>
     <MemoryRouter>
       <div className="min-h-screen bg-bg text-fg">
-        <MobileProjectRows projects={projects} home="/Users/me" counts={counts} current="zod" onPickCurrent={() => {}} />
+        <MobileProjectRows projects={projects} home="/Users/me" counts={counts} current={params.get("current") ?? "zod"} onPickCurrent={() => {}} />
       </div>
     </MemoryRouter>
   </QueryClientProvider>,

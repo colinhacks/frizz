@@ -1,5 +1,5 @@
 import { Check, Plus } from "lucide-react"
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
@@ -10,6 +10,7 @@ import { HEADER_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { InlineFolderBrowser, useAddProject, type AddProject } from "./AddProjectDialog.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { CountBadge } from "./CountBadge.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
 // board to forward to (ProjectGrid MobileProjectList), and the Projects tab of the board's bottom bar
@@ -43,7 +44,7 @@ const ROW_FOLDER_INSET = 3
  * then every project. The grid's order, tile for row (ProjectGrid AddTile, AllProjectsTile).
  *
  * Each row answers "where should I go": the project's own square, its name, its path, and at the right
- * the project's asks in the accent. The number is `asks`, not the rail's `queued`: the threads waiting on
+ * the project's asks in an accent badge. The number is `asks`, not the rail's `queued`: the threads waiting on
  * a human answer, counted with `boardAskThread`, the rule the Pinned and Projects tab badges count with.
  *
  * `current` is the scope the board in view shows, on the Projects tab: its row wears a check, and picking
@@ -269,40 +270,27 @@ function MobileAddProjectRow({ add }: { add: AddProject | null }) {
 }
 
 /**
- * A row's one number: the threads waiting on an answer, in the accent. What is running in a project is not
- * a reason to go there, so the row does not say (2026-11-30: a muted "N working" stood beside it).
+ * A row's one number: the threads waiting on an answer. What is running in a project is not a reason to go
+ * there, so the row does not say (2026-11-30: a muted "N working" stood beside it).
+ *
+ * A badge, the desktop's count pill at list-row size (2026-12-01, colinhacks/frizz#146: a bare accent number
+ * read as stray text beside the name rather than as a count, and the Projects tab's badge that sums these
+ * rows was already a pill).
  */
 function RowAsks({ asks }: { asks: number }) {
   if (asks === 0) return null
-  return (
-    <span
-      data-mobile-project-counts
-      className={`flex h-[22px] shrink-0 items-center justify-center rounded-full bg-accent-fill text-[12.5px] font-semibold leading-none proportional-nums text-on-accent ${rowAsksWidth(asks)}`}
-    >
-      {/* The cap band, not the line box: centered as a line box, the digits' ink rides low (ProjectRail's
-          QueueBadge has the measurement). */}
-      <span style={TRIM_TO_CAP}>{asks}</span>
-      <span className="sr-only"> waiting on you</span>
-    </span>
-  )
+  return <CountBadge count={asks} size="row" label={asksLabel(asks)} data-mobile-project-counts />
 }
 
-const TRIM_TO_CAP = { textBox: "trim-both cap alphabetic" } as CSSProperties
-
-/**
- * A row's ask badge, the desktop rail's QueueBadge at list-row size (2026-12-01: it was a bare accent
- * number, which read as stray text beside the name rather than as a count). A circle for one digit, and a
- * fixed width per digit count past that, so the pill centers the digits itself and every two-digit badge
- * is the same width down the list.
- */
-function rowAsksWidth(asks: number): string {
-  return asks < 10 ? "w-[22px]" : asks < 100 ? "w-[29px]" : "w-[37px]"
+/** What a screen reader hears for a count of asks: a row's badge, and the Pinned and Projects tab badges. */
+export function asksLabel(asks: number): string {
+  return `${asks} need you`
 }
 
 /**
  * The asks a phone has to go to the Projects tab to reach: every open project's but the board's own, whose
  * are in its Queue already. None on All projects, whose Queue holds every project's. The Projects tab's
- * badge, counted with the rows' `asks`, so it is the sum of the accent numbers on every other project's row.
+ * badge, counted with the rows' `asks`, so it is the sum of the badges on every other project's row.
  */
 export function asksElsewhere(projects: readonly ProjectCard[] | undefined, counts: Record<string, ProjectRailCounts> | undefined, scope: PhoneScope | null): number {
   if (!projects || !counts || scope === null || scope === CONSOLE_SCOPE) return 0

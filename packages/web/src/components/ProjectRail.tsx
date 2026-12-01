@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
 import { Copy, ExternalLink, House, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation } from "react-router"
+import { CountBadge } from "./CountBadge.tsx"
 import { isGridAddress } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
@@ -335,43 +336,22 @@ export function projectSquareLabel(project: ProjectCard, queued: number, running
 }
 
 /**
- * The badge's width, a WHOLE pixel per digit count rather than sized to its text.
- *
- * Content-sized, a two-digit badge came out ~20.4px wide, and Chrome paints that box on whole pixels
- * (measured 2026-09-24, when a ring drawn round the badge sat 0.48px off a "12" because of it). A
- * whole-pixel width has the face painted where layout put it. 16 is the circle; 22 and 28 hold the
- * widest two and three digits ("88", "888") with the same side room a single digit gets.
- */
-function badgeWidth(count: number): string {
-  return count < 10 ? "w-[16px]" : count < 100 ? "w-[22px]" : "w-[28px]"
-}
-
-/**
- * A queue count on the rail's bottom-right corner of a project's square.
- *
- * Proportional figures, not tabular: a badge centres ONE number, it aligns no column, and a tabular "1"
- * carries a fixed cell's worth of side-bearing that put the ink of "12" 1.02px left of the pill's centre.
- * Measured 2026-08-24 at 10px/600 in the sans UI font. The width is fixed per digit count (badgeWidth),
- * so the pill centres the digits itself.
+ * A queue count on the rail's bottom-right corner of a project's square: CountBadge at the rail's size.
  *
  * The cut-out is a WHOLE 1px. It was `border-[1.5px]`, and Chrome floors a fractional border to whole
  * CSS pixels at every scale (computed `1px` at dsf 1, 2 and 3, 2026-09-24), so the face painted 14px
  * where the numbers said 13. 1px is what Chrome was already drawing, so nothing moved there; it makes
  * every browser draw the same.
  */
-function QueueBadge({ count, className, ...data }: { count: number; className: string; "data-rail-queue-count"?: number }) {
+function QueueBadge({ count, className }: { count: number; className: string }) {
   return (
-    <span
-      aria-label={`${count} in the queue`}
-      {...data}
-      className={`pointer-events-none absolute flex h-[16px] ${badgeWidth(count)} items-center justify-center rounded-full border border-bg bg-accent-fill text-[10px] font-semibold leading-none proportional-nums text-on-accent ${className}`}
-    >
-      {/* The cap band, not the line box — the same fix the monogram above uses, for the same reason:
-          `items-center` centred the digits' LINE BOX and their ink rode 0.4–0.5px low in the sans
-          UI font (measured 2026-08-24). Trimming the box to baseline→cap height makes the box the
-          ink, so the browser centres it with nothing to re-measure when the type scale moves. */}
-      <span style={{ textBox: "trim-both cap alphabetic" } as CSSProperties}>{count}</span>
-    </span>
+    <CountBadge
+      count={count}
+      size="rail"
+      label={`${count} in the queue`}
+      data-rail-queue-count={count}
+      className={`pointer-events-none absolute border border-bg ${className}`}
+    />
   )
 }
 
@@ -494,7 +474,7 @@ export function RailLink({
           // centred in it), so `right-[3px]` puts the badge 5px past the square's right edge and
           // `-bottom-[5px]` 5px past its bottom — into the 8px gap, clear of the next square, and
           // inside the band's bottom padding for the last one.
-          <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" data-rail-queue-count={queued} />
+          <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" />
         ) : null}
       </Link>
     </Tooltip>
