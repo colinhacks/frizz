@@ -105,6 +105,8 @@ test("full screen caps the thread at the setting, and beside the rail keeps the 
     2400: { standard: 720, wide: 840, widest: 960 },
     1660: { standard: 720, wide: 830, widest: 830 },
     1360: { standard: 680, wide: 680, widest: 680 },
+    // Below the three columns' 1360 too: full screen the rail stands wherever it has room (paneRailWanted).
+    1280: { standard: 640, wide: 640, widest: 640 },
     1100: { standard: 720, wide: 840, widest: 960 },
     820: { standard: 720, wide: 820, widest: 820 },
   }

@@ -37,6 +37,19 @@ export function threadParam(search: string): string | null {
 }
 
 /**
+ * Is this the project grid's address, and so no board's? `/` with any query but `?thread=` (the grid's own
+ * one-shot `?home=projects`, `?add=<dir>`, `?unknown=<slug>`). `/?thread=<slug>` is the launching project's
+ * board with that thread open (routes.tsx RootRoute).
+ *
+ * ONE DEFINITION, read by the route tree, the rail and the store→URL sync. Each spelled it out by hand until
+ * 2026-11-30, and the sync had not spelled it at all, so a board on its way out wrote its own address back
+ * over the grid's (startRouter below).
+ */
+export function isGridAddress(pathname: string, search: string): boolean {
+  return pathname === "/" && threadParam(search) === null
+}
+
+/**
  * `search` with the thread parameter set to `slug` (or removed, for null), every other parameter kept.
  *
  * Spelled by hand rather than through URLSearchParams' serializer, which writes `~` as `%7E`: a Console
@@ -259,6 +272,12 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     // 2026-08-28: a plain click on the door left the URL exactly where it was). A desktop's thread path
     // is this board's own, and is written below.
     if (threadPageIsStandalone()) return
+    // Nor is the grid's (isGridAddress). A board on its way out still hears the store, and a write that lands
+    // after the address bar has left it (a toast, a card's state) put the board's own address back: the
+    // house's `/?home=projects` became `/project/<slug>?home=projects`. Another project's path and
+    // `/console` were never exposed, since the board's destination is worked out from the address bar
+    // (queueDestination). `/?thread=<slug>` is the launching project's board, and stays its to write.
+    if (isGridAddress(location.pathname, currentSearch())) return
     const thread = currentThread()
     // The pane's layout is written only where there is a pane: a drawer's address is its query alone.
     const pane = thread !== null && paneEnabled()

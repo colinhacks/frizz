@@ -192,6 +192,10 @@ test("a card with no thread is still the card: its heading, no rows, no verb", (
   const empty = renderToStaticMarkup(createElement(AwaitingBackgroundCard, { fence: { body: "", hints: [] } })).replace(/<[^>]+>/g, "")
   assert.match(empty, /Awaiting/)
   assert.match(empty, /Waiting for an external update\./)
+  // …nor does one whose watched ref says what it waited on (2026-11-30).
+  const reffed = renderToStaticMarkup(createElement(AwaitingBackgroundCard, { fence: { body: "", hints: [{ kind: "pr", value: "acme/sdk#412" }] } })).replace(/<[^>]+>/g, "")
+  assert.match(reffed, /acme\/sdk#412/)
+  assert.doesNotMatch(reffed, /Waiting for an external update/)
   // …but a card with ROWS says nothing of the kind — the rows are what it has to say.
   const rowed = render({ ...thread([agent("running")], []) } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"])
   assert.doesNotMatch(rowed, /Waiting for an external update/)
@@ -417,11 +421,11 @@ test("a row with nothing to open is non-interactive — no chevron, never a disa
 test("the sub-agent row keeps its profile in the tooltip, in the words every surface names it with", () => {
   const now = Date.parse("2026-07-28T09:30:00.000Z")
   const row = renderToStaticMarkup(createElement(AgentRow, { agent: agent("running"), slug: "demo-thread", now }))
-  assert.match(row, /title="Open this sub-agent \(opus › high\) — working for 30m"/)
+  assert.match(row, /title="Open this sub-agent \(opus › High\) — working for 30m"/)
   assert.doesNotMatch(row, /frizz:opus-high/)
   // A cell carrying the edition reads it, as the thread's own composer does.
   const versioned = renderToStaticMarkup(createElement(AgentRow, { agent: { ...agent("running"), subagentType: "frizz:claude-opus-5-5-high" }, slug: "demo-thread", now }))
-  assert.match(versioned, /title="Open this sub-agent \(opus 5\.5 › high\) — working for 30m"/)
+  assert.match(versioned, /title="Open this sub-agent \(opus 5\.5 › High\) — working for 30m"/)
   assert.match(row, /data-wait-status[^>]*>30m</)
 })
 

@@ -200,7 +200,7 @@ export function Select({
           onEscapeKeyDown={(event) => event.stopPropagation()}
           className={`${menuZClass} ${OPAQUE_SURFACE_BASE} min-w-[var(--radix-dropdown-menu-trigger-width)] max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg p-1 ${promptReadoutTypography}`}
         >
-          <RadixMenu.RadioGroup value={toRadix(value)} onValueChange={(v) => onValueChange(fromRadix(v))} className="max-h-[300px] min-w-0 overflow-y-auto">
+          <RadixMenu.RadioGroup data-scroll-view="one" value={toRadix(value)} onValueChange={(v) => onValueChange(fromRadix(v))} className="max-h-[300px] min-w-0 overflow-y-auto">
             {groups
               ? groups.map((g, gi) => (
                   <RadixMenu.Group key={g.label || `g${gi}`}>

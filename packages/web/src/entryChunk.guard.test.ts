@@ -105,3 +105,27 @@ test("the walk sees through the seam it guards: the lazy chunk itself does reach
   assert.ok(seen.has(join(SRC, "lib/syntaxHighlight.ts")))
   assert.ok([...packages].some((p) => p === "marked"))
 })
+
+// THE PALETTE PRESETS ARE OPTIONAL, AND SO IS THEIR WEIGHT (lib/themePreset.ts). The entry carries the
+// catalog (ids, names, swatch colors) and nothing else of them: each palette is its own chunk, fetched
+// only by someone who chooses it. One static import of a preset module anywhere below main.tsx and every
+// board downloads every palette.
+test("the entry reaches no palette preset module, nor the runtime that applies one, statically", () => {
+  const { reached } = entryGraph()
+  const presetDir = join(SRC, "lib/themePresets") + "/"
+  const leaks = [...reached.keys()].filter((m) => m.startsWith(presetDir) || m === join(SRC, "lib/themePresetRuntime.ts"))
+  assert.deepEqual(leaks.map((m) => chain(reached, m)), [], "load a preset through lib/themePreset.ts's import() only")
+})
+
+test("the walk sees the palette seam: the entry reaches the catalog, whose runtime imports each preset dynamically", () => {
+  const { reached } = entryGraph()
+  const dynamicImports = (file: string, prefix: string) =>
+    [...readFileSync(file, "utf8").matchAll(/import\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]!).filter((spec) => spec.startsWith(prefix))
+  const catalog = join(SRC, "lib/themePreset.ts")
+  assert.ok(reached.has(catalog), "main.tsx initializes the preset catalog")
+  assert.deepEqual(dynamicImports(catalog, "./themePresetRuntime"), ["./themePresetRuntime.ts"])
+  const runtime = join(SRC, "lib/themePresetRuntime.ts")
+  const presets = dynamicImports(runtime, "./themePresets/")
+  assert.ok(presets.length >= 3, `found ${presets.length} preset import()s`)
+  for (const spec of presets) assert.ok(resolveLocal(runtime, spec), `${spec} resolves`)
+})

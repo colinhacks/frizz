@@ -394,7 +394,7 @@ function OpsCount({ group, line, open, onOpen, onHover, onHoverPanel, onCloseSoo
             scrollbar: every other vertical scroller reserves one's 7px for good (styles.css), which set a
             row's fill 12px from the panel's right edge against 5px from its left. A row cut off by the edge
             is what says there is more, as it does in the prompt box. */}
-        <div className="max-h-[min(20rem,50vh)] overflow-y-auto scrollbar-none">{children}</div>
+        <div data-scroll-view="one" className="max-h-[min(20rem,50vh)] overflow-y-auto scrollbar-none">{children}</div>
         <PanelCaret count={button} line={line} caretAt={caretAt} />
       </PopoverContent>
     </Popover>
