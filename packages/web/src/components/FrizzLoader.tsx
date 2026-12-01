@@ -29,6 +29,8 @@ export function FrizzLoader({ label, size = BOARD_LOADER_SIZE }: { label: string
   const [elapsed] = useState(() => loaderClock.elapsed(performance.now()))
   useLayoutEffect(() => {
     loaderClock.enter(performance.now())
+    // The first loader on the page takes over from the one index.html drew, in the same commit.
+    releaseBootMark()
     return () => loaderClock.leave(performance.now())
   }, [])
   return (
@@ -40,6 +42,33 @@ export function FrizzLoader({ label, size = BOARD_LOADER_SIZE }: { label: string
     </div>
   )
 }
+
+/**
+ * THE BOOT MARK (index.html): the mark the page draws before any script runs, on a phone, where its first
+ * loader will stand. It is put on the shared clock as a loader that has been on screen for a whole cycle,
+ * so the FrizzLoader that takes over starts fully shown and at the pen's place in its stroke: the boot mark
+ * is drawn at full opacity from its first frame, and its pen started when it did. main.tsx calls this
+ * before the first render; with no boot mark on the page it does nothing.
+ */
+export function adoptBootMark(): void {
+  const at = (window as { frizzBootMarkAt?: unknown }).frizzBootMarkAt
+  if (typeof at !== "number" || !document.getElementById(BOOT_MARK_ID)) return
+  loaderClock.enter(at - LOADER_CYCLE_MS)
+  // A page whose first render draws no loader (a route that forwards, an error page) takes it off itself.
+  window.setTimeout(releaseBootMark, BOOT_MARK_MAX_MS)
+}
+
+/** Takes the boot mark off the page, once: the first FrizzLoader's mount, or adoptBootMark's deadline. */
+function releaseBootMark(): void {
+  const mark = document.getElementById(BOOT_MARK_ID)
+  if (!mark) return
+  mark.remove()
+  loaderClock.leave(performance.now())
+}
+
+const BOOT_MARK_ID = "frizz-boot-mark"
+/** Long past the first render of any page that draws a loader: the entry has run by the time this counts. */
+const BOOT_MARK_MAX_MS = 3000
 
 /** A thread's column while its route or transcript is on its way: the pane, the drawer and the full-screen page. */
 export function ThreadLoader() {
