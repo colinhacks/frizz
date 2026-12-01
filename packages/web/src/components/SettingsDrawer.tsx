@@ -533,7 +533,7 @@ function FrizzVersion({ version, dot = false }: { version?: string; dot?: boolea
  *
  * With no supervisor to update through, the row is `fallback`: the bare version, or nothing.
  */
-export function MobileUpdateRow({ fallback = null, installable = true }: { fallback?: ReactNode; installable?: boolean } = {}) {
+export function MobileUpdateRow({ fallback = null, installable = true }: { fallback?: ReactNode; installable?: boolean }) {
   const control = useUpdateRestart()
   const check = useUpdateCheck()
   // Before the early return: a hook runs on every render or on none.
