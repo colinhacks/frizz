@@ -1,10 +1,11 @@
-import { Check } from "lucide-react"
+import { Check, Plus } from "lucide-react"
 import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { CONSOLE_SCOPE, hasAllProjects, type PhoneScope } from "../lib/phoneScope.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
+import { useAddProject } from "./AddProjectDialog.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
@@ -35,7 +36,8 @@ const ROW_ICON = 34
 const ROW_FOLDER_INSET = 3
 
 /**
- * The rows: All projects first (once there are two open projects for it to gather), then every project.
+ * The rows: "Add a project" first, then All projects (once there are two open projects for it to gather),
+ * then every project. The grid's order, tile for row (ProjectGrid AddTile, AllProjectsTile).
  *
  * Each row answers "where should I go": the project's own square, its name, its path, and at the right
  * the project's asks in the accent. The number is `asks`, not the rail's `queued`: the threads waiting on
@@ -60,6 +62,7 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
   return (
     <>
     <ul className="m-0 list-none p-0">
+      <MobileAddProjectRow />
       <MobileAllProjectsRow projects={projects} counts={counts} current={current === CONSOLE_SCOPE} onClick={pickCurrent(CONSOLE_SCOPE)} />
       {projects.map((project) => (
         <ProjectRow
@@ -116,6 +119,54 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress }: {
         <RowAsks asks={counts?.asks ?? 0} />
         {current ? <CurrentCheck /> : null}
       </Link>
+    </li>
+  )
+}
+
+/**
+ * "ADD A PROJECT" ON A PHONE, a row in the list's own shape: a dotted square where a project's square sits,
+ * the label where its name sits. The phone had no way to add one until 2026-11-30, because adding opened
+ * a native folder picker on the computer running Frizz (39db08a6, 2026-09-30). Since 5a58f118 a page on
+ * another machine gets the add dialog, a folder browser, and on a touch screen the browser is what the press
+ * opens (useAddProject, the rail's and the grid's flow too).
+ *
+ * FIRST IN THE LIST, as the grid's tile is first (maintainer 2026-10-10: "move the Add a project card to the
+ * upper left"): after the projects it sat wherever the list happened to end. The rail's square is at the
+ * bottom only because the rail pins it there, outside its scrolling band; a phone list scrolls whole, so
+ * the bottom would put it off screen with a dozen projects.
+ *
+ * Not drawn under read and answer, which the server refuses an add (useAddProject is null).
+ */
+function MobileAddProjectRow() {
+  const add = useAddProject()
+  if (!add) return null
+  return (
+    <li>
+      <button
+        type="button"
+        data-mobile-add-project
+        onPointerEnter={add.warm}
+        onFocus={add.warm}
+        onClick={add.start}
+        disabled={add.choosing}
+        className="flex min-h-[62px] w-full items-center gap-3 border-b border-border/70 px-[18px] py-2 text-left active:bg-hover disabled:opacity-50"
+      >
+        {/* The rail's dotted squircle at the row's 34px, its 16px plus scaled with it. Dotted, not the
+            grid's dashed: at this size dashes read as a frame (ProjectRail's add square has the reason). */}
+        <span
+          aria-hidden
+          className="flex shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80"
+          style={{ width: ROW_ICON, height: ROW_ICON }}
+        >
+          <Plus size={14} />
+        </span>
+        {/* A mouse in a phone-sized window on the Frizz machine still gets the native panel, which is in
+            front of it: the grid's tile reads the same while it is out. */}
+        <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-muted">
+          {add.choosing ? "Choosing a folder…" : "Add a project"}
+        </span>
+      </button>
+      {add.dialog}
     </li>
   )
 }
