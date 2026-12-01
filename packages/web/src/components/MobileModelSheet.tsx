@@ -80,6 +80,11 @@ function ModelName({ option }: { option: ProfileGridOption }) {
 // machine this was measured on), which is the list a search is for.
 export const MOBILE_MODEL_SEARCH_THRESHOLD = 12
 
+// How long after asking a group for its list a pending recent chip waits for the group to report
+// `loading` before reading "not loading" as "settled". The callers flip `loading` on their next render,
+// a frame or two after the ask; this only bounds the ask that is answered with nothing at all.
+const RECENT_ASK_GRACE_MS = 150
+
 /** Whether `option` matches a search: every word of the query, in its name, its section or its slug. */
 export function mobileModelMatches(option: ProfileGridOption, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
@@ -202,22 +207,58 @@ export function MobileModelSheet({
     activeGroup?.onRequestOptions?.()
   }, [activeGroup])
 
-  // Shown recents: still known here (an uninstalled provider's pick is skipped, not shown dead), not the
-  // current value, and distinct by the row they would check (an alias and its target are one pick).
+  // THE RECENT STRIP. Shown recents: not the current value, distinct by the row they would check (an
+  // alias and its target are one pick), and known here — or about to be. A pick whose provider is not
+  // installed (absent from `groups`) is skipped, not shown dead. But a provider whose list loads on demand
+  // (OpenCode, an ACP agent, Antigravity) knows none of its models until it is asked, and a sheet opened
+  // on Claude Code never asks OpenCode: its picks were filtered out as unknown, and "back to the OpenCode
+  // model" — the strip's whole job — had no chip. So a pick whose group CAN list it is held PENDING while
+  // that group is asked: drawn in its place as a quiet chip, filled in when the list arrives, and dropped
+  // only once the list has settled without it (the model is gone, or the list failed).
+  //
+  // Settled is the group not loading once a short grace has passed since the ask. Not loading alone
+  // cannot say it: right after the ask the caller has not re-rendered yet, and an ask the caller answers
+  // from a cache, or ignores after a failure, never shows `loading` at all.
+  const [askSettled, setAskSettled] = useState<ReadonlySet<string>>(() => new Set())
   const recents = useMemo(() => {
     const current = profileGridActiveKey(groups, value)
     const seen = new Set<string>()
-    const picks: ProfileGridSelection[] = []
+    const picks: { pick: ProfileGridSelection; pending: boolean }[] = []
     for (const pick of recentStore) {
-      if (!profileGridSelectionKnown(groups, pick)) continue
-      const key = profileGridActiveKey(groups, pick)
+      const group = groups.find((candidate) => candidate.id === pick.provider)
+      if (!group) continue
+      let key: string | undefined
+      let pending = false
+      if (profileGridSelectionKnown(groups, pick)) key = profileGridActiveKey(groups, pick)
+      else if (group.onRequestOptions && (group.loading || !askSettled.has(group.id))) {
+        // Not comparable to the others until its list names its row; the stored pick stands in.
+        key = `pending:${profileGridSelectionKey(pick)}`
+        pending = true
+      }
       if (!key || key === current || seen.has(key)) continue
       seen.add(key)
-      picks.push(pick)
+      picks.push({ pick, pending })
       if (picks.length === RECENT_SHOWN) break
     }
     return picks
-  }, [groups, recentStore, value])
+  }, [groups, recentStore, value, askSettled])
+
+  // Ask each group a pending chip waits on, once per open — only those: a provider nobody picked from is
+  // never started for the strip. Whether the sheet opened on it or not, the ask is the same call its tab
+  // makes, and the callers make it idempotent.
+  const askedRef = useRef(new Set<string>())
+  const graceTimersRef = useRef<number[]>([])
+  useEffect(() => () => graceTimersRef.current.forEach((timer) => clearTimeout(timer)), [])
+  const waitingOn = [...new Set(recents.filter((recent) => recent.pending).map((recent) => recent.pick.provider))].join("\n")
+  useEffect(() => {
+    for (const id of waitingOn ? waitingOn.split("\n") : []) {
+      if (askedRef.current.has(id)) continue
+      askedRef.current.add(id)
+      groups.find((group) => group.id === id)?.onRequestOptions?.()
+      graceTimersRef.current.push(window.setTimeout(() => setAskSettled((previous) => new Set(previous).add(id)), RECENT_ASK_GRACE_MS))
+    }
+    // `groups` is read for the ask itself, not as a trigger: it changes identity on every list update.
+  }, [waitingOn])
 
   // THE KEYBOARD. The sheet is fixed to the layout viewport's bottom, which a phone keyboard covers
   // without moving (lib/keyboardInset.ts). While the search field has focus, the sheet grows a spacer of
@@ -503,7 +544,24 @@ export function MobileModelSheet({
           {recents.length > 0 && !typingUp && (
             <div data-mobile-model-recent className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-[18px] pb-3 scrollbar-none">
               <span className="mr-1 shrink-0 text-[13px] text-muted">Recent</span>
-              {recents.map((recent) => (
+              {recents.map(({ pick: recent, pending }) => pending ? (
+                // Waiting on its provider's list: the provider's name and a spinner, in the chip's own
+                // box, so the strip is drawn at its height from the first frame and the tabs under it
+                // never move when the list arrives. It fills in, keeping its key, or leaves if the list
+                // settles without it.
+                <button
+                  key={profileGridSelectionKey(recent)}
+                  type="button"
+                  disabled
+                  aria-busy
+                  data-pending=""
+                  data-mobile-model-recent-pick={profileGridSelectionKey(recent)}
+                  className="relative inline-flex h-[32px] shrink-0 items-center gap-[5px] rounded-full border border-border-strong px-[11px] text-[13.5px] text-muted"
+                >
+                  <span className="truncate">{groups.find((group) => group.id === recent.provider)?.label}</span>
+                  <Loader2 aria-hidden size={13} className="shrink-0 animate-spin" />
+                </button>
+              ) : (
                 <button
                   key={profileGridSelectionKey(recent)}
                   type="button"

@@ -216,6 +216,52 @@ test("a committed pick shows as a recent chip next time, and tapping it commits 
   }
 })
 
+// OpenCode's list loads only when asked (it starts OpenCode's service to answer), so on a sheet that opens
+// on Claude Code an OpenCode pick is unknown until its group is asked. The sheet asks the groups its
+// stored picks need, holds each such chip as pending in its place, and fills it in once the list arrives.
+test("a recent pick from a lazily listed provider shows on another provider's sheet, and commits", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage(LARGE)
+  try {
+    await openSheet(page)
+    await page.tap("[data-mobile-model-tab='opencode']")
+    await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row]").length === 80)
+    await page.evaluate(() => document.querySelector("[data-mobile-model-row='opencode:opencode-go/gpt-6-luna']")!.scrollIntoView({ block: "center" }))
+    await page.tap("[data-mobile-model-row='opencode:opencode-go/gpt-6-luna']")
+    await page.tap("[data-mobile-effort='medium']")
+    await page.waitForSelector("[data-mobile-model-sheet]", { hidden: true })
+    // Back to Claude Code, through the strip's way back.
+    await openSheet(page)
+    await page.tap("[data-mobile-model-recent-pick]")
+    await page.waitForSelector("[data-mobile-model-sheet]", { hidden: true })
+    assert.deepEqual(await profile(page), { provider: "claude", model: "opus", effort: "high" })
+
+    // A fresh page: nothing has asked OpenCode for its list.
+    await page.reload({ waitUntil: "networkidle0" })
+    await page.waitForSelector("[data-phone-profile-chip]")
+    await page.tap("[data-phone-profile-chip]")
+    await page.waitForSelector("[data-mobile-model-sheet]")
+    const key = JSON.stringify(["opencode", "opencode:opencode-go/gpt-6-luna", "medium"])
+    const chip = `[data-mobile-model-recent-pick='${key}']`
+    // The strip is drawn at once, with the chip pending in its place, so nothing below it moves when the
+    // list arrives.
+    const tabTop = () => page.evaluate(() =>
+      document.querySelector("[data-mobile-model-tab]")!.getBoundingClientRect().top - document.querySelector("[data-mobile-model-sheet]")!.getBoundingClientRect().top)
+    assert.ok(await page.$(chip), "the OpenCode chip is drawn while its list loads")
+    const before = await tabTop()
+    await page.waitForSelector(`${chip}:not([data-pending])`)
+    assert.equal(await tabTop(), before)
+    // Two of OpenCode's providers list "GPT-6 Luna", so the chip says whose.
+    assert.equal(await page.$eval(chip, (el) => el.textContent), "OpenCode GPT-6 Luna (opencode-go) · medium")
+    await sleep(100)
+    await page.tap(chip)
+    await page.waitForSelector("[data-mobile-model-sheet]", { hidden: true })
+    assert.deepEqual(await profile(page), { provider: "opencode", model: "opencode:opencode-go/gpt-6-luna", effort: "medium" })
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
 for (const size of [{ width: 375, height: 667 }, { width: 390, height: 844 }]) {
   test(`no chip is clipped at ${size.width}px: tabs, effort and recent`, { skip: !baseUrl, timeout: 60_000 }, async () => {
     const { page, errors, close } = await openPage(LARGE, size)
