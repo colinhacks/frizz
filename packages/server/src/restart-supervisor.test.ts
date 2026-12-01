@@ -238,6 +238,87 @@ test("update-and-restart is explicit and never falls through to an ordinary rest
   }
 })
 
+// 2026-12-02: a phone offered an update while an agent's merge sat half-done in the checkout. By the
+// click the checkout matched the running build again, the update refused, and the page drew a red
+// "Restart failed" card over a healthy Frizz. Nothing to install is answered before anything starts.
+test("an update with nothing to install is refused up front, marked current, and never started", async () => {
+  const current = await child("one")
+  const port = await freePort()
+  let updates = 0
+  let installable = false
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    updateRestart: async () => { updates++; return { state: "restarting" } },
+    alreadyCurrent: async () => installable ? undefined : "Frizz is already running this checkout (abc1234)",
+  })
+  try {
+    await proxy.listen()
+    const refused = await get(port, SUPERVISOR_UPDATE_RESTART_PATH, "POST")
+    assert.equal(refused.status, 409)
+    assert.deepEqual(JSON.parse(refused.body), { protocol: 1, state: "failed", current: true, message: "Frizz is already running this checkout (abc1234)" })
+    assert.equal(updates, 0)
+    // Nothing was attempted, so the board still reads ready rather than failed.
+    assert.equal(JSON.parse((await get(port, SUPERVISOR_STATUS_PATH)).body).state, "ready")
+
+    installable = true
+    assert.equal((await get(port, SUPERVISOR_UPDATE_RESTART_PATH, "POST")).status, 202)
+    await new Promise((resume) => setTimeout(resume, 10))
+    assert.equal(updates, 1)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
+test("a check that cannot answer lets the update go ahead", async () => {
+  const current = await child("one")
+  const port = await freePort()
+  let updates = 0
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    updateRestart: async () => { updates++; return { state: "restarting" } },
+    alreadyCurrent: async () => { throw new Error("registry unreachable") },
+  })
+  try {
+    await proxy.listen()
+    assert.equal((await get(port, SUPERVISOR_UPDATE_RESTART_PATH, "POST")).status, 202)
+    await new Promise((resume) => setTimeout(resume, 10))
+    assert.equal(updates, 1)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
+test("a check that has not answered within its limit lets the update go ahead without holding the click", async () => {
+  const current = await child("one")
+  const port = await freePort()
+  let updates = 0
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    updateRestart: async () => { updates++; return { state: "restarting" } },
+    alreadyCurrent: () => new Promise(() => undefined),
+    alreadyCurrentTimeoutMs: 50,
+  })
+  try {
+    await proxy.listen()
+    const started = Date.now()
+    assert.equal((await get(port, SUPERVISOR_UPDATE_RESTART_PATH, "POST")).status, 202)
+    assert.ok(Date.now() - started < 1_000, "the click was held past the check's limit")
+    await new Promise((resume) => setTimeout(resume, 10))
+    assert.equal(updates, 1)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
 test("status advertises Update & Restart only when the durable supervisor owns that capability", async () => {
   const current = await child("one")
   const port = await freePort()

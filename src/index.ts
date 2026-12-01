@@ -378,22 +378,25 @@ async function runSupervisor(
             },
           };
         };
+        // A tab that has not polled since the checkout last matched can still click: building the same
+        // source again would only re-exec this launcher onto the build it already serves. Asked as the
+        // click arrives, so the page hears "already current" instead of a failure, and again inside the
+        // update in case the checkout moved back in between.
+        const alreadyCurrent = async () => {
+          await probe.refresh();
+          return probe.updateAvailable() ? undefined : `Frizz is already running this checkout (${probe.version()})`;
+        };
         return {
           childLaunchProvider: selectedChildLaunch,
           watch: false,
           updateAvailable: probe.updateAvailable,
+          alreadyCurrent,
           version: probe.version,
           updateVersion: probe.updateVersion,
           updateProgress: () => preparing,
           updateRestart: async () => {
-            // A tab that has not polled since the checkout last matched can still click: building the
-            // same source again would only re-exec this launcher onto the build it already serves.
-            await probe.refresh();
-            if (!probe.updateAvailable())
-              return {
-                state: "failed" as const,
-                message: `Frizz is already running this checkout (${probe.version()})`,
-              };
+            const current = await alreadyCurrent();
+            if (current) return { state: "failed" as const, message: current };
             // Build and verify before touching the healthy child. No source edit can enter this path.
             // An unverifiable current artifact leaves us without a rollback target but does not
             // block the update — see promoteCurrentSourceArtifact.

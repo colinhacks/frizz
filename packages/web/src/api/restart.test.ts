@@ -4,6 +4,7 @@ import {
   canRestart,
   canUpdateRestart,
   frizzBuildIdentity,
+  FrizzAlreadyCurrent,
   getFrizzSupervisorStatus,
   IDLE_RESTART_HOLD,
   isDevFrizzBuild,
@@ -86,6 +87,15 @@ test("supervisor status distinguishes the active server from its stable launcher
     launcherVersion: "0.13.0",
     updateVersion: "0.13.2",
   })
+})
+
+test("an update refused because Frizz is already current is told apart from a failure", async () => {
+  const current = async () => response(JSON.stringify({ protocol: 1, state: "failed", current: true, message: "Frizz is already running this checkout (abc1234)" }), 409)
+  await assert.rejects(requestFrizzUpdateRestart(current as typeof fetch), (error: unknown) =>
+    error instanceof FrizzAlreadyCurrent && /abc1234/.test(error.message))
+  const failure = async () => response(JSON.stringify({ protocol: 1, state: "failed", message: "candidate rejected" }), 409)
+  await assert.rejects(requestFrizzUpdateRestart(failure as typeof fetch), (error: unknown) =>
+    !(error instanceof FrizzAlreadyCurrent) && /candidate rejected/.test((error as Error).message))
 })
 
 test("an accepted update transition is not misreported as a restart failure", async () => {
