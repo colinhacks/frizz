@@ -122,11 +122,20 @@ export function revealCaret(el: HTMLTextAreaElement): void {
  * applies a pending restore, `onBlur` keeps the selection, and `onPointerDown` hands the caret to the press.
  */
 export function useKeptSelection(ref: RefObject<HTMLTextAreaElement | null>, key: string | undefined) {
-  const pending = useRef<Kept | null>(null)
+  const keyRef = useRef(key)
+  keyRef.current = key
+  // Whether this box still owes its first non-press focus a restore. A flag, not the target: the target is
+  // read when it is applied, because another box on the same key (the sidebar's, under the dialog) can
+  // have kept a newer selection since this one mounted.
+  const pending = useRef(false)
+  // The text the box held at the last commit. A key change runs the cleanup below after React has already
+  // put the next draft's text in the box, and this tells the two apart.
+  const shownValue = useRef<string | null>(null)
   const apply = (el: HTMLTextAreaElement) => {
-    const target = pending.current
-    if (!target) return
-    pending.current = null
+    const k = keyRef.current
+    if (!pending.current || !k) return
+    pending.current = false
+    const target = restoredSelection(k, el.value)
     el.setSelectionRange(target.start, target.end, target.direction)
     revealCaret(el)
     // Once more after the box has settled: a first layout can precede its final height (Composer's own
@@ -140,7 +149,7 @@ export function useKeptSelection(ref: RefObject<HTMLTextAreaElement | null>, key
     if (!key || !el) return
     if (el.value) {
       const target = restoredSelection(key, el.value)
-      pending.current = target
+      pending.current = true
       // Set on the unfocused box too, so a focus from anywhere (and a browser that restores a cached
       // selection on focus) starts from it.
       el.setSelectionRange(target.start, target.end, target.direction)
@@ -148,18 +157,24 @@ export function useKeptSelection(ref: RefObject<HTMLTextAreaElement | null>, key
       if (document.activeElement === el) apply(el)
     }
     return () => {
-      // Read at cleanup: the textarea is still this box's then, and still holds its selection.
       const current = ref.current ?? el
+      // On a key change the box already holds the next draft, whose selection is not this key's; `onBlur`
+      // kept this key's when focus left it. On an unmount the box still holds this key's text and caret.
+      if (current.value !== shownValue.current) return
       remember(key, current)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per box and key; `apply` reads refs only.
   }, [key])
+  // After the effect above, every commit: its cleanup on the next key change runs before this updates.
+  useLayoutEffect(() => {
+    shownValue.current = ref.current?.value ?? null
+  })
   if (!key) return undefined
   return {
     onFocus: (el: HTMLTextAreaElement) => apply(el),
     onBlur: (el: HTMLTextAreaElement) => remember(key, el),
     onPointerDown: () => {
-      pending.current = null
+      pending.current = false
     },
   }
 }

@@ -19,8 +19,8 @@ const box = "textarea[data-surface='newComposer']"
 
 type Caret = { start: number; end: number; focused: boolean; visible: boolean; detail: string }
 
-async function caret(page: Page): Promise<Caret> {
-  return page.$eval(box, (node) => {
+async function caret(page: Page, sel = box): Promise<Caret> {
+  return page.$eval(sel, (node) => {
     const el = node as HTMLTextAreaElement
     const style = getComputedStyle(el)
     const lineHeight = parseFloat(style.lineHeight)
@@ -49,13 +49,13 @@ async function caret(page: Page): Promise<Caret> {
   })
 }
 
-async function fill(page: Page, text: string): Promise<void> {
-  await page.$eval(box, (el, text) => {
+async function fill(page: Page, text: string, sel = box): Promise<void> {
+  await page.$eval(sel, (el, text) => {
     const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
     set.call(el, text)
     el.dispatchEvent(new Event("input", { bubbles: true }))
   }, text)
-  await page.waitForFunction((sel) => { const el = document.querySelector(sel)!; return el.scrollHeight > el.clientHeight + 200 }, {}, box)
+  await page.waitForFunction((sel) => { const el = document.querySelector(sel)!; return el.scrollHeight > el.clientHeight + 200 }, {}, sel)
 }
 
 const frames = (page: Page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
@@ -181,5 +181,90 @@ test("an unfocused New thread box takes the kept caret on a keyboard focus, and 
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
+  }
+})
+
+// THE SIDEBAR'S BOX IS THE SAME DRAFT, AND STAYS MOUNTED. Two ways it could hand back the wrong caret:
+// it read its target when it mounted, so a selection the dialog kept over it afterwards was lost; and on a
+// key change (the page pointed at another project) its cleanup ran with the next draft already in the
+// box, and kept that draft's caret under the old key, or dropped the old key's when the next was empty.
+const sidebarBox = `[data-fixture-sidebar] ${box}`
+const dialogBox = `[role="dialog"] ${box}`
+
+async function sidebarPage(): Promise<{ page: Page; errors: string[]; close: () => Promise<void> }> {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(String(error)))
+  await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 })
+  await page.goto(`${baseUrl}/dispatch-composer-profile-fixture.html?phone&sidebar`, { waitUntil: "networkidle0" })
+  await page.waitForSelector(sidebarBox)
+  return { page, errors, close: () => browser.close() }
+}
+
+/** Focus the box from script, as a keyboard's Tab or the app does: not a press on its text. */
+async function focusFromScript(page: Page, sel: string): Promise<void> {
+  await page.$eval(sel, (el) => (el as HTMLTextAreaElement).focus({ preventScroll: true }))
+  await frames(page)
+}
+
+test("the sidebar's box takes the selection the dialog kept over it, not the one it mounted with", {
+  skip: !baseUrl,
+  timeout: 90_000,
+}, async () => {
+  const { page, errors, close } = await sidebarPage()
+  try {
+    // A draft on load, and the sidebar's box never focused: it owes its first focus a restore.
+    await fill(page, PROMPT, sidebarBox)
+    await page.reload({ waitUntil: "networkidle0" })
+    await page.waitForSelector(sidebarBox)
+    assert.equal((await caret(page, sidebarBox)).focused, false, "the sidebar's box mounts unfocused")
+
+    // The dialog opens over it on the same draft, and the human leaves a selection in the middle.
+    await page.click("[data-fixture-open-new-thread]")
+    await page.waitForFunction((sel) => document.activeElement === document.querySelector(sel), { timeout: 5_000 }, dialogBox)
+    const start = PROMPT.indexOf("line 20 of")
+    const end = PROMPT.indexOf("line 21 of") + 4
+    await page.$eval(dialogBox, (el, start, end) => (el as HTMLTextAreaElement).setSelectionRange(start, end), start, end)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction((sel) => !document.querySelector(sel), {}, dialogBox)
+
+    await focusFromScript(page, sidebarBox)
+    const taken = await caret(page, sidebarBox)
+    assert.deepEqual([taken.start, taken.end], [start, end], `the sidebar's box takes the dialog's selection: ${taken.detail}`)
+    assert.ok(taken.visible, `with its line on screen: ${taken.detail}`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
+test("pointing the page at another project keeps the first project's caret for when it comes back", {
+  skip: !baseUrl,
+  timeout: 90_000,
+}, async () => {
+  const { page, errors, close } = await sidebarPage()
+  try {
+    await page.focus(sidebarBox)
+    await fill(page, PROMPT, sidebarBox)
+    const at = PROMPT.indexOf("line 30 of") + 2
+    await page.$eval(sidebarBox, (el, at) => (el as HTMLTextAreaElement).setSelectionRange(at, at), at)
+
+    // To the other project, whose draft is empty, then back. The box stays mounted throughout.
+    await page.click("[data-fixture-switch-project]")
+    await page.waitForFunction((sel) => (document.querySelector(sel) as HTMLTextAreaElement).value === "", {}, sidebarBox)
+    // Something typed there, so the next project's draft is not empty either way round.
+    await fill(page, "another project's task\n".repeat(40), sidebarBox)
+    await page.click("[data-fixture-switch-project]")
+    await page.waitForFunction((sel, text) => (document.querySelector(sel) as HTMLTextAreaElement).value === text, {}, sidebarBox, PROMPT)
+
+    await focusFromScript(page, sidebarBox)
+    const back = await caret(page, sidebarBox)
+    assert.deepEqual([back.start, back.end], [at, at], `the first project's caret comes back with its draft: ${back.detail}`)
+    assert.ok(back.visible, `with its line on screen: ${back.detail}`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
   }
 })
