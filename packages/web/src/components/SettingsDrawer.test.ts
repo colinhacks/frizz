@@ -85,10 +85,10 @@ test("the drawer is one untabbed list of interface preferences, with no project 
   // (The note above the component NAMES the retired tab in prose; what must be gone is the markup.)
   assert.doesNotMatch(source, /role="tab(?:list)?"|SettingsTabs|label: "(?:Project|Frizz) settings"/)
   // ONE body for both surfaces, so the map cannot drift between them: the groups in one order, the
-  // phone's Status first, the account leading the settings, the experiment last.
+  // phone's Status and Usage first, the account leading the settings, the experiment last.
   const body = source.slice(source.indexOf("function SettingsBody("), source.indexOf("const CONNECTION_WORD"))
   const groups = [...body.matchAll(/<SettingsGroup label="([^"]+)"/g)].map((m) => m[1])
-  assert.deepEqual(groups, ["Status", "Account", "Appearance", "Queue", "Prompt box", "Notifications", "Files", "Experiments"])
+  assert.deepEqual(groups, ["Status", "Usage", "Account", "Appearance", "Queue", "Prompt box", "Notifications", "Files", "Experiments"])
   const rows = [...body.matchAll(/setting="([^"]+)"/g)].map((m) => m[1])
   assert.deepEqual(rows, ["theme", "palette", "thread-width", "project-rail", "wrap-code", "queue-order", "snooze-length", "dictation", "notifications", "local-file-links", "child-threads"])
   assert.equal([...source.matchAll(/<SettingsBody\b/g)].length, 1, "both surfaces draw the one body")
