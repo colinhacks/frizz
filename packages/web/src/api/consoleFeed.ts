@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { BoardSnapshot, BoardState, ServerEvent, SocketClientMsg, SocketServerMsg, ThreadView } from "@frizz/shared"
 import { deltaAction } from "@frizz/shared"
 import { store, openThread, plainArray, plainThreads, setBoardPendingCheck, threadsWithDelta } from "../store.ts"
-import { isConsolePath, projectApiBase, projectHref } from "../lib/base-path.ts"
+import { CONSOLE_LABEL, isConsolePath, projectApiBase, projectHref } from "../lib/base-path.ts"
 import { boardThreadHref } from "../lib/router.ts"
 import { setProjectGithubRepo } from "../lib/githubAutolink.ts"
 import { localFileQueryKey } from "../lib/localFileQuery.ts"
@@ -86,10 +86,11 @@ let projectsKnown = false
 
 /**
  * The merged board's own fields. It belongs to no project, so it carries no project's identity. Its name is
- * the one the grid's tile wears, "All projects", and the tab title reads it (App.tsx).
+ * the route's (lib/base-path.ts CONSOLE_LABEL), which the header and the tab title read before this board
+ * is published.
  */
 function emptyUnion(): BoardSnapshot {
-  return { projectDir: "", projectName: "All projects", projectLabel: "All projects", threads: plainArray([]), errors: [], warnings: [] }
+  return { projectDir: "", projectName: CONSOLE_LABEL, projectLabel: CONSOLE_LABEL, threads: plainArray([]), errors: [], warnings: [] }
 }
 
 /** A project's thread under its key. `dependsOn` names threads of the same project, so it is keyed too. */

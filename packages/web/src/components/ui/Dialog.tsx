@@ -1,6 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
-import type { ReactNode } from "react"
+import type { CSSProperties, ReactNode } from "react"
 import { dialogDefaultButton, enterTargetOf, isDefaultEnter, ownsEnter } from "../../lib/dialogDefault.ts"
 import { handleDialogEscape } from "../../lib/selectOverlay.ts"
 import { Z_DIALOG } from "../../lib/layers.ts"
@@ -17,6 +17,7 @@ export function Dialog({
   children,
   footer,
   className = "w-[640px] max-w-[92vw] max-h-[82vh]",
+  style,
   onOpenAutoFocus,
 }: {
   open: boolean
@@ -29,6 +30,8 @@ export function Dialog({
    *  never does (lib/dialogDefault.ts). Only real answers: the header's × is the Cancel. */
   footer?: ReactNode
   className?: string
+  /** For a size only known at run time, such as the height the on-screen keyboard leaves. */
+  style?: CSSProperties
   /**
    * Where focus lands on open. Without this it is the footer's `data-dialog-default` button, or, in a
    * dialog without one, the first focusable thing in the content (Radix's choice, the header's Close
@@ -42,6 +45,7 @@ export function Dialog({
         <RadixDialog.Overlay className={`overlay-in fixed inset-0 ${Z_DIALOG} bg-scrim-55 backdrop-blur-[1px]`} />
         <RadixDialog.Content
           aria-modal="true"
+          style={style}
           onEscapeKeyDown={handleDialogEscape}
           onOpenAutoFocus={(event) => {
             onOpenAutoFocus?.(event)
@@ -76,7 +80,9 @@ export function Dialog({
               <X size={15} />
             </RadixDialog.Close>
           </header>
-          {children != null && <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
+          {/* Every dialog shows one view. One that comes to page through several needs a key on this body,
+              as MobileBottomSheet takes a `scrollKey` (scrollViews.guard.test.ts). */}
+          {children != null && <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
           {footer && (
             <footer className={`flex shrink-0 items-center justify-end gap-2 px-4 py-3 ${children != null ? "border-t border-border" : ""}`}>
               {footer}

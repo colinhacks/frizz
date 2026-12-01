@@ -605,9 +605,9 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   if (hasStandingQuestion(t)) return "needs-input"
 
   if (isSnoozed(t)) return "snoozed"
-  // KILLED BY A USAGE LIMIT. Its own attention mark — the yellow hourglass — because it is BOTH things
-  // at once: dead like a stall (hence yellow, and the same one-click Retry), and a wait on provider
-  // capacity rather than a crash (hence the hourglass, not the [!]). It wore the muted Snoozed
+  // KILLED BY A USAGE LIMIT. Its own kind, because its tooltip and its line name the limit and when it
+  // resumes, but the stall's mark: the yellow [!] and the same one-click Retry, since both are dead
+  // threads (it wore the yellow hourglass from 2026-08-31 until 2026-11-30). It wore the muted Snoozed
   // hourglass until 2026-08-31 (maintainer: killed threads "showed up and fucking snoozed … they're
   // not showing up as yellow in the sidebar"). Below isSnoozed so the operator's own wall-clock snooze
   // still parks the row; above the done fence and the background dot, both of which would be a STALE
@@ -666,9 +666,9 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
 // surface kept its own gate, one ended up showing Retry while reading as calm at-rest elsewhere —
 // maintainer 2026-07-23, twice).
 //
-// Two states earn Retry, and they wear DIFFERENT sidebar marks — the verb is shared, the glyph is not:
+// Two states earn Retry, and both wear the yellow [!] (the limit wore a yellow hourglass until 2026-11-30):
 //   • STALLED — the process is gone with the work unfinished (yellow [!]). The classic case.
-//   • KILLED BY A USAGE LIMIT frizz will auto-resume (the yellow hourglass — the "limit" kind). It
+//   • KILLED BY A USAGE LIMIT frizz will auto-resume (the "limit" kind, its tooltip naming the limit). It
 //     queues as a failed thread (deriveNeedsYou, 2026-08-31) and frizz continues it itself once the
 //     window resets, but the operator with capacity elsewhere shouldn't have to wait, so it gets the
 //     same one-click Retry: the same verb, message and RPC as a stall (retrySession sends the very
@@ -677,7 +677,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
 //     stalled rows). This is why offersRetry is NOT simply `kind === "stalled"`. The invariant the
 //     maintainer reads the rail by (2026-08-31): EVERY YELLOW ROW carries the hover Retry.
 // The "limit" kind keys on the fault's PRESENCE, so a pause frizz will not resume by itself (an
-// unknown phrasing, an aged-out fault) still wears the yellow hourglass and this same Retry — for
+// unknown phrasing, an aged-out fault) still wears the yellow [!] and this same Retry — for
 // that row the Retry is not a shortcut but the only way back.
 //
 // The drawer used to be deliberately broader — raw `canRetry` (ANY exited owned session) — on the

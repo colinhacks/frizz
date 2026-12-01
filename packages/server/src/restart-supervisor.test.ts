@@ -283,9 +283,9 @@ test("status reports a development build only when the launcher says so", async 
   }
 })
 
-// Only the registry launcher can name versions, so the fields ride the same launcher-only contract as
-// `updateAvailable`: absent for frizz-dev and legacy supervisors, and `updateVersion` absent until the
-// registry probe has actually observed something newer.
+// Only a launcher that can name versions sends them, so the fields ride the same launcher-only contract
+// as `updateAvailable`: absent for legacy supervisors, and `updateVersion` absent until the launcher has
+// actually observed something newer.
 test("status names the running and newer versions only when the launcher supplies them", async () => {
   const current = await child("versioned")
   const port = await freePort()
@@ -322,7 +322,7 @@ test("status names the running and newer versions only when the launcher supplie
     running = "0.4.3"
     assert.match((await get(port, SUPERVISOR_STATUS_PATH)).body, /"version":"0\.4\.3"/, "a child-only commit can update the running version without replacing the listener")
     const versionless = (await get(barePort, SUPERVISOR_STATUS_PATH)).body
-    assert.doesNotMatch(versionless, /"version"|"launcherVersion"|"updateVersion"|"launcherUpdate"/, "frizz-dev/legacy stays byte-identical")
+    assert.doesNotMatch(versionless, /"version"|"launcherVersion"|"updateVersion"|"launcherUpdate"/, "a legacy supervisor stays byte-identical")
   } finally {
     await proxy.close().catch(() => undefined)
     await bare.close().catch(() => undefined)
@@ -597,11 +597,13 @@ test("an exposed board supplies the Sec-Fetch stamp a LAN browser cannot send", 
     await exposed.listen()
     assert.equal((await proxied(port, "/_frizz/rpc/board", { host: `192.168.1.5:${port}` })).status, 200)
     assert.equal(seen.at(-1)?.["sec-fetch-site"], "same-origin", "a LAN read is vouched for")
+    assert.equal(seen.at(-1)?.["x-frizz-vouched"], "1", "and says so, so the child can ask an RPC read for the board's header")
 
     // Loopback is untouched even on an exposed board: the browser really can stamp that one, so the
     // real signal is forwarded and its absence stays meaningful.
-    await proxied(port, "/_frizz/rpc/board", { host: `127.0.0.1:${port}` })
+    await proxied(port, "/_frizz/rpc/board", { host: `127.0.0.1:${port}`, "x-frizz-vouched": "1" })
     assert.equal(seen.at(-1)?.["sec-fetch-site"], undefined, "loopback keeps the browser's own signal")
+    assert.equal(seen.at(-1)?.["x-frizz-vouched"], undefined, "and a vouch the caller wrote itself is dropped")
 
     // A stamp the caller supplied is never overwritten, in either direction.
     await proxied(port, "/_frizz/rpc/board", { host: `192.168.1.5:${port}`, "sec-fetch-site": "cross-site" })
@@ -1781,14 +1783,14 @@ test("loopback can always list and end sessions, even with no public origin decl
   }
 })
 
-test("the supervisor's own pages refuse to be framed", async () => {
+test("the supervisor's own pages refuse to be framed, or to stay in reach of a page that opened them", async () => {
   const port = await freePort()
   let childPort: number | undefined
   const proxy = new RestartSupervisorProxy({ port, publicOrigin: PUBLIC, childPort: () => childPort, restart: async () => ({ state: "ready" }) })
   try {
     await proxy.listen()
-    const framing = (answer: { headers?: IncomingHttpHeaders }) => [answer.headers?.["x-frame-options"], answer.headers?.["content-security-policy"]]
-    const refused = ["DENY", "frame-ancestors 'none'"]
+    const framing = (answer: { headers?: IncomingHttpHeaders }) => [answer.headers?.["x-frame-options"], answer.headers?.["content-security-policy"], answer.headers?.["cross-origin-opener-policy"]]
+    const refused = ["DENY", "frame-ancestors 'none'", "same-origin"]
     const stranger = await proxied(port, "/", publicVisitor)
     assert.equal(stranger.status, 401)
     assert.deepEqual(framing(stranger), refused, "the sign-in page")

@@ -178,7 +178,7 @@ export function DrawerErrorSheet({
       {(close) => (
         <>
           <SheetHeader title="This drawer could not be rendered" onClose={() => { close(); drop() }} />
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div data-scroll-view="one" className="flex-1 min-h-0 overflow-y-auto">
             <ErrorPanel label="this drawer" error={error} onRetry={onRetry} onClose={drop} />
           </div>
         </>

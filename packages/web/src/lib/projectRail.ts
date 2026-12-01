@@ -1,7 +1,14 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useEffect } from "react"
 import { useLocation } from "react-router"
+import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { innerPath, isConsolePath } from "./base-path.ts"
+import { COLUMNS_QUERY } from "./breakpoints.ts"
+import { useMediaQuery } from "./mediaQuery.ts"
+import { useIsMobile } from "./mobile.ts"
+import { isGridAddress } from "./router.ts"
+import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
 
 /**
  * The last answer the server gave, so the FIRST paint can be the right one.
@@ -11,15 +18,16 @@ import { rpc } from "../api/rpc.ts"
  * 57px to the right in front of the operator on every refresh (maintainer 2026-08-25: "This is
  * layout shift"). Same problem, same cure as the font: `index.html` reads `frizz-font` from
  * localStorage before first paint, and `font.ts` writes it back whenever settings load. Wrong only on
- * the first load in a fresh browser profile — and wrong in the direction the server default is.
+ * the first load in a fresh browser profile, and then only on a machine that turned the rail off: an
+ * absent mirror reads as SHOWN, the server default since 2026-11-30.
  */
 const MIRROR_KEY = "frizz-project-rail"
 
 function readMirror(): boolean {
   try {
-    return localStorage.getItem(MIRROR_KEY) === "shown"
+    return localStorage.getItem(MIRROR_KEY) !== "hidden"
   } catch {
-    return false
+    return true
   }
 }
 
@@ -27,7 +35,7 @@ function writeMirror(shown: boolean) {
   try {
     localStorage.setItem(MIRROR_KEY, shown ? "shown" : "hidden")
   } catch {
-    // storage unavailable — the next load falls back to hidden, the server default
+    // storage unavailable — the next load falls back to shown, the server default
   }
 }
 
@@ -68,4 +76,86 @@ export function useProjectRailVisible(): boolean {
     if (fromServer !== undefined) writeMirror(fromServer === true)
   }, [fromServer])
   return fromServer === undefined ? readMirror() : fromServer === true
+}
+
+/**
+ * The width the rail stands at: the complement of its own `max-columns:hidden`, which is the `columns` band
+ * of the ladder in lib/breakpoints.ts. The status row asks the same question in script, so it reads the
+ * ladder's query rather than spelling a width, and breakpoints.guard.test.ts holds the query to the class.
+ */
+export const RAIL_WIDTH_QUERY = COLUMNS_QUERY
+
+/**
+ * Does this ROUTE draw the rail, given that it is on? Two pages hide it while it stays mounted
+ * (routes.tsx RootLayout keeps it in a `display: none` wrapper there, so leaving the page does not
+ * rebuild it):
+ *   · the `/` grid, which IS the rail, larger: every project's square with its queue badge. A column of
+ *     the same squares beside it says everything twice. Which addresses are the grid is
+ *     lib/router.ts `isGridAddress`.
+ *   · a phone's full-screen thread page, which had no rail when it was a route of its own.
+ * A pure function of the location, so a test can ask it without a router.
+ */
+export function routeShowsRail(pathname: string, search: string, phone: boolean): boolean {
+  const onPhoneThreadPage = phone && !isConsolePath(pathname) && parseStandaloneThreadPath(innerPath(pathname)) !== null
+  return !isGridAddress(pathname, search) && !onPhoneThreadPage
+}
+
+/**
+ * Is the rail drawn on THIS page: turned on, and not hidden by the route (`routeShowsRail`)? RootLayout
+ * reads it to show the rail and reserve its column, and `useProjectRailShowing` below starts from it, so
+ * the layout and the rail's foot cannot disagree about whether the rail is there.
+ */
+export function useProjectRailOnPage(): boolean {
+  const on = useProjectRailVisible()
+  const phone = useIsMobile()
+  const { pathname, search } = useLocation()
+  return on && routeShowsRail(pathname, search, phone)
+}
+
+/**
+ * Is the rail ON SCREEN right now, and therefore holding Settings and reload?
+ *
+ * `useProjectRailVisible` above answers whether the operator TURNED IT ON. The rail is also hidden by
+ * the route (`useProjectRailOnPage`: the `/` grid, a phone's thread page), below 800px, and on every
+ * phone (ProjectRail.tsx), and the status row above the prompt box has to know the difference: from
+ * 2026-11-30 the gear and the reload button stand at the rail's foot while the rail shows, and in the
+ * status row whenever it does not, so neither is ever drawn twice or nowhere. The rail and the row both
+ * read this one hook, so they cannot disagree about which of them is holding the two.
+ *
+ * THE ROUTE COUNTS. RootLayout keeps the rail MOUNTED on the grid, only hidden, so an answer that
+ * ignored the route left the rail's foot mounted there too, and with it the reload button's portaled
+ * panel: a restart-failure card opened at the rail followed the operator onto the grid when they
+ * clicked the house (pullfrog on #102, 2026-11-30). Asking the route unmounts the foot on those pages.
+ */
+export function useProjectRailShowing(): boolean {
+  const onPage = useProjectRailOnPage()
+  const phone = useIsMobile()
+  const wide = useMediaQuery(RAIL_WIDTH_QUERY)
+  return onPage && !phone && wide
+}
+
+/**
+ * The rail's order: the built-in projects pinned first (Home), then the rest as the registry lists them,
+ * which is the order the operator dragged them into. ProjectRail.tsx draws this, ⌘1–⌘9 count along it
+ * (lib/shortcuts.ts), and the ⌘K palette lists projects in it, so the Nth square, ⌘N and the palette's
+ * Nth row are one project.
+ */
+export function railOrder<T extends Pick<ProjectCard, "builtin">>(projects: readonly T[]): T[] {
+  return [...projects.filter((project) => project.builtin !== undefined), ...projects.filter((project) => project.builtin === undefined)]
+}
+
+/**
+ * Where ⌘N goes: the slug of the Nth square (0-based `index`), or null when there is no Nth square or it is
+ * the project already on screen. `here` is the board's own slug, NOT the URL's alone: the launching project
+ * is served unprefixed, so on its board `projectSlug()` is undefined, and an answer read from the URL sent
+ * ⌘N on its own square to `/project/<slug>`, which remounts the whole board through `<App key>` (pullfrog on
+ * #103). The caller passes `store.board?.projectSlug ?? projectSlug()`, as the palette marks its current row.
+ */
+export function projectChordTarget<T extends Pick<ProjectCard, "builtin" | "slug">>(
+  projects: readonly T[],
+  index: number,
+  here: string | undefined,
+): string | null {
+  const project = railOrder(projects)[index]
+  return project && project.slug !== here ? project.slug : null
 }

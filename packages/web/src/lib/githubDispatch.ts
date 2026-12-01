@@ -29,7 +29,7 @@ export function dispatchProfileError(
   if (profile.backend === "acp") {
     // `acp:<agent>@<model>`: the agent must be installed; the model inside it is the agent's to honour.
     const agent = acpAgents.find((candidate) => candidate.id === acpAgentIdFromModel(profile.model))
-    if (!agent) return `ACP agent ${profile.model} is not in the catalogue`
+    if (!agent) return `ACP agent ${profile.model} is not in the catalog`
     if (!agent.available) return `${agent.label} is not installed on this machine`
     return undefined
   }

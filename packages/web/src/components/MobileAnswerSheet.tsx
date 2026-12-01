@@ -99,9 +99,10 @@ export function MobileAnswerSheet({
           </span>
         </div>
 
-        <div data-mobile-answer-body className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        {/* Keyed by the question, scroller and all: each step opens at its top, not as far down as the
+            last one was scrolled. */}
+        <div key={block.bi} data-mobile-answer-body className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           <QuestionBlockCard
-            key={block.bi}
             raw={block.raw}
             questionKind={block.kind}
             danger={block.danger}

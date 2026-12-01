@@ -15,7 +15,8 @@ import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { isRemoteSession } from "../api/signOut.ts"
 import { QuotaMeters } from "./QuotaBar.tsx"
-import { RestartFailureNotice, UPDATE_UNDONE, useUpdateRestart } from "./RestartFrizzButton.tsx"
+import { RestartFailureNotice, UPDATE_UNDONE, updateNews, useUpdateRestart } from "./RestartFrizzButton.tsx"
+import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountField } from "./GithubAccountField.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
@@ -139,7 +140,7 @@ export function SettingsDrawer({ offerUpdate = false }: {
       >
         <SheetHeader title="Settings" actions={<SaveStatus state={saveState} />} onClose={close} />
 
-        <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-6">
+        <div data-scroll-view="one" className="flex-1 overflow-y-auto p-5 flex flex-col gap-6">
           {/* FIRST, on purpose: the one row that is an account rather than a preference, and the PR and
               issue watchers and the GitHub picker are off without it. Frizz's OWN GitHub sign-in
               (machine-wide, read-only) is not a server Settings value: it reads and writes through its
@@ -236,7 +237,8 @@ export function SettingsDrawer({ offerUpdate = false }: {
 //
 // ADDED 2026-10-08 (maintainer, on #52): "Update Frizz", as a row beside the `Frizz {version}` footer.
 // The phone had no way to update at all; #52 proposed bringing back a ⋯ sheet on the board to hold it,
-// and the maintainer kept the gear instead, with a dot on it when a new release line is out.
+// and the maintainer kept the gear instead, with a dot on it when a new release line is out. From
+// 2026-11-30 (#116) that dot lights for a patch too (`updateNews`).
 
 /** The live connection, in the words the board's ⋯ sheet used before this page took its reading over. */
 const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = {
@@ -393,7 +395,7 @@ function MobileSettingsPage({
         <SaveStatus state={saveState} />
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+      <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
         <div data-mobile-connection className="flex items-center gap-2 px-[18px] pb-1 pt-[14px] text-[14px] leading-[20px] text-fg">
           <span aria-hidden className={`size-2 shrink-0 rounded-full ${conn.dot}`} />
           <span className="min-w-0 truncate">
@@ -483,9 +485,9 @@ function MobileSettingsPage({
  * The phone's update verb: the desktop status row's button as a Settings row (same hook, same request,
  * same blocking overlay). The label says what a tap does, the right column names the step it installs
  * (`0.13.8 → 0.14.0`, the desktop popover's line), and a dot rides the label whenever a newer version
- * has been OBSERVED — a patch included, unlike the board gear's dot, which the desktop badge rule keeps
- * to a new release line (`isBadgeRelease`). Inside Settings the dot only says which row is the news.
- * frizz-dev rebuilds from source and names no version, so its row is live but undotted.
+ * has been OBSERVED, a patch included. The board gear wears the same dot by the same rule
+ * (`updateNews`), so it says there is news and this dot says which row it is.
+ * frizz-dev names commits, so its row is dotted while the checkout has moved past the running build.
  *
  * Up to date, it stays as a muted, inert "Frizz is up to date", the desktop's grey state; the version
  * itself is the footer under it. A rejected request leaves its failure card inline under the row,
@@ -497,6 +499,8 @@ function MobileSettingsPage({
  */
 export function MobileUpdateRow() {
   const control = useUpdateRestart()
+  // Before the early return: a hook runs on every render or on none.
+  const total = useTickingElapsed(control.preparing)
   if (!control.visible) return null
   // The launcher installed this version and went back from it: the row says so, with the step it undid.
   const undone = control.current ? control.rejected : undefined
@@ -507,8 +511,12 @@ export function MobileUpdateRow() {
     : control.busy
       ? control.update ? "Updating…" : "Restarting…"
       : undone ? UPDATE_UNDONE : control.current ? "Frizz is up to date" : control.update ? "Update Frizz" : "Restart Frizz"
-  const reading = preparing?.steps.find((step) => step.state === "live" || step.state === "stalled")?.note
-  const newer = control.update && !preparing ? control.updateVersion : undefined
+  // One line has no room to say WHICH step a count belongs to, so a build's row counts the whole build:
+  // the running step's own count fell back to 0s each time one step handed over to the next.
+  // A download's share stays its own.
+  const live = preparing?.steps.find((step) => step.state === "live" || step.state === "stalled")
+  const reading = live?.elapsedMs !== undefined ? total : live?.note
+  const newer = updateNews(control) !== "none" && !preparing ? control.updateVersion : undefined
   return (
     <div data-mobile-update>
       <MobileSection label="Version">

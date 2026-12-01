@@ -45,7 +45,7 @@ export function MenuItem({
   onSelect: () => void
   icon?: ReactNode
   danger?: boolean
-  /** Greyed out, skipped by the keyboard, and inert to a click — Radix's own disabled item. */
+  /** Grayed out, skipped by the keyboard, and inert to a click — Radix's own disabled item. */
   disabled?: boolean
 }) {
   return (
@@ -58,7 +58,10 @@ export function MenuItem({
           : "text-muted data-[highlighted]:text-fg"
       }`}
     >
-      {icon && <span className="flex w-3.5 shrink-0 items-center justify-center">{icon}</span>}
+      {/* Lifted half a pixel onto the label's cap band: `items-center` centers the icon's BOX, and a 13px
+          lucide glyph beside 12px sans text read 0.42–0.75px low (Pencil, Trash2, RotateCcw, ImagePlus,
+          AlarmClock, AlarmClockOff; dark and light, 2026-11-30). Lifted, every one is within 0.25px. */}
+      {icon && <span className="flex w-3.5 shrink-0 -translate-y-[0.5px] items-center justify-center">{icon}</span>}
       {children}
     </RadixMenu.Item>
   )

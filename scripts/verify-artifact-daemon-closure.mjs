@@ -55,7 +55,7 @@ const api = createRpcClient(`http://127.0.0.1:${PORT}/`)
 
 try {
   log("building a real artifact from the current checkout…")
-  const artifact = buildFrizzArtifact(SOURCE, join(root, "artifacts"))
+  const artifact = await buildFrizzArtifact(SOURCE, join(root, "artifacts"))
   log("artifact", artifact.digest)
 
   // 1. The packaging invariant: every detached daemon is a real, loadable file in the artifact.

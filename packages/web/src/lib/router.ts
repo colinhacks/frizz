@@ -3,7 +3,6 @@ import { store, topThreadSlug, closeDrawersById, closeLayersDisplacedBy, paneEna
 import { basePath, innerPath, outerPath, projectHref } from "./base-path.ts"
 import { parseStandaloneThreadPath, threadPageIsStandalone } from "./standaloneThreadRoute.ts"
 import { ARTIFACTS_PARAM, artifactsParam, paneProto, type PaneArtifacts } from "./threadPane.ts"
-import { navigate } from "./navigation.ts"
 
 // URL ⇄ state sync, SPA-style. A board's URL is its VIEW in the path — `/` (the board) or
 // `/status/<status>` (URL-only lists) — and the thread open on it in the QUERY: `?thread=<slug>`
@@ -35,6 +34,19 @@ export const THREAD_PARAM = "thread"
 export function threadParam(search: string): string | null {
   const value = new URLSearchParams(search).get(THREAD_PARAM)
   return value ? value : null
+}
+
+/**
+ * Is this the project grid's address, and so no board's? `/` with any query but `?thread=` (the grid's own
+ * one-shot `?home=projects`, `?add=<dir>`, `?unknown=<slug>`). `/?thread=<slug>` is the launching project's
+ * board with that thread open (routes.tsx RootRoute).
+ *
+ * ONE DEFINITION, read by the route tree, the rail and the store→URL sync. Each spelled it out by hand until
+ * 2026-11-30, and the sync had not spelled it at all, so a board on its way out wrote its own address back
+ * over the grid's (startRouter below).
+ */
+export function isGridAddress(pathname: string, search: string): boolean {
+  return pathname === "/" && threadParam(search) === null
 }
 
 /**
@@ -220,28 +232,8 @@ function currentSearch(): string {
  * which drives `useRouteToStore`, which calls `applyPath` — the same function the old popstate
  * handler called, reached the same way every other navigation reaches it.
  */
-// THE APP'S NAVIGATOR, reachable without router context. react-router's `useNavigate` is a hook, and
-// the components that need to change the URL in place — the fullscreen door on a sidebar row, the
-// back arrow on the fullscreen page — render in unit tests and fixtures with no <Router> above them,
-// where the hook throws. The route tree registers its navigate here (routes.tsx, both shells) and
-// leaves call there; with nothing registered (a bare test render) it falls back to a document load,
-// which is what the underlying <a href> would have done anyway.
-// `viewTransition` rides through to react-router's navigate, which wraps the route swap in
-// `document.startViewTransition` where the browser has it and falls back to an instant swap where it
-// doesn't. Both halves of the fullscreen door pass it today; react-router re-arms
-// it on its own for the browser-Back POP of a pair that transitioned.
-export type SpaNavigateOptions = { replace?: boolean; viewTransition?: boolean }
-
-let registeredNavigate: ((path: string, options?: SpaNavigateOptions) => void) | null = null
-
-export function registerNavigate(navigate: ((path: string, options?: SpaNavigateOptions) => void) | null): void {
-  registeredNavigate = navigate
-}
-
-export function spaNavigate(path: string, options?: SpaNavigateOptions): void {
-  if (registeredNavigate) registeredNavigate(path, options)
-  else navigate(path, { reason: "a link with no router mounted" })
-}
+// The app's navigator lives in lib/navigation.ts, which imports nothing, so the store can reach it too.
+export { registerNavigate, spaNavigate, type SpaNavigateOptions } from "./navigation.ts"
 
 /**
  * Did this app push the history entry the page is on, in this session?
@@ -258,9 +250,9 @@ export function spaNavigate(path: string, options?: SpaNavigateOptions): void {
  * desktop ×'s close). Replacing it always had left TWO board entries behind every ← — the board the
  * thread was opened from, and the thread's entry rewritten to it — so the next Back did nothing.
  * The same-URL entries lib/backDismiss pushes carry the router's state over, so they read the same.
- * That includes one a reload left behind with no sheet to own it, which made ← pop onto the very same
- * thread; main.tsx steps off such an entry at boot (backDismiss `stepOffStaleLayerEntries`), so the
- * entry a page sits on is the router's own and this index stays truthful across a reload.
+ * That includes one left behind with no sheet to own it, which made ← pop onto the very same thread; no
+ * page rests on such an entry, at boot or after a pop (backDismiss `stepOffStaleLayerEntries`), so the
+ * entry a page sits on is the router's own and this index stays truthful.
  */
 export function appPushedCurrentEntry(state: unknown = typeof history === "undefined" ? null : history.state): boolean {
   const idx = state && typeof state === "object" ? (state as { idx?: unknown }).idx : undefined
@@ -280,6 +272,12 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     // 2026-08-28: a plain click on the door left the URL exactly where it was). A desktop's thread path
     // is this board's own, and is written below.
     if (threadPageIsStandalone()) return
+    // Nor is the grid's (isGridAddress). A board on its way out still hears the store, and a write that lands
+    // after the address bar has left it (a toast, a card's state) put the board's own address back: the
+    // house's `/?home=projects` became `/project/<slug>?home=projects`. Another project's path and
+    // `/console` were never exposed, since the board's destination is worked out from the address bar
+    // (queueDestination). `/?thread=<slug>` is the launching project's board, and stays its to write.
+    if (isGridAddress(location.pathname, currentSearch())) return
     const thread = currentThread()
     // The pane's layout is written only where there is a pane: a drawer's address is its query alone.
     const pane = thread !== null && paneEnabled()

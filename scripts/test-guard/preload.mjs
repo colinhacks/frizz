@@ -122,7 +122,7 @@ if (process.env.NODE_TEST_CONTEXT && ledgerPath && /\.test\.(mjs|ts)$/.test(entr
             .split("\n")
             .slice(2)
             .map((line) => line.trim().replace(/^at /, ""))
-            .filter((line) => !/\(?node:/.test(line) && !line.includes("test-guard-preload"));
+            .filter((line) => !/\(?node:/.test(line) && !line.includes("test-guard/preload"));
           // Nothing of the file's own on the stack: the runner's pipes, or something node armed for itself.
           if (frames.length === 0) return;
           born.set(id, { type, frames: frames.slice(0, 4), resource: new WeakRef(resource) });

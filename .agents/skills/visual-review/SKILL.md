@@ -37,7 +37,7 @@ with it.** Not "does it render" — *is it good?* Ask, in order:
 
 - Is every icon optically centered against the text beside it, or does one ride high/low?
 - Do glyphs sitting in one cluster carry comparable visual weight, or is one obviously heavier?
-- Does anything collide, clip, truncate oddly, or sit a pixel off a neighbour it should align with?
+- Does anything collide, clip, truncate oddly, or sit a pixel off a neighbor it should align with?
 - At a NARROW width too: does it still hold, or does something overlap or escape its row?
 
 If you would not ship it to a design-conscious colleague without a caveat, it is not done. Write the
@@ -64,7 +64,7 @@ cannot fix a cluster. Measure each glyph and correct each glyph.
 
 Worked result from the GitHub picker's count badges (11.5px text, 12px icons):
 
-| glyph | ink height | offset from the digit's ink centre | correction |
+| glyph | ink height | offset from the digit's ink center | correction |
 | --- | --- | --- | --- |
 | `octicon-git-pull-request` (filled) | 10.8px | 1.16px low | `translateY(-0.1em)` |
 | lucide `MessageSquare` (stroke) | 9.0px | 1.29px low | `translateY(-0.112em)` |
@@ -91,7 +91,7 @@ Save as a file and pass it to `shot.mjs` with `@`:
 (() => {
   // Baseline: an empty zero-size inline-block's bottom margin edge IS the baseline of the INLINE
   // context it sits in. THE TRAP: a badge holder is usually inline-FLEX, so a probe appended there
-  // becomes a FLEX ITEM and reports the flex line's centre instead — which inflated a real 1.2px
+  // becomes a FLEX ITEM and reports the flex line's center instead — which inflated a real 1.2px
   // error to a plausible-looking 3.5px and would have shipped a 3px over-correction. Always wrap the
   // text node in its OWN inline span and probe INSIDE that.
   const baselineOfTextNode = (node) => {
@@ -147,7 +147,7 @@ Save as a file and pass it to `shot.mjs` with `@`:
     return {
       glyph: name,
       glyphInkHeight: +(glyphInk.bottom - glyphInk.top).toFixed(2),
-      // NEGATIVE = the glyph's ink sits BELOW the text's ink centre and must be lifted by this much.
+      // NEGATIVE = the glyph's ink sits BELOW the text's ink center and must be lifted by this much.
       offsetPx: +(mid(textInk) - mid(glyphInk)).toFixed(2),
     }
   }
@@ -195,7 +195,7 @@ Three more ways this instrument lies, all found in one sitting and each producin
 
 And when a residual only appears at a scaled size, re-measure RAW (correction neutralized, one pass per
 page load) before theorizing: chasing an "instrument damages what it measures" story cost a cycle, and
-the raw numbers showed the real thing — an ~11.5px box centred on a flex line is genuinely not
+the raw numbers showed the real thing — an ~11.5px box centered on a flex line is genuinely not
 scale-invariant (11.5px wanted -0.137em, 23px and 46px both wanted -0.094em). No single `em` zeroes
 both, so correct for the size that SHIPS and say so in the comment.
 
@@ -259,8 +259,8 @@ node scripts/shot.mjs "https://github.com/OWNER/REPO/issues" .adhoc-shots/real.p
 
 That single call settled a badge that had been guessed wrong twice: GitHub renders a **filled
 octicon** (not a lucide stroke glyph), **monochrome `rgb(145,152,161)`** matching the comment badge
-beside it (not state-coloured green/purple), showing a **count** (not `#number`). The general lesson:
-**colour belongs to an item's own state, not to its links** — and you learn that by reading the real
+beside it (not state-colored green/purple), showing a **count** (not `#number`). The general lesson:
+**color belongs to an item's own state, not to its links** — and you learn that by reading the real
 DOM, not by reasoning about it.
 
 ---
@@ -275,8 +275,8 @@ hover square carries several px of dead space that a bordered or filled button d
 **Load `optical-spacing` whenever you set or judge the spacing of a ROW of controls** — an icon strip,
 a button rail, a footer of mixed glyphs and pills, or any "the spacing looks inconsistent" report on a
 strip whose CSS is provably uniform. It carries the ink-gap instrument (this file's `ink-pixels.mjs`
-scans one centre row and cannot measure gaps — the repo's copy is `scripts/ink-gaps.mjs`), the
-negative-margin fix, and the pen-width rule for matching perceived WEIGHT, which no colour token can
+scans one center row and cannot measure gaps — the repo's copy is `scripts/ink-gaps.mjs`), the
+negative-margin fix, and the pen-width rule for matching perceived WEIGHT, which no color token can
 fix. It is a GLOBAL skill, so it is available outside this repo too.
 
 ---
@@ -314,4 +314,4 @@ Useful geometry assertions to run alongside the ink measurement:
 - [ ] Corrections in `em`, proven to scale by re-measuring at a different size
 - [ ] New glyph tone/size compared against the sibling it sits beside (computed values, not eyeball)
 - [ ] If the pattern exists in a real product, the real one was measured and mirrored
-- [ ] Decisive screenshots shown in the handoff in a ```lightbox fence, each captioned; browser cleaned up
+- [ ] Before/after pair (same page, state, width and crop) in a ```lightbox fence directly under the handoff's verdict line, each captioned; browser cleaned up

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { readFileSync } from "node:fs"
-// Imported from lib/sheet.ts, not from the page: importing the page pulls a `.css` through its
-// component tree, which node cannot load. The two width constants that govern this morph live together
-// there anyway — the drawer's own base width and the width the fullscreen page splits at.
-import { SHEET_BASE_WIDTH, SPLIT_MIN_PX } from "../lib/sheet.ts"
+// Imported from the lib modules, not from the page: importing the page pulls a `.css` through its
+// component tree, which node cannot load. The two width constants that govern this morph are the
+// drawer's own base width (lib/sheet.ts) and the width the fullscreen page splits at, a rung of the
+// layout ladder (lib/breakpoints.ts).
+import { SPLIT_MIN_PX } from "../lib/breakpoints.ts"
+import { SHEET_BASE_WIDTH } from "../lib/sheet.ts"
 import type { CSSProperties } from "react"
 import { layoutVars, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { parseStoredPrefs } from "../lib/prefs.ts"

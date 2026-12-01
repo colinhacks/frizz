@@ -194,10 +194,10 @@ test("frizzConfigBlock: present FRIZZ.md is wrapped in an overrides-frizz-defaul
 
 test("frizzConfigBlock: an over-cap FRIZZ.md content is clipped with a truncation marker", () => {
   const dir = mkdtempSync(join(tmpdir(), "frizz-md-clip-"))
-  writeFileSync(join(dir, "FRIZZ.md"), "x".repeat(50_000)) // > 24k chars, < 64KB → read then clipped
+  writeFileSync(join(dir, "FRIZZ.md"), "x".repeat(50_000)) // > 32k chars, < 64KB → read then clipped
   const block = frizzConfigBlock(dir)
   assert.match(block, /\[FRIZZ\.md truncated\]/)
-  assert.ok(block.length < 26_000, "the injected block must stay within the system-prompt budget")
+  assert.ok(block.length < 34_000, "the injected block must stay within the system-prompt budget")
 })
 
 // THE CAP HAS TO CLEAR A REAL FILE, not just look prudent, and the clip is silent to everyone who
@@ -592,6 +592,8 @@ test("end-state contract: a fenceless rest is a DEFECT, done checks, awaiting pa
     assert.match(c, /`working` — the work finishes BY ITSELF/)
     assert.match(c, /`watching` — the wait is on something OUTSIDE the thread/)
     assert.match(c, /`needs_input` — the human can read, try or act on something NOW/)
+    assert.match(c, /Routine progress while your own sub-agents or shells keep working[\s\S]{0,120}is NOT `needs_input` — park that with `status: working`/)
+    assert.doesNotMatch(c, /if you wrote ANY words for the human at this rest, the answer is `needs_input`/)
     assert.match(c, /`needs_input: true` and `needs_input: false`, the answer before 2026-10-05, are still read/)
     // A rest the human is not queued to read owes them nothing to read (maintainer 2026-10-01).
     assert.match(c, /A QUIET PARK NEEDS NO WRITE-UP/)
@@ -780,7 +782,7 @@ test("showing pictures: both contracts say tool output is collapsed and the ligh
     assert.match(c, /nothing you LOOK at is on their screen/)
     // The one way, for pictures AND video.
     assert.match(c, /reaches them only when you put it there, in a `lightbox` fence/)
-    assert.match(raw, /```lightbox\n\/abs\/before\.png {2}Before the fix\n/)
+    assert.match(raw, /```lightbox\n\/abs\/before\.png {2}Before: /)
     assert.match(c, /videos are `\.mp4`, `\.webm` or `\.mov`/)
     // Useful and durable: a small set, a finding beside it, a path that survives a reboot.
     assert.match(c, /small, decisive set/)
@@ -789,6 +791,12 @@ test("showing pictures: both contracts say tool output is collapsed and the ligh
     // Where it may and may not go: never after or inside a signal fence (the parser is END-anchored).
     assert.match(c, /above any closing signal fence, never inside one/)
     assert.match(c, /gallery in the body of `frizzctl done`/)
+    // Maintainer 2026-11-30: before/after shots were "way at the bottom". A visible change leads with a
+    // matched pair right under the verdict line; any other picture sits under the claim it backs.
+    assert.match(c, /THE PICTURE IS THE EXPLANATION, SO IT GOES FIRST/)
+    assert.match(c, /directly under its first line/)
+    assert.match(c, /same page, state, width and crop/)
+    assert.match(c, /never gathered at the bottom/)
     // Maintainer 2026-10-06: a UI concept is a linked HTML page, never screenshots of one — the old
     // text offered "the screens a design would ship" for a question option, and workers took it.
     assert.match(c, /A UI CONCEPT IS NOT A PICTURE — IT IS A PAGE, AND YOU LINK IT/)

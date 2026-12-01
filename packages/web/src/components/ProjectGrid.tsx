@@ -16,24 +16,26 @@
 // databases opened. Answering a list request by opening forty projects is exactly the cost lazy
 // activation exists to avoid. (The server does open them all in the background about a second after
 // boot — server/tenant-prime.ts — but on its own clock, never on a request's.)
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode, type RefObject } from "react"
-import { Ellipsis, ImagePlus, Loader2, Pencil, Plus, RotateCcw, Settings as SettingsIcon, Trash2 } from "lucide-react"
-import { Link, useNavigate } from "react-router"
+import { Ellipsis, Loader2, Plus, Settings as SettingsIcon } from "lucide-react"
+import { Link } from "react-router"
 import { useSnapshot } from "valtio"
-import { slugify, type ProjectCard, type ProjectRailCounts } from "@frizz/shared"
+import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
-import { CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
+import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
+import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { useIsMobile } from "../lib/mobile.ts"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { cellShift, edgeScrollVelocity, moveItem, nearestCell, rowNeighbour, type CellSlot } from "../lib/railReorder.ts"
 import { showToast, store } from "../store.ts"
-import { AddProjectDialog } from "./AddProjectDialog.tsx"
-import { Dialog } from "./ui/Dialog.tsx"
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
-import { ProjectSquare, projectSquareLabel, railCountsLabel, useProjectIconChange, warmProjectPicker } from "./ProjectRail.tsx"
+import { useAddProject, type AddProject } from "./AddProjectDialog.tsx"
+import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
+import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
+import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRail.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
-import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath, useProjectCounts } from "./MobileProjectRows.tsx"
+import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -134,9 +136,7 @@ function ProjectTile({
   /** Built-in Home tile: always pinned first (after All projects), never dragged out of its slot. */
   pinned?: boolean
 }) {
-  const [confirmingDelete, setConfirmingDelete] = useState(false)
-  const [renaming, setRenaming] = useState(false)
-  const icon = useProjectIconChange(project)
+  const actions = useProjectActions(project, home)
   const queued = counts?.queued ?? 0
   const running = counts?.running ?? 0
   const drag = pinned ? null : (reorder?.drag ?? null)
@@ -198,8 +198,8 @@ function ProjectTile({
         // The square has the rail's tooltip; the name's native one, after the browser's delay, is for a
         // name cut short and for where the project lives.
         title={`${project.name}\n${shortPath(project.path, home)}`}
-        menu={
-          <Menu onOpenChange={(open) => { if (open) icon.warm() }}>
+        menu={actions ? (
+          <Menu onOpenChange={(open) => { if (open) actions.warm() }}>
             <MenuTrigger asChild>
               <button
                 type="button"
@@ -216,32 +216,14 @@ function ProjectTile({
               </button>
             </MenuTrigger>
             <MenuContent align="start">
-              <MenuItem icon={<ImagePlus size={13} />} onSelect={icon.choose}>
-                {icon.uploading ? "Uploading…" : "Choose an icon…"}
-              </MenuItem>
-              {icon.canReset ? (
-                <MenuItem icon={<RotateCcw size={13} />} onSelect={icon.reset}>
-                  {icon.resetLabel}
-                </MenuItem>
-              ) : null}
-              <MenuSeparator />
-              <MenuItem icon={<Pencil size={13} />} onSelect={() => setRenaming(true)}>
-                Rename…
-              </MenuItem>
-              {!project.builtin ? (
-                <MenuItem icon={<Trash2 size={13} />} danger onSelect={() => setConfirmingDelete(true)}>
-                  Delete project…
-                </MenuItem>
-              ) : null}
+              <ProjectMenuItems actions={actions} />
             </MenuContent>
           </Menu>
-        }
+        ) : null}
       />
       {/* Only a missing folder takes a line here; every other state is the badge's. */}
       {project.stale ? <span className="mt-1 max-w-full truncate text-[11px] leading-[13px] text-muted">Folder is missing</span> : null}
-      {icon.fileInput}
-      {renaming ? <RenameProjectDialog project={project} home={home} onClose={() => setRenaming(false)} /> : null}
-      {confirmingDelete ? <DeleteProjectDialog project={project} home={home} onClose={() => setConfirmingDelete(false)} /> : null}
+      {actions?.host}
     </div>
   )
 }
@@ -291,15 +273,16 @@ function TileName({ project, title, menu }: { project: ProjectCard; title: strin
 /** The first tile: a dashed square that opens the folder picker. FIRST, so it is always in the upper-left
  *  cell — after the projects it sat wherever the list happened to end (maintainer 2026-10-10: "move the
  *  Add a project card to the upper left"). */
-function AddTile({ pending, onClick }: { pending: boolean; onClick: () => void }) {
+function AddTile({ add }: { add: AddProject }) {
+  const pending = add.choosing
   return (
     <button
       type="button"
       data-home-add
-      // The picker is built while the pointer is on its way to the click — see warmProjectPicker.
-      onPointerEnter={warmProjectPicker}
-      onFocus={warmProjectPicker}
-      onClick={onClick}
+      // The picker is built while the pointer is on its way to the click (AddProjectDialog warmProjectPicker).
+      onPointerEnter={add.warm}
+      onFocus={add.warm}
+      onClick={add.start}
       disabled={pending}
       className="group/tile flex flex-col items-center pb-1 pt-1.5 outline-none"
       style={{ width: TILE_PX }}
@@ -354,7 +337,7 @@ function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[
   const shown = projects.filter((p) => !p.stale).sort((a, b) => inPlay(b) - inPlay(a)).slice(0, FOLDER_PROJECTS)
   const split = railCountsLabel(queued, running)
   return (
-    <Tooltip side="top" label={split ? `All projects — ${split}` : "All projects"}>
+    <Tooltip side="top" label={split ? `${CONSOLE_LABEL} — ${split}` : CONSOLE_LABEL}>
       <Link
         to={CONSOLE_PATH}
         data-home-console
@@ -375,217 +358,10 @@ function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[
           {queued + running > 0 ? <TileBadge queued={queued} running={running} /> : null}
         </span>
         <span data-home-console-name className="mt-3 max-w-full truncate text-[12px] leading-[15px] text-fg/90 group-hover/tile:text-fg">
-          All projects
+          {CONSOLE_LABEL}
         </span>
       </Link>
     </Tooltip>
-  )
-}
-
-/** The last path segment, on either separator: the registry stores native paths and Windows uses `\\`. */
-function folderName(path: string): string {
-  return path.split(/[\\/]/u).filter(Boolean).pop() ?? path
-}
-
-/**
- * Rename a project.
- *
- * ONE FIELD, AND IT RENAMES TWO THINGS: the name on the card and the slug in the URL, because a project
- * whose card says one thing and whose address says another is what this dialog exists to fix (a
- * checkout renamed in the terminal keeps its old slug — `deriveSlug` never re-derives, by design — so
- * `porg` was still answering on `/project/hypergres`). The URL it will get is shown before saving.
- *
- * THE FOLDER IS NOT TOUCHED BY DEFAULT. The checkbox appears only when the folder is already named
- * after the project, so the offer reads "keep these in step" and never "move your directory": a folder
- * called something else was named deliberately, and this is not the place to second-guess it.
- */
-function RenameProjectDialog({
-  project,
-  home,
-  onClose,
-}: {
-  project: ProjectCard
-  home: string | undefined
-  onClose: () => void
-}) {
-  const [name, setName] = useState(project.name)
-  const [renameDirectory, setRenameDirectory] = useState(false)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const queryClient = useQueryClient()
-  const rename = useMutation({
-    mutationFn: () => rpc.projectRename({ id: project.id, name: name.trim(), renameDirectory }),
-    onSuccess: (updated) => {
-      void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-      showToast(`Renamed ${project.name} to ${updated.name}`)
-      onClose()
-    },
-  })
-  const error = rename.error instanceof Error ? rename.error.message : rename.error ? String(rename.error) : null
-  const trimmed = name.trim()
-  const folder = folderName(project.path)
-  const parent = project.path.slice(0, project.path.length - folder.length)
-  // Offered only when the folder already tracks the name AND the new name would leave it behind.
-  // Built-in Home never offers to rename `$HOME` itself.
-  const offerFolder = !project.builtin && folder === project.name && trimmed.length > 0 && trimmed !== folder
-  const slug = slugify(trimmed)
-
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => { if (!open && !rename.isPending) onClose() }}
-      title={`Rename ${project.name}`}
-      className="w-[440px] max-w-[92vw]"
-      // The field, selected, so typing replaces the name — the header's Close button is what Radix
-      // would focus otherwise, and a rename dialog that opens with nothing to type into is a click short.
-      onOpenAutoFocus={(event) => {
-        event.preventDefault()
-        inputRef.current?.focus()
-        inputRef.current?.select()
-      }}
-      footer={
-        <button
-          type="submit"
-          form="rename-project"
-          data-dialog-default
-          disabled={rename.isPending || trimmed.length === 0}
-          className="flex items-center gap-1.5 rounded-md border border-accent-fill bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-on-accent outline-none hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60 disabled:opacity-50"
-        >
-          {rename.isPending && <Loader2 size={12} className="animate-spin" />}
-          {offerFolder && renameDirectory ? "Rename project and folder" : "Rename project"}
-        </button>
-      }
-    >
-      <form
-        id="rename-project"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!rename.isPending && trimmed.length > 0) rename.mutate()
-        }}
-        className="flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted"
-      >
-        <input
-          ref={inputRef}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          spellCheck={false}
-          aria-label="Project name"
-          className={`w-full rounded-md border bg-bg px-2.5 py-2 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-accent-60 ${
-            error ? "border-danger-fill/60" : "border-border-strong"
-          }`}
-        />
-        <p>
-          Its address becomes{" "}
-          <span className="font-mono text-[11.5px] text-fg/80">/project/{slug}</span>
-          {slug !== project.slug ? <> — links to <span className="font-mono text-[11.5px]">/project/{project.slug}</span> stop working.</> : "."}
-        </p>
-        {offerFolder ? (
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
-            <input
-              type="checkbox"
-              checked={renameDirectory}
-              onChange={(event) => setRenameDirectory(event.target.checked)}
-              // Same cap-band correction as the delete dialog's checkbox — see the readings there.
-              className="mt-[3px] accent-[var(--color-accent)]"
-            />
-            <span className="flex flex-col gap-0.5">
-              <span>Also rename the folder</span>
-              <span className="text-[11.5px] text-muted-80">
-                {renameDirectory
-                  ? <><span className="font-mono text-[11px]">{shortPath(project.path, home)}</span> becomes <span className="font-mono text-[11px]">{shortPath(parent + trimmed, home)}</span>. Running workers keep going.</>
-                  : "Left off, the folder keeps its name and only what Frizz calls it changes."}
-              </span>
-            </span>
-          </label>
-        ) : null}
-        {error ? <p className="text-[11.5px] text-danger">{error}</p> : null}
-      </form>
-    </Dialog>
-  )
-}
-
-/**
- * The confirmation, and the one place the two levels of "delete" are spelled out.
- *
- * THE FOLDER IS NEVER TOUCHED, and saying so is the dialog's first job: "delete" beside a card that
- * shows a path reads as "delete that directory" until something says otherwise. The second job is the
- * checkbox, which is the whole difference between an act that is undone by adding the folder again and
- * one that is not undone at all.
- */
-function DeleteProjectDialog({
-  project,
-  home,
-  onClose,
-}: {
-  project: ProjectCard
-  home: string | undefined
-  onClose: () => void
-}) {
-  const [deleteData, setDeleteData] = useState(false)
-  const queryClient = useQueryClient()
-  const remove = useMutation({
-    mutationFn: () => rpc.projectRemove({ id: project.id, deleteData }),
-    onSuccess: (result) => {
-      void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-      // The worker count is the part the operator could not have known they were asking for, so it is
-      // reported rather than folded into a generic success.
-      showToast(
-        result.stoppedWorkers > 0
-          ? `Deleted ${project.name} — ${result.stoppedWorkers} ${result.stoppedWorkers === 1 ? "worker" : "workers"} stopped`
-          : `Deleted ${project.name}`,
-      )
-      onClose()
-    },
-  })
-  const error = remove.error instanceof Error ? remove.error.message : remove.error ? String(remove.error) : null
-
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => { if (!open && !remove.isPending) onClose() }}
-      title={`Delete ${project.name}?`}
-      className="w-[440px] max-w-[92vw]"
-      footer={
-        <button
-          type="button"
-          onClick={() => remove.mutate()}
-          disabled={remove.isPending}
-          className="button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60"
-        >
-          {remove.isPending && <Loader2 size={12} className="animate-spin" />}
-          {deleteData ? "Delete project and threads" : "Delete project"}
-        </button>
-      }
-    >
-      <div className="flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted">
-        <p>
-          Frizz forgets this project. The folder itself is not touched — nothing inside{" "}
-          <span className="font-mono text-[11.5px] text-fg/80">{shortPath(project.path, home)}</span> is
-          changed or removed.
-        </p>
-        <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
-          <input
-            type="checkbox"
-            checked={deleteData}
-            onChange={(event) => setDeleteData(event.target.checked)}
-            // `mt-[3px]` sets the 13px box on the first line's CAP BAND rather than its line box — the
-            // same ink-over-box correction every mark beside text here gets. Measured 2026-08-26
-            // against a `1cap` probe on the label's own baseline, with the inline body font cleared so
-            // both settings are really exercised: 0.48px low in mono, 0.10px high in sans. Both are
-            // inside the instrument's ±0.75px floor, so there is nothing left to correct.
-            className="mt-[3px] accent-[var(--color-accent)]"
-          />
-          <span className="flex flex-col gap-0.5">
-            <span>Also delete its threads and history</span>
-            <span className="text-[11.5px] text-muted-80">
-              {deleteData
-                ? "Everything Frizz has stored for this project, and any workers still running are stopped. This cannot be undone."
-                : "Left off, its threads are kept — adding the folder again brings the board back."}
-            </span>
-          </span>
-        </label>
-        {error ? <p className="text-[11.5px] text-danger">{error}</p> : null}
-      </div>
-    </Dialog>
   )
 }
 
@@ -594,22 +370,15 @@ function DeleteProjectDialog({
  *
  * Dashed and never filled, like the home screen's Add tile, because it is an affordance, not a project.
  */
-function PhantomCard({
-  hero,
-  pending,
-  onClick,
-}: {
-  hero?: boolean
-  pending?: boolean
-  onClick: () => void
-}) {
+function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
+  const pending = add.choosing
   return (
     <button
       type="button"
-      // The picker is built while the pointer is on its way to the click — see warmProjectPicker.
-      onPointerEnter={warmProjectPicker}
-      onFocus={warmProjectPicker}
-      onClick={onClick}
+      // The picker is built while the pointer is on its way to the click (AddProjectDialog warmProjectPicker).
+      onPointerEnter={add.warm}
+      onFocus={add.warm}
+      onClick={add.start}
       disabled={pending}
       className={`${CARD_BASE} items-center justify-center gap-1.5 border-dashed border-border-strong bg-transparent text-muted hover:border-accent hover:text-fg ${
         hero ? "min-h-[118px]" : "min-h-[74px]"
@@ -630,8 +399,10 @@ function PhantomCard({
  *
  * A phone reaches it only when a bare `/` has no board to forward to (lib/phoneScope.ts), or through an
  * address that says it was asked for: PROJECTS_HREF, the launcher's `?add=`, the server's `?unknown=`.
- * Adding, renaming and removing a project stay on the desktop — the list has no menus, and the phantom
- * "Add a project" card does not render.
+ * A long-press on a row opens the project's sheet: its icon, its name, deleting it
+ * (MobileProjectActionsSheet.tsx). Adding is the list's first row (MobileProjectRows MobileAddProjectRow),
+ * which an empty machine shows alone; it was desktop-only until 2026-11-30, while adding meant a native
+ * picker on the computer running Frizz.
  *
  * The gear opens Settings, which is mounted HERE on this page: the board's <App/> is what normally hosts
  * it, and <App/> does not render on `/`.
@@ -639,6 +410,7 @@ function PhantomCard({
 function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[]; home: string | undefined }) {
   const { showSettings } = useSnapshot(store)
   const counts = useProjectCounts()
+  const readAndAnswerHost = useReadAndAnswerHost()
   return (
     <div data-mobile-projects-page className="min-h-dvh bg-bg">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]">
@@ -654,13 +426,16 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
           </button>
         </div>
       </header>
-      {projects.length === 0 ? (
-        <p className="m-0 px-10 pt-24 text-center text-[15px] text-muted">No projects yet. Add one from Frizz on a computer.</p>
-      ) : (
-        <div className="pb-[env(safe-area-inset-bottom)]">
-          <MobileProjectRows projects={projects} home={home} counts={counts.data} />
-        </div>
-      )}
+      <div className="pb-[env(safe-area-inset-bottom)]">
+        <MobileProjectRows projects={projects} home={home} counts={counts.data} />
+        {/* An empty machine shows the add row alone. A read-and-answer session has no add row, so it is told
+            where adding happens. */}
+        {projects.length === 0 && readAndAnswerHost ? (
+          <p data-mobile-projects-empty className="m-0 px-[18px] pt-4 text-[14px] leading-[20px] text-muted">
+            No projects yet. Add one on {readAndAnswerHost}.
+          </p>
+        ) : null}
+      </div>
       {showSettings ? <SettingsDrawer /> : null}
     </div>
   )
@@ -709,9 +484,9 @@ function fromTileBody(event: { currentTarget: HTMLElement; target: EventTarget }
 /**
  * REORDER THE HOME SCREEN BY DRAGGING A TILE — the project rail's drag (ProjectRail.tsx), on a grid.
  *
- * The grid took over from the rail on `/` on 2026-11-03 (the rail is hidden here, and off unless asked
- * for), and came without the drag, so the order every project is drawn in could only be changed from a
- * rail most people never turn on. It writes the same order: `projectsReorder`, the whole list of ids, which
+ * The grid took over from the rail on `/` on 2026-11-03 (the rail is hidden here), and came without the
+ * drag, so the order every project is drawn in could only be changed from the rail, which was off by
+ * default until 2026-11-30. It writes the same order: `projectsReorder`, the whole list of ids, which
  * the rail, the grid and the Console's folder all draw from.
  *
  * The rail's mechanics, in two dimensions: a press becomes a drag past TILE_DRAG_THRESHOLD_PX, the held tile
@@ -854,8 +629,8 @@ function useTileReorder(data: readonly ProjectCard[] | undefined, gridRef: RefOb
 }
 
 export function ProjectGrid() {
-  // The typed-path dialog is the FALLBACK, not the front door: it opens only when the machine has no
-  // picker, or the picker failed to open and said why.
+  // On a mouse the folder browser is the FALLBACK, not the front door: it opens only when the machine has
+  // no picker, or the picker failed to open and said why. A touch screen goes straight to it.
   // `?add=<dir>` is the LAUNCHER asking, not a registration: running `frizz` in an unknown folder
   // no longer adopts it, it sends you here to say yes. Read once — the answer belongs to this visit,
   // and leaving it in the URL would re-ask on every reload.
@@ -864,7 +639,10 @@ export function ProjectGrid() {
     if (value) history.replaceState(null, "", location.pathname)
     return value
   })
-  const [fallback, setFallback] = useState<{ reason?: string } | null>(proposed ? {} : null)
+  // The tile's press, its panel and its folder browser, the rail's and the phone's too. A launcher's `?add=`
+  // asks about that one folder at once. Null for a session that may not add one.
+  const addProject = useAddProject({ proposed })
+  const readAndAnswerHost = useReadAndAnswerHost()
   // `?unknown=<slug>` is the SERVER saying it sent a page here rather than let it hang: `/project/<x>`
   // for a project nobody has used to render the app anyway, where every call came back 404, the board
   // never arrived, and the page sat on "connecting…" forever (index.ts `unknownProjectPage`). A URL
@@ -876,26 +654,7 @@ export function ProjectGrid() {
     history.replaceState(null, "", location.pathname)
     showToast(`No project named ${slug} — showing all projects instead`, { duration: 7000 })
   }, [])
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const pick = useMutation({
-    mutationFn: () => rpc.projectPick({}),
-    onSuccess: (result) => {
-      if (result.kind === "cancelled") return
-      if (result.kind === "unavailable") {
-        setFallback({ reason: result.reason })
-        return
-      }
-      void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-      navigate(projectHref(result.project.slug))
-    },
-    // A picker that throws is still a machine without a working picker.
-    onError: (error) => setFallback({ reason: error instanceof Error ? error.message : String(error) }),
-  })
-  const { data, isPending, error } = useQuery({
-    queryKey: ["projectsList"],
-    queryFn: () => rpc.projectsList(),
-  })
+  const { data, isPending, error } = useProjectsList()
   // The rail's poll, under the rail's key: one request feeds the rail on a board, every tile here and the
   // All projects tile's total.
   const counts = useProjectCounts()
@@ -905,13 +664,11 @@ export function ProjectGrid() {
   const gridRef = useRef<HTMLDivElement>(null)
   const reorder = useTileReorder(data, gridRef)
   const projects = reorder.projects ?? []
-  const fallbackDialog = fallback ? (
-    <AddProjectDialog reason={fallback.reason} proposed={proposed} onClose={() => setFallback(null)} />
-  ) : null
+  const fallbackDialog = addProject?.dialog
 
   // Below the phone breakpoint the page is a list, not a grid (MobileProjectList). The two one-shot
   // readers above still ran — `?add=` and `?unknown=` belong to this arrival on either shell — and the
-  // typed-path dialog still mounts if a launcher asked for one.
+  // add dialog still mounts if a launcher asked for one.
   if (isMobile && data) {
     return (
       <>
@@ -935,16 +692,23 @@ export function ProjectGrid() {
               serves them all from here.
             </p>
           </div>
-          <div className="grid w-full max-w-[360px] grid-cols-1">
-            <PhantomCard hero pending={pick.isPending} onClick={() => pick.mutate()} />
-          </div>
-          <p className="mt-6 text-[11.5px] text-muted-70">
-            {/* `npx frizz`, and a folder: whoever is reading this ran `npx frizz`, so no `frizz` is on
-                their PATH, and a project does not have to be a repository. */}
-            Or run{" "}
-            <code className="rounded border border-border bg-panel px-1.5 py-0.5 font-mono text-muted">npx frizz</code>{" "}
-            inside a folder, and this page offers to add it.
-          </p>
+          {addProject ? (
+            <div className="grid w-full max-w-[360px] grid-cols-1">
+              <PhantomCard hero add={addProject} />
+            </div>
+          ) : null}
+          {addProject ? (
+            <p className="mt-6 text-[11.5px] text-muted-70">
+              {/* `npx frizz`, and a folder: whoever is reading this ran `npx frizz`, so no `frizz` is on
+                  their PATH, and a project does not have to be a repository. */}
+              Or run{" "}
+              <code className="rounded border border-border bg-panel px-1.5 py-0.5 font-mono text-muted">npx frizz</code>{" "}
+              inside a folder, and this page offers to add it.
+            </p>
+          ) : (
+            // Read and answer: the server refuses this session an add (useAddProject), so it is told where.
+            <p className="text-[13px] text-muted">Add one on {readAndAnswerHost}.</p>
+          )}
         </div>
         {fallbackDialog}
       </div>
@@ -976,7 +740,7 @@ export function ProjectGrid() {
               className="grid w-full max-w-[952px] justify-center gap-x-2 gap-y-6"
               style={{ gridTemplateColumns: `repeat(auto-fit, ${TILE_PX}px)` }}
             >
-              <AddTile pending={pick.isPending} onClick={() => pick.mutate()} />
+              {addProject ? <AddTile add={addProject} /> : null}
               {projects.length > 1 ? <AllProjectsTile projects={projects} counts={counts.data} /> : null}
               {reorder.pinned.map((project) => (
                 <ProjectTile key={project.id} project={project} counts={counts.data?.[project.id]} home={home} pinned />

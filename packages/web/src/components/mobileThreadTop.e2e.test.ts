@@ -125,7 +125,9 @@ for (const [phone, platform] of Object.entries(PHONES)) {
       await page.$eval(HEADING, (el) => (el as HTMLElement).click())
       await fling
       await lands(page, { stray: 150 })
-      assert.equal(await page.$eval(SCROLLER, (el) => getComputedStyle(el).overflowY), "auto", "the scroller scrolls again")
+      // The hold waits out the longest fling, two seconds from the press, as "Jump to latest"'s does.
+      await page.waitForFunction((sel) => getComputedStyle(document.querySelector(sel)!).overflowY === "auto", { timeout: 3_000, polling: 50 }, SCROLLER)
+      assert.equal(await scrollTop(page), 0, "the scroller scrolls again, and the spent fling left the reader at the top")
     }))
   }
 }

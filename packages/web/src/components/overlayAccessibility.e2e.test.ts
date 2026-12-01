@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { MOBILE_MAX_PX } from "../lib/mobile.ts"
+import { PHONE_MAX_PX } from "../lib/breakpoints.ts"
 
 // Opt-in because this drives a real Frizz server and Chrome. Normal unit runs record the regression
 // without requiring a listener; local/live verification supplies a disposable URL and session rows.
@@ -87,7 +87,7 @@ test("Escape unwinds nested subagent drawers without dismissing their session, o
       return store.drawers.filter((drawer: { closing?: boolean }) => !drawer.closing).length === n
     }, {}, n)
     for (const [width, font] of [[1440, "sans"], [390, "sans"], [1440, "mono"], [390, "mono"]] as const) {
-      const desktop = width > MOBILE_MAX_PX
+      const desktop = width > PHONE_MAX_PX
       await page.setViewport({ width, height: 900 })
       if (desktop) {
         // THE PANE FIRST: the board's own link shows the thread in its pane, and a sub-agent opened from
@@ -112,7 +112,7 @@ test("Escape unwinds nested subagent drawers without dismissing their session, o
       await page.goto(`${sheetRoute}?thread=${nestedThreadSlug}`, { waitUntil: "domcontentloaded" })
       // Wait for the board to have drawn this thread with its live children. The desktop rail lists
       // each sub-agent as its own row (`data-subagent-parent`); the PHONE board (MobileBoard, below
-      // MOBILE_MAX_PX) deliberately draws no sub-agent rows — one row per thread, a "· N agents" count
+      // PHONE_MAX_PX) deliberately draws no sub-agent rows — one row per thread, a "· N agents" count
       // in their place — so there the thread's own row is the board's evidence. Either way the drill
       // under test is the TRANSCRIPT's Agent card below, which both widths render.
       await page.waitForSelector(desktop
@@ -210,10 +210,12 @@ test("dialog portals, nested Select Escape, and thread sheets keep their keyboar
   try {
     await page.setViewport({ width: 1440, height: 960, deviceScaleFactor: 1 })
     await page.goto(baseUrl!, { waitUntil: "domcontentloaded" })
-    await page.waitForSelector('button[title="Settings"]')
+    // The gear, wherever it stands: at the rail's foot (the rail is on by default since 2026-11-30), where
+    // a tooltip names it rather than a `title`, or in the status row without the rail.
+    await page.waitForSelector('button[aria-label="Settings"]')
 
     // Open from a real focused control so the close path can prove restoration.
-    await page.focus('button[title="Settings"]')
+    await page.focus('button[aria-label="Settings"]')
     await page.evaluate(async () => {
       const { openNewThread } = await (globalThis as unknown as StoreHandle).frizzOverlayE2eStore()
       openNewThread()
@@ -245,10 +247,10 @@ test("dialog portals, nested Select Escape, and thread sheets keep their keyboar
     assert.ok(await page.$("[role=dialog]"), "opening a portaled picker must leave its parent dialog mounted")
     await dismissMenuThenDialog("Model and effort")
     await page.waitForFunction(
-      () => document.activeElement?.getAttribute("title") === "Settings",
+      () => document.activeElement?.getAttribute("aria-label") === "Settings",
       { polling: 50, timeout: 5_000 },
     )
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("title")), "Settings")
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Settings")
 
     // A cold `?thread=` route must create the thread sheet immediately, labelled and holding focus. On a
     // desktop the sheet is deliberately NON-modal (ThreadSheet: `modal={narrow}`) so the rail beside it

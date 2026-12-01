@@ -65,6 +65,17 @@ test("HTTP control plane accepts exact local origins and intentional no-Origin C
   })
   assert.equal(sameOriginBrowser.status, 400, "same-origin browser metadata reaches the route (which then rejects its missing path)")
 
+  // A LAN browser sends no Fetch Metadata, so the launcher vouches for it and says so. A vouched RPC read
+  // must also carry the header the board sets and no other site can: some reads start a process.
+  const host = `127.0.0.1:${port}`
+  const rpcRead = (headers: Record<string, string>) => app.request(`http://${host}/_frizz/rpc/noSuchProcedure`, { headers: { host, ...headers } })
+  const vouched = { "sec-fetch-site": "same-origin", "x-frizz-vouched": "1" }
+  assert.equal((await rpcRead(vouched)).status, 403, "an <img> on another page, vouched on a LAN board")
+  assert.notEqual((await rpcRead({ ...vouched, "x-frizz-call": "1" })).status, 403, "the board's own read")
+  assert.notEqual((await rpcRead({ "sec-fetch-site": "same-origin" })).status, 403, "a browser's own same-origin needs no header")
+  const vouchedImage = await app.request(`http://${host}/_frizz/local-image`, { headers: { host, ...vouched } })
+  assert.equal(vouchedImage.status, 400, "an image the board draws is not an RPC read, and stays vouched")
+
   for (const [host, origin] of [
     [`127.0.0.1:${port}`, `http://127.0.0.1:${port}`],
     [`localhost:${port}`, `http://localhost:${port}`],
@@ -478,7 +489,7 @@ test("/_frizz/local-image route plays a video: byte ranges, a HEAD with no body,
   assert.equal(past.headers.get("content-range"), "bytes */4096")
 })
 
-test("/_frizz/local-file serves a PDF inline, everything else as a sandboxed download, and nothing outside the roots", async () => {
+test("/_frizz/local-file serves a PDF inline, an HTML page as a sandboxed document, everything else as a sandboxed download, and nothing outside the roots", async () => {
   const port = 49_236
   // No thread has registered a checkout, so the readers' roots are the directory ones alone.
   const app = originTestApp(port, undefined, {}, undefined, { storage: { registeredCheckoutPaths: () => [] } as unknown as AppContext["storage"] })
@@ -488,8 +499,11 @@ test("/_frizz/local-file serves a PDF inline, everything else as a sandboxed dow
     app.request(`http://127.0.0.1:${port}/_frizz/local-file?path=${encodeURIComponent(path)}`, { headers, ...init })
   const pdfBytes = Buffer.from("%PDF-1.7\n%âã\n1 0 obj\n<<>>\nendobj\n\u0000trailer\n%%EOF\n", "latin1")
   writeFileSync(join(dir, "report (final).pdf"), pdfBytes)
-  // The case the gate exists for: a document the page could RUN, if it were served as one.
+  // A page that RUNS, and would own the board if it were served on Frizz's origin unsandboxed.
   writeFileSync(join(dir, "page.html"), "<script>parent.document.title = 'owned'</script>")
+  writeFileSync(join(dir, "data.txt"), "<script>alert(1)</script>")
+  // An `.html` name on bytes that are not one, the HTML twin of decoy.pdf below.
+  symlinkSync(join(dir, "data.txt"), join(dir, "decoy.html"))
   writeFileSync(join(dir, "archive.zip"), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]))
   writeFileSync(join(dir, "empty.bin"), "")
   // A `.pdf` name on bytes that are not one: the PDF shape needs the CANONICAL path to be a PDF too.
@@ -503,7 +517,29 @@ test("/_frizz/local-file serves a PDF inline, everything else as a sandboxed dow
   assert.equal(pdf.headers.get("content-security-policy"), null, "a sandbox keeps Chrome's PDF viewer from loading")
   assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), pdfBytes)
 
-  for (const name of ["page.html", "archive.zip", "decoy.pdf"]) {
+  // An HTML page is a document the browser shows, in a sandbox with no `allow-same-origin`: its scripts
+  // run on an opaque origin, which the origin gate refuses like any other site, and nothing may frame it.
+  const page = await get(join(dir, "page.html"))
+  assert.equal(page.status, 200)
+  assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8")
+  assert.equal(page.headers.get("content-disposition"), "inline; filename*=UTF-8''page.html")
+  const csp = page.headers.get("content-security-policy") ?? ""
+  assert.match(csp, /^sandbox allow-scripts /u)
+  assert.doesNotMatch(csp, /allow-same-origin|allow-top-navigation/u)
+  assert.match(csp, /frame-ancestors 'none'/u)
+  // And it sends nothing back to Frizz: nothing it loads may name the board or plain `http:`, and no
+  // fetch, socket or form submission goes anywhere.
+  const directives = new Map(csp.split(/;\s*/u).map((d) => { const [name, ...values] = d.trim().split(/\s+/u); return [name!, values] as const }))
+  assert.deepEqual(directives.get("default-src")?.filter((v) => /^(?:'self'|http:|\*)$/u.test(v)), [])
+  assert.deepEqual(directives.get("connect-src"), ["'none'"])
+  assert.deepEqual(directives.get("form-action"), ["'none'"])
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer")
+  assert.equal(page.headers.get("x-content-type-options"), "nosniff")
+  // What that page's own requests look like to the gate: a POST stamped `Origin: null`.
+  const fromPage = await app.request(`http://127.0.0.1:${port}/_frizz/rpc/x`, { method: "POST", headers: { host: `127.0.0.1:${port}`, origin: "null", "sec-fetch-site": "cross-site" } })
+  assert.equal(fromPage.status, 403)
+
+  for (const name of ["data.txt", "archive.zip", "decoy.pdf", "decoy.html"]) {
     const download = await get(join(dir, name))
     assert.equal(download.status, 200, name)
     assert.equal(download.headers.get("content-type"), "application/octet-stream", name)

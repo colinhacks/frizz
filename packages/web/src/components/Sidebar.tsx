@@ -8,6 +8,7 @@ import { store, openThread, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
 import { prefs } from "../lib/prefs.ts"
+import { CONSOLE_LABEL } from "../lib/base-path.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
@@ -42,6 +43,7 @@ import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shif
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { queuedOnShelf } from "../lib/consoleBoard.ts"
+import { matchesShortcut } from "../lib/shortcuts.ts"
 import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
 
 // THE LEFT SIDEBAR — the thread list as a FLOATING column (no border, no fill: it floats in the
@@ -95,7 +97,7 @@ const ROW_ACTION_CLASS = "flex h-[19px] w-[19px] items-center justify-center rou
 // any change in its height: a send that put a thread in a fresh Running band moved the whole sidebar up
 // 24px, and its return moved it back (maintainer: "Anchor both to the top").
 export const SIDEBAR_COLUMN_CLASS =
-  `sticky top-0 self-start h-screen ${SIDEBAR_WIDTH_CLASS} flex flex-col pt-[52px] max-[800px]:static max-[800px]:h-auto max-[800px]:pt-16`
+  `sticky top-0 self-start h-screen ${SIDEBAR_WIDTH_CLASS} flex flex-col pt-[52px] max-columns:static max-columns:h-auto max-columns:pt-16`
 
 /**
  * The rail's scroller, and its marker: the row of the thread the board's pane shows, in whichever band it
@@ -184,7 +186,7 @@ export function Sidebar() {
           composer up underneath it. That bar is gone — its contents are the StatusRow at the top of
           this very column now — so the lane it needed goes with it and the rail gets the 56px back.
           Short boards are unaffected: they never reach the cap. */}
-      <div className="flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-[800px]:max-h-none">
+      <div className="flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-columns:max-h-none">
         {/* THE PROMPT BOX lives at the sidebar top (it replaced the New-thread pill — maintainer
             2026-07-09): always present, type + Enter dispatches a new thread. A brand-new repo shows
             this same box CENTERED as the whole screen (App hides the sidebar); the first dispatch
@@ -209,7 +211,7 @@ export function Sidebar() {
             the scroller, a row scrolled up was cut off 20px short of the box in a strip of page colour
             (maintainer 2026-10-20: "should look like they scroll behind the prompt box. no black padding
             under it"). At rest nothing moves: the first row sits where it did. */}
-        <div ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-[800px]:overflow-y-visible">
+        <div data-scroll-view="one" ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-columns:overflow-y-visible">
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
           <RailViewChips queued={rested.length > 0} />
@@ -533,12 +535,14 @@ export function PinnedBand({ threads, railRef, activeId, shelf = "board", leadin
     window.addEventListener("pointercancel", onUp)
   }, [shown, railRef, commit])
 
-  // Alt+Arrow, not a bare arrow: a bare ArrowUp on a focused row is how the rail scrolls.
+  // Alt+Arrow, not a bare arrow: a bare ArrowUp on a focused row is how the rail scrolls. The chord is the
+  // rail square's (lib/shortcuts.ts "moveProject"), and it is the row's even at the band's ends, where there
+  // is nowhere to move it: the pane steps the queue on the same chord unless something took it (ThreadPane.tsx).
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>, index: number) => {
-    if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
+    if (!matchesShortcut(event, "moveProject")) return
+    event.preventDefault()
     const to = index + (event.key === "ArrowUp" ? -1 : 1)
     if (to < 0 || to >= shown.length) return
-    event.preventDefault()
     commit(moveItem(shown, index, to))
     // Focus follows the row, not the slot — otherwise a second press moves whatever landed here.
     requestAnimationFrame(() => {
@@ -895,7 +899,7 @@ export const ThreadRow = memo(function ThreadRow({
   const dimLabel = !legacy && titleIsProvisional(t)
   // The rows with an obvious single next action carry that verb INLINE, instead of making you open the
   // thread to find it. offersRetry (groups.ts) picks them: a STALLED row (the [!] mark — process
-  // exited) AND a row KILLED by a usage limit frizz will auto-resume (the yellow hourglass — a faster
+  // exited) AND a row KILLED by a usage limit frizz will auto-resume (the same yellow [!] — a faster
   // door to the in-drawer "Continue now" than waiting for the window). The queue card and drawer header
   // read the SAME helper, so no surface can disagree with the rail about which threads offer Retry.
   const canRestart = !legacy && offersRetry(t)
@@ -1188,10 +1192,10 @@ const PIN_COPY: Record<PinShelf, { pin: string; unpin: string; pinLabel: string;
     unpinLabel: "Unpin thread",
   },
   console: {
-    pin: "Pin to All projects — keep this thread at the top here",
-    unpin: "Unpin from All projects — return this thread to its band",
-    pinLabel: "Pin thread to All projects",
-    unpinLabel: "Unpin thread from All projects",
+    pin: `Pin to ${CONSOLE_LABEL} — keep this thread at the top here`,
+    unpin: `Unpin from ${CONSOLE_LABEL} — return this thread to its band`,
+    pinLabel: `Pin thread to ${CONSOLE_LABEL}`,
+    unpinLabel: `Unpin thread from ${CONSOLE_LABEL}`,
   },
 }
 
@@ -1502,9 +1506,17 @@ const ellipsisGlyph = <Ellipsis size={11} className="text-muted-70" />
 // while the SAME wait parked in Snoozed drew lucide's Clock. Three readings of one fact (maintainer:
 // "an item in the queue that's awaiting a timer should show up with the hourglass icon in the sidebar,
 // not with the flashing blue dot"). The clock is gone with it: the rail already had a word for "on the
-// clock", and the limit kill's accent hourglass is this same glyph in the attention colour, so the
-// family stays one glyph in two tones rather than two glyphs for one idea.
+// clock". (A usage-limit kill wore this glyph in the attention colour from 2026-08-31 until 2026-11-30;
+// it wears the stall's [!] now, see stoppedMark.)
 const hourglassMark = <StatusBox><Hourglass size={9} className="text-muted-70" /></StatusBox>
+
+// THE ONE MARK FOR "THIS THREAD STOPPED AND NEEDS A RETRY" — the yellow [!], drawn by both arms that can
+// reach that state: a stall and a usage-limit kill. Both are dead threads carrying the same one-click
+// Retry (offersRetry), so they wear one mark; the tooltip says which stop it was, and for a limit when
+// it resumes. A limit wore the yellow hourglass from 2026-08-31 until 2026-11-30 (maintainer, 2026-11-30:
+// "Exclamation point seems clearly better for something that's stalled or hit a usage limit. Seems like
+// that should be that way everywhere"). The phone draws this same node (MobileThreadMark).
+const stoppedMark = <StatusBox accent><Glyph ch="!" /></StatusBox>
 
 // THE ONE MARK FOR "THE HUMAN SNOOZED THIS" — the muted alarm clock, on the row whose park the OPERATOR
 // set on a wall clock (futureSnoozedUntil), whether it re-surfaces the card or resumes the worker with a
@@ -1589,16 +1601,15 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // background work) no longer gates the mark — it only picks the wording, so the tooltip still tells
     // you HOW it stopped while the glyph and the Retry verb treat both stops identically.
     const tip = t.crashed === true ? "Stalled — the agent exited mid-turn" : "Stalled — the agent's process exited"
-    return { node: <StatusBox accent><Glyph ch="!" /></StatusBox>, tip }
+    return { node: stoppedMark, tip }
   }
   if (kind === "limit") {
-    // KILLED BY A USAGE LIMIT, auto-resume promised — the rail's OTHER yellow mark (2026-08-31). Accent
-    // like the stalled [!] because both are dead threads carrying the same one-click Retry (offersRetry;
-    // maintainer: every yellow row gets the hover Retry), but the glyph stays the hourglass because this
-    // one has a wake frizz itself delivers. Until 2026-08-31 it wore the MUTED hourglass in the Snoozed
-    // band, which read as a calm intentional park over a whole limit-killed fleet (maintainer: "they
-    // showed up and fucking snoozed"). The tip mirrors the drawer's LimitPauseCard word for word, so the
-    // rail and the card can never tell two stories about one thread.
+    // KILLED BY A USAGE LIMIT — the stall's yellow [!] (stoppedMark), since both are dead threads
+    // carrying the same one-click Retry (offersRetry; maintainer: every yellow row gets the hover Retry).
+    // Until 2026-08-31 it wore the MUTED hourglass in the Snoozed band, which read as a calm intentional
+    // park over a whole limit-killed fleet (maintainer: "they showed up and fucking snoozed"), and until
+    // 2026-11-30 the yellow hourglass. The tip mirrors the drawer's LimitPauseCard word for word, so the
+    // rail and the card can never tell two stories about one thread, and it is where the two stops differ.
     const p = t.limitPause
     const which = p?.window === "weekly" ? "weekly limit" : p?.window === "session" ? "5-hour limit" : "usage limit"
     // The auto-resume promise is the server's word (resolveLimitPause keeps it truthful — an unknown
@@ -1608,7 +1619,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
       ? p.resumesAt ? `continuing automatically at ${limitResumeClock(p.resumesAt)}` : "continuing automatically once the window resets"
       : "won't resume by itself — Retry to continue"
     return {
-      node: <StatusBox accent><Hourglass size={9} className="text-accent" /></StatusBox>,
+      node: stoppedMark,
       tip: `Paused by the ${p?.backend === "codex" ? "Codex" : "Claude"} ${which} — ${resume}`,
     }
   }

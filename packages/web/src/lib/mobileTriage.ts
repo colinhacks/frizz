@@ -1,6 +1,7 @@
 import { boardQueuedThread, type CompletionHold, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
+import { afterBack } from "./backDismiss.ts"
 import { appPushedCurrentEntry, boardThreadHref, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
 import { displayTitle, needsAction, orderQueue, partitionActive, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
@@ -28,14 +29,14 @@ import { completionArchivesImmediately } from "./threadLifecycle.ts"
  *
  * Queue is every other waiting row in the ONE time order the desktop cue uses (`orderQueue`), asks and
  * handoffs together, so "Oldest first" / "Newest first" is true of every row it lists. An ask is told
- * apart by its "?" mark and the header's "N need you", not by its place. (Asks led the Queue until
+ * apart by its "?" mark, not by its place. (Asks led the Queue until
  * colinhacks/frizz#78: the desktop cue dropped its own attention band on 2026-07-21, and since the
  * Running tab split off on 2026-11-11 the phone's Queue holds the cue's rows.) Running is the rail's
  * Running band, newest entry first: a tab until 2026-11-29, the Working tab's first section since.
  *
  * ONE DEPARTURE FROM THE RAIL: every ask is in the Queue, whichever band the server's queue bit puts it
- * in. The header's "N need you" counts every ask on the board (`boardAskThread`), and a phone shows one
- * band at a time, so an ask rowed under Running would be counted where nobody looks for it.
+ * in. A phone shows one band at a time, and the Queue is where it looks for what needs an answer, so an
+ * ask rowed under Running would sit where nobody looks for it.
  */
 export function phoneBands(sections: SectionedThreads, direction: QueueDirection): { pinned: ThreadView[]; queue: ThreadView[]; running: ThreadView[] } {
   const { running, rested } = partitionActive(sections.active)
@@ -94,7 +95,7 @@ export function leaveFiledThread(slug: string): void {
   const threads = (store.board?.threads ?? []) as ThreadView[]
   const next = nextThreadNeedingYou(threads, slug)
   if (appPushedCurrentEntry()) {
-    if (next) window.addEventListener("popstate", () => setTimeout(() => openThread(next.id), 0), { once: true })
+    if (next) afterBack(() => setTimeout(() => openThread(next.id), 0))
     history.back()
     return
   }
