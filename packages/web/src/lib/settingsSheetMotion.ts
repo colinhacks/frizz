@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { prefersReducedMotion } from "./sheet.ts"
 
 // THE PHONE'S SETTINGS SHEET RISES OVER THE BOARD, AND THE BOARD STEPS BACK (2026-12-01 redesign).
@@ -93,8 +93,18 @@ function scrollerOf(from: Element | null, panel: HTMLElement): HTMLElement | nul
  * through `onDismiss`, the same close as Done). Returns the two refs to hang on the sheet and its scrim.
  */
 export function useSettingsSheetMotion({ shown, onDismiss }: { shown: boolean; onDismiss: () => void }) {
+  // Elements as state as well as refs: ModalSurface's portal mounts them a commit after this hook first
+  // runs, so the drag's listeners attach when the sheet arrives, not on a mount that has none yet.
   const sheetRef = useRef<HTMLDivElement | null>(null)
   const scrimRef = useRef<HTMLDivElement | null>(null)
+  const [sheetEl, setSheetEl] = useState<HTMLDivElement | null>(null)
+  const sheetCallback = useCallback((el: HTMLDivElement | null) => {
+    sheetRef.current = el
+    setSheetEl(el)
+  }, [])
+  const scrimCallback = useCallback((el: HTMLDivElement | null) => {
+    scrimRef.current = el
+  }, [])
   const pinRef = useRef<Pin | null>(null)
   const progressRef = useRef(0)
   const reduced = useRef(prefersReducedMotion()).current
@@ -137,12 +147,12 @@ export function useSettingsSheetMotion({ shown, onDismiss }: { shown: boolean; o
 
   useEffect(() => {
     draw(shown ? 1 : 0, shown ? SETTINGS_SHEET_OPEN_MS : SETTINGS_SHEET_CLOSE_MS)
-  }, [shown, draw])
+  }, [shown, draw, sheetEl])
 
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
   useEffect(() => {
-    const sheet = sheetRef.current
+    const sheet = sheetEl
     if (!sheet || reduced) return
     let startX = 0
     let startY = 0
@@ -207,7 +217,7 @@ export function useSettingsSheetMotion({ shown, onDismiss }: { shown: boolean; o
       sheet.removeEventListener("touchend", onEnd)
       sheet.removeEventListener("touchcancel", onEnd)
     }
-  }, [draw, reduced])
+  }, [sheetEl, draw, reduced])
 
-  return { sheetRef, scrimRef, reduced }
+  return { sheetRef: sheetCallback, scrimRef: scrimCallback, reduced }
 }
