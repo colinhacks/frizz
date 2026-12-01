@@ -80,7 +80,36 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 5_000 }, SHEET)
     assert.ok(((await api.query("projectsList")) as Project[]).some((p) => p.id === other.id), "nothing removed yet")
 
-    // FROM ITS OWN BOARD: the title's sheet removes it, and the page leaves the board that is gone.
+    // A REFUSAL IS CLEARED BY CANCEL. The server keeps its own state with the project it launched from, so
+    // removing that one with its threads is refused; the next confirmation must not still show the refusal.
+    const app = projects.find((p) => p.name === "app")
+    assert.ok(app)
+    await page.goto(`${baseUrl}/project/${app.slug}`, { waitUntil: "networkidle2" })
+    await page.click('[data-mobile-tab="queue"]')
+    await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "app", { timeout: 10_000 })
+    await page.click("[data-mobile-board-title]")
+    await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
+    await page.click(`${SHEET} [data-mobile-project-remove]`)
+    await page.waitForSelector(CONFIRM, { visible: true })
+    await page.click(`${CONFIRM} [data-switch="delete-threads"]`)
+    await page.click(`${CONFIRM} [data-mobile-project-remove-go]`)
+    await page.waitForFunction((sel) => document.querySelector(sel)?.textContent?.includes("cannot be deleted right now"), { timeout: 5_000 }, CONFIRM)
+    await page.click(`${CONFIRM} [data-mobile-project-remove-cancel]`)
+    await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
+    await page.click(`${SHEET} [data-mobile-project-remove]`)
+    await page.waitForSelector(CONFIRM, { visible: true })
+    assert.doesNotMatch(await text(CONFIRM), /cannot be deleted/, "the next confirmation starts without the last refusal")
+    await page.keyboard.press("Escape")
+    await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 5_000 }, SHEET)
+
+    // FROM ITS OWN BOARD: the title's sheet removes it, and the page leaves the board that is gone — even
+    // when Back closed the sheet while the removal was still on its way. The removal is held for a moment
+    // so the Back lands first.
+    await page.setRequestInterception(true)
+    page.on("request", (request) => {
+      if (/\/rpc\/projectRemove\b/.test(request.url())) setTimeout(() => void request.continue(), 800)
+      else void request.continue()
+    })
     await page.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
     // A reload keeps the tab it left on, the Projects tab here, whose header is not the board's.
     await page.click('[data-mobile-tab="queue"]')
@@ -91,6 +120,7 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(`${CONFIRM} [data-mobile-project-remove-go]`, { visible: true })
     await page.click(`${CONFIRM} [data-mobile-project-remove-go]`)
+    await page.evaluate(() => history.back())
     await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 10_000 }, SHEET)
     await page.waitForFunction((slug) => !location.pathname.startsWith(`/project/${slug}`), { timeout: 10_000 }, other.slug)
     assert.equal(((await api.query("projectsList")) as Project[]).some((p) => p.id === other.id), false, "the server forgot it")
