@@ -115,7 +115,13 @@ function ambiguousSection(group: ProfileGridGroup | undefined, option: ProfileGr
 
 /** The chip text of a recent pick: what the model chip reads for it ("Opus 5.5 · high", "OpenCode Step 5"),
  *  plus the section when the name alone is ambiguous (`ambiguousSection`): a chip that cannot say which
- *  "GPT-6 Luna" it is would be a coin toss. */
+ *  "GPT-6 Luna" it is would be a coin toss.
+ *
+ *  Two flex items inside the chip's capped width, so a long name gives way and the effort never does:
+ *  "OpenCode GPT-6 Luna (opencode-go) · medium" is ~300px of text in a 220px chip, and one truncating span
+ *  cut it to "OpenCode GPT-6 Luna (ope…", hiding the very level the chip would commit. The effort keeps
+ *  its leading space with `whitespace-pre` (a flex item drops leading white space otherwise), so the gap
+ *  before the "·" is the one a short chip draws inline. */
 function RecentLabel({ groups, pick }: { groups: readonly ProfileGridGroup[]; pick: ProfileGridSelection }) {
   const { name, edition, effort } = profileGridDisplayParts(groups, pick)
   const group = groups.find((candidate) => candidate.id === pick.provider)
@@ -123,10 +129,15 @@ function RecentLabel({ groups, pick }: { groups: readonly ProfileGridGroup[]; pi
   const section = ambiguousSection(group, option)
   return (
     <>
-      {name}
-      {edition && <> <span className="text-edition">{edition}</span></>}
-      {section && <span className="text-edition"> ({section})</span>}
-      {effort && ` · ${effort}`}
+      {/* The ellipsis takes the truncating span's color, and with an edition or a section it is THEIR text
+          that runs out, so the span is edition-toned and the name sets its own: an fg "…" after a muted
+          "GPT-6 L" read as a different mark. */}
+      <span className={`min-w-0 truncate ${edition || section ? "text-edition" : ""}`}>
+        <span className="text-fg">{name}</span>
+        {edition && <> {edition}</>}
+        {section && <> ({section})</>}
+      </span>
+      {effort && <span data-mobile-model-recent-effort className="shrink-0 whitespace-pre">{` · ${effort}`}</span>}
     </>
   )
 }
@@ -571,7 +582,7 @@ export function MobileModelSheet({
                   // 32px of chip, 44px of target, as the model chip in the prompt box.
                   className="relative inline-flex h-[32px] max-w-[220px] shrink-0 items-center rounded-full border border-border-strong px-[11px] text-[13.5px] text-fg after:absolute after:inset-x-0 after:-inset-y-[6px] after:content-[''] active:bg-hover"
                 >
-                  <span className="min-w-0 truncate"><RecentLabel groups={groups} pick={recent} /></span>
+                  <RecentLabel groups={groups} pick={recent} />
                 </button>
               ))}
             </div>

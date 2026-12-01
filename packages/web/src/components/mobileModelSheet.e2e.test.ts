@@ -252,6 +252,21 @@ test("a recent pick from a lazily listed provider shows on another provider's sh
     assert.equal(await tabTop(), before)
     // Two of OpenCode's providers list "GPT-6 Luna", so the chip says whose.
     assert.equal(await page.$eval(chip, (el) => el.textContent), "OpenCode GPT-6 Luna (opencode-go) · medium")
+    // The chip is capped, and its name is longer than the cap: the NAME truncates, never the effort. The
+    // effort's own text ends inside the chip's content box, so " · medium" reads whole.
+    const effortInk = await page.$eval(chip, (el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      let node: Node | null
+      while ((node = walker.nextNode()) && !node.textContent!.includes("medium"));
+      const range = document.createRange()
+      range.selectNodeContents(node!)
+      const box = el.getBoundingClientRect()
+      const style = getComputedStyle(el)
+      const contentRight = box.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth)
+      return { text: range.toString(), right: range.getBoundingClientRect().right, contentRight }
+    })
+    assert.match(effortInk.text, /· medium$/)
+    assert.ok(effortInk.right <= effortInk.contentRight + 0.5, `the effort ends at ${effortInk.right}, inside ${effortInk.contentRight}`)
     await sleep(100)
     await page.tap(chip)
     await page.waitForSelector("[data-mobile-model-sheet]", { hidden: true })
