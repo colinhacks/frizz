@@ -10,7 +10,7 @@ import { MobileUpdateRow } from "./SettingsDrawer.tsx"
 // way the sheet mounts it. Its name is always Frizz and the running version, and the line under it is
 // always the state. It offers, and dots, any OBSERVED newer version; the board gear's dot follows the
 // same rule (RestartFrizzButton.test.ts, updateNews).
-const render = (status: Record<string, unknown> | null, props: { installable?: boolean } = {}) => {
+const render = (status: Record<string, unknown> | null, props: { installable: boolean } = { installable: true }) => {
   const client = new QueryClient()
   client.setQueryData(SUPERVISOR_STATUS_KEY, status && { protocol: 1, state: "ready", requestedAt: Date.now(), ...status })
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MobileUpdateRow, props)))
