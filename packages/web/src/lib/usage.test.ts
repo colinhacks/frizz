@@ -1,10 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import type { AuthSnapshot } from "@frizz/shared"
 import { lastUsedIn, usageProviderOf, usageProviders } from "./usage.ts"
 
 const NOW = Date.parse("2026-12-01T12:00:00Z")
 const DAY = 24 * 3600_000
-const authed = { claude: "authed", codex: "authed" } as const
+const authed: AuthSnapshot = { claude: "authed", codex: "authed", emails: {} }
 
 test("a thread's provider is its backend, and an ACP thread on OpenCode's agent spends OpenCode's", () => {
   assert.equal(usageProviderOf("claude"), "claude")
@@ -42,7 +43,7 @@ test("the desktop panel leads with its own provider, and the rest keep their ord
 })
 
 test("a device that has seen nothing yet shows what it is signed in to rather than an empty card", () => {
-  const { shown, folded } = usageProviders({ lastUsed: {}, defaultProvider: undefined, auth: { claude: "authed", codex: "signed-out" }, now: NOW })
+  const { shown, folded } = usageProviders({ lastUsed: {}, defaultProvider: undefined, auth: { claude: "authed", codex: "signed-out", emails: {} }, now: NOW })
   assert.deepEqual(shown, ["claude"])
   assert.deepEqual(folded, [])
 })

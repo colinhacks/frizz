@@ -112,7 +112,9 @@ export function UsageCard({ phone, lead, reading, rechecking }: {
           className={`flex w-full items-center gap-1 text-left text-muted hover:text-fg ${scale.more}`}
         >
           <span className="min-w-0 truncate">Also signed in: {folded.map((p) => USAGE_LABEL[p]).join(", ")}</span>
-          <ChevronRight size={phone ? 16 : 12} aria-hidden className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
+          {/* Pulled in past its box's empty sides: the ink sits 6.5px after "Codex" on the phone, the snooze
+              picker's own distance, and 5px at the panel's 11px (measured 10 and 8.5 at a plain gap-1). */}
+          <ChevronRight size={phone ? 16 : 12} aria-hidden className={`-ml-[3.5px] shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
         </button>
       )}
       {open && folded.map(block)}
@@ -140,7 +142,8 @@ function LimitsBlock({ provider, quota, signedIn, email, reading, fetching, scal
   fetching: boolean
   scale: Scale
 }) {
-  const plan = quota?.planType ? `${cap(quota.planType)} plan` : undefined
+  // A signed-out account has no plan: the reading the plan came from is the last account's.
+  const plan = quota?.planType && signedIn !== "signed-out" ? `${cap(quota.planType)} plan` : undefined
   let body
   if (signedIn === "signed-out") body = <p className={`m-0 text-muted ${scale.note}`}>Signed out</p>
   else if (!quota) body = <Placeholder rows={2} scale={scale} />
