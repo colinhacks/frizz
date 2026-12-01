@@ -8423,12 +8423,6 @@ export const ProjectCard = z.object({
   id: z.string(),
   slug: z.string(),
   name: z.string(),
-  /**
-   * What the project would be called without the operator's rename — its README's title or its
-   * package's display name, else its folder's. Present only on a renamed project, for the rename
-   * dialog to offer going back to it.
-   */
-  defaultName: z.string().optional(),
   path: z.string(),
   lastOpenedAt: z.string(),
   /** The directory is gone — moved or deleted. The card stays so it can be reopened or forgotten. */

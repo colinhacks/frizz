@@ -281,7 +281,7 @@ import { liveChildThreads } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
-import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, defaultDisplayName, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
+import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, boardQueuedThread } from "@frizz/shared"
@@ -810,9 +810,6 @@ function projectCard(entry: RegistryEntry, stale: boolean, home = homedir(), git
     id: entry.id,
     slug: entry.slug,
     name: registryDisplayName(entry),
-    // Only once renamed: what resetting the name goes back to (the rename dialog's offer). Never Home's:
-    // "Home" is its built-in name, not a rename, and its folder's is the account's.
-    ...(!builtin && entry.name !== undefined && entry.name !== defaultDisplayName(entry) ? { defaultName: defaultDisplayName(entry) } : {}),
     path: entry.path,
     lastOpenedAt: entry.lastOpenedAt,
     stale,
@@ -6187,11 +6184,7 @@ export function createRouter(ctx: AppContext) {
             stampRelocation(stateDir)
           }
         }
-        // The name it would have anyway — its own, or its folder's — is stored as no rename at all, so the
-        // card goes back to following the README (or the folder) rather than pinning today's copy of it.
-        // Read after a folder move, which re-registered it and read its name again.
-        const moved = path === entry.path ? entry : (findById(entry.id) ?? entry)
-        const updated = renameProject(entry.id, { name: name === defaultDisplayName(moved) ? null : name, slug: name })
+        const updated = renameProject(entry.id, { name: name === basename(path) ? null : name, slug: name })
         if (!updated) throw new Error("No such project.")
         // Reopened at once rather than on the next request, so its timers, watches and the relocation
         // sweep keep running even when no tab is open on it — every project is open while Frizz runs.

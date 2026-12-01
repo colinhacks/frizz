@@ -4,7 +4,6 @@ import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { slugify } from "@frizz/shared/slug"
 import { frizzPaths, launchHostDir } from "./frizz-paths.ts"
-import { detectProjectName } from "./project-name.ts"
 import { ensureProjectIdFile, existingProjectId, isHomeDirectory, projectIdPath, writeProjectIdFile } from "./project-root.ts"
 
 // THE MACHINE'S LIST OF PROJECTS.
@@ -38,12 +37,6 @@ export interface RegistryEntry {
   slug: string
   /** Operator's display override, if they renamed it. */
   name?: string
-  /**
-   * What the project calls itself — its README's title or its package's display name (project-name.ts) —
-   * when that is more than its folder's name. Read again every time the project is opened, so it follows
-   * the README; `name` still wins over it.
-   */
-  detectedName?: string
   lastOpenedAt: string
   /** Hidden from the grid without forgetting it — throwaway repos should not be permanent fixtures. */
   archived?: boolean
@@ -305,14 +298,6 @@ export function registerProject(
   }
   const at = (input.now ?? (() => new Date()))().toISOString()
   const byId = registry.projects.find((p) => p.id === input.id)
-  // Read on every opening, so a README retitled since is picked up. Never for the home directory: it is
-  // "Home", whatever is lying around in it.
-  const detected = isHomeDirectory(input.dir, home) ? undefined : detectProjectName(input.dir)
-  const named = (entry: RegistryEntry): RegistryEntry => {
-    if (detected) entry.detectedName = detected
-    else delete entry.detectedName
-    return entry
-  }
 
   if (byId) {
     // The same folder under another spelling is the same project, not a copy of it: a path typed in the
@@ -322,7 +307,6 @@ export function registerProject(
     if (byId.path === input.dir || sameDirectory(byId.path, input.dir)) {
       byId.path = input.dir
       byId.lastOpenedAt = at
-      named(byId)
       writeRegistry(registry, home)
       return { entry: byId, action: "reopened" }
     }
@@ -331,7 +315,6 @@ export function registerProject(
     if (existsSync(projectIdPath(byId.path, home))) return { action: "duplicate" }
     byId.path = input.dir
     byId.lastOpenedAt = at
-    named(byId)
     writeRegistry(registry, home)
     return { entry: byId, action: "moved" }
   }
@@ -343,7 +326,6 @@ export function registerProject(
     byPath.path = input.dir
     byPath.id = input.id
     byPath.lastOpenedAt = at
-    named(byPath)
     writeRegistry(registry, home)
     return { entry: byPath, action: "rekeyed" }
   }
@@ -358,7 +340,6 @@ export function registerProject(
     ...(isHome ? { name: "Home" } : {}),
     lastOpenedAt: at,
   }
-  named(entry)
   registry.projects.push(entry)
   writeRegistry(registry, home)
   return { entry, action: "created" }
@@ -608,18 +589,13 @@ export function findByPathCached(path: string, home = homedir()): RegistryEntry 
 }
 
 /**
- * What a project is called: the operator's rename, else what it calls itself (`detectedName`), else its
- * folder's name. The ONE rule, read by every surface that names a project (the grid's card, a tenant's
- * Project, the board), because a rename in place changes only the registry: a copy of the name taken when
- * a tenant opened kept the old one on the board until Frizz restarted (2026-11-30).
+ * What a project is called: the operator's rename, else its folder's name. The ONE rule, read by every
+ * surface that names a project (the grid's card, a tenant's Project, the board), because a rename in
+ * place changes only the registry: a copy of the name taken when a tenant opened kept the old one on
+ * the board until Frizz restarted (2026-11-30).
  */
-export function registryDisplayName(entry: Pick<RegistryEntry, "name" | "detectedName" | "path">): string {
-  return entry.name ?? defaultDisplayName(entry)
-}
-
-/** What the project is called with no rename: the name it gives itself, else its folder's. */
-export function defaultDisplayName(entry: Pick<RegistryEntry, "detectedName" | "path">): string {
-  return entry.detectedName ?? (basename(entry.path) || entry.path)
+export function registryDisplayName(entry: Pick<RegistryEntry, "name" | "path">): string {
+  return entry.name ?? (basename(entry.path) || entry.path)
 }
 
 export function findBySlug(slug: string, home = homedir()): RegistryEntry | undefined {
