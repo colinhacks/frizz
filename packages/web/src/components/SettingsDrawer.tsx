@@ -15,6 +15,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { UsageCard } from "./UsageCard.tsx"
+import { navigate } from "../lib/navigation.ts"
 import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
@@ -431,7 +432,7 @@ const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = 
   closed: { dot: "bg-danger-fill", word: "Disconnected" },
 }
 
-/** The phone's Status group: the connection, then Frizz's version and its update. */
+/** The phone's Status group: the connection, then Frizz's version and its update. Quota is its own Usage group. */
 function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
   const supervisor = useSupervisorStatus()
   const version = supervisor.data?.version
@@ -480,7 +481,7 @@ function ConnectionRow() {
       leading={<ConnectionMark dot={conn.dot} />}
       label={label}
       description={description}
-      control={connection === "closed" ? <SettingsAction phone data="data-connection-reload" onClick={() => location.reload()}>Reload</SettingsAction> : undefined}
+      control={connection === "closed" ? <SettingsAction phone data="data-connection-reload" onClick={() => navigate(null, { reason: "the phone's Settings asked to reconnect" })}>Reload</SettingsAction> : undefined}
     />
   )
 }
