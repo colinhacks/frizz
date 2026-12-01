@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react"
+import { Fragment, useEffect, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ChevronRight, Loader2 } from "lucide-react"
 import type { OpencodeUsage, ProviderAuth, ProviderQuota, QuotaWindow } from "@frizz/shared"
@@ -6,7 +6,7 @@ import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
 import { HEALTHY_MIN } from "../lib/quotaGauge.ts"
 import {
-  antigravityQuery, authQuery, lastUsedIn, opencodeQuery, quotaQuery, rememberUse, usageProviderOf, usageProviders,
+  antigravityQuery, authQuery, lastUsedIn, mergeUse, opencodeQuery, quotaQuery, rememberUse, usageProviderOf, usageProviders,
   USAGE_LABEL, type UsageProvider,
 } from "../lib/usage.ts"
 import { ProviderMark } from "./ProviderMark.tsx"
@@ -68,7 +68,9 @@ export function UsageCard({ phone, lead, reading, rechecking }: {
 }) {
   const scale = phone ? PHONE : DESKTOP
   const threads = useBoardThreads()
-  const lastUsed = useMemo(() => rememberUse(lastUsedIn(threads)), [threads])
+  const seen = useMemo(() => lastUsedIn(threads), [threads])
+  const lastUsed = useMemo(() => mergeUse(seen), [seen])
+  useEffect(() => rememberUse(seen), [seen])
   const preferences = useQuery({ queryKey: ["dispatchPreferencesGet"], queryFn: () => rpc.dispatchPreferencesGet() })
   const prefs = preferences.data
   const defaultProvider = prefs ? usageProviderOf(prefs.backend, prefs.backend === "acp" ? prefs.acp?.model : undefined) : undefined
@@ -162,6 +164,11 @@ function LimitsBlock({ provider, quota, signedIn, email, reading, fetching, scal
             </Fragment>
           )
         })}
+        {/* The server's word on how fresh this reading is ("Could not refresh · last updated 12m ago", "From
+            the last local session — sign-in state unconfirmed"): after an account switch it is the only sign
+            that the numbers above may be someone else's. It changes when the freshness does, not when a
+            reading lands. */}
+        {quota.detail && <li data-quota-detail="" className={`truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail}</li>}
       </ul>
     )
   }

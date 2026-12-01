@@ -47,3 +47,29 @@ test("a device that has seen nothing yet shows what it is signed in to rather th
   assert.deepEqual(shown, ["claude"])
   assert.deepEqual(folded, [])
 })
+
+test("the kept sign-in state is the card's placeholder, never the cache entry the new-thread gate reads", async () => {
+  const { QueryClient, QueryObserver } = await import("@tanstack/react-query")
+  const { authQuery } = await import("./usage.ts")
+  const { forgetUsage } = await import("./usageKept.ts")
+  const store = new Map<string, string>()
+  const globals = globalThis as { localStorage?: unknown }
+  const previous = globals.localStorage
+  globals.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
+  forgetUsage()
+  store.set("frizz.usage.v1", JSON.stringify({ auth: { at: Date.now() - DAY, value: { claude: "authed", codex: "signed-out", emails: {} } } }))
+  const client = new QueryClient()
+  try {
+    // A read that never answers: what the card draws meanwhile is the kept snapshot.
+    const observer = new QueryObserver<AuthSnapshot, Error, AuthSnapshot, AuthSnapshot, readonly ["authStatus"]>(client, { ...authQuery(), queryFn: () => new Promise<AuthSnapshot>(() => {}) })
+    const off = observer.subscribe(() => {})
+    assert.equal(observer.getCurrentResult().data?.codex, "signed-out", "the card opens on the kept sign-in state")
+    assert.equal(observer.getCurrentResult().isPlaceholderData, true)
+    assert.equal(client.getQueryData(["authStatus"]), undefined, "the shared entry holds only what this page has read")
+    off()
+  } finally {
+    client.clear()
+    forgetUsage()
+    globals.localStorage = previous
+  }
+})

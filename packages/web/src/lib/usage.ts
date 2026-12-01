@@ -1,6 +1,9 @@
 import { acpAgentIdFromModel, type AuthSnapshot, type OpencodeUsage, type ProviderQuota, type QuotaSnapshot } from "@frizz/shared"
 import type { QueryClient } from "@tanstack/react-query"
 import { rpc } from "../api/rpc.ts"
+import { keepUsage, keptUsage, type Kept, type KeptUsage, type LastUsed, type UsageProviderKey } from "./usageKept.ts"
+
+export type { LastUsed } from "./usageKept.ts"
 
 // WHICH PROVIDERS THE USAGE CARD SHOWS, AND WHAT IT SHOWS BEFORE THE FIRST READING (2026-12-01).
 //
@@ -17,14 +20,15 @@ import { rpc } from "../api/rpc.ts"
 // provider: the readings are the machine's, whichever board is showing.
 //
 // NOTHING MOVES WHEN A READING ARRIVES. Every reading the card draws is kept on the device as it lands, and
-// a query starts from the kept one (`initialData`, dated so it is refetched at once), so the card opens at
+// a query starts from the kept one (`initialData`, dated so it is refetched at once; the sign-in state only as
+// a placeholder, see authQuery), so the card opens at
 // its full height with the last numbers and the fresh ones replace them in place. A provider with no kept
 // reading draws a placeholder of the same shape. Opening Settings on a phone used to be the first thing
 // to ask for a reading at all, and a Codex read can start a `codex app-server`, so the list grew a second
 // later (the maintainer, 2026-12-01: "it used to layout shift even harder due to the usage section
 // loading").
 
-export type UsageProvider = "claude" | "codex" | "antigravity" | "opencode"
+export type UsageProvider = UsageProviderKey
 
 /** The order blocks are drawn in, whichever one the surface puts first. Fixed, so a provider becoming
  *  used adds a block and never reorders the ones already there. */
@@ -44,7 +48,6 @@ export function usageProviderOf(backend: string | null | undefined, model?: stri
   return undefined
 }
 
-export type LastUsed = Partial<Record<UsageProvider, number>>
 
 interface ThreadLike { backend?: string | null; model?: string | null; lastActivityAt?: string; spawnedAt?: string }
 
@@ -83,59 +86,31 @@ export function usageProviders({ lastUsed, defaultProvider, auth, lead, now }: {
   return { shown, folded: signedIn.filter((p) => !used.has(p)) }
 }
 
-// ---- kept on the device ---------------------------------------------------------------------------------
-
-const KEY = "frizz.usage.v1"
-
-interface Kept<T> { at: number; value: T }
-interface Saved {
-  quota?: Kept<QuotaSnapshot>
-  auth?: Kept<AuthSnapshot>
-  antigravity?: Kept<ProviderQuota>
-  /** Kept with the local day it was read on: "today" means nothing on another day. */
-  opencode?: Kept<OpencodeUsage> & { day: string }
-  lastUsed?: LastUsed
-}
-
-function load(): Saved {
-  try {
-    const raw = localStorage.getItem(KEY)
-    const parsed = raw ? JSON.parse(raw) : undefined
-    return parsed && typeof parsed === "object" ? parsed as Saved : {}
-  } catch {
-    return {}
-  }
-}
-
-function save(change: (saved: Saved) => Saved): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(change(load())))
-  } catch {
-    // A private window or a full quota keeps nothing; the card then starts from its placeholder.
-  }
-}
+// ---- kept on the device (lib/usageKept.ts) --------------------------------------------------------------
 
 function localDay(ms: number): string {
   const d = new Date(ms)
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
 }
 
-/** Provider use as this device last knew it, merged with what a board now shows. Written back only when it
- *  moves a provider's date forward, which a board does a few times a day. */
-export function rememberUse(fresh: LastUsed): LastUsed {
-  const kept = load().lastUsed ?? {}
-  const merged: LastUsed = { ...kept }
-  let moved = false
+/** Provider use as this device last knew it, merged with what a board now shows. Pure: rememberUse writes. */
+export function mergeUse(fresh: LastUsed): LastUsed {
+  const merged: LastUsed = { ...keptUsage().lastUsed }
   for (const p of USAGE_ORDER) {
     const at = fresh[p]
-    if (at && at > (merged[p] ?? 0)) { merged[p] = at; moved = true }
+    if (at && at > (merged[p] ?? 0)) merged[p] = at
   }
-  if (moved) save((s) => ({ ...s, lastUsed: merged }))
   return merged
 }
 
-function kept<T>(pick: (s: Saved) => Kept<T> | undefined, maxAgeMs: number): Kept<T> | undefined {
-  const k = pick(load())
+/** Writes the merge back, only when it moves a provider's date forward, which a board does a few times a day. */
+export function rememberUse(fresh: LastUsed): void {
+  const kept = keptUsage().lastUsed ?? {}
+  if (USAGE_ORDER.some((p) => (fresh[p] ?? 0) > (kept[p] ?? 0))) keepUsage((s) => ({ ...s, lastUsed: mergeUse(fresh) }))
+}
+
+function kept<T>(pick: (s: KeptUsage) => Kept<T> | undefined, maxAgeMs: number): Kept<T> | undefined {
+  const k = pick(keptUsage())
   return k && Date.now() - k.at < maxAgeMs ? k : undefined
 }
 
@@ -151,9 +126,10 @@ export function deadline(ms: number, signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
 }
 
-/** A query's options, starting from the device's kept reading, which is dated so it is refetched at once. */
-function fromKept<T>(k: Kept<T> | undefined) {
-  return { initialData: k?.value, initialDataUpdatedAt: k?.at }
+/** A query's options, starting from the device's kept reading, which is dated so it is refetched at once.
+ *  Getters, so the kept entry is read only when the query's cache entry is created, not on every render. */
+function fromKept<T>(pick: () => Kept<T> | undefined) {
+  return { initialData: () => pick()?.value, initialDataUpdatedAt: () => pick()?.at }
 }
 
 export function quotaQuery() {
@@ -164,24 +140,30 @@ export function quotaQuery() {
       keepQuota(value)
       return value
     },
-    ...fromKept(kept((s) => s.quota, KEPT_QUOTA_MS)),
+    ...fromKept(() => kept((s) => s.quota, KEPT_QUOTA_MS)),
   }
 }
 
 /** Also called by a forced recheck, whose answer is written into the cache by hand. */
 export function keepQuota(value: QuotaSnapshot): void {
-  save((s) => ({ ...s, quota: { at: Date.now(), value } }))
+  keepUsage((s) => ({ ...s, quota: { at: Date.now(), value } }))
 }
 
-export function authQuery() {
+/**
+ * The sign-in state. Its kept copy is a PLACEHOLDER, drawn by the observer that asks for it and never written
+ * into the cache: the new-thread gate reads the same entry (useDispatchProfile), and a kept "signed-out" from
+ * weeks ago would send a signed-in user to the sign-in modal until the fresh read landed. The gate's own
+ * promise is that a stale snapshot can never trap a logged-in user.
+ */
+export function authQuery({ kept: withKept = true }: { kept?: boolean } = {}) {
   return {
     queryKey: ["authStatus"] as const,
     queryFn: async ({ signal }: { signal?: AbortSignal }) => {
       const value = await rpc.authStatus(undefined, { signal: deadline(POLL_TIMEOUT_MS, signal) })
-      save((s) => ({ ...s, auth: { at: Date.now(), value } }))
+      keepUsage((s) => ({ ...s, auth: { at: Date.now(), value } }))
       return value
     },
-    ...fromKept(kept((s) => s.auth, RECENT_MS)),
+    ...(withKept ? { placeholderData: () => kept((s) => s.auth, RECENT_MS)?.value } : {}),
   }
 }
 
@@ -193,16 +175,15 @@ export function antigravityQuery() {
       keepAntigravity(value)
       return value
     },
-    ...fromKept(kept((s) => s.antigravity, KEPT_QUOTA_MS)),
+    ...fromKept(() => kept((s) => s.antigravity, KEPT_QUOTA_MS)),
   }
 }
 
 export function keepAntigravity(value: ProviderQuota): void {
-  save((s) => ({ ...s, antigravity: { at: Date.now(), value } }))
+  keepUsage((s) => ({ ...s, antigravity: { at: Date.now(), value } }))
 }
 
 export function opencodeQuery() {
-  const k = load().opencode
   return {
     queryKey: ["opencodeUsage"] as const,
     queryFn: async ({ signal }: { signal?: AbortSignal }) => {
@@ -210,13 +191,16 @@ export function opencodeQuery() {
       keepOpencode(value)
       return value
     },
-    ...fromKept(k && k.day === localDay(Date.now()) ? k : undefined),
+    ...fromKept(() => {
+      const k = keptUsage().opencode
+      return k && k.day === localDay(Date.now()) ? k : undefined
+    }),
   }
 }
 
 export function keepOpencode(value: OpencodeUsage): void {
   const at = Date.now()
-  save((s) => ({ ...s, opencode: { at, day: localDay(at), value } }))
+  keepUsage((s) => ({ ...s, opencode: { at, day: localDay(at), value } }))
 }
 
 /**
@@ -226,6 +210,7 @@ export function keepOpencode(value: OpencodeUsage): void {
  */
 export function prefetchUsage(client: QueryClient): void {
   void client.prefetchQuery({ ...quotaQuery(), staleTime: 10_000 })
-  void client.prefetchQuery({ ...authQuery(), staleTime: 30_000 })
-  if (Date.now() - (load().lastUsed?.opencode ?? 0) < RECENT_MS) void client.prefetchQuery({ ...opencodeQuery(), staleTime: 10_000 })
+  // Fetched, never seeded: the sign-in entry holds only what this page has read (see authQuery).
+  void client.prefetchQuery({ ...authQuery({ kept: false }), staleTime: 30_000 })
+  if (Date.now() - (keptUsage().lastUsed?.opencode ?? 0) < RECENT_MS) void client.prefetchQuery({ ...opencodeQuery(), staleTime: 10_000 })
 }
