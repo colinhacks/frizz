@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
+import { AlarmClock, Check, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
 import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
@@ -34,7 +34,7 @@ import { keyProject } from "../lib/threadKey.ts"
 import { useAntigravityModels } from "../hooks/useAntigravityModels.ts"
 import { contextLine, displayUrl, isLoopbackUrl } from "../lib/mobileThread.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
-import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
+import { MobileBottomSheet, SheetPageTitle } from "./MobileBottomSheet.tsx"
 import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
@@ -255,7 +255,7 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
   }
   return (
     <div data-thread-actions-snooze>
-      <SubTitle back={back}>Snooze</SubTitle>
+      <SheetPageTitle back={back}>Snooze</SheetPageTitle>
       {snoozedUntil && <p className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until {formatSnoozeWake(snoozedUntil).replace(/^(Today|Tomorrow)/, (d) => d.toLowerCase())}</p>}
       {SNOOZE_PRESETS.map((preset) => (
         <ActionRow
@@ -295,7 +295,7 @@ function CustomSnoozeView({ thread, back, dismiss }: { thread: ThreadView; back:
   }
   return (
     <form data-thread-actions-snooze-custom className="flex flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
-      <SubTitle back={back}>Custom snooze</SubTitle>
+      <SheetPageTitle back={back}>Custom snooze</SheetPageTitle>
       <div className="flex flex-col gap-2 px-[18px]">
         <label htmlFor={timeId} className="text-[13px] font-medium text-muted">Wake at this local time</label>
         {/* 16px: iOS zooms the page into any field set smaller. */}
@@ -345,7 +345,7 @@ function CustomSnoozeView({ thread, back, dismiss }: { thread: ThreadView; back:
 function GoalView({ thread, back }: { thread: ThreadView; back: () => void }) {
   return (
     <div data-thread-actions-goal>
-      <SubTitle back={back}>Goal</SubTitle>
+      <SheetPageTitle back={back}>Goal</SheetPageTitle>
       {/* The panel is drawn at the desktop popover's 11–12px scale; the phone reads at 13–16. The fields go
           to 16px because iOS zooms the whole page into any field set smaller. */}
       <div className="px-[18px] text-[13.5px] leading-relaxed text-fg [&_input]:!text-[16px] [&_textarea]:!min-h-[6rem] [&_textarea]:!text-[16px] [&_textarea]:!leading-[22px]">
@@ -365,7 +365,7 @@ function GoalView({ thread, back }: { thread: ThreadView; back: () => void }) {
 function TodosSheetView({ thread, back }: { thread: ThreadView; back: () => void }) {
   return (
     <div data-thread-actions-todos>
-      <SubTitle back={back} count={(thread.humanTodos ?? []).filter((todo) => !todo.done).length}>To-do</SubTitle>
+      <SheetPageTitle back={back} count={(thread.humanTodos ?? []).filter((todo) => !todo.done).length}>To-do</SheetPageTitle>
       <div className="px-[18px] pb-3 text-[14px] leading-[21px]"><HumanTodoList thread={thread} sends /></div>
     </div>
   )
@@ -376,7 +376,7 @@ function FilesView({ thread, back, dismiss }: { thread: ThreadView; back?: () =>
   return (
     <div data-thread-actions-files>
       {back ? (
-        <SubTitle back={back} count={links.length}>Files and links</SubTitle>
+        <SheetPageTitle back={back} count={links.length}>Files and links</SheetPageTitle>
       ) : (
         <SheetTitle count={links.length}>Files and links</SheetTitle>
       )}
@@ -463,7 +463,7 @@ function RenameView({ thread, back, dismiss }: { thread: ThreadView; back: () =>
   }
   return (
     <form data-thread-actions-rename onSubmit={(event) => { event.preventDefault(); commit() }}>
-      <SubTitle back={back}>Rename</SubTitle>
+      <SheetPageTitle back={back}>Rename</SheetPageTitle>
       <div className="flex flex-col gap-3 px-[18px]">
         <input
           ref={input}
@@ -579,14 +579,3 @@ function SheetTitle({ children, count }: { children: ReactNode; count?: number }
   )
 }
 
-function SubTitle({ children, back, count }: { children: ReactNode; back: () => void; count?: number }) {
-  return (
-    <div className="flex items-center gap-0.5 pb-1 pl-[6px] pr-[18px]">
-      <button type="button" aria-label="Back" onClick={back} className="flex size-11 shrink-0 items-center justify-center rounded-full text-fg/85 outline-none active:bg-hover focus-visible:bg-hover">
-        <ChevronLeft size={21} />
-      </button>
-      <span data-thread-actions-title className="min-w-0 flex-1 truncate text-[16px] font-semibold leading-[22px]">{children}</span>
-      {count !== undefined && <span className="shrink-0 text-[12.5px] text-muted">{count}</span>}
-    </div>
-  )
-}
