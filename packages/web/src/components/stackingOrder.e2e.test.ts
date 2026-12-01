@@ -18,7 +18,7 @@ import test, { after, before } from "node:test"
 //   nub scripts/adhoc-stack.mjs --port=47393 --also-project=/abs/throwaway-repo > stack.log 2>&1
 //   nub scripts/seed-console-bands.mjs --home=<home> --project=<launcher.id>=<launcher.dir> \
 //     --project=<tenants[0].id>=<tenants[0].dir> --done=2,2
-//   FRIZZ_STACKING_E2E_URL=<url from stack.log> nub run test packages/web/src/components/stackingOrder.e2e.test.ts
+//   FRIZZ_STACKING_E2E_URL=<the json line's "url", not "gridUrl"> nub run test packages/web/src/components/stackingOrder.e2e.test.ts
 // Nothing here can start a worker: the sign-in modal is opened by the `/login` alias, which dispatches
 // nothing, and the credential check behind its Retry is answered "signed out" in the browser. The skills
 // list is answered there too, since a simulated thread has no live session to list them. The rail
@@ -32,6 +32,10 @@ type Page = Awaited<ReturnType<Browser["newPage"]>>
 let browser: Browser | undefined
 before(async () => {
   if (!url) return
+  // The launcher's BOARD, never the grid: with a second project registered, the bare origin is the
+  // projects grid, with no prompt box and no gear at its rail's foot, and the sign-in and rail tests fail on
+  // selectors that are fine (2026-12-01, a run handed the json line's "gridUrl").
+  assert.match(new URL(url).pathname, /^\/project\/[^/]+$/, `FRIZZ_STACKING_E2E_URL must be a board, /project/<slug>, got ${url}`)
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   browser = await launchHeadless({ protocolTimeout: 60_000 })
 })
