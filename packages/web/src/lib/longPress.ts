@@ -25,8 +25,9 @@ const HOLD_STYLES = ["-webkit-user-select", "user-select", "-webkit-touch-callou
 
 let releaseHold: (() => void) | null = null
 
-/** Make the page unselectable until the finger that just landed lifts. Exported for its test. */
-export function holdPage(doc: Document = document): () => void {
+/** Make the page unselectable until the finger that just landed lifts. */
+function holdPage(): () => void {
+  const doc = document
   releaseHold?.()
   const root = doc.documentElement
   const saved = HOLD_STYLES.map((name) => root.style.getPropertyValue(name))
