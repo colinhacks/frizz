@@ -1,8 +1,9 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { canInterruptAndSend, isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter, shouldSubmitStagedEnter, type ComposerKeyboardEvent } from "./composerKeyboard.ts"
+import { boxKey, canInterruptAndSend, isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter, shouldSubmitStagedEnter, type BoxKeyboardEvent } from "./composerKeyboard.ts"
+import { isTouchPrimary, TOUCH_QUERY } from "./touch.ts"
 
-function key(overrides: Partial<ComposerKeyboardEvent> = {}): ComposerKeyboardEvent {
+function key(overrides: Partial<BoxKeyboardEvent> = {}): BoxKeyboardEvent {
   return {
     key: "Enter",
     altKey: false,
@@ -10,6 +11,7 @@ function key(overrides: Partial<ComposerKeyboardEvent> = {}): ComposerKeyboardEv
     metaKey: false,
     shiftKey: false,
     isComposing: false,
+    multiline: true,
     ...overrides,
   }
 }
@@ -20,6 +22,52 @@ function key(overrides: Partial<ComposerKeyboardEvent> = {}): ComposerKeyboardEv
 test("composer submits only a plain Enter when sending is allowed", () => {
   assert.equal(shouldSubmitComposerEnter(key(), true), true)
   assert.equal(shouldSubmitComposerEnter(key(), false), false, "empty, disabled, or busy composers leave Enter untouched")
+})
+
+// ON A TOUCH SCREEN a textarea's Return is the newline, whichever box it is, and nothing else changes.
+test("on a touch screen Return is a newline in every multi-line box, and the forced chord still sends", () => {
+  const boxes = [(e: BoxKeyboardEvent, touch: boolean) => shouldSubmitComposerEnter(e, true, touch), shouldSubmitStagedEnter]
+  for (const sends of boxes) {
+    assert.equal(sends(key(), true), false, "a phone's Return inserts a newline")
+    assert.equal(sends(key(), false), true, "a desktop's sends")
+    assert.equal(sends(key({ multiline: false }), true), true, "a one-line input, a ticked box and a picked option keep Enter as the send")
+  }
+  assert.equal(shouldInterruptSubmitComposerEnter(key({ metaKey: true }), true), true, "an iPad's ⌘-Enter still sends")
+  assert.equal(shouldSubmitStagedEnter(key({ metaKey: true }), true), true)
+  assert.equal(shouldSubmitStagedEnter(key({ ctrlKey: true }), true), true)
+})
+
+test("what box a key was typed in is read off the element, from a DOM or a React event", () => {
+  const at = (tagName: string) => ({ key: "Enter", altKey: false, ctrlKey: false, metaKey: false, shiftKey: true, isComposing: false, keyCode: 13, target: { tagName } }) as unknown as KeyboardEvent
+  assert.deepEqual(boxKey(at("TEXTAREA")), key({ shiftKey: true, keyCode: 13 }))
+  assert.equal(boxKey(at("INPUT")).multiline, false)
+  assert.equal(boxKey(at("BUTTON")).multiline, false)
+  // React's event carries no isComposing of its own: it is the native one's.
+  const react = { nativeEvent: { ...at("TEXTAREA"), isComposing: true } } as unknown as Parameters<typeof boxKey>[0]
+  assert.equal(boxKey(react).isComposing, true)
+  assert.equal(boxKey(react).multiline, true)
+})
+
+test("the touch read is the primary pointer's, taken at the keypress", () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const stub = (matches: boolean) => Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { matchMedia: (query: string) => ({ matches: matches && query === TOUCH_QUERY }) },
+  })
+  try {
+    stub(true)
+    assert.equal(isTouchPrimary(), true)
+    assert.equal(shouldSubmitComposerEnter(key(), true), false)
+    assert.equal(shouldSubmitStagedEnter(key()), false)
+    stub(false)
+    assert.equal(isTouchPrimary(), false)
+    assert.equal(shouldSubmitComposerEnter(key(), true), true)
+    assert.equal(shouldSubmitStagedEnter(key()), true)
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "window", saved)
+    else delete (globalThis as { window?: unknown }).window
+  }
+  assert.equal(isTouchPrimary(), false, "no window, no touch screen")
 })
 
 test("composer Shift/Option-Enter preserve the textarea newline default", () => {

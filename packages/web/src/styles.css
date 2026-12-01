@@ -28,9 +28,12 @@
   }
 }
 
-/* THE PHONE SHELL'S VARIANT. `phone:` is true exactly where `useIsMobile()` is (lib/mobile.ts, whose
-   header has the reasoning): a window at most 700px wide, or a touch screen at most 500px tall, which is
-   a phone held sideways. Change the two together.
+/* THE PHONE SHELL'S VARIANT, the narrowest rung of the layout ladder (the `@theme` below has the rest).
+   `phone:` is true exactly where `useIsMobile()` is (lib/mobile.ts, whose header has the reasoning): a
+   window at most 700px wide, or a touch screen at most 500px tall, which is a phone held sideways. It is
+   a custom variant rather than a `--breakpoint-*` because no one width says "a phone on its side", and its
+   query is spelled out because a media query cannot read a variable: it is PHONE_QUERY in
+   lib/breakpoints.ts, and mobile.guard.test.ts fails when the two differ.
    NO CLASS SPELLS THE WIDTH ITSELF. Until 2026-11-19 every phone rule was `max-[700px]:`, and a phone on
    its side is 844 to 956px wide, so each of them missed it along with the shell: it drew the desktop's
    rail, sidebar and pane in 393px of height, with room for two queue rows. mobile.guard.test.ts refuses
@@ -43,19 +46,37 @@
 
 /* Dense orchestration surface; system sans-serif, 13px base. */
 @theme {
-  /* WHERE /full BECOMES TWO COLUMNS — the `split:` variant, used only by StandaloneThreadPage.
-     Below it the page is ONE thread column at the drawer's own width; at and above it the 50/50 rule
+  /* THE LAYOUT LADDER: every width the page's layout changes at, by what the band IS, so no class spells
+     a raw width. Each value is the FIRST width of its band: Tailwind turns `--breakpoint-columns: 800px`
+     into `columns:` (`width >= 800px`) and `max-columns:` (`width < 800px`). Narrowest first:
+
+       phone:         ≤ 700px, or a touch screen ≤ 500px tall: the phone shell (the variant above)
+       max-columns:   < 800px: STACKED, the sidebar a block above the workpane, and no project rail
+       columns:       ≥ 800px: the sidebar and the workpane side by side
+       split:         ≥ 1200px: /full is two columns, and a file click opens beside the thread
+       wide:          ≥ 1360px: the board's pane is three columns (no class uses it yet; the pane asks
+                      usePaneWide)
+
+     `header-row` is a sheet's width, not the page's: a drawer's header holds on one row from 640px up
+     and wraps below it (`max-header-row:`, lib/threadHeaderLayout.ts).
+
+     lib/breakpoints.ts holds the same numbers for the `matchMedia` calls that must agree with a class,
+     with the reasoning behind each, and breakpoints.guard.test.ts fails when this block and that module
+     disagree. Every value here is one a class used before it had a name (`max-[800px]:`,
+     `max-[640px]:`, and `split:` since 2026-08-30), at the same pixel, so naming them moved nothing.
+     Tailwind's `sm`/`md`/`xl` are rem and stay what they are: they are not part of this ladder.
+
+     SPLIT: below it /full is ONE thread column at the drawer's own width; at and above it the 50/50 rule
      takes over (the thread column and the file pane are each a pure function of the page width, so
-     opening a file resizes nothing).
-     1200 is the width the maintainer specified the split AT — "600px of content, and then the file
-     takes up 600px" on a 1200px screen (2026-08-30) — and putting the switch exactly there is what
-     keeps that reading while giving every narrower window a readable transcript. It used to switch at
-     `md` (768), where the thread column collapsed from 720px to 384px on a single pixel of resize and
-     sat beside a 340px rail that usually reads "Nothing running, watched or edited yet".
-     `SPLIT_MIN_PX` in components/StandaloneThreadPage.tsx is the same number for the file-click gate —
-     change them together. They were 768 and 1000 and DISAGREED: between them the rail was on screen
-     while a file click still fell back to the overlay drawer. */
+     opening a file resizes nothing). It is 1200 because that is the width the maintainer specified the
+     split AT — "600px of content, and then the file takes up 600px" on a 1200px screen (2026-08-30),
+     and switching exactly there keeps that reading. It used to switch at `md` (768), where
+     the thread column collapsed from 720px to 384px on a single pixel of resize and sat beside a 340px
+     rail that usually reads "Nothing running, watched or edited yet". */
+  --breakpoint-header-row: 640px;
+  --breakpoint-columns: 800px;
   --breakpoint-split: 1200px;
+  --breakpoint-wide: 1360px;
 
   /* User chat bubble fill — a tick less white than --color-fg so the human's words read as a warm
      off-white card rather than a stark white block, while text (text-bg) stays high-contrast. */
@@ -127,8 +148,8 @@
    `min(720px, 80vw)` or, for settings, a fixed 560px. At 390pt that leaves a 78px sliver of board
    showing down one side and a panel too narrow to read a transcript in.
    `!important` because the width those panels carry is an INLINE style, which no ordinary rule can
-   outrank. The query is `MOBILE_QUERY` in lib/mobile.ts and the `phone:` variant above — change the
-   three together. */
+   outrank. The query is the `phone:` variant's, PHONE_QUERY in lib/breakpoints.ts, and
+   mobile.guard.test.ts fails when they differ. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .frizz-sheet-panel {
     width: 100vw !important;

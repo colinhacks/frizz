@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
 import { Copy, ExternalLink, House, Plus, Settings as SettingsIcon } from "lucide-react"
-import { Link, useLocation, useNavigate } from "react-router"
+import { Link, useLocation } from "react-router"
 import { isGridAddress } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
@@ -29,7 +29,7 @@ import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railReorder.ts"
-import { AddProjectDialog } from "./AddProjectDialog.tsx"
+import { useAddProject } from "./AddProjectDialog.tsx"
 import { homeDirOf } from "./MobileProjectRows.tsx"
 import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./ProjectActions.tsx"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
@@ -81,7 +81,7 @@ import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
  * (2026-11-30, once the rail was on by default; ThreadPane.tsx).
  */
 export const RAIL_WIDTH_CLASS = "w-[57px]"
-export const RAIL_INSET_CLASS = "[--rail-inset:57px] max-[800px]:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
+export const RAIL_INSET_CLASS = "[--rail-inset:57px] max-columns:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
 
 /**
  * A stable hue per project, from its id.
@@ -683,31 +683,12 @@ function useRailCounts(currentSlug: string | undefined, projects: readonly Proje
   return (project) => (project.id === currentId && live ? live : polled.data?.[project.id])
 }
 
-/**
- * Have the server build the folder picker NOW, because the pointer or keyboard focus has reached an
- * "Add a project" control and the click is a moment behind it. On macOS a panel built at the click
- * took 0.8-1.0s to draw — the whole delay the operator saw after pressing the button — and a panel
- * built ahead draws in ~0.09s (server/directory-picker.ts). Shared with the grid's phantom card.
- *
- * At most once every 10s: the server keeps a built panel for a minute and answers a repeat by keeping
- * it, so asking more often only adds requests. A failed ask clears the stamp, so the next hover retries.
- */
-let pickerWarmedAt = 0
-export function warmProjectPicker(): void {
-  const now = Date.now()
-  if (now - pickerWarmedAt < 10_000) return
-  pickerWarmedAt = now
-  rpc.projectPickWarm({}).catch(() => { pickerWarmedAt = 0 })
-}
-
 export function ProjectRail() {
   const queryClient = useQueryClient()
   const { data } = useProjectsList()
   const current = projectSlug()
-  const [adding, setAdding] = useState(false)
-  /** The typed-path dialog, open because the click got no picker, with why (AddProjectDialog.tsx). */
-  const [fallback, setFallback] = useState<{ reason?: string } | null>(null)
-  const navigate = useNavigate()
+  /** The dotted square's press, its panel and its folder browser: the grid's and the phone's too. */
+  const addProject = useAddProject()
   const [drag, setDrag] = useState<DragState | null>(null)
   /** The order the operator is looking at, which leads the server for the whole round trip. */
   const [optimistic, setOptimistic] = useState<ProjectCard[] | null>(null)
@@ -721,25 +702,6 @@ export function ProjectRail() {
   // to it (remote-gate.ts), so the rail's menu would offer nothing that works beyond the links.
   const onContextMenu = useMayChangeProjects() ? openMenu : undefined
   const bandRef = useRef<HTMLDivElement>(null)
-  const pick = useMutation({
-    mutationFn: () => rpc.projectPick({}),
-    onSuccess: (result) => {
-      if (result.kind === "picked") {
-        // The square for what was just added. Without this the rail kept drawing the list it loaded
-        // before the pick — nothing else refetches it, since refetchOnWindowFocus is off app-wide — so
-        // the project you were now looking at had no square, and nothing on the rail was current.
-        void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-        navigate(projectHref(result.project.slug))
-      }
-      // No picker on this machine, none for a page on another machine, or it failed: the typed-path
-      // dialog, here. This sent the operator to the grid until 2026-11-10, where nothing opened (the
-      // grid shows the dialog for its own click only), and `/` is the Console for whoever keeps it.
-      else if (result.kind === "unavailable") setFallback({ reason: result.reason })
-    },
-    // A picker that throws is still a machine without a working picker, as on the grid.
-    onError: (error) => setFallback({ reason: error instanceof Error ? error.message : String(error) }),
-    onSettled: () => setAdding(false),
-  })
   const reorder = useMutation({
     mutationFn: (ids: string[]) => rpc.projectsReorder({ ids }),
     // Hold the operator's arrangement on screen until the refetch that CONFIRMS it has landed.
@@ -892,7 +854,7 @@ export function ProjectRail() {
     <nav
       aria-label="Projects"
       data-project-rail
-      className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col items-center border-r border-border bg-panel/60 py-3 max-[800px]:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
+      className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col items-center border-r border-border bg-panel/60 py-3 max-columns:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
     >
       {/* A HOME GLYPH, not the Frizz mark. Two reasons, and the second is why it stopped being the
           mark: this slot is a destination ("all projects"), and the wordmark said whose app you are
@@ -966,25 +928,27 @@ export function ProjectRail() {
         ))}
       </div>
 
-      <Tooltip side="right" label="Add a project">
-        <button
-          type="button"
-          disabled={adding}
-          onPointerEnter={warmProjectPicker}
-          onFocus={warmProjectPicker}
-          onClick={() => { setAdding(true); pick.mutate() }}
-          aria-label="Add a project"
-          // A DOTTED squircle, matching the project squares' own `rounded-[30%]` so it reads as an empty
-          // slot in the same list rather than a control bolted under it. Dotted and not dashed: at 40px
-          // a dashed border resolves into four long strokes that read as a frame, where dots read as
-          // "nothing here yet" — which is what it is.
-          className={`${RAIL_HIT_ADD} relative mt-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50`}
-        >
-          <Plus size={16} />
-        </button>
-      </Tooltip>
+      {addProject ? (
+        <Tooltip side="right" label="Add a project">
+          <button
+            type="button"
+            disabled={addProject.choosing}
+            onPointerEnter={addProject.warm}
+            onFocus={addProject.warm}
+            onClick={addProject.start}
+            aria-label="Add a project"
+            // A DOTTED squircle, matching the project squares' own `rounded-[30%]` so it reads as an empty
+            // slot in the same list rather than a control bolted under it. Dotted and not dashed: at 40px
+            // a dashed border resolves into four long strokes that read as a frame, where dots read as
+            // "nothing here yet" — which is what it is.
+            className={`${RAIL_HIT_ADD} relative mt-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50`}
+          >
+            <Plus size={16} />
+          </button>
+        </Tooltip>
+      ) : null}
       <RailFoot />
-      {fallback ? <AddProjectDialog reason={fallback.reason} onClose={() => setFallback(null)} /> : null}
+      {addProject?.dialog}
       {menu ? <RailProjectMenu key={menu.key} project={menu.project} x={menu.x} y={menu.y} home={homeDirOf(data)} /> : null}
     </nav>
   )

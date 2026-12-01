@@ -161,18 +161,19 @@ test("the handlers' chords: ⌘\\, j/k and ⌥↑/↓, Enter — and nothing wit
 
 test("the prompt box's entries say what lib/composerKeyboard.ts does with them", () => {
   // The composer's handler is its own (IME, an empty box), so these entries only document it: hold them to it.
+  // The sheet is a keyboard's, so it is read as one: on a touch screen Return is a newline (#94).
   const asEvent = (chord: Chord) => {
     const key = chord.find((part) => !["mod", "shift", "alt"].includes(part))!
-    return { key, metaKey: chord.includes("mod"), ctrlKey: false, altKey: chord.includes("alt"), shiftKey: chord.includes("shift"), isComposing: false }
+    return { key, metaKey: chord.includes("mod"), ctrlKey: false, altKey: chord.includes("alt"), shiftKey: chord.includes("shift"), isComposing: false, multiline: true }
   }
   const send = asEvent(shortcut("send").chords[0]!)
   const newline = asEvent(shortcut("newline").chords[0]!)
   const sendNow = asEvent(shortcut("sendNow").chords[0]!)
-  assert.equal(shouldSubmitComposerEnter(send, true), true, "Enter sends")
-  assert.equal(shouldSubmitComposerEnter(newline, true), false, "Shift-Enter is a new line, not a send")
+  assert.equal(shouldSubmitComposerEnter(send, true, false), true, "Enter sends")
+  assert.equal(shouldSubmitComposerEnter(newline, true, false), false, "Shift-Enter is a new line, not a send")
   assert.equal(shouldInterruptSubmitComposerEnter(newline, true), false)
   assert.equal(shouldInterruptSubmitComposerEnter(sendNow, true), true, "⌘⏎ is the forced send")
-  assert.equal(shouldSubmitComposerEnter(sendNow, true), false, "and not also the ordinary one")
+  assert.equal(shouldSubmitComposerEnter(sendNow, true, false), false, "and not also the ordinary one")
 })
 
 test("rail order is the built-in projects first, then the registry's order", () => {

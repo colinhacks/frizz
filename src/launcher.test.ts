@@ -2312,20 +2312,24 @@ test("waitForWorkspace: a boot that keeps reporting progress outlives the stall 
   const stateDir = mkdtempSync(join(tmpdir(), "frizz-bootprogress-"));
   const port = await freePort();
   try {
-    // Advance the published step every 40ms — well inside the 120ms stall window, indefinitely.
+    // Advance the published step between every two looks, until 700ms on the wait's own clock.
+    let clock = 0;
     let step = 0;
-    const ticking = setInterval(() => {
+    const sleep = async (ms: number) => {
+      clock += ms;
+      if (clock >= 700) return;
       step++;
       writeFileSync(
         join(stateDir, "boot.progress"),
         JSON.stringify({ pid: process.pid, step, phase: `tailer producer ${step * 20}/5000`, at: new Date().toISOString() })
       );
-    }, 40);
-    const waiting = waitForWorkspace(port, { projectId: "p", projectDir: "/p" }, 120, { stateDir });
-    // A flat 120ms deadline would have fired several times over by now.
-    await delay(700);
-    clearInterval(ticking);
-    await assert.rejects(waiting, /stopped making progress/);
+    };
+    await assert.rejects(
+      waitForWorkspace(port, { projectId: "p", projectDir: "/p" }, 120, { stateDir, now: () => clock, sleep }),
+      /stopped making progress/
+    );
+    // A flat 120ms deadline would have fired several times over by then.
+    assert.ok(clock >= 700, `the boot kept its patience while it advanced (gave up at ${clock}ms)`);
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }
@@ -2339,12 +2343,15 @@ test("waitForWorkspace: a boot that STOPS reporting fails inside the stall windo
       join(stateDir, "boot.progress"),
       JSON.stringify({ pid: process.pid, step: 3, phase: "board producer", at: new Date().toISOString() })
     );
-    const started = Date.now();
+    let clock = 0;
+    const sleep = async (ms: number) => {
+      clock += ms;
+    };
     await assert.rejects(
-      waitForWorkspace(port, { projectId: "p", projectDir: "/p" }, 300, { stateDir }),
+      waitForWorkspace(port, { projectId: "p", projectDir: "/p" }, 300, { stateDir, now: () => clock, sleep }),
       /last reported boot step was "board producer"/
     );
-    assert.ok(Date.now() - started < 3_000, "a stalled boot must not be waited out to the hard cap");
+    assert.ok(clock < 600, `a stalled boot must not be waited out to the hard cap (gave up at ${clock}ms)`);
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }
@@ -2353,31 +2360,41 @@ test("waitForWorkspace: a boot that STOPS reporting fails inside the stall windo
 // A first boot on a slow connection downloads several hundred MB before it serves, and giving up on it
 // exited the launcher mid-download (2026-11-15). Time spent downloading is not counted against the hard
 // cap; endless progress anywhere else still is.
+//
+// The wait runs on a clock the test moves, so a busy runner cannot decide it. On the real clock it
+// flaked on CI until 2026-11-30 (colinhacks/frizz#121): a stall in the poll before the first look that
+// saw a download counted against the 500ms cap, and the wait gave up at 526ms.
 test("waitForWorkspace: a boot downloading a runtime outlasts the hard cap; one loading threads does not", async () => {
   for (const downloading of [true, false]) {
     const stateDir = mkdtempSync(join(tmpdir(), "frizz-bootprogress-"));
     const port = await freePort();
+    let clock = 0;
+    let step = 0;
+    let pauses = 0;
+    const publish = () => {
+      step++;
+      const record = downloading
+        ? { pid: process.pid, step, phase: "runtimes", at: new Date().toISOString(), detail: { runtimes: { codex: { label: "0.169.0", state: "downloading", received: step, total: 1_000 } } } }
+        : { pid: process.pid, step, phase: `tailer producer ${step}/100000`, at: new Date().toISOString() };
+      writeFileSync(join(stateDir, "boot.progress"), JSON.stringify(record));
+    };
+    // The boot is publishing before the launcher first looks, as a real one downloading a runtime is.
+    publish();
+    const sleep = async (ms: number) => {
+      clock += ms;
+      // A busy machine blocks the launcher right after its first look, for longer than the whole cap.
+      if (++pauses === 1) clock += 600;
+      // The boot reports progress for three times the hard cap, then goes quiet.
+      if (clock < 1_500) publish();
+    };
     try {
-      let step = 0;
-      const ticking = setInterval(() => {
-        step++;
-        const record = downloading
-          ? { pid: process.pid, step, phase: "runtimes", at: new Date().toISOString(), detail: { runtimes: { codex: { label: "0.169.0", state: "downloading", received: step, total: 1_000 } } } }
-          : { pid: process.pid, step, phase: `tailer producer ${step}/100000`, at: new Date().toISOString() };
-        writeFileSync(join(stateDir, "boot.progress"), JSON.stringify(record));
-      }, 40);
-      const started = Date.now();
-      const waiting = waitForWorkspace(port, { projectId: "p", projectDir: "/p" }, 400, { stateDir, hardTimeoutMs: 500 });
+      const waiting = waitForWorkspace(port, { projectId: "p", projectDir: "/p" }, 400, { stateDir, hardTimeoutMs: 500, now: () => clock, sleep });
       if (downloading) {
-        // Three times the hard cap, still waiting.
-        const outcome = await Promise.race([waiting.then(() => "healthy", () => "gave up"), delay(1_500).then(() => "waiting")]);
-        assert.equal(outcome, "waiting");
-        clearInterval(ticking);
-        await assert.rejects(waiting, /stopped making progress/, "the stall window still closes once the download goes quiet");
+        await assert.rejects(waiting, /stopped making progress/);
+        assert.ok(clock >= 1_500, `the download outlasted three times the cap before going quiet (gave up at ${clock}ms)`);
       } else {
         await assert.rejects(waiting, /did not become healthy/);
-        assert.ok(Date.now() - started < 1_400, "endless progress outside a download is still capped");
-        clearInterval(ticking);
+        assert.ok(clock < 1_000, `endless progress outside a download is still capped (gave up at ${clock}ms)`);
       }
     } finally {
       rmSync(stateDir, { recursive: true, force: true });

@@ -154,7 +154,7 @@ const LONG_TURN = "Run exactly this shell command and wait for it to finish: `sl
 
 try {
   log("building a real artifact…")
-  const artifact = buildFrizzArtifact(SOURCE, join(root, "artifacts"))
+  const artifact = await buildFrizzArtifact(SOURCE, join(root, "artifacts"))
   log("artifact", artifact.digest)
 
   const target = { projectId: randomUUID(), projectDir: PROJECT_DIR, stateDir }

@@ -45,7 +45,7 @@ const waitUntil = async (predicate, label, timeout = 60_000) => {
 try {
   const artifactRoot = defaultArtifactRoot(home)
   console.log("Building the immutable artifact")
-  const artifact = buildFrizzArtifact(source, artifactRoot)
+  const artifact = await buildFrizzArtifact(source, artifactRoot)
   evidence.digest = artifact.digest
   promoteFrizzArtifact(state, artifact.digest, artifactRoot)
   writeCloudConfig({ hostname: "light-mode.invalid", serve: "external", provider: "other" }, home)

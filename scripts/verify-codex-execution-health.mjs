@@ -87,7 +87,7 @@ try {
   staleRpc.close()
   console.log("PASS real Codex child reproduces launchctl 141 with a healthy parent")
 
-  const artifact = buildFrizzArtifact(resolve(import.meta.dirname, ".."), join(root, "artifacts"))
+  const artifact = await buildFrizzArtifact(resolve(import.meta.dirname, ".."), join(root, "artifacts"))
   console.log("Artifact", artifact.digest)
   async function startServer() {
     child = spawn(process.execPath, [join(artifact.runtimeDir, "src", "index.js")], {
