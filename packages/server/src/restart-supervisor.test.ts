@@ -597,11 +597,13 @@ test("an exposed board supplies the Sec-Fetch stamp a LAN browser cannot send", 
     await exposed.listen()
     assert.equal((await proxied(port, "/_frizz/rpc/board", { host: `192.168.1.5:${port}` })).status, 200)
     assert.equal(seen.at(-1)?.["sec-fetch-site"], "same-origin", "a LAN read is vouched for")
+    assert.equal(seen.at(-1)?.["x-frizz-vouched"], "1", "and says so, so the child can ask an RPC read for the board's header")
 
     // Loopback is untouched even on an exposed board: the browser really can stamp that one, so the
     // real signal is forwarded and its absence stays meaningful.
-    await proxied(port, "/_frizz/rpc/board", { host: `127.0.0.1:${port}` })
+    await proxied(port, "/_frizz/rpc/board", { host: `127.0.0.1:${port}`, "x-frizz-vouched": "1" })
     assert.equal(seen.at(-1)?.["sec-fetch-site"], undefined, "loopback keeps the browser's own signal")
+    assert.equal(seen.at(-1)?.["x-frizz-vouched"], undefined, "and a vouch the caller wrote itself is dropped")
 
     // A stamp the caller supplied is never overwritten, in either direction.
     await proxied(port, "/_frizz/rpc/board", { host: `192.168.1.5:${port}`, "sec-fetch-site": "cross-site" })
@@ -1781,14 +1783,14 @@ test("loopback can always list and end sessions, even with no public origin decl
   }
 })
 
-test("the supervisor's own pages refuse to be framed", async () => {
+test("the supervisor's own pages refuse to be framed, or to stay in reach of a page that opened them", async () => {
   const port = await freePort()
   let childPort: number | undefined
   const proxy = new RestartSupervisorProxy({ port, publicOrigin: PUBLIC, childPort: () => childPort, restart: async () => ({ state: "ready" }) })
   try {
     await proxy.listen()
-    const framing = (answer: { headers?: IncomingHttpHeaders }) => [answer.headers?.["x-frame-options"], answer.headers?.["content-security-policy"]]
-    const refused = ["DENY", "frame-ancestors 'none'"]
+    const framing = (answer: { headers?: IncomingHttpHeaders }) => [answer.headers?.["x-frame-options"], answer.headers?.["content-security-policy"], answer.headers?.["cross-origin-opener-policy"]]
+    const refused = ["DENY", "frame-ancestors 'none'", "same-origin"]
     const stranger = await proxied(port, "/", publicVisitor)
     assert.equal(stranger.status, 401)
     assert.deepEqual(framing(stranger), refused, "the sign-in page")

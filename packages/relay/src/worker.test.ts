@@ -347,3 +347,47 @@ test("a woken relay tells the board to close every terminal whose visitor it jus
   assert.equal(visitor.closed?.code, 1012)
   assert.deepEqual(parseFrame(live.sent[0]!), { t: "ws-close", id: "wabc-1" })
 })
+
+for (const method of ["GET", "HEAD"]) {
+  test(`${method}: a sandboxed page's headers reach the visitor unchanged, and the visitor's Origin and Sec-Fetch-Site reach the board`, async () => {
+    // The board refuses the page's own requests by their `Origin: null` and `Sec-Fetch-Site: cross-site`
+    // (server app.ts, restart-supervisor.ts authorityAccepted), so the relay must carry both untouched,
+    // and the page is only safe in the visitor's browser if its sandbox arrives as the board wrote it.
+    const owner = "owner-key"
+    const live = new ListedSocket(1, { role: "board", pubkey: owner, issuedAt: 300 })
+    const board = wokenBoard([live])
+    const sent: Array<[string, string]> = [
+      ["content-type", "text/html; charset=utf-8"],
+      ["content-disposition", "inline; filename*=UTF-8''page.html"],
+      ["x-content-type-options", "nosniff"],
+      ["content-security-policy", "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'"],
+      ["referrer-policy", "no-referrer"],
+      ["cross-origin-opener-policy", "same-origin"],
+      ["cache-control", "private, no-store, no-transform"],
+    ]
+    let seen: Array<[string, string]> = []
+    live.onSend = (data) => {
+      const frame = parseFrame(data) as { t: string; id: string; headers: Array<[string, string]> }
+      if (frame.t !== "req") return
+      seen = frame.headers
+      queueMicrotask(() => board.webSocketMessage(live as unknown as WorkerWebSocket, serializeFrame({
+        t: "res", id: frame.id, status: 200, headers: sent,
+        ...(method === "GET" ? { body: encodeBody(new TextEncoder().encode("<script>1</script>")) } : {}),
+        end: true,
+      })))
+    }
+    const response = await board.fetch(new Request("https://ada.frizz.sh/_frizz/p/local-file?path=%2Fx.html", {
+      method,
+      headers: { [OWNER_HEADER]: owner, origin: "null", "sec-fetch-site": "cross-site" },
+    }))
+    assert.equal(response.status, 200)
+    for (const [name, value] of sent) {
+      if (name === "cache-control") assert.match(response.headers.get(name) ?? "", /no-store/u)
+      else assert.equal(response.headers.get(name), value, name)
+    }
+    const forwarded = new Map(seen.map(([n, v]) => [n.toLowerCase(), v]))
+    assert.equal(forwarded.get("origin"), "null")
+    assert.equal(forwarded.get("sec-fetch-site"), "cross-site")
+  })
+}
+

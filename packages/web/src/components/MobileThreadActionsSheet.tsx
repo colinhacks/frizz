@@ -553,10 +553,15 @@ function ActionRow({ icon, label, value, chevron, trailing, onClick, disabled, d
     <button type="button" data-thread-action={data} disabled={disabled} onClick={onClick} className={ROW_CLASS}>
       <span aria-hidden className="flex w-[19px] shrink-0 items-center justify-center text-muted">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
+      {/* A value and its chevron sit on the value's cap band by the browser's arithmetic, as the phone board's
+          Done row does (MobileBoard): `self-baseline` puts the 15px glyph's box bottom on the baseline and
+          `7.5px − 0.5cap` centres it on the band, so it stays level wherever the row lands as the text snaps
+          to whole pixels. Box-centred, it read ±0.5px as the row moved (2026-11-30). A chevron alone, or one
+          beside a trailing control, has no text to sit on and stays centred. */}
       {(value || chevron || trailing) && (
-        <span className="ml-auto flex shrink-0 items-center gap-1 text-[14px] text-muted">
+        <span className={`ml-auto flex shrink-0 gap-1 text-[14px] text-muted ${value && !trailing ? "items-baseline" : "items-center"}`}>
           {value}
-          {chevron && <ChevronRight size={15} className="text-muted-70" />}
+          {chevron && <ChevronRight size={15} className={value && !trailing ? "shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" : "text-muted-70"} />}
           {trailing}
         </span>
       )}

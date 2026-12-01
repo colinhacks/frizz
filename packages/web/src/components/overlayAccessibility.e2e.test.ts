@@ -210,10 +210,12 @@ test("dialog portals, nested Select Escape, and thread sheets keep their keyboar
   try {
     await page.setViewport({ width: 1440, height: 960, deviceScaleFactor: 1 })
     await page.goto(baseUrl!, { waitUntil: "domcontentloaded" })
-    await page.waitForSelector('button[title="Settings"]')
+    // The gear, wherever it stands: at the rail's foot (the rail is on by default since 2026-11-30), where
+    // a tooltip names it rather than a `title`, or in the status row without the rail.
+    await page.waitForSelector('button[aria-label="Settings"]')
 
     // Open from a real focused control so the close path can prove restoration.
-    await page.focus('button[title="Settings"]')
+    await page.focus('button[aria-label="Settings"]')
     await page.evaluate(async () => {
       const { openNewThread } = await (globalThis as unknown as StoreHandle).frizzOverlayE2eStore()
       openNewThread()
@@ -245,10 +247,10 @@ test("dialog portals, nested Select Escape, and thread sheets keep their keyboar
     assert.ok(await page.$("[role=dialog]"), "opening a portaled picker must leave its parent dialog mounted")
     await dismissMenuThenDialog("Model and effort")
     await page.waitForFunction(
-      () => document.activeElement?.getAttribute("title") === "Settings",
+      () => document.activeElement?.getAttribute("aria-label") === "Settings",
       { polling: 50, timeout: 5_000 },
     )
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("title")), "Settings")
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Settings")
 
     // A cold `?thread=` route must create the thread sheet immediately, labelled and holding focus. On a
     // desktop the sheet is deliberately NON-modal (ThreadSheet: `modal={narrow}`) so the rail beside it

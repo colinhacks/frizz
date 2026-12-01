@@ -229,7 +229,7 @@ export function SubAgentSheet({
             {lifecycle && <div className="flex shrink-0 items-center">{lifecycle}</div>}
           </header>
 
-          <div ref={scrollerRef} className="flex-1 min-h-0 overflow-y-auto">
+          <div data-scroll-view="one" ref={scrollerRef} className="flex-1 min-h-0 overflow-y-auto">
             {unavailable ? (
               <div className="flex h-full items-center justify-center px-8 text-center text-[13px] text-muted">
                 Transcript unavailable (agent completed or cleaned up).
