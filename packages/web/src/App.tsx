@@ -29,7 +29,7 @@ import { CommandPalette } from "./components/CommandPalette.tsx"
 import { StatusListView } from "./components/StatusListView.tsx"
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx"
 import { PageFrame } from "./components/PageFrame.tsx"
-import { FrizzLoader } from "./components/FrizzLoader.tsx"
+import { FrizzLoader, FrizzLoaderExit } from "./components/FrizzLoader.tsx"
 import { ShortcutSheet } from "./components/ShortcutSheet.tsx"
 import { projectHref } from "./lib/base-path.ts"
 import { isAppWindow, useAppWindow } from "./lib/displayMode.ts"
@@ -360,11 +360,9 @@ export function App() {
           workpane until 2026-11-02, and a reload with the sidebar column reserved put it 269px right of
           centre at 1440px (187px at 1000px), and 64px low where the pair stacks, under the reserved
           column's top padding. */}
-      {!board && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
-          <FrizzLoader label="Loading project" />
-        </div>
-      )}
+      <FrizzLoaderExit show={!board} className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
+        <FrizzLoader label="Loading project" />
+      </FrizzLoaderExit>
         </>
       )}
 

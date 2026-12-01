@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState, type ComponentType, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { store } from "../store.ts"
-import { FrizzLoader } from "./FrizzLoader.tsx"
+import { FrizzLoader, ThreadLoader } from "./FrizzLoader.tsx"
 import { lazyModule } from "../lib/lazyModule.ts"
 
 // THE THREAD'S SURFACES LOAD AFTER THE BOARD, not with it.
@@ -72,9 +72,9 @@ function lazySurface<K extends keyof Surfaces>(name: K, fallback: () => ReactNod
   return Surface as unknown as Surfaces[K]
 }
 
-/** The spinner ThreadPane and ThreadSheet draw while a thread's route resolves. */
+/** What ThreadPane and ThreadSheet draw while a thread's chunk is on its way: the thread's loader (FrizzLoader.tsx). */
 function SurfaceSpinner() {
-  return <div className="flex flex-1 items-center justify-center"><span className="block h-5 w-5 animate-spin rounded-full border-2 border-muted/50 border-t-transparent" /></div>
+  return <div className="flex flex-1 items-center justify-center"><ThreadLoader /></div>
 }
 
 /** The board's own loader, as App draws it before the first board snapshot. */

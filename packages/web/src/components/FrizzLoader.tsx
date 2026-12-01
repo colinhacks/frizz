@@ -1,3 +1,4 @@
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { FRIZZ_MARK_PATH, FRIZZ_MARK_STROKE, FRIZZ_MARK_VIEWBOX } from "./frizzMarkPath.ts"
 
 // THE PAGE LOADER: the fff mark WRITING ITSELF, for the wait before a board's first snapshot (App.tsx).
@@ -6,7 +7,16 @@ import { FRIZZ_MARK_PATH, FRIZZ_MARK_STROKE, FRIZZ_MARK_VIEWBOX } from "./frizzM
 // writes it the way it was drawn: in from the left, a held beat on the finished mark, then the pen lifts
 // off the same way and starts again. A faint copy underneath keeps the shape legible mid-stroke.
 // The motion lives in styles.css § The page loader, with its reduced-motion form.
-export function FrizzLoader({ label, size = 96 }: { label: string; size?: number }) {
+//
+// ONE LOADER FOR ALL OF FRIZZ (2026-12-01). The phone board said "Loading…" in muted text and a thread
+// opened on a 20px ring or a 10px one beside "Loading…": three spinners and a line of copy for the same
+// wait. Each is this mark now, at a size for where it stands: BOARD_LOADER_SIZE for a whole board,
+// THREAD_LOADER_SIZE (ThreadLoader) for a thread's column.
+export const BOARD_LOADER_SIZE = 96
+export const PHONE_BOARD_LOADER_SIZE = 64
+export const THREAD_LOADER_SIZE = 40
+
+export function FrizzLoader({ label, size = BOARD_LOADER_SIZE }: { label: string; size?: number }) {
   return (
     <div role="status" aria-label={label} className="frizz-loader" style={{ width: size, height: size }}>
       <svg viewBox={FRIZZ_MARK_VIEWBOX} width={size} height={size} overflow="visible" aria-hidden className="block">
@@ -14,6 +24,44 @@ export function FrizzLoader({ label, size = 96 }: { label: string; size?: number
         {/* pathLength 1 makes the dash pattern a fraction of the stroke, whatever its real length. */}
         <path className="frizz-loader-pen" d={FRIZZ_MARK_PATH} strokeWidth={FRIZZ_MARK_STROKE} pathLength={1} />
       </svg>
+    </div>
+  )
+}
+
+/** A thread's column while its route or transcript is on its way: the pane, the drawer and the full-screen page. */
+export function ThreadLoader() {
+  return <FrizzLoader label="Loading thread" size={THREAD_LOADER_SIZE} />
+}
+
+/** How long a loader takes to fade out once what it waited for has landed. Matches styles.css `.frizz-loader-exit`. */
+const LOADER_EXIT_MS = 160
+
+/**
+ * A loader that FADES OUT rather than vanishing: `children` stays drawn for LOADER_EXIT_MS after `show`
+ * goes false, under a wrapper that fades it from wherever its own fade-in had got to. A board that lands
+ * just after the loader's delay catches it barely visible, so nothing pops either way, and nothing holds
+ * the content back for a minimum display time. The wrapper takes `className` for its placement; draw it
+ * where it overlays the content (absolute or fixed), so the lingering loader never pushes anything.
+ */
+export function FrizzLoaderExit({ show, className, style, children }: {
+  show: boolean
+  className?: string
+  style?: CSSProperties
+  children: ReactNode
+}) {
+  const [mounted, setMounted] = useState(show)
+  useEffect(() => {
+    if (show) {
+      setMounted(true)
+      return
+    }
+    const timer = setTimeout(() => setMounted(false), LOADER_EXIT_MS)
+    return () => clearTimeout(timer)
+  }, [show])
+  if (!show && !mounted) return null
+  return (
+    <div data-frizz-loader-exit={show ? undefined : "leaving"} className={`frizz-loader-exit ${className ?? ""}`} style={style}>
+      {children}
     </div>
   )
 }

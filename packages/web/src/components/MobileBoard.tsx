@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { useSnapshot } from "valtio"
 import { useLocation, useParams } from "react-router"
 import { type UseQueryResult } from "@tanstack/react-query"
@@ -27,6 +27,7 @@ import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
+import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE } from "./FrizzLoader.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, asksLabel, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
@@ -597,6 +598,8 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
         <div
           key={key}
           data-row-motion={key}
+          // Its place in the list, for the stagger of the board's first rows (styles.css `data-board-arriving`).
+          style={{ "--row-i": i } as CSSProperties}
           inert={leaving || undefined}
           ref={(el) => {
             if (el) nodes.current.set(key, el)
@@ -650,10 +653,39 @@ function EmptyStage({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** How long the board's first rows count as arriving: the last row's 245ms delay and its 320ms rise, with room. */
+const BOARD_ARRIVAL_MS = 700
+
+/**
+ * Whether the board's first snapshot landed a moment ago, while this board was drawn waiting for it. Its
+ * rows then arrive (styles.css `data-board-arriving`) instead of cutting in under the loader. A board that
+ * was already loaded when this mounted is not an arrival, and neither is a tab opened later.
+ */
+function useBoardArrival(loaded: boolean): boolean {
+  const waited = useRef(!loaded)
+  const [arriving, setArriving] = useState(false)
+  // A layout effect, so the frame the rows are first painted in already carries the attribute.
+  useLayoutEffect(() => {
+    if (!loaded) {
+      waited.current = true
+      return
+    }
+    if (!waited.current) return
+    waited.current = false
+    setArriving(true)
+  }, [loaded])
+  useEffect(() => {
+    if (!arriving) return
+    const timer = setTimeout(() => setArriving(false), BOARD_ARRIVAL_MS)
+    return () => clearTimeout(timer)
+  }, [arriving])
+  return arriving
+}
+
 function EmptyBand({ label }: { label: string }) {
   return (
     <EmptyStage>
-      <p className="m-0 text-[15px] text-muted">{label}</p>
+      <p data-empty-band className="m-0 text-[15px] text-muted">{label}</p>
     </EmptyStage>
   )
 }
@@ -908,8 +940,12 @@ export function MobileBoard() {
   const onProjects = tab === "projects" && !statusView
   const projectsShown = useRef(false)
   if (onProjects) projectsShown.current = true
-  // The Queue list proper: not a status view, and only once the board has loaded (before then it says Loading…).
+  // The Queue list proper: not a status view, and only once the board has loaded (before then the mark writes itself).
   const onQueue = tab === "queue" && !statusView && !!board
+  // The list waits on the board, so the mark stands in for it: every tab but Projects and a status view,
+  // which wait on their own reads.
+  const boardLoading = !board && !onProjects && !(statusView && !allDone)
+  const arriving = useBoardArrival(!!board)
 
   return (
     // NO VIEWPORT HEIGHT, here or on the list below: a phone page is as tall as what is in it (EmptyStage).
@@ -982,6 +1018,7 @@ export function MobileBoard() {
 
       <div
         data-mobile-board-list={listKey}
+        data-board-arriving={arriving || undefined}
         // `isolate`: the empty queue's aurora paints at -z-10 inside this list, over the page's background
         // and under every row, without ranking against the fixed chrome outside it. No viewport height: the
         // list is as tall as its rows (EmptyStage says why).
@@ -1016,9 +1053,7 @@ export function MobileBoard() {
           <div className="flex min-h-0 flex-1 flex-col">
             <StatusListView status={statusView} />
           </div>
-        ) : !board ? (
-          <EmptyBand label="Loading…" />
-        ) : allDone ? (
+        ) : !board ? null : allDone ? (
           lists.done.length === 0 ? <EmptyBand label="Nothing finished yet." /> : <div><ThreadRows rows={lists.done} list="done" rowProps={rowProps} /></div>
         ) : tab === "working" ? (
           workingRows.length === 0 && lists.done.length === 0 ? (
@@ -1080,6 +1115,17 @@ export function MobileBoard() {
         ) : null}
       </div>
 
+      {/* THE BOARD'S LOADER (FrizzLoader), fixed between the header and the bar like the aurora, so it overlays
+          the list rather than standing in it: it fades out over the rows arriving under it. Lifted by the same
+          48px as an empty list's line (EmptyBand), so the two sit at one height. */}
+      <FrizzLoaderExit
+        show={boardLoading}
+        className="pointer-events-none fixed inset-x-0 flex items-center justify-center pb-24"
+        style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
+      >
+        <FrizzLoader label="Loading project" size={PHONE_BOARD_LOADER_SIZE} />
+      </FrizzLoaderExit>
+
       {/* THE BAR. Fixed to the bottom edge and never moved by a script: no scroll listener hides it, and
           `env(safe-area-inset-bottom)` lifts its slots over the home indicator. Chrome's layer, the header's
           (lib/layers.ts), so a thread drawer, a sheet, Settings and every toast paint over it. Its fill is
@@ -1132,6 +1178,13 @@ function ProjectsTab({ registry, counts, current, onPickCurrent }: {
   current: PhoneScope | undefined
   onPickCurrent: () => void
 }) {
-  if (!registry.data) return <EmptyBand label={registry.error ? `Could not read the project registry: ${String(registry.error)}` : "Loading…"} />
+  if (registry.error && !registry.data) return <EmptyBand label={`Could not read the project registry: ${String(registry.error)}`} />
+  if (!registry.data) {
+    return (
+      <div className="flex flex-1 items-center justify-center pb-24">
+        <FrizzLoader label="Loading projects" size={PHONE_BOARD_LOADER_SIZE} />
+      </div>
+    )
+  }
   return <MobileProjectRows projects={registry.data} home={homeDirOf(registry.data)} counts={counts} current={current} onPickCurrent={onPickCurrent} />
 }
