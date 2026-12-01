@@ -525,6 +525,8 @@ export function MobileUpdateRow() {
           data-mobile-update-row
           disabled={control.busy || control.current || preparing !== undefined}
           aria-busy={control.busy || preparing !== undefined || undefined}
+          // As on the desktop button (RestartActionButton): the download ahead of the restart, told apart from the click in flight.
+          data-preparing={preparing ? "" : undefined}
           onClick={() => void control.run()}
           // Muted, not faded, when inert: opacity would fade the row's rule with its words.
           className={`${MOBILE_ROW} w-full text-left active:bg-hover disabled:text-muted`}

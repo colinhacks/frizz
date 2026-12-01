@@ -424,26 +424,31 @@ test("the rail's panel opens right of the button, its arrow on the glyph, and st
   assert.equal(low.arrowCentre, 200 - g.arrowInset)
 })
 
-// From the click to the reload, the control says the update is under way (2026-12-01). It used to fall
-// back to "Update Frizz" between the accepted POST and the first prepare poll, and read "Frizz is up to
-// date" on the old page once the new build answered, until the reload landed.
+// From the click to the reload, the control says the update is under way (2026-12-01, #128). It used to
+// fall back to "Update Frizz" between the accepted POST and the first prepare poll, and read "Frizz is up
+// to date" on the old page once the new build answered, until the reload landed.
 test("an update stays in flight from the click until the page reloads onto the new build", () => {
   const ready = (artifactDigest: string) => ({ protocol: 1 as const, state: "ready" as const, artifactDigest })
-  const requested = { build: "old" }
-  const base = { busy: false, requested, failed: false, attemptPending: false, status: ready("old") }
+  const base = { busy: false, requested: true, failed: false, attemptPending: false, status: ready("old"), servedBuild: "old" }
   // The POST in the air.
-  assert.equal(updateInFlight({ ...base, busy: true, requested: null }), true)
+  assert.equal(updateInFlight({ ...base, busy: true, requested: false }), true)
   // Accepted, the attempt held against the poll: the stale "ready" and the prepare view alike.
   assert.equal(updateInFlight({ ...base, attemptPending: true }), true)
-  // The new build answers "ready", which is what the page reloads on.
+  // The successor booting, under the overlay.
+  assert.equal(updateInFlight({ ...base, status: { protocol: 1, state: "restarting", artifactDigest: "new" } }), true)
+  // The new build answers "ready", which is what the page reloads on: in the tab that clicked, and in
+  // every other tab, which reloads on the same answer.
   assert.equal(updateInFlight({ ...base, status: ready("new") }), true)
-  // A failure ends it, and so does the old build serving again once the attempt settled.
+  assert.equal(updateInFlight({ ...base, requested: false, status: ready("new") }), true)
+  // A failure ends it, and so does the attempt ending with this page's build still serving.
   assert.equal(updateInFlight({ ...base, attemptPending: true, failed: true }), false)
   assert.equal(updateInFlight({ ...base, status: ready("new"), failed: true }), false)
   assert.equal(updateInFlight(base), false)
-  // Nothing asked from this page, or a launcher that names no build: only the attempt speaks.
-  assert.equal(updateInFlight({ ...base, requested: null, status: ready("new") }), false)
-  assert.equal(updateInFlight({ ...base, requested: { build: null }, status: ready("new") }), false)
-  // The successor booting, under the overlay.
-  assert.equal(updateInFlight({ ...base, status: { protocol: 1, state: "restarting", artifactDigest: "new" } }), true)
+  // Any tab, once the launcher says an update is running, whoever clicked.
+  assert.equal(updateInFlight({ ...base, requested: false, status: { ...ready("old"), preparing: true } }), true)
+  // A tab that clicked nothing has nothing under way until the launcher says so or a new build answers;
+  // neither does a page that has not heard its own build yet.
+  assert.equal(updateInFlight({ ...base, requested: false, attemptPending: true }), false)
+  assert.equal(updateInFlight({ ...base, requested: false, status: { protocol: 1, state: "restarting" } }), false)
+  assert.equal(updateInFlight({ ...base, requested: false, servedBuild: null, status: ready("new") }), false)
 })

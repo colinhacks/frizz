@@ -415,7 +415,7 @@ async function runSupervisor(
                       return;
                     }
                     Object.assign(step, { state, endedAt: now });
-                    // Each step's time in the log (2026-12-01): an update whose build took 16s on a
+                    // Each step's time in the log (2026-12-01, #128): an update whose build took 16s on a
                     // change that replays in 4s left nothing behind to say which step was slow.
                     const startedAt = stepStarts.get(key);
                     if (startedAt !== undefined)
