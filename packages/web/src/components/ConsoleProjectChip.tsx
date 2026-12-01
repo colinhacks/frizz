@@ -1,6 +1,6 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
 import { useMemo, type ReactNode } from "react"
-import { ArrowUpRight, Check, ChevronDown } from "lucide-react"
+import { ArrowUpRight, ChevronDown } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { projectHref } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -8,6 +8,7 @@ import { consoleDispatchProject, pickConsoleDispatchProject, useConsoleDispatchP
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { CheckRow } from "./ui/CheckRow.tsx"
 
 // THE CONSOLE'S NEW-THREAD TARGET: which project a thread started on the Console runs in, and the chip
 // that says so. One hook for every surface that starts a thread there — the sidebar's prompt box
@@ -200,27 +201,23 @@ export function PhoneProjectList({ project, projects, onPick, onClose, bottom }:
         {projects.map((p) => {
           const checked = p.slug === project?.slug
           return (
-            <button
+            <CheckRow
               key={p.id}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              data-console-project-option={p.slug}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
+              checked={checked}
+              data={{ "data-console-project-option": p.slug }}
+              onSelect={() => {
                 onPick(p.slug)
                 onClose()
               }}
-              className={`flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left text-[15.5px] text-fg active:bg-hover ${checked ? "font-semibold" : ""}`}
+              leading={
+                <span className={`flex shrink-0 ${p.stale ? "grayscale" : ""}`}>
+                  <ProjectSquare project={p} size={20} />
+                </span>
+              }
+              className={`text-[15.5px] text-fg ${checked ? "font-semibold" : ""}`}
             >
-              <span className={`flex shrink-0 ${p.stale ? "grayscale" : ""}`}>
-                <ProjectSquare project={p} size={20} />
-              </span>
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              {/* Half a pixel down: `items-center` left the check's ink 0.5px above the name's cap band at a
-                  real 3x and 0.25px at 2x; with it, 0 and 0.25px low (sans, 15.5px, 2026-11-30). */}
-              {checked && <Check aria-hidden size={18} strokeWidth={2.6} className="shrink-0 translate-y-[0.5px]" />}
-            </button>
+              {p.name}
+            </CheckRow>
           )
         })}
       </div>

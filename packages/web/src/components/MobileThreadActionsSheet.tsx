@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, Check, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
+import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
 import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
@@ -38,6 +38,7 @@ import { MobileBottomSheet, SheetPageTitle } from "./MobileBottomSheet.tsx"
 import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
+import { CheckMark } from "./ui/CheckRow.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 
 // THE PHONE'S ⋯ SHEET — everything a thread can do that is not the bottom bar's one verb.
@@ -265,7 +266,7 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
           icon={<AlarmClock size={19} />}
           label={preset.label}
           value={preset.detail}
-          trailing={preset.value === selected ? <Check size={16} className="text-fg/80" /> : <span className="w-4" />}
+          trailing={preset.value === selected ? <CheckMark className="text-fg" /> : <span className="w-[18px]" />}
           onClick={() => pick(preset.value)}
         />
       ))}

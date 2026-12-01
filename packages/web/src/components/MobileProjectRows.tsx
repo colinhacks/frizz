@@ -1,4 +1,4 @@
-import { Check, Plus } from "lucide-react"
+import { Plus } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
@@ -10,6 +10,7 @@ import { HEADER_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { InlineFolderBrowser, useAddProject, type AddProject } from "./AddProjectDialog.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { CheckMark } from "./ui/CheckRow.tsx"
 import { CountBadge } from "./CountBadge.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
@@ -345,7 +346,7 @@ export function AllProjectsFolder({ projects, counts, size }: {
 function CurrentCheck() {
   return (
     <span data-mobile-project-current aria-hidden className="-mr-0.5 flex shrink-0 text-fg">
-      <Check size={18} strokeWidth={2.4} />
+      <CheckMark />
     </span>
   )
 }
