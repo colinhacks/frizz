@@ -59,7 +59,7 @@ export function SettingsRow({
   // Under everything else in the row. A press is hidden from assistive tech: the control itself stays the
   // one thing a keyboard or a screen reader reaches, with its own name. A link is a target of its own and
   // is reached as one. The pressed tint is a phone's only feedback that the tap landed; the desktop hovers.
-  const surface = `absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${phone ? "active:bg-hover" : "hover:bg-hover"}`
+  const surface = `absolute inset-0 cursor-pointer outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-focus ${phone ? "active:bg-hover" : "hover:bg-hover"}`
   return (
     <div
       data-setting={setting}
@@ -111,7 +111,7 @@ export function SettingsSegmented<V extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="relative grid shrink-0 rounded-[9px] bg-inset p-0.5 ring-1 ring-inset ring-border"
+      className="relative grid shrink-0 rounded-[9px] bg-inset p-0.5 inset-ring inset-ring-border"
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
     >
       <span
