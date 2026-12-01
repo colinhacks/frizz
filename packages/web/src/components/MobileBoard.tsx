@@ -656,7 +656,7 @@ export function MobileBoard() {
   if (onProjects) projectsShown.current = true
 
   return (
-    <div data-mobile-board className="relative min-h-dvh bg-bg">
+    <div data-mobile-board className="relative min-h-svh bg-bg">
       {/* The header, fixed. `env(safe-area-inset-top)`: on a notched phone the status bar sits over the
           top of the viewport, and no headless shot has that inset — so this is a defect no screenshot
           here can show and every real device would. */}
@@ -725,7 +725,11 @@ export function MobileBoard() {
 
       <div
         data-mobile-board-list={listKey}
-        className="flex min-h-dvh flex-col"
+        // `svh`, NOT `dvh`: the list fills the screen and no more, so a list that fits does not scroll. iOS
+        // 26 Safari resolves `100dvh` about 40px taller than what is on screen while its toolbar is
+        // expanded, so a board of two Queue rows scrolled those 40px under the header (iPhone, 2026-12-01).
+        // `svh` is the height with every toolbar shown, which is what a short list is seen at.
+        className="flex min-h-svh flex-col"
         style={{
           paddingTop: UNDER_HEADER,
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
