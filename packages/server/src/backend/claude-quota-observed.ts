@@ -124,6 +124,17 @@ function live(window: ObservedWindow, now: number): boolean {
   return window.resetsAt === undefined || window.resetsAt * 1000 > now
 }
 
+/**
+ * The label this build gives a window, whatever spelling the cache file carries. Both quota files are
+ * shared by every Frizz process on the machine, and a process still running older code rewrites them
+ * with the label it was built with: "Fable wk" until 6253da5d, from an ad hoc stack or a worktree
+ * branched before it. A read must not hand that back to Settings, so the reader's spelling wins.
+ */
+export function currentQuotaLabel(label: string): string {
+  const legacyWeekly = /^(.+) wk$/.exec(label)
+  return legacyWeekly ? `Weekly (${legacyWeekly[1]})` : label
+}
+
 /** What sessions last reported, minus every window that has since reset or gone stale. Never throws. */
 export async function readObservedClaudeQuota(cacheDir: string, configDir: string, now = Date.now()): Promise<ObservedClaudeQuota | undefined> {
   let parsed: unknown
@@ -142,7 +153,7 @@ export async function readObservedClaudeQuota(cacheDir: string, configDir: strin
     const usedPercent = finite(w.usedPercent)
     const resetsAt = finite(w.resetsAt)
     if (typeof w.key !== "string" || typeof w.label !== "string" || at === undefined || usedPercent === undefined) continue
-    const window: ObservedWindow = { key: w.key, label: w.label, usedPercent, at, ...(resetsAt === undefined ? {} : { resetsAt }) }
+    const window: ObservedWindow = { key: w.key, label: currentQuotaLabel(w.label), usedPercent, at, ...(resetsAt === undefined ? {} : { resetsAt }) }
     if (live(window, now)) windows.push(window)
   }
   if (windows.length === 0) return undefined

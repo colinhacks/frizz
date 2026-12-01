@@ -7,7 +7,7 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import type { ProviderQuota, QuotaWindow } from "@frizz/shared"
 import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
-import { readObservedClaudeQuota, type ObservedClaudeQuota, type ObservedWindow } from "./claude-quota-observed.ts"
+import { currentQuotaLabel, readObservedClaudeQuota, type ObservedClaudeQuota, type ObservedWindow } from "./claude-quota-observed.ts"
 import { log as frizzLog } from "../logging.ts"
 
 const execFileAsync = promisify(execFile)
@@ -412,6 +412,8 @@ async function readShared(path: string): Promise<SharedQuota | undefined> {
     // A malformed record must read as "never ran", not as NaN arithmetic that no deadline ever beats.
     if (!Number.isFinite(parsed.cli?.runs) || !Number.isFinite(parsed.cli?.retryAt)) delete parsed.cli
     if (typeof parsed.configured?.fingerprint !== "string" || !Number.isFinite(parsed.configured?.failures) || !Number.isFinite(parsed.configured?.retryAt)) delete parsed.configured
+    // Another Frizz process on older code may have written this reading (see currentQuotaLabel).
+    parsed.quota.windows = parsed.quota.windows.map((w) => (typeof w?.label === "string" ? { ...w, label: currentQuotaLabel(w.label) } : w))
     return parsed
   } catch {
     return undefined

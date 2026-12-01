@@ -1184,3 +1184,26 @@ test("claude quota: a token Frizz can read is still the first source — the con
   assert.equal(q.status, "ok")
   assert.equal(routeAsked, 0)
 }))
+
+// Every Frizz process on the machine shares the cache file, and one still running code from before
+// 6253da5d (a worktree off an older main, an ad hoc stack) rewrites it with "Fable wk". This build's
+// spelling is the one Settings shows.
+test("claude quota: a reading another process wrote with the old weekly label reads in this build's spelling", () => withCache(async (cacheDir) => {
+  const saved = process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR = join(cacheDir, "claude")
+  try {
+    const profile = createHash("sha256").update(process.env.CLAUDE_CONFIG_DIR).digest("hex").slice(0, 12)
+    await writeFile(join(cacheDir, `claude-${profile}.json`), JSON.stringify({
+      at: 1_000,
+      quota: { status: "ok", windows: [
+        { key: "weekly", label: "Weekly", usedPercent: 46 },
+        { key: "weekly-fable", label: "Fable wk", usedPercent: 21 },
+      ] },
+    }))
+    const q = await readClaudeQuota("claude-test", { cacheDir, now: () => 2_000, readToken: signedIn, fetchImpl: unreachable })
+    assert.deepEqual(q.windows.map((w) => w.label), ["Weekly", "Weekly (Fable)"])
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = saved
+  }
+}))
