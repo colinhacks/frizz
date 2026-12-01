@@ -5,6 +5,7 @@ import { useBoard } from "../hooks.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { CONSOLE_LABEL, projectSlug } from "../lib/base-path.ts"
 import { projectIdentity } from "./Sidebar.tsx"
+import { projectDisplayName } from "../lib/projectName.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
 import { ProjectCrumb } from "./ProjectCrumb.tsx"
@@ -140,20 +141,15 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
   )
 }
 
-/** The project's name, read off the board: its own, or the repo half of its label. Null until one arrives. */
+/** The project's name, read off the board (lib/projectName.ts). Null until one arrives. */
 function useProjectName(): { name: string | null; identity: ReturnType<typeof projectIdentity> } {
   const board = useBoard()
   // A missing board is not evidence that this project is named "frizz". Keep the crumb neutral until a
   // board keyframe supplies an actual name; reconnects retain their adopted board.
   const identity = projectIdentity(board)
-  // The crumb reads the project's own name — owner/repo is the repo, not the project — falling back to the
-  // repo half of the label for a board that predates `projectName`.
-  const name =
-    identity.state === "verified"
-      ? board?.projectName?.trim() || identity.repo
-      : identity.state === "local"
-        ? identity.name
-        : null
+  // The project's own name, never owner/repo, which names the repository (the rail crumb's link and the
+  // crumb menu's last row). The crumb's menu puts the list's card over it once that answers (ProjectCrumb).
+  const name = projectDisplayName(undefined, board)
   return { name, identity }
 }
 

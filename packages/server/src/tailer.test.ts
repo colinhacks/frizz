@@ -5709,6 +5709,41 @@ test("tailer: the real probe finds an exec'd shell that redirected away from its
   }
 })
 
+// LINUX'S `ps` READS A FORK UP TO 2s EARLY, AND THE PROBE ITSELF MUST AGREE. procps builds `lstart` from
+// /proc/stat's `btime`, which the kernel floors to the second, plus WHOLE seconds since boot, floored again:
+// so it reads up to 2s below the real fork time, where a Mac's reads under 1s below (psForkTimeEarlyMs).
+// The window sweep above checks the window's arithmetic; this checks findShellProcesses against a `ps`
+// table shaped that way. A live shell read at its earliest still falls in its own window, and a fork
+// after shellForkWindowClosesAt cannot keep an earlier, dead shell alive.
+test("tailer: a fork Linux's ps reads 2s early stays in its own window, and out of one that has closed", async () => {
+  const sid = "11111111-2222-4333-8444-555555555555"
+  const base = Date.parse("2026-11-30T15:38:30.000Z")
+  // The worst case: a boot whose true time is .999 into its second, so the floored btime loses the most.
+  const bootMs = base - 3_600_000 + 999
+  const linuxLstartMs = (forkMs: number) => Math.floor(bootMs / 1000) * 1000 + Math.floor((forkMs - bootMs) / 1000) * 1000
+  const exited = { outputFile: "/t/exited.output", sessionId: sid, launchedAtMs: base + 100, ackedAtMs: base + 400 }
+  const probe = async (forkMs: number, launch: ShellLaunch) => {
+    const table = [
+      `  100     1 ${lstartOf(base - 120_000)}    `, // the session's CLI
+      `  700   100 ${lstartOf(linuxLstartMs(forkMs))}    `, // the live shell, as Linux's ps reports it
+    ].join("\n")
+    const ps = (async (_file: string, args: string[]) => args[0] === "-ax"
+      ? { stdout: table, stderr: "" }
+      : { stdout: `  100 /x/claude --session-id=${sid}`, stderr: "" }) as never
+    return (await findShellProcesses([launch], { exec: ps, nowMs: base + 600_000 })).get(launch.outputFile)
+  }
+  // 2.5s past the dead shell's ack, the live fork reads 1.1s early, inside the dead one's window: alive.
+  assert.equal(linuxLstartMs(exited.ackedAtMs + 2500), base + 1000)
+  assert.equal(await probe(exited.ackedAtMs + 2500, exited), true, "the spacing that flaked: the dead shell reads alive")
+  // Once the dead shell's window has closed, the reading clears it: the dead shell reads gone.
+  const forkMs = shellForkWindowClosesAt(exited, "linux") + 1
+  assert.equal(await probe(forkMs, exited), false, "a fork after the window closes cannot keep the dead shell alive")
+  // And the live shell is still found in its own window, at the earliest Linux can read it.
+  const live = { outputFile: "/t/live.output", sessionId: sid, launchedAtMs: forkMs - 5, ackedAtMs: forkMs + 300 }
+  assert.equal(linuxLstartMs(forkMs), Math.floor(live.launchedAtMs / 1000) * 1000 - 1000, "the reading sits exactly on the window's start")
+  assert.equal(await probe(forkMs, live), true, "a live shell is never read out of its own window")
+})
+
 // END TO END THROUGH THE TAILER: the transcript a real worker writes, the real (async, batched) probe,
 // and real processes. Before 2026-10-05 the exec'd shell read "stale" here while it ran.
 test("tailer: an exec'd background shell with redirected output reads running while it runs, stale once it dies", { skip: process.platform === "win32" ? "lsof and ps are POSIX" : false }, async () => {
