@@ -76,7 +76,7 @@ export function MobileBottomSheet({
         >
           <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
           <div aria-hidden className="mx-auto mt-[6px] mb-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+          <div ref={scrollerRef} data-scroll-view={scrollKey} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
           {footer}
         </RadixDialog.Content>
       </RadixDialog.Portal>

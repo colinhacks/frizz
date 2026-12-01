@@ -1,0 +1,8 @@
+// THE PHONE PAGE HEADER'S HEIGHT, in one place: the board's header (MobileBoard) draws a row of this height
+// and its hairline, and whatever sticks under it (the Working header, the Projects list's add row) takes
+// `UNDER_HEADER` as its `top`. Two copies of 56 + 1 had already been written by 2026-12-01 (colinhacks/frizz#137).
+export const HEADER_ROW_PX = 56
+/** The row and its 1px hairline. */
+export const HEADER_PX = HEADER_ROW_PX + 1
+/** Where a sticky element under the header sits: the header plus the status bar's inset. */
+export const UNDER_HEADER = `calc(${HEADER_PX}px + env(safe-area-inset-top))`

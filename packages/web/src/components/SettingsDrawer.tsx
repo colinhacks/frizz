@@ -22,6 +22,7 @@ import { GithubAccountField } from "./GithubAccountField.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
 import { SettingsField } from "./SettingsField.tsx"
+import { PalettePicker } from "./PalettePicker.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 
@@ -140,7 +141,7 @@ export function SettingsDrawer({ offerUpdate = false }: {
       >
         <SheetHeader title="Settings" actions={<SaveStatus state={saveState} />} onClose={close} />
 
-        <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-6">
+        <div data-scroll-view="one" className="flex-1 overflow-y-auto p-5 flex flex-col gap-6">
           {/* FIRST, on purpose: the one row that is an account rather than a preference, and the PR and
               issue watchers and the GitHub picker are off without it. Frizz's OWN GitHub sign-in
               (machine-wide, read-only) is not a server Settings value: it reads and writes through its
@@ -152,6 +153,9 @@ export function SettingsDrawer({ offerUpdate = false }: {
           {/* Browser appearance remains usable even while server settings are unavailable. */}
           <SettingsField label="Appearance" help={SETTINGS_HELP.appearance}>
             <AppearanceControl />
+          </SettingsField>
+          <SettingsField label="Palette" help={SETTINGS_HELP.palette}>
+            <PalettePicker />
           </SettingsField>
           {/* Client-only too (localStorage prefs proxy), so it does not wait for the draft either. Not in the
               phone's settings below: a phone's thread is narrower than the narrowest choice. */}
@@ -395,7 +399,7 @@ function MobileSettingsPage({
         <SaveStatus state={saveState} />
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+      <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
         <div data-mobile-connection className="flex items-center gap-2 px-[18px] pb-1 pt-[14px] text-[14px] leading-[20px] text-fg">
           <span aria-hidden className={`size-2 shrink-0 rounded-full ${conn.dot}`} />
           <span className="min-w-0 truncate">
@@ -411,6 +415,11 @@ function MobileSettingsPage({
           <div className={MOBILE_ROW}>
             <span className="min-w-0 flex-1 truncate">Theme</span>
             <MobileThemeSegments />
+          </div>
+          {/* Its own block, not a row: four tiles need the page's width, so the label sits above them. */}
+          <div data-mobile-setting="palette" className="flex flex-col gap-2.5 border-b border-border/70 px-[18px] pb-3.5 pt-3 text-[15.5px] text-fg">
+            <span>Palette</span>
+            <PalettePicker touch />
           </div>
           {/* This browser's own preference (lib/codeWrap.ts), and the phone is where it bites: at 393px a
               line of code holds about 36 characters, so most lines wrap, and until 2026-11-19 only the
@@ -525,6 +534,8 @@ export function MobileUpdateRow() {
           data-mobile-update-row
           disabled={control.busy || control.current || preparing !== undefined}
           aria-busy={control.busy || preparing !== undefined || undefined}
+          // As on the desktop button (RestartActionButton): the download ahead of the restart, told apart from the click in flight.
+          data-preparing={preparing ? "" : undefined}
           onClick={() => void control.run()}
           // Muted, not faded, when inert: opacity would fade the row's rule with its words.
           className={`${MOBILE_ROW} w-full text-left active:bg-hover disabled:text-muted`}
