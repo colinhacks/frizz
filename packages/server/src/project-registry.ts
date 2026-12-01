@@ -913,7 +913,7 @@ export function forgetProject(id: string, home = homedir()): boolean {
   const registry = readRegistry(home)
   const target = registry.projects.find((p) => p.id === id)
   if (!target) return false
-  if (isHomeDirectory(target.path, home)) throw new Error("Home is a built-in project and cannot be deleted.")
+  if (isHomeDirectory(target.path, home)) throw new Error("Home is a built-in project and cannot be removed.")
   registry.projects = registry.projects.filter((p) => p.id !== id)
   const stateRoot = join(frizzPaths({ home }).data, "projects")
   const forgotten = [...new Set([...(registry.forgotten ?? []), id])].filter((each) => existsSync(join(stateRoot, each)))

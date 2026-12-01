@@ -20,7 +20,7 @@ import { useCurrentProject, useProjectActions, type ProjectActions } from "./Pro
 // "colinhacks/frizz" over a menu that lists "frizz" would be two names for one place. Until the list
 // answers it falls back to the name the board carries.
 //
-// Its last group acts on that project — its icon, its name, deleting it (ProjectActions.tsx) — since
+// Its last group acts on that project — its icon, its name, removing it (ProjectActions.tsx) — since
 // 2026-11-30, when those left the home grid's tile menu: clicking the name of the place you are in and
 // finding what can be done to it is where Slack and Linear keep a workspace's own settings.
 //
@@ -41,7 +41,7 @@ const ROW =
   "flex h-[26px] cursor-pointer items-center gap-2 rounded px-1.5 text-[12.5px] outline-none no-underline data-[highlighted]:bg-panel-2"
 
 export function ProjectCrumb(props: Parameters<typeof CrumbMenu>[0]) {
-  // The menu's last group acts on the project in view (ProjectActions.tsx): its icon, its name, deleting it.
+  // The menu's last group acts on the project in view (ProjectActions.tsx): its icon, its name, removing it.
   // Only where one is in view (useCurrentProject) and this session may change it (useProjectActions), so
   // the hook that needs a project is behind a component that has one.
   const current = useCurrentProject()
@@ -177,7 +177,7 @@ function ActionRow({ icon, onSelect, data, danger, children }: { icon: ReactNode
     <RadixDropdown.Item onSelect={onSelect} data-project-crumb-action={data} className={`${ROW} ${danger ? "text-danger data-[highlighted]:text-danger-soft" : "text-muted data-[highlighted]:text-fg"}`}>
       {/* Lifted 0.2px onto the label's cap band. Beside 12.5px sans, these 14px glyphs read +0.42px low
           (Pencil, Trash2, RotateCcw) and 0 (ImagePlus), dark and light, 2026-11-30: one lift puts all four
-          within 0.25px. */}
+          within 0.25px. CircleMinus, which took Trash2's place on 2026-12-01, reads the same as Pencil. */}
       <span className="flex w-4 shrink-0 -translate-y-[0.2px] justify-center">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{children}</span>
     </RadixDropdown.Item>
