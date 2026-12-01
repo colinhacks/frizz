@@ -905,6 +905,14 @@ function runArtifactCommand(args: string[], source: string): Promise<void> {
 // build caught every error a cold one did, through edits to packages/shared, a .d.ts and a tsconfig,
 // deleted and renamed files, a branch rewound 40 commits, a type-check killed mid-run, and state
 // another checkout left (2026-11-30).
+//
+// THE CHECK RUNS ON TYPESCRIPT 7 NOW (2026-12-01), the native compiler, as the root devDependency
+// `typescript7` (`typescript` stays on 5.x for the guard tests that parse with its JS API, which 7
+// does not have). The carried state and its 1970 date work the same way there. Measured in real
+// snapshots on this machine: cold 2.4-3.2s, no change 0.4s, a packages/web edit 0.5s, a
+// packages/shared edit 3.5s (5.9 took 19s for the last). A restored state still caught a type error
+// planted in packages/web and in packages/shared, and each compiler treats the other's build-info as
+// unusable and checks everything, so the first build after a switch, either way, is simply cold.
 const TYPECHECK_STATE_DIR = "typecheck-state";
 
 /** The workspace's .tsbuildinfo files under `dir`, relative to it: the root's, and each package's. */
@@ -1228,7 +1236,8 @@ export async function buildFrizzArtifact(
     // change lands.
     //
     // The two bundles run AT THE SAME TIME as the type-check (2026-11-30), not after it: none of them
-    // reads what another writes, and the type-check was 21-27s of a 23-28s update. Waiting for all
+    // reads what another writes, and the type-check was 21-27s of a 23-28s update (on TypeScript 5.9;
+    // see TYPECHECK_STATE_DIR for what 7 takes). Waiting for all
     // three before going on keeps the guarantee above. A failed type-check fails the build, and
     // nothing reaches the artifact root until every step has passed. allSettled rather than all, so
     // a failure never removes the staging directory under a bundler still writing into it.
