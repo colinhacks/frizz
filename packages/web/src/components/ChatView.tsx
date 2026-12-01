@@ -2218,7 +2218,8 @@ function VirtualizedThreadTranscript({
     const scroller = transcriptRef.current
     if (!scroller) return
     const down = () => { fingerDownRef.current = true }
-    const up = () => { fingerDownRef.current = false }
+    // A finger is still down while any touch remains: lifting one of two is not the end of the gesture.
+    const up = (event: TouchEvent) => { fingerDownRef.current = event.touches.length > 0 }
     let timer = 0
     const step = () => {
       timer = window.setTimeout(step, WARM_STEP_MS)
