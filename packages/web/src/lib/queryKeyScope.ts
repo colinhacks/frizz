@@ -35,8 +35,14 @@ import { isConsolePath, projectSlug } from "./base-path.ts"
  * `supervisorStatus` is the LAUNCHER's own state — one supervisor per machine, sitting above every
  * project it serves (api/supervisorStatus.ts) — so scoping it would mint a second poll of one answer on
  * every project switch.
+ * `quota`, `authStatus`, `antigravityQuota` and `opencodeUsage` are the usage card's readings
+ * (lib/usage.ts): each provider's account and limits, and OpenCode's ledger, are the machine's, so a switch
+ * reads the answer already held instead of starting the card over from the device's kept copy.
  */
-const MACHINE_WIDE = new Set(["projectsList", "projectsRailCounts", "threadLocate", "dispatchPreferencesGet", "supervisorStatus"])
+const MACHINE_WIDE = new Set([
+  "projectsList", "projectsRailCounts", "threadLocate", "dispatchPreferencesGet", "supervisorStatus",
+  "quota", "authStatus", "antigravityQuota", "opencodeUsage",
+])
 
 /** The `queryKeyHashFn` for this app's QueryClient. Nothing else should need to call it. */
 export function projectScopedQueryKeyHash(key: readonly unknown[]): string {

@@ -14,7 +14,7 @@ import { SaveStatus, useSettingsDraft, type SaveState } from "../hooks/useSettin
 import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { QuotaMeters } from "./QuotaBar.tsx"
+import { UsageCard } from "./UsageCard.tsx"
 import { navigate } from "../lib/navigation.ts"
 import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { useTickingElapsed } from "./BootProgress.tsx"
@@ -249,13 +249,18 @@ export function SettingsBody({
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
   return (
     <>
-      {/* PHONE ONLY: the readings. The desktop's status row under the prompt box carries the connection,
-          the quota and the version; the phone has no such row, and these are what it opens Settings to
-          check, so they lead. */}
+      {/* PHONE ONLY: the readings. The desktop's status row under the prompt box carries the connection and
+          the version, and its gauge beside the model chip opens the same usage card; the phone has neither,
+          and these are what it opens Settings to check, so they lead. */}
       {phone ? (
-        <SettingsGroup label="Status" phone>
-          <StatusRows offerUpdate={offerUpdate} />
-        </SettingsGroup>
+        <>
+          <SettingsGroup label="Status" phone>
+            <StatusRows offerUpdate={offerUpdate} />
+          </SettingsGroup>
+          <SettingsGroup label="Usage" phone>
+            <UsageCard phone />
+          </SettingsGroup>
+        </>
       ) : null}
 
       {/* FIRST of the settings, on purpose: the one row that is an account rather than a preference, and
@@ -429,7 +434,7 @@ const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = 
   closed: { dot: "bg-danger-fill", word: "Disconnected" },
 }
 
-/** The phone's Status group: the connection, Frizz's version and its update, then the quota left. */
+/** The phone's Status group: the connection, then Frizz's version and its update. Quota is its own Usage group. */
 function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
   const supervisor = useSupervisorStatus()
   const version = supervisor.data?.version
@@ -448,7 +453,6 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
     <>
       <ConnectionRow />
       <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
-      <QuotaMeters />
     </>
   )
 }
