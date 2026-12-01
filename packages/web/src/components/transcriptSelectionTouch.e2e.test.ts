@@ -135,22 +135,22 @@ test("a finger's press leaves the Comment button and the selection to the browse
       setTimeout(() => done(top() === was), 120)
     }))
     assert.equal(await page.$eval("[data-comment-sheet-quote]", (el) => el.textContent), passage.text, "the sheet quotes the selected passage")
+    // The passage is lit the whole time the comment is written on it. The open sheet is a modal dialog,
+    // which marks the rest of the app aria-hidden: the transcript's text still counts as transcript.
+    /** The passages a highlight paints now. */
+    const highlighted = (name: string) => page.evaluate((name) => [...(CSS.highlights.get(name) ?? [])].map((range) => String(range)), name)
+    assert.equal(await page.$eval("#root", (el) => el.getAttribute("aria-hidden")), "true", "the sheet hides the app from a screen reader while it is open")
+    assert.deepEqual(await highlighted("frizz-comment-active"), [passage.text], "the passage being written on is lit")
     await tap("[data-comment-sheet] textarea")
     await page.keyboard.type("Say which one.")
+    await frames()
+    assert.deepEqual(await highlighted("frizz-comment-active"), [passage.text], "and stays lit as the words are typed")
+    // Add comment leaves it on that passage at once: one pending comment, held over the text that was selected.
     await tap("[data-comment-sheet] [data-comment-save]")
     await page.waitForFunction(() => !document.querySelector("[data-comment-sheet]"))
     await page.waitForSelector('[data-pending-comments="1"]', { visible: true })
-    // Where it is held is read back after a reload, from the stored comment alone: its highlight covers the
-    // passage that was selected. (Read straight after Add comment it is not painted yet: while the sheet is
-    // open the transcript sits under the dialog's aria-hidden, which the layer's prose reader skips, and
-    // nothing paints again once the sheet has gone. Reported 2026-12-01, not pinned here.)
-    await page.reload({ waitUntil: "networkidle2" })
-    await page.waitForSelector('[data-pending-comments="1"]', { visible: true })
-    const painted = await page.waitForFunction(() => {
-      const soft = [...(CSS.highlights.get("frizz-comment") ?? [])].map((range) => String(range))
-      return soft.length ? soft : null
-    }, { timeout: 10_000 }).then((handle) => handle.jsonValue())
-    assert.deepEqual(painted, [passage.text], "the comment is held over the passage that was selected")
+    await frames()
+    assert.deepEqual(await highlighted("frizz-comment"), [passage.text], "the comment is held over the passage that was selected, with no reload")
 
     assert.deepEqual(errors, [])
   } finally {
