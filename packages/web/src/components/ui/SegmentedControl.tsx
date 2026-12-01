@@ -12,9 +12,8 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 //   on it in any font and at any width, and follows it when the track resizes.
 // - Keyboard: one Tab stop, the chosen segment; the arrows, Home and End move the choice, as a native radio
 //   group does.
-// - The frame is `inset-ring inset-ring-border`, not `ring-1 ring-inset ring-border`: this theme has a color
-//   named `inset`, so `ring-inset` also sets the ring's COLOR to it and beats `ring-border`, and Settings'
-//   track drew its frame in its own fill, invisible in both themes.
+// - The frame is `inset-ring inset-ring-border`. Never `ring-1 ring-inset ring-border` here: this theme has
+//   a color named `inset`, so `ring-inset` would also set the ring's COLOR to the track's own fill.
 // - `size`: "sm" is the desktop's 24px segment at 12px, "md" the phone's 28px at 13px with a 44px target,
 //   and "auto" is "sm" under a fine pointer and "md" under a touch one.
 
