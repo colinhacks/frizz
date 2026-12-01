@@ -35,3 +35,9 @@ export const QueueDismissContext = createContext<SurfaceExit | null>(null)
 // context, with a value that changes only when the counts do, so the control does not re-render on
 // every message the transcript's context carries. Null outside a surface.
 export const QueuedRunContext = createContext<QueuedRun | null>(null)
+
+// The transcript's floating layer, pinned to the bottom of its scroll viewport (ChatView ThreadView), for
+// what the prompt box's bar shows over the transcript rather than above itself: a control that took its
+// height from the transcript would move the reader at its end, as the phone's Comment bar did
+// (TranscriptComments PhoneCommentsLine). Null outside a thread view.
+export const TranscriptOverlayContext = createContext<HTMLElement | null>(null)

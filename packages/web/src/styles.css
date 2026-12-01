@@ -960,6 +960,39 @@ a[href] {
   }
 }
 
+/* THE TRANSCRIPT'S FLOATING CONTROLS COME AND GO (ui/PresenceFrame): "Jump to latest", and on a touch
+   screen the Comment bar a selection raises and the pending-comments pill. A short rise and fade in, a
+   quicker sink and fade out, so none of them pops in or out. Only the paint moves: none
+   changes height while it plays, so nothing under the transcript's reader shifts with it.
+   `data-presence` is the presence phase (lib/presence): a leaving one takes no taps. */
+.presence-rise {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 160ms ease-out,
+    transform 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+.presence-rise[data-presence="leaving"] {
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+  pointer-events: none;
+  transition:
+    opacity 110ms ease-in,
+    transform 140ms cubic-bezier(0.4, 0, 1, 1);
+}
+@starting-style {
+  .presence-rise[data-presence="entering"] {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .presence-rise,
+  .presence-rise[data-presence] {
+    transition: none;
+  }
+}
+
 /* Rendered thread-file / transcript markdown — the assistant's PROSE reading surface. 14px (was 13):
    the transcript is what you actually read, so it gets the larger of the two type sizes; UI chrome
    (tool lines, labels, headers) stays smaller.
