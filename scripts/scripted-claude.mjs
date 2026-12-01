@@ -27,6 +27,12 @@
 //   tools=N        Bash tool calls before that message, each `toolms` long (default 0, 1500ms)
 //   narrate=1      a paragraph of prose before each of those calls — a long transcript, quickly, for
 //                  paging history (`tools=200 toolms=1 narrate=1 disklag=0` writes 400+ messages)
+//   edit=N         Edit tool calls before that message (default 0, at most 3), each a real `Edit` tool_use
+//                  and its result in the shape Claude Code 2.1.317 records, `structuredPatch` and all — so a
+//                  transcript has Edit cards to comment on. The first edits `src/resolver.ts` at lines 39-43
+//                  and its result keeps `originalFile`; the second edits `src/cache.ts` with `originalFile`
+//                  null (`contentNotInModelContext`), so only the patch says where it was; the third is a
+//                  MultiEdit, whose card cannot know its file lines. None of them writes the file
 //   thinking=1     a thinking block before the final message (a "Thought for Ns" row)
 //   think=MS       how long the model "thinks" before its first record (default 1500)
 //   startms=MS     how long the session takes to write the dispatch prompt to its transcript at all
@@ -148,7 +154,7 @@ function write(record) {
 const now = () => new Date().toISOString()
 
 // ---- the script ----
-const defaults = { startms: 0, agents: 0, shells: 0, replyagents: 0, replyshells: 0, agentms: 4000, agentsteps: 2, agenttext: 1, narrate: 0, shellms: 4000, notifyparas: 1, notifythink: 1000, ending: "done", paras: 3, tools: 0, toolms: 1500, thinking: 0, think: 1500, thinkms: 2000, replythinking: 0, gapms: 0, reply: "done", replyparas: 2, replytools: 0, replythink: 1500, disklag: 15, resultlag: 30 }
+const defaults = { edit: 0, startms: 0, agents: 0, shells: 0, replyagents: 0, replyshells: 0, agentms: 4000, agentsteps: 2, agenttext: 1, narrate: 0, shellms: 4000, notifyparas: 1, notifythink: 1000, ending: "done", paras: 3, tools: 0, toolms: 1500, thinking: 0, think: 1500, thinkms: 2000, replythinking: 0, gapms: 0, reply: "done", replyparas: 2, replytools: 0, replythink: 1500, disklag: 15, resultlag: 30 }
 let config = null
 function parseScript(text) {
   const token = /\[script([^\]]*)\]/.exec(text)?.[1] ?? ""
@@ -221,6 +227,70 @@ function runShell(tool) {
       resolve({ code, stdout: String(stdout), stderr: error && typeof error.code !== "number" ? `${stderr}${error.message}` : String(stderr) })
     })
   })
+}
+
+// ---- the edits (`edit=N`) ----
+// Each one: its tool input, and the file it changed as it stood before (for the result's patch).
+const fillerFile = (lines, from, block) => {
+  const out = Array.from({ length: lines }, (_, i) => `// line ${i + 1}`)
+  out.splice(from - 1, block.length, ...block)
+  return out
+}
+const RESOLVER_BEFORE = ["// Resolve a project by its id.", "export function resolve(projectId: string) {", "  const key = projectId", "  return lookup(key)", "}"]
+const RESOLVER_AFTER = ["// Resolve a project by its id, from the cache when it holds one.", "export function resolve(projectId: string) {", "  const key = projectId", "  const hit = cache.get(key)", "  return hit ?? lookup(key)", "}"]
+const CACHE_BEFORE = ["export const cache = new Map<string, Project>()", "", "export function forget(key: string) {", "  cache.delete(key)", "}"]
+const CACHE_AFTER = ["export const cache = new Map<string, Project>()", "", "/** Drop one project, so the next resolve reads it again. */", "export function forget(key: string) {", "  cache.delete(key)", "}"]
+const EDITS = [
+  { name: "Edit", file: "src/resolver.ts", at: 39, size: 60, before: RESOLVER_BEFORE, after: RESOLVER_AFTER, keepFile: true },
+  { name: "Edit", file: "src/cache.ts", at: 12, size: 30, before: CACHE_BEFORE, after: CACHE_AFTER, keepFile: false },
+  { name: "MultiEdit", file: "src/index.ts", edits: [{ old_string: "export { resolve }", new_string: "export { resolve, forget }" }, { old_string: "// v1", new_string: "// v2" }] },
+]
+/** The unified hunks Claude Code records for an edit of `before` into `after` at line `at`, 3 lines of context. */
+function structuredPatch(file, at, before, after) {
+  const lead = file.slice(Math.max(0, at - 4), at - 1)
+  const trail = file.slice(at - 1 + before.length, at - 1 + before.length + 3)
+  // A line-by-line diff is enough for these fixtures: lines both sides share in place stay context.
+  const lines = [...lead.map((l) => ` ${l}`)]
+  let i = 0
+  let j = 0
+  while (i < before.length || j < after.length) {
+    if (i < before.length && j < after.length && before[i] === after[j]) {
+      lines.push(` ${before[i++]}`)
+      j++
+    } else if (i < before.length && !after.slice(j).includes(before[i])) lines.push(`-${before[i++]}`)
+    else lines.push(`+${after[j++]}`)
+  }
+  lines.push(...trail.map((l) => ` ${l}`))
+  const oldLines = lines.filter((l) => l[0] !== "+").length
+  const newLines = lines.filter((l) => l[0] !== "-").length
+  return [{ oldStart: at - lead.length, oldLines, newStart: at - lead.length, newLines, lines }]
+}
+async function runEdits(n, s) {
+  for (let i = 0; i < Math.min(n, EDITS.length); i++) {
+    const spec = EDITS[i]
+    const id = `toolu_scripted_${turnNumber}_e${i}`
+    const filePath = join(cwd, spec.file)
+    if (spec.name === "MultiEdit") {
+      await assistantRecord(`msg_scripted_${turnNumber}_e${i}`, { type: "tool_use", id, name: "MultiEdit", input: { file_path: filePath, edits: spec.edits } }, "tool_use", s)
+      toolResult(id, `Applied ${spec.edits.length} edits to ${filePath}`, { filePath, edits: spec.edits, originalFileContents: null, structuredPatch: [], userModified: false })
+      continue
+    }
+    const file = fillerFile(spec.size, spec.at, spec.before)
+    const oldString = spec.before.join("\n")
+    const newString = spec.after.join("\n")
+    await assistantRecord(`msg_scripted_${turnNumber}_e${i}`, { type: "tool_use", id, name: "Edit", input: { file_path: filePath, old_string: oldString, new_string: newString, replace_all: false } }, "tool_use", s)
+    toolResult(id, `The file ${filePath} has been updated successfully.`, {
+      filePath,
+      oldString,
+      newString,
+      originalFile: spec.keepFile ? `${file.join("\n")}\n` : null,
+      structuredPatch: structuredPatch(file, spec.at, spec.before, spec.after),
+      userModified: false,
+      replaceAll: false,
+      ...(spec.keepFile ? {} : { contentNotInModelContext: true }),
+    })
+    deliverAtToolBoundary()
+  }
 }
 
 const PARAGRAPH = "Release engineering is the discipline of shipping exactly what you tested: a pipeline checks out one commit, builds it hermetically, records where every artifact came from, and publishes only after every gate it depends on has passed on that same revision."
@@ -413,6 +483,7 @@ async function runTurn(kind) {
     send({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "" }] }, parent_tool_use_id: null, uuid: resultUuid, session_id: sessionId, isSynthetic: true })
     deliverAtToolBoundary()
   }
+  if (first && s.edit) await runEdits(s.edit, s)
   const messageId = `msg_scripted_${turnNumber}`
   if (first && s.thinking) await assistantRecord(messageId, { type: "thinking", thinking: "", signature: "scripted" }, null, s)
   const fence = ending === "question" ? questionFence(turnNumber) : FENCES[ending] ?? ""
