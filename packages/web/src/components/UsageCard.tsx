@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react"
+import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ChevronRight, Loader2 } from "lucide-react"
 import type { OpencodeUsage, ProviderAuth, ProviderQuota, QuotaWindow } from "@frizz/shared"
@@ -6,6 +6,7 @@ import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
 import { HEALTHY_MIN } from "../lib/quotaGauge.ts"
 import { relativeAge } from "../lib/activityTime.ts"
+import { useGlide } from "../lib/glide.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import {
   antigravityQuery, authQuery, lastUsedIn, mergeUse, opencodeQuery, quotaQuery, rememberUse, usageProviderOf, usageProviders,
@@ -200,7 +201,7 @@ function LimitsBlock({ provider, quota, checkedAt, signedIn, email, reading, fet
           return (
             <Fragment key={w.key}>
               {heads && <li data-quota-group={w.group} className={`petite-caps -mb-1 font-medium text-muted ${scale.row}`}>{w.group}</li>}
-              <WindowRow window={w} current={reading === undefined || w.key === reading} scale={scale} />
+              <WindowRow window={w} account={`${provider}:${email ?? ""}`} current={reading === undefined || w.key === reading} scale={scale} />
             </Fragment>
           )
         })}
@@ -228,23 +229,44 @@ function LimitsBlock({ provider, quota, checkedAt, signedIn, email, reading, fet
   )
 }
 
-function WindowRow({ window: w, current, scale }: { window: QuotaWindow; current: boolean; scale: Scale }) {
+function WindowRow({ window: w, account, current, scale }: {
+  window: QuotaWindow
+  /** Whose reading this is: a row that changes account shows the new one's number at once (lib/glide.ts). */
+  account: string
+  current: boolean
+  scale: Scale
+}) {
   const left = clampPct(100 - w.usedPercent)
+  // A FRESH READING GLIDES IN (2026-12-01): the number, the bar and the tone follow one tween, so the tone
+  // turns amber the moment the number passes the threshold. See lib/glide.ts for when it does not glide.
+  const identity = `${account}:${w.key}`
+  const shown = useGlide(left, identity)
+  const shownPct = Math.round(shown)
   const reset = resetText(w)
-  const tone = left <= 8 ? "danger" : left <= HEALTHY_MIN ? "accent" : undefined
+  const tone = shownPct <= 8 ? "danger" : shownPct <= HEALTHY_MIN ? "accent" : undefined
   return (
     <li data-quota-window-row={w.key} className={scale.row}>
       <span className="flex items-baseline justify-between gap-3">
         <span className={`min-w-0 truncate ${current ? "text-fg" : "text-muted"}`}>{w.label}</span>
         <span className="shrink-0 tabular-nums text-muted">
-          <span className={tone === "danger" ? "text-danger" : tone === "accent" ? "text-accent" : "text-fg/80"}>{left}% left</span>
+          <span className={`transition-colors duration-200 motion-reduce:transition-none ${tone === "danger" ? "text-danger" : tone === "accent" ? "text-accent" : "text-fg/80"}`}>{shownPct}% left</span>
           {reset && <> · resets {reset}</>}
         </span>
       </span>
-      <span className="mt-1 block h-1 overflow-hidden rounded-full bg-border" aria-hidden>
+      <span className="relative mt-1 block h-1 overflow-hidden rounded-full bg-border" aria-hidden>
+        {/* THE TRAIL: what the drop spent stays in a faint fill for a moment while the bar glides down, then
+            drains after it, so how much went still reads once the number has settled. It follows the reading
+            itself, not the glide, on a CSS delay, so under a rising bar it trails behind out of sight. Keyed
+            by whose reading it is: another account's number is a different reading, not a drop. */}
         <span
-          className={`block h-full rounded-full ${tone === "danger" ? "bg-danger" : tone === "accent" ? "bg-accent" : "bg-fg/70"}`}
+          key={identity}
+          data-quota-trail=""
+          className="absolute inset-y-0 left-0 rounded-full bg-fg/20 transition-[width] delay-[380ms] duration-[600ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
           style={{ width: `${left}%` }}
+        />
+        <span
+          className={`relative block h-full rounded-full transition-colors duration-200 motion-reduce:transition-none ${tone === "danger" ? "bg-danger" : tone === "accent" ? "bg-accent" : "bg-fg/70"}`}
+          style={{ width: `${shown}%` }}
         />
       </span>
     </li>
@@ -278,7 +300,15 @@ function SpendBlock({ usage, fetching, scale }: { usage: OpencodeUsage | undefin
 function CheckedLine({ at, scale }: { at: number; scale: Scale }) {
   const now = useNowMs()
   const age = at && now - at >= 60_000 ? relativeAge(new Date(at).toISOString(), now) : "just now"
-  return <li data-quota-detail="checked" className={`truncate text-muted ${scale.note}`}>Checked {age}</li>
+  // A new age fades in rather than cutting ("Checked 14m ago" becoming "Checked just now" as a fresh reading
+  // lands); the one the line opens with is just there, so opening the card plays nothing.
+  const opened = useRef(age)
+  const fades = age !== opened.current
+  return (
+    <li data-quota-detail="checked" className={`truncate text-muted ${scale.note}`}>
+      Checked <span key={age} className={fades ? "animate-[overlay-in_200ms_ease-out] motion-reduce:animate-none" : undefined}>{age}</span>
+    </li>
+  )
 }
 
 /** The shape of a reading before the first one lands: the same rows, in the border's gray. */

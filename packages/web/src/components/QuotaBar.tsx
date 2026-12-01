@@ -10,6 +10,7 @@ import { PROVIDER_LABEL } from "../lib/signIn.ts"
 import { CLAUDE_MODELS } from "../lib/options.ts"
 import { GAUGE_GLYPH, GAUGE_MARK } from "../lib/iconRhythm.ts"
 import { GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, modelFamily, remainingPercent, windowsMetering } from "../lib/quotaGauge.ts"
+import { useGlide } from "../lib/glide.ts"
 import { antigravityQuery, authQuery, deadline, keepAntigravity, keepOpencode, keepQuota, opencodeQuery, quotaQuery } from "../lib/usage.ts"
 
 // THE FUEL GAUGE — the quota readout beside the prompt box's model chip (AgentMarks.tsx): ONE gauge for the
@@ -237,7 +238,7 @@ export function QuotaGauge({ selected, side, panel }: { selected: GaugeModel; si
         >
           {remaining === undefined
             ? <CircleDollarSign {...GAUGE_GLYPH} aria-hidden data-spend-mark="" />
-            : <FuelGauge remaining={remaining} />}
+            : <FuelGauge remaining={remaining} identity={`${backend}:${auth.data?.emails?.[backend as AccountBackend] ?? ""}:${window!.key}`} />}
         </button>
       </PopoverAnchor>
       {/* Hangs from the gauge's left edge: the gauge sits at the left of the box's footer, so the panel
@@ -268,9 +269,18 @@ export function QuotaGauge({ selected, side, panel }: { selected: GaugeModel; si
  * chip spent it — amber in the warn zone, the danger colour when nearly empty — and a healthy tank takes
  * the mark's own icon tone from the button around it, so it hovers to full fg like its neighbours.
  */
-export function FuelGauge({ remaining }: { remaining: number }) {
+export function FuelGauge({ remaining: reading, identity }: {
+  remaining: number
+  /** Whose reading on which window: a change of either swings the needle at once, rather than gliding
+   *  from another reading's level (lib/glide.ts). */
+  identity: string
+}) {
+  // A fresh reading swings the needle and the lit arc on the usage card's own glide (2026-12-01), and the tone
+  // follows the gliding level, so the dial turns amber as the needle crosses into the warn zone.
+  const remaining = useGlide(reading, identity)
   const level = gaugeAngle(remaining)
-  const tone = remaining <= 8 ? "text-danger" : remaining <= HEALTHY_MIN ? "text-accent" : undefined
+  const shown = Math.round(remaining)
+  const tone = shown <= 8 ? "text-danger" : shown <= HEALTHY_MIN ? "text-accent" : undefined
   return (
     // The paperclip's scale and pen (lib/iconRhythm.ts GAUGE_GLYPH): the viewBox draws the 24-unit dial smaller
     // inside an even box.
@@ -287,7 +297,7 @@ export function FuelGauge({ remaining }: { remaining: number }) {
       className={tone}
     >
       <path data-gauge-track="" d={gaugeArc(GAUGE.start, GAUGE.start + GAUGE.sweep)} opacity={0.42} />
-      {remaining > 0 && <path data-gauge-level="" d={gaugeArc(GAUGE.start, level)} />}
+      {remaining >= 0.5 && <path data-gauge-level="" d={gaugeArc(GAUGE.start, level)} />}
       <path data-gauge-needle="" d={gaugeNeedle(remaining)} />
       <circle data-gauge-hub="" cx={GAUGE.cx} cy={GAUGE.cy} r={GAUGE.hub} fill="currentColor" stroke="none" />
     </svg>
