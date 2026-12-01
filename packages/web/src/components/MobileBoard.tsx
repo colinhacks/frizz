@@ -30,7 +30,7 @@ import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
-import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
+import { AllProjectsFolder, asksElsewhere, asksLabel, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
@@ -730,7 +730,7 @@ function BarTab({ tab, label, icon: Icon, active, badge, onClick }: {
       type="button"
       data-mobile-tab={tab}
       aria-current={active ? "page" : undefined}
-      aria-label={shownBadge ? `${label}, ${shownBadge.count}${shownBadge.ask ? " need you" : ""}` : label}
+      aria-label={shownBadge ? `${label}, ${shownBadge.ask ? asksLabel(shownBadge.count) : shownBadge.count}` : label}
       onClick={onClick}
       className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-[3px] pt-1 active:opacity-70 ${active ? "text-fg" : "text-muted"}`}
     >
@@ -794,7 +794,7 @@ export function MobileBoard() {
   const minute = Math.floor(now / 60_000)
   const lists = useMemo(() => phoneLists(sections, queueOrder, minute * 60_000), [sections, queueOrder, minute])
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
-  // counts for the projects list's accent numbers, so the Pinned and Projects badges count one thing.
+  // counts for the projects list's badges, so the Pinned and Projects badges count one thing.
   const pinnedAsks = useMemo(() => lists.pinned.filter(boardAskThread).length, [lists.pinned])
   // The registry and every project's counts, for the Projects tab's rows, its badge and the header's
   // mark. Polled while the board is up, not only while the tab is open, because the badge reads them: the
