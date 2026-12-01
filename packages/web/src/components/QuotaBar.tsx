@@ -406,15 +406,19 @@ export function QuotaMeters() {
     return q!.windows.map((w) => ({ key: `${backend}-${w.key}`, label: `${PROVIDER_LABEL[backend]} · ${w.label}`, left: clampPct(100 - w.usedPercent) }))
   })
   if (rows.length === 0) return null
+  // The phone Settings sheet's Status card. Each window's name and what is left sit on one line with
+  // the bar under them, full width: a bar beside a fixed-width name cut "Claude · Fable wk" short.
   return (
-    <ul data-quota-meters className="m-0 flex list-none flex-col gap-[9px] p-0">
+    <ul data-quota-meters className="m-0 flex list-none flex-col gap-3 px-[14px] pb-3.5 pt-3">
       {rows.map((row) => (
-        <li key={row.key} className="flex items-center gap-2.5 text-[13.5px] leading-[19px]">
-          <span className="w-[108px] shrink-0 truncate text-muted">{row.label}</span>
-          <span className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-border" aria-hidden>
+        <li key={row.key} className="flex flex-col gap-1.5 text-[14px] leading-[19px]">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 truncate text-fg">{row.label}</span>
+            <span className={`shrink-0 tabular-nums ${row.left <= 8 ? "text-danger" : "text-muted"}`}>{row.left}% left</span>
+          </span>
+          <span className="h-1 overflow-hidden rounded-full bg-border" aria-hidden>
             <span className={`block h-full rounded-full ${row.left <= 8 ? "bg-danger" : "bg-fg/75"}`} style={{ width: `${row.left}%` }} />
           </span>
-          <span className={`w-[64px] shrink-0 text-right tabular-nums ${row.left <= 8 ? "text-danger" : "text-fg"}`}>{row.left}% left</span>
         </li>
       ))}
     </ul>

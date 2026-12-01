@@ -25,20 +25,19 @@ export async function checkThemePreferences({ browser, url, check }) {
     await loadingPage.goto(url, { waitUntil: 'domcontentloaded' })
     await loadingPage.waitForSelector('[data-surface="newComposer"]')
     await loadingPage.evaluate(async () => { (await import('/src/store.ts')).store.showSettings = true })
-    await loadingPage.waitForSelector('button[aria-label="Appearance"]')
-    await loadingPage.waitForFunction(() => getComputedStyle(document.querySelector('.frizz-sheet-panel').parentElement).opacity === '1')
-    await loadingPage.waitForFunction(() => document.body.textContent.includes('Loading server settings'))
+    await loadingPage.waitForSelector('[role="radiogroup"][aria-label="Theme"]')
+    await loadingPage.waitForFunction(() => getComputedStyle(document.querySelector('.frizz-sheet-panel')).opacity === '1')
+    // The rows that write server settings wait, disabled, while the read is held.
+    await loadingPage.waitForSelector('[data-setting="project-rail"] [role="switch"][disabled]')
     for (const choice of ['Light', 'Dark']) {
-      await loadingPage.click('button[aria-label="Appearance"]')
-      await loadingPage.waitForSelector('[role="menuitemradio"]')
-      await loadingPage.evaluate(choice => [...document.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent.trim() === choice).click(), choice)
+      await loadingPage.evaluate(choice => [...document.querySelectorAll('[aria-label="Theme"] [role="radio"]')].find(el => el.textContent.trim() === choice).click(), choice)
       await loadingPage.waitForFunction(expected => document.documentElement.dataset.theme === expected, {}, choice.toLowerCase())
       if (!unavailable) {
         unavailable = true
         await Promise.all(held.map(request => request.respond({ status: 503, contentType: 'application/json', body: '{"error":{"message":"Settings unavailable"}}' })))
       }
     }
-    check('Appearance remains usable with loading and unavailable server settings (intentional 503 fault)')
+    check('Theme remains usable with loading and unavailable server settings (intentional 503 fault)')
   } finally { await loadingContext.close() }
   const cases = [
     { name: "Fresh browser follows light OS", preference: null, os: "light", expected: "light" },
