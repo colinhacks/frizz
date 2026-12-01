@@ -26,6 +26,7 @@ import {
   type DevSupervisor,
   type DevSupervisorOptions,
   type SupervisorActivity,
+  type UpdatePrepareProgress,
 } from "./dev-supervisor.ts"
 import { acquireProjectLaunchOwner, type ProjectLaunchLease } from "./project-launch.ts"
 import { createStorage } from "./storage.ts"
@@ -733,6 +734,77 @@ test("Update & Restart hands the durable owner to a fresh supervisor without cop
     })
   } finally {
     await successor?.close()
+    await supervisor?.close()
+    owner.release()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+// frizz-dev builds its artifact off the event loop since 2026-11-30, so the board keeps serving through
+// the build, and the status says what the build is doing: "ready" with a "prepare" checklist, never
+// "restarting", until the build is over and the drain begins.
+test("a durable Update & Restart reports its build as it runs, and only then drains", { timeout: 20_000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "frizz-durable-update-progress-"))
+  const stateDir = join(workspace, ".state")
+  const childEntry = join(workspace, "progress-child.mjs")
+  mkdirSync(stateDir, { recursive: true })
+  writeFileSync(childEntry, `
+    import { registerProjectLaunchDelegate, projectLaunchOwnerTokenFromEnvironment, projectLaunchTargetFromEnvironment } from ${JSON.stringify(projectLaunchUrl)}
+    const target = projectLaunchTargetFromEnvironment(process.env); const token = projectLaunchOwnerTokenFromEnvironment(process.env)
+    const delegate = registerProjectLaunchDelegate(target, token)
+    // A callback, so a child restored as the test closes the supervisor cannot crash on a closed channel.
+    process.send?.({ type: "frizz-ready", pid: delegate.pid, processStart: delegate.processStart, port: Number(process.env.FRIZZ_DEV_PORT), bootId: "progress-" + process.pid }, () => {})
+    const stop = () => { delegate.release(); process.exit(0) }
+    process.on("SIGTERM", stop); process.on("disconnect", stop); setInterval(() => {}, 1000)
+  `)
+  const target = { projectId: randomUUID(), projectDir: workspace, stateDir }
+  const owner = acquireProjectLaunchOwner(target, "supervisor")
+  const port = await freeSupervisorPort()
+  let finishBuild: () => void = () => {}
+  const built = new Promise<void>((resolveBuilt) => { finishBuild = resolveBuilt })
+  let reexecuted = false
+  let preparing: UpdatePrepareProgress | undefined
+  let supervisor: DevSupervisor | undefined
+  try {
+    supervisor = await startDevSupervisor({
+      port, cwd: workspace, stateDir, launchTarget: target, launchOwnerToken: owner.token, watch: false,
+      childEntry,
+      updateProgress: () => preparing,
+      updateRestart: async () => {
+        preparing = {
+          startedAt: Date.now(), installed: true, runtimes: {},
+          build: [
+            { key: "capture", label: "Copying the source", state: "done", startedAt: Date.now() - 500, endedAt: Date.now() },
+            { key: "typecheck", label: "Type-checking", state: "live", startedAt: Date.now() },
+          ],
+        }
+        try {
+          await built
+        } finally {
+          preparing = undefined
+        }
+        return { state: "ready" }
+      },
+      durableReexec: async () => { reexecuted = true },
+      log: () => {}, error: () => {},
+    })
+    await supervisor.firstBoot
+    const status = async () => (await fetch(`http://127.0.0.1:${port}/_frizz/control/status`, { headers: { origin: `http://127.0.0.1:${port}` } })).json() as Promise<{ state: string; prepareProgress?: boolean; progress?: { kind: string; title: string; steps: Array<{ key: string; state: string }> } }>
+    assert.equal((await status()).prepareProgress, true, "the board is told it can keep serving through the build")
+    const response = await fetch(`http://127.0.0.1:${port}/_frizz/control/update-restart`, { method: "POST", headers: { origin: `http://127.0.0.1:${port}` } })
+    assert.equal(response.status, 202)
+    const during = await eventually(async () => {
+      const answer = await status()
+      return answer.progress?.kind === "prepare" ? answer : undefined
+    }, "the build's checklist on the status")
+    assert.equal(during.state, "ready")
+    assert.equal(during.progress?.title, "Building the update")
+    assert.deepEqual(during.progress?.steps.map((step) => [step.key, step.state]), [["capture", "done"], ["typecheck", "live"]])
+    assert.equal(reexecuted, false, "nothing drains while the build runs")
+    finishBuild()
+    await eventually(() => reexecuted || undefined, "the handoff once the build is over")
+  } finally {
+    finishBuild()
     await supervisor?.close()
     owner.release()
     rmSync(workspace, { recursive: true, force: true })

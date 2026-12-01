@@ -63,11 +63,20 @@ function bounded(snapshot: DraftSnapshot): DraftSnapshot {
   const kept = Object.entries(snapshot.entries)
     .filter(([, entry]) => entry.value && bytes(entry.value) <= MAX_VALUE_BYTES)
     .sort((a, b) => b[1].touchedAt - a[1].touchedAt)
+  // The stored JSON's size, kept as a running sum of each kept entry's own serialization (`"key":{…}`,
+  // plus a comma after the first) rather than re-serialized whole for every entry. That re-serialization
+  // ran on every keystroke in every box and was quadratic in the number of drafts: 13ms a keystroke with
+  // 80 drafts of 4KB, measured 2026-11-30. The sum is the exact byte count JSON.stringify produces.
   const entries: DraftSnapshot["entries"] = {}
+  let count = 0
+  let size = bytes(JSON.stringify(empty()))
   for (const [key, entry] of kept) {
-    if (Object.keys(entries).length >= MAX_ENTRIES) break
+    if (count >= MAX_ENTRIES) break
+    const added = bytes(JSON.stringify(key)) + 1 + bytes(JSON.stringify(entry)) + (count > 0 ? 1 : 0)
+    if (size + added > MAX_SNAPSHOT_BYTES) continue
     entries[key] = entry
-    if (bytes(JSON.stringify({ version: DRAFT_SCHEMA_VERSION, entries })) > MAX_SNAPSHOT_BYTES) delete entries[key]
+    size += added
+    count++
   }
   return { version: DRAFT_SCHEMA_VERSION, entries }
 }

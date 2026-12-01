@@ -16,6 +16,7 @@ import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { isRemoteSession } from "../api/signOut.ts"
 import { QuotaMeters } from "./QuotaBar.tsx"
 import { RestartFailureNotice, UPDATE_UNDONE, updateNews, useUpdateRestart } from "./RestartFrizzButton.tsx"
+import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountField } from "./GithubAccountField.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
@@ -486,7 +487,7 @@ function MobileSettingsPage({
  * (`0.13.8 → 0.14.0`, the desktop popover's line), and a dot rides the label whenever a newer version
  * has been OBSERVED, a patch included. The board gear wears the same dot by the same rule
  * (`updateNews`), so it says there is news and this dot says which row it is.
- * frizz-dev rebuilds from source and names no version, so its row is live but undotted.
+ * frizz-dev names commits, so its row is dotted while the checkout has moved past the running build.
  *
  * Up to date, it stays as a muted, inert "Frizz is up to date", the desktop's grey state; the version
  * itself is the footer under it. A rejected request leaves its failure card inline under the row,
@@ -498,6 +499,8 @@ function MobileSettingsPage({
  */
 export function MobileUpdateRow() {
   const control = useUpdateRestart()
+  // Before the early return: a hook runs on every render or on none.
+  const total = useTickingElapsed(control.preparing)
   if (!control.visible) return null
   // The launcher installed this version and went back from it: the row says so, with the step it undid.
   const undone = control.current ? control.rejected : undefined
@@ -508,7 +511,11 @@ export function MobileUpdateRow() {
     : control.busy
       ? control.update ? "Updating…" : "Restarting…"
       : undone ? UPDATE_UNDONE : control.current ? "Frizz is up to date" : control.update ? "Update Frizz" : "Restart Frizz"
-  const reading = preparing?.steps.find((step) => step.state === "live" || step.state === "stalled")?.note
+  // One line has no room to say WHICH step a count belongs to, so a build's row counts the whole build:
+  // the running step's own count fell back to 0s each time one step handed over to the next.
+  // A download's share stays its own.
+  const live = preparing?.steps.find((step) => step.state === "live" || step.state === "stalled")
+  const reading = live?.elapsedMs !== undefined ? total : live?.note
   const newer = updateNews(control) !== "none" && !preparing ? control.updateVersion : undefined
   return (
     <div data-mobile-update>
