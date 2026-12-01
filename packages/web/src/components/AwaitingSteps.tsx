@@ -14,7 +14,7 @@ import { useContext, useId, useMemo, useRef, useState, type KeyboardEvent, type 
 import { Check } from "lucide-react"
 import type { AwaitingStep, HumanTodo } from "@frizz/shared"
 import { useThreadHumanTodos } from "../hooks.ts"
-import { shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import { sameStep, tickHumanTodo, useHumanTodos, useStepsAnswer, type StepsReply } from "../lib/stepsAnswer.ts"
@@ -234,15 +234,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
   // ENTER ON A TICKED BOX IS THE SURFACE'S SEND, as on a ticked option. Enter on an open box keeps the
   // button's own activation and ticks it, and a link keeps its own Enter.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!staged || !shouldSubmitStagedEnter({
-      key: event.key,
-      altKey: event.altKey,
-      ctrlKey: event.ctrlKey,
-      metaKey: event.metaKey,
-      shiftKey: event.shiftKey,
-      isComposing: event.nativeEvent.isComposing,
-      keyCode: event.nativeEvent.keyCode,
-    })) return
+    if (!staged || !shouldSubmitStagedEnter(boxKey(event))) return
     const target = event.target as Element
     if (target.closest("a") || target.closest("button[aria-expanded]")) return
     if (target.closest("button[role=checkbox]")?.getAttribute("aria-checked") === "false") return

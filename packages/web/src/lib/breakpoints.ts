@@ -33,12 +33,14 @@
 // the few classes that use them are local choices (a fixture's padding, the lightbox's gutter, the
 // GitHub picker's labels). Fold one into a band here only when it was meant to be that band.
 
+import { TOUCH_QUERY } from "./touch.ts"
+
 /** The phone shell's width: a window this wide or narrower is a phone (lib/mobile.ts has the reasoning). */
 export const PHONE_MAX_PX = 700
 /** A touch screen this tall or shorter is a phone on its side, at any width. */
 export const PHONE_LANDSCAPE_MAX_HEIGHT_PX = 500
 /** A phone held sideways, by itself: for a query that already has its own width (ui/Sheet's narrow drawer). */
-export const PHONE_LANDSCAPE_QUERY = `(pointer: coarse) and (max-height: ${PHONE_LANDSCAPE_MAX_HEIGHT_PX}px)`
+export const PHONE_LANDSCAPE_QUERY = `${TOUCH_QUERY} and (max-height: ${PHONE_LANDSCAPE_MAX_HEIGHT_PX}px)`
 /** The `phone:` variant's query, spelled out again in styles.css, where a media query cannot read a variable. */
 export const PHONE_QUERY = `(max-width: ${PHONE_MAX_PX}px), ${PHONE_LANDSCAPE_QUERY}`
 

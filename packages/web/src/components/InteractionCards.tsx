@@ -19,7 +19,7 @@ import type {
 } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
-import { shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import {
   failClosedAmbiguousInteraction,
   interactionRecordKey,
@@ -625,15 +625,7 @@ function InteractionApprovalCard({
         // otherwise double up with this). Enter on a button still activates the button.
         onKeyDown={(event) => {
           if (event.target instanceof HTMLButtonElement) return
-          if (shouldSubmitStagedEnter({
-            key: event.key,
-            altKey: event.altKey,
-            ctrlKey: event.ctrlKey,
-            metaKey: event.metaKey,
-            shiftKey: event.shiftKey,
-            isComposing: event.nativeEvent.isComposing,
-            keyCode: event.nativeEvent.keyCode,
-          })) {
+          if (shouldSubmitStagedEnter(boxKey(event))) {
             event.preventDefault()
             if (delivery.actionsEnabled && primaryFormDecision) submitDecision(primaryFormDecision)
           }
