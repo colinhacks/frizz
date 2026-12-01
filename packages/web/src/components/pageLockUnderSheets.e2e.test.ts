@@ -170,3 +170,98 @@ test("a sheet on a desktop locks the page without moving it, scrolled or not; th
     await browser.close()
   }
 })
+
+// THE PHONE'S SETTINGS SHEET PINS `#root`, NOT THE BODY, so the page can recede behind it
+// (lib/settingsSheetMotion), and that pin is the page lock's own (lib/pageScrollLock pinPageRoot). Until
+// 2026-12-01 it ran beside the lock: the page read as unlocked at offset 0 under it, so a row that moved
+// above the reader while Settings was open moved the reader, and opened over a thread drawer it pinned the
+// board at its top. Needs two or more threads on the board, so one row sits above the reader. Run it with
+// the project rail on (the default): then `#root`'s first child is the rail's wrapper, not the page, and a
+// pin that lifted the first child left the board at its top.
+test("the phone's Settings sheet holds the page through the lock, over the board and over a drawer", {
+  skip: !baseUrl || !slug,
+  timeout: 120_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const phone = await browser.newPage()
+    await stubSupervisorStatus(phone)
+    const errors: string[] = []
+    phone.on("pageerror", (error) => errors.push(String(error)))
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await phone.goto(baseUrl!, { waitUntil: "networkidle2" })
+    await phone.waitForFunction(() => document.querySelectorAll("[data-mobile-board] [data-mobile-thread-row]").length >= 2)
+    await phone.evaluate(() => {
+      const spacer = document.createElement("div")
+      spacer.style.height = "2400px"
+      document.querySelector("[data-mobile-board]")!.append(spacer)
+    })
+    // Scrolled so the second row sits right under the header: the reader is on it, the first row above.
+    const y = await phone.evaluate(() => {
+      const rows = document.querySelectorAll("[data-mobile-board] [data-mobile-thread-row]")
+      const header = document.querySelector("[data-mobile-board-header]")!.getBoundingClientRect().bottom
+      return Math.round(rows[1]!.getBoundingClientRect().top + window.scrollY - header)
+    })
+    await phone.evaluate((top) => window.scrollTo(0, top), y)
+    await phone.waitForFunction((top) => window.scrollY === top, {}, y)
+    const second = () => phone.evaluate(() => document.querySelectorAll("[data-mobile-board] [data-mobile-thread-row]")[1]!.getBoundingClientRect().top)
+    const readerTop = await second()
+    const pin = () => phone.evaluate(() => ({
+      root: document.getElementById("root")!.style.position,
+      margin: document.querySelector<HTMLElement>("#root > [data-page-root]")!.style.marginTop,
+      body: document.body.style.position,
+      bodyTop: document.body.style.top,
+      scrollY: window.scrollY,
+    }))
+    const settled = () => phone.waitForFunction(() => {
+      const sheet = document.querySelector<HTMLElement>("[data-settings-sheet]")
+      return sheet?.style.transform === "translateY(0%)" && sheet.getAnimations().length === 0
+    })
+    const done = async () => {
+      await phone.click("[data-settings-done]")
+      await phone.waitForFunction(() => !document.querySelector("[data-settings-sheet]"))
+    }
+
+    await phone.click("[data-mobile-settings]")
+    await settled()
+    // The root holds the offset, and App's lock is taken beneath it rather than skipped.
+    assert.deepEqual(await pin(), { root: "fixed", margin: `-${y}px`, body: "fixed", bodyTop: `-${y}px`, scrollY: 0 })
+    // The row above the reader grows while Settings is up, as a row arriving above it would push it.
+    await phone.evaluate(() => {
+      document.querySelector<HTMLElement>("[data-mobile-board] [data-mobile-thread-row]")!.style.marginTop = "80px"
+    })
+    await done()
+    assert.equal(await second(), readerTop, "closing lands where the reader's row went")
+    assert.equal((await pin()).scrollY, y + 80)
+    await phone.evaluate(() => {
+      document.querySelector<HTMLElement>("[data-mobile-board] [data-mobile-thread-row]")!.style.marginTop = ""
+    })
+    await phone.evaluate((top) => window.scrollTo(0, top), y)
+    await phone.waitForFunction((top) => window.scrollY === top, {}, y)
+
+    // Over a thread drawer the window reads 0, and the board must stay at the drawer lock's offset.
+    await phone.evaluate((thread) => {
+      history.pushState(null, "", `${location.pathname}?thread=${thread}`)
+      dispatchEvent(new PopStateEvent("popstate"))
+    }, slug!)
+    await phone.waitForFunction(() => document.body.style.position === "fixed", { timeout: 15_000 })
+    await phone.evaluate(async () => {
+      // The app's own store instance: after an edit Vite serves the module under the `?t=` the app imported.
+      const url = performance.getEntriesByType("resource").map((e) => e.name).find((name) => /\/src\/store\.ts/.test(name)) ?? "/src/store.ts"
+      ;(await import(/* @vite-ignore */ url)).store.showSettings = true
+    })
+    await settled()
+    assert.equal((await pin()).margin, `-${y}px`, "the board behind Settings stays at its locked offset")
+    await done()
+    assert.deepEqual(await pin(), { root: "", margin: "", body: "fixed", bodyTop: `-${y}px`, scrollY: 0 }, "the drawer's lock keeps the page")
+    await phone.goBack()
+    await phone.waitForFunction(() => document.body.style.position === "", { timeout: 15_000 })
+    assert.equal((await pin()).scrollY, y)
+    assert.equal(await second(), readerTop)
+
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

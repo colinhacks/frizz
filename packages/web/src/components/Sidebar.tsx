@@ -14,7 +14,8 @@ import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import type { PinShelf } from "../groups.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, pinnedOn, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
-import { ageSpan, relativeAge, limitResumeClock } from "../lib/activityTime.ts"
+import { ageSpan, relativeAge } from "../lib/activityTime.ts"
+import { limitResumeWhen, limitWindowName, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { BoxSpinner, STATUS_BOX } from "./BoxSpinner.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
@@ -1600,8 +1601,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // ONE mark for "the process is gone". The server's `crashed` bit (exited AND turn-in-flight/live
     // background work) no longer gates the mark — it only picks the wording, so the tooltip still tells
     // you HOW it stopped while the glyph and the Retry verb treat both stops identically.
-    const tip = t.crashed === true ? "Stalled — the agent exited mid-turn" : "Stalled — the agent's process exited"
-    return { node: stoppedMark, tip }
+    return { node: stoppedMark, tip: `Stalled — ${stallReason(t.crashed)}` }
   }
   if (kind === "limit") {
     // KILLED BY A USAGE LIMIT — the stall's yellow [!] (stoppedMark), since both are dead threads
@@ -1611,16 +1611,14 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // 2026-11-30 the yellow hourglass. The tip mirrors the drawer's LimitPauseCard word for word, so the
     // rail and the card can never tell two stories about one thread, and it is where the two stops differ.
     const p = t.limitPause
-    const which = p?.window === "weekly" ? "weekly limit" : p?.window === "session" ? "5-hour limit" : "usage limit"
     // The auto-resume promise is the server's word (resolveLimitPause keeps it truthful — an unknown
     // window has no wake), so the tip splits on it: a promised wake names its clock, an unpromised one
-    // says plainly that Retry is the way back.
-    const resume = p?.autoResume
-      ? p.resumesAt ? `continuing automatically at ${limitResumeClock(p.resumesAt)}` : "continuing automatically once the window resets"
-      : "won't resume by itself — Retry to continue"
+    // says plainly that Retry is the way back. The facts are lib/stopReason's, shared with the phone row.
+    const when = limitResumeWhen(p)
+    const resume = when ? `continuing automatically ${when}` : "won't resume by itself — Retry to continue"
     return {
       node: stoppedMark,
-      tip: `Paused by the ${p?.backend === "codex" ? "Codex" : "Claude"} ${which} — ${resume}`,
+      tip: `Paused by the ${p?.backend === "codex" ? "Codex" : "Claude"} ${limitWindowName(p?.window)} — ${resume}`,
     }
   }
   // AWAITING A PR, IN THE QUEUE — the same octocat the Snoozed arm draws, on the rows that never park.

@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, Copy } from "lucide-react"
+import { ArrowUpRight, Check, Copy } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { GithubAccount } from "@frizz/shared"
 import { useRpc } from "../lib/projectScope.tsx"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
+import { SETTINGS_DESCRIPTION } from "../lib/settingsHelp.ts"
+import { SettingsAction, SettingsRow } from "./SettingsParts.tsx"
 
-// Settings → GitHub: FRIZZ'S OWN read-only GitHub sign-in (server: github-credential.ts), the one the
+// Settings → Account → GitHub: FRIZZ'S OWN read-only GitHub sign-in (server: github-credential.ts), the one the
 // PR and issue watchers, the GitHub cards and the issue picker read with. It replaced the operator's
 // `gh` sign-in on 2026-11-04, which the server no longer reads at all.
 //
@@ -20,6 +22,13 @@ import { copyTextToClipboard } from "../lib/clipboard.ts"
 const BUTTON = "button-outline shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-[12px] text-fg outline-none transition-colors hover:bg-panel-2 disabled:opacity-45"
 
 export const GITHUB_ACCOUNT_KEY = ["githubAccount"] as const
+
+// The "opens elsewhere" arrow after the login: 0.85em of the name's size, muted. ArrowUpRight's ink is the
+// middle 10 of its 24 units, centered, so a box `self-baseline` lifted by half its height less half a cap
+// centers the ink on the name's capitals in any font and size (CLAUDE.md, the cap-band correction). The
+// box's empty left side is 7 of its 24 units, 0.25em here, so pulling it in by that leaves the gap-1's 4px of
+// ink between name and arrow (measured 7.84px without it at 15.5px, 4.0 with it).
+const EXTERNAL_MARK = "-ml-[0.25em] size-[0.85em] shrink-0 self-baseline translate-y-[calc(0.425em_-_0.5cap)] text-muted"
 
 /** The sign-in's state and its three moves, for this row and the picker's sheet (GithubSignInSheet.tsx). */
 export function useGithubSignIn({ autoStart = false }: { autoStart?: boolean } = {}) {
@@ -70,57 +79,80 @@ export function useCopyCode(code: string) {
   return { copied, copy }
 }
 
-export function GithubAccountField() {
+/**
+ * Settings → Account → GitHub, as a settings row (SettingsParts.tsx): the account and its verb, with the
+ * device code under it while a sign-in waits on GitHub. The same row on the phone's sheet and in the
+ * desktop drawer; `phone` sets only its scale.
+ */
+export function GithubAccountRow({ phone }: { phone: boolean }) {
   const { account, start, cancel, signOut, startError } = useGithubSignIn()
   const data = account.data
-  // The height of the signed-in row (29px): this field leads the Settings drawer, so a shorter line here
-  // would push the whole form down when the first read lands.
-  if (!data) return <div className="flex min-h-[29px] items-center text-[12.5px] text-muted">{account.isError ? "Couldn't read the GitHub sign-in." : "Loading…"}</div>
-
-  if (data.signIn.phase === "pending") {
-    return <DeviceCode code={data.signIn.userCode} url={data.signIn.verificationUri} onCancel={() => cancel.mutate()} />
+  if (!data) {
+    return <SettingsRow phone={phone} setting="github" label="GitHub" description={account.isError ? "Couldn't read the GitHub sign-in" : "Loading…"} />
   }
 
   if (data.signedIn) {
     if (data.source === "env") {
-      return <p className="m-0 text-[12.5px] text-muted">Using <code>FRIZZ_GITHUB_TOKEN</code> from the server's environment.</p>
+      return <SettingsRow phone={phone} setting="github" leading={<GithubMark phone={phone} />} label="GitHub" description={<>Using <code>FRIZZ_GITHUB_TOKEN</code> from the server's environment</>} />
     }
+    // The account's own name, as GitHub writes it (no "@", which is a mention, not a name), and the whole
+    // row opens that account on GitHub. Sign out keeps its own press.
     return (
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-[12.5px] text-fg">
-          Signed in{data.login ? <> as <span className="font-medium">@{data.login}</span></> : null}
-          <span className="text-muted"> · read-only</span>
-        </span>
-        <button type="button" disabled={signOut.isPending} onClick={() => signOut.mutate()} className={BUTTON}>Sign out</button>
-      </div>
+      <SettingsRow
+        phone={phone}
+        setting="github"
+        leading={<GithubMark phone={phone} />}
+        href={data.login ? `https://github.com/${encodeURIComponent(data.login)}` : undefined}
+        hrefLabel={data.login ? `Open ${data.login} on GitHub` : undefined}
+        label={data.login ? <span className="flex min-w-0 items-baseline gap-1"><span className="truncate">{data.login}</span><ArrowUpRight aria-hidden className={EXTERNAL_MARK} /></span> : "GitHub"}
+        description={phone ? "GitHub · read-only" : SETTINGS_DESCRIPTION.github}
+        control={<SettingsAction phone={phone} disabled={signOut.isPending} onClick={() => signOut.mutate()}>Sign out</SettingsAction>}
+      />
     )
   }
 
+  const problem = data.problem
+    ? `The sign-in stopped working. ${data.problem}`
+    : data.signIn.phase === "failed" ? `Sign-in failed: ${data.signIn.message}` : startError
   return (
-    <div className="flex flex-col gap-2">
-      {data.problem ? <p className="m-0 text-[12.5px] text-danger">The sign-in stopped working. {data.problem}</p> : null}
-      {data.signIn.phase === "failed" ? <p className="m-0 text-[12.5px] text-danger">Sign-in failed: {data.signIn.message}</p> : null}
-      {startError ? <p className="m-0 text-[12.5px] text-danger">{startError}</p> : null}
-      {data.appRegistered ? (
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[12.5px] text-muted">Not signed in. The PR and issue watchers and the GitHub picker are off.</span>
-          <button type="button" disabled={start.isPending} onClick={() => start.mutate()} className={BUTTON}>
-            {data.problem || data.signIn.phase === "failed" ? "Sign in again" : "Sign in to GitHub"}
-          </button>
-        </div>
-      ) : (
-        <p className="m-0 text-[12.5px] text-muted">
-          Not signed in. This build has no Frizz GitHub App to sign in with, so set <code>FRIZZ_GITHUB_TOKEN</code> to a read-only token in the server's environment.
-        </p>
-      )}
-    </div>
+    <>
+      <SettingsRow
+        phone={phone}
+        setting="github"
+        leading={<GithubMark phone={phone} />}
+        label="GitHub"
+        description={
+          problem ? <span className="text-danger">{problem}</span>
+            : data.appRegistered ? SETTINGS_DESCRIPTION.githubSignedOut
+            : <>This build has no Frizz GitHub App to sign in with, so set <code>FRIZZ_GITHUB_TOKEN</code> to a read-only token in the server's environment</>
+        }
+        control={data.appRegistered && data.signIn.phase !== "pending" ? (
+          <SettingsAction phone={phone} primary disabled={start.isPending} onClick={() => start.mutate()}>
+            {problem ? "Sign in again" : "Sign in"}
+          </SettingsAction>
+        ) : undefined}
+      />
+      {data.signIn.phase === "pending" ? (
+        <DeviceCode code={data.signIn.userCode} url={data.signIn.verificationUri} onCancel={() => cancel.mutate()} />
+      ) : null}
+    </>
+  )
+}
+
+function GithubMark({ phone }: { phone: boolean }) {
+  return (
+    <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg ${phone ? "size-[30px]" : "size-7"}`}>
+      <svg width={phone ? 16 : 14} height={phone ? 16 : 14} viewBox="0 0 16 16" fill="currentColor">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8" />
+      </svg>
+    </span>
   )
 }
 
 function DeviceCode({ code, url, onCancel }: { code: string; url: string; onCancel: () => void }) {
   const { copied, copy } = useCopyCode(code)
   return (
-    <div data-github-device-code className="flex flex-col gap-2.5 rounded-md border border-border p-3">
+    <div data-github-device-code className="flex flex-col gap-2.5 px-[14px] py-3">
       <span className="text-[12.5px] text-muted">Enter this code on GitHub to sign Frizz in:</span>
       <div className="flex items-center gap-2">
         <span className="font-mono text-[20px] font-semibold tracking-[0.08em] text-fg">{code}</span>

@@ -834,3 +834,10 @@ export interface AgentBackend {
   // implement this as `for (const ev of this.parseLine(line)) applyEvent(state, ev)`.
   foldLine(state: FoldState, line: string): void
 }
+
+/**
+ * The client name Frizz gives the Codex app-server (codex-app-server.ts CLIENT_INFO), which Codex writes
+ * as `originator` on every rollout's `session_meta`. One constant, because the foreign-rollout scan
+ * (codex.ts) reads it back to tell a rollout Frizz started from a terminal's.
+ */
+export const FRIZZ_CODEX_CLIENT_NAME = "frizz"
