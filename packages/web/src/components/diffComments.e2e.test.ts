@@ -17,7 +17,7 @@ const baseUrl = process.env.FRIZZ_DIFF_COMMENTS_E2E_URL
 const shots = process.env.FRIZZ_DIFF_COMMENTS_E2E_SHOTS
 
 type Page = import("puppeteer").Page
-type Api = { query: (name: string, input?: unknown) => Promise<unknown>; mutate: (name: string, input?: unknown) => Promise<unknown>; waitForHealth: () => Promise<void> }
+type Api = { query: (name: string, input?: unknown) => Promise<unknown>; mutate: (name: string, input?: unknown) => Promise<unknown>; waitForHealth: () => Promise<unknown> }
 
 const RESOLVER_NUMBERS = ["39", "39", "40", "41", "42", "42", "43", "44"]
 
