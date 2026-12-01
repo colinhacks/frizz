@@ -13,6 +13,7 @@ import {
   claudeEffortOptions,
   codexEffortForModel,
   codexEffortOptions,
+  effortLabel,
   codexModelFor,
   modelGroups,
   CODEX_MODELS_FALLBACK,
@@ -41,6 +42,15 @@ test("backendForModel: a Claude alias, empty, or unknown resolves to claude (the
 })
 
 // The per-model effort gating: the effort dropdown offers EXACTLY the chosen model's cache efforts.
+test("effortLabel spells every effort, and the effort selects spell them through it", () => {
+  // A level with no label of its own (a future codex rung, an OpenCode variant) keeps its slug, capitalized.
+  assert.equal(effortLabel("minimal"), "Minimal")
+  // The selects print the same word as the grid, the chip and the errors: there is one speller.
+  for (const option of claudeEffortOptions("opus", { withDefault: true })) assert.equal(option.label, effortLabel(option.value))
+  const sol = codexModelFor("gpt-5.6-sol", LIVE_CODEX)!
+  for (const option of codexEffortOptions(sol, { withDefault: false })) assert.equal(option.label, effortLabel(option.value))
+})
+
 test("codexEffortOptions: a codex model's effort options are exactly its cache efforts", () => {
   const sol = codexModelFor("gpt-5.6-sol", LIVE_CODEX)!
   assert.deepEqual(codexEffortOptions(sol, { withDefault: false }).map((o) => o.value), ["low", "medium", "high", "xhigh", "max", "ultra"])

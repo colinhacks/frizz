@@ -3873,7 +3873,7 @@ export function AgentBlock({
           // The profile sits HERE rather than beside the "Agent" label, where it was first put. Every
           // tool row in the transcript — Bash, Read, Edit — starts its detail immediately after the kind
           // label, so a variable-width cell in that position made the Agent row the one row whose title
-          // began somewhere else: `opus › high`, `sonnet › medium` and a legacy card with no cell at all
+          // began somewhere else: `opus › High`, `sonnet › Medium` and a legacy card with no cell at all
           // each pushed it to a different x, and a column of them read with a ragged left edge. The
           // right-hand slot already varies row to row, so it absorbs a second reading without moving
           // anything the eye scans down.
@@ -3882,7 +3882,7 @@ export function AgentBlock({
               {profile && (
                 <span
                   data-subagent-profile
-                  // Not on a phone: there "opus 5.5 › high" took the width of the title beside it, which
+                  // Not on a phone: there "opus 5.5 › High" took the width of the title beside it, which
                   // read "Audit every retry pa…" five rows running. The child's sheet says its profile.
                   className="shrink-0 whitespace-nowrap text-[11.5px] leading-none text-faint phone:hidden"
                   title={`Sub-agent profile: ${profile}`}
