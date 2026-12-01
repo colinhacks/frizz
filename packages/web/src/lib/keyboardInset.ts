@@ -56,6 +56,7 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
       return
     }
     let frame = 0
+    let live = true
     const measure = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
@@ -66,6 +67,23 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
           pinnedBottom: el.getBoundingClientRect().bottom,
           visual: vv ? { offsetTop: vv.offsetTop, height: vv.height, scale: vv.scale } : null,
         }))
+        // A READING TAKEN MID-MOTION IS READ AGAIN when the motion ends. The box is measured where it is
+        // painted, so a panel sliding in is read wherever the slide has got to: a phone sheet enters at
+        // translate-y-full, and a field that took focus as it mounted (the comment sheet's box) was read
+        // with the sheet's bottom a whole sheet below the visible band, which padded its buttons with
+        // 209px of empty space that nothing re-read (2026-12-01). So whatever is moving the box or any
+        // box around it (a transition or a keyframe animation, finished or cancelled) is waited out.
+        const moving = typeof document.getAnimations === "function"
+          ? document.getAnimations().filter((animation) => {
+            const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null
+            return animation.playState === "running" && target instanceof Element && target.contains(el)
+          })
+          : []
+        if (moving.length > 0) {
+          void Promise.allSettled(moving.map((animation) => animation.finished)).then(() => {
+            if (live) measure()
+          })
+        }
       })
     }
     measure()
@@ -78,6 +96,7 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
     window.addEventListener("focusin", measure)
     window.addEventListener("focusout", measure)
     return () => {
+      live = false
       cancelAnimationFrame(frame)
       vv?.removeEventListener("resize", measure)
       vv?.removeEventListener("scroll", measure)

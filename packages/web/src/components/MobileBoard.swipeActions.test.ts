@@ -9,7 +9,7 @@ import { SwipeRow } from "./MobileBoard.tsx"
 // see, and a screen reader landing on a control it had been told was not there.
 const row = (open: boolean) =>
   renderToStaticMarkup(
-    createElement(SwipeRow, { open, onOpenChange() {}, onSnooze() {}, onDone() {}, snoozeLabel: "1h", children: "a thread" }),
+    createElement(SwipeRow, { open, onOpenChange() {}, onSnooze: async () => false, onDone: async () => false, snoozeLabel: "1h", children: "a thread" }),
   )
 /** The opening tag of the element that holds the two action buttons. */
 const actionsTag = (html: string) => /<div[^>]*>(?=<button[^>]*data-mobile-swipe-snooze)/.exec(html)?.[0] ?? ""
@@ -26,4 +26,15 @@ test("an open row's actions are reachable", () => {
   assert.notEqual(tag, "", "the actions are drawn")
   assert.doesNotMatch(tag, /inert|aria-hidden/)
   assert.match(html, /data-mobile-swipe-done/)
+})
+
+// The content covers the actions with the page's fill, and that fill drew a solid band across the empty
+// queue's aurora as it faded under the first ask. A row at rest has neither the fill nor the actions.
+test("a shut row has no fill and draws no actions, so whatever is under the list shows through it", () => {
+  const contentTag = (html: string) => /<div class="relative [^"]*"[^>]*style="transform:[^"]*"[^>]*>/.exec(html)?.[0] ?? ""
+  const shut = row(false)
+  assert.match(actionsTag(shut), /visibility:hidden/)
+  assert.notEqual(contentTag(shut), "", "the content layer is drawn")
+  assert.doesNotMatch(contentTag(shut), /bg-bg/)
+  assert.match(contentTag(row(true)), /bg-bg/, "an open row covers its actions")
 })

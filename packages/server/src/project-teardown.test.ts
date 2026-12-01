@@ -154,7 +154,7 @@ test("deleting the data of the project Frizz is hosted on is refused, and nothin
   const { router, calls } = harness({ home, launchProjectId: A })
   await assert.rejects(
     () => router.projectRemove.handler({ input: { id: A, deleteData: true } }),
-    /threads and history cannot be deleted right now/,
+    /threads cannot be deleted right now/,
   )
   assert.deepEqual(calls, [])
   assert.equal(listProjects(home).length, 1, "it is still registered")

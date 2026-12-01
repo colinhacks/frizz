@@ -14,7 +14,7 @@
 // The PRE-CUTOVER layout is still read, so a sandbox kept from an older build still seeds.
 
 import { execFileSync } from "node:child_process"
-import { existsSync, globSync } from "node:fs"
+import { existsSync, globSync, readFileSync } from "node:fs"
 import { basename, join } from "node:path"
 
 /**
@@ -28,11 +28,14 @@ import { basename, join } from "node:path"
  *   on the unified schema and omit it on the legacy one.
  * @throws if the stack has not booted far enough to have created either.
  *
- * ONE project per sandbox is assumed: `projectId` is the FIRST directory under `projects/`, which is
- * the launcher's own for every adhoc stack a seed runs against. A caller that boots a multi-project
- * stack knows which id it wants and should name it rather than discover it here — resolving by cwd
- * needs `registry.json`, and a helper that guesses in that case is worse than one that does not try
- * (see scripts/seed-question-at-current-rest.mjs, which takes its id as an argument).
+ * `projectId` is the LAUNCHER's: the project an unprefixed `/_frizz/rpc/…` call reaches, which is the
+ * one every seed's RPC writes land on. The running server names it in `~/.frizz/server.lock`. Until
+ * 2026-12-01 this took the FIRST directory under `projects/` instead, which is the launcher's only
+ * while it is the sole one: on a stack booted with `--also-project`, a tenant whose id sorted first
+ * got the rows, and `seed-done-thread.mjs` then failed `setThreadState` with "no session registered
+ * for done-thread" against the launcher. A caller that wants a TENANT's rows knows which id it wants
+ * and should name it rather than discover it here (see scripts/seed-question-at-current-rest.mjs, or
+ * seed-console-bands.mjs's `--project=<id>=<dir>`).
  */
 export function resolveSandboxDb(home) {
   if (!home) throw new Error("resolveSandboxDb: no --home given")
@@ -42,11 +45,26 @@ export function resolveSandboxDb(home) {
   if (!db) throw new Error(`no ui.db under ${home}/.frizz — is the stack booted?`)
   // The broker records, sockets and per-project state live under `projects/<id>/` in BOTH layouts; only
   // the database moved. Under the legacy one that directory is the database's own parent.
-  const stateDir = unified ? globSync(join(home, ".frizz/projects/*"))[0] : join(db, "..")
-  if (!stateDir) throw new Error(`no project state dir under ${home}/.frizz/projects — is the stack booted?`)
+  const stateDir = unified ? launcherStateDir(home) : join(db, "..")
   const projectId = basename(stateDir)
   const hasProjectId = execFileSync("sqlite3", [db, "PRAGMA table_info(session)"], { encoding: "utf8" }).includes("|project_id|")
   return { db, stateDir, projectId, hasProjectId, unified }
+}
+
+/**
+ * The launcher's state directory under a unified sandbox: the one the server's `server.lock` names, or
+ * the sole project directory when there is no lock to read (a `--keep` sandbox between boots).
+ * Several directories and no lock is refused rather than guessed: a guess is how a seed wrote its rows
+ * to a tenant (see `resolveSandboxDb`).
+ */
+function launcherStateDir(home) {
+  const dirs = globSync(join(home, ".frizz/projects/*"))
+  if (dirs.length === 0) throw new Error(`no project state dir under ${home}/.frizz/projects — is the stack booted?`)
+  const lock = join(home, ".frizz/server.lock")
+  const projectId = existsSync(lock) ? JSON.parse(readFileSync(lock, "utf8")).projectId : undefined
+  if (projectId) return join(home, ".frizz/projects", projectId)
+  if (dirs.length === 1) return dirs[0]
+  throw new Error(`${dirs.length} projects under ${home}/.frizz/projects and no server.lock naming the launcher — is the stack running?`)
 }
 
 /**
