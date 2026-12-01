@@ -184,9 +184,9 @@ createRoot(document.getElementById("root")!).render(
     <TooltipProvider>
       <MemoryRouter>
         <div className="relative min-h-screen bg-bg text-fg text-sm">
-          <div className="flex min-h-screen justify-center gap-[clamp(28px,3.4vw,52px)] px-5 max-[800px]:flex-col max-[800px]:justify-start max-[800px]:gap-0 max-[800px]:px-3">
+          <div className="flex min-h-screen justify-center gap-[clamp(28px,3.4vw,52px)] px-5 max-columns:flex-col max-columns:justify-start max-columns:gap-0 max-columns:px-3">
             {surface === "console" ? <ConsoleSidebar /> : surface === "first-run" ? null : <Sidebar />}
-            <main id="workpane" className="w-[720px] max-w-[62vw] min-w-0 flex flex-col py-5 min-h-screen max-[800px]:w-full max-[800px]:max-w-none">
+            <main id="workpane" className="w-[720px] max-w-[62vw] min-w-0 flex flex-col py-5 min-h-screen max-columns:w-full max-columns:max-w-none">
               {surface === "first-run" && <FirstTaskView />}
             </main>
           </div>

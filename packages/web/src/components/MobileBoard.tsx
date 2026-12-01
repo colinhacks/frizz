@@ -20,10 +20,11 @@ import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRo
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
-import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
+import { sessionIndicatorFor } from "./Sidebar.tsx"
+import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
-import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
+import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
@@ -31,6 +32,7 @@ import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
+import { canUpdateRestart } from "../api/restart.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { Z_CHROME } from "../lib/layers.ts"
@@ -411,15 +413,25 @@ function EmptyBand({ label }: { label: string }) {
 /**
  * A section of the Working tab: its band's name and count, the kit's group header (13px, sentence case,
  * muted), then a full-width hairline over its rows.
+ *
+ * THE HEADER STICKS under the board's fixed header until the next section's pushes it off, so a long
+ * Running or Snoozed list still says which band you are scrolling through. It carries its own hairline
+ * and the bottom bar's fill (the page's at 92% under a blur), so a row passing under it reads as a shape
+ * and never as text. The 16px above it is split: 6px on the section, which scrolls away, and 10px inside
+ * the header, so a stuck header is 10px shorter than the gap it leaves between two unstuck ones. Under
+ * the chrome layer (lib/layers.ts: the page's own sticky headers stay ≤ 20).
  */
 function WorkingSection({ id, label, count, children }: { id: string; label: string; count: number; children: React.ReactNode }) {
   return (
-    <section data-mobile-working-section={id}>
-      <div className="flex items-baseline gap-1.5 px-4 pb-1.5 pt-4">
+    <section data-mobile-working-section={id} className="pt-1.5">
+      <div
+        data-mobile-section-header
+        className="sticky z-10 flex items-baseline gap-1.5 border-b border-border/70 px-4 pb-1.5 pt-2.5 backdrop-blur-[20px] backdrop-saturate-150"
+        style={{ top: UNDER_HEADER, background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
+      >
         <h2 className="m-0 text-[13px] font-medium text-muted">{label}</h2>
         <span className="text-[12.5px] font-medium tabular-nums text-faint">{count}</span>
       </div>
-      <div className="h-px bg-border/70" />
       {children}
     </section>
   )
@@ -438,7 +450,12 @@ const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[
 // its bottom by the same sum, so its last row scrolls clear of the bar.
 const BAR_SLOTS_PX = 49
 const BAR_PX = BAR_SLOTS_PX + 1
-const HEADER_PX = 56 + 1
+// THE HEADER'S MEASURE: a 56px row and a hairline under it, below the status bar's inset. The header's
+// row is drawn at this height, the list pads its top by the sum, and a Working section's header sticks at
+// it, so the three cannot drift apart (mobileStickySections.e2e.test.ts checks the painted edges agree).
+const HEADER_ROW_PX = 56
+const HEADER_PX = HEADER_ROW_PX + 1
+const UNDER_HEADER = `calc(${HEADER_PX}px + env(safe-area-inset-top))`
 
 // THE HEADER'S BUTTONS REACH ITS EDGES. Back and the gear are 44px circles in the 56px row, so a tap 6px
 // above or below either hit nothing until 2026-11-30. Each now takes the row's full height through a
@@ -495,10 +512,10 @@ export function MobileBoard() {
   const board = useBoard()
   const snap = useSnapshot(store)
   const now = useNowMs()
-  // The desktop badge rule exactly (`isBadgeRelease`): a new release line lights the gear, a patch
-  // does not — frizz-server ships those most days, and a dot that is always on says nothing. A frizz-dev
-  // build names no version and never lights it. The update itself, patch or not, is in Settings.
-  const updateBadge = showsUpdateBadge(useSupervisorStatus().data ?? null)
+  // Any update the launcher names lights the gear, a patch included, as it lights the Settings row the
+  // gear opens: the gear is the phone's only sign of an update (updateNews has the rule and its history).
+  const supervisor = useSupervisorStatus().data ?? null
+  const updateBadge = updateNews({ update: canUpdateRestart(supervisor), version: supervisor?.version, updateVersion: supervisor?.updateVersion }) !== "none"
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
@@ -594,14 +611,8 @@ export function MobileBoard() {
     if (pin) restoreReaderPin(pin)
   }, [rows, listKey])
 
-  const identity = projectIdentity(board)
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
-  // The Console's name comes from the path, not its board: the merged board waits for every project's first
-  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came.
-  const boardTitle = onConsole
-    ? CONSOLE_LABEL
-    : identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
   // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
   // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
   // from the first paint and its squares fill in when the registry answers; a project's square waits for
@@ -612,6 +623,13 @@ export function MobileBoard() {
     : scopeProject
       ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
       : null
+  // The Console's name comes from the path, not its board: the merged board waits for every project's first
+  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came. A project's is its own name
+  // (lib/projectName.ts), the one its row on the Projects tab, the new-thread page's title and the desktop
+  // crumb wear. It was the origin's owner/repo, which names the repository rather than the project, so the
+  // header disagreed with the row just tapped and never followed a rename. The repository is a row in the
+  // project's sheet, behind this title (MobileProjectActionsSheet).
+  const boardTitle = onConsole ? CONSOLE_LABEL : (projectDisplayName(scopeProject, board) ?? "Frizz")
   // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
   // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
   // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
@@ -633,7 +651,7 @@ export function MobileBoard() {
           top of the viewport, and no headless shot has that inset — so this is a defect no screenshot
           here can show and every real device would. */}
       <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]`}>
-        <div className="flex h-[56px] items-center gap-0.5 pr-0.5">
+        <div className="flex items-center gap-0.5 pr-0.5" style={{ height: HEADER_ROW_PX }}>
           {allDone ? (
             <button
               type="button"
@@ -699,7 +717,7 @@ export function MobileBoard() {
         data-mobile-board-list={listKey}
         className="flex min-h-dvh flex-col"
         style={{
-          paddingTop: `calc(${HEADER_PX}px + env(safe-area-inset-top))`,
+          paddingTop: UNDER_HEADER,
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
         }}
       >

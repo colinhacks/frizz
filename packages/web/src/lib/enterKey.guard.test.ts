@@ -23,8 +23,6 @@ const OWN_ENTER: Record<string, { reads: number; why: string }> = {
   "components/RecurringPromptControl.tsx": { reads: 1, why: "the heartbeat's one-line minutes" },
   "hooks/useThreadRename.ts": { reads: 1, why: "a title is one line" },
   "components/GithubPickerModal.tsx": { reads: 1, why: "activates a row" },
-  "components/ChatView.tsx": { reads: 1, why: "activates a row" },
-  "components/ThreadPane.tsx": { reads: 1, why: "opens the first queued thread" },
   "components/RestartOverlay.tsx": { reads: 2, why: "the restart scrim's buttons" },
 }
 

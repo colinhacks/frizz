@@ -10,6 +10,7 @@
     "./claim": "./src/claim.ts",
     "./relay-protocol": "./src/relay-protocol.ts",
     "./routes": "./src/routes.ts",
+    "./run-at": "./src/run-at.ts",
     "./slug": "./src/slug.ts"
   },
   "dependencies": {
