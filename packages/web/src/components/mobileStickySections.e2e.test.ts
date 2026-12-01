@@ -12,7 +12,7 @@ import test from "node:test"
 // An isolated adhoc-stack seeded with board threads, the stackingOrder.e2e recipe. Never a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port> --also-project=/abs/throwaway-repo > stack.log 2>&1
 //   nub scripts/seed-console-bands.mjs --home=<home> --project=<launcher.id>=<launcher.dir> \
-//     --project=<tenants[0].id>=<tenants[0].dir> --done=2,2
+//     --project=<tenants[0].id>=<tenants[0].dir> --done=2,2 --running=3 --snoozed=4
 //   FRIZZ_MOBILE_STICKY_E2E_URL=<url from stack.log> nub run test packages/web/src/components/mobileStickySections.e2e.test.ts
 const url = process.env.FRIZZ_MOBILE_STICKY_E2E_URL?.replace(/\/$/, "")
 
