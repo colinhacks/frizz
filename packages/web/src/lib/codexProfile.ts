@@ -8,11 +8,12 @@ import type { ProfileGridGroup, ProfileGridOption } from "./profileGrid.ts"
 // versions into an expandable "Other models" submenu (and collapsible section on phone), matching
 // Antigravity's fallback row.
 
-// The fold only pays for itself on a LONG list. An account whose Codex lists three models (GPT-6 Luna,
-// GPT-5.6 Terra, GPT-5.6 Luna) showed two and hid the third behind "Other models", which read as a
-// model gone missing rather than a list kept tidy. So a list of fewer than this many models is shown
-// whole, with no fold; at or above it, superseded versions fold as described above.
-export const CODEX_FOLD_MIN_MODELS = 7
+// A fold of ONE model is no fold. The "Other models" row takes a row of its own, so folding a single
+// superseded version leaves the menu exactly as tall and puts that model behind a click. An account whose
+// Codex lists three models (GPT-6 Luna, GPT-5.6 Terra, GPT-5.6 Luna) saw two and the third under "Other
+// models", which read as a model gone missing (colinhacks/frizz#153). So the fold opens only when it holds
+// two or more models, and saves at least one row; a single superseded version stays in the grid.
+const CODEX_FOLD_MIN = 2
 
 const CODEX_LINE_PATTERN = /^([a-z]+)-?(\d+(?:\.\d+)*)(?:-(.+))?$/i
 
@@ -73,15 +74,14 @@ export function partitionCodexOptions<T extends { model: string }>(options: read
   return { primary, more }
 }
 
-/** Build the Codex menu group from ProfileGridOptions (shared by dispatch and live Codex threads). A
- *  short list (under CODEX_FOLD_MIN_MODELS) is listed whole; a longer one folds superseded versions. */
+/** Build the Codex menu group from ProfileGridOptions (shared by dispatch and live Codex threads).
+ *  Superseded versions fold under "Other models" only when there are at least CODEX_FOLD_MIN of them. */
 export function codexProfileGroup({ options, signedOut }: {
   options: readonly ProfileGridOption[]
   signedOut?: boolean
 }): ProfileGridGroup {
-  const { primary, more } = options.length >= CODEX_FOLD_MIN_MODELS
-    ? partitionCodexOptions(options)
-    : { primary: [...options], more: [] }
+  const partition = partitionCodexOptions(options)
+  const { primary, more } = partition.more.length >= CODEX_FOLD_MIN ? partition : { primary: [...options], more: [] }
   return {
     id: "codex",
     label: "Codex",

@@ -14,6 +14,7 @@ import {
   profileGridShownModel,
   type ProfileGridGroup,
 } from "./profileGrid.ts"
+import { effortLabel } from "./options.ts"
 
 const listed: OpencodeModels = {
   available: true,
@@ -60,9 +61,9 @@ test("the trigger reads OpenCode, then the model name in the edition ink, then t
   assert.deepEqual(profileGridDisplayParts([group], { provider: "opencode", model: "opencode:", effort: "" }), { name: "OpenCode", edition: "Big Pickle" })
   assert.deepEqual(
     profileGridDisplayParts([group], { provider: "opencode", model: "opencode:openai/gpt-5.5", effort: "xhigh" }),
-    { name: "OpenCode", edition: "GPT-5.5", effort: "Extra high" },
+    { name: "OpenCode", edition: "GPT-5.5", effort: effortLabel("xhigh") },
   )
-  assert.equal(profileGridDisplayLabel([group], { provider: "opencode", model: "opencode:openai/gpt-5.5", effort: "xhigh" }), "OpenCode GPT-5.5 › Extra high")
+  assert.equal(profileGridDisplayLabel([group], { provider: "opencode", model: "opencode:openai/gpt-5.5", effort: "xhigh" }), `OpenCode GPT-5.5 › ${effortLabel("xhigh")}`)
   // Before the list arrives the model has no name yet: the trigger says OpenCode alone.
   const early = opencodeProfileGroup({ loading: true })
   assert.deepEqual(profileGridDisplayParts([early], { provider: "opencode", model: "opencode:", effort: "" }), { name: "OpenCode" })

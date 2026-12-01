@@ -245,7 +245,7 @@ export function profileGridMorePickEffort(
 export interface ProfileGridDisplayParts {
   name: string
   edition?: string
-  /** The effort as a person reads it ("High", "Extra high"; effortLabel), never the stored value. */
+  /** The effort as a person reads it ("High", "Xhigh"; effortLabel), never the stored value. */
   effort?: string
 }
 

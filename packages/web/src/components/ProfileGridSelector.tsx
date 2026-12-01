@@ -442,9 +442,13 @@ function DesktopProfileGridSelector({
                                   here — enough to push every cell to its right along the moment the
                                   selection moves, now that a cell is only as wide as its word. Stack an
                                   invisible copy at the heavier weight in the same grid cell so the cell
-                                  always reserves its widest state and never resizes. */}
+                                  always reserves its widest state and never resizes. The unchecked word
+                                  is centered over that copy, so the slack splits either side instead of
+                                  all trailing it. Measured 2026-12-01 on a Claude row at 701px, the
+                                  column ink gaps ran 15.96-18px with the word at the start and
+                                  16.46-17.75px centered. */}
                               <span aria-hidden="true" className="invisible col-start-1 row-start-1 font-medium">{effortLabel(effort)}</span>
-                              <span className="col-start-1 row-start-1">{effortLabel(effort)}</span>
+                              <span className="col-start-1 row-start-1 justify-self-center">{effortLabel(effort)}</span>
                             </span>
                           </RadixMenu.RadioItem>
                         )

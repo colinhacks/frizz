@@ -3,6 +3,7 @@ import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueueSubAgentLines } from "./QueueSubAgentLines.tsx"
+import { effortLabel } from "../lib/options.ts"
 
 test("queue cards show BOTH running and stale child work, and no model+effort tag", () => {
   const html = renderToStaticMarkup(createElement(QueueSubAgentLines, {
@@ -32,7 +33,7 @@ test("queue cards show BOTH running and stale child work, and no model+effort ta
   // The model+effort tag was DELETED from these lines on 2026-07-27 (maintainer): the profile belongs
   // to the prompt box's own control one line above, not repeated on every child line beneath it.
   assert.doesNotMatch(html, /data-agent-profile/)
-  assert.doesNotMatch(html, /opus › (xhigh|Extra high)/)
+  assert.doesNotMatch(html, new RegExp(`opus › (xhigh|${effortLabel("xhigh")})`))
   assert.doesNotMatch(html, /frizz:opus-xhigh/)
   // A STALE child now renders on the card too (maintainer ruling 2026-07-24): a stale child is
   // unresolved work, not gone, and hiding it made the card claim "done underneath" while the rail

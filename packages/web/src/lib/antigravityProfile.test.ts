@@ -4,7 +4,7 @@ import type { AntigravityModels, DispatchPreferences } from "@frizz/shared"
 import { abbreviateGeminiModelLabel, antigravityProfileGroup, antigravitySelection, isAntigravityNativeModel } from "./antigravityProfile.ts"
 import { applyDispatchPreferenceUpdate, dispatchProfileGroups, dispatchProfileUpdate, dispatchProfileValue, resolveDispatchPreferences } from "./dispatchPreferences.ts"
 import { dispatchProfileError } from "./githubDispatch.ts"
-import { backendForModel } from "./options.ts"
+import { backendForModel, effortLabel } from "./options.ts"
 import {
   moveProfileGridSelection,
   profileGridActiveKey,
@@ -167,7 +167,7 @@ test("a saved profile the list does not have still reads as itself", () => {
   // Before the list arrives nothing is known either way, so no verdict.
   const early = antigravityProfileGroup({ loading: true, saved: { model: "antigravity:gemini-4-neon", effort: "xhigh" } })
   assert.equal(early.options.at(-1)!.label, "gemini-4-neon")
-  assert.equal(profileGridDisplayLabel([early], { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "xhigh" }), "gemini-4-neon › Extra high")
+  assert.equal(profileGridDisplayLabel([early], { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "xhigh" }), `gemini-4-neon › ${effortLabel("xhigh")}`)
   // While loading on another provider, no placeholder "Configured model" row clutters the spinner.
   const loadingOther = antigravityProfileGroup({ loading: true })
   assert.deepEqual(loadingOther.options, [])

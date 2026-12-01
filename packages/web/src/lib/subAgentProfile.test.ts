@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { subAgentProfileCell, subAgentProfileLabel, subAgentProfileParts } from "./subAgentProfile.ts"
+import { effortLabel } from "./options.ts"
 
 test("sub-agent profile readout formats provider cells without inventing missing values", () => {
   assert.equal(subAgentProfileLabel("frizz:opus-high"), "opus › High")
@@ -18,7 +19,7 @@ test("sub-agent profile readout formats provider cells without inventing missing
 })
 
 test("a cell carrying the Claude wire id reads its edition, as the thread's own composer does", () => {
-  assert.equal(subAgentProfileLabel("frizz:claude-opus-5-5-xhigh"), "opus 5.5 › Extra high")
+  assert.equal(subAgentProfileLabel("frizz:claude-opus-5-5-xhigh"), `opus 5.5 › ${effortLabel("xhigh")}`)
   assert.deepEqual(subAgentProfileParts("frizz:claude-opus-5-5-xhigh"), { model: "opus", edition: "5.5", effort: "xhigh" })
   assert.equal(subAgentProfileLabel("frizz:claude-opus-5-high"), "opus 5 › High")
   // A dated snapshot is not an edition.

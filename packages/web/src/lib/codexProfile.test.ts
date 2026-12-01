@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { CODEX_MODELS_FALLBACK, type CodexModel } from "@frizz/shared"
-import { CODEX_FOLD_MIN_MODELS, codexProfileGroupFromModels, compareCodexVersions, parseCodexLine, partitionCodexOptions } from "./codexProfile.ts"
+import { codexProfileGroupFromModels, compareCodexVersions, parseCodexLine, partitionCodexOptions } from "./codexProfile.ts"
 import {
   profileGridActiveKey,
   profileGridDisplayLabel,
@@ -69,23 +69,17 @@ test("a catalogue with no superseded lines has no Other models row", () => {
   assert.equal(group.moreLabel, undefined)
 })
 
-test("a short Codex list is shown whole, superseded versions included, with no Other models fold", () => {
-  const model = (slug: string, displayName: string): CodexModel => ({ slug, displayName, defaultEffort: "medium", efforts: ["low", "medium", "high"] })
-  // The account that reported it: three models, two of them in one line (Luna). All three are listed.
-  const three = codexProfileGroupFromModels({ models: [model("gpt-6-luna", "GPT-6 Luna"), model("gpt-5.6-terra", "GPT-5.6 Terra"), model("gpt-5.6-luna", "GPT-5.6 Luna")] })
-  assert.deepEqual(three.options.map((o) => o.model), ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"])
-  assert.equal(three.moreOptions, undefined)
-  assert.equal(three.moreLabel, undefined)
-  // Six is still short: the threshold is "more than six".
-  assert.equal(CODEX_FOLD_MIN_MODELS, 7)
-  const sixModels = CODEX_MODELS_FALLBACK.slice(0, 6)
-  const six = codexProfileGroupFromModels({ models: sixModels })
-  assert.deepEqual(six.options.map((o) => o.model), sixModels.map((m) => m.slug))
-  assert.equal(six.moreOptions, undefined)
-  // Seven folds again, by the same rule as the full catalogue.
-  const seven = codexProfileGroupFromModels({ models: CODEX_MODELS_FALLBACK.slice(0, 7) })
-  assert.ok(seven.moreOptions?.length, "a list above the threshold folds its superseded versions")
-  assert.equal(seven.options.length + seven.moreOptions!.length, 7)
+test("one superseded version stays in the grid; two or more fold under Other models", () => {
+  const model = (slug: string): CodexModel => ({ slug, displayName: slug, defaultEffort: "medium", efforts: ["low", "medium", "high"] })
+  // The account that reported it: three models, one of them superseded (GPT-5.6 Luna). All three are listed.
+  const one = codexProfileGroupFromModels({ models: [model("gpt-6-luna"), model("gpt-5.6-terra"), model("gpt-5.6-luna")] })
+  assert.deepEqual(one.options.map((o) => o.model), ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"])
+  assert.equal(one.moreOptions, undefined)
+  assert.equal(one.moreLabel, undefined)
+  // Two superseded versions fold, however short the list.
+  const two = codexProfileGroupFromModels({ models: [model("gpt-6-luna"), model("gpt-5.6-luna"), model("gpt-5.5-luna")] })
+  assert.deepEqual(two.options.map((o) => o.model), ["gpt-6-luna"])
+  assert.deepEqual(two.moreOptions?.map((o) => o.model), ["gpt-5.6-luna", "gpt-5.5-luna"])
 })
 
 test("partitionCodexOptions preserves unversioned slugs in primary", () => {

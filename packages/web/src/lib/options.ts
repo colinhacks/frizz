@@ -202,11 +202,6 @@ export function claudeEfforts(model: string | undefined): string[] {
   return model && ULTRACODE_MODELS.has(model) ? [...EFFORTS, ULTRACODE] : [...EFFORTS]
 }
 
-// Labels span BOTH ladders: Claude's low..max (plus ultracode) and codex's "ultra". Sentence case, like
-// all the app's copy; "xhigh" reads "Extra high" (it read "X-high" until 2026-12). An unlabeled effort (a
-// future codex level, an OpenCode variant) falls back to its slug with the first letter capitalized.
-const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra", ultracode: "Ultracode" }
-
 // The full effort ordering, low→high — used to clamp a stored effort into a codex model's supported set,
 // and to order the profile grid's columns. "ultracode" sorts last to match how Claude Code's own
 // /effort lists it; it RUNS at xhigh but carries orchestration on top, so it is the ladder's ceiling.
@@ -221,7 +216,10 @@ const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max", "ultra", "ultraco
  */
 export function effortLabel(effort: string): string {
   if (effort === "") return "Default"
-  return EFFORT_LABEL[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1)
+  // Every level, on both ladders and any future one, is its own slug in sentence case: "xhigh" reads
+  // "Xhigh", which the picker's petite caps draw XHIGH (maintainer 2026-12-01: "i like XHIGH (no
+  // hyphen)"). It read "X-high" in the grid and "x-high" on the phone until then.
+  return effort.charAt(0).toUpperCase() + effort.slice(1)
 }
 
 // The effort SelectOptions for a specific CLAUDE model — the mirror of codexEffortOptions below, so
@@ -230,7 +228,7 @@ export function effortLabel(effort: string): string {
 // "Default" row used by Settings; the composer omits it and always shows a concrete level.
 export function claudeEffortOptions(model: string | undefined, opts: { withDefault: boolean }): SelectOption[] {
   const optionList = claudeEfforts(model).map((e) => ({ value: e, label: effortLabel(e) }))
-  return opts.withDefault ? [{ value: "", label: "Default" }, ...optionList] : optionList
+  return opts.withDefault ? [{ value: "", label: effortLabel("") }, ...optionList] : optionList
 }
 
 // Coerce a stored Claude effort into what the SELECTED Claude model supports — the claude-side twin of
@@ -248,7 +246,7 @@ export function claudeEffortForModel(model: string | undefined, effort: string):
 export function codexEffortOptions(model: CodexModel | undefined, opts: { withDefault: boolean }): SelectOption[] {
   const efforts = model?.efforts ?? []
   const optionList = efforts.map((e) => ({ value: e, label: effortLabel(e) }))
-  return opts.withDefault ? [{ value: "", label: "Default" }, ...optionList] : optionList
+  return opts.withDefault ? [{ value: "", label: effortLabel("") }, ...optionList] : optionList
 }
 
 // Coerce a stored effort into what the SELECTED codex model actually supports, so the dropdown always

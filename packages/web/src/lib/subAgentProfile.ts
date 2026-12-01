@@ -21,7 +21,7 @@ export interface SubAgentProfileParts {
   /** "5.5" of "opus 5.5" — apart from `model` so a prompt box can set it in the edition ink, as the
    *  thread's own composer does (ProfileGridSelector's TriggerLabel). */
   edition?: string
-  /** The effort's stored value ("xhigh"); a surface draws it through effortLabel ("Extra high"). */
+  /** The effort's stored value ("xhigh"); a surface draws it through effortLabel ("Xhigh"). */
   effort?: string
   /** A cell no shape below recognises, shown as it came rather than guessed at. */
   verbatim?: string

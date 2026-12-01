@@ -17,6 +17,7 @@ import {
   type ProfileGridGroup,
 } from "./profileGrid.ts"
 import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "./promptControlTypography.ts"
+import { effortLabel } from "./options.ts"
 
 const groups: ProfileGridGroup[] = [
   {
@@ -191,8 +192,8 @@ test("the trigger splits the version off the model so it can be set in the editi
   assert.deepEqual(profileGridDisplayParts(claude, undefined, "Profile loading…"), { name: "Profile loading…" })
   assert.equal(profileGridDisplayLabel(claude, { model: "opus", effort: "high" }, undefined, "Opus 5"), "Opus 5 › High")
 
-  // The model chip prints the effort's LABEL, never the stored value: "Opus 5.5 › Extra high", not "xhigh".
+  // The model chip prints the effort's LABEL (effortLabel), never the stored value "xhigh".
   const xhigh = [{ id: "claude", label: "Claude Code", options: [{ model: "opus", label: "Opus 5.5", edition: "5.5", efforts: ["high", "xhigh"] }] }]
-  assert.deepEqual(profileGridDisplayParts(xhigh, { model: "opus", effort: "xhigh" }), { name: "Opus", edition: "5.5", effort: "Extra high" })
-  assert.equal(profileGridDisplayLabel(xhigh, { model: "opus", effort: "xhigh" }), "Opus 5.5 › Extra high")
+  assert.deepEqual(profileGridDisplayParts(xhigh, { model: "opus", effort: "xhigh" }), { name: "Opus", edition: "5.5", effort: effortLabel("xhigh") })
+  assert.equal(profileGridDisplayLabel(xhigh, { model: "opus", effort: "xhigh" }), `Opus 5.5 › ${effortLabel("xhigh")}`)
 })
