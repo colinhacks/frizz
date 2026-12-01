@@ -25,6 +25,7 @@ import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phone
 import { phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
+import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, THREAD_LOADER_SIZE } from "./FrizzLoader.tsx"
@@ -911,21 +912,31 @@ export function MobileBoard() {
   const projectSheet = useProjectSheet(currentProject?.home)
   // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
   // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
-  // from the first paint and its squares fill in when the registry answers; a project's square waits for
-  // the registry, rather than a placeholder that would swap under the reader.
-  const scopeProject = onConsole ? undefined : registry.data?.find((p) => p.slug === scope)
+  // from the first paint and its squares fill in when the registry answers.
+  // A PROJECT'S IS THE CARD THIS DEVICE KEPT until the registry answers (lib/projectCardKept.ts), so a
+  // reload draws the square and the name in its first frame. It read "Frizz", then the board's name alone,
+  // then the name with its square pushing it right: three headers in the first 150ms (2026-12-01, Lubos:
+  // "the current state is horrible"). On a device that never read the list, a placeholder holds the
+  // square's place and the name's, so nothing shifts when they arrive, and the header never says "Frizz":
+  // that names no project, and is not this one's name.
+  const scopeProject = onConsole ? undefined : (registry.data?.find((p) => p.slug === scope) ?? (registry.data ? undefined : keptProjectCard(scope)))
   const scopeMark = onConsole
     ? <AllProjectsFolder projects={registry.data ?? []} counts={projectCounts.data} size={PHONE_TITLE_MARK} />
     : scopeProject
       ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
-      : null
+      : registry.data
+        ? null
+        : <span aria-hidden data-mobile-title-placeholder className="identity-placeholder shrink-0" style={{ width: PHONE_TITLE_MARK, height: PHONE_TITLE_MARK, borderRadius: "30%" }} />
   // The Console's name comes from the path, not its board: the merged board waits for every project's first
   // answer (api/consoleFeed.ts), and the header read "Frizz" until it came. A project's is its own name
   // (lib/projectName.ts), the one its row on the Projects tab, the new-thread page's title and the desktop
   // crumb wear. It was the origin's owner/repo, which names the repository rather than the project, so the
   // header disagreed with the row just tapped and never followed a rename. The repository is a row in the
   // project's sheet, behind this title (MobileProjectActionsSheet).
-  const boardTitle = onConsole ? CONSOLE_LABEL : (projectDisplayName(scopeProject, board) ?? "Frizz")
+  const boardTitle = onConsole ? CONSOLE_LABEL : projectDisplayName(scopeProject, board)
+  // Sized inline: `.identity-placeholder` is unlayered CSS, so its `width: 100%` beats a `w-24` utility, and
+  // inside the shrink-to-fit title that is 0. A name's x-height and about a short name's length.
+  const titleText = boardTitle ?? <span aria-hidden data-mobile-title-placeholder className="identity-placeholder" style={{ width: 96, height: 12 }} />
   // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
   // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
   // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
@@ -940,11 +951,23 @@ export function MobileBoard() {
   const onProjects = tab === "projects" && !statusView
   const projectsShown = useRef(false)
   if (onProjects) projectsShown.current = true
-  // The Queue list proper: not a status view, and only once the board has loaded (before then the mark writes itself).
-  const onQueue = tab === "queue" && !statusView && !!board
+  // A PROJECT WHOSE QUEUE IS KNOWN TO BE EMPTY OPENS ON ITS EMPTY QUEUE, before its board arrives
+  // (2026-12-01). Switching projects drops the board (store.ts resetProjectState), so every switch drew the
+  // list blank for a round trip, started the loader and then cut the aurora in at full strength: a flash per
+  // switch, even between two projects with nothing queued (Lubos: "switching between multiple projects with
+  // empty Queue flashes it every time"). The rail's counts (lib/projectsQueries.ts, polled every 5s for the
+  // Projects badge) already say how many each project has queued, so a zero there draws the empty Queue at
+  // once, as opening the Queue tab does, with no loader over it. When the board lands it agrees, and nothing
+  // moves; if a row arrived in between, it arrives as any first row does and the aurora fades under it.
+  const scopeCounts = scopeProject ? projectCounts.data?.[scopeProject.id] : undefined
+  const queueKnownEmpty = !board && scopeCounts?.queued === 0
+  const onQueueTab = tab === "queue" && !statusView
+  // The Queue list proper: not a status view, and only once the board has loaded (before then the mark
+  // writes itself), or once the counts say it is empty.
+  const onQueue = onQueueTab && (!!board || queueKnownEmpty)
   // The list waits on the board, so the mark stands in for it: every tab but Projects and a status view,
-  // which wait on their own reads.
-  const boardLoading = !board && !onProjects && !(statusView && !allDone)
+  // which wait on their own reads, and a Queue already drawn empty.
+  const boardLoading = !board && !onProjects && !(statusView && !allDone) && !(onQueueTab && queueKnownEmpty)
   // A page opened on a thread's address waits for the board under that thread's sheet, which covers the
   // screen once the board lands. Read once, so the loader keeps its place through its fade-out.
   const [landingOnThread] = useState(() => store.routeThreadSlug !== null)
@@ -985,7 +1008,7 @@ export function MobileBoard() {
                   <button
                     type="button"
                     data-mobile-board-title
-                    aria-label={`${boardTitle}: project actions`}
+                    aria-label={boardTitle ? `${boardTitle}: project actions` : "Project actions"}
                     onClick={() => projectSheet.open?.(currentProject.project)}
                     // The 21px line is the ink; the TARGET is the header's whole 56px, out to the screen's left
                     // edge past the 18px inset that lines the mark up with the rows below. The empty stretch
@@ -994,12 +1017,12 @@ export function MobileBoard() {
                     className={`${PHONE_TITLE} relative rounded text-left active:opacity-70 before:absolute before:-left-[18px] before:right-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 before:content-['']`}
                   >
                     {headerIcon}
-                    <span className="truncate">{boardTitle}</span>
+                    <span className="truncate">{titleText}</span>
                   </button>
                 ) : (
                   <div data-mobile-board-title className={PHONE_TITLE}>
                     {onProjects ? null : headerIcon}
-                    <span className="truncate">{onProjects ? "Projects" : boardTitle}</span>
+                    <span className="truncate">{onProjects ? "Projects" : titleText}</span>
                   </div>
                 )}
               </>
@@ -1035,6 +1058,7 @@ export function MobileBoard() {
           <QueueAurora
             empty={queueShownEmpty}
             covered={snap.drawers.some((d) => !d.closing)}
+            boardLoaded={!!board}
             headerPx={HEADER_PX}
             barPx={BAR_PX}
           />

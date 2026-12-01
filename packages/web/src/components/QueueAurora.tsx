@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
 import { useMediaQuery } from "../lib/mediaQuery.ts"
 import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, drawAurora, driftSpeed, hexRgb, stepAurora, type Rgb } from "../lib/queueAurora.ts"
@@ -50,12 +50,17 @@ function ribbonColors(el: Element, g: CanvasRenderingContext2D): Rgb[] {
  * ASLEEP WHILE `covered`: a thread drawer hides the whole board on a phone, and answering the last ask in
  * one empties the queue under it. The loop stops without stepping, so the sky rises when the drawer goes.
  */
-export function QueueAurora({ empty, covered, headerPx, barPx }: {
+export function QueueAurora({ empty, covered, boardLoaded, headerPx, barPx }: {
   empty: boolean
   covered: boolean
+  /** Whether the board had landed when this mounted (read once). MobileBoard draws the Queue empty before
+   *  its board arrives when the counts say it is; one drawn after the board waited fades in with the
+   *  board's rows (styles.css `data-board-arriving`), and one drawn before it is already there. */
+  boardLoaded: boolean
   headerPx: number
   barPx: number
 }) {
+  const [drawnEarly] = useState(!boardLoaded)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const copyRef = useRef<HTMLDivElement>(null)
   const targetRef = useRef(empty ? 1 : 0)
@@ -167,6 +172,7 @@ export function QueueAurora({ empty, covered, headerPx, barPx }: {
   return (
     <div
       data-queue-aurora={empty ? "shown" : "hidden"}
+      data-queue-aurora-early={drawnEarly || undefined}
       aria-hidden={!empty}
       className="pointer-events-none fixed inset-x-0 -z-10"
       style={{ top: `calc(${headerPx}px + env(safe-area-inset-top))`, bottom: `calc(${barPx}px + env(safe-area-inset-bottom))` }}

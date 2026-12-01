@@ -902,6 +902,14 @@ a[href] {
 [data-board-arriving] [data-empty-band] {
   animation: board-arrive-fade 0.32s ease-out backwards;
 }
+/* An empty tab's picture arrives with the rows too, crossing the loader's 160ms fade-out instead of cutting
+   in at full strength after it: the empty Queue's aurora, and the empty Pinned and Working tabs' stage. Not
+   an aurora MobileBoard drew before the board, when the counts said the Queue was empty
+   (`data-queue-aurora-early`): it is already on screen, and fading it again would flash it. */
+[data-board-arriving] [data-queue-aurora]:not([data-queue-aurora-early]),
+[data-board-arriving] [data-empty-stage] {
+  animation: board-arrive-fade 0.32s ease-out backwards;
+}
 @keyframes board-arrive-rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes board-arrive-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
