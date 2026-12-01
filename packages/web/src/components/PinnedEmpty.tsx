@@ -1,14 +1,10 @@
 import { useRef } from "react"
 import { Pin } from "lucide-react"
 
-// The page's one unprompted entrance: the first mount, if the page landed on the Pinned tab. MobileBoard
-// forgoes it when the page lands anywhere else, and the first mount spends it either way.
+// The page's one unprompted entrance, spent by the first mount: the first time this page shows the empty
+// shelf, whichever tab it opened on. Module state, so a board that mounts again (Back from a thread's own
+// page) finds it spent.
 let entrancePending = true
-
-/** The page did not land on the Pinned tab, so the first time it is opened is not an arrival. */
-export function forgoPinnedEntrance(): void {
-  entrancePending = false
-}
 
 /** The ghost rows' bar widths, as a share of the row: title, then second line. */
 const GHOST_ROWS = [
@@ -29,14 +25,15 @@ const HELD_ROW = 1
  * never seen. A card of three placeholder rows plays it: a fingertip holds the middle row, the row darkens
  * under it, and a pin lands on it.
  *
- * IT PLAYS ONLY FOR A REASON (2026-12-01): when the page loads onto the Pinned tab, and when the shelf
- * empties while the tab is open (`emptiedHere`, the last thread unpinned). Any other mount, a return from
- * another tab or from a thread's own page, draws the last frame already settled, the pin in place: it
- * played on every visit for an hour, and building up to a change that had not happened read as noise. The
- * settled frame still shows the gesture's outcome, which is what a returning reader needs. Reduced motion
- * draws that frame too, and fades the words in when it would have played. The motion is styles.css § The
- * phone's empty Pinned tab. (The phone Queue's empty state proposed in colinhacks/frizz#127 follows the
- * same rule.)
+ * IT PLAYS ONCE PER PAGE, AND AGAIN ONLY FOR A REASON (2026-12-01): the first time the page shows the empty
+ * shelf, whichever tab it opened on, and when the shelf empties while the tab is open (`emptiedHere`, the
+ * last thread unpinned). Any other mount, a return from another tab or from a thread's own page, draws the
+ * last frame already settled, the pin in place: it played on every visit for an hour, and building up to a
+ * change that had not happened read as noise. It is NOT tied to the page landing on this tab, as the phone
+ * Queue's empty state proposed in colinhacks/frizz#127 is: a page almost never opens on Pinned, so that rule
+ * left the one screen that teaches the gesture showing it settled. The settled frame still shows the
+ * gesture's outcome, which is what a returning reader needs. Reduced motion draws that frame too, and fades
+ * the words in when it would have played. The motion is styles.css § The phone's empty Pinned tab.
  *
  * THE HEADING IS 19px at weight 650, a step above the rows' 15.5px titles, so it reads as the tab's one
  * statement rather than another row; the help line under it is the 15px muted every empty band uses. It stands

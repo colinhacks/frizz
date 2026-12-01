@@ -7,12 +7,12 @@ import { PinnedEmpty } from "./PinnedEmpty.tsx"
 const render = (props: { emptiedHere?: boolean } = {}) => renderToStaticMarkup(createElement(PinnedEmpty, props))
 const plays = (html: string) => html.includes("data-pinned-entrance")
 
-// One module, one page: the first mount here is the page landing on the Pinned tab.
+// One module, one page: the first mount here is the first time the page shows the empty shelf.
 const landed = render()
 const returned = render()
 const emptied = render({ emptiedHere: true })
 
-test("the entrance plays when the page lands on the tab, and a return draws it settled", () => {
+test("the entrance plays the first time the page shows the empty shelf, and a return draws it settled", () => {
   assert.ok(plays(landed), "the page's first mount plays")
   assert.ok(!plays(returned), "a later mount is a return, not an arrival")
 })
