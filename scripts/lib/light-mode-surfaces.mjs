@@ -254,7 +254,8 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
     await Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})))
   })
   const controls = await measureControlContrast(page, [
-    { label: 'Theme focus', selector: `${THEME} [role="radio"]:focus-visible`, property: 'outlineColor' },
+    // The segments show focus as a ring (SettingsParts.tsx), which `focus` measures and `outlineColor` cannot.
+    { label: 'Theme focus', selector: `${THEME} [role="radio"]:focus-visible`, property: 'focus' },
     { label: 'Theme choice', selector: `${THEME} [role="radio"][aria-checked="true"]`, property: 'color' },
   ])
   result[`${name}-controls`] = controls

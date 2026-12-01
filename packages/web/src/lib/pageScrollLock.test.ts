@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { isPageScrollLocked, pageHasScrollRange, pageScrollY } from "./pageScrollLock.ts"
+import { isPageScrollLocked, pageHasScrollRange, pageScrollY, pinPageRoot, shiftLockedPage, unpinPageRoot } from "./pageScrollLock.ts"
 
 function withDom<T>(body: { style: { position?: string; top?: string } }, scrollY: number, fn: () => T): T {
   const globals = globalThis as typeof globalThis & { window?: Window; document?: Document }
@@ -59,4 +59,82 @@ test("a page one window tall has no scroll range, so it takes no lock", () => {
 test("a page taller than the window, or already scrolled, has a range to lock", () => {
   withPage(0, 2400, 900, () => assert.equal(pageHasScrollRange(), true))
   withPage(300, 900, 900, () => assert.equal(pageHasScrollRange(), true))
+})
+
+// THE ROOT PIN (the phone's Settings sheet, lib/settingsSheetMotion): `#root` pinned to the viewport with
+// its content lifted by a negative margin. While it is held it owns the page's offset, so the phone list's
+// hold on its reader (lib/readerPin) and the view's kept place (lib/pageViewScroll) read and move it there.
+function withRootDom<T>(opts: { scrollY: number; body?: { position?: string; top?: string }; rootStyle?: string | null }, fn: (dom: {
+  root: { style: Record<string, string>; attr: string | null; scrollHeight: number }
+  first: { style: { marginTop: string } }
+  body: { style: { position?: string; top?: string } }
+  scrolledTo: number[]
+}) => T): T {
+  const globals = globalThis as typeof globalThis & { window?: Window; document?: Document }
+  const previous = { window: globals.window, document: globals.document }
+  const first = { style: { marginTop: "" } }
+  const root = {
+    style: {} as Record<string, string>,
+    attr: opts.rootStyle ?? null,
+    scrollHeight: 2400,
+    firstElementChild: first,
+    getAttribute: () => root.attr,
+    setAttribute: (_: string, value: string) => { root.attr = value },
+    removeAttribute: () => { root.attr = null },
+  }
+  const body = { style: { position: "", top: "", ...opts.body } }
+  const scrolledTo: number[] = []
+  try {
+    globals.document = { body, getElementById: (id: string) => (id === "root" ? root : null) } as unknown as Document
+    globals.window = { scrollY: opts.scrollY, innerHeight: 844, scrollTo: (_x: number, y: number) => scrolledTo.push(y) } as unknown as typeof window
+    return fn({ root, first, body, scrolledTo })
+  } finally {
+    unpinPageRoot()
+    globals.window = previous.window
+    globals.document = previous.document
+  }
+}
+
+test("pinning the root locks the page at its offset, and the lock reads and moves the root's", () => {
+  withRootDom({ scrollY: 300 }, ({ root, first, scrolledTo }) => {
+    assert.equal(pinPageRoot(), root)
+    assert.equal(root.style.position, "fixed")
+    assert.equal(first.style.marginTop, "-300px")
+    // The pinned document is one window tall, so the window reads 0; the lock does not.
+    ;(globalThis.window as { scrollY: number }).scrollY = 0
+    assert.equal(isPageScrollLocked(), true)
+    assert.equal(pageScrollY(), 300)
+    assert.equal(pageHasScrollRange(), true, "App still takes its lock beneath the pin")
+    // A row arrived above the reader: the pinned page moves with it, never past its top.
+    shiftLockedPage(65)
+    assert.equal(first.style.marginTop, "-365px")
+    assert.equal(pageScrollY(), 365)
+    shiftLockedPage(-1000)
+    assert.equal(pageScrollY(), 0)
+    shiftLockedPage(365)
+    // Released with the reader's drift measured while still pinned: the window lands where the row went.
+    unpinPageRoot(20)
+    assert.deepEqual(scrolledTo, [385])
+    assert.equal(root.attr, null, "the root's style attribute is put back as it was")
+    assert.equal(first.style.marginTop, "")
+    assert.equal(isPageScrollLocked(), false)
+  })
+})
+
+// Opened over a thread drawer, the body lock already holds the page and the window reads 0. Seeding the
+// pin off the window put the board behind Settings at its top.
+test("a root pin over the body lock starts at the body's offset and hands its own back to it", () => {
+  withRootDom({ scrollY: 0, body: { position: "fixed", top: "-300px" }, rootStyle: "color: red" }, ({ root, first, body, scrolledTo }) => {
+    pinPageRoot()
+    assert.equal(first.style.marginTop, "-300px")
+    assert.equal(pageScrollY(), 300)
+    assert.equal(pinPageRoot(), null, "one owner at a time")
+    shiftLockedPage(-40)
+    assert.equal(body.style.top, "-300px", "the root owns the offset while it is pinned")
+    unpinPageRoot()
+    assert.equal(body.style.top, "-260px", "and gives it to the lock still held beneath")
+    assert.deepEqual(scrolledTo, [], "which the window cannot take while the body is pinned")
+    assert.equal(root.attr, "color: red")
+    assert.equal(pageScrollY(), 260)
+  })
 })

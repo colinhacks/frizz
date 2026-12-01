@@ -66,6 +66,13 @@ export async function measureTextContrast(page) {
   })
 }
 
+// `property` is a computed-style property whose color is the control's ink (`color`, `outlineColor`), or
+// `focus`: whatever the element draws to show focus. Most of the app's controls draw it as a Tailwind ring
+// (`outline-none focus-visible:ring-2`), a box-shadow, and `outline-none` leaves `outlineColor` reading
+// the browser's own focus blue for an outline nobody sees: the Theme segments' focus measured 5.44:1 that
+// way while their ring went unmeasured (2026-12-01). So `focus` reads the outline when one is drawn and
+// the ring otherwise, and measures an outer ring against what is behind the element, not the element's
+// own fill, which the ring does not touch.
 export async function measureControlContrast(page, samples) {
   return page.evaluate(samples => {
     const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
@@ -76,15 +83,46 @@ export async function measureControlContrast(page, samples) {
     }
     const over = (fg, bg) => [...fg.slice(0, 3).map((c, i) => c * fg[3] + bg[i] * (1 - fg[3])), 1]
     const lum = rgb => rgb.slice(0, 3).map(c => c / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4).reduce((s, c, i) => s + c * [.2126, .7152, .0722][i], 0)
+    // Split a computed list on its top-level commas and spaces, leaving `rgb(…)` and friends whole.
+    const split = (value, separator) => {
+      const parts = []; let depth = 0, part = ""
+      for (const ch of value) {
+        if (ch === "(") depth++
+        else if (ch === ")") depth--
+        if (depth === 0 && ch === separator) { if (part.trim()) parts.push(part.trim()); part = "" } else part += ch
+      }
+      if (part.trim()) parts.push(part.trim())
+      return parts
+    }
+    const shadow = layer => {
+      const tokens = split(layer, " ")
+      const lengths = tokens.filter(t => /^-?[\d.]+(px)?$/.test(t)).map(Number.parseFloat)
+      const [x = 0, y = 0, blur = 0, spread = 0] = lengths
+      return { inset: tokens.includes("inset"), color: tokens.filter(t => t !== "inset" && !/^-?[\d.]+(px)?$/.test(t)).join(" "), x, y, blur, spread }
+    }
+    const focusPaint = (style, selector) => {
+      if (style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0) {
+        return { color: style.outlineColor, inside: Number.parseFloat(style.outlineOffset) < 0 }
+      }
+      // A ring is the shadow layer with no offset and no blur, the widest when a ring-offset sits under it.
+      const rings = style.boxShadow === "none" ? [] : split(style.boxShadow, ",").map(shadow)
+        .filter(s => !s.x && !s.y && !s.blur && s.spread > 0 && rgba(s.color)[3] > 0)
+      if (!rings.length) throw new Error(`No focus drawn on ${selector}: no outline and no ring`)
+      const ring = rings.reduce((wide, s) => (s.spread > wide.spread ? s : wide))
+      return { color: ring.color, inside: ring.inset }
+    }
     return samples.map(({ selector, property, label }) => {
       const el = document.querySelector(selector)
       if (!el) throw new Error(`Missing contrast target ${selector}`)
+      const own = getComputedStyle(el)
+      const paint = property === "focus" ? focusPaint(own, selector) : { color: own[property], inside: true }
       const ancestors = []; let opacity = 1
       for (let node = el; node; node = node.parentElement) {
-        const style = getComputedStyle(node); ancestors.unshift(style.backgroundColor); opacity *= Number(style.opacity)
+        const style = getComputedStyle(node); opacity *= Number(style.opacity)
+        if (node !== el || paint.inside) ancestors.unshift(style.backgroundColor)
       }
       const bg = ancestors.reduce((bg, color) => over(rgba(color), bg), [255, 255, 255, 1])
-      const color = getComputedStyle(el)[property], fg = rgba(color); fg[3] *= opacity
+      const color = paint.color, fg = rgba(color); fg[3] *= opacity
       const a = lum(over(fg, bg)), b = lum(bg)
       return { label, color, background: bg, ratio: +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2) }
     })

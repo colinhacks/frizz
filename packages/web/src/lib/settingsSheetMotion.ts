@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { pinPageRoot, unpinPageRoot } from "./pageScrollLock.ts"
+import { captureReaderPin, readerPinDrift, type ReaderPin } from "./readerPin.ts"
 import { prefersReducedMotion } from "./sheet.ts"
 
 // THE PHONE'S SETTINGS SHEET RISES OVER THE BOARD, AND THE BOARD STEPS BACK (2026-12-01 redesign).
@@ -24,6 +26,12 @@ import { prefersReducedMotion } from "./sheet.ts"
 // they scroll in and the margin puts them past its top exactly as the scroll did. The pin comes off, and
 // the scroll is put back, in the same task, so nothing paints in between.
 //
+// The pin is the page lock's own (lib/pageScrollLock pinPageRoot), not a second one beside it: while the
+// sheet is up, the page's offset is the root's, so the phone list holding its reader through a row that
+// arrives (lib/readerPin) moves the pinned page, and closing lands where the reader's row went, as closing
+// a thread drawer does. Opened over a drawer, it starts at the offset the drawer's lock holds. (A hold
+// measured on the receded page is in its scaled pixels, 6% short; the landing on close makes up the rest.)
+//
 // Under reduced motion none of this runs: the sheet fades in where it rests, and the page stays put.
 
 const EASE = "cubic-bezier(0.32, 0.72, 0, 1)"
@@ -44,38 +52,29 @@ const SLOP_PX = 6
 
 interface Pin {
   root: HTMLElement
-  first: HTMLElement | null
-  scrollY: number
-  rootStyle: string
-  firstMargin: string
+  /** The phone row the reader was in as the sheet opened. */
+  reader: ReaderPin | null
   bodyBackground: string
 }
 
 function pinPage(): Pin | null {
-  const root = document.getElementById("root")
+  // Read before the pin, off the page as the reader sees it.
+  const reader = captureReaderPin()
+  const root = pinPageRoot()
   if (!root) return null
-  const first = root.firstElementChild instanceof HTMLElement ? root.firstElementChild : null
-  const pin: Pin = {
-    root,
-    first,
-    scrollY: window.scrollY,
-    rootStyle: root.getAttribute("style") ?? "",
-    firstMargin: first?.style.marginTop ?? "",
-    bodyBackground: document.body.style.background,
-  }
-  Object.assign(root.style, { position: "fixed", inset: "0", overflow: "hidden", transformOrigin: "50% 0", willChange: "transform" })
-  if (first) first.style.marginTop = `${-pin.scrollY}px`
+  Object.assign(root.style, { transformOrigin: "50% 0", willChange: "transform" })
+  const pin: Pin = { root, reader, bodyBackground: document.body.style.background }
   // What shows around the page as it shrinks: black, as on every phone's own sheets.
   document.body.style.background = "#000"
   return pin
 }
 
 function unpinPage(pin: Pin) {
-  pin.root.setAttribute("style", pin.rootStyle)
-  if (!pin.rootStyle) pin.root.removeAttribute("style")
-  if (pin.first) pin.first.style.marginTop = pin.firstMargin
+  // Measure the reader's row on the page at full size, still pinned: an exit cut short leaves it scaled.
+  pin.root.style.transition = "none"
+  pin.root.style.transform = "none"
+  unpinPageRoot(pin.reader ? readerPinDrift(pin.reader) : 0)
   document.body.style.background = pin.bodyBackground
-  window.scrollTo(0, pin.scrollY)
 }
 
 /** The nearest ancestor of `from`, up to `panel`, that scrolls vertically. */

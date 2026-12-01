@@ -241,3 +241,11 @@ test("help tooltip uses custom accessible, touch-capable paragraph layout", () =
   assert.match(fieldSource, /inline-flex size-4 items-center justify-center/)
   assert.doesNotMatch(source.slice(source.indexOf("function CopyableAddress")), /title="Copy address"/)
 })
+
+// One switch in the app (ui/Switch.tsx says why): Settings draws it at the row's scale and never a copy
+// of its own, which is how the two had drifted to different "on" colors by 2026-12-01.
+test("Settings' switch is the app's one switch, not a second primitive", () => {
+  const parts = readFileSync(new URL("./SettingsParts.tsx", import.meta.url), "utf8")
+  assert.match(parts, /<Switch \{\.\.\.props\} size=\{phone \? "lg" : "md"\} align="center" \/>/)
+  assert.doesNotMatch(parts + source, /role="switch"|bg-live"\s*:/)
+})
