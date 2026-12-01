@@ -2,6 +2,7 @@ import { HEAD_MARKERS, awaitingFenceTitle, futureSnoozedUntil, type ThreadView }
 import type { SessionIndicatorKind } from "../groups.ts"
 import { awaitingProse, awaitingWaitClause, hintGloss } from "./awaitingPresentation.ts"
 import { toolActivityLabel } from "./toolActivity.ts"
+import { limitResumeClock } from "./activityTime.ts"
 
 // THE PHONE BOARD ROW'S SECOND LINE — what the thread wants, in one line.
 //
@@ -208,6 +209,22 @@ export function rowSecondLine(
     if (t.runtime === "perm-prompt") return { text: "Waiting on a permission prompt" }
     const gloss = t.lastFence?.kind === "awaiting" ? hintGloss(t.lastFence.hints, t.watches) : null
     return gloss ? { text: gloss } : handoff()
+  }
+  // A STOPPED ROW SAYS WHY. On the desktop, hovering a stopped thread's yellow mark names how it stopped
+  // ("Stalled — the agent exited mid-turn", "Paused by the Claude 5-hour limit — continuing automatically
+  // at 4:10 PM"); a phone has no hover, so the line leads with it, in the tooltip's words.
+  if (kind === "limit") {
+    const p = t.limitPause
+    const which = p?.window === "weekly" ? "Weekly limit" : p?.window === "session" ? "5-hour limit" : "Usage limit"
+    const resume = p?.autoResume ? (p.resumesAt ? `continues at ${limitResumeClock(p.resumesAt)}` : "continues once it resets") : "Retry to continue"
+    return { lead: which, text: `— ${resume}` }
+  }
+  // A stall keeps what the agent last said or did, the one clue to what Retry picks up; only a stall with
+  // nothing to show says how the process went.
+  if (kind === "stalled") {
+    const said = handoff()
+    if (said) return { lead: "Stalled", text: `— ${said.lead ? `${said.lead} ${said.text}` : said.text}` }
+    return { lead: "Stalled", text: t.crashed === true ? "— the agent exited mid-turn" : "— the agent's process exited" }
   }
   // The live line is the call the agent is waiting on, labelled exactly as the chat's working indicator
   // labels it (toolActivityLabel: the Bash call's own description, else "Reading <path>", "Searching for
