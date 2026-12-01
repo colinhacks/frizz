@@ -13,7 +13,7 @@ import { isSubmitEnter, type ComposerKeyboardEvent } from "./composerKeyboard.ts
 // the form's submit is the default). A checkbox, the dialog's body text and the dialog itself have no
 // Enter of their own, so there it is the default's.
 //
-// A destructive button (red: Delete project, Sign out) is never marked: Enter is the reflex that answers
+// A destructive button (red: Remove project, Sign out) is never marked: Enter is the reflex that answers
 // a dialog without reading it, and those are the ones to read.
 
 export const DIALOG_DEFAULT_ATTRIBUTE = "data-dialog-default"
