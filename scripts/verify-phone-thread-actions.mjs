@@ -139,6 +139,16 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   const composer = await page.evaluate(() => document.querySelector("textarea")?.value ?? "")
   check(composer.includes("I want to see both."), `and puts its words back in the prompt box (${JSON.stringify(composer)})`)
   check(!(await page.$(`[data-frizz-msg="q2"]`)), "and its bubble leaves the queue")
+  // The worker reads a message whose sheet is up: the sheet goes, rather than offering a take-back that can
+  // only fail (raised in review on colinhacks/frizz#147). Delivery moves the bubble out of the queued group,
+  // which remounts it and so closes the sheet on its own; the `unqueueable` gate in UserBubble covers a
+  // message that stops being take-back-able where it stands.
+  await tap(page, `[data-frizz-msg="q1"] [data-unqueue]`)
+  check(Boolean(await page.$("[data-queued-message-sheet]")), "a tap on another queued bubble opens its sheet")
+  await page.evaluate(() => window.__deliver("q1"))
+  await sleep(300)
+  check(!(await page.$("[data-queued-message-sheet]")), "the sheet closes once the worker reads its message")
+  check(await page.evaluate(() => (window.__unqueueCalls ?? []).length === 1), "and nothing more was taken back")
 
   // A comment
   const viewportBefore = await page.$eval("[data-virtualized-transcript-scroll]", (e) => e.clientHeight)

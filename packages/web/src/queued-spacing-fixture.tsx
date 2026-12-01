@@ -173,8 +173,16 @@ function Fixture() {
   )
 }
 
+const client = new QueryClient()
+// `__deliver(sourceId)`: the worker reads a queued message, as a push would report it, so a test can see
+// what a surface still showing that message's actions does once it is no longer queued.
+;(window as unknown as { __deliver: (sourceId: string) => void }).__deliver = (sourceId) =>
+  client.setQueryData<{ messages: TranscriptMessage[] }>(["transcript", SLUG], (data) =>
+    data && { ...data, messages: data.messages.map((m) => (m.sourceId === sourceId ? { ...m, queued: false, deliveryState: undefined } : m)) },
+  )
+
 createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={new QueryClient()}>
+  <QueryClientProvider client={client}>
     <TooltipProvider>
       <Fixture />
     </TooltipProvider>
