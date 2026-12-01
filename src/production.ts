@@ -633,16 +633,18 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     }
     await refreshLauncherUpdate();
   };
-  // "Check for updates" on the page runs the same probe now. Repeat clicks, and a click during the
-  // scheduled probe, share the one in flight; a registry that could not be asked is the click's answer.
+  // "Check for updates" on the page runs the same probe now. Every probe goes through `probe`, the boot one
+  // and the half-hourly one included, so repeat clicks and a click during a scheduled probe share the one in
+  // flight instead of racing a second request to write the same answer. A registry that could not be asked
+  // is the click's answer. (refreshUpdateAvailable never throws: it records the failure in probeFailure.)
   let checking: Promise<void> | null = null;
+  const probe = (): Promise<void> => (checking ??= refreshUpdateAvailable().finally(() => (checking = null)));
   const checkForUpdate = async (): Promise<void> => {
-    checking ??= refreshUpdateAvailable().finally(() => (checking = null));
-    await checking;
+    await probe();
     if (probeFailure) throw new Error(`Could not reach npm: ${probeFailure}`);
   };
-  void refreshUpdateAvailable();
-  const updateAvailablePoll = setInterval(() => void refreshUpdateAvailable(), 30 * 60 * 1000);
+  void probe();
+  const updateAvailablePoll = setInterval(() => void probe(), 30 * 60 * 1000);
   updateAvailablePoll.unref();
 
   // Persisted in Frizz's own state folder, so a restart does not sign every device out — and neither
