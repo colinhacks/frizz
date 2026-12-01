@@ -19,7 +19,7 @@ import { effortLabel } from "../lib/options.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
-import { CheckMark, CheckRow } from "./ui/CheckRow.tsx"
+import { CheckMark, CheckRow, onCapBand } from "./ui/CheckRow.tsx"
 import { StepSlider } from "./ui/StepSlider.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
@@ -73,19 +73,13 @@ function ModelName({ option }: { option: ProfileGridOption }) {
   return <>{option.label.slice(0, -suffix.length)} <span className="text-edition">{option.edition}</span></>
 }
 
-// INK CORRECTIONS, measured in sans with the optical-spacing skill's ink-align on the model fixture at 390px,
-// dark and light, 2026-12-01. `items-center` centers boxes, and each glyph's ink sat off the cap band of
-// the text beside it by: the chevron beside a 15.5px name −0.44px (high), the chevron beside the 14px
-// "Other models" −1.00px. The check beside a 15.5px name sits 0.29px high (the visual-review cap-band
-// routine, sans, 390px, 2026-12-02; the 0.88px first read here over-corrected it 0.59px low). A transform
-// moves no layout and lands in fractions. Re-measure rather than re-guess if a size here changes. (A model
-// row's check is ui/CheckRow's, which carries the same correction.) The chevrons' `-ml-1` takes the 4px of empty box beside lucide's
-// 16px chevron, so it sits 12px of ink from the chip or check before it, the row's own gap, instead of 16.
-const INK = {
-  check: "translate-y-[0.3px]",
-  chevronBesideName: "translate-y-[0.5px]",
-  chevronBesideMore: "translate-y-px",
-} as const
+// INK ON THE CAP BAND. A check or chevron beside a name sits on the name's baseline and is moved onto its cap
+// band by the browser (ui/CheckRow's onCapBand), not by a fitted nudge: fitted nudges here read right on one
+// row and a pixel off on another, as rows landed on different fractions of a pixel (2026-12-01). lucide's
+// chevron-down paints y 9–15 of 24, so its ink is centered in its box. The chevron's `-ml-1` takes the 4px
+// of empty box beside lucide's 16px chevron, so it sits 12px of ink from the chip or check before it, the
+// row's own gap, instead of 16.
+const CHEVRON_TRIM = "-ml-1"
 
 // HOW THE EFFORT SLIDER COMES AND GOES. Checking another model moves the slider from one row to the next,
 // and a slider that blinks out of one row and into another jumps every row between them by its height at
@@ -400,13 +394,15 @@ export function MobileModelSheet({
                       className="flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left active:bg-hover"
                     >
                       <span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{group.label}</span>
-                      <span className={`min-w-0 flex-1 truncate text-[15.5px] ${chosen ? "text-fg" : "text-fg/90"}`}>
-                        {current ? <ModelName option={current} /> : "Models"}
+                      <span className={`flex min-w-0 flex-1 items-baseline gap-3 text-[15.5px] ${chosen ? "text-fg" : "text-fg/90"}`}>
+                        <span className="min-w-0 flex-1 truncate">{current ? <ModelName option={current} /> : "Models"}</span>
+                        <span className="flex shrink-0 items-center gap-3 self-center empty:hidden">
+                          <GroupMarks group={group} />
+                        </span>
+                        {/* Folded with the checked model inside, the trigger says so. */}
+                        {chosen && !open && <CheckMark beside className="text-fg" />}
+                        <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
                       </span>
-                      <GroupMarks group={group} />
-                      {/* Folded with the checked model inside, the trigger says so. */}
-                      {chosen && !open && <CheckMark className={`text-fg ${INK.check}`} />}
-                      <ChevronDown aria-hidden size={16} className={`-ml-1 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""} ${INK.chevronBesideName}`} />
                     </button>
                     {open && (
                       <div role="radiogroup" aria-label={group.label}>
@@ -432,9 +428,15 @@ export function MobileModelSheet({
                         className="flex min-h-[44px] w-full items-center gap-3 px-[18px] text-left active:bg-hover"
                       >
                         <span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{listed.length === 0 ? group.label : ""}</span>
-                        <span className="min-w-0 flex-1 truncate text-[14px] text-muted">{group.moreLabel ?? "Other models"}</span>
-                        {listed.length === 0 && <GroupMarks group={group} />}
-                        <ChevronDown aria-hidden size={16} className={`-ml-1 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""} ${INK.chevronBesideMore}`} />
+                        <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[14px] text-muted">
+                          <span className="min-w-0 flex-1 truncate">{group.moreLabel ?? "Other models"}</span>
+                          {listed.length === 0 && (
+                            <span className="flex shrink-0 items-center gap-3 self-center empty:hidden">
+                              <GroupMarks group={group} />
+                            </span>
+                          )}
+                          <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+                        </span>
                       </button>
                       {open && (
                         <div role="radiogroup" aria-label={group.moreLabel ?? "Other models"}>
