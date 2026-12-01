@@ -294,6 +294,31 @@ test("a check that cannot answer lets the update go ahead", async () => {
   }
 })
 
+test("a check that has not answered within its limit lets the update go ahead without holding the click", async () => {
+  const current = await child("one")
+  const port = await freePort()
+  let updates = 0
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    updateRestart: async () => { updates++; return { state: "restarting" } },
+    alreadyCurrent: () => new Promise(() => undefined),
+    alreadyCurrentTimeoutMs: 50,
+  })
+  try {
+    await proxy.listen()
+    const started = Date.now()
+    assert.equal((await get(port, SUPERVISOR_UPDATE_RESTART_PATH, "POST")).status, 202)
+    assert.ok(Date.now() - started < 1_000, "the click was held past the check's limit")
+    await new Promise((resume) => setTimeout(resume, 10))
+    assert.equal(updates, 1)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
 test("status advertises Update & Restart only when the durable supervisor owns that capability", async () => {
   const current = await child("one")
   const port = await freePort()

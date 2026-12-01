@@ -57,6 +57,13 @@ export const SUPERVISOR_SESSIONS_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sessions`
  */
 export const SUPERVISOR_SIGN_OUT_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sign-out`
 export const SUPERVISOR_CONTROL_PROTOCOL = 1
+/**
+ * How long an update click waits on `alreadyCurrent` before it is accepted anyway. The registry
+ * launcher's answer is an `npm view` that can run for minutes against a slow registry, and the 202 used
+ * to be immediate: a click held that long can be dropped by a tunnel and shown as failed while the
+ * update still starts behind it (pullfrog on #154).
+ */
+export const ALREADY_CURRENT_TIMEOUT_MS = 5_000
 
 /**
  * What POST SUPERVISOR_SIGN_OUT_PATH answers.
@@ -140,10 +147,13 @@ export interface RestartSupervisorProxyOptions {
    * to go ahead. `updateAvailable` is a cached read that can be seconds old, and frizz-dev's flips
    * while an agent's merge sits half-done in the checkout, so a tab can offer an update that is gone
    * by the click. Answering that here, as a 409 marked `current`, lets the page say "up to date"
-   * instead of raising a failure card over a healthy Frizz (2026-12-02). A rejection is treated as
-   * "go ahead": the update's own preparation still refuses, as a failure, if there is nothing to do.
+   * instead of raising a failure card over a healthy Frizz (2026-12-02). A rejection, or no answer within
+   * `alreadyCurrentTimeoutMs`, is treated as "go ahead": the update's own preparation still refuses, as
+   * a failure, if there is nothing to do.
    */
   alreadyCurrent?: () => Promise<string | undefined>
+  /** Defaults to ALREADY_CURRENT_TIMEOUT_MS; injectable for tests. */
+  alreadyCurrentTimeoutMs?: number
   /**
    * The version of the RUNNING application server. A child-only update changes this while its
    * launcher remains alive, so stable launchers supply a getter, and frizz-dev one naming its build by
@@ -668,6 +678,21 @@ export class RestartSupervisorProxy {
     }
   }
 
+  /** Why there is nothing to install, or undefined: no hook, a hook that threw, or one still thinking at the limit. */
+  private async alreadyCurrent(): Promise<string | undefined> {
+    const check = this.options.alreadyCurrent
+    if (!check) return undefined
+    let timer: NodeJS.Timeout | undefined
+    const limit = new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, this.options.alreadyCurrentTimeoutMs ?? ALREADY_CURRENT_TIMEOUT_MS, undefined)
+    })
+    try {
+      return await Promise.race([check().catch(() => undefined), limit])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   private async runAction(action: () => Promise<RestartResult>, transition: "restart" | "update"): Promise<RestartResult> {
     if (this.restartInFlight) return this.restartInFlight
     this.transition = transition
@@ -832,7 +857,7 @@ export class RestartSupervisorProxy {
     if (pathname === SUPERVISOR_UPDATE_RESTART_PATH) {
       // Nothing to install is an answer, not a failure: say so before accepting anything. Skipped while
       // an action is in flight, since a repeat click joins that action whatever it is.
-      const current = this.restartInFlight ? undefined : await this.options.alreadyCurrent?.().catch(() => undefined)
+      const current = this.restartInFlight ? undefined : await this.alreadyCurrent()
       if (current) {
         responseJson(res, 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, state: "failed", current: true, message: current })
         return

@@ -585,6 +585,8 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   let updateVersion: string | undefined;
   /** The last probe failure written to the log, so a probe that fails every half hour says so once. */
   let probeFailure: string | undefined;
+  /** The registry question an Update click's pre-check asked, for the update that click starts. */
+  let clickPlan: ReturnType<typeof planRegistryUpdate> | undefined;
   // A newer LAUNCHER, when npm has one. Nothing replaces a running launcher but stopping it and
   // running `npx frizz` again, and nothing said so: a board measured on 2026-11-09 had been up for
   // three days and through two shell releases. The same half-hourly probe asks, and each newer
@@ -676,9 +678,14 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     updateAvailable: () => updateAvailable,
     // Asked as an Update click arrives. The half-hourly probe can be stale, and a click on an update npm
     // no longer has should read as "up to date" on the page, not as a failed update. A registry that
-    // cannot be reached throws, and the update goes ahead to report that itself.
+    // cannot be reached throws, and the update goes ahead to report that itself. The question it asks
+    // is handed to the update it lets through, so one click asks npm once, and a check the supervisor
+    // stopped waiting on is still the answer the update waits for, not a second `npm view`.
     alreadyCurrent: async () => {
-      if (await planRegistryUpdate(spec.package, active.version, installer)) return undefined;
+      const asked = planRegistryUpdate(spec.package, active.version, installer);
+      clickPlan = asked;
+      if (await asked) return undefined;
+      clickPlan = undefined;
       updateAvailable = false;
       updateVersion = undefined;
       return `Frizz ${active.version} is already current`;
@@ -696,8 +703,10 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     onChildExit: () => paneHost?.reclaim(),
     updateRestart: async () => {
       previous = active;
+      const asked = clickPlan;
+      clickPlan = undefined;
       try {
-        const plan = await planRegistryUpdate(spec.package, active.version, installer);
+        const plan = await (asked ?? planRegistryUpdate(spec.package, active.version, installer));
         if (!plan) { updateAvailable = false; updateVersion = undefined; return { state: "failed" as const, message: `Frizz ${active.version} is already current` }; }
         if (plan.latestVersion === rejected) {
           updateAvailable = false;
