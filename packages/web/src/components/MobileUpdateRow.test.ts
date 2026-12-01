@@ -57,6 +57,20 @@ test("an update the launcher went back from: a row that says so, with the step i
   assert.doesNotMatch(offered, /undone/)
 })
 
+// Every state draws the same two lines, so the sheet never moves as an update goes from offered to
+// running to failed: the second line names the step, the reading or the version, and is never empty.
+test("every state has a second line", () => {
+  for (const status of [
+    { updateRestart: true, updateAvailable: true, version: "0.13.8", updateVersion: "0.14.0" },
+    { updateRestart: true, dev: true },
+    { updateRestart: true, updateAvailable: false, version: "0.14.0" },
+    { updateRestart: true, updateAvailable: false, version: "0.14.0", rejectedUpdate: "0.14.1" },
+  ]) {
+    const line = render(status).match(/data-mobile-update-reading[^>]*>(.*?)<\/span><\/div>/)?.[1] ?? ""
+    assert.ok(line.replace(/<[^>]+>/g, "").trim().length > 0, JSON.stringify(status))
+  }
+})
+
 test("nothing before a supervisor has answered", () => {
   assert.equal(render(null), "")
 })

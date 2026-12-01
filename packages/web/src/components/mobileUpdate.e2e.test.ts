@@ -53,6 +53,10 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     }
     const gearDot = async () => Boolean(await page.$("[data-mobile-settings] [data-mobile-update-notification]"))
     const ROW = '[data-setting="update"]'
+    // Every state of the row is one height: an update going from offered to running to failed must not
+    // move the sheet by a pixel. Each state's height is collected here and compared at the end.
+    const heights: Record<string, number> = {}
+    const measure = async (state: string) => { heights[state] = await page.$eval(ROW, (el) => el.getBoundingClientRect().height) }
     const rowText = () => page.$eval(ROW, (el) => ({ text: el.querySelector(".min-w-0.flex-1")!.textContent, action: el.querySelector("[data-mobile-update-action]")?.textContent ?? null, dot: Boolean(el.querySelector("[data-mobile-update-row-notification]")) }))
 
     // A new release line: the gear is dotted and says so; Settings offers the step.
@@ -75,20 +79,23 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await openSettings()
     await page.waitForSelector(ROW)
     assert.deepEqual(await rowText(), { text: "Update available0.13.8 → 0.13.9", action: "Update", dot: true })
+    await measure("offered")
 
     // frizz-dev names no version: no dot anywhere, but the row keeps its Update button.
     await load(390, { updateRestart: true, dev: true })
     assert.equal(await gearDot(), false)
     await openSettings()
     await page.waitForSelector(ROW)
-    assert.deepEqual(await rowText(), { text: "Frizz", action: "Update", dot: false })
+    assert.deepEqual(await rowText(), { text: "FrizzA newer build is ready", action: "Update", dot: false })
+    await measure("dev")
 
     // Up to date: the running version, and no button.
     await load(390, { updateRestart: true, updateAvailable: false, version: "0.14.0" })
     assert.equal(await gearDot(), false)
     await openSettings()
     await page.waitForSelector(ROW)
-    assert.deepEqual(await rowText(), { text: "Frizz", action: null, dot: false })
+    assert.deepEqual(await rowText(), { text: "Frizz0.14.0 · Up to date", action: null, dot: false })
+    await measure("current")
     assert.match(await page.$eval(ROW, (el) => el.textContent ?? ""), /0\.14\.0 · Up to date/)
 
     // No supervisor: the gear opens Settings with no update row at all.
@@ -103,6 +110,7 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await page.waitForSelector(ROW)
     await page.click("[data-mobile-update-action]")
     await page.waitForSelector('[role="alertdialog"]')
+    await measure("updating")
     assert.ok(await page.$("[inert]"), "updating blocks background interaction")
     await page.waitForSelector('[data-mobile-update] [role="alert"]')
     assert.equal(requests, 1)
@@ -110,6 +118,8 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await page.click('[data-mobile-update] button[aria-label="Dismiss"]')
     assert.equal(await page.$('[data-mobile-update] [role="alert"]'), null)
     assert.equal((await rowText()).action, "Update", "the row offers the update again after a rejection")
+    await measure("after a rejection")
+    assert.equal(new Set(Object.values(heights)).size, 1, `one row height in every state: ${JSON.stringify(heights)}`)
 
     // The Projects page hosts Settings without App's update monitor, so it offers no update. A phone's
     // bare `/` opens its last board (lib/phoneScope.ts); the page's own address shows the page.

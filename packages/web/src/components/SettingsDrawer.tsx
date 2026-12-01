@@ -423,8 +423,11 @@ const VALUE = "min-w-0 shrink truncate text-[15px] tabular-nums text-muted"
 function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
   const { connection } = useSnapshot(store)
   const conn = CONNECTION_WORD[connection]
-  const version = useSupervisorStatus().data?.version
-  const versionRow = version ? <SettingsRow phone setting="version" label="Frizz" control={<span className={VALUE}>{version}</span>} /> : null
+  const supervisor = useSupervisorStatus()
+  const version = supervisor.data?.version
+  // Always drawn, and always two lines like the update row that replaces it once the supervisor
+  // answers: the card must not grow or shrink by a pixel as the readings arrive.
+  const versionRow = <SettingsRow phone setting="version" label="Frizz" description={<span className="block truncate tabular-nums">{version ?? (supervisor.isPending ? "Checking for updates…" : "Version unknown")}</span>} />
   return (
     <>
       <SettingsRow
@@ -442,7 +445,7 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
 
 /**
  * The phone's update verb: the desktop status row's button as a Status row (same hook, same request,
- * same blocking overlay). Up to date, the row is the running version, `0.15.70 · Up to date`. When a
+ * same blocking overlay), always two lines. Up to date, it reads `0.15.70 · Up to date`. When a
  * newer version has been OBSERVED, a patch included, it reads "Update available" with a dot, the step it
  * installs under it (`0.13.8 → 0.14.0`, the desktop popover's line) and an Update button. The board gear
  * wears the same dot by the same rule (`updateNews`), so it says there is news and this dot says which
@@ -477,18 +480,20 @@ export function MobileUpdateRow({ fallback = null }: { fallback?: ReactNode } = 
     : control.busy
       ? control.update ? "Updating…" : "Restarting…"
       : undone ? UPDATE_UNDONE : newer ? "Update available" : "Frizz"
-  const description = busy
-    ? undefined
+  const step = newer && control.version ? `${control.version} → ${newer}` : undefined
+  // EVERY STATE IS TWO LINES. The row goes offered → updating → reloaded, or offered → failed, and a state
+  // that dropped its second line moved everything under it by that line, so each state says something
+  // there: the step it installs, the live reading, the running version. The line is cut, never wrapped,
+  // so a long reading cannot add a third.
+  const description = preparing
+    ? reading ?? step ?? control.version ?? ""
     : undone && control.version
-      ? <span data-mobile-update-undone className="tabular-nums">{undone} → {control.version}</span>
-      : newer && control.version
-        ? <span data-mobile-update-step className="tabular-nums">{control.version} → {newer}</span>
-        : undefined
-  const value = preparing
-    ? reading
-    : control.busy || undone || newer
-      ? undefined
-      : control.current ? `${control.version ? `${control.version} · ` : ""}Up to date` : control.version
+      ? <span data-mobile-update-undone>{undone} → {control.version}</span>
+      : step
+        ? <span data-mobile-update-step>{step}</span>
+        : control.current
+          ? `${control.version ? `${control.version} · ` : ""}Up to date`
+          : control.version ?? "A newer build is ready"
   return (
     <div data-mobile-update aria-busy={busy || undefined}>
       <SettingsRow
@@ -500,16 +505,13 @@ export function MobileUpdateRow({ fallback = null }: { fallback?: ReactNode } = 
             {newer && !control.busy ? <span data-mobile-update-row-notification aria-hidden className={UPDATE_DOT} /> : null}
           </span>
         }
-        description={description}
+        description={<span data-mobile-update-reading className="block min-h-[17px] truncate tabular-nums">{description}</span>}
         control={
-          <>
-            {value ? <span data-mobile-update-reading className={VALUE}>{value}</span> : null}
-            {busy || control.current ? null : (
-              <SettingsAction phone primary={Boolean(newer)} data="data-mobile-update-action" onClick={() => void control.run()}>
-                {control.update ? "Update" : "Restart"}
-              </SettingsAction>
-            )}
-          </>
+          busy || control.current ? null : (
+            <SettingsAction phone primary={Boolean(newer)} data="data-mobile-update-action" onClick={() => void control.run()}>
+              {control.update ? "Update" : "Restart"}
+            </SettingsAction>
+          )
         }
       />
       {control.shownError ? (

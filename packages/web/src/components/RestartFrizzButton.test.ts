@@ -124,8 +124,8 @@ test("updateNews names what an update would install, and only a version the laun
 test("the phone's failure card renders inline under its row, without the desktop anchor or arrow", () => {
   const html = renderToStaticMarkup(createElement(RestartFailureNotice, { mobile: true, update: true, message: "boom", onDismiss: () => undefined }))
   const surface = html.match(/role="alert" class="([^"]*)"/)?.[1] ?? ""
-  // The phone Settings page's 18px gutter, in flow: nothing fixed, absolute or `sm:`-anchored.
-  assert.match(surface, /\bmx-\[18px\]/)
+  // Inside the phone Settings sheet's Status card, in flow: nothing fixed, absolute or `sm:`-anchored.
+  assert.match(surface, /\bm-3\b/)
   assert.doesNotMatch(surface, /\bfixed\b|\babsolute\b|sm:/)
   assert.doesNotMatch(html, /rotate-45/)
   assert.match(html, /Update failed/)
