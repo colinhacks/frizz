@@ -324,13 +324,13 @@ export function RestartFailureNotice({
   /** Judged from the failed status's version against the version at click — api/restart.ts. */
   outcome?: RestartFailureOutcome
   onDismiss: () => void
-  /** The phone Settings page: the card sits inline under its row, at the page's 18px gutter, with no arrow. */
+  /** The phone Settings sheet: the card sits inline under its row, inside the Status card, with no arrow. */
   mobile?: boolean
   /** Which way the panel hangs off the button, and so which way its arrow points. */
   side?: PanelSide
 }) {
   return (
-    <div role="alert" className={`${mobile ? "mx-[18px] my-3 text-left font-sans" : `${ANCHORED_PANEL} ${NOTICE_WIDTH}`} ${PANEL_SURFACE} border border-danger-fill/45`}>
+    <div role="alert" className={`${mobile ? "m-3 text-left font-sans" : `${ANCHORED_PANEL} ${NOTICE_WIDTH}`} ${PANEL_SURFACE} border border-danger-fill/45`}>
       {!mobile && <span aria-hidden="true" className={`${arrowFor(side)} border-danger-fill/45`} />}
       <div className="relative flex items-center gap-2.5">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger-fill/15 text-danger-soft">
