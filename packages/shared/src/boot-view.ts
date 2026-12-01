@@ -18,6 +18,12 @@ export interface BootViewStep {
   fraction?: number
   /** The line under the bar: "212 of 348 MB · 480 KB/s · about 5m left". */
   meta?: string
+  /**
+   * How long a running step had run when the launcher answered. A surface that has it counts the
+   * step's `note` up on its own clock between polls, since a poll's round trip makes the launcher's
+   * once-a-second reading skip a second now and then.
+   */
+  elapsedMs?: number
 }
 
 export interface BootView {

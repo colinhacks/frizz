@@ -1,4 +1,4 @@
-import { useEffect, useState, type Ref } from "react"
+import { useEffect, useMemo, useRef, useState, type Ref } from "react"
 import { AlertTriangle, Check } from "lucide-react"
 import type { BootView, BootViewStep } from "@frizz/shared"
 import { LiveDot } from "./LiveDot.tsx"
@@ -26,32 +26,102 @@ export function formatBootElapsed(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`
 }
 
+// THE COUNTERS KEEP THEIR OWN CLOCK (2026-11-30). A counter used to take each poll's reading, or a new
+// anchor from each poll ticked by a 1s interval. A poll lands about a second after the last one plus
+// its own round trip, so the counter now and then went from 5s to 7s (seen on a phone during a
+// frizz-dev build). Now the first reading fixes when the clock STARTED on this page's clock, later
+// readings that agree leave that start alone, and the reading is redrawn every 250ms, which cannot
+// step over a whole second however late a timer fires.
+//
+// A reading can reach the page late but never early, so the start it implies is never earlier than
+// the true one. A LATER start is therefore a slow answer and never moves the clock: taking it made the
+// count run backwards by however long the answer was held up. Only a reading whose elapsed time went
+// DOWN starts the clock over, since within one run each reading is taken after the last.
+
+/** An earlier start closer than this to the held one is poll jitter, and moving to it could skip a second. */
+const SAME_START_TOLERANCE_MS = 1500
+const TICK_MS = 250
+
+/** When a running clock started on this page's clock, and the launcher's last reading of it. */
+export interface ClockAnchor {
+  start: number
+  elapsedMs: number
+}
+
 /**
- * The view's elapsed reading, ticked locally between polls: the launcher measured `elapsedMs` when it
- * answered, and the clock carries on from there rather than jumping once a second per poll.
+ * Where a clock that read `elapsedMs` when its answer arrived at `receivedAt` started, given the
+ * anchor already held. Within one run the start only ever moves earlier, and only past the jitter.
  */
-export function useTickingElapsed(view: BootView | undefined): string | undefined {
-  const [anchor, setAnchor] = useState<{ base: number; at: number } | null>(null)
-  const [, setTick] = useState(0)
-  const base = view?.elapsedMs
+export function anchorStart(held: ClockAnchor | undefined, elapsedMs: number, receivedAt: number): ClockAnchor {
+  const start = receivedAt - elapsedMs
+  if (held === undefined || elapsedMs < held.elapsedMs) return { start, elapsedMs }
+  return { start: start < held.start - SAME_START_TOLERANCE_MS ? start : held.start, elapsedMs }
+}
+
+/** Redraws every 250ms while `on`, and says what time it is. */
+function useClock(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    setAnchor(base === undefined ? null : { base, at: Date.now() })
-  }, [base])
-  useEffect(() => {
-    if (base === undefined) return
-    const timer = window.setInterval(() => setTick((n) => n + 1), 1000)
+    if (!on) return
+    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
     return () => window.clearInterval(timer)
-  }, [base === undefined])
-  if (base === undefined) return undefined
-  return formatBootElapsed(anchor ? anchor.base + Date.now() - anchor.at : base)
+  }, [on])
+  return on ? Math.max(now, Date.now()) : now
+}
+
+/** The view's elapsed reading, counted on this page's clock between polls. */
+export function useTickingElapsed(view: BootView | undefined): string | undefined {
+  const anchor = useRef<ClockAnchor | undefined>(undefined)
+  const base = view?.elapsedMs
+  // Anchored per READING, not per render or per object: a view redrawn between polls (useTickingSteps
+  // hands out a new one every tick) carries the same old reading, and taking it as new would hold the
+  // clock still.
+  useMemo(() => {
+    anchor.current = base === undefined ? undefined : anchorStart(anchor.current, base, Date.now())
+  }, [base])
+  const now = useClock(base !== undefined)
+  if (base === undefined || anchor.current === undefined) return undefined
+  return formatBootElapsed(now - anchor.current.start)
+}
+
+/** Each running step's `note`, from the start `starts` holds for it: the pure half of useTickingSteps. */
+export function tickSteps(steps: BootViewStep[], starts: ReadonlyMap<string, number>, now: number): BootViewStep[] {
+  return steps.map((step) => {
+    const start = step.state === "live" ? starts.get(step.key) : undefined
+    return start === undefined ? step : { ...step, note: formatBootElapsed(now - start) }
+  })
+}
+
+/**
+ * The view with every running step that carries `elapsedMs` counted up on this page's clock. Steps the
+ * launcher reads some other way (a download's percentage) are left as they came.
+ */
+export function useTickingSteps(view: BootView | undefined): BootView | undefined {
+  const anchors = useRef(new Map<string, ClockAnchor>())
+  const starts = useMemo(() => {
+    const next = new Map<string, ClockAnchor>()
+    const receivedAt = Date.now()
+    for (const step of view?.steps ?? []) {
+      if (step.state === "live" && step.elapsedMs !== undefined)
+        next.set(step.key, anchorStart(anchors.current.get(step.key), step.elapsedMs, receivedAt))
+    }
+    anchors.current = next
+    return new Map([...next].map(([key, anchor]) => [key, anchor.start]))
+  }, [view])
+  const now = useClock(starts.size > 0)
+  if (!view || starts.size === 0) return view
+  return { ...view, steps: tickSteps(view.steps, starts, now) }
 }
 
 /** The mark column's three marks and a hollow ring for what has not started. */
 function StepMark({ state }: { state: BootViewStep["state"] }) {
   if (state === "done") return <Check aria-hidden="true" size={12} strokeWidth={3} className="block text-success" />
   if (state === "stalled") return <AlertTriangle aria-hidden="true" size={13} strokeWidth={2.25} className="block text-accent" />
-  if (state === "live") return <span aria-hidden="true" className="block h-[11px] w-[11px] animate-spin rounded-full border-[1.5px] border-accent/25 border-t-accent" />
-  return <span aria-hidden="true" className="block h-[7px] w-[7px] rounded-full border-[1.5px] border-muted/55" />
+  // The two rings are centred on the line box, whose centre sits below the label's cap band: both read
+  // 0.75px low beside a 12.5px sans label (ink-align, 2026-11-30), where the check's own path lands it
+  // at 0. `translate` is its own property, so it composes with animate-spin's `transform`.
+  if (state === "live") return <span aria-hidden="true" className="block h-[11px] w-[11px] -translate-y-[0.06em] animate-spin rounded-full border-[1.5px] border-accent/25 border-t-accent" />
+  return <span aria-hidden="true" className="block h-[7px] w-[7px] -translate-y-[0.06em] rounded-full border-[1.5px] border-muted/55" />
 }
 
 const STEP_STATE_WORD: Record<BootViewStep["state"], string> = { done: "done", live: "in progress", stalled: "stalled", todo: "not started" }
