@@ -7,6 +7,7 @@ import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { projectHref } from "../lib/base-path.ts"
 import { folderSubmit, isPathQuery, splitPathQuery } from "../lib/folderBrowse.ts"
+import { isTouchPrimary } from "../lib/touch.ts"
 import { Dialog } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
@@ -22,8 +23,7 @@ export interface AddProject {
 }
 
 /** A finger, not a mouse: a phone or a tablet, which is never the computer running Frizz. */
-const TOUCH_QUERY = "(pointer: coarse)"
-const touchScreen = () => typeof matchMedia === "function" && matchMedia(TOUCH_QUERY).matches
+const touchScreen = isTouchPrimary
 
 /**
  * HOW EVERY "ADD A PROJECT" ADDS ONE: the grid's tile and empty-machine card, the rail's dotted square, and
