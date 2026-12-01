@@ -48,7 +48,7 @@ function windows(fiveHourUsed: number, weeklyUsed: number, opusUsed?: number) {
   return [
     { key: "5h", label: "5h", usedPercent: fiveHourUsed, resetsAt: nowSeconds + 2 * 3600 },
     { key: "weekly", label: "Weekly", usedPercent: weeklyUsed, resetsAt: nowSeconds + 3 * 86400 },
-    ...(opusUsed === undefined ? [] : [{ key: "weekly-opus", label: "Opus wk", usedPercent: opusUsed, resetsAt: nowSeconds + 3 * 86400 }]),
+    ...(opusUsed === undefined ? [] : [{ key: "weekly-opus", label: "Weekly (Opus)", usedPercent: opusUsed, resetsAt: nowSeconds + 3 * 86400 }]),
   ]
 }
 

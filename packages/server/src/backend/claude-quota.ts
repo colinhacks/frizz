@@ -198,7 +198,7 @@ function windowFromLimit(raw: unknown): QuotaWindow | undefined {
     label = "5h"
   } else if (group === "weekly") {
     key = scopeName ? `weekly-${slugify(scopeName)}` : "weekly"
-    label = scopeName ? `${scopeName} wk` : "Weekly"
+    label = scopeName ? `Weekly (${scopeName})` : "Weekly"
   } else if (group) {
     // An unfamiliar future cap must not be invisible — it may be the one that binds.
     key = slugify(group)
@@ -230,8 +230,8 @@ export function parseClaudeUsage(body: unknown, planType?: string): ProviderQuot
   if (Array.isArray(b.limits)) for (const entry of b.limits) add(windowFromLimit(entry))
   add(toWindow(b.five_hour, "5h", "5h"))
   add(toWindow(b.seven_day, "weekly", "Weekly"))
-  add(toWindow(b.seven_day_opus, "weekly-opus", "Opus wk"))
-  add(toWindow(b.seven_day_sonnet, "weekly-sonnet", "Sonnet wk"))
+  add(toWindow(b.seven_day_opus, "weekly-opus", "Weekly (Opus)"))
+  add(toWindow(b.seven_day_sonnet, "weekly-sonnet", "Weekly (Sonnet)"))
   if (windows.length === 0) return { status: "unavailable", windows: [], detail: "No usage windows reported" }
   return { status: "ok", planType, windows }
 }
@@ -576,8 +576,8 @@ async function refreshThroughRoute(route: ConfiguredRoute, doFetch: typeof fetch
 const LINE_WINDOWS: Array<[RegExp, string, string]> = [
   [/^Current session$/i, "5h", "5h"],
   [/^Current week \(all models\)$/i, "weekly", "Weekly"],
-  [/^Current week \(Opus only\)$/i, "weekly-opus", "Opus wk"],
-  [/^Current week \(Sonnet only\)$/i, "weekly-sonnet", "Sonnet wk"],
+  [/^Current week \(Opus only\)$/i, "weekly-opus", "Weekly (Opus)"],
+  [/^Current week \(Sonnet only\)$/i, "weekly-sonnet", "Weekly (Sonnet)"],
 ]
 
 function windowIdentity(title: string): [string, string] | undefined {
@@ -588,7 +588,7 @@ function windowIdentity(title: string): [string, string] | undefined {
   if (!scoped) return undefined
   const name = scoped[1]!.replace(/\s+only$/i, "")
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
-  return slug ? [`weekly-${slug}`, `${name} wk`] : undefined
+  return slug ? [`weekly-${slug}`, `Weekly (${name})`] : undefined
 }
 
 const MONTH_INDEX: Record<string, number> = {

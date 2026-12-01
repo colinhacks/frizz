@@ -39,8 +39,8 @@ import type { QuotaWindow } from "@frizz/shared"
 const WINDOW_IDENTITY: Record<string, readonly [key: string, label: string]> = {
   five_hour: ["5h", "5h"],
   seven_day: ["weekly", "Weekly"],
-  seven_day_opus: ["weekly-opus", "Opus wk"],
-  seven_day_sonnet: ["weekly-sonnet", "Sonnet wk"],
+  seven_day_opus: ["weekly-opus", "Weekly (Opus)"],
+  seven_day_sonnet: ["weekly-sonnet", "Weekly (Sonnet)"],
 }
 
 /** One window, with the instant (ms) a session last reported it. */
