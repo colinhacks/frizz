@@ -77,6 +77,11 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
     // the focus change by a frame or two; re-reading on both costs nothing.
     window.addEventListener("focusin", measure)
     window.addEventListener("focusout", measure)
+    // A panel that SLIDES IN is measured mid-slide when a field in it takes focus on mount: a phone sheet
+    // enters at translate-y-full, so its bottom sat a whole sheet below the visible band, and a reading
+    // taken then padded the buttons with a sheet of empty space that nothing re-read (the comment sheet's
+    // box, 2026-12-01: 209px). Read again when the slide ends.
+    window.addEventListener("transitionend", measure, true)
     return () => {
       cancelAnimationFrame(frame)
       vv?.removeEventListener("resize", measure)
@@ -84,6 +89,7 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
       window.removeEventListener("resize", measure)
       window.removeEventListener("focusin", measure)
       window.removeEventListener("focusout", measure)
+      window.removeEventListener("transitionend", measure, true)
     }
   }, [ref, enabled])
   return enabled ? inset : 0
