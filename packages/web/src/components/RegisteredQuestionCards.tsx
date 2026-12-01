@@ -22,7 +22,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { X } from "lucide-react"
-import { nameQuestionAnswer } from "@frizz/shared"
+import { nameQuestionAnswer, runAt } from "@frizz/shared"
 import type { AskedQuestion, ClosedQuestionSpecView, ClosedQuestionView, NamedQuestionAnswer, QuestionAnswer, RegisteredQuestionView, SettledQuestionView, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { draftKey, draftStore, useDraftValues, useProjectDir } from "../lib/drafts.ts"
@@ -475,10 +475,11 @@ export function useArrivedQuestions(open: readonly RegisteredQuestionView[], mes
   const firstSeen = useRef(new Map<string, number>())
   const [, recheck] = useState(0)
   const { shown, wakeAt } = arrivedQuestions(open, messages, firstSeen.current, Date.now())
+  // `runAt`, not a bare timer: one that woke a millisecond early re-rendered with the row still held and
+  // the same `wakeAt`, so this effect never ran again and the card stayed hidden on a quiet thread.
   useEffect(() => {
     if (wakeAt === undefined) return
-    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, wakeAt - Date.now()))
-    return () => clearTimeout(timer)
+    return runAt(wakeAt, () => recheck((n) => n + 1))
   }, [wakeAt])
   // One array per held set: `shown` is rebuilt on every render while something waits. (The key names what
   // is HELD, never what is shown: with one open question, "all held" and "none held" both show the same

@@ -306,10 +306,13 @@ exactly ONE of them.
       child does nothing but watch the world for you.
     - `needs_input` — the human can read, try or act on something NOW while the work runs. The thread
       goes into their queue — the live work is listed on the card — and the prose under `---` says
-      what to look at. **IT IS NOT ONLY FOR A QUESTION.** A partial result, a file you wrote, a server
-      to click through is `needs_input`, even when you need nothing back from them. And if you wrote
-      ANY words for the human at this rest, the answer is `needs_input`: a `working` or `watching`
-      rest is never put in front of them, so those words would go unread.
+      what to look at. **IT IS NOT ONLY FOR A QUESTION.** A server to click through or a deliverable
+      ready for their review while a follow-up check runs is `needs_input`, even when you need nothing
+      back from them. Routine progress while your own sub-agents or shells keep working toward the
+      mandate ("slice N landed; slice N+1 running", "nothing to answer") is NOT `needs_input` — park
+      that with `status: working` (any milestone note you write above a `status: working` fence stays
+      visible in the transcript without queuing the thread). A `watching` rest is never put in front
+      of them, so if you need them to read a handoff while watching an external wait, use `needs_input`.
       On a thread the human has pinned, a `needs_input` rest or a `done` that asks nothing draws no
       queue card and no mark: they read it when they next go to the pinned row. What they must answer
       or do still takes a question or `steps:`, which queue as always.
