@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, ChevronUp, MessageSquare, MessageSquarePlus,
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING } from "./ui/Popover.tsx"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { matchesShortcut } from "../lib/shortcuts.ts"
-import { isTouchPrimary } from "../lib/touch.ts"
+import { useTouchPrimary } from "../lib/touch.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { usePresence } from "../lib/presence.ts"
 import { PresenceFrame } from "./ui/PresenceFrame.tsx"
@@ -232,7 +232,6 @@ function useRangeAnchor(read: () => Range | null) {
   return anchor
 }
 
-const COARSE = isTouchPrimary()
 const HOVER_CLOSE_MS = 180
 const FLASH_MS = 1600
 
@@ -249,8 +248,8 @@ const BELOW_GAP = 6
 const CARD_FIRST_LINE_CENTRE = 20.5
 
 type Placement = "margin" | "below"
-function placementIn(root: HTMLElement): Placement {
-  if (COARSE) return "below"
+function placementIn(root: HTMLElement, coarse: boolean): Placement {
+  if (coarse) return "below"
   const room = window.innerWidth - POPOVER_COLLISION_PADDING - (root.getBoundingClientRect().right + MARGIN_GAP)
   return room >= CARD_WIDTH ? "margin" : "below"
 }
@@ -325,6 +324,7 @@ function onTheWay(x: number, y: number, rects: DOMRect[]): boolean {
  */
 export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): ReactElement | null {
   const controller = useTranscriptComments()
+  const coarse = useTouchPrimary()
   const [paintKey] = useState(() => Symbol("transcript-comments"))
   const [selected, setSelected] = useState<Selected | null>(null)
   const [selecting, setSelecting] = useState(false)
@@ -580,7 +580,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   // A TOUCH SCREEN WRITES IN A SHEET, not a card hung off the passage: a card under the passage went
   // behind the keyboard the moment its box took focus, its 13px box made iOS zoom the page, and its
   // buttons were 26px. Only a TAP opens one there (`pinned`), since a finger has no hover to show one.
-  if (COARSE) {
+  if (coarse) {
     return (
       <>
         {!controller.selectionBar && <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />}
@@ -606,7 +606,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
       </>
     )
   }
-  const placement = placementIn(root)
+  const placement = placementIn(root, coarse)
   draftAnchor.placement = placement
   focusAnchor.placement = placement
   const card = {
@@ -689,12 +689,13 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
   onClose: () => void
   onStart: () => void
 }): ReactElement {
+  const coarse = useTouchPrimary()
   return (
     <Popover open={open} onOpenChange={(next) => { if (!next) onClose() }}>
       <PopoverAnchor virtualRef={anchor} />
       <PopoverContent
-        side={COARSE ? "bottom" : "top"}
-        sideOffset={COARSE ? 12 : 6}
+        side={coarse ? "bottom" : "top"}
+        sideOffset={coarse ? 12 : 6}
         updatePositionStrategy="always"
         hideWhenDetached
         className="p-0.5"
@@ -715,7 +716,7 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
           onClick={(event) => {
             if (event.detail === 0) onStart()
           }}
-          className={`flex items-baseline gap-1.5 rounded-md font-medium text-fg/90 outline-none transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 ${COARSE ? "px-3 py-2 text-[14px]" : "px-2 py-1 text-[12px]"}`}
+          className={`flex items-baseline gap-1.5 rounded-md font-medium text-fg/90 outline-none transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 ${coarse ? "px-3 py-2 text-[14px]" : "px-2 py-1 text-[12px]"}`}
         >
           {/* On the cap band, by the browser's own reading of the font (the OpsCount idiom), so the
               icon, the word and the smaller ⌘I share one line of ink rather than three box centres. */}
@@ -723,7 +724,7 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
             <span className="absolute inset-0 flex items-center justify-center"><MessageSquarePlus className="h-[1.1em] w-[1.1em]" strokeWidth={2} /></span>
           </span>
           Comment
-          {!COARSE && <kbd className="ml-1 font-sans text-[10.5px] font-normal text-muted-60">⌘I</kbd>}
+          {!coarse && <kbd className="ml-1 font-sans text-[10.5px] font-normal text-muted-60">⌘I</kbd>}
         </button>
       </PopoverContent>
     </Popover>
@@ -759,8 +760,8 @@ function CommentSheet({ quote, saved, onSave, onDelete, onClose }: {
       scrollKey="comment"
     >
       <div {...{ [COMMENT_UI_ATTR]: "" }}>
-        <div className="px-[18px] pb-2 pt-1 text-[16px] font-semibold leading-[22px]">{isNew ? "New comment" : "Comment"}</div>
-        <p data-comment-sheet-quote className="mx-[18px] line-clamp-2 border-l-2 border-accent/70 pl-2.5 text-[13.5px] leading-[19px] text-muted">{quote}</p>
+        {/* No heading: the quote and the box say what the sheet is, as the desktop card's do. */}
+        <p data-comment-sheet-quote className="mx-[18px] mt-1.5 line-clamp-2 border-l-2 border-accent/70 pl-2.5 text-[13.5px] leading-[19px] text-muted">{quote}</p>
         <CommentCard
           touch
           saved={saved}
@@ -967,19 +968,20 @@ export function PendingCommentsCount(): ReactElement | null {
 // of the desktop line's 20×14 arrows and 20px Discard. A mouse at phone width keeps the desktop line.
 
 export function PhoneCommentsLine(): ReactElement | null {
+  const coarse = useTouchPrimary()
   const controller = useTranscriptComments()
   const overlay = useContext(TranscriptOverlayContext)
   const [listOpen, setListOpen] = useState(false)
   const mount = controller?.mountSelectionBar
-  useEffect(() => (COARSE && mount && overlay ? mount() : undefined), [mount, overlay])
+  useEffect(() => (coarse && mount && overlay ? mount() : undefined), [coarse, mount, overlay])
   const n = controller?.comments.length ?? 0
-  const selection = usePresence(COARSE && overlay && controller?.selectionReady ? ["selection"] : [], (key) => key)
+  const selection = usePresence(coarse && overlay && controller?.selectionReady ? ["selection"] : [], (key) => key)
   // The pill keeps its last count while it leaves, rather than reading "0 comments" on its way out.
   const lastCount = useRef(n)
   if (n > 0) lastCount.current = n
-  const pending = usePresence(COARSE && n > 0 ? ["pending"] : [], (key) => key)
+  const pending = usePresence(coarse && n > 0 ? ["pending"] : [], (key) => key)
   if (!controller) return null
-  if (!COARSE) {
+  if (!coarse) {
     if (n === 0) return null
     return (
       <div className="-mb-1 flex h-8 items-baseline px-2.5">
@@ -994,10 +996,10 @@ export function PhoneCommentsLine(): ReactElement | null {
       {/* THE COMMENT BAR FLOATS OVER THE TRANSCRIPT, in its overlay layer, rather than standing above the
           prompt box. Standing there it took its height from the transcript, which moved a reader at the
           end off it: "Jump to latest" came up, and a tap on that cleared the selection, so the bar went
-          and the jump did nothing (2026-12-01). */}
+          and the jump did nothing. */}
       {overlay && selection.entries.map(({ key, phase }) => createPortal(
         // LAST in the layer's column, whatever mounted first: "Jump to latest" always stands above it, never
-        // under it (2026-12-01: "it should be a stable interface").
+        // under it, so neither moves when the other comes or goes.
         <PresenceFrame key={key} phase={phase} onSettled={() => selection.settle(key)} className="order-last flex gap-2 self-stretch" data-comment-selection-bar="">
           <button
             type="button"
@@ -1013,7 +1015,8 @@ export function PhoneCommentsLine(): ReactElement | null {
             }}
             className={`${SHEET_BUTTON} flex-1 gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 active:opacity-90`}
           >
-            <MessageSquarePlus size={18} strokeWidth={2} aria-hidden />
+            {/* Its ink sat 0.56px above the word's cap band (ink-align, sans, dark and light, 2026-12-01). */}
+            <MessageSquarePlus size={18} strokeWidth={2} aria-hidden className="translate-y-[0.5px]" />
             Comment
           </button>
           <button
@@ -1029,7 +1032,7 @@ export function PhoneCommentsLine(): ReactElement | null {
         key,
       ))}
       {pending.entries.map(({ key, phase }) => (
-        <PresenceFrame key={key} phase={phase} onSettled={() => pending.settle(key)} className="mb-2 flex items-center gap-2 px-2.5">
+        <PresenceFrame key={key} phase={phase} onSettled={() => pending.settle(key)} className="mb-2 flex items-center px-2.5">
           <button
             type="button"
             data-pending-comments={shown}
@@ -1041,7 +1044,6 @@ export function PhoneCommentsLine(): ReactElement | null {
             <span><span className="font-semibold tabular-nums">{shown}</span> comment{shown === 1 ? "" : "s"}</span>
             <ChevronRight size={16} aria-hidden className="text-attention/80" />
           </button>
-          <span className="min-w-0 truncate text-[12.5px] text-muted">Sent with your next message</span>
         </PresenceFrame>
       ))}
       {listOpen && <PendingCommentsSheet onClose={() => setListOpen(false)} />}
@@ -1050,7 +1052,7 @@ export function PhoneCommentsLine(): ReactElement | null {
 }
 
 /** Every pending comment, in transcript order: a tap opens one in its own sheet, the bin deletes it, and
- *  Discard all asks once before it clears them. */
+ *  Discard asks once before it clears them all. */
 function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElement | null {
   const controller = useTranscriptComments()
   const dismiss = useBackDismiss(onClose)
@@ -1063,34 +1065,36 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
   if (!controller) return null
   return (
     <MobileBottomSheet
-      title="Pending comments"
+      title="Comments"
       onRequestClose={() => dismiss()}
       dataAttr="data-pending-comments-sheet"
       scrollKey="pending-comments"
-      footer={
+      // Only for two or more: one comment's own bin already discards it.
+      footer={n > 1 && (
         <div className="flex shrink-0 items-center gap-2.5 px-[18px] pt-3.5">
           {confirming ? (
             <>
-              <span className="min-w-0 flex-1 text-[15px]">Discard {n === 1 ? "this comment" : `all ${n} comments`}?</span>
+              <span className="min-w-0 flex-1 text-[15px]">Discard all {n}?</span>
               <button type="button" onClick={() => setConfirming(false)} className={`${SHEET_BUTTON} ${SHEET_BUTTON_QUIET} font-medium`}>Keep</button>
               <button type="button" data-discard-comments onClick={() => dismiss(() => controller.clear())} className={`${SHEET_BUTTON} bg-danger px-5 text-white active:opacity-90`}>Discard</button>
             </>
           ) : (
             <>
+              {/* No Done: a scrim tap, Back and Escape close it, as every phone sheet, and "Done" in Frizz
+                  marks a thread done. */}
               <button type="button" onClick={() => setConfirming(true)} className={`${SHEET_BUTTON} -ml-3 gap-2 px-2.5 font-medium text-danger active:bg-hover`}>
-                <Trash2 size={17} aria-hidden />
+                {/* Its ink sat 1px below the words' cap band (ink-align, sans, dark and light, 2026-12-01). */}
+                <Trash2 size={17} aria-hidden className="-translate-y-px" />
                 Discard all
               </button>
-              <button type="button" onClick={() => dismiss()} className={`${SHEET_BUTTON} ml-auto border border-border-strong px-5 font-medium text-fg active:bg-hover`}>Done</button>
             </>
           )}
         </div>
-      }
+      )}
     >
-      <div className="px-[18px] pb-2.5 pt-1 text-[16px] font-semibold leading-[22px]">{n === 1 ? "1 pending comment" : `${n} pending comments`}</div>
       <ul>
         {controller.comments.map((comment) => (
-          <li key={comment.id} className="flex items-start border-t border-border">
+          <li key={comment.id} className="flex items-start border-border [&+li]:border-t">
             <button
               type="button"
               data-pending-comment={comment.id}

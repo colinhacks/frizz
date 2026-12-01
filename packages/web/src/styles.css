@@ -947,7 +947,7 @@ a[href] {
 
 /* THE TRANSCRIPT'S FLOATING CONTROLS COME AND GO (ui/PresenceFrame): "Jump to latest", and on a touch
    screen the Comment bar a selection raises and the pending-comments pill. A short rise and fade in, a
-   quicker sink and fade out, so none of them pops (2026-12-01: "too rough"). Only the paint moves: none
+   quicker sink and fade out, so none of them pops in or out. Only the paint moves: none
    changes height while it plays, so nothing under the transcript's reader shifts with it.
    `data-presence` is the presence phase (lib/presence): a leaving one takes no taps. */
 .presence-rise {

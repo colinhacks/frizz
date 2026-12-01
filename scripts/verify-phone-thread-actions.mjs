@@ -132,13 +132,17 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   const rows = await page.$$eval("[data-queued-message-sheet] [data-queued-action]", (els) => els.map((e) => ({ action: e.dataset.queuedAction, h: e.getBoundingClientRect().height })))
   check(rows.some((r) => r.action === "take-back") && rows.every((r) => r.h >= 44), `the sheet's rows are 44px or more (${JSON.stringify(rows)})`)
   await tap(page, `[data-queued-action="take-back"]`)
-  await sleep(300)
-  check(!(await page.$("[data-queued-message-sheet]")), "Take back to edit closes the sheet")
+  // Waited for, not slept on: the take-back runs after the sheet's history entry pops (lib/backDismiss).
+  // The fixture drops a taken-back delivery from the transcript it serves, as the server does; it served
+  // the bubble back on its next 1.5s poll until 2026-12-01, so this check passed or failed on that poll's phase.
+  const gone = (sel) => page.waitForFunction((s) => !document.querySelector(s), { timeout: 5000 }, sel).then(() => true, () => false)
+  check(await gone("[data-queued-message-sheet]"), "Take back to edit closes the sheet")
+  const bubbleLeft = await gone(`[data-frizz-msg="q2"]`)
   const unqueued = await page.evaluate(() => (window.__unqueueCalls ?? []).map((c) => c.deliveryId))
   check(unqueued.length === 1 && unqueued[0] === "d-q2", `Take back to edit takes back the tapped message (${JSON.stringify(unqueued)})`)
   const composer = await page.evaluate(() => document.querySelector("textarea")?.value ?? "")
   check(composer.includes("I want to see both."), `and puts its words back in the prompt box (${JSON.stringify(composer)})`)
-  check(!(await page.$(`[data-frizz-msg="q2"]`)), "and its bubble leaves the queue")
+  check(bubbleLeft, "and its bubble leaves the queue")
   // The worker reads a message whose sheet is up: the sheet goes, rather than offering a take-back that can
   // only fail (raised in review on colinhacks/frizz#147). Delivery moves the bubble out of the queued group,
   // which remounts it and so closes the sheet on its own; the `unqueueable` gate in UserBubble covers a
@@ -146,8 +150,7 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   await tap(page, `[data-frizz-msg="q1"] [data-unqueue]`)
   check(Boolean(await page.$("[data-queued-message-sheet]")), "a tap on another queued bubble opens its sheet")
   await page.evaluate(() => window.__deliver("q1"))
-  await sleep(300)
-  check(!(await page.$("[data-queued-message-sheet]")), "the sheet closes once the worker reads its message")
+  check(await gone("[data-queued-message-sheet]"), "the sheet closes once the worker reads its message")
   check(await page.evaluate(() => (window.__unqueueCalls ?? []).length === 1), "and nothing more was taken back")
 
   // A comment
@@ -193,6 +196,9 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   check(fontSize >= 16, `the comment box is at least 16px, so iOS does not zoom (${fontSize}px)`)
   await tap(page, "[data-comment-sheet] textarea")
   await page.keyboard.type("Check the wrapped case too")
+  // The sheet is a modal, which marks the page behind it hidden: the passage must still be lit under it.
+  const lit = (name, n) => page.waitForFunction((name, n) => (CSS.highlights.get(name)?.size ?? 0) === n, { timeout: 3000 }, name, n).then(() => true, () => false)
+  check(await lit("frizz-comment-active", 1), "the passage being written on stays lit behind the sheet")
   await shot(page, "touch-4-comment-sheet")
   // With no keyboard up, nothing pads the buttons: the sheet ends 14px under them.
   const below = await page.evaluate(() => {
@@ -201,11 +207,27 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
     return { spacer: footer.getBoundingClientRect().height - footer.firstElementChild.getBoundingClientRect().height, gap: sheet.getBoundingClientRect().bottom - footer.firstElementChild.getBoundingClientRect().bottom, sheetH: sheet.getBoundingClientRect().height }
   })
   check(below.spacer <= 15 && below.gap <= 40, `no keyboard spacer pads the sheet's buttons with no keyboard up (${JSON.stringify(below)})`)
+  // A keyboard up (the visual viewport loses its bottom 336px): the buttons keep the sheet's 14px above it,
+  // where the spacer used to set them flush on the keys.
+  const aboveKeys = await page.evaluate(async () => {
+    const vv = window.visualViewport
+    const full = window.innerHeight
+    Object.defineProperty(vv, "height", { configurable: true, get: () => full - 336 })
+    vv.dispatchEvent(new Event("resize"))
+    await new Promise((r) => setTimeout(r, 400))
+    const gap = full - 336 - document.querySelector("[data-comment-sheet-footer]").firstElementChild.getBoundingClientRect().bottom
+    delete vv.height
+    vv.dispatchEvent(new Event("resize"))
+    await new Promise((r) => setTimeout(r, 400))
+    return gap
+  })
+  check(Math.abs(aboveKeys - 14) <= 1, `with a keyboard up, the sheet's buttons keep 14px above it (${aboveKeys}px)`)
   const sheetButtons = await page.$$eval("[data-comment-sheet-footer] button", (els) => els.map((e) => ({ t: e.textContent.trim(), h: e.getBoundingClientRect().height })))
   check(sheetButtons.length >= 2 && sheetButtons.every((b) => b.h >= 44), `the sheet's buttons are 44px or more (${JSON.stringify(sheetButtons)})`)
   await tap(page, "[data-comment-save]")
   await sleep(300)
   check(!(await page.$("[data-comment-sheet]")), "Add comment closes the sheet")
+  check(await lit("frizz-comment", 1), "the pending comment waits as a highlight over its passage")
   const pill = await page.$eval("[data-pending-comments]", (e) => ({ t: e.textContent.trim(), h: e.getBoundingClientRect().height })).catch(() => null)
   check(pill && /1\s*comment/.test(pill.t) && pill.h >= 36, `the pending count is a pill (${JSON.stringify(pill)})`)
   check(((await hitBox(page, "[data-pending-comments]"))?.h ?? 0) >= 44, "the pill's hit area is at least 44px tall")
@@ -213,6 +235,7 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
 
   await tap(page, "[data-pending-comments]")
   check(Boolean(await page.$("[data-pending-comments-sheet]")), "the pill opens the list of pending comments")
+  check(await lit("frizz-comment", 1), "and its passage stays lit behind the list")
   await shot(page, "touch-6-pending-list")
   const row = await page.$eval("[data-pending-comment]", (e) => e.textContent).catch(() => "")
   check(row.includes("Check the wrapped case too"), "the list shows the comment's words")
@@ -265,8 +288,7 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
 }
 
 // ── Jump to latest, and where it stands against the Comment bar ──────────────────────────────────────
-// A round arrow that rises in and sinks out, and always ABOVE the Comment bar, whichever came first
-// (2026-12-01: "Jump to latest can appear below the comment actions, depending on what happens first").
+// The pill rises in and sinks out, and always stands ABOVE the Comment bar, whichever came first.
 {
   const scrollUp = async (page) => {
     const r = await box(page, "[data-virtualized-transcript-scroll]")
@@ -286,23 +308,21 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   const page = await open({ touch: true, query: "surface=full&long=1" })
   await sleep(600)
 
-  // The arrow itself.
+  // The pill itself.
   await scrollUp(page)
   await sleep(10)
   check(await jumpShown(page), "scrolled up, Jump to latest shows")
   const jb = await box(page, "[data-jump-to-latest]")
-  const jh = await hitBox(page, "[data-jump-to-latest]")
-  const jumpLook = await page.$eval("[data-jump-to-latest]", (e) => ({ text: e.textContent.trim(), label: e.getAttribute("aria-label"), radius: getComputedStyle(e).borderRadius }))
-  check(jb && Math.abs(jb.w - jb.h) < 1 && jb.h >= 40, `it is a round button, 40px on a touch screen (${JSON.stringify(jb)})`)
-  check(jh && jh.h >= 44 && jh.w >= 44, `its hit area is 44px (${JSON.stringify(jh)})`)
-  check(jumpLook.text === "" && jumpLook.label === "Jump to latest", `it is an arrow with no words, named by its label (${JSON.stringify(jumpLook)})`)
-  await shot(page, "jump-1-arrow")
+  const jumpText = await page.$eval("[data-jump-to-latest]", (e) => e.textContent.trim())
+  check(jb && jb.h >= 36, `it is the touch-sized pill, 36px tall (${JSON.stringify(jb)})`)
+  check(jumpText === "Jump to latest", `it keeps its words (${JSON.stringify(jumpText)})`)
+  await shot(page, "jump-1-pill")
 
   // Order 1: scrolled up first, then a passage selected.
   await selectPassage(page)
   await sleep(500)
   let st = await stacked(page)
-  check(st && st.jumpBottom <= st.barTop - 4, `scrolled up then selected: the arrow stands above the Comment bar (${JSON.stringify(st)})`)
+  check(st && st.jumpBottom <= st.barTop - 4, `scrolled up then selected: the pill stands above the Comment bar (${JSON.stringify(st)})`)
   check(st && Math.abs(st.jumpRight - st.barRight) <= 1, "and its right edge lines up with the bar's")
   await shot(page, "jump-2-above-bar")
 
@@ -313,12 +333,12 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   await page.touchscreen.tap(jumpAt.x + jumpAt.w / 2, jumpAt.y + jumpAt.h / 2)
   await sleep(30)
   const out = await page.evaluate(() => {
-    const frame = [...document.querySelectorAll("[data-transcript-overlay] [data-presence]")].find((f) => f.querySelector("button[aria-label='Jump to latest']"))
+    const frame = [...document.querySelectorAll("[data-transcript-overlay] [data-presence]")].find((f) => f.textContent.includes("Jump to latest"))
     return { marker: document.querySelector("[data-jump-to-latest]") !== null, frame: frame?.dataset.presence ?? null }
   })
-  check(!out.marker && out.frame === "leaving", `pressed, the arrow stops counting as shown at once and fades out (${JSON.stringify(out)})`)
+  check(!out.marker && out.frame === "leaving", `pressed, the pill stops counting as shown at once and fades out (${JSON.stringify(out)})`)
   await sleep(500)
-  check(!(await page.$("[data-transcript-overlay] button[aria-label='Jump to latest']")), "and is gone once its exit ends")
+  check(!(await page.evaluate(() => document.querySelector("[data-transcript-overlay]")?.textContent.includes("Jump to latest"))), "and is gone once its exit ends")
   await toEnd(page)
 
   // Order 2: a passage selected first, then scrolled up.
@@ -327,7 +347,7 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   await scrollUp(page)
   check(await jumpShown(page), "selected then scrolled up: Jump to latest shows")
   st = await stacked(page)
-  check(st && st.jumpBottom <= st.barTop - 4, `selected then scrolled up: the arrow still stands above the Comment bar (${JSON.stringify(st)})`)
+  check(st && st.jumpBottom <= st.barTop - 4, `selected then scrolled up: the pill still stands above the Comment bar (${JSON.stringify(st)})`)
   await shot(page, "jump-3-above-bar-other-order")
   await page.close()
 }

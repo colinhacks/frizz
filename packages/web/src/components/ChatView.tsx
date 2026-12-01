@@ -57,10 +57,9 @@ import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
 import { pressSendNow, sendNowStep, useDeliverQueuedNowSupported, useSendNowPending, useThreadCanSteer } from "../lib/deliverQueuedNow.ts"
-import { isTouchPrimary } from "../lib/touch.ts"
+import { isTouchPrimary, useTouchPrimary } from "../lib/touch.ts"
 import { QueuedMessageSheet } from "./QueuedMessageSheet.tsx"
 import { PresenceFrame } from "./ui/PresenceFrame.tsx"
-import { Tooltip } from "./Tooltip.tsx"
 import { usePresence } from "../lib/presence.ts"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
@@ -2456,22 +2455,20 @@ function JumpToLatest({ overlay, hidden, onJump, onWheel }: { overlay: HTMLEleme
     <>
       {presence.entries.map(({ key, phase }) => createPortal(
         <PresenceFrame key={key} phase={phase} onSettled={() => presence.settle(key)}>
-          {/* A ROUND ARROW, the way chat apps draw it (2026-12-01: "I wonder if a simple arrow button would
-              be enough"): the words were a 31px pill on every surface, a wide mark floating over the text
-              the reader was scrolling through. 32px on a desktop, 40px to a finger with a 2px halo out to
-              44, and named by its tooltip and its label. */}
-          <Tooltip label="Jump to latest" side="left">
-            <button
-              ref={wheelTarget}
-              type="button"
-              {...(phase === "leaving" ? {} : { "data-jump-to-latest": "" })}
-              aria-label="Jump to latest"
-              onClick={onJump}
-              className="relative flex size-8 items-center justify-center rounded-full border border-border-strong bg-elevated text-fg/90 shadow-lg shadow-shadow-ink/30 outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 pointer-coarse:size-10 pointer-coarse:before:absolute pointer-coarse:before:-inset-0.5 pointer-coarse:before:content-[''] pointer-coarse:active:bg-panel-2"
-            >
-              <ArrowDown aria-hidden className="size-4 pointer-coarse:size-[18px]" strokeWidth={2.2} />
-            </button>
-          </Tooltip>
+          <button
+            ref={wheelTarget}
+            type="button"
+            {...(phase === "leaving" ? {} : { "data-jump-to-latest": "" })}
+            onClick={onJump}
+            // A finger's size on a touch screen: 36px tall at 13px where the desktop pill is 31 at 11 (measured
+            // 2026-11-19 at 393px: a 44x28 hit, floating over text the reader is trying to scroll past).
+            className="flex items-center gap-1.5 rounded-full border border-border-strong bg-elevated px-3 py-1.5 text-[11px] font-medium text-fg shadow-lg shadow-shadow-ink/30 hover:bg-panel-2 pointer-coarse:min-h-9 pointer-coarse:px-3.5 pointer-coarse:text-[13px] pointer-coarse:active:bg-panel-2"
+          >
+            {/* Lifted half a pixel at the touch size: centred as a box the 14px arrow's ink read 0.5px below
+                the 13px label's cap band (ink-align, 2026-11-19). */}
+            <ArrowDown size={12} className="pointer-coarse:size-[14px] pointer-coarse:-translate-y-[0.5px]" />
+            Jump to latest
+          </button>
         </PresenceFrame>,
         overlay,
         key,
@@ -4202,8 +4199,8 @@ export function QueuedSendNow() {
   const interruptible = useDeliverQueuedNowSupported(slug)
   const steerable = useThreadCanSteer(slug)
   const pending = useSendNowPending(slug)
+  const touch = useTouchPrimary()
   if (!slug || !run) return null
-  const touch = isTouchPrimary()
   const step = sendNowStep(run, interruptible, steerable)
   if (!step) {
     // No Send now to offer, because this agent has no way to read a message early. Its place says what
@@ -4247,8 +4244,9 @@ export function QueuedSendNow() {
             <Loader2 aria-hidden className="mr-1 size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] animate-spin pointer-coarse:-ml-0.5 pointer-coarse:mr-1 pointer-coarse:translate-y-0 pointer-coarse:self-center" strokeWidth={2.4} />
           ) : touch ? (
             // Inside the pill's own 14px padding the arrow's ink stood 17.3px from the left border and the
-            // words' 14.4px from the right, 9.2px apart (ink-gaps --touch, dsf 4): 2px in, 2px closer.
-            <ArrowUp aria-hidden className="-ml-0.5 mr-1 size-[1.07em] shrink-0" strokeWidth={2.2} />
+            // words' 14.4px from the right, 9.2px apart (ink-gaps --touch, dsf 4): 2px in, 2px closer. Its
+            // ink sat 0.44px below the words' cap band (ink-align, sans, dark and light, 2026-12-01).
+            <ArrowUp aria-hidden className="-ml-0.5 mr-1 size-[1.07em] shrink-0 -translate-y-[0.5px]" strokeWidth={2.2} />
           ) : (
             // An INLINE <kbd> in a plain wrapper: a flex item is blockified, and a block ignores the
             // vertical-align that sets the cap on the words' cap band.
@@ -4421,7 +4419,7 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
           sheet with it, rather than leaving an action that can only fail. (Delivery itself remounts the
           bubble out of the queued group, which closes the sheet anyway.) */}
       {actionsOpen && unqueueable && unqueueSlug && (
-        <QueuedMessageSheet slug={unqueueSlug} text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
+        <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
       )}
     </div>
   )

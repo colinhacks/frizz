@@ -117,11 +117,19 @@ const messages: TranscriptMessage[] = [
 ] as unknown as TranscriptMessage[]
 
 const originalFetch = window.fetch
+// Deliveries taken back, which the transcript no longer carries, as the server tombstones the row, and
+// messages the worker has read (`__deliver`, below): the page polls the transcript, and a static copy
+// brought a taken-back bubble back on the next poll.
+const unqueued = new Set<string>()
+const delivered = new Set<string>()
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : ((input as Request).url ?? input.toString()), location.origin)
   if (url.pathname === "/_frizz/rpc/threadTranscript" || url.pathname === "/_frizz/rpc/threadTranscriptEarlier") {
+    const live = messages
+      .filter((m) => !(m.deliveryId && unqueued.has(m.deliveryId)))
+      .map((m) => (m.sourceId && delivered.has(m.sourceId) ? { ...m, queued: false, deliveryState: undefined } : m))
     return new Response(
-      JSON.stringify({ result: { messages, transcriptKey: `${SLUG}-key`, hasEarlier: false, historyLoaded: true } }),
+      JSON.stringify({ result: { messages: live, transcriptKey: `${SLUG}-key`, hasEarlier: false, historyLoaded: true } }),
       { headers: { "content-type": "application/json" } },
     )
   }
@@ -136,7 +144,9 @@ window.fetch = async (input, init) => {
   // do against a live server (scripts/verify-phone-thread-actions.mjs).
   if (url.pathname === "/_frizz/rpc/unqueueFollowUp") {
     const calls = ((window as unknown as { __unqueueCalls?: unknown[] }).__unqueueCalls ??= [])
-    calls.push(JSON.parse(String(init?.body ?? "{}")))
+    const body = JSON.parse(String(init?.body ?? "{}")) as { deliveryId?: string }
+    calls.push(body)
+    if (body.deliveryId) unqueued.add(body.deliveryId)
     return new Response(JSON.stringify({ result: { unqueued: true } }), { headers: { "content-type": "application/json" } })
   }
   // A typed message sent from the prompt box — so a ⌘⏎ with words in the box can be told apart from one
@@ -176,10 +186,12 @@ function Fixture() {
 const client = new QueryClient()
 // `__deliver(sourceId)`: the worker reads a queued message, as a push would report it, so a test can see
 // what a surface still showing that message's actions does once it is no longer queued.
-;(window as unknown as { __deliver: (sourceId: string) => void }).__deliver = (sourceId) =>
+;(window as unknown as { __deliver: (sourceId: string) => void }).__deliver = (sourceId) => {
+  delivered.add(sourceId)
   client.setQueryData<{ messages: TranscriptMessage[] }>(["transcript", SLUG], (data) =>
     data && { ...data, messages: data.messages.map((m) => (m.sourceId === sourceId ? { ...m, queued: false, deliveryState: undefined } : m)) },
   )
+}
 
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>

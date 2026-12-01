@@ -71,7 +71,7 @@ export function MobileBottomSheet({
           }}
           // Close THIS layer and stop there: the thread under it must not also unwind on one keystroke.
           onEscapeKeyDown={handleDialogEscape}
-          className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel pb-[calc(14px+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
+          className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] pb-[calc(var(--sheet-gap)+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
             shown ? "translate-y-0" : "translate-y-full"
           } ${className}`}
         >
@@ -88,7 +88,10 @@ export function MobileBottomSheet({
 /** A sheet's pinned row of buttons, riding the software keyboard: a spacer under the buttons, sized to the
  *  strip the keyboard covers (lib/keyboardInset), lifts them above it while one of the sheet's own text
  *  fields has focus. The sheet is pinned to the layout viewport's bottom, which the keyboard does not move.
- *  The answer sheet's footer and the comment sheet's (TranscriptComments) are both this one. */
+ *  The answer sheet's footer and the comment sheet's (TranscriptComments) are both this one.
+ *  The spacer also carries the sheet's own bottom gap (`--sheet-gap`): the inset lifts the buttons' edge
+ *  exactly to the keyboard's top, and the sheet's padding stays under the keyboard, so without it the
+ *  buttons sat flush on the keys (2026-12-01). The safe area stays under the keyboard, where it belongs. */
 export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNode; dataAttr?: string }) {
   const ref = useRef<HTMLDivElement>(null)
   // MEASURED ONLY WHILE ONE OF THE SHEET'S OWN FIELDS HAS FOCUS — the only time a keyboard can be up
@@ -121,7 +124,7 @@ export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNod
   return (
     <div ref={ref} {...dataProps} className="shrink-0">
       <div className="flex items-center gap-2.5 px-[18px] pt-3.5">{children}</div>
-      {inset > 0 && <div aria-hidden style={{ height: inset }} />}
+      {inset > 0 && <div aria-hidden style={{ height: `calc(${inset}px + var(--sheet-gap, 0px))` }} />}
     </div>
   )
 }
