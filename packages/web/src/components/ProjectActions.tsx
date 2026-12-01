@@ -166,7 +166,7 @@ export function ProjectMenuItems({ actions }: { actions: ProjectActions }) {
 // leaves it zoomed after the dialog closes.
 const PHONE_DIALOG = "phone:top-[calc(env(safe-area-inset-top)+12px)] phone:translate-y-0"
 const PHONE_BODY = "phone:text-[14px]"
-// The label sits a pixel above the box's middle: on a whole 20px line, centred, the 15px sans cap band
+// The label sits a pixel above the box's middle: on a whole 20px line, centered, the 15px sans cap band
 // read 0.67px low in the 44px button, and text moves in whole pixels (2026-11-30).
 const PHONE_BUTTON = "phone:min-h-[44px] phone:flex-1 phone:justify-center phone:pt-[5px] phone:pb-[7px] phone:text-[15px] phone:leading-5"
 

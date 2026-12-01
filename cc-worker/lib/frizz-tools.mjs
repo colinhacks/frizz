@@ -786,7 +786,7 @@ const DONE = {
     "longer need — then run it again. There is no force flag and there will not be one.\n\n" +
     "IT ONLY COUNTS WHAT IS REGISTERED. A background shell or a sub-agent you never registered does " +
     "not block this, because frizz cannot tell a build you are waiting on from a dev server you walked " +
-    "away from. That judgement is yours, and registering it is how you make it.\n\n" +
+    "away from. That judgment is yours, and registering it is how you make it.\n\n" +
     "DONE MEANS THE WORK LANDED, NOT THAT YOU STOPPED. Code committed to the project's mainline; a " +
     "plan, doc or commissioned report written INTO A FILE. An open pull request is not done — the " +
     "merge is. An investigation headed for a fix is not done — the fix is. And a verdict that ends in " +
@@ -1196,7 +1196,7 @@ const MODELS = {
       },
       json: {
         type: "boolean",
-        description: "Print the catalogue as JSON instead of text.",
+        description: "Print the catalog as JSON instead of text.",
       },
     },
     required: [],

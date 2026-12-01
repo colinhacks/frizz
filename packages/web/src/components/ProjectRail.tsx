@@ -81,7 +81,7 @@ import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
  * (2026-11-30, once the rail was on by default; ThreadPane.tsx).
  */
 export const RAIL_WIDTH_CLASS = "w-[57px]"
-export const RAIL_INSET_CLASS = "[--rail-inset:57px] max-[800px]:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
+export const RAIL_INSET_CLASS = "[--rail-inset:57px] max-columns:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
 
 /**
  * A stable hue per project, from its id.
@@ -854,7 +854,7 @@ export function ProjectRail() {
     <nav
       aria-label="Projects"
       data-project-rail
-      className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col items-center border-r border-border bg-panel/60 py-3 max-[800px]:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
+      className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col items-center border-r border-border bg-panel/60 py-3 max-columns:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
     >
       {/* A HOME GLYPH, not the Frizz mark. Two reasons, and the second is why it stopped being the
           mark: this slot is a destination ("all projects"), and the wordmark said whose app you are

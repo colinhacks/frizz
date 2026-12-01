@@ -42,9 +42,10 @@ function mountPage({ phone = false, width }: { phone?: boolean; width?: number }
     clearTimeout: () => {},
     setTimeout: () => 0,
     ...(phone ? { matchMedia: () => ({ matches: true, addEventListener: () => {} }) } : null),
-    // A desktop window this wide: a `min-width` query matches up to it, and nothing else does.
+    // A desktop window this wide: a minimum-width query matches up to it, and nothing else does. The
+    // queries are lib/breakpoints.ts's, in range syntax (`(width >= 1360px)`).
     ...(width !== undefined
-      ? { matchMedia: (query: string) => ({ matches: Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? Infinity) <= width, addEventListener: () => {} }) }
+      ? { matchMedia: (query: string) => ({ matches: Number(/width\s*>=\s*(\d+)px/.exec(query)?.[1] ?? Infinity) <= width, addEventListener: () => {} }) }
       : null),
   } as unknown as typeof window
   return () => Object.assign(globals, previous)

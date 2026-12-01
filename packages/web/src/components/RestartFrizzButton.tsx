@@ -54,7 +54,7 @@ export function isBadgeRelease(currentVersion: string | undefined, updateVersion
  *
  * Each surface picks which kinds it marks, and none decides "is there news" for itself: until
  * 2026-11-30 the desktop button, the phone gear and the phone Settings row each had their own predicate.
- * - The desktop button (RestartActionButton) dots a release line only. It shows a patch anyway: greyed
+ * - The desktop button (RestartActionButton) dots a release line only. It shows a patch anyway: grayed
  *   out when Frizz is up to date, full strength when anything newer is out.
  * - The phone gear (MobileBoard.tsx) and the "Update Frizz" row it leads to (SettingsDrawer.tsx
  *   MobileUpdateRow) dot either kind. The gear looks the same either way, so it is the phone's only sign

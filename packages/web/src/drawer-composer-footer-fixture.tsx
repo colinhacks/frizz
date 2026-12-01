@@ -47,7 +47,7 @@ function Fixture() {
       {/* This deliberately reproduces the real shell's desktop relationship: a sticky queue rail
           above the board (z-[100]) overlaps the left edge of an open thread drawer. The selectors
           are portaled to body, so this catches a portal that is opaque yet painted underneath rows. */}
-      <aside data-fixture-board-rail className="pointer-events-none absolute inset-y-0 left-0 z-[100] w-[min(600px,58vw)] border-r border-border px-5 pt-20 [&>*]:pointer-events-auto max-[800px]:hidden">
+      <aside data-fixture-board-rail className="pointer-events-none absolute inset-y-0 left-0 z-[100] w-[min(600px,58vw)] border-r border-border px-5 pt-20 [&>*]:pointer-events-auto max-columns:hidden">
         <p className="mb-3 text-[11px] font-medium uppercase tracking-wide text-muted">Active queue</p>
         {[
           "Trace the selector layering regression",
@@ -61,11 +61,11 @@ function Fixture() {
         ))}
         {/* A queue row at the same optical height as the upward-opening menu. Its text and pointer
             target reproduce the exact overlap without covering the drawer trigger itself. */}
-        <div data-fixture-overlap-row className="absolute left-5 right-[-60px] top-[580px] rounded-lg border border-border bg-panel-2 px-3 py-2 text-[12px] leading-snug text-fg max-[800px]:hidden">
+        <div data-fixture-overlap-row className="absolute left-5 right-[-60px] top-[580px] rounded-lg border border-border bg-panel-2 px-3 py-2 text-[12px] leading-snug text-fg max-columns:hidden">
           Verify the drawer profile mutation
         </div>
       </aside>
-      <section data-fixture-thread-drawer className="relative z-10 ml-[420px] flex h-[min(760px,calc(100vh-2rem))] w-[min(720px,calc(100vw-436px))] min-w-[320px] flex-col overflow-hidden border border-border bg-panel shadow-2xl max-[800px]:ml-0 max-[800px]:h-[min(680px,calc(100vh-2rem))] max-[800px]:w-full max-[800px]:min-w-0">
+      <section data-fixture-thread-drawer className="relative z-10 ml-[420px] flex h-[min(760px,calc(100vh-2rem))] w-[min(720px,calc(100vw-436px))] min-w-[320px] flex-col overflow-hidden border border-border bg-panel shadow-2xl max-columns:ml-0 max-columns:h-[min(680px,calc(100vh-2rem))] max-columns:w-full max-columns:min-w-0">
         <header className="shrink-0 border-b border-border px-4 py-3">
           <p className="text-[11px] text-muted">Fixture · transcript-only scroll</p>
           <h1 className="text-[15px] font-semibold">Long transcript with active work</h1>

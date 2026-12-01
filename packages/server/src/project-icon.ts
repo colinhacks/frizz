@@ -411,7 +411,7 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     const why = isProjectNamed && !named
       ? "named after the project"
       : named?.reason ?? (squareCut ? "the square logo" : "listed in the web manifest")
-    const colourless = svgDeclaresColour(path) === false ? ", no colour of its own" : ""
+    const colourless = svgDeclaresColour(path) === false ? ", no color of its own" : ""
     candidates.push({ path, score, dimensions, reason: `${size}, ${why}${colourless}, in ${where}` })
   }
 
