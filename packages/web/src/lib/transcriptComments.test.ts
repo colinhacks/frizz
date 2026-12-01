@@ -8,10 +8,15 @@ import {
   diffFence,
   diffLocationLabel,
   findPassage,
+  editHoldsRows,
   inTranscriptOrder,
+  isEditOf,
   messageEditKeys,
+  messageEdits,
   parseSentComments,
   parseStoredComments,
+  sentCommentEdit,
+  sentEditPath,
   serializeStoredComments,
   trimOffsets,
   type DiffCommentLine,
@@ -319,4 +324,56 @@ test("an edit's key is stable for the same edit, and two identical edits in one 
     { key: diffEditKey(b), order: 1 },
     { key: `${diffEditKey(a)}.1`, order: 2 },
   ])
+})
+
+test("a sent location names its file, whatever lines it names, and a passage names none", () => {
+  assert.equal(sentEditPath("Your edit to src/resolver.ts, lines 41-43 (old 41-42)"), "src/resolver.ts")
+  assert.equal(sentEditPath("Your edit to src/cache.ts, line 14"), "src/cache.ts")
+  assert.equal(sentEditPath("Your edit to src/cache.ts, old lines 3-4"), "src/cache.ts")
+  assert.equal(sentEditPath("Your edit to src/index.ts"), "src/index.ts")
+  assert.equal(sentEditPath("the cache is read before the lookup"), null)
+  assert.equal(isEditOf("/repo/src/resolver.ts", "src/resolver.ts"), true)
+  assert.equal(isEditOf("/elsewhere/a.ts", "/elsewhere/a.ts"), true, "a file outside the project is named whole")
+  assert.equal(isEditOf("/repo/lib/resolver.ts", "src/resolver.ts"), false)
+  assert.equal(isEditOf("/repo/xsrc/resolver.ts", "src/resolver.ts"), false, "a path matches at a separator only")
+})
+
+test("a sent comment's rows are looked for in the edit they were written on: the named file's newest edit before the send that holds them", () => {
+  const original = { file: "/r/src/resolver.ts", old: "export function resolve(id) {\n  return lookup(id)\n}", new: "export function resolve(id) {\n  return cache.get(id) ?? lookup(id)\n}" }
+  const cache = { file: "/r/src/cache.ts", old: "export function forget(key) {\n  cache.delete(key)\n}", new: "/** Drop one. */\nexport function forget(key) {\n  cache.delete(key)\n}" }
+  const followUp = { file: "/r/src/resolver.ts", old: original.new, new: "export function resolve(id) {\n  return cache.get(id) ?? load(id)\n}" }
+  const tools = (...edits: { file: string; old: string; new: string }[]) => edits.map((edit) => ({ edit }))
+  const messages = [
+    { sourceId: "a1", tools: tools(original, cache) },
+    { sourceId: "u1", tools: [] },
+    { sourceId: "a2", tools: tools(followUp) },
+  ]
+  const keyOf = (edit: typeof original, i: number) => messageEditKeys(messageEdits(messages[i])).get(edit)!.key
+  const sent = (quote: string, ...rows: string[]) => ({ quote, lines: rows.map((r) => ({ sign: r[0] as DiffCommentLine["sign"], text: r.slice(1) })) })
+
+  // Kept rows the agent's follow-up kept too: the edit before the send, not the newer one after it.
+  const kept = sent("Your edit to src/resolver.ts, line 1", " export function resolve(id) {")
+  assert.equal(editHoldsRows(followUp, kept.lines), true, "the follow-up holds the rows as well")
+  assert.deepEqual(sentCommentEdit(messages, "u1", kept), { sourceId: "a1", editKey: keyOf(original, 0) })
+  // A short row every edit has: only an edit in the file the location names, though another file's came later.
+  const brace = sent("Your edit to src/resolver.ts, line 3", " }")
+  assert.equal(editHoldsRows(cache, brace.lines), true, "the other file's edit holds a `}` too")
+  assert.deepEqual(sentCommentEdit(messages, "u1", brace), { sourceId: "a1", editKey: keyOf(original, 0) })
+  // A comment sent after the follow-up was written on it.
+  assert.deepEqual(sentCommentEdit([...messages, { sourceId: "u2", tools: [] }], "u2", kept), { sourceId: "a2", editKey: keyOf(followUp, 2) })
+  // A bubble the list does not name (an older server's message, with no id) looks back from the end.
+  assert.deepEqual(sentCommentEdit(messages, undefined, kept), { sourceId: "a2", editKey: keyOf(followUp, 2) })
+  // Nothing before the send holds them; a passage is not an edit's.
+  assert.equal(sentCommentEdit(messages, "u1", sent("Your edit to src/resolver.ts, line 2", "+  return cache.get(id) ?? load(id)")), null)
+  assert.equal(sentCommentEdit(messages, "u1", { quote: "the cache comes first" }), null)
+})
+
+test("a message's edits are keyed in the order it draws them, its parts where it has them", () => {
+  const a = { file: "/r/a.ts", old: "x", new: "y" }
+  const b = { file: "/r/b.ts", old: "x", new: "y" }
+  assert.deepEqual(messageEdits({ tools: [{ edit: a }, {}, { edit: b }] }), [a, b])
+  assert.deepEqual(messageEdits({ tools: [{ edit: a }, { edit: b }], parts: [{ kind: "tools", tools: [{ edit: b }] }, { kind: "text" }, { kind: "tools", tools: [{ edit: a }] }] }), [b, a])
+  // Two identical edits in one message: the newer of the two is the one before the send.
+  const twice = [{ sourceId: "a1", tools: [{ edit: a }, { edit: { ...a } }] }, { sourceId: "u1", tools: [] }]
+  assert.deepEqual(sentCommentEdit(twice, "u1", { quote: "Your edit to a.ts", lines: [{ sign: "+", text: "y" }] }), { sourceId: "a1", editKey: `${diffEditKey(a)}.1` })
 })

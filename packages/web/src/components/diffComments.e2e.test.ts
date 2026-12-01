@@ -6,7 +6,8 @@ import test from "node:test"
 // Edit card numbers its rows as the file does, a line number clicked and a second shift-clicked opens the
 // comment card on the range, selected code takes the Comment button and ⌘I as prose does, the comments wait
 // across a reload and on the thread's other surfaces (their cards and the fold around them open themselves),
-// and the next send carries them, read back from the WORKER's own transcript.
+// and the next send carries them, read back from the WORKER's own transcript. A sent comment's location then
+// finds the edit it was written on again, though the agent's follow-up and another file's edit hold its rows.
 //
 // Real server, real broker, real delivery; the worker is the scripted one, whose `edit=3` writes three real
 // Edit calls with the results Claude Code records (scripts/scripted-claude.mjs), so nothing signs in:
@@ -22,9 +23,9 @@ type Api = { query: (name: string, input?: unknown) => Promise<unknown>; mutate:
 const RESOLVER_NUMBERS = ["39", "39", "40", "41", "42", "42", "43", "44"]
 
 /** A scripted thread that edits three files and comes to rest, and the board it is on. */
-async function editingThread(api: Api): Promise<{ slug: string; boardUrl: string }> {
+async function editingThread(api: Api, script = "ending=done paras=2 edit=3 replyparas=1 think=200 replythink=200"): Promise<{ slug: string; boardUrl: string }> {
   await api.waitForHealth()
-  const { slug } = await api.mutate("dispatch", { prompt: "[script ending=done paras=2 edit=3 replyparas=1 think=200 replythink=200] Cache the resolver", backend: "claude", model: "haiku", effort: "low" }) as { slug: string }
+  const { slug } = await api.mutate("dispatch", { prompt: `[script ${script}] Cache the resolver`, backend: "claude", model: "haiku", effort: "low" }) as { slug: string }
   for (let i = 0; i < 160; i++) {
     const board = await api.query("board") as { projectSlug: string; threads: { id: string; runtime: string }[] }
     if (board.threads.find((t) => t.id === slug)?.runtime === "turn-idle") return { slug, boardUrl: `${baseUrl}/project/${board.projectSlug}` }
@@ -80,13 +81,13 @@ async function inView(page: Page, selector: string): Promise<void> {
 }
 
 /** Open the fold of tool rows and every Edit card in it, as a reader does by hand. */
-async function openEdits(page: Page, surface: string): Promise<void> {
+async function openEdits(page: Page, surface: string, groups = 4): Promise<void> {
   if (!await page.$(`${surface} .frizz-diff`)) {
     await page.click(`${surface} [data-tool-activity] button`)
     await page.waitForSelector(`${surface} .frizz-diff`, { timeout: 5000 })
   }
   for (const chevron of await page.$$(`${surface} .frizz-diff-header button[aria-expanded="false"]`)) await chevron.click()
-  await page.waitForFunction((sel) => document.querySelectorAll(`${sel} [data-diff-edit]`).length >= 4, { timeout: 5000 }, surface)
+  await page.waitForFunction((sel, n) => document.querySelectorAll(`${sel} [data-diff-edit]`).length >= n, { timeout: 5000 }, surface, groups)
 }
 
 test("a comment on an edit's lines waits on its rows, survives a reload and every surface, and the next send carries it", { skip: !baseUrl, timeout: 300_000 }, async () => {
@@ -396,6 +397,108 @@ test("on a phone, a tapped line number and a touch selection of code each take a
     await browser.close()
   }
 })
+
+// "SHOW THESE LINES" FINDS THE EDIT THE COMMENT WAS WRITTEN ON (lib/transcriptComments.ts `sentCommentEdit`).
+// The wire names no edit, and the same rows stand in others: here the agent's follow-up keeps the rows of the
+// first comment (at the same line numbers), and the cache edit, after the resolver's in the same message,
+// closes on a `}` as the second comment's rows do. A location lights the rows of the edit before the send, in
+// the file it names, and opens that edit's card alone.
+test("a sent comment's location lights the edit it was written on, not the agent's follow-up or another file's", { skip: !baseUrl, timeout: 240_000 }, async () => {
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${baseUrl}/`) as Api
+  const { slug, boardUrl } = await editingThread(api, "ending=done paras=1 edit=2 replyedit=1 replyparas=1 think=200 replythink=200")
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page: Page = await browser.newPage()
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 })
+    const errors: string[] = []
+    await preparePage(page, errors)
+    const surface = `[data-thread-surface="${slug}"]`
+    await page.goto(`${boardUrl}?thread=${slug}`, { waitUntil: "networkidle2" })
+    await page.waitForSelector(`${surface} [data-tool-activity] button`, { timeout: 30_000 })
+    await openEdits(page, surface, 2)
+    const [resolver] = await editKeys(page, surface)
+    const written = await page.$eval(`${surface} [data-diff-edit="${resolver}"]`, (g) => g.closest("[data-frizz-msg]")!.getAttribute("data-frizz-msg")!)
+    const first = `${surface} [data-frizz-msg="${written}"]`
+
+    // One comment on two rows the follow-up will keep, lines 40-41, and one on the edit's closing `}`.
+    await inView(page, `${surface} [data-diff-edit="${resolver}"]`)
+    await page.click(gutter(surface, resolver, 2))
+    await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
+    await page.keyboard.down("Shift")
+    await page.click(gutter(surface, resolver, 3))
+    await page.keyboard.up("Shift")
+    await page.waitForFunction(() => document.querySelector("[data-comment-editor] textarea")?.getAttribute("aria-label") === "Comment on lines 40-41", { timeout: 5000 })
+    await page.keyboard.type("Keep the signature.")
+    await page.keyboard.press("Enter")
+    await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="1"]`), { timeout: 5000 }, surface)
+    await page.click(gutter(surface, resolver, 7))
+    await page.waitForFunction(() => document.querySelector("[data-comment-editor] textarea")?.getAttribute("aria-label") === "Comment on line 44", { timeout: 5000 })
+    await page.keyboard.type("Close it here.")
+    await page.keyboard.press("Enter")
+    await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="2"]`), { timeout: 5000 }, surface)
+
+    // The send, then the agent's follow-up to the same lines, after it.
+    await page.click(`${surface} [data-composer-box] textarea`)
+    await page.keyboard.type("Two things:")
+    await page.keyboard.press("Enter")
+    await page.waitForSelector(`${surface} [data-sent-comments="2"]`, { timeout: 15_000 })
+    const replyHandle = await page.waitForFunction((sel) => {
+      const sent = document.querySelector(`${sel} [data-sent-comments]`)!.closest("[data-frizz-msg]")!
+      const later = [...document.querySelectorAll(`${sel} [data-commentable]`)].find((m) => sent.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING && m.querySelector("[data-tool-activity]"))
+      return later?.getAttribute("data-frizz-msg") ?? false
+    }, { timeout: 30_000 }, surface)
+    const reply = await replyHandle.jsonValue() as string
+    await cameToRest(api, slug)
+    const followUp = `${surface} [data-frizz-msg="${reply}"]`
+    assert.equal(await page.$(`${followUp} [data-diff-edit]`), null, "the follow-up's card is closed")
+    // The first message's cards closed by hand too, so a location has to open its own.
+    await page.click(`${first} [data-tool-activity] button`)
+    await page.waitForFunction((sel) => !document.querySelector(`${sel} [data-diff-edit]`), { timeout: 5000 }, first)
+
+    /** Click a location in the bubble: the rows it lights, each as its message, its edit and its row. */
+    const show = async (index: number): Promise<string[]> => {
+      await page.waitForFunction((sel) => !document.querySelector(`${sel} [data-comment-flash]`), { timeout: 5000 }, surface)
+      const links = await page.$$(`${surface} [data-sent-comments] button`)
+      await links[index].click()
+      const lit = await page.waitForFunction((sel) => {
+        const rows = [...document.querySelectorAll(`${sel} [data-diff-row][data-comment-flash]`)]
+        return rows.length > 0 && rows.map((r) => `${r.closest("[data-frizz-msg]")!.getAttribute("data-frizz-msg")} ${r.closest("[data-diff-edit]")!.getAttribute("data-diff-edit")} ${r.getAttribute("data-diff-row")}`)
+      }, { timeout: 5000 }, surface)
+      return await lit.jsonValue() as string[]
+    }
+
+    assert.deepEqual(await show(0), [`${written} ${resolver} 2`, `${written} ${resolver} 3`], "the rows the comment was written on, not the follow-up's")
+    assert.equal(await page.$(`${followUp} [data-diff-edit]`), null, "the follow-up's card stays closed")
+    assert.deepEqual(await editKeys(page, first), [resolver], "the one card that opened is the edit the comment was written on")
+
+    // With every one of those rows drawn as well: the follow-up's, opened by hand, and the cache edit's `}`.
+    await page.click(`${followUp} [data-tool-activity] button`)
+    await page.waitForSelector(`${followUp} .frizz-diff-header button[aria-expanded="false"]`, { timeout: 5000 })
+    await page.click(`${followUp} .frizz-diff-header button[aria-expanded="false"]`)
+    await page.waitForSelector(`${followUp} [data-diff-edit] [data-diff-row]`, { timeout: 5000 })
+    const followUpRows = await page.$$eval(`${followUp} [data-diff-row] .frizz-diff-code`, (rows) => rows.map((r) => r.textContent))
+    // (Its first row, four unchanged lines above the change, is folded away.)
+    assert.deepEqual([followUpRows[0], followUpRows[1], followUpRows.at(-1)], ["export function resolve(projectId: string) {", "  const key = projectId", "}"], "the follow-up holds both comments' rows")
+    await openEdits(page, first, 2)
+    assert.deepEqual(await show(0), [`${written} ${resolver} 2`, `${written} ${resolver} 3`])
+    assert.deepEqual(await show(1), [`${written} ${resolver} 7`], "its own `}`, not the cache edit's after it, nor the follow-up's")
+    assert.deepEqual(errors, [], "no page errors")
+  } finally {
+    await browser.close()
+  }
+})
+
+/** Once a thread's turn has run and it rests again. */
+async function cameToRest(api: Api, slug: string): Promise<void> {
+  for (let i = 0; i < 160; i++) {
+    const board = await api.query("board") as { threads: { id: string; runtime: string }[] }
+    if (board.threads.find((t) => t.id === slug)?.runtime === "turn-idle") return
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  throw new Error("the scripted thread never came to rest")
+}
 
 /** The text of the user message the worker's transcript holds, once the send has reached it. */
 async function waitForWorkerMessage(api: Api, slug: string, opening: string): Promise<string> {

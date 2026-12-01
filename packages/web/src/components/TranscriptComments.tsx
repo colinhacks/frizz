@@ -13,11 +13,14 @@ import {
   DIFF_ROW_ATTR,
   diffEditKey,
   diffGroupIn,
+  diffLocationLabel,
   diffRowsRange,
   diffSelection,
   findPassage,
   inTranscriptOrder,
+  isEditOf,
   messageEditKeys,
+  messageEdits,
   messageProseText,
   normalizePassage,
   offsetsToRange,
@@ -26,10 +29,14 @@ import {
   rangeToOffsets,
   readDiffRows,
   resolveComment,
+  sentCommentEdit,
+  sentEditPath,
   serializeStoredComments,
   trimOffsets,
   type DiffCommentLine,
+  type MessageWithEdits,
   type SentComment,
+  type SentEdit,
   type TranscriptComment,
 } from "../lib/transcriptComments.ts"
 
@@ -80,15 +87,17 @@ export interface TranscriptComments {
   nav(dir: 1 | -1): void
   /** Scroll to a passage a SENT comment quoted, and light it for a moment. */
   revealQuote(quote: string): void
-  /** The same for the rows of an edit a sent comment quoted: its location and its rows. */
-  revealLines(at: SentLines): void
+  /** The same for the rows of an edit a sent comment quoted: its location and its rows, and the message
+   *  that sent them (`sentIn`), since the edit they were written on is the newest before it to hold them. */
+  revealLines(at: SentLines & { sentIn?: string }): void
   /** The latest scroll request the layer has to act on. */
   reveal: Reveal | null
 }
 
 export interface Focus { id: string | null; pinned: boolean }
 type SentLines = { quote: string; lines: readonly Pick<DiffCommentLine, "sign" | "text">[] }
-type Reveal = { seq: number } & ({ id: string } | { quote: string } | { lines: SentLines })
+/** A request to show a sent comment's rows names the one edit to look in (`sentCommentEdit`), or none. */
+type Reveal = { seq: number } & ({ id: string } | { quote: string } | { lines: SentLines; edit: SentEdit | null })
 
 const NO_FOCUS: Focus = { id: null, pinned: false }
 const TranscriptCommentsContext = createContext<TranscriptComments | null>(null)
@@ -111,7 +120,7 @@ function useStableList(next: TranscriptComment[]): TranscriptComment[] {
   return previous.current
 }
 
-export function useTranscriptCommentsController(slug: string, messages: readonly { sourceId?: string }[]): TranscriptComments {
+export function useTranscriptCommentsController(slug: string, messages: readonly MessageWithEdits<TranscriptEdit>[]): TranscriptComments {
   const projectDir = useProjectDir()
   const key = draftKey.comments(projectDir, slug)
   const [raw] = useDraft(key)
@@ -170,7 +179,10 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, id: next.id }))
     },
     revealQuote: (quote) => setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, quote })),
-    revealLines: (lines) => setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, lines })),
+    revealLines: ({ sentIn, ...lines }) => {
+      const edit = sentCommentEdit(messagesRef.current, sentIn, lines)
+      setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, lines, edit }))
+    },
     reveal,
   }), [comments, draft, dirty, focus, reveal, write, key])
 }
@@ -209,17 +221,26 @@ function resolveRows(message: Element, at: Pick<TranscriptComment, "start" | "en
   return group ? diffRowsRange(group, at.start, at.end) : null
 }
 
-/** Where a sent comment's rows are drawn now: the newest edit in the surface whose rows run through them. */
-function findSentRows(root: HTMLElement, lines: SentLines["lines"]): HTMLElement[] | null {
-  const groups = [...root.querySelectorAll(`[${COMMENTABLE_ATTR}] [${DIFF_EDIT_ATTR}]`)].reverse()
-  for (const group of groups) {
-    const rows = [...group.querySelectorAll<HTMLElement>(`[${DIFF_ROW_ATTR}]`)]
-    const read = readDiffRows(group, 0, rows.length)
-    for (let i = 0; i + lines.length <= read.length; i++) {
-      if (lines.every((line, k) => read[i + k].sign === line.sign && read[i + k].text === line.text)) return rows.slice(i, i + lines.length)
-    }
+/**
+ * Where a sent comment's rows are drawn now: in the group of the edit they were written on
+ * (`sentCommentEdit`), and only while it is one of the file the location names. Where the rows stand in it
+ * twice (two `}`), the run the location's line numbers name; without numbers to tell them apart, the first.
+ */
+function findSentRows(root: HTMLElement, edit: SentEdit, sent: SentLines): HTMLElement[] | null {
+  const message = messageIn(root, edit.sourceId)
+  const group = message && diffGroupIn(message, edit.editKey)
+  const path = sentEditPath(sent.quote)
+  if (!group || !path || !isEditOf(group.getAttribute("data-diff-file") ?? "", path)) return null
+  const rows = [...group.querySelectorAll<HTMLElement>(`[${DIFF_ROW_ATTR}]`)]
+  const read = readDiffRows(group, 0, rows.length)
+  const n = sent.lines.length
+  let first = -1
+  for (let i = 0; i + n <= read.length; i++) {
+    if (!sent.lines.every((line, k) => read[i + k].sign === line.sign && read[i + k].text === line.text)) continue
+    if (diffLocationLabel(path, read.slice(i, i + n)) === sent.quote) return rows.slice(i, i + n)
+    if (first < 0) first = i
   }
-  return null
+  return first < 0 ? null : rows.slice(first, first + n)
 }
 
 /** A passage, or an edit's rows, a new comment is being written on. */
@@ -594,7 +615,9 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
           const range = ranges.current.get(reveal.id)
           if (range) return elementOf(range.startContainer)?.scrollIntoView({ block: "center", behavior: "smooth" })
         } else {
-          const rows = findSentRows(root, reveal.lines.lines)
+          // No edit before the send holds the rows (an earlier page not loaded): nothing to look for.
+          if (!reveal.edit) return
+          const rows = findSentRows(root, reveal.edit, reveal.lines)
           if (rows) {
             // The rows tint themselves for the moment the passage's flash would last.
             lit = rows
@@ -956,7 +979,9 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
             disabled={!controller}
             onClick={(event) => {
               event.stopPropagation()
-              if (item.lines) controller?.revealLines({ quote: item.quote, lines: item.lines })
+              // The message this bubble draws: the rows were written on an edit before it.
+              const sentIn = event.currentTarget.closest("[data-frizz-msg]")?.getAttribute("data-frizz-msg") ?? undefined
+              if (item.lines) controller?.revealLines({ quote: item.quote, lines: item.lines, sentIn })
               else controller?.revealQuote(item.quote)
             }}
             onKeyDown={(event) => event.stopPropagation()}
@@ -995,11 +1020,7 @@ export function DiffCommentScope({ sourceId, tools, parts, children }: {
   parts?: readonly ({ kind: "tools"; tools: ToolsLike } | { kind: "text" })[]
   children: ReactNode
 }): ReactElement {
-  const value = useMemo<EditKeys | null>(() => {
-    if (!sourceId) return null
-    const all = parts?.length ? parts.flatMap((p) => (p.kind === "tools" ? p.tools : [])) : tools
-    return { sourceId, keys: messageEditKeys(all.flatMap((t) => (t.edit ? [t.edit] : []))) }
-  }, [sourceId, tools, parts])
+  const value = useMemo<EditKeys | null>(() => (sourceId ? { sourceId, keys: messageEditKeys(messageEdits({ tools, parts })) } : null), [sourceId, tools, parts])
   return <DiffScopeContext.Provider value={value}>{children}</DiffScopeContext.Provider>
 }
 
@@ -1064,18 +1085,9 @@ export function useOpensForDiffComments(edits: readonly TranscriptEdit[], open: 
     if ("id" in reveal) {
       const comment = controller.comments.find((c) => c.id === reveal.id)
       if (comment?.diff && comment.sourceId === sourceId && keys.includes(comment.diff.editKey)) openRef.current()
-    } else if ("lines" in reveal && edits.some((edit) => holdsSentLines(edit, reveal.lines))) openRef.current()
+    } else if ("lines" in reveal && reveal.edit?.sourceId === sourceId && keys.includes(reveal.edit.editKey)) openRef.current()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request, keyed by its seq
   }, [reveal?.seq])
   return holds
 }
 
-/** Whether an edit could hold a sent comment's rows: the file its location names, and every row's words
- *  on the side of the edit it was on. The layer then finds the rows themselves once they are drawn. */
-function holdsSentLines(edit: TranscriptEdit, sent: SentLines): boolean {
-  const path = /^Your edit to (.+?)(?:, (?:old )?lines? [\d-]+(?: \(old [\d-]+\))?)?$/.exec(sent.quote)?.[1]
-  if (!path || !(edit.file === path || edit.file.endsWith(`/${path}`) || edit.file.endsWith(`\\${path}`))) return false
-  const before = new Set(edit.old.split("\n"))
-  const after = new Set(edit.new.split("\n"))
-  return sent.lines.every((line) => (line.sign === "+" ? after.has(line.text) : line.sign === "-" ? before.has(line.text) : before.has(line.text) && after.has(line.text)))
-}

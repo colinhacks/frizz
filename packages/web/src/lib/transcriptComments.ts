@@ -439,6 +439,82 @@ export function messageEditKeys<E extends { file: string; old: string; new: stri
   return out
 }
 
+type EditLike = { file: string; old: string; new: string }
+/** What a message says of its edits: its tool calls, and its parts where it has them. */
+export interface MessageWithEdits<E extends EditLike = EditLike> {
+  sourceId?: string
+  tools?: readonly { edit?: E }[]
+  parts?: readonly { kind: string; tools?: readonly { edit?: E }[] }[]
+}
+
+/** One message's edits, in the order it draws them (its parts where it has them, else its tool calls):
+ *  what `messageEditKeys` keys its cards by. */
+export function messageEdits<E extends EditLike>(message: MessageWithEdits<E>): E[] {
+  const tools = message.parts?.length ? message.parts.flatMap((part) => part.tools ?? []) : (message.tools ?? [])
+  return tools.flatMap((tool) => (tool.edit ? [tool.edit] : []))
+}
+
+// ── a sent comment's edit, found again ──────────────────────────────────────────────────────────────────
+// A sent bubble's location is a link back to its rows ("Show these lines"). The wire names no edit, only
+// the location and the rows, and the same rows stand in more than one edit: the agent's follow-up to the
+// same lines comes later, and a short row (`}`, a blank context line) is in nearly every edit of every
+// file. So the rows are looked for in one edit, the one they were written on: in the file the location
+// names, holding the rows, the newest such edit BEFORE the message that sent them. A comment is written on
+// an edit already in the transcript, never on one after its own send.
+
+const SENT_LOCATION_RE = /^Your edit to (.+?)(?:, (?:old )?lines? [\d-]+(?: \(old [\d-]+\))?)?$/
+
+/** The path a sent comment's location names (as `diffLocationLabel` wrote it), or null for a passage. */
+export function sentEditPath(quote: string): string | null {
+  return SENT_LOCATION_RE.exec(quote)?.[1] ?? null
+}
+
+/** Whether an edit's file is the one a location names: the path as the send wrote it, relative to the
+ *  project, or whole. */
+export function isEditOf(file: string, path: string): boolean {
+  return file === path || file.endsWith(`/${path}`) || file.endsWith(`\\${path}`)
+}
+
+/** Whether an edit could hold these rows: each row's words on the side of the edit it was on, a kept row
+ *  on both. The page then finds the run of rows itself, once the edit's card draws them. */
+export function editHoldsRows(edit: { old: string; new: string }, lines: readonly Pick<DiffCommentLine, "sign" | "text">[]): boolean {
+  const before = new Set(edit.old.split("\n"))
+  const after = new Set(edit.new.split("\n"))
+  return lines.every((line) => (line.sign === "+" ? after.has(line.text) : line.sign === "-" ? before.has(line.text) : before.has(line.text) && after.has(line.text)))
+}
+
+/** The edit a sent comment's rows were written on: its message and its key there. */
+export interface SentEdit {
+  sourceId: string
+  editKey: string
+}
+
+/**
+ * The edit a sent comment's rows were written on: the newest edit before the message `sentIn` (the one
+ * whose bubble quotes them) in the file the location names that holds the rows. Null for a passage, and
+ * where no edit drawn before the send holds them (an earlier page not loaded).
+ */
+export function sentCommentEdit<E extends EditLike>(
+  messages: readonly MessageWithEdits<E>[],
+  sentIn: string | undefined,
+  sent: { quote: string; lines?: readonly Pick<DiffCommentLine, "sign" | "text">[] },
+): SentEdit | null {
+  const path = sentEditPath(sent.quote)
+  if (!path || !sent.lines?.length) return null
+  const lines = sent.lines
+  const at = sentIn === undefined ? -1 : messages.findIndex((m) => m.sourceId === sentIn)
+  for (let i = (at < 0 ? messages.length : at) - 1; i >= 0; i--) {
+    const { sourceId } = messages[i]
+    if (sourceId === undefined) continue
+    const keyed = [...messageEditKeys(messageEdits(messages[i]))]
+    for (let k = keyed.length - 1; k >= 0; k--) {
+      const [edit, { key }] = keyed[k]
+      if (isEditOf(edit.file, path) && editHoldsRows(edit, lines)) return { sourceId, editKey: key }
+    }
+  }
+  return null
+}
+
 function diffRows(group: Element): HTMLElement[] {
   return [...group.querySelectorAll<HTMLElement>(`[${DIFF_ROW_ATTR}]`)]
 }
