@@ -267,41 +267,35 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
 
   await page.goto(url, { waitUntil: "networkidle2" })
   await page.evaluate(async () => { (await import("/src/store.ts")).store.showSettings = true })
-  await page.waitForSelector('button[aria-label="Appearance"]')
-  await page.waitForFunction(() => getComputedStyle(document.querySelector(".frizz-sheet-panel").parentElement).opacity === "1")
+  // Theme is a segmented control on its row since 2026-12-01 (SettingsParts.tsx); the dropdown and its
+  // "?" tooltip went with the redesign, so their menu and help shots did too.
+  const THEME = '[role="radiogroup"][aria-label="Theme"]'
+  await page.waitForSelector(THEME)
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".frizz-sheet-panel")).opacity === "1")
   let serverWrites = 0
   const request = req => { if (req.url().includes("settingsSet")) serverWrites++ }
   page.on("request", request)
   for (const choice of [palette === "light" ? "Dark" : "Light", palette === "light" ? "Light" : "Dark"]) {
-    await page.click('button[aria-label="Appearance"]')
-    await page.waitForSelector('[role="menuitemradio"]')
-    if (choice.toLowerCase() !== palette) {
-      await contrast("appearance-menu")
-      await shot("appearance-menu")
-    }
-    await page.evaluate(choice => [...document.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent.trim() === choice).click(), choice)
+    await page.evaluate((selector, choice) => [...document.querySelectorAll(`${selector} [role="radio"]`)].find(el => el.textContent.trim() === choice).click(), THEME, choice)
     await page.waitForFunction(expected => document.documentElement.dataset.theme === expected, {}, choice.toLowerCase())
   }
   page.off("request", request)
-  assert.equal(serverWrites, 0, "Appearance never writes server settings")
+  assert.equal(serverWrites, 0, "Theme never writes server settings")
   await settle()
   const formEdges = await page.evaluate(() => {
-    const dropdown = document.querySelector('button[aria-label="Appearance"]')
-    const segments = [...document.querySelectorAll('.frizz-sheet-panel button[aria-pressed]')]
-    return { dropdown: getComputedStyle(dropdown).borderTopColor, segments: segments.map(el => ({ border: getComputedStyle(el).borderTopWidth, ring: getComputedStyle(el).getPropertyValue('--tw-inset-ring-shadow'), group: getComputedStyle(el.parentElement).borderTopColor })) }
+    const groups = [...document.querySelectorAll('.frizz-sheet-panel [role="radiogroup"]')]
+    return groups.map(group => ({ radios: [...group.querySelectorAll('[role="radio"]')].map(el => getComputedStyle(el).borderTopWidth) }))
   })
-  assert.ok(formEdges.segments.length >= 6)
-  for (const segment of formEdges.segments) {
-    assert.equal(segment.border, '0px', 'Segments do not own separate frames')
-    assert.doesNotMatch(segment.ring, /inset/, 'Segments do not own inset outlines')
-    assert.equal(segment.group, formEdges.dropdown, 'Dropdown and segmented group share one border tone')
-  }
+  assert.ok(formEdges.length >= 2)
+  for (const group of formEdges) assert.ok(group.radios.every(width => width === '0px'), 'Segments do not own separate frames')
   assert.equal(await page.$$eval('.frizz-sheet-panel button', buttons => buttons.some(el => ['Mono', 'Sans'].includes(el.textContent.trim()))), false, 'There is no font setting')
   for (const choice of ['Off', 'On']) {
     const saved = page.waitForResponse(response => response.url().includes('/rpc/settingsSet') && response.ok())
     await page.evaluate(choice => {
-      const field = document.querySelector('button[aria-label="About Project sidebar"]').closest('div.flex-col')
-      ;[...field.querySelectorAll('button')].find(el => el.textContent.trim() === choice).click()
+      const sw = document.querySelector('[data-setting="project-rail"] [role="switch"]')
+      if ((sw.getAttribute('aria-checked') === 'true') !== (choice === 'On')) sw.click()
+      // Already there: flip it twice, so the save under test still happens.
+      else { sw.click(); sw.click() }
     }, choice)
     await saved
     await page.waitForFunction(() => [...document.querySelectorAll('header span')].some(el => el.textContent === 'Saved'))
@@ -313,26 +307,22 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
     await shot(`settings-saved-${choice.toLowerCase()}`)
   }
   check(`${name} real settings save result`)
+  await page.focus(`${THEME} [role="radio"][aria-checked="true"]`)
   await page.keyboard.press("Tab")
-  await page.focus('button[aria-label="Appearance"]')
+  await page.keyboard.down("Shift"); await page.keyboard.press("Tab"); await page.keyboard.up("Shift")
   await page.evaluate(async () => {
     await new Promise(requestAnimationFrame)
     await Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})))
   })
   const controls = await measureControlContrast(page, [
-    // The light-gray frame is decorative; the readable value, chevron and keyboard focus identify
-    // the control. Its resting edge deliberately matches the neighboring segmented controls.
-    { label: 'Appearance focus', selector: 'button[aria-label="Appearance"]', property: 'outlineColor' },
-    { label: 'Appearance chevron', selector: 'button[aria-label="Appearance"] svg', property: 'color' },
+    // The segments show focus as a ring (SettingsParts.tsx), which `focus` measures and `outlineColor` cannot.
+    { label: 'Theme focus', selector: `${THEME} [role="radio"]:focus-visible`, property: 'focus' },
+    { label: 'Theme choice', selector: `${THEME} [role="radio"][aria-checked="true"]`, property: 'color' },
   ])
   result[`${name}-controls`] = controls
   if (palette === 'light') assert.deepEqual(controls.filter(c => c.ratio < 3), [], 'Meaningful controls meet 3:1')
-  await shot("appearance-focus")
-  await page.hover('button[aria-label="About Appearance"]')
-  await page.waitForSelector('[role="tooltip"]')
-  await contrast("appearance-help")
-  await shot("appearance-help")
-  check(`${name} Appearance menu, help, focus and browser-only persistence`)
+  await shot("theme-focus")
+  check(`${name} Theme segments, focus and browser-only persistence`)
 
   const inspectDestructive = async label => {
     const selector = '[role="dialog"] button[class*="bg-danger"]'
@@ -529,11 +519,11 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
   await shot('phone-answer-sheet')
   await page.goto(url, { waitUntil: 'networkidle2' })
   // The board's ⋯ sheet went away with the 2026-09-30 phone redesign; its gear opens the Settings
-  // page, which now carries the connection and quota readings the sheet held.
+  // sheet, whose Status group carries the connection and quota readings the ⋯ sheet held.
   await page.click('[data-mobile-settings]')
   await page.waitForFunction(() => {
-    const panel = document.querySelector('[data-mobile-settings-page]')
-    return panel && Math.abs(panel.getBoundingClientRect().left) < .5
+    const sheet = document.querySelector('[data-settings-sheet]')
+    return sheet && sheet.style.transform === 'translateY(0%)' && sheet.getAnimations().length === 0
   })
   await contrast('phone-settings')
   await shot('phone-settings')

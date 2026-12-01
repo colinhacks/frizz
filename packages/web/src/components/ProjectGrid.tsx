@@ -25,6 +25,7 @@ import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
+import { hasAllProjects } from "../lib/allProjects.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { cellShift, edgeScrollVelocity, moveItem, nearestCell, rowNeighbour, type CellSlot } from "../lib/railReorder.ts"
@@ -33,6 +34,7 @@ import { useAddProject, type AddProject } from "./AddProjectDialog.tsx"
 import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
 import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRail.tsx"
+import { CountBadge } from "./CountBadge.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
@@ -60,11 +62,6 @@ const TILE_ICON = 64
  * grid's 952px cap; the mockup's 104px tiles left a name 60px, which cut "frizz-cloud" short.
  */
 const TILE_PX = 112
-
-/** The tile badge's width per digit count, a whole-pixel pill: round at one digit, 6px longer per digit after. */
-function tileBadgeWidth(count: number): number {
-  return count < 10 ? 20 : count < 100 ? 26 : 32
-}
 
 /**
  * The project's badge: how many of its threads are in play — waiting on the human (the queue) PLUS in
@@ -94,19 +91,12 @@ function TileBadge({ queued, running }: { queued: number; running: number }) {
   const count = queued + running
   return (
     <span
-      aria-label={railCountsLabel(queued, running)}
       data-home-tile-count={count}
       data-home-tile-running={running || undefined}
       className="pointer-events-none absolute -bottom-1.5 -right-1.5 flex"
     >
       {running ? <span aria-hidden className="frizz-tile-badge-ring absolute -inset-1 rounded-full text-accent-fill" /> : null}
-      <span
-        className="relative flex h-5 items-center justify-center rounded-full bg-accent-fill text-[12px] font-semibold leading-none proportional-nums text-on-accent ring-2 ring-bg"
-        style={{ width: tileBadgeWidth(count) }}
-      >
-        {/* The cap band, not the line box, for the reason the rail's badge gives. */}
-        <span style={{ textBox: "trim-both cap alphabetic" } as CSSProperties}>{count}</span>
-      </span>
+      <CountBadge count={count} size="tile" label={railCountsLabel(queued, running)} className="relative ring-2 ring-bg" />
     </span>
   )
 }
@@ -324,8 +314,8 @@ const FOLDER_GAP = 6
  * the tile badge's own rule, so it reads as the total of what the eye has just added up. The line counted
  * the queue alone; the tooltip still splits the two.
  *
- * Drawn only with two projects or more: with one, the Console is that project's board again. No ⋯ menu,
- * since there is nothing to rename or delete, so the name is centred on its own.
+ * Drawn only with two open projects or more (lib/allProjects.ts): with one, the Console is that project's
+ * board again. No ⋯ menu, since there is nothing to rename or delete, so the name is centred on its own.
  */
 function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[]; counts: Record<string, ProjectRailCounts> | undefined }) {
   let queued = 0
@@ -743,7 +733,7 @@ export function ProjectGrid() {
               style={{ gridTemplateColumns: `repeat(auto-fit, ${TILE_PX}px)` }}
             >
               {addProject ? <AddTile add={addProject} /> : null}
-              {projects.length > 1 ? <AllProjectsTile projects={projects} counts={counts.data} /> : null}
+              {hasAllProjects(projects) ? <AllProjectsTile projects={projects} counts={counts.data} /> : null}
               {reorder.pinned.map((project) => (
                 <ProjectTile key={project.id} project={project} counts={counts.data?.[project.id]} home={home} pinned />
               ))}

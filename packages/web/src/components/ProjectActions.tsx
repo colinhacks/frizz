@@ -67,6 +67,11 @@ export interface ProjectActions {
    */
   afterRemove: () => void
   /**
+   * What follows a rename wherever it was made: the page in view moves to the new slug. The phone sheet
+   * renames in itself (MobileProjectActionsSheet), and calls this once it has closed.
+   */
+  afterRename: (updated: ProjectCard) => void
+  /**
    * The hidden file input and whichever dialog is open. Render it once, OUTSIDE any menu: a menu unmounts
    * its items when it closes, and the click that opens a dialog is the one that closes the menu.
    */
@@ -128,6 +133,7 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     chooseIconFile: icon.chooseFile,
     uploading: icon.uploading,
     afterRemove,
+    afterRename: onRenamed,
     host: (
       <>
         {icon.fileInput}
@@ -186,17 +192,103 @@ function folderName(path: string): string {
 }
 
 /**
- * Rename a project.
+ * A rename: the field's text, the call, and what follows it, for the desktop's dialog below and the phone
+ * sheet's own page (MobileProjectActionsSheet). One hook, so the two cannot come to call the server, update
+ * the list or offer the folder differently.
  *
  * ONE FIELD, AND IT RENAMES TWO THINGS: the name on the card and the slug in the URL, because a project
- * whose card says one thing and whose address says another is what this dialog exists to fix (a
- * checkout renamed in the terminal keeps its old slug — `deriveSlug` never re-derives, by design — so
- * `porg` was still answering on `/project/hypergres`). The URL it will get is shown before saving.
+ * whose card says one thing and whose address says another is what renaming exists to fix (a checkout
+ * renamed in the terminal keeps its old slug — `deriveSlug` never re-derives, by design — so `porg` was
+ * still answering on `/project/hypergres`). The URL it will get is shown before saving.
  *
- * THE FOLDER IS NOT TOUCHED BY DEFAULT. The checkbox appears only when the folder is already named
- * after the project, so the offer reads "keep these in step" and never "move your directory": a folder
- * called something else was named deliberately, and this is not the place to second-guess it.
+ * THE FOLDER IS NOT TOUCHED BY DEFAULT. The option appears only when the folder is already named after
+ * the project, so the offer reads "keep these in step" and never "move your directory": a folder called
+ * something else was named deliberately, and this is not the place to second-guess it.
  */
+export function useRenameProject(project: ProjectCard, onRenamed?: (updated: ProjectCard) => void) {
+  const [name, setName] = useState(project.name)
+  const [renameDirectory, setRenameDirectory] = useState(false)
+  const queryClient = useQueryClient()
+  const trimmed = name.trim()
+  const folder = folderName(project.path)
+  const parent = project.path.slice(0, project.path.length - folder.length)
+  // Offered only when the folder already tracks the name AND the new name would leave it behind.
+  // Built-in Home never offers to rename `$HOME` itself.
+  const offerFolder = !project.builtin && folder === project.name && trimmed.length > 0 && trimmed !== folder
+  const mutation = useMutation({
+    mutationFn: () => rpc.projectRename({ id: project.id, name: trimmed, renameDirectory: offerFolder && renameDirectory }),
+    onSuccess: (updated) => {
+      // Into the cached list at once, for the reason a removal drops it there: a refetch sent from
+      // this project's page goes to its OLD slug's API address, which a rename just retired.
+      queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.map((p) => (p.id === updated.id ? updated : p)))
+      void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+      showToast(`Renamed ${project.name} to ${updated.name}`)
+      onRenamed?.(updated)
+    },
+  })
+  return {
+    name,
+    setName,
+    trimmed,
+    slug: slugify(trimmed),
+    offerFolder,
+    renameDirectory: offerFolder && renameDirectory,
+    setRenameDirectory,
+    /** Where the folder goes with the option on, as the option's hint shows it. */
+    nextFolder: parent + trimmed,
+    submit: () => {
+      if (!mutation.isPending && trimmed.length > 0) mutation.mutate()
+    },
+    pending: mutation.isPending,
+    error: mutation.error instanceof Error ? mutation.error.message : mutation.error ? String(mutation.error) : null,
+    /** Back to where a rename starts: the project's name, the folder left alone, and no earlier error. */
+    reset: () => {
+      setName(project.name)
+      setRenameDirectory(false)
+      mutation.reset()
+    },
+  }
+}
+
+export type RenameProject = ReturnType<typeof useRenameProject>
+
+/** The act's words, on every door. */
+export const renameLabel = (rename: RenameProject) => (rename.renameDirectory ? "Rename project and folder" : "Rename project")
+
+/**
+ * The field's behavior, the same on every door. A name typed over a selection: a phone's keyboard must not
+ * capitalize its first letter or "correct" it into a word.
+ */
+export const NAME_FIELD_PROPS = {
+  spellCheck: false,
+  autoCapitalize: "off",
+  autoCorrect: "off",
+  autoComplete: "off",
+  enterKeyHint: "done",
+  "aria-label": "Project name",
+} as const
+
+export const RENAME_FOLDER_LABEL = "Also rename the folder"
+
+/** "Its address becomes /project/x", and whether the old address stops answering. */
+export function RenameAddress({ project, slug }: { project: ProjectCard; slug: string }) {
+  return (
+    <>
+      Its address becomes{" "}
+      <span className="font-mono text-[11.5px] phone:text-[13px] text-fg/80">/project/{slug}</span>
+      {slug !== project.slug ? <> — links to <span className="font-mono text-[11.5px] phone:text-[13px]">/project/{project.slug}</span> stop working.</> : "."}
+    </>
+  )
+}
+
+/** Under the folder option, what each answer means. */
+export function RenameFolderHint({ project, home, rename }: { project: ProjectCard; home: string | undefined; rename: RenameProject }) {
+  return rename.renameDirectory
+    ? <><span className="font-mono text-[11px] phone:text-[12.5px]">{shortPath(project.path, home)}</span> becomes <span className="font-mono text-[11px] phone:text-[12.5px]">{shortPath(rename.nextFolder, home)}</span>. Running workers keep going.</>
+    : <>Left off, the folder keeps its name and only what Frizz calls it changes.</>
+}
+
+/** The desktop's rename: the rail's and the dropdown's "Rename…". */
 function RenameProjectDialog({
   project,
   home,
@@ -209,35 +301,17 @@ function RenameProjectDialog({
   onRenamed?: (updated: ProjectCard) => void
   onClose: () => void
 }) {
-  const [name, setName] = useState(project.name)
-  const [renameDirectory, setRenameDirectory] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
-  const queryClient = useQueryClient()
-  const rename = useMutation({
-    mutationFn: () => rpc.projectRename({ id: project.id, name: name.trim(), renameDirectory }),
-    onSuccess: (updated) => {
-      // Into the cached list at once, for the reason a removal drops it there: a refetch sent from
-      // this project's page goes to its OLD slug's API address, which a rename just retired.
-      queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.map((p) => (p.id === updated.id ? updated : p)))
-      void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-      showToast(`Renamed ${project.name} to ${updated.name}`)
-      onRenamed?.(updated)
-      onClose()
-    },
+  const rename = useRenameProject(project, (updated) => {
+    onRenamed?.(updated)
+    onClose()
   })
-  const error = rename.error instanceof Error ? rename.error.message : rename.error ? String(rename.error) : null
-  const trimmed = name.trim()
-  const folder = folderName(project.path)
-  const parent = project.path.slice(0, project.path.length - folder.length)
-  // Offered only when the folder already tracks the name AND the new name would leave it behind.
-  // Built-in Home never offers to rename `$HOME` itself.
-  const offerFolder = !project.builtin && folder === project.name && trimmed.length > 0 && trimmed !== folder
-  const slug = slugify(trimmed)
+  const { error } = rename
 
   return (
     <Dialog
       open
-      onOpenChange={(open) => { if (!open && !rename.isPending) onClose() }}
+      onOpenChange={(open) => { if (!open && !rename.pending) onClose() }}
       title={`Rename ${project.name}`}
       className={`w-[440px] max-w-[92vw] ${PHONE_DIALOG}`}
       // The field, selected, so typing replaces the name — the header's Close button is what Radix
@@ -252,11 +326,11 @@ function RenameProjectDialog({
           type="submit"
           form="rename-project"
           data-dialog-default
-          disabled={rename.isPending || trimmed.length === 0}
+          disabled={rename.pending || rename.trimmed.length === 0}
           className={`flex items-center gap-1.5 rounded-md border border-accent-fill bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-on-accent outline-none hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60 disabled:opacity-50 ${PHONE_BUTTON}`}
         >
-          {rename.isPending && <Loader2 size={12} className="animate-spin" />}
-          {offerFolder && renameDirectory ? "Rename project and folder" : "Rename project"}
+          {rename.pending && <Loader2 size={12} className="animate-spin" />}
+          {renameLabel(rename)}
         </button>
       }
     >
@@ -264,46 +338,35 @@ function RenameProjectDialog({
         id="rename-project"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!rename.isPending && trimmed.length > 0) rename.mutate()
+          rename.submit()
         }}
         className={`flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted ${PHONE_BODY}`}
       >
         <input
           ref={inputRef}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          spellCheck={false}
-          // A name, typed over a selection: a phone's keyboard must not capitalize its first letter or
-          // "correct" it into a word.
-          autoCapitalize="off"
-          autoCorrect="off"
-          autoComplete="off"
-          enterKeyHint="done"
-          aria-label="Project name"
+          value={rename.name}
+          onChange={(event) => rename.setName(event.target.value)}
+          {...NAME_FIELD_PROPS}
           className={`w-full rounded-md border bg-bg px-2.5 py-2 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-accent-60 phone:min-h-[44px] phone:text-[16px] ${
             error ? "border-danger-fill/60" : "border-border-strong"
           }`}
         />
         <p>
-          Its address becomes{" "}
-          <span className="font-mono text-[11.5px] phone:text-[13px] text-fg/80">/project/{slug}</span>
-          {slug !== project.slug ? <> — links to <span className="font-mono text-[11.5px] phone:text-[13px]">/project/{project.slug}</span> stop working.</> : "."}
+          <RenameAddress project={project} slug={rename.slug} />
         </p>
-        {offerFolder ? (
+        {rename.offerFolder ? (
           <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
             <input
               type="checkbox"
-              checked={renameDirectory}
-              onChange={(event) => setRenameDirectory(event.target.checked)}
+              checked={rename.renameDirectory}
+              onChange={(event) => rename.setRenameDirectory(event.target.checked)}
               // Same cap-band correction as the remove dialog's checkbox — see the readings there.
               className="mt-[3px] accent-[var(--color-accent)]"
             />
             <span className="flex flex-col gap-0.5">
-              <span>Also rename the folder</span>
+              <span>{RENAME_FOLDER_LABEL}</span>
               <span className="text-[11.5px] text-muted-80 phone:text-[13px]">
-                {renameDirectory
-                  ? <><span className="font-mono text-[11px] phone:text-[12.5px]">{shortPath(project.path, home)}</span> becomes <span className="font-mono text-[11px] phone:text-[12.5px]">{shortPath(parent + trimmed, home)}</span>. Running workers keep going.</>
-                  : "Left off, the folder keeps its name and only what Frizz calls it changes."}
+                <RenameFolderHint project={project} home={home} rename={rename} />
               </span>
             </span>
           </label>
@@ -365,6 +428,8 @@ export function useRemoveProject(project: ProjectCard, onRemoved?: () => void) {
     },
   }
 }
+
+export type RemoveProject = ReturnType<typeof useRemoveProject>
 
 /** The desktop's confirmation: the rail's and the dropdown's "Remove project…". */
 function RemoveProjectDialog({

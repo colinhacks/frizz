@@ -69,6 +69,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/phoneTabReload.e2e.test.ts",
   "packages/web/src/components/mobileLandscapeShell.e2e.test.ts",
   "packages/web/src/components/mobileUpdate.e2e.test.ts",
+  "packages/web/src/components/usageCard.e2e.test.ts",
   "packages/web/src/components/threadSurfaceFileDrop.e2e.test.ts",
   "packages/web/src/components/pageFrame.e2e.test.ts",
   "packages/web/src/components/pinnedBandReorder.e2e.test.ts",
@@ -83,6 +84,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/pageLockUnderSheets.e2e.test.ts",
   "packages/web/src/components/projectGridReorder.e2e.test.ts",
   "packages/web/src/components/transcriptComments.e2e.test.ts",
+  "packages/web/src/components/diffComments.e2e.test.ts",
   "packages/web/src/components/touchReturn.e2e.test.ts",
   "packages/web/src/components/dispatchedPromptFirst.e2e.test.ts",
   "packages/web/src/components/openLanding.e2e.test.ts",
@@ -92,6 +94,8 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/phoneLongPressSelection.e2e.test.ts",
   "packages/web/src/components/phoneProjectHeader.e2e.test.ts",
   "packages/web/src/components/phoneProjectRemove.e2e.test.ts",
+  "packages/web/src/components/phoneProjectRename.e2e.test.ts",
+  "packages/web/src/components/phoneFocusInTap.e2e.test.ts",
   // And a BUILT bundle behind it (`adhoc-stack.mjs --prod`): the policy it checks is not sent by a vite.
   "packages/web/src/components/documentPolicy.e2e.test.ts",
 ];

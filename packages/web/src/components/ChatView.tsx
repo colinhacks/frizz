@@ -37,7 +37,7 @@ import { FrizzWake } from "./FrizzWake.tsx"
 import { LinkifiedText } from "./LinkifiedText.tsx"
 import { parseSentContext, splitProseByTokens, tokenLabel, type SentContextItem } from "../lib/composerContext.ts"
 import { parseSentComments } from "../lib/transcriptComments.ts"
-import { SentCommentsList } from "./TranscriptComments.tsx"
+import { DiffCommentScope, SentCommentsList, useOpensForDiffComments } from "./TranscriptComments.tsx"
 import { AnswersCard } from "./AnswersCard.tsx"
 import { StepsReportCard } from "./AwaitingSteps.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
@@ -52,7 +52,7 @@ import { questionNeedsMachine } from "../lib/registeredQuestion.ts"
 import { PhoneAnswerBar, PhoneQuestionsContext, type PhoneQuestions } from "./PhoneQuestionCards.tsx"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
-import { limitResumeClock } from "../lib/activityTime.ts"
+import { limitResumeWhen, limitWindowName } from "../lib/stopReason.ts"
 import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
@@ -3116,6 +3116,9 @@ const FOLD_PROBE: ChatMessage = { role: "user", wake: true, text: "", tools: [],
 
 function MinimalToolActivity({ tools, at }: { tools: CollapsedTool[]; at?: string }) {
   const [expanded, setExpanded] = useState(false)
+  // An Edit card in here holding a pending comment on its lines opens the fold, so the card can open too.
+  const edits = useMemo(() => tools.flatMap((t) => t.edits ?? []), [tools])
+  useOpensForDiffComments(edits, () => setExpanded(true))
   const cardsId = useId()
   const total = tools.reduce((n, t) => n + t.count, 0)
   const label = settledToolActivityLabel(total, editedFileCount(tools))
@@ -4981,13 +4984,16 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // No gap on the container — between-block spacing is entirely the explicit VSpace elements.
   // `data-frizz-msg` stamps this root with the message's own `sourceId`: a stable per-message handle for
   // an inspector or an e2e selector, distinct from the pagination-anchor attribute (see the anchor test).
-  // `data-commentable` says its prose takes inline comments (TranscriptComments), which anchor on that id.
+  // `data-commentable` says its prose takes inline comments (TranscriptComments), which anchor on that id,
+  // and DiffCommentScope keys its edits so the lines of its Edit cards take them too.
   return (
     <div data-frizz-msg={m.sourceId} data-commentable="" className="flex flex-col text-[13px] min-w-0">
-      {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
-      {answerSheetOpen && answering && askBlocks.length > 0 ? (
-        <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
-      ) : null}
+      <DiffCommentScope sourceId={m.sourceId} tools={m.tools} parts={m.parts}>
+        {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
+        {answerSheetOpen && answering && askBlocks.length > 0 ? (
+          <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
+        ) : null}
+      </DiffCommentScope>
     </div>
   )
 }
@@ -5420,9 +5426,9 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
   // Only Claude and Codex report a limit window Frizz can read; an ACP agent's limits stay inside its
   // own CLI, so a pause attributed to one is labelled generically rather than crashing on the lookup.
   const label = pause.backend === "acp" ? "The agent" : pause.backend === "opencode" ? "OpenCode" : pause.backend === "antigravity" ? "Antigravity" : PROVIDER_LABEL[pause.backend]
-  // The window is keyed "session", but it is labelled the way the provider's line above the card names
-  // it: Claude Code calls it the "5-hour limit" since 2.1.312 ("session limit" before).
-  const which = pause.window === "weekly" ? "weekly limit" : pause.window === "session" ? "5-hour limit" : "usage limit"
+  // The window and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
+  const which = limitWindowName(pause.window)
+  const when = limitResumeWhen(pause)
   const [continuing, setContinuing] = useState(false)
   const queryClient = useQueryClient()
   // "Continue now" is a manual override of the auto-resume — a turn-starting action exactly like a
@@ -5446,11 +5452,7 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
           card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
           card says only what THAT line cannot: what frizz is going to do about it. */}
       <span className={CARD_BODY}>
-        {pause.autoResume
-          ? pause.resumesAt
-            ? `Continuing automatically at ${limitResumeClock(pause.resumesAt)}.`
-            : "Continuing automatically once the window resets."
-          : "Continue it whenever you have capacity again."}
+        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
       </span>
       <CardActions>
         <button

@@ -100,6 +100,13 @@ export interface FrizzSupervisorStatus {
    * "Sign out this device" row (see api/signOut.ts).
    */
   remoteSession?: boolean
+  /**
+   * The launcher looks for a newer version on request (POST /_frizz/control/check-update), which is what
+   * "Check for updates" calls. Sent only when true.
+   */
+  checkUpdate?: boolean
+  /** When the launcher last finished looking for a newer version (epoch ms). Absent until it has. */
+  updateCheckedAt?: number
   /** How a remote visitor names the machine Frizz runs on, for the copy that sends them back to it. */
   remoteHost?: string
   /** What this session may do, sent beside `remoteSession`. Absent means full control: useReadAndAnswerHost. */
@@ -377,6 +384,22 @@ export async function requestFrizzOpenNow(fetcher: typeof fetch = fetch): Promis
   } catch {
     return { ok: false, message: "The launcher did not answer." }
   }
+}
+
+/**
+ * "Check for updates": the launcher looks for a newer version now, and answers with the status that look
+ * produced. Throws with the launcher's reason when it could not look (npm unreachable, an older launcher).
+ */
+export async function requestFrizzUpdateCheck(fetcher: typeof fetch = fetch): Promise<FrizzSupervisorStatus> {
+  let response: Response
+  try {
+    response = await fetcher("/_frizz/control/check-update", { method: "POST", headers: { "cache-control": "no-store" } })
+  } catch {
+    throw new Error("Frizz did not answer")
+  }
+  const body = await response.json().catch(() => null) as (Partial<FrizzSupervisorStatus> & { error?: string }) | null
+  if (!response.ok || body?.protocol !== 1 || !body.state) throw new Error(body?.error ?? `The check failed (${response.status})`)
+  return body as FrizzSupervisorStatus
 }
 
 /** Restarts the currently promoted artifact through any protocol-compatible supervisor. */

@@ -6,7 +6,7 @@ import { useCopyCode, useGithubSignIn } from "./GithubAccountField.tsx"
 // THE SHEET the GitHub button opens while Frizz is signed out: one short job, so one column. Read the
 // code, click once, wait. Picked from a mockup sheet with the maintainer on 2026-11-05, replacing a
 // paragraph, a bordered box and a footnote that all read at one weight. Settings keeps its own compact
-// row (GithubAccountField), since there the sign-in is one setting among many.
+// row (GithubAccountRow), since there the sign-in is one setting among many.
 //
 // It stays open until the sign-in lands, when GithubPickerModal swaps it for the picker in place. Cancel
 // withdraws the code and closes it; Escape and the scrim only close it, so a code being entered on GitHub

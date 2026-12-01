@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, limitModelSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
+import { awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
@@ -1464,6 +1464,13 @@ export interface SchedulerDeps {
   // limit message's own text can't say (every weekly limit, since its clock carries no date). Absent
   // in tests that exercise the text path; a read that throws is treated as indeterminate.
   readQuota?: () => Promise<QuotaSnapshot>
+  // The operator's account helper (account-helper.ts), when one is configured: the switch to another
+  // account it made after a fault, and the background request for one. Absent in tests that do not
+  // exercise it, and on a machine with no helper, where every limit waits out its window as before.
+  accountHandover?: {
+    switchedSince(backend: "claude" | "codex", fault: LimitFault): { atMs: number } | undefined
+    requestHandover(backend: "claude" | "codex", fault: LimitFault): boolean
+  }
   codexTurnLiveness?: (slug: string, sessionId: string) => { bridgeTurn: boolean; providerError?: ProviderError } | undefined
   fetchPr?: (ref: PrRef) => Promise<PrStatus | undefined>
   // Tests may keep injecting the historical bare array/undefined result. Production uses the
@@ -2159,6 +2166,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
   }
 
+  // Each thread a switch resumed, keyed to that switch. A switch answers a later fault on the wall it
+  // left, but only once per thread: a thread it already resumed is on the new account, so a second fault
+  // there is that account's own wall (two accounts that reset at the same minute), and asks again.
+  const resumedBySwitch = new Map<string, number>()
+
   async function evalLimits(nowMs: number): Promise<void> {
     const candidates = limitCandidates(nowMs)
     if (candidates.length === 0) return
@@ -2178,23 +2190,52 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const fenceId = limitFenceId(c.fault)
       const deliveryId = wakeDeliveryId(c.slug, c.sessionId, fenceId)
       if (outbox.get(deliveryId)) continue // this interruption already has its one wake
+      // THE ACCOUNT HELPER COMES FIRST. A switch made after this thread hit its wall answers that wall:
+      // the wall belonged to the account the helper left, and the resume forks a fresh process
+      // (needsFreshProcessForLimit), which signs in as whichever account is active now. Read before
+      // limitRecovered, whose headroom trigger would otherwise see the NEW account's room and resume
+      // the thread under a "has reset" line that is not true. A fault AFTER the switch on the wall it left
+      // is answered too: that process was still signed in as the old account when it hit the wall.
+      //
+      // Only a thread Frizz may restart can move: the switch reaches a fresh process and nothing else, the
+      // same fail-closed reading modelFallbackFor makes. Such a thread neither asks nor is answered.
+      const movable = deps.accountHandover !== undefined && !mayHaveLiveBackgroundWork(deps.tailer.get(c.slug))
+      const answering = movable ? deps.accountHandover?.switchedSince(c.backend, c.fault) : undefined
+      const switched = answering && resumedBySwitch.get(c.slug) !== answering.atMs ? answering : undefined
       // A model-scoped cap the thread can simply step down from needs no recovery at all — the account
       // is not out of capacity, this model is. Everything else waits for its window.
-      const fallback = modelFallbackFor(c)
-      // The awaited live request may have STARTED after this tick's original clock sample. Compare
-      // its freshness against the current clock, or valid post-tick evidence reads as future data.
-      if (!fallback && limitRecovered(c, quota, now()) !== true) continue
+      const fallback = switched ? undefined : modelFallbackFor(c)
+      if (!switched) {
+        // Still walled off: ask the helper for another account. For a capped model that comes BEFORE the
+        // step-down, since a handover keeps the thread on the model it chose; while the answer is coming
+        // the thread is held and the next tick reads it. With no helper configured nothing is asked, and
+        // both paths are exactly what they were without one.
+        if (fallback) {
+          if (movable && deps.accountHandover?.requestHandover(c.backend, c.fault)) continue
+        } else if (limitRecovered(c, quota, now()) !== true) {
+          // (limitRecovered compares against the current clock: the awaited live request may have
+          // STARTED after this tick's original clock sample, and valid post-tick evidence must not read
+          // as future data.)
+          if (movable) deps.accountHandover?.requestHandover(c.backend, c.fault)
+          continue
+        }
+      }
       // Persist the new pair BEFORE the wake is enqueued: the delivery forks `claude` from this row, so
       // a wake that raced ahead of the write would restart the thread on the model that just capped.
       if (fallback) deps.storage.setProfile(c.slug, fallback.model, fallback.effort)
+      if (switched) resumedBySwitch.set(c.slug, switched.atMs)
       const item = outbox.enqueue({
         id: deliveryId,
         slug: c.slug,
         sessionId: c.sessionId,
         fenceId,
-        hintKey: fallback ? `${LIMIT_HINT_PREFIX}model-switch` : `${LIMIT_HINT_PREFIX}${c.fault.window}`,
-        message: fallback ? limitModelSwitchSteer(fallback.capped, fallback.label) : limitResumeSteer(c.fault.window),
-        reason: fallback
+        hintKey: switched ? `${LIMIT_HINT_PREFIX}account-switch` : fallback ? `${LIMIT_HINT_PREFIX}model-switch` : `${LIMIT_HINT_PREFIX}${c.fault.window}`,
+        message: switched
+          ? limitAccountSwitchSteer(c.fault.window)
+          : fallback ? limitModelSwitchSteer(fallback.capped, fallback.label) : limitResumeSteer(c.fault.window),
+        reason: switched
+          ? `${c.fault.window} limit — the account helper switched accounts (interrupted ${c.fault.at})`
+          : fallback
           ? `${fallback.capped} limit — restarting on ${fallback.label} (interrupted ${c.fault.at})`
           : c.backend === "codex" ? `Codex capacity recovered (interrupted ${c.fault.at})`
           : `${c.fault.window} usage limit reset (interrupted ${c.fault.at})`,
@@ -5679,7 +5720,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       let codexCapacity = true
       const row = deps.storage.getSession(item.slug)
-      if (isLimitFenceId(item.fenceId) && row?.backend === "codex") {
+      // An account switch is its own evidence of capacity: the reading this rechecks belongs to whichever
+      // account the last quota read saw, which can still be the one the helper just left.
+      if (isLimitFenceId(item.fenceId) && row?.backend === "codex" && item.hintKey !== `${LIMIT_HINT_PREFIX}account-switch`) {
         const fault = limitTelemetry(row)?.limitFault
         try {
           const recovery = fault && codexLimitRecovery(fault, (await deps.readQuota?.())?.codex, now())

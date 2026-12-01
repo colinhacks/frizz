@@ -11,7 +11,7 @@ function client(options: { quota?: boolean; backend?: "claude" | "codex" | "acp"
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (options.quota !== false) {
     queries.setQueryData(["quota"], {
-      claude: { status: "ok", planType: "max", windows: [{ key: "5h", label: "5h", usedPercent: 17 }, { key: "weekly-fable", label: "Fable wk", usedPercent: 90 }] },
+      claude: { status: "ok", planType: "max", windows: [{ key: "5h", label: "5h", usedPercent: 17 }, { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 90 }] },
       codex: { status: "ok", planType: "pro", windows: [{ key: "5h", label: "5h", usedPercent: 41 }] },
     })
     queries.setQueryData(["authStatus"], { claude: "authed", codex: "authed", emails: {} })
