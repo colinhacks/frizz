@@ -556,6 +556,11 @@ function onTranscriptControl(event: Event): boolean {
 // during it should win the moment it ends.
 const ANCHOR_RESTORE_MS = 250
 
+// The warm-up's pace: how many never-measured rows above the reader it mounts at a time, and how long it
+// waits between batches (see the warm-up effect in VirtualizedThreadTranscript).
+const WARM_BATCH = 4
+const WARM_STEP_MS = 120
+
 // How long the landing a thread at rest opens on (lib/openLanding) holds its place while the rows around it
 // measure (see VirtualizedThreadTranscript's initial scroll). A cold open measures every row from its
 // estimate, and markdown, code and images keep settling for several frames after mount.
@@ -1251,6 +1256,8 @@ function VirtualizedThreadTranscript({
   // from the first render until the initial-scroll effect below lets go. State, because the virtualizer
   // reads it as an option. A thread that goes back to its tail is not held.
   const [opening, setOpening] = useState(() => openAtRest && rememberedPlace()?.kind !== "tail")
+  // Rows above the reader mounted only to be measured (see the warm-up effect below).
+  const [warmKeys, setWarmKeys] = useState<readonly string[]>([])
   const estimateRow = (index: number) => {
     const row = rows[index]
     if (!row) return 80
@@ -1295,6 +1302,7 @@ function VirtualizedThreadTranscript({
     // the reader's eye before that commit paints — instead of a frame of the wrong page, or of nothing.
     // A live trim can take the anchored row in that same commit, so the first row under it that is left,
     // which the head-trim restore anchors on instead, is the one kept.
+    // The rows being measured ahead of the reader (warmKeys, below) are mounted the same way.
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range)
       const pending = claimRef.current?.prepend
@@ -1303,9 +1311,13 @@ function VirtualizedThreadTranscript({
         anchor = rows.findIndex((row) => row.key === key)
         if (anchor >= 0) break
       }
-      if (anchor < 0) return indexes
       const extra: number[] = []
-      for (let i = Math.max(0, anchor - 2); i <= Math.min(rows.length - 1, anchor + 24); i++) extra.push(i)
+      if (anchor >= 0) for (let i = Math.max(0, anchor - 2); i <= Math.min(rows.length - 1, anchor + 24); i++) extra.push(i)
+      for (const key of warmKeys) {
+        const index = rows.findIndex((row) => row.key === key)
+        if (index >= 0) extra.push(index)
+      }
+      if (extra.length === 0) return indexes
       return [...new Set([...indexes, ...extra])].sort((a, b) => a - b)
     },
     paddingStart: TRANSCRIPT_PAD_PX,
@@ -1330,7 +1342,12 @@ function VirtualizedThreadTranscript({
     // its first commit, when its rows are still estimates shorter than the pane. So the first measuring
     // pass walked a thread that had just opened at its top down to its tail (0 to 480 of 484px on a stack,
     // 2026-11-18), a frame before the landing could put it back. No offset is within -1 of the end.
-    scrollEndThreshold: opening ? -1 : TAIL_FOLLOW_PX,
+    // …AND WHILE THE WARM-UP HAS ROWS MOUNTED (warmKeys). A reader on the tail is pinned there by
+    // syncTailFollow, which writes after the commit that resizes the content box. The library's own
+    // keep-at-end writes land before it, against the old box, and a batch of warm rows measuring both
+    // shorter and taller than their estimates clamped them unevenly: a reader resting on the tail was left
+    // 61px above it, and tail-follow then read them as having scrolled away (2026-12-01).
+    scrollEndThreshold: opening || warmKeys.length > 0 ? -1 : TAIL_FOLLOW_PX,
     // THE SWALLOWED WHEEL NOTCH — why scrolling back through a long thread stutters.
     //
     // A row above the reader that has never been measured mounts at its ESTIMATE and then corrects to
@@ -1355,6 +1372,44 @@ function VirtualizedThreadTranscript({
       element.scrollTo({ top: adjustments === undefined ? offset : element.scrollTop + adjustments, behavior })
     },
   })
+  // THE WARM-UP'S CORRECTIONS ARE WRITTEN AT ONCE (see the warm-up effect below). The library's own
+  // adjustment would defer them on iOS whenever ANY scroll event ran in the last 150ms, its own writes
+  // included (virtual-core 3.17.5; TanStack/virtual#1318 narrowed that to touch later), and a deferred
+  // correction lands after paint: the rows under the reader move by the whole difference and move back.
+  // A warm row is only ever mounted with no finger down, so the write the library withholds to protect a
+  // touch protects nothing here. It is recorded here and written by the layout effect after the measuring
+  // pass, on the commit that draws the rows at their new sizes: written from this callback, it would land
+  // before that commit, so the rows under the reader would be drawn one frame in the wrong place, and near
+  // the bottom the old, shorter content box would clamp it. Every other row keeps the library's default
+  // rule, restated exactly: adjust for a row above the offset on its first measurement, and on a
+  // re-measurement unless the reader is scrolling up.
+  const warmedRef = useRef(new Set<string>())
+  const warmShiftRef = useRef(0)
+  const fingerDownRef = useRef(false)
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
+    const library = instance as unknown as {
+      getScrollOffset: () => number
+      scrollAdjustments: number
+      getVirtualDistanceFromEnd: () => number
+      scrollState: { behavior?: string } | null
+    }
+    if (item.start >= library.getScrollOffset() + library.scrollAdjustments) return false
+    const first = !instance.itemSizeCache.has(item.key)
+    // A READER ON THE TAIL IS TAIL-FOLLOW'S. syncTailFollow pins them to the bottom on the commit that
+    // grows or shrinks the content, so a warm row there is not corrected at all: a correction written
+    // after the pin moved them up by the difference, and the next scroll event, at an unchanged height,
+    // read that as the reader scrolling away (123-186px above the tail under "Jump to latest",
+    // jumpToLatestMomentum.e2e.test.ts). The library's own keep-at-end path (`wasAtEnd` in resizeItem,
+    // restated here) ignores this answer, which is why scrollEndThreshold is -1 while warm rows are
+    // mounted; this guard is for any warm row measured after the threshold came back.
+    const libraryAtEnd = instance.options.anchorTo === "end" && library.scrollState?.behavior !== "smooth"
+      && library.getVirtualDistanceFromEnd() <= instance.options.scrollEndThreshold
+    if (first && !libraryAtEnd && !fingerDownRef.current && warmedRef.current.has(String(item.key))) {
+      if (!followingTailRef.current) warmShiftRef.current += delta
+      return false
+    }
+    return first || instance.scrollDirection !== "backward"
+  }
   const [atEnd, setAtEnd] = useState(true)
   // Tail-follow state, in refs because syncTailFollow runs from layout/observer/listener callbacks that
   // must read CURRENT values, not ones closed over from the render that scheduled them.
@@ -1987,6 +2042,19 @@ function VirtualizedThreadTranscript({
   // paint, so a place taken against their estimates is off by the time the frame is drawn.
   useLayoutEffect(() => { claimRef.current?.onCommit?.() })
 
+  // THE WARM-UP'S CORRECTION, once the rows are drawn at the sizes it corrects for (see
+  // shouldAdjustScrollPositionOnItemSizeChange): the content box is the virtualizer's total size only on
+  // the commit that re-rendered after the measurement.
+  useLayoutEffect(() => {
+    const shift = warmShiftRef.current
+    const scroller = transcriptRef.current
+    const content = contentRef.current
+    if (shift === 0 || !scroller || !content) return
+    if (Math.abs(parseFloat(content.style.height) - virtualizer.getTotalSize()) > 0.5) return
+    warmShiftRef.current = 0
+    scroller.scrollTop += shift
+  })
+
   // THE PREPEND RESTORE: "load earlier" put a page above the reader, so put the row they were reading
   // back where it was. On EVERY commit while one is pending, and declared after the measuring pass
   // above, because that pass resizes the new rows and re-renders before paint — an alignment made in
@@ -2133,6 +2201,62 @@ function VirtualizedThreadTranscript({
       scroller.removeEventListener("keydown", markKeyboardIntent)
     }
   }, [hasEarlier, loadingEarlier, readPrependAnchor, requestEarlier, syncTailFollow, transcriptRef, windowStart])
+
+  // THE ROWS ABOVE THE READER ARE MEASURED BEFORE THE READER GETS TO THEM. A row that has never been
+  // mounted sits at its estimate, and the first time it mounts it corrects to its real height, routinely
+  // hundreds of pixels off. Above the reader that correction has to be paid back as a scroll write, and
+  // on iOS a write is ignored while a finger is down (TanStack/virtual#1307), so the library defers it to
+  // the end of the gesture: the content moves under the finger by the whole difference, then moves back.
+  // Measured 2026-12-01 on a phone-width thread opened at its tail: one row estimated at 108px measured
+  // 664px, and the first scroll up jumped the content 555px. So while nothing is moving the scroller — no
+  // finger down, no scroll in flight, no gesture in its window, no hold claiming it — mount the rows above
+  // the reader that have never been measured, a few at a time, nearest first. Their corrections are then
+  // written at once, before the frame paints, and the reader's later scroll finds every row at its real
+  // height. Rows the reader passed have been measured already, and rows below never move what they see.
+  // Its rows' corrections are written by shouldAdjustScrollPositionOnItemSizeChange, above.
+  useEffect(() => {
+    const scroller = transcriptRef.current
+    if (!scroller) return
+    const down = () => { fingerDownRef.current = true }
+    const up = () => { fingerDownRef.current = false }
+    let timer = 0
+    const step = () => {
+      timer = window.setTimeout(step, WARM_STEP_MS)
+      if (!aliveRef.current || fingerDownRef.current || virtualizer.isScrolling || claimRef.current !== null
+        || performance.now() < readerScrollUntilRef.current) return
+      const current = rowsRef.current
+      const next: string[] = []
+      for (let i = Math.min(virtualizer.range?.startIndex ?? 0, current.length) - 1; i >= 0 && next.length < WARM_BATCH; i--) {
+        const key = current[i].key
+        // A row the warm-up mounted once is never asked for again: one whose height matched its estimate
+        // never enters the library's size cache, and would otherwise be mounted on every step.
+        if (virtualizer.itemSizeCache.has(key) || warmedRef.current.has(key)) continue
+        next.push(key)
+        warmedRef.current.add(key)
+      }
+      setWarmKeys((was) => (was.length === 0 && next.length === 0 ? was : next))
+      // Nothing left above the reader: rest until a scroll can have uncovered more.
+      if (next.length === 0) {
+        clearTimeout(timer)
+        timer = 0
+      }
+    }
+    const wake = () => {
+      if (!timer) timer = window.setTimeout(step, WARM_STEP_MS)
+    }
+    scroller.addEventListener("touchstart", down, { passive: true })
+    scroller.addEventListener("touchend", up, { passive: true })
+    scroller.addEventListener("touchcancel", up, { passive: true })
+    scroller.addEventListener("scroll", wake, { passive: true })
+    wake()
+    return () => {
+      clearTimeout(timer)
+      scroller.removeEventListener("touchstart", down)
+      scroller.removeEventListener("touchend", up)
+      scroller.removeEventListener("touchcancel", up)
+      scroller.removeEventListener("scroll", wake)
+    }
+  }, [rows, transcriptRef, virtualizer])
 
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
