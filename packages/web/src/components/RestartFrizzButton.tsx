@@ -12,6 +12,7 @@ import {
   requestFrizzUpdateRestart,
   restartFailureCopy,
   restartFailureOutcome,
+  shouldReloadForNewBuild,
   UPDATE_RESTART_FROM_VERSION,
   type RestartFailureOutcome,
   frizzBuildIdentity,
@@ -496,9 +497,43 @@ const updateSession = proxy<{
   // failure. Keyed on the text, a repeat of the same reason stays closed and a new reason re-opens.
   dismissed?: string
   // Set at click, with the version that was running THEN: a later "failed" is read against it to
-  // tell "the old launcher gave up" from "the new version came up and failed" (finding 11).
-  requested: { version?: string } | null
+  // tell "the old launcher gave up" from "the new version came up and failed" (finding 11). `update`
+  // says the click asked for an update rather than a plain restart, so the label stays "Updating…"
+  // once the new build answers that there is nothing newer.
+  requested: { version?: string; update: boolean } | null
 }>({ busy: false, requested: null })
+
+/**
+ * IS AN UPDATE UNDER WAY FOR THIS PAGE? From the click until a failure is reported, the attempt ends
+ * with this page's build still serving, or the page reloads onto the new build (2026-12-01, #128). The
+ * POST resolving was the end of `busy`, but it is the start of the update: until a poll carried the
+ * launcher's prepare view, the control fell back to "Update Frizz" for a beat, and once the new build
+ * answered "ready" it read "Frizz is up to date" on the old page until the reload landed (seen on a
+ * phone, where the reload takes a second or more).
+ *
+ * Every clause is the launcher's word or a fact PageFrame acts on, so the label cannot outlast or
+ * undercut it: the POST in the air; the attempt PageFrame holds against the poll (ended by
+ * api/restart.ts answerSettles); the successor booting under the overlay; and, in EVERY open tab, a
+ * "ready" the launcher stamps `preparing` (it does for as long as any tab's update runs) or one from a
+ * build other than the one that served this page, which is the answer PageFrame reloads on
+ * (shouldReloadForNewBuild). A plain "ready" from this page's own build is the old version still
+ * serving, and offers the update again.
+ */
+export function updateInFlight(input: {
+  busy: boolean
+  /** This page clicked Update and has not seen a failure since. */
+  requested: boolean
+  failed: boolean
+  attemptPending: boolean
+  status: FrizzSupervisorStatus | null
+  /** The build this page was served by (store.servedBuild). */
+  servedBuild: string | null
+}): boolean {
+  if (input.busy) return true
+  if (input.failed) return false
+  if (input.status?.preparing === true || shouldReloadForNewBuild(input.servedBuild, input.status)) return true
+  return input.requested && (input.attemptPending || input.status?.state === "restarting")
+}
 
 /**
  * The update control's state and its one verb, shared by the desktop status-row button below and the
@@ -513,7 +548,7 @@ const updateSession = proxy<{
  */
 export function useUpdateRestart() {
   const snap = useSnapshot(store)
-  const { busy, error, dismissed, requested } = useSnapshot(updateSession)
+  const { busy: posting, error, dismissed, requested } = useSnapshot(updateSession)
 
   // Read straight off the shared supervisor poll (api/supervisorStatus.ts) rather than a private probe
   // copied into local state on mount. Two things follow. This control no longer contributes one of the
@@ -542,6 +577,14 @@ export function useUpdateRestart() {
   const outcome: RestartFailureOutcome = !error && reported && requested
     ? restartFailureOutcome(requested.version, { version: status?.version })
     : PREVIOUS_KEPT
+  const busy = updateInFlight({
+    busy: posting,
+    requested: requested !== null,
+    failed: failure !== undefined,
+    attemptPending: snap.controlPlaneRestartAttempt !== null,
+    status,
+    servedBuild: snap.servedBuild,
+  })
 
   // Greyed once it says the running version is the newest. A click in flight or a failure on screen
   // keeps the control live, so the answer that flips `updateAvailable` cannot grey out the spinner or
@@ -550,7 +593,7 @@ export function useUpdateRestart() {
 
   const updateAndRestart = async () => {
     if (busy || current || preparing) return
-    const from = { version: status?.version }
+    const from = { version: status?.version, update: updateAvailable }
     updateSession.requested = from
     updateSession.busy = true
     updateSession.error = undefined
@@ -617,7 +660,10 @@ export function useUpdateRestart() {
   return {
     /** Nothing to show until a supervisor has affirmatively answered — an unreachable one and a poll that has not landed yet read the same. */
     visible: canRestart(status),
-    update: updateAvailable,
+    // Still an update while one is in flight: the new build's "ready" says there is nothing newer, and
+    // the row would read "Restarting…" until the reload landed. A tab that did not click is in flight
+    // only because a new build answered, which is an update too.
+    update: updateAvailable || (busy && requested?.update !== false),
     busy,
     current,
     version: versions.version,

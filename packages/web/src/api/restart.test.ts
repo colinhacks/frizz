@@ -242,7 +242,9 @@ test("after the ack a ready (preparing) answer keeps the guard; restarting or fa
   const acked: ControlPlane = { state: "restarting", message: null, attempt: { startedAt: CLICK, ackedAt: ACK } }
   // The launcher deliberately reports "ready" through the prepare phase — the old child is untouched.
   assert.equal(nextControlPlane(acked, answer("ready", ACK + 10, { preparing: true })), acked)
-  assert.equal(nextControlPlane(acked, answer("ready", ACK + 10)), acked, "with or without the stamp")
+  // Without the stamp no update is running any more: a launcher started again on the same build after
+  // dying mid-update. That ends the attempt, or the control read "Updating…" until a manual reload.
+  assert.deepEqual(nextControlPlane(acked, answer("ready", ACK + 10)), { state: "ready", message: null, attempt: null })
   // A "failed" whose request started before the ack still cannot speak, even after the ack has landed.
   assert.equal(nextControlPlane(acked, answer("failed", ACK - 1)), acked)
   // The same millisecond as the ack counts: the wake the ack dispatches refetches within it.
@@ -290,16 +292,16 @@ test("retrying from failed with an old poll in flight never reloads onto the old
 test("a post-ack ready naming a different build settles the attempt; the same build's ready does not", () => {
   const attempt = { startedAt: 1_000, ackedAt: 1_500, build: "npm:frizz@0.12.12" }
   const pending = { state: "restarting" as const, message: null, attempt }
-  const same = { state: "ready" as const, message: undefined, requestedAt: 1_600, artifactDigest: "npm:frizz@0.12.12", version: "0.12.12" }
+  const same = { state: "ready" as const, message: undefined, requestedAt: 1_600, artifactDigest: "npm:frizz@0.12.12", version: "0.12.12", preparing: true }
   const successor = { state: "ready" as const, message: undefined, requestedAt: 1_700, artifactDigest: "npm:frizz@0.12.13", version: "0.12.13" }
   assert.equal(nextControlPlane(pending, same), pending)
   assert.deepEqual(nextControlPlane(pending, successor), { state: "ready", message: null, attempt: null })
   // Before the ack even the successor's answer cannot speak for the attempt.
   const unacked = { ...pending, attempt: { ...attempt, ackedAt: null } }
   assert.equal(nextControlPlane(unacked, successor), unacked)
-  // No identity recorded at the click: only a non-ready settles, as before.
+  // No identity recorded at the click: the old launcher's stamped "ready" holds, whatever it names.
   const blind = { ...pending, attempt: { startedAt: 1_000, ackedAt: 1_500 } }
-  assert.equal(nextControlPlane(blind, successor), blind)
+  assert.equal(nextControlPlane(blind, { ...successor, preparing: true }), blind)
 })
 
 // An update that downloads ahead of its restart keeps the old server serving for as long as that takes —

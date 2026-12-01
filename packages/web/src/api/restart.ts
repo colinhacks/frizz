@@ -244,11 +244,12 @@ export function answerFollowsAck(attempt: RestartAttempt, answer: Pick<StampedSu
  * One step of the board's control-plane view, per protocol answer (a null answer is the hold's business,
  * see nextRestartHold). With no attempt pending the answer is simply believed. While one is pending it
  * is held until an answer that FOLLOWS the ack observes the transition — a non-"ready" state — at
- * which point the optimism is server-backed and the attempt is over. A "ready" after the ack is the
- * prepare phase (or a stale read) and keeps the hold; anything requested before the ack, whatever it
- * says, belongs to the world before this attempt and is ignored.
+ * which point the optimism is server-backed and the attempt is over. A "ready" after the ack stamped
+ * `preparing` is the prepare phase and keeps the hold; an unstamped one, or another build's, ends it
+ * (answerSettles). Anything requested before the ack, whatever it says, belongs to the world before
+ * this attempt and is ignored.
  */
-export function nextControlPlane(prev: ControlPlane, answer: Pick<StampedSupervisorStatus, "state" | "message" | "requestedAt" | "artifactDigest" | "version" | "progress">): ControlPlane {
+export function nextControlPlane(prev: ControlPlane, answer: Pick<StampedSupervisorStatus, "state" | "message" | "requestedAt" | "artifactDigest" | "version" | "progress" | "preparing">): ControlPlane {
   // An update DOWNLOADING AHEAD of its restart (2026-11-15): the old server is untouched and serving,
   // and the launcher says so with a "prepare" view. The board is believed "ready" for as long as that
   // lasts — no overlay, writes allowed — while the attempt stays held, so this "ready" can neither
@@ -266,9 +267,17 @@ export function isPreparingUpdate(status: Pick<FrizzSupervisorStatus, "state" | 
   return status?.state === "ready" && status.progress?.kind === "prepare"
 }
 
-/** A post-ack answer speaks for the attempt when it is not "ready", or when it is a different build's "ready". */
-function answerSettles(attempt: RestartAttempt, answer: Pick<StampedSupervisorStatus, "state" | "artifactDigest" | "version">): boolean {
-  if (answer.state !== "ready") return true
+/**
+ * A post-ack answer speaks for the attempt when it is not "ready", when it is a different build's
+ * "ready", or when it is a "ready" WITHOUT the `preparing` stamp. The supervisor stamps every "ready" it
+ * reports while an update is in flight (restart-supervisor.ts status(), in every shell since the server
+ * split), so an unstamped one after the ack says no update is running any more: a launcher that died
+ * mid-update and was started again on the same build, or one that went back. Holding the attempt
+ * against it kept the update control on "Updating…" and the overlay up until a manual reload
+ * (2026-12-01, review of #128).
+ */
+function answerSettles(attempt: RestartAttempt, answer: Pick<StampedSupervisorStatus, "state" | "artifactDigest" | "version" | "preparing">): boolean {
+  if (answer.state !== "ready" || answer.preparing !== true) return true
   const build = answer.artifactDigest ?? answer.version ?? null
   return attempt.build != null && build !== null && build !== attempt.build
 }
