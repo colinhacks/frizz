@@ -21,8 +21,8 @@ import { joinComposerValue, splitComposerValue } from "./imagePaths.ts"
 // differently, a card above it in the same message changed its text) is found again by its words, and
 // a passage that is gone altogether still goes out with its quote.
 //
-// A COMMENT ON THE LINES OF AN EDIT is the same record with a `diff` beside it (maintainer 2026-12-01: click
-// a line number in an Edit card, shift-click for a range, or select code and press ⌘I). `start`/`end` are
+// A COMMENT ON THE LINES OF AN EDIT is the same record with a `diff` beside it (click a line number in an
+// Edit card, shift-click for a range, or select code and press ⌘I). `start`/`end` are
 // then ROW indexes into that edit's rows as the card draws them (DiffBlock), `quote` is the location the
 // send names (`Your edit to <path>, lines 41-43`), and `diff` holds the rows themselves with the file's
 // line numbers. A superset rather than a second kind, on purpose: an older tab with this thread open reads
@@ -172,11 +172,12 @@ function quoted(passage: string): string {
 }
 
 /**
- * Where an edit's commented rows are, as the send names it: `Your edit to <path>, lines 41-43` over rows
- * that add or keep lines, `…, lines 41-43 (old 41-42)` where they also remove some, `…, old lines 41-42`
- * where they only remove, `line`/`old line` for one. With no file numbers (an edit whose record did not
- * say where it was), the path alone: the card's own numbers count from the edit's first line, and sent as
- * file lines they would point at the wrong ones.
+ * Where an edit's commented rows are, as the send names it: `Your edit to <path>, lines 41-43`, the lines
+ * of the file after the edit that the rows add or keep, and `…, old lines 41-42` only where every row is a
+ * removed one, `line`/`old line` for one. A removed row among kept or added ones adds no `old` span: those
+ * numbers name a file that no longer exists, the agent looks for the code where it is now, and the fence
+ * under the location shows the removed rows anyway. With no file numbers (an edit whose record did not say
+ * where it was), the path alone: the card draws no number then either (DiffBlock).
  */
 export function diffLocationLabel(path: string, lines: readonly DiffCommentLine[]): string {
   const at = `Your edit to ${path}`
@@ -184,11 +185,8 @@ export function diffLocationLabel(path: string, lines: readonly DiffCommentLine[
   const news = lines.filter((l) => l.sign !== "-").map((l) => l.newLine)
   if ([...olds, ...news].some((n) => n === undefined) || (!olds.length && !news.length)) return at
   const span = (word: string, ns: number[]) => (ns[0] === ns[ns.length - 1] ? `${word} ${ns[0]}` : `${word}s ${ns[0]}-${ns[ns.length - 1]}`)
-  const removes = lines.some((l) => l.sign === "-")
   if (!news.length) return `${at}, old ${span("line", olds as number[])}`
-  if (!removes) return `${at}, ${span("line", news as number[])}`
-  const old = olds as number[]
-  return `${at}, ${span("line", news as number[])} (old ${old[0] === old[old.length - 1] ? old[0] : `${old[0]}-${old[old.length - 1]}`})`
+  return `${at}, ${span("line", news as number[])}`
 }
 
 /**
@@ -462,7 +460,7 @@ export function messageEdits<E extends EditLike>(message: MessageWithEdits<E>): 
 // names, holding the rows, the newest such edit BEFORE the message that sent them. A comment is written on
 // an edit already in the transcript, never on one after its own send.
 
-const SENT_LOCATION_RE = /^Your edit to (.+?)(?:, (?:old )?lines? [\d-]+(?: \(old [\d-]+\))?)?$/
+const SENT_LOCATION_RE = /^Your edit to (.+?)(?:, (?:old )?lines? \d+(?:-\d+)?)?$/
 
 /** The path a sent comment's location names (as `diffLocationLabel` wrote it), or null for a passage. */
 export function sentEditPath(quote: string): string | null {

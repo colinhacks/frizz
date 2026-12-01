@@ -54,7 +54,7 @@ export function PathLink({ path, className = "", children }: { path: string; cla
 // takes the Comment button and ⌘I as prose does. Each edit's group and each row carry what a comment reads
 // off the page (lib/transcriptComments.ts § anchors on an edit's lines), and a commented row tints itself.
 // Where the edit's record said where it sat in the file (TranscriptEdit.line), the numbers are the file's;
-// elsewhere they count from the edit's first line, as they always have, and a comment sends none.
+// elsewhere the gutter draws none, and a comment sends none.
 export function DiffBlock({ edits, meta }: { edits: TranscriptEdit[]; meta?: React.ReactNode }) {
   const bodyId = useId()
   const file = edits[0].file
@@ -132,10 +132,13 @@ function DiffBody({ hunks, collapsedAfter, line, commenting }: {
     if (gap > 0) rows.push(<Sep key={`s${hi}`} n={gap} />)
     for (const l of h.lines) {
       // The file's numbers: both sides of one edit start on its line, so a row's place on its own side,
-      // counted from that line, is its line in the file before or after the edit.
+      // counted from that line, is its line in the file before or after the edit. Where the record did
+      // not say where the edit was (TranscriptEdit.line unset), the gutter draws NO number: the row's
+      // place inside the snippet reads as a file line and is not one (a Codex patch's hunks are even
+      // concatenated), so a number here is the file's or nothing, and a comment sends the same.
       const oldLine = line !== undefined && l.oldLine !== null ? line + l.oldLine - 1 : undefined
       const newLine = line !== undefined && l.newLine !== null ? line + l.newLine - 1 : undefined
-      const num = l.type === "del" ? (oldLine ?? l.oldLine) : (newLine ?? l.newLine)
+      const num = l.type === "del" ? oldLine : newLine
       const sign = l.type === "add" ? "+" : l.type === "del" ? "-" : " "
       const row = index++
       const pick = gutter?.picked(row)
@@ -159,7 +162,7 @@ function DiffBody({ hunks, collapsedAfter, line, commenting }: {
               {...{ [DIFF_GUTTER_ATTR]: "" }}
               className="frizz-diff-gutter frizz-diff-num"
               tabIndex={gutter.cursor === row ? 0 : -1}
-              aria-label={`Comment on line ${num}`}
+              aria-label={num === undefined ? "Comment on this line" : `Comment on line ${num}`}
               title="Comment on this line · Shift-click to select a range"
               onMouseDown={gutter.onMouseDown}
               onClick={(event) => gutter.onClick(event, row)}

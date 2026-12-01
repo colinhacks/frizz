@@ -1454,10 +1454,12 @@ function capEdit(s: string): string {
 // WHERE A CLAUDE EDIT SAT IN ITS FILE (TranscriptEdit.line), read off the Edit's structured result. Claude
 // Code records `originalFile` (the file before the edit) and `structuredPatch` (the unified hunks of the
 // whole file), and neither ever reaches the client: the file is whole, while the transport caps an edit
-// at EDIT_CAP for a reason. `originalFile` is often null (`contentNotInModelContext`, about 40% of the Edit
-// results on one machine across Claude Code 2.1.294-2.1.319), so the patch is the fallback, and on its own
-// it pins the line only where exactly one placement of `old_string` agrees with every line the patch
-// shows. Undefined whenever the answer is not certain: `replaceAll`, a string the file holds twice, an
+// at EDIT_CAP for a reason. Claude Code keeps `originalFile` only for a file of at most 10,000 characters and
+// writes null above that (`edit_original_file_cut` in 2.1.328; the longest of 2,991 recorded on one machine,
+// 2.1.273-2.1.333, was 9,999), so the scan here never reads more than 10 KB, and the null is common (40-73%
+// of Edit results, by machine). `contentNotInModelContext` only correlates with it. The patch is the
+// fallback, and on its own it pins the line only where exactly one placement of `old_string` agrees with
+// every line the patch shows. Undefined whenever the answer is not certain: `replaceAll`, a string the file holds twice, an
 // `old_string` the result does not carry, a patch that fits nowhere or in two places. Measured on that
 // machine's 12,590 Edit results that carried `originalFile` (2026-12-01): the patch alone agreed with the
 // file on 12,380, left 210 unset, and named a wrong line on none.

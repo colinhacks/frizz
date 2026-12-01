@@ -166,7 +166,7 @@ test("the wire carries a comment on an edit's lines as its location, the rows in
       "",
       "Is this cache ever invalidated?",
       "",
-      "> Your edit to packages/server/src/resolver.ts, lines 41-43 (old 41-42):",
+      "> Your edit to packages/server/src/resolver.ts, lines 41-43:",
       "",
       "```diff",
       "   const key = projectId",
@@ -188,14 +188,19 @@ test("the location names the file's lines the rows add or keep, the old ones the
   assert.equal(at([add(42)]), "Your edit to src/a.ts, line 42")
   assert.equal(at([ctx(40, 41)]), "Your edit to src/a.ts, line 41")
   assert.equal(at([ctx(40, 40), add(41), add(42)]), "Your edit to src/a.ts, lines 40-42")
-  assert.equal(at([ctx(41, 41), del(42), add(42), add(43)]), "Your edit to src/a.ts, lines 41-43 (old 41-42)")
-  assert.equal(at([del(42), add(42)]), "Your edit to src/a.ts, line 42 (old 42)")
-  assert.equal(at([ctx(40, 40), del(41)]), "Your edit to src/a.ts, line 40 (old 40-41)")
+  assert.equal(at([ctx(41, 41), del(42), add(42), add(43)]), "Your edit to src/a.ts, lines 41-43")
+  assert.equal(at([del(42), add(42)]), "Your edit to src/a.ts, line 42")
+  assert.equal(at([ctx(40, 40), del(41)]), "Your edit to src/a.ts, line 40")
   assert.equal(at([del(41)]), "Your edit to src/a.ts, old line 41")
   assert.equal(at([del(41), del(42)]), "Your edit to src/a.ts, old lines 41-42")
   // An edit whose record did not say where it was in the file: the path alone, never the card's own count.
   assert.equal(at([{ sign: " ", text: "x" }, { sign: "+", text: "y" }]), "Your edit to src/a.ts")
   assert.equal(at([{ sign: "-", text: "z" }]), "Your edit to src/a.ts")
+  // The reader of a sent location gets back the path the writer put in, whatever the rows were.
+  for (const lines of [[add(42)], [ctx(40, 40), add(41), add(42)], [del(41), del(42)], [{ sign: " ", text: "x" } as DiffCommentLine]]) {
+    assert.equal(sentEditPath(diffLocationLabel("src/a, b.ts", lines)), "src/a, b.ts")
+  }
+  assert.equal(sentEditPath("The resolver now caches by project id."), null)
 })
 
 test("the fence is one backtick longer than the longest run in the rows, and never shorter than three", () => {
@@ -212,13 +217,13 @@ test("a sent message with comments on edits reads back, alone and mixed with pas
   const lines = RESOLVER_LINES.map(({ sign, text }) => ({ sign, text }))
   assert.deepEqual(parseSentComments(buildMessageWithComments("", [diffComment()])), {
     note: "",
-    items: [{ quote: "Your edit to packages/server/src/resolver.ts, lines 41-43 (old 41-42)", text: "Put the miss path on one line.", lines }],
+    items: [{ quote: "Your edit to packages/server/src/resolver.ts, lines 41-43", text: "Put the miss path on one line.", lines }],
   })
   assert.deepEqual(parseSentComments(buildMessageWithComments("note", [prose, diffComment({ text: "One.\n\nTwo." }), prose])), {
     note: "note",
     items: [
       prose,
-      { quote: "Your edit to packages/server/src/resolver.ts, lines 41-43 (old 41-42)", text: "One.\n\nTwo.", lines },
+      { quote: "Your edit to packages/server/src/resolver.ts, lines 41-43", text: "One.\n\nTwo.", lines },
       prose,
     ],
   })
@@ -287,7 +292,7 @@ test("a stored comment on an edit's lines survives a round trip, and an older ta
   const stored: unknown[] = JSON.parse(serializeStoredComments(list))
   assert.equal(stored.every(legacyIsComment), true, "an older tab keeps it through its read-modify-write")
   // What that older tab sends for it: the location, as a quote.
-  assert.equal(commentsWireText([{ quote: diffComment().quote, text: "x" }]), `${commentsHeader(1)}\n\n> Your edit to packages/server/src/resolver.ts, lines 41-43 (old 41-42)\n\nx`)
+  assert.equal(commentsWireText([{ quote: diffComment().quote, text: "x" }]), `${commentsHeader(1)}\n\n> Your edit to packages/server/src/resolver.ts, lines 41-43\n\nx`)
   // A diff whose rows disagree with its span, or are not rows, is dropped.
   assert.deepEqual(parseStoredComments(JSON.stringify([diffComment({ end: 5 })])), [])
   assert.deepEqual(parseStoredComments(JSON.stringify([diffComment({ diff: { editKey: "k", file: "f", lines: [{ sign: "*", text: "x" }] as never }, start: 0, end: 1 })])), [])
@@ -327,7 +332,7 @@ test("an edit's key is stable for the same edit, and two identical edits in one 
 })
 
 test("a sent location names its file, whatever lines it names, and a passage names none", () => {
-  assert.equal(sentEditPath("Your edit to src/resolver.ts, lines 41-43 (old 41-42)"), "src/resolver.ts")
+  assert.equal(sentEditPath("Your edit to src/resolver.ts, lines 41-43"), "src/resolver.ts")
   assert.equal(sentEditPath("Your edit to src/cache.ts, line 14"), "src/cache.ts")
   assert.equal(sentEditPath("Your edit to src/cache.ts, old lines 3-4"), "src/cache.ts")
   assert.equal(sentEditPath("Your edit to src/index.ts"), "src/index.ts")

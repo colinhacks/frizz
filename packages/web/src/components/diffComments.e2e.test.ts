@@ -55,6 +55,8 @@ const numbers = (page: Page, surface: string, key: string) =>
   page.$$eval(`${surface} [data-diff-edit="${key}"] [data-diff-row]`, (rows) => rows.map((r) => r.querySelector(".frizz-diff-gutter")?.textContent ?? ""))
 const tinted = (page: Page, surface: string) =>
   page.$$eval(`${surface} [data-diff-row][data-comment]`, (rows) => rows.map((r) => `${r.closest("[data-diff-edit]")!.getAttribute("data-diff-order")}:${r.getAttribute("data-diff-row")}:${r.getAttribute("data-comment")}`))
+/** The rows lit as the comment being written or showing: where the card stands. */
+const active = async (page: Page, surface: string) => (await tinted(page, surface)).filter((row) => row.endsWith(":active"))
 const pendingCount = (page: Page, surface: string) => page.$eval(`${surface} [data-pending-comments]`, (el) => Number(el.getAttribute("data-pending-comments"))).catch(() => 0)
 const gutter = (surface: string, key: string, row: number) => `${surface} [data-diff-edit="${key}"] [data-diff-row="${row}"] [data-diff-gutter]`
 const box = (page: Page, selector: string) => page.$eval(selector, (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })
@@ -115,7 +117,7 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     const [resolver, cache, multiA] = await editKeys(page, surface)
     assert.deepEqual(await numbers(page, surface, resolver), RESOLVER_NUMBERS, "the gutter shows the file's lines")
     assert.deepEqual(await numbers(page, surface, cache), ["12", "13", "14", "15", "16", "17"], "the patch alone placed the second edit")
-    assert.deepEqual(await numbers(page, surface, multiA), ["1", "1"], "a MultiEdit, which cannot know its file lines, counts from its first")
+    assert.deepEqual(await numbers(page, surface, multiA), ["", ""], "a MultiEdit, which cannot know its file lines, draws no number rather than the snippet's own count")
     await inView(page, `${surface} [data-diff-edit="${resolver}"]`)
 
     // Pointing at a row puts the comment glyph over its number.
@@ -123,22 +125,19 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     const glyph = await page.$eval(gutter(surface, resolver, 3), (el) => ({
       glyph: getComputedStyle(el.querySelector(".frizz-diff-num-glyph")!).visibility,
       number: getComputedStyle(el.querySelector(".frizz-diff-num-text")!).visibility,
-      label: el.getAttribute("aria-label"),
-      title: el.getAttribute("title"),
     }))
-    assert.deepEqual(glyph, { glyph: "visible", number: "hidden", label: "Comment on line 41", title: "Comment on this line · Shift-click to select a range" })
+    assert.deepEqual(glyph, { glyph: "visible", number: "hidden" })
     const card = await box(page, `${surface} [data-diff-edit="${resolver}"]`)
     await shot("1-gutter-hover", { x: card.x - 10, y: card.y - 10, width: 320, height: card.height + 20 })
 
     // A click on line 41, then a shift-click on 43: one card on the four rows between.
     await page.click(gutter(surface, resolver, 3))
     await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
-    assert.equal(await page.$eval("[data-comment-editor] textarea", (el) => (el as HTMLTextAreaElement).placeholder), "Comment on this line…")
+    assert.deepEqual(await active(page, surface), ["0:3:active"], "the card opened on the row clicked")
     await page.keyboard.down("Shift")
     await page.click(gutter(surface, resolver, 6))
     await page.keyboard.up("Shift")
-    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("[data-comment-editor] textarea")?.placeholder === "Comment on these lines…", { timeout: 5000 })
-    assert.equal(await page.$eval("[data-comment-editor] textarea", (el) => el.getAttribute("aria-label")), "Comment on lines 41-43")
+    await page.waitForFunction((sel) => document.querySelectorAll(`${sel} [data-diff-row][data-comment="active"]`).length === 4, { timeout: 5000 }, surface)
     assert.equal(await page.evaluate(() => document.activeElement?.matches("[data-comment-editor] textarea") ?? false), true, "the editor takes the caret")
     assert.deepEqual(await tinted(page, surface), ["0:3:active", "0:4:active", "0:5:active", "0:6:active"], "the rows being written on are lit")
     await page.keyboard.type("Put the miss path on one line.")
@@ -178,7 +177,7 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     await page.waitForSelector("[data-comment-button]", { visible: true, timeout: 5000 })
     await page.click("[data-comment-button] button")
     await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
-    assert.equal(await page.$eval("[data-comment-editor] textarea", (el) => el.getAttribute("aria-label")), "Comment on line 14")
+    assert.deepEqual(await active(page, surface), ["1:2:active"], "the card stands on the one row the selection took")
     await page.keyboard.type("Say when the cache is dropped.")
     await page.keyboard.press("Enter")
     await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="2"]`), { timeout: 5000 }, surface)
@@ -213,9 +212,12 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="3"]`), { timeout: 15_000 }, surface)
     await page.waitForFunction((sel, n) => document.querySelectorAll(`${sel} [data-diff-row][data-comment]`).length === n, { timeout: 10_000 }, surface, all.length)
     // where a line number takes a comment as in the pane: one more, then gone again with Cancel.
+    // Scrolled there with the wheel first: the page still follows its latest message, so the click's own
+    // scroll is undone by the next change and the click lands on another card's row.
+    await inView(page, gutter(surface, resolver, 0))
     await page.click(gutter(surface, resolver, 0))
     await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
-    assert.equal(await page.$eval("[data-comment-editor] textarea", (el) => el.getAttribute("aria-label")), "Comment on line 39")
+    assert.deepEqual(await active(page, surface), ["0:0:active"])
     await page.keyboard.press("Escape")
     await page.waitForSelector("[data-comment-editor]", { hidden: true, timeout: 5000 })
     assert.equal(await pendingCount(page, surface), 3, "Esc added nothing")
@@ -227,10 +229,10 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     await page.keyboard.press("ArrowDown")
     await page.keyboard.up("Shift")
     assert.deepEqual((await tinted(page, surface)).slice(0, 3), ["0:0:active", "0:1:active", "0:2:active"], "the picked rows are lit")
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Comment on line 40", "the focus walked down the numbers")
+    assert.equal(await page.evaluate(() => document.activeElement?.closest("[data-diff-row]")?.getAttribute("data-diff-row")), "2", "the focus walked down the numbers")
     await page.keyboard.press("Enter")
     await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
-    assert.equal(await page.$eval("[data-comment-editor] textarea", (el) => el.getAttribute("aria-label")), "Comment on lines 39-40")
+    assert.deepEqual(await active(page, surface), ["0:0:active", "0:1:active", "0:2:active"])
     await page.keyboard.press("Escape")
     await page.waitForSelector("[data-comment-editor]", { hidden: true, timeout: 5000 })
     assert.equal(await pendingCount(page, surface), 3, "Esc added nothing")
@@ -283,7 +285,7 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
         "",
         "Comments on your earlier messages (3), each under the passage it is about:",
         "",
-        "> Your edit to src/resolver.ts, lines 41-43 (old 41-42):",
+        "> Your edit to src/resolver.ts, lines 41-43:",
         "",
         "```diff",
         "   const key = projectId",
@@ -314,12 +316,8 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     )
     const bubble = await page.$eval(`${surface} [data-sent-comments="3"]`, (el) => { el.scrollIntoView({ block: "center" }); const r = el.closest("[data-frizz-msg]")!.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })
     assert.deepEqual(
-      await page.$$eval(`${surface} [data-sent-comments] [data-sent-anchor]`, (els) => els.map((el) => [el.textContent, el.closest("button")!.title])),
-      [
-        ["Your edit to src/resolver.ts, lines 41-43 (old 41-42)", "Show these lines"],
-        ["Your edit to src/cache.ts, line 14", "Show these lines"],
-        ["Your edit to src/index.ts", "Show these lines"],
-      ],
+      await page.$$eval(`${surface} [data-sent-comments] [data-sent-anchor]`, (els) => els.map((el) => el.textContent)),
+      ["Your edit to src/resolver.ts, lines 41-43", "Your edit to src/cache.ts, line 14", "Your edit to src/index.ts"],
     )
     await shot("5-sent-bubble", { x: bubble.x - 20, y: bubble.y - 20, width: bubble.width + 40, height: bubble.height + 40 })
 
@@ -365,7 +363,7 @@ test("on a phone, a tapped line number and a touch selection of code each take a
     // A tapped number opens the card under its row.
     await tap(gutter(surface, resolver, 5))
     await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
-    assert.equal(await page.$eval("[data-comment-editor] textarea", (el) => el.getAttribute("aria-label")), "Comment on line 42")
+    assert.deepEqual(await active(page, surface), ["0:5:active"])
     assert.equal(await page.$eval("[data-comment-editor]", (el) => el.getAttribute("data-comment-placement")), "below")
     await page.keyboard.type("Name the hit.")
     if (shots) await page.screenshot({ path: `${shots}/6-phone-editor.png` })
@@ -386,7 +384,7 @@ test("on a phone, a tapped line number and a touch selection of code each take a
     await page.waitForSelector("[data-comment-button]", { visible: true, timeout: 5000 })
     await tap("[data-comment-button] button")
     await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
-    assert.equal(await page.$eval("[data-comment-editor] textarea", (el) => el.getAttribute("aria-label")), "Comment on lines 40-41")
+    assert.deepEqual(await active(page, surface), ["0:2:active", "0:3:active"])
     await page.keyboard.type("Why keep the key?")
     await tap("[data-comment-editor] button:last-child")
     await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="2"]`), { timeout: 5000 }, surface)
@@ -474,6 +472,7 @@ test("a sent comment's location lights the edit it was written on, not the agent
     assert.deepEqual(await editKeys(page, first), [resolver], "the one card that opened is the edit the comment was written on")
 
     // With every one of those rows drawn as well: the follow-up's, opened by hand, and the cache edit's `}`.
+    await inView(page, `${followUp} [data-tool-activity] button`)
     await page.click(`${followUp} [data-tool-activity] button`)
     await page.waitForSelector(`${followUp} .frizz-diff-header button[aria-expanded="false"]`, { timeout: 5000 })
     await page.click(`${followUp} .frizz-diff-header button[aria-expanded="false"]`)

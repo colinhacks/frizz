@@ -1090,4 +1090,3 @@ export function useOpensForDiffComments(edits: readonly TranscriptEdit[], open: 
   }, [reveal?.seq])
   return holds
 }
-

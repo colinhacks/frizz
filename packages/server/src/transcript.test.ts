@@ -404,8 +404,8 @@ test("Write → edit with empty old side (whole file new), starting on the file'
 })
 
 // WHERE AN EDIT SAT IN ITS FILE (TranscriptEdit.line), from the Edit's own structured result, in the shape
-// Claude Code 2.1.317 records: `originalFile` when it kept the file, null with `contentNotInModelContext`
-// when it did not, and `structuredPatch` either way.
+// Claude Code 2.1.317 records: `originalFile` when the file was at most 10,000 characters, null above that,
+// and `structuredPatch` either way.
 function editWithResult(name: string, input: Record<string, unknown>, toolUseResult: Record<string, unknown>): string {
   return [
     JSON.stringify({ type: "assistant", timestamp: "2026-12-01T00:00:00.000Z", message: { id: "m-edit", content: [{ type: "tool_use", id: "edit-1", name, input }] } }),

@@ -251,12 +251,13 @@
 /* The glyph rides INSIDE the number's own line, anchored where its digits end: a zero-width inline box on
    their baseline, the icon hung from its right edge. So it sits on the digits' cap band by the browser's own
    reading of the font (bottom on the baseline, then `0.55em - 0.5cap` down puts a 1.1em glyph's center at
-   half the cap height), and it ends where the digits end, however many there are. The 0.06em to the right
-   is the one measured part: the icon's ink stops 0.7px short of its box at 12px mono, where a digit's stops
-   at its advance. Measured as geometry, the icon's path boxes against canvas metrics of the digits (the
-   visual-review ink routine; ink-gaps.mjs cannot, as the glyph overlaps the number's box), dsf 8,
-   2026-12-01: ink centers 0.00-0.09px apart, right edges within 0.15px, 14.3px of ink to the sign as the
-   digits have. */
+   half the cap height), and it ends where the digits end, however many there are. The 0.02em to the right
+   is the one measured part: the icon's ink stops short of its box at 12px mono by a little more than a
+   digit's stops short of its advance. Read off the PIXELS, the number at rest against the glyph on hover,
+   at a FORCED device scale factor of 8 (an emulated one snaps the SVG to whole CSS pixels and put the glyph
+   0.4px past the digits at the 0.06em first measured), 2026-12-01: ink centers 0.06px apart, the glyph's
+   right edge 0.13px inside that of "41" while the digits' own right edges spread over 27.00-27.25px, and
+   the same column in a gutter that draws no number. */
 .frizz-diff-num-glyph {
   position: relative;
   display: inline-block;
@@ -273,7 +274,7 @@
   width: 1.1em;
   height: 1.1em;
   stroke-width: 2;
-  translate: 0.06em calc(0.55em - 0.5cap);
+  translate: 0.02em calc(0.55em - 0.5cap);
 }
 @media (hover: hover) {
   .frizz-diff-line:hover > .frizz-diff-num .frizz-diff-num-text { visibility: hidden; }
