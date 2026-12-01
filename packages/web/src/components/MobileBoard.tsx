@@ -43,6 +43,7 @@ import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { appPushedCurrentEntry, queueDestination, spaNavigate } from "../lib/router.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { QueueAurora } from "./QueueAurora.tsx"
 import { useShownTitle } from "../lib/pendingRename.ts"
 
 // THE PHONE'S BOARD — a header, ONE list, and a bar at the bottom: Queue · Working · New · Pinned · Projects.
@@ -654,6 +655,8 @@ export function MobileBoard() {
   const onProjects = tab === "projects" && !statusView
   const projectsShown = useRef(false)
   if (onProjects) projectsShown.current = true
+  // The Queue list proper: not a status view, and only once the board has loaded (before then it says Loading…).
+  const onQueue = tab === "queue" && !statusView && !!board
 
   return (
     <div data-mobile-board className="relative min-h-dvh bg-bg">
@@ -725,12 +728,17 @@ export function MobileBoard() {
 
       <div
         data-mobile-board-list={listKey}
-        className="flex min-h-dvh flex-col"
+        // `isolate`: the empty queue's aurora paints at -z-10 inside this list, over the page's background
+        // and under every row, without ranking against the fixed chrome outside it.
+        className="isolate flex min-h-dvh flex-col"
         style={{
           paddingTop: UNDER_HEADER,
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
         }}
       >
+        {onQueue ? (
+          <QueueAurora empty={lists.queue.length === 0} headerPx={HEADER_PX} barPx={BAR_PX} />
+        ) : null}
         {/* Mounted from its first visit on, like the desktop rail in RootLayout: hiding it instead of tearing
             it down keeps every project square and its decoded icon in the DOM as you move between Queue,
             Working, Pinned and Projects. Not before the first visit: mounted with the board, its squares asked
@@ -804,7 +812,8 @@ export function MobileBoard() {
         ) : rows && rows.length > 0 ? (
           <div><ThreadRows rows={rows} list={tab === "pinned" ? "pinned" : "queue"} rowProps={rowProps} /></div>
         ) : (
-          <EmptyBand label={tab === "pinned" ? "Nothing pinned. Hold a thread to pin it." : "Nothing in the queue."} />
+          // The empty queue draws nothing here: QueueAurora above is its whole empty state.
+          tab === "pinned" ? <EmptyBand label="Nothing pinned. Hold a thread to pin it." /> : null
         )}
       </div>
 
