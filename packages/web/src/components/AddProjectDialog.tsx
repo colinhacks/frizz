@@ -325,76 +325,110 @@ type FolderBrowser = ReturnType<typeof useFolderBrowser>
  * The field, and the rows under it: the browser's body, in the dialog and in the phone list alike. `inline`
  * is the list's: rows on its 18px inset, and the folder shown added from a row at the top of the listing,
  * where the dialog has a footer.
+ *
+ * Inline, everything above the folders sticks at `stickyTop` (the field, the way back and the add row), so
+ * only the folders scroll under it, as they do in the dialog's own box (2026-12-01).
  */
-function FolderBrowserBody({ b, formId, inline }: { b: FolderBrowser; formId?: string; inline?: boolean }) {
+function FolderBrowserBody({ b, formId, inline, stickyTop }: { b: FolderBrowser; formId?: string; inline?: boolean; stickyTop?: string }) {
   const inset = inline ? "px-[18px]" : "px-4"
-  return (
-    <form ref={b.form} id={formId} onSubmit={b.submit} className={inline ? "scroll-mt-[calc(env(safe-area-inset-top)+57px)]" : undefined}>
-      <div className={inline ? `${inset} pb-2.5 pt-1` : `sticky top-0 z-[1] border-b border-border bg-panel ${inset} py-2.5`}>
-        {/* A path, not prose: no capital on the first letter, no "correction" of a folder name, no
-            squiggle. 16px on a phone, because iOS zooms the page into any field set smaller and leaves
-            it zoomed after the dialog closes. There, half a pixel more padding below than above: with even
-            padding its placeholder's capitals sat 0.5px low in the box (ink-align, 2026-11-30). */}
-        <input
-          ref={b.field}
-          value={b.query}
-          onChange={(event) => b.setQuery(event.target.value)}
-          placeholder="Search, or type a path"
-          aria-label="Folder"
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          autoComplete="off"
-          enterKeyHint="go"
-          className={`w-full rounded-md border bg-bg px-2.5 py-1.5 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:min-h-[44px] phone:pb-[6.5px] phone:pt-[5.5px] phone:text-[16px] ${
-            b.error ? "border-danger-fill/60" : "border-border-strong"
-          }`}
-        />
-        {/* A path can be longer than the field is wide, and it has no spaces to wrap at. */}
-        {b.error ? <p className="mb-0 mt-1.5 text-[11.5px] text-danger [overflow-wrap:anywhere] phone:text-[13.5px]">{b.error}</p> : null}
-      </div>
-      <div className="py-1" data-folder-list>
-        {b.location === null ? (
-          b.filter ? null : (
-            <FolderButton inset={inset} data-folder-browse icon={<Folder size={15} />} trailing={<ChevronRight size={15} />} onClick={b.browseHome}>
-              Browse folders
-            </FolderButton>
-          )
-        ) : b.shown && b.back ? (
-          <FolderButton inset={inset} data-folder-back icon={<ChevronLeft size={15} />} onClick={b.back}>
-            <span className="font-mono text-[12px] text-muted phone:text-[14px]">{b.shown.display}</span>
+  const field = (
+    <>
+      {/* A path, not prose: no capital on the first letter, no "correction" of a folder name, no
+          squiggle. 16px on a phone, because iOS zooms the page into any field set smaller and leaves
+          it zoomed after the dialog closes. There, half a pixel more padding below than above: with even
+          padding its placeholder's capitals sat 0.5px low in the box (ink-align, 2026-11-30). */}
+      <input
+        ref={b.field}
+        value={b.query}
+        onChange={(event) => b.setQuery(event.target.value)}
+        placeholder="Search, or type a path"
+        aria-label="Folder"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        autoComplete="off"
+        enterKeyHint="go"
+        className={`w-full rounded-md border bg-bg px-2.5 py-1.5 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:min-h-[44px] phone:pb-[6.5px] phone:pt-[5.5px] phone:text-[16px] ${
+          b.error ? "border-danger-fill/60" : "border-border-strong"
+        }`}
+      />
+      {/* A path can be longer than the field is wide, and it has no spaces to wrap at. */}
+      {b.error ? <p className="mb-0 mt-1.5 text-[11.5px] text-danger [overflow-wrap:anywhere] phone:text-[13.5px]">{b.error}</p> : null}
+    </>
+  )
+  const nav = (
+    <>
+      {b.location === null ? (
+        b.filter ? null : (
+          <FolderButton inset={inset} data-folder-browse icon={<Folder size={15} />} trailing={<ChevronRight size={15} />} onClick={b.browseHome}>
+            Browse folders
           </FolderButton>
-        ) : null}
-        {inline && b.addShown ? (
+        )
+      ) : b.shown && b.back ? (
+        <FolderButton inset={inset} data-folder-back icon={<ChevronLeft size={15} />} onClick={b.back}>
+          <span className="font-mono text-[12px] text-muted phone:text-[14px]">{b.shown.display}</span>
+        </FolderButton>
+      ) : null}
+      {inline && b.addShown ? (
+        <FolderButton
+          inset={inset}
+          data-folder-add
+          icon={b.add.isPending ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} className="text-accent" />}
+          disabled={b.add.isPending}
+          onClick={b.addShown.run}
+        >
+          <span className="font-medium text-accent">{b.addShown.label}</span>
+        </FolderButton>
+      ) : null}
+    </>
+  )
+  const rows = (
+    <>
+      {b.loading ? (
+        <div className="flex justify-center py-6 text-muted"><Loader2 size={16} className="animate-spin" /></div>
+      ) : (
+        b.rows.map((row) => (
           <FolderButton
+            key={row.path}
             inset={inset}
-            data-folder-add
-            icon={b.add.isPending ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} className="text-accent" />}
+            data-folder-row={row.name}
+            icon={row.repo ? <FolderGit2 size={15} /> : <Folder size={15} />}
+            trailing={row.project ? <Check size={15} /> : row.repo ? <Plus size={15} className="text-accent" /> : <ChevronRight size={15} />}
+            sub={b.location === null ? row.where : undefined}
             disabled={b.add.isPending}
-            onClick={b.addShown.run}
+            onClick={() => b.choose(row)}
           >
-            <span className="font-medium text-accent">{b.addShown.label}</span>
+            {row.name}
           </FolderButton>
-        ) : null}
-        {b.loading ? (
-          <div className="flex justify-center py-6 text-muted"><Loader2 size={16} className="animate-spin" /></div>
-        ) : (
-          b.rows.map((row) => (
-            <FolderButton
-              key={row.path}
-              inset={inset}
-              data-folder-row={row.name}
-              icon={row.repo ? <FolderGit2 size={15} /> : <Folder size={15} />}
-              trailing={row.project ? <Check size={15} /> : row.repo ? <Plus size={15} className="text-accent" /> : <ChevronRight size={15} />}
-              sub={b.location === null ? row.where : undefined}
-              disabled={b.add.isPending}
-              onClick={() => b.choose(row)}
-            >
-              {row.name}
-            </FolderButton>
-          ))
-        )}
-        {b.shown?.truncated && !b.filter ? <p className={`m-0 ${inset} py-2 text-[11.5px] text-muted phone:text-[13px]`}>Type a name to find the rest</p> : null}
+        ))
+      )}
+      {b.shown?.truncated && !b.filter ? <p className={`m-0 ${inset} py-2 text-[11.5px] text-muted phone:text-[13px]`}>Type a name to find the rest</p> : null}
+    </>
+  )
+  if (inline) {
+    return (
+      <form ref={b.form} onSubmit={b.submit} style={{ scrollMarginTop: stickyTop }}>
+        {/* The page's own fill, solid, and a hairline. Not a stuck Working header's 92% under a blur
+            (MobileBoard WorkingSection): over a block this tall, the folder names passing under it read through
+            as ghost text (2026-12-01). */}
+        <div
+          data-folder-browser-head
+          className="sticky z-10 border-b border-border/70 bg-bg"
+          style={{ top: stickyTop }}
+        >
+          <div className={`${inset} pb-2.5 pt-1`}>{field}</div>
+          {nav}
+        </div>
+        <div className="pb-1" data-folder-list>{rows}</div>
+      </form>
+    )
+  }
+  return (
+    <form ref={b.form} id={formId} onSubmit={b.submit}>
+      <div className={`sticky top-0 z-[1] border-b border-border bg-panel ${inset} py-2.5`}>{field}</div>
+      <div className="py-1" data-folder-list>
+        {nav}
+        {rows}
       </div>
     </form>
   )
@@ -447,21 +481,21 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
  * The field waits for a tap under a finger, as in the dialog: its keyboard would cover the rows. A mouse (a
  * phone-sized window on the Frizz machine, whose panel was refused) gets it focused.
  */
-export function InlineFolderBrowser({ onClose }: { onClose: () => void }) {
+export function InlineFolderBrowser({ onClose, stickyTop }: { onClose: () => void; stickyTop: string }) {
   const b = useFolderBrowser(onClose)
   const { field, form, location } = b
   useEffect(() => {
     if (!touchScreen()) field.current?.focus({ preventScroll: true })
   }, [field])
-  // A step into a folder shows it from its field down. The list scrolls with the page here, not in a box of
-  // its own as in the dialog, so a step taken from far down a long folder would land mid-way through the next.
+  // A step into a folder shows it from its first row. The folders scroll with the page here, not in a box
+  // of their own as in the dialog, so a step taken from far down a long folder would land mid-way through
+  // the next: when the head is stuck, the page comes back to where the browser's top meets it.
   const stepped = useRef(false)
   useEffect(() => {
     if (!stepped.current) {
       stepped.current = true
       return
     }
-    // Its scroll margin is the phone header's height, which the list scrolls under.
     const el = form.current
     if (el && el.getBoundingClientRect().top < parseFloat(getComputedStyle(el).scrollMarginTop)) el.scrollIntoView({ block: "start" })
   }, [form, location])
@@ -475,7 +509,7 @@ export function InlineFolderBrowser({ onClose }: { onClose: () => void }) {
         }
       }}
     >
-      <FolderBrowserBody b={b} inline />
+      <FolderBrowserBody b={b} inline stickyTop={stickyTop} />
     </div>
   )
 }

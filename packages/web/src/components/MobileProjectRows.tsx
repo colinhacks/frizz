@@ -114,7 +114,7 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
           {homeOnly ? <HomeOnlyNote /> : null}
           </>
         ))}
-        {add ? pane("browser", <InlineFolderBrowser onClose={add.stop} />) : null}
+        {add ? pane("browser", <InlineFolderBrowser onClose={add.stop} stickyTop={UNDER_ADD_ROW} />) : null}
       </div>
     </div>
     {sheet.element}
@@ -123,6 +123,16 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
 }
 
 type Pane = "projects" | "browser"
+
+// WHILE THE BROWSER IS OPEN, ONLY ITS FOLDERS SCROLL (2026-12-01). The add row sticks under the page's
+// header (the board's and the Projects page's alike: a 56px row, its hairline, the status bar's inset; MobileBoard
+// HEADER_PX), and the browser's field, way back and add row stick under it, so the way out and the field stay
+// in reach however far down a folder goes.
+const UNDER_HEADER_PX = 56 + 1
+/** The add row's height, its `min-h-[62px]` (border-box, so its hairline is inside it). */
+const ADD_ROW_PX = 62
+const UNDER_HEADER = `calc(${UNDER_HEADER_PX}px + env(safe-area-inset-top))`
+const UNDER_ADD_ROW = `calc(${UNDER_HEADER_PX + ADD_ROW_PX}px + env(safe-area-inset-top))`
 
 /**
  * Which pane the list draws, and the one leaving while the other arrives. `swapped` is false until the first
@@ -230,7 +240,8 @@ function MobileAddProjectRow({ add }: { add: AddProject | null }) {
       // control to close it with (2026-12-01: a Cancel beside the × was two ways to do one thing).
       onClick={open ? add.stop : add.start}
       disabled={add.choosing}
-      className={`flex min-h-[62px] w-full select-none items-center gap-3 border-b px-[18px] py-2 text-left transition-colors duration-200 [-webkit-touch-callout:none] active:bg-hover disabled:opacity-50 ${open ? "border-transparent" : "border-border/70"}`}
+      className={`flex min-h-[62px] w-full select-none items-center gap-3 border-b px-[18px] py-2 text-left transition-colors duration-200 [-webkit-touch-callout:none] active:bg-hover disabled:opacity-50 ${open ? "sticky z-10 border-transparent bg-bg" : "border-border/70"}`}
+      style={open ? { top: UNDER_HEADER } : undefined}
     >
       {/* The rail's dotted squircle at the row's 34px, its 16px plus scaled with it. Dotted, not the
           grid's dashed: at this size dashes read as a frame (ProjectRail's add square has the reason). Open,

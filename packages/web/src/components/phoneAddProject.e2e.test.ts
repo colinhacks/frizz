@@ -134,6 +134,11 @@ test("a phone adds projects by tapping through folders and suggestions, and land
         rowHeight: box.querySelector("[data-folder-browse], [data-folder-back]")!.getBoundingClientRect().height,
         focused: document.activeElement === input,
         text: document.body.textContent ?? "",
+        // Only the folders scroll: the row sticks under the page's header, and the field, the way back and
+        // the add row stick right under it.
+        sticky: [getComputedStyle(add).position, getComputedStyle(box.querySelector("[data-folder-browser-head]")!).position],
+        stacked: parseFloat(getComputedStyle(box.querySelector("[data-folder-browser-head]")!).top) - parseFloat(getComputedStyle(add).top) - add.getBoundingClientRect().height,
+        foldersInHead: box.querySelectorAll("[data-folder-browser-head] [data-folder-row]").length,
       }
     })
     // No keyboard until the field is asked for: the rows are the quick way under a finger.
@@ -147,6 +152,9 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     assert.ok(!/\bCancel\b/.test(shape.text), "the row closes it; there is no Cancel")
     assert.equal(shape.adds, suggested ? 0 : 1, "an add row only where a folder is shown")
     assert.ok(shape.rowHeight >= 48, `rows are finger targets (${shape.rowHeight}px)`)
+    assert.deepEqual(shape.sticky, ["sticky", "sticky"], "the add row and the browser's head stay put")
+    assert.equal(shape.stacked, 0, "the head sticks right under the add row")
+    assert.equal(shape.foldersInHead, 0, "the folders scroll under the head")
 
     // Browse folders → the fixture's folder → a repository: a tap on a folder goes in, a tap on a repo adds it.
     await browseInto(root)
