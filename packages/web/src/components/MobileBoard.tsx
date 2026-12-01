@@ -410,8 +410,8 @@ function ThreadRows({ rows, list, rowProps }: { rows: readonly ThreadView[]; lis
 
 /**
  * WHERE AN EMPTY LIST STANDS: fixed to the screen between the header and the bar, lifted 96px off its
- * center, and never in the list's flow. Every empty state on the phone board draws here (EmptyBand,
- * PinnedEmpty), and phonePageFits.guard.test.ts fails on one that centers itself in the list instead.
+ * center, and never in the list's flow. Every empty state on the phone board draws here (EmptyBand), and
+ * phonePageFits.guard.test.ts fails on one that centers itself in the list instead.
  *
  * A PHONE PAGE IS AS TALL AS WHAT IS IN IT, AND NO TALLER (2026-12-01). The board, its list and the page
  * frame around them used to stretch to the screen (`min-height: 100dvh`, `100svh`, `100vh`) so an empty

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 
 // A PHONE PAGE THAT FITS ON THE SCREEN DOES NOT SCROLL (MobileBoard's EmptyStage has the whole story).
@@ -14,7 +14,9 @@ import test from "node:test"
 // the header and the bar. If a scan fails on your change, follow the rule rather than narrowing the scan.
 
 const read = (file: string) => readFileSync(new URL(`./${file}`, import.meta.url), "utf8")
-const exists = (file: string) => existsSync(new URL(`./${file}`, import.meta.url))
+/** Every file that draws a phone list page, read unconditionally: a file renamed away fails the read rather
+ *  than dropping out of the scan. */
+const PHONE_FILES = ["MobileBoard.tsx", "MobileProjectRows.tsx"]
 /** A source's code, with its comments blanked so a comment that names a unit does not count. */
 const code = (source: string) =>
   source.replace(/\{\/\*[^]*?\*\/\}/g, "").replace(/\/\*[^]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/ .*$/gm, "")
@@ -28,17 +30,9 @@ const fn = (source: string, name: string) => {
 const VIEWPORT_HEIGHT = /\b(?:min-|max-)?h-(?:screen|dvh|svh|lvh)\b|\b\d+(?:\.\d+)?(?:d|s|l)?vh\b|\bh-\[[^\]]*vh[^\]]*\]/
 
 test("no phone page sizes itself to the viewport", () => {
-  const sources: Array<[string, string]> = [
-    ["MobileBoard.tsx", read("MobileBoard.tsx")],
-  ]
-  for (const file of ["PinnedEmpty.tsx", "MobileProjectRows.tsx"]) if (exists(file)) sources.push([file, read(file)])
-  // The phone's Projects page, wherever it lives.
-  for (const file of ["ProjectGrid.tsx", "WelcomePage.tsx"]) {
-    if (!exists(file)) continue
-    const source = read(file)
-    if (source.includes("function MobileProjectList(")) sources.push([`${file} MobileProjectList`, fn(source, "MobileProjectList")])
-  }
-  assert.ok(sources.some(([name]) => name.endsWith("MobileProjectList")), "the phone's Projects page was found")
+  const sources: Array<[string, string]> = PHONE_FILES.map((file) => [file, read(file)])
+  // The phone's Projects page, at `/`.
+  sources.push(["ProjectGrid.tsx MobileProjectList", fn(read("ProjectGrid.tsx"), "MobileProjectList")])
   const offenders: string[] = []
   for (const [name, source] of sources) {
     code(source).split("\n").forEach((line) => {
@@ -56,11 +50,10 @@ test("no phone page sizes itself to the viewport", () => {
   assert.match(app, /className=\{isMobile \? PHONE_FRAME : /, "the page frame uses PHONE_FRAME on a phone")
 })
 
-const files = ["MobileBoard.tsx", "PinnedEmpty.tsx"].filter(exists)
 
 test("no phone board empty state centers itself in the list's flow", () => {
   const offenders: string[] = []
-  for (const file of files) {
+  for (const file of PHONE_FILES) {
     read(file).split("\n").forEach((line, i) => {
       if (line.includes("data-empty-stage")) return
       if (/\bflex-1\b[^"`]*\bpb-24\b|\bpb-24\b[^"`]*\bflex-1\b/.test(line)) offenders.push(`${file}:${i + 1}`)
@@ -78,5 +71,4 @@ test("the stage is fixed between the header and the bar", () => {
   assert.match(body, /bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)`/, "it ends over the bar")
   // Every empty state the board draws goes through it.
   assert.match(board, /function EmptyBand\([^]*?<EmptyStage>/, "EmptyBand draws on the stage")
-  if (exists("PinnedEmpty.tsx")) assert.match(board, /<EmptyStage><PinnedEmpty /, "the empty Pinned tab draws on the stage")
 })
