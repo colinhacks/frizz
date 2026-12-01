@@ -64,7 +64,9 @@ const PHONE = { width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, h
 const TILES = 14
 const VIDEO_TILES = 1
 
-async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP) {
+// `served.missing` makes the deliberately missing picture load from then on, as a file the worker writes
+// after the message that names it does.
+async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served = { missing: false }) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   const page = await browser.newPage()
@@ -91,7 +93,7 @@ async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP) {
       })
     }
     const size = /-(\d+)x(\d+)\.png$/.exec(path)
-    if (!size || path.includes("missing")) return void request.respond({ status: 404, body: "404" })
+    if (!size || (path.includes("missing") && !served.missing)) return void request.respond({ status: 404, body: "404" })
     void request.respond({ status: 200, contentType: "image/png", body: png(Number(size[1]), Number(size[2])) })
   })
   await page.goto(new URL("/lightbox-fixture.html", baseUrl).href, { waitUntil: "networkidle2" })
@@ -237,6 +239,31 @@ test("a gallery that unmounts and mounts again is its settled height from its fi
     } finally {
       await browser.close()
     }
+  }
+})
+
+// A remount draws a file that failed as missing from its first commit, so the height holds; it also asks
+// for the file again, and a file that loads now takes its tile.
+test("a remounted gallery tiles a file that failed before and loads now", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const served = { missing: false }
+  const { browser, page, errors } = await launch(DESKTOP, served)
+  try {
+    const gallery = "[data-fixture-message='2'] [data-lightbox-gallery]"
+    const state = () => page.$eval(gallery, (el) => ({
+      tiles: el.querySelectorAll("[data-lightbox-tile]").length,
+      missing: [...el.querySelectorAll("[data-lightbox-missing]")].map((m) => m.textContent),
+    }))
+    assert.deepEqual(await state(), { tiles: 2, missing: ["/fixture/lightbox/missing-1440x900.png"] })
+    const settled = await page.$eval(gallery, (el) => el.getBoundingClientRect().height)
+    served.missing = true
+    await page.evaluate(() => window.__remountGalleries!())
+    const atMount = await page.evaluate(() => window.__galleryHeightsAtMount![2])
+    assert.ok(close(atMount, settled), `the gallery mounted at ${atMount}px, was ${settled}px`)
+    await page.waitForFunction((sel) => document.querySelector(sel)?.querySelectorAll("[data-lightbox-tile]").length === 3, { timeout: 10_000 }, gallery)
+    assert.deepEqual(await state(), { tiles: 3, missing: [] })
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
   }
 })
 

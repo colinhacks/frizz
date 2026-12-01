@@ -53,11 +53,40 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 // 2026-12-01 on a phone-width thread with two galleries in one 4,355px message: every scroll up from the
 // tail jumped the content by -190, +250 and -60px. So what a gallery learns outlives it, here: a picture's
 // shape and a file that failed to load are facts about the file, and a gallery's width is its container's
-// until a ResizeObserver says otherwise. A file that failed is tried again on the next page load, not on
-// the next remount, which re-tiled it until its 404 came back.
+// until a ResizeObserver says otherwise. A remount draws a file that failed as missing from its first
+// commit, rather than re-tiling it until its 404 comes back, and asks for the file again in the background
+// (recheckBroken): a file that loads now, retaken by the worker or back after a server restart, gets its
+// tile, which is the one change of height a reader wants.
 const knownShapes = new Map<string, number>()
 const knownBroken = new Set<string>()
 const knownWidths = new Map<string, number>()
+
+// Asks for each of `paths` again, off the page, and calls `found` with the shape of any that loads, once it
+// is no longer known as failed.
+function recheckBroken(paths: string[], found: (path: string, ratio: number) => void): () => void {
+  let live = true
+  for (const path of paths) {
+    const loaded = (width: number, height: number) => {
+      if (!width || !height) return
+      const ratio = width / height
+      knownBroken.delete(path)
+      knownShapes.set(path, ratio)
+      if (live) found(path, ratio)
+    }
+    if (isLightboxVideo(path)) {
+      const probe = document.createElement("video")
+      probe.preload = "metadata"
+      probe.muted = true
+      probe.onloadedmetadata = () => loaded(probe.videoWidth, probe.videoHeight)
+      probe.src = localImageUrl(path)
+    } else {
+      const probe = new Image()
+      probe.onload = () => loaded(probe.naturalWidth, probe.naturalHeight)
+      probe.src = localImageUrl(path)
+    }
+  }
+  return () => { live = false }
+}
 
 // The row height a gallery aims for at this width: a quarter of it, within reason. At the transcript's
 // usual ~700px that is ~180px, which lays 2 shots as one row, 4 as two rows of 2 and 6 as two rows of 3.
@@ -73,9 +102,10 @@ interface Tile {
 /**
  * `baseDir` is the directory a relative path resolves against when it is not the project root — the
  * `.md` reader passes the document's own, the way its links resolve. `framed={false}` draws the mat
- * without the frame's border, for a card whose own border already is the frame (ImageFrame).
+ * without the frame's border, for a card whose own border already is the frame (ImageFrame). `island`
+ * marks a gallery grown inside rendered HTML (useLightboxIslands), whose width is not a message's.
  */
-export function LightboxGallery({ entries, baseDir, framed = true }: { entries: LightboxEntry[]; baseDir?: string; framed?: boolean }) {
+export function LightboxGallery({ entries, baseDir, framed = true, island = false }: { entries: LightboxEntry[]; baseDir?: string; framed?: boolean; island?: boolean }) {
   const projectBase = useLocalPathBase()
   const base = useMemo(() => (baseDir ? { ...projectBase, dir: baseDir } : projectBase), [projectBase, baseDir])
   const tiles = useMemo<Tile[]>(
@@ -89,7 +119,19 @@ export function LightboxGallery({ entries, baseDir, framed = true }: { entries: 
   const [ratios, setRatios] = useState<Record<string, number>>({})
   const [broken, setBroken] = useState<Record<string, true>>({})
   const [rowsEl, setRowsEl] = useState<HTMLDivElement | null>(null)
-  const width = useContentWidth(rowsEl, tiles.map((tile) => tile.path ?? tile.entry.target).join("\n"))
+  // The width is remembered per gallery AND per kind of place it is drawn: one fence in a message, in a done
+  // card and in the `.md` reader sits in three widths, and a remount starting at another's is no better
+  // than starting at 0.
+  const widthKey = [framed ? "framed" : "mat", island ? "island" : "message", baseDir ?? "", ...tiles.map((tile) => tile.path ?? tile.entry.target)].join("\n")
+  const width = useContentWidth(rowsEl, widthKey)
+  // The files already known as failed when this gallery mounted are asked for again, once per mount; one
+  // that fails while it is mounted waits for the next. So a gallery scrolled in and out asks once per
+  // return, and never twice for one failure.
+  const [failedBefore] = useState(() => tiles.flatMap((tile) => (tile.path !== null && knownBroken.has(tile.path) ? [tile.path] : [])))
+  useEffect(() => {
+    if (failedBefore.length === 0) return
+    return recheckBroken(failedBefore, (path, ratio) => setRatios((prev) => ({ ...prev, [path]: ratio })))
+  }, [failedBefore])
 
   // Only the pictures that are there take a place in the rows. A line that names nothing the proxy can
   // serve, or a file that failed to load, is listed under them as its plain path — the fallback BlockImage
@@ -296,7 +338,7 @@ function useBoxHeight(el: HTMLElement | null): number {
  */
 export function useLightboxIslands(ref: RefObject<HTMLElement | null>, html: string, baseDir?: string): ReactNode {
   const islands = useFenceIslands(ref, html, "lightbox", "md-lightbox", parseLightboxBody)
-  return islands.map(({ key, host, value }) => createPortal(<LightboxGallery entries={value} baseDir={baseDir} />, host, key))
+  return islands.map(({ key, host, value }) => createPortal(<LightboxGallery entries={value} baseDir={baseDir} island />, host, key))
 }
 
 /**
