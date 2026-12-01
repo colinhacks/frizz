@@ -98,6 +98,8 @@ const DISMISS_FRACTION = 0.3
 const DISMISS_VELOCITY = 0.5
 /** Movement before the gesture picks an axis: under it a tap is still a tap. */
 const SLOP_PX = 6
+/** A finger held still this long (ms) before it lifts has no flick left in it. */
+const FLICK_STALE_MS = 80
 
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
 
@@ -117,8 +119,12 @@ function scrollerOf(from: Element | null, panel: HTMLElement): HTMLElement | nul
  * selects text). A sideways move is left to a sideways strip. Released past 30% of its height, or flicked,
  * the panel slides out at the finger's speed and `onDismiss` closes the sheet as a scrim tap would; short
  * of that it springs back. The scrim follows the panel.
+ *
+ * `onDismiss` returning `false` is the owner refusing the close (a comment with unsaved text, a removal
+ * in flight): the sheet springs back as if the pull had fallen short, rather than sliding off a sheet
+ * that stays open, modal and invisible.
  */
-export function useSheetDrag(panel: HTMLElement | null, scrim: HTMLElement | null, onDismiss: () => void, enabled = true): void {
+export function useSheetDrag(panel: HTMLElement | null, scrim: HTMLElement | null, onDismiss: () => boolean | void, enabled = true): void {
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
   useEffect(() => {
@@ -176,7 +182,7 @@ export function useSheetDrag(panel: HTMLElement | null, scrim: HTMLElement | nul
       samples.push({ y, t: e.timeStamp })
       if (samples.length > 5) samples.shift()
     }
-    const onEnd = () => {
+    const onEnd = (e: TouchEvent) => {
       if (mode !== "dragging") {
         mode = "idle"
         return
@@ -184,9 +190,12 @@ export function useSheetDrag(panel: HTMLElement | null, scrim: HTMLElement | nul
       mode = "idle"
       const first = samples[0]
       const last = samples[samples.length - 1]
-      const velocity = last.t > first.t ? (last.y - first.y) / (last.t - first.t) : 0
+      // The moves' own speed, unless the finger stopped before it lifted: a pull that pauses and lets go
+      // is a release, not a flick.
+      const velocity = last.t > first.t && e.timeStamp - last.t < FLICK_STALE_MS ? (last.y - first.y) / (last.t - first.t) : 0
       const height = panel.offsetHeight
-      if (offset > height * DISMISS_FRACTION || (velocity > DISMISS_VELOCITY && offset > SLOP_PX)) {
+      // Asked first, so a refused close never starts the exit.
+      if ((offset > height * DISMISS_FRACTION || (velocity > DISMISS_VELOCITY && offset > SLOP_PX)) && dismissRef.current() !== false) {
         // Out at the finger's own speed, never slower than the sheet's own exit and never a snap.
         const remaining = height - offset
         const ms = reducedMotion() ? 160 : Math.round(Math.min(260, Math.max(140, remaining / Math.max(velocity, 0.01))))
@@ -198,7 +207,6 @@ export function useSheetDrag(panel: HTMLElement | null, scrim: HTMLElement | nul
           scrim.style.transition = `opacity ${ms}ms ease-out`
           scrim.style.opacity = "0"
         }
-        dismissRef.current()
       } else {
         // Back up on the sheet's own entrance curve (styles.css): dropping the inline values hands the
         // panel back to its class, and the class's transition carries it there.

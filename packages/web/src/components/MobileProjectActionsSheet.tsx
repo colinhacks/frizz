@@ -122,7 +122,10 @@ function ProjectSheet({ project, home, actions, removal, registerClose, onClose 
     <MobileBottomSheet
       title={confirmingRemove ? `Remove ${project.name}?` : `${project.name} actions`}
       // A removal in flight finishes with the sheet up, so its error has somewhere to show.
-      onRequestClose={() => { if (!removal.pending) dismiss() }}
+      onRequestClose={() => {
+        if (removal.pending) return false
+        dismiss()
+      }}
       dataAttr="data-mobile-project-sheet"
       scrollKey={confirmingRemove ? "remove" : "actions"}
     >

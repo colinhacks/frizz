@@ -17,9 +17,10 @@ import { Z_MODAL } from "../lib/layers.ts"
 // up and fades its scrim in, and slides back down when its owner closes it inside <SheetPresence>; a
 // swipe down closes it too (lib/sheetMotion.tsx).
 //
-// `onRequestClose` is every dismissal the sheet itself sees — a scrim tap and Escape. It does not close
-// anything by itself: the caller decides (the ⋯ sheet routes it through the browser history, so that
-// Back and a scrim tap are the same close).
+// `onRequestClose` is every dismissal the sheet itself sees — a scrim tap, Escape and a swipe down. It
+// does not close anything by itself: the caller decides (the ⋯ sheet routes it through the browser
+// history, so that Back and a scrim tap are the same close). A caller that refuses returns `false`, so
+// a swipe springs the sheet back instead of sliding it off while it stays open.
 //
 // `scrollKey` names what the sheet is showing, for a sheet that pages through several views in its one
 // scroller (a question's steps, the ⋯ sheet's sub-pages): each new one starts at its top, rather than as
@@ -37,7 +38,7 @@ export function MobileBottomSheet({
   // The accessible name. Rendered by the caller inside the sheet (it is often a row with a back arrow);
   // this is the screen-reader title only.
   title: string
-  onRequestClose: () => void
+  onRequestClose: () => boolean | void
   children: ReactNode
   footer?: ReactNode
   className?: string

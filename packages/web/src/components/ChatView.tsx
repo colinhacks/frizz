@@ -4460,9 +4460,11 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
       {/* Gated on `unqueueable` too: a message that stops being take-back-able while its sheet is up takes the
           sheet with it, rather than leaving an action that can only fail. (Delivery itself remounts the
           bubble out of the queued group, which closes the sheet anyway.) */}
-      {actionsOpen && unqueueable && unqueueSlug && (
-        <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
-      )}
+      <SheetPresence>
+        {actionsOpen && unqueueable && unqueueSlug && (
+          <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
+        )}
+      </SheetPresence>
     </div>
   )
 }

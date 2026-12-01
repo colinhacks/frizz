@@ -961,8 +961,10 @@ a[href] {
   opacity: 1;
   transition-duration: 420ms;
 }
+/* Important: Radix writes an inline `pointer-events: auto` on a dialog's Overlay and its top Content, which
+   would otherwise keep a leaving sheet's scrim and rows taking taps. */
 [data-sheet-phase="leaving"] {
-  pointer-events: none;
+  pointer-events: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
   .phone-sheet,
