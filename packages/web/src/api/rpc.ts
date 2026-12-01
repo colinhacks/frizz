@@ -109,6 +109,7 @@ export const PROJECT_SCOPED_PROCEDURES: ReadonlySet<string> = new Set([
   "dispatch",
   "repairThread",
   "openLocalFile",
+  "localFileApps",
   "localMarkdown",
   "localFile",
   "resolveLocalPaths",

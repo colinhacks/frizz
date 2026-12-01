@@ -1,10 +1,7 @@
 import { useMemo, useRef } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ExternalLink } from "lucide-react"
-import { showToast } from "../store.ts"
-import { fileRpc, localFileUrl } from "../lib/consoleProjects.ts"
+import { localFileUrl } from "../lib/consoleProjects.ts"
 import { useHomeDir, useLiveLocalFile } from "../hooks.ts"
-import { settleLocalOpen } from "../lib/local-file-links.ts"
 import { useInnerHtml } from "../lib/innerHtml.ts"
 import { LOCAL_FILE_POLL_MS, localFileQuery } from "../lib/localFileQuery.ts"
 import { highlightedSource } from "../lib/localFileHighlight.ts"
@@ -15,6 +12,7 @@ import { browserShowsPdf, isLocalMarkdownFile, isLocalPdfFile, localFileDir } fr
 import { useIsMobile } from "../lib/mobile.ts"
 import { tildePath } from "../lib/paths.ts"
 import { CodeBody } from "./CodeBody.tsx"
+import { OpenWithButton } from "./OpenWithButton.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { useLightboxIslands } from "./Lightbox.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
@@ -34,39 +32,11 @@ import { SheetHeader } from "./ui/SheetHeader.tsx"
 export const FOOTER_STYLE = { paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }
 
 // The desktop-opener escape hatch. Reading is the default now, but a file you want to EDIT still
-// belongs in the editor, and this is the only affordance left that gets it there. It honours the
-// `localFileOpener` setting, exactly as a click on the link used to. Exported because the /full
-// page's split FileViewerPanel is the same reader in a different frame and must not fork this.
-//
-// NO BORDER AND NO RESTING FILL, like the sheet's X at the other corner: a hover fills it with the X's
-// own `bg-panel-2`, and that is the whole of its chrome (maintainer 2026-10-29, of this reader: "it should
-// not have a border ever. No borders ever, just a background color change"). It wore a bordered pill
-// until then, beside an X that never had one. `-mr-2.5` hands its padding back to the footer, so the
-// word's ink ends on the body text's right edge rather than 10px inside it.
+// belongs in the editor, and this is the only affordance left that gets it there: a split button whose
+// menu lists the apps the OS offers for the file (OpenWithButton.tsx). Exported because the /full page's
+// split FileViewerPanel is the same reader in a different frame and must not fork this.
 export function OpenAction({ path }: { path: string }) {
-  return (
-    <button
-      type="button"
-      onClick={() => void openOutsideFrizz(path)}
-      onMouseDown={(e) => e.preventDefault()}
-      className="-mr-2.5 flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium text-fg/80 outline-none transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
-      title={`Open ${path} outside Frizz`}
-      aria-label="Open"
-    >
-      <ExternalLink size={12} aria-hidden="true" /> Open
-    </button>
-  )
-}
-
-/**
- * The Open button's click. By PATH (`fileRpc`), like every other file call: a reader drawer has no
- * ProjectScope, and on the Console a plain `rpc.openLocalFile` is refused for naming no project.
- */
-export function openOutsideFrizz(path: string): Promise<void> {
-  return fileRpc(path)
-    .openLocalFile({ path })
-    .then(settleLocalOpen)
-    .catch((error) => showToast(`Could not open local file: ${(error as Error).message.slice(0, 100)}`))
+  return <OpenWithButton path={path} />
 }
 
 // A PDF, in the browser's own viewer: the reader's one binary document (lib/local-file-links.ts says

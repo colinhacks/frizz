@@ -248,7 +248,7 @@ import {
 } from "./transcript.ts"
 import { readSubAgentContextUsage, readSubAgentLastActivityAt } from "./subagent-facts.ts"
 import { openExternalUrl } from "./open-external.ts"
-import { openLocalFile, readLocalMarkdown, resolveOpenableFile, readLocalTextFile } from "./local-file.ts"
+import { localFileApps, openLocalFile, readLocalMarkdown, resolveOpenableFile, readLocalTextFile } from "./local-file.ts"
 import { openableFileRoots } from "./project.ts"
 import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } from "./worktree-changes.ts"
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
@@ -5552,15 +5552,34 @@ export function createRouter(ctx: AppContext) {
     // A local file can be opened only after its canonical real path is contained by the openable roots
     // (home-and-below + temp + project). The HTTP layer already rejects non-local/mismatched origins;
     // this gate means the endpoint never becomes arbitrary remote-origin or whole-filesystem access.
+    // `with` and `app` are the reader's Open menu: the OS default, the file manager, or one of the apps
+    // `localFileApps` offers. Each overrides the `localFileOpener` preference for that one open.
     openLocalFile: mutation({
-      input: z.object({ path: z.string(), image: z.boolean().optional() }).strict(),
+      input: z.object({
+        path: z.string(),
+        image: z.boolean().optional(),
+        with: z.enum(["system", "reveal"]).optional(),
+        app: z.string().max(4096).optional(),
+      }).strict(),
       output: z.object({ action: z.enum(["opened", "copy"]), path: z.string(), revealed: z.boolean().optional() }),
       handler: async ({ input }) => openLocalFile(
         input.path,
         ctx.getSettings().localFileOpener ?? "system",
         openRoots(),
-        { forceSystem: input.image === true },
+        { forceSystem: input.image === true || input.with === "system", reveal: input.with === "reveal", app: input.app },
       ),
+    }),
+
+    // The apps the OS says can open a file, for the reader's Open menu, under the same gate as opening
+    // it. It runs osascript on macOS, so it is a computer-side call like the open itself.
+    localFileApps: query({
+      input: z.object({ path: z.string().max(4096) }).strict(),
+      output: z.object({
+        apps: z.array(z.object({ path: z.string(), name: z.string(), icon: z.string().optional() })),
+        defaultApp: z.string().nullable(),
+        reveal: z.object({ label: z.string(), icon: z.string().optional() }),
+      }),
+      handler: async ({ input }) => localFileApps(input.path, openRoots()),
     }),
 
     // A local Markdown file's source, for the built-in reader. Same openable-root gate as openLocalFile

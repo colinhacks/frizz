@@ -173,6 +173,7 @@ export const REMOTE_ACCESS = {
   settingsSet: "full",
   dispatchPreferenceSet: "full",
   openLocalFile: "full",
+  localFileApps: "full",
 
   // WHAT NO PAGE CALLS. A worker's own surface, which it reaches over its direct path, and a few procedures
   // only scripts use. Refused because a page has no reason to ask, and because several act out of sight: a

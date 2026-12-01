@@ -4,6 +4,7 @@ import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { HTML_FILE_EXT, MARKDOWN_FILE_EXT, PDF_FILE_EXT, type LocalFileOpener } from "@frizz/shared"
 import { normalizeLocalPath } from "./local-path.ts"
+import { listLocalFileApps, type LocalFileApps, type RunAppScript } from "./local-file-apps.ts"
 
 // `revealed`: the file was shown in the file manager and NOT opened, because the system opener would
 // have run it (`runsWhenOpened`). Still `opened`, so a dashboard loaded before this field existed reads
@@ -443,17 +444,41 @@ export function runsWhenOpened(path: string, platform: NodeJS.Platform = process
   return isBinaryLocalFile(path) && !SHOWN_BINARY_EXT.test(path)
 }
 
+/** The apps the OS offers for a file, for the reader's Open menu. Gated like every other file call. */
+export async function localFileApps(
+  rawPath: string,
+  roots: readonly LocalFileRoot[],
+  options: { platform?: NodeJS.Platform; run?: RunAppScript } = {},
+): Promise<LocalFileApps> {
+  const path = resolveLocalFile(rawPath, roots)
+  return listLocalFileApps(path, { ...options, runs: runsWhenOpened(path, options.platform) })
+}
+
 // Open only a previously canonicalized, allowlisted local path. No shell is ever involved; each
 // platform integration gets a fixed command plus an argv array. `copy` deliberately performs no OS
 // action: the trusted same-origin client writes the returned canonical path to its clipboard.
 // Resolves once the opener has STARTED, and rejects — as the RPC's error — when it cannot.
+//
+// The reader's Open menu names its pick, which overrides the preference: `reveal` shows the file in the
+// file manager, and `app` opens it in that app, which must be one `localFileApps` offers for this file
+// (asked again here, so the page can name no app the OS did not).
 export async function openLocalFile(
   rawPath: string,
   opener: LocalFileOpener,
   roots: readonly LocalFileRoot[],
-  options: { forceSystem?: boolean; spawn?: LocalFileSpawn } & OpenerCommandOptions = {},
+  options: { forceSystem?: boolean; reveal?: boolean; app?: string; spawn?: LocalFileSpawn; listApps?: RunAppScript } & OpenerCommandOptions = {},
 ): Promise<LocalFileOpenResult> {
   const path = resolveLocalFile(rawPath, roots)
+  if (options.app !== undefined) {
+    const offered = await listLocalFileApps(path, { runs: runsWhenOpened(path, options.platform), platform: options.platform, run: options.listApps })
+    if (!offered.apps.some((app) => app.path === options.app)) throw new Error(`${basename(options.app)} is not an app this file opens with`)
+    await spawnOpener({ command: "open", args: ["-a", options.app, path] }, options.spawn)
+    return { action: "opened", path }
+  }
+  if (options.reveal) {
+    await spawnOpener(localFileOpenCommand(path, "finder", options), options.spawn)
+    return { action: "opened", path }
+  }
   const chosen = options.forceSystem ? "system" : opener
   if (chosen === "copy") return { action: "copy", path }
   // An editor is the opener for TEXT. Cursor handed a PDF or a zip shows a binary-file warning, so a
@@ -467,11 +492,14 @@ export async function openLocalFile(
   const revealed = routed === "system" && runsWhenOpened(path, options.platform)
   const selected = revealed ? "finder" : routed
 
-  const spec = localFileOpenCommand(path, selected, options)
-  const child = (options.spawn ?? defaultSpawn)(spec.command, spec.args, {
+  await spawnOpener(localFileOpenCommand(path, selected, options), options.spawn)
+  return revealed ? { action: "opened", path, revealed: true } : { action: "opened", path }
+}
+
+async function spawnOpener(spec: OpenerCommand, spawn: LocalFileSpawn = defaultSpawn): Promise<void> {
+  const child = spawn(spec.command, spec.args, {
     detached: true, stdio: "ignore", shell: false, windowsHide: true,
     ...(spec.verbatim ? { windowsVerbatimArguments: true } : {}),
   })
   await awaitOpenerStart(child, spec.command)
-  return revealed ? { action: "opened", path, revealed: true } : { action: "opened", path }
 }
