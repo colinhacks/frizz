@@ -1,6 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { useContext, useEffect, useRef, useState } from "react"
-import { Check, ChevronDown, Loader2 } from "lucide-react"
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { ChevronDown, Loader2 } from "lucide-react"
 import {
   profileGridAllOptions,
   profileGridDisplayParts,
@@ -19,6 +19,8 @@ import { effortLabel } from "../lib/options.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
+import { CheckMark, CheckRow } from "./ui/CheckRow.tsx"
+import { StepSlider } from "./ui/StepSlider.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 
@@ -27,12 +29,14 @@ import { handleDialogEscape } from "../lib/selectOverlay.ts"
 // The grid is a matrix: one row per model, one column per effort level, six columns wide once a
 // provider offers its ceiling. At 390px it clipped its sixth column on every row that had one (section 0
 // of the approved phone mockup, 2026-09-30). The sheet splits the two axes instead: a list of models,
-// grouped by provider, then ONE set of effort chips for the model the list has checked. Every model's
-// efforts are still the model's own — the chips are rebuilt from the checked row, never shared.
+// grouped by provider, and ONE effort slider, under the model the list has checked. Every model's efforts
+// are still the model's own — the slider's steps are the checked row's, never shared.
 //
-// The list scrolls and the effort chips are a footer pinned under it (colinhacks/frizz#131), so the tap
-// that commits is never below the fold. With Codex's and Antigravity's models listed, the chips started at
-// y=991 in an 844px window; with OpenCode's 80 models open, at y=4,783.
+// THE SLIDER IS ON THE CHECKED ROW, not in a footer under the list (2026-12-02). A footer pinned under the
+// list (colinhacks/frizz#131) kept the effort on screen, but it set the effort of whichever model was
+// checked, and with OpenCode's list open that model was off screen: the control and the model it changed
+// were never in view together. On the row, the slider moves with its model, and it can only be the
+// checked model's.
 //
 // A DROPDOWN group (OpenCode, an ACP agent) is ONE row until it is tapped, as on the desktop, where its
 // models sit in a submenu behind a trigger naming the current one (ProfileGridDropdownRow). OpenCode lists
@@ -44,8 +48,9 @@ import { handleDialogEscape } from "../lib/selectOverlay.ts"
 // It WRITES WHAT THE GRID WRITES: one `{ provider, model, effort }` through the caller's
 // `onValueChange`, the same callback the popover fires. The only difference is WHEN. Checking a model
 // and then an effort would be two writes on the grid's rules, and on a live thread each write is a
-// runtime handoff — so the sheet holds the checked pair locally and commits it ONCE, when it closes. An
-// effort tap closes it; so do the scrim and Escape. A close that changed nothing writes nothing.
+// runtime handoff — so the sheet holds the checked pair locally and commits it ONCE, when it closes: on
+// Done, the scrim or Escape. A slider is moved more than once on the way to its value, so moving it
+// closes nothing. A close that changed nothing writes nothing.
 //
 // Permissions and runtime options (the grid's per-provider gear) stay on the desktop. The phone picks
 // the model and the effort only.
@@ -70,17 +75,45 @@ function ModelName({ option }: { option: ProfileGridOption }) {
 
 // INK CORRECTIONS, measured in sans with the optical-spacing skill's ink-align on the model fixture at 390px,
 // dark and light, 2026-12-01. `items-center` centers boxes, and each glyph's ink sat off the cap band of
-// the text beside it by: the check beside a 15.5px name −0.88px (high), the chevron beside a 15.5px name
-// −0.44px, the chevron beside the 14px "Other models" −1.00px. A transform moves no layout and lands in
-// fractions. Re-measure rather than re-guess if a size here changes. (The effort chips' 14px text sat
-// 1.06px low in its 36px box: text moves in whole pixels, so 2px of bottom padding lifts it one.)
-// The chevrons' `-ml-1` takes the 4px of empty box beside lucide's 16px chevron, so it sits 12px of ink
-// from the chip or check before it, the row's own gap, instead of 16.
+// the text beside it by: the chevron beside a 15.5px name −0.44px (high), the chevron beside the 14px
+// "Other models" −1.00px. The check beside a 15.5px name sits 0.29px high (the visual-review cap-band
+// routine, sans, 390px, 2026-12-02; the 0.88px first read here over-corrected it 0.59px low). A transform
+// moves no layout and lands in fractions. Re-measure rather than re-guess if a size here changes. (A model
+// row's check is ui/CheckRow's, which carries the same correction.) The chevrons' `-ml-1` takes the 4px of empty box beside lucide's
+// 16px chevron, so it sits 12px of ink from the chip or check before it, the row's own gap, instead of 16.
 const INK = {
-  check: "translate-y-[0.875px]",
+  check: "translate-y-[0.3px]",
   chevronBesideName: "translate-y-[0.5px]",
   chevronBesideMore: "translate-y-px",
 } as const
+
+// HOW THE EFFORT SLIDER COMES AND GOES. Checking another model moves the slider from one row to the next,
+// and a slider that blinks out of one row and into another jumps every row between them by its height at
+// once. So the slider opens and shuts: its height runs from nothing to its own (a grid row from 0fr to
+// 1fr, which needs no measuring) while it fades, and the row it leaves keeps drawing its slider, inert,
+// until that has shut (`leaving`). With both moving at once, the rows between them glide instead of jump.
+const SLIDER_MS = 240
+
+function Collapse({ open, instant, children }: { open: boolean; instant: boolean; children: ReactNode }) {
+  // Shut on its first frame and open on the next, so an opening slider runs its transition. One the sheet
+  // opens on is drawn open at once: it arrives with the sheet's own slide.
+  const [shown, setShown] = useState(instant && open)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setShown(open))
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+  return (
+    <div
+      inert={!open}
+      className={`grid transition-[grid-template-rows,opacity] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${
+        shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+      }`}
+      style={{ transitionDuration: `${SLIDER_MS}ms` }}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  )
+}
 
 export function MobileModelSheet({
   groups,
@@ -135,9 +168,6 @@ export function MobileModelSheet({
 
   const draftGroup = groups.find((group) => group.id === draft.provider)
   const shownDraftModel = draftGroup ? profileGridShownModel(draftGroup, draft.model) : draft.model
-  const checkedOption = draftGroup
-    ? profileGridAllOptions(draftGroup).find((option) => option.model === shownDraftModel)
-    : undefined
 
   // Request lazy option lists: immediately for grid groups whose rows are visible on open, and on
   // demand for dropdown groups (OpenCode, ACP) once the person opens one or the sheet opens on it.
@@ -156,7 +186,8 @@ export function MobileModelSheet({
   const draftCount = draftGroup ? profileGridAllOptions(draftGroup).length : 0
   useEffect(() => {
     if (!scroller || revealedRef.current || draftGroup?.loading) return
-    const row = scroller.querySelector<HTMLElement>(`[data-mobile-model-row][aria-checked="true"]`)
+    // The row and the effort slider under it, as one.
+    const row = scroller.querySelector<HTMLElement>(`[data-mobile-model-row][aria-checked="true"]`)?.closest<HTMLElement>("[data-mobile-model-item]")
     if (!row) return
     revealedRef.current = true
     // From the two boxes, not offsetTop: the row's offset parent is the sheet, not the list.
@@ -181,28 +212,97 @@ export function MobileModelSheet({
     if (trigger) scroller.scrollTo({ top: scroller.scrollTop + trigger.getBoundingClientRect().top - scroller.getBoundingClientRect().top, behavior: "smooth" })
   }, [scroller, opening, openingLoading, openingCount])
 
+  // The row a pick just unchecked, with the effort its slider showed, keeps drawing its slider while it
+  // shuts (Collapse). `picked` is false until the first tap, so the slider the sheet opens on is drawn
+  // open rather than opened.
+  const [leaving, setLeaving] = useState<{ key: string; effort: string } | null>(null)
+  const [picked, setPicked] = useState(false)
+  const leavingTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(leavingTimer.current), [])
+  const checkedKey = draftGroup && draft.model ? `${draftGroup.id}\n${shownDraftModel}` : undefined
+
+  // A row checked by a tap opens its slider, which can land under the list's bottom edge: bring it up once
+  // the slider has opened, since until then the row is not its full height.
+  const pickedRef = useRef(false)
+  const pick = (group: ProfileGridGroup, option: ProfileGridOption) => {
+    const key = `${group.id}\n${option.model}`
+    if (checkedKey && checkedKey !== key) {
+      setLeaving({ key: checkedKey, effort: draft.effort ?? "" })
+      window.clearTimeout(leavingTimer.current)
+      leavingTimer.current = window.setTimeout(() => setLeaving(null), SLIDER_MS + 40)
+    }
+    pickedRef.current = true
+    setPicked(true)
+    setDraft({ provider: group.id, model: option.model, effort: effortFor(option, draft.effort) })
+  }
+  useEffect(() => {
+    if (!pickedRef.current) return
+    pickedRef.current = false
+    const timer = window.setTimeout(() => {
+      const item = scroller?.querySelector<HTMLElement>(`[data-mobile-model-row][aria-checked="true"]`)?.closest<HTMLElement>("[data-mobile-model-item]")
+      if (!scroller || !item) return
+      const box = scroller.getBoundingClientRect()
+      const itemBox = item.getBoundingClientRect()
+      if (itemBox.bottom > box.bottom) scroller.scrollBy({ top: Math.min(itemBox.bottom - box.bottom, itemBox.top - box.top), behavior: "smooth" })
+    }, SLIDER_MS)
+    return () => window.clearTimeout(timer)
+  }, [scroller, draft.provider, draft.model])
+
+  // The step a slider shows: a Claude model run on its default ("") shows that default's level.
+  const shownEffort = (option: ProfileGridOption, effort = draft.effort ?? "") =>
+    effort === "" && option.allowDefaultEffort ? (option.defaultEffort ?? "") : effort
+
   const row = (group: ProfileGridGroup, option: ProfileGridOption, providerColumn: string | null, dim = false, first = false) => {
     // OpenCode's and Antigravity's configured model is checked on its own model's row.
     const checked = draft.provider === group.id && profileGridShownModel(group, draft.model) === option.model
+    // One level is no choice, and none (an ACP agent) is the agent's own: either way, no slider. An
+    // OpenCode model lists "" (its own default) among its levels, and that is a step like any other.
+    const slidable = option.efforts.length > 1
+    const leavingHere = leaving?.key === `${group.id}\n${option.model}` && !checked ? leaving : undefined
+    const effort = shownEffort(option, leavingHere ? leavingHere.effort : undefined)
+    const open = checked && slidable
     return (
-      <button
+      <div
         key={option.model}
-        type="button"
-        role="radio"
-        aria-checked={checked}
-        data-mobile-model-row={option.model}
-        onClick={() => setDraft({ provider: group.id, model: option.model, effort: effortFor(option, draft.effort) })}
-        className="flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left active:bg-hover"
+        data-mobile-model-item={option.model}
+        className={`transition-colors motion-reduce:transition-none ${open ? "bg-hover/50" : ""}`}
+        style={{ transitionDuration: `${SLIDER_MS}ms` }}
       >
-        {/* The provider names its group once, in a muted column the model names align past —
-          wide enough for "Claude Code" whole at this size. */}
-        <span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{providerColumn ?? ""}</span>
-        <span className={`min-w-0 flex-1 truncate ${dim ? "text-[15px] text-fg/90" : "text-[15.5px] text-fg"}`}>
+        <CheckRow
+          checked={checked}
+          data={{ "data-mobile-model-row": option.model }}
+          onSelect={() => pick(group, option)}
+          // The provider names its group once, in a muted column the model names align past — wide enough
+          // for "Claude Code" whole at this size.
+          leading={<span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{providerColumn ?? ""}</span>}
+          after={first ? <GroupMarks group={group} /> : undefined}
+          className={dim ? "text-[15px] text-fg/90" : "text-[15.5px] text-fg"}
+        >
           <ModelName option={option} />
-        </span>
-        {first && <GroupMarks group={group} />}
-        {checked && <Check aria-hidden size={18} strokeWidth={2.6} className={`shrink-0 text-fg ${INK.check}`} />}
-      </button>
+        </CheckRow>
+        {slidable && (open || leavingHere) && (
+          <Collapse open={open} instant={!picked}>
+            {/* Under the model names: the row's padding, the provider column and its gap. */}
+            <div data-mobile-effort-panel={open ? "" : undefined} className="pb-2.5 pl-[108px] pr-[18px]">
+              <div className="flex items-baseline justify-between">
+                <span className="text-[13px] text-muted">Effort</span>
+                {/* In the picker's small caps, as the desktop trigger and grid draw every level: "Xhigh"
+                    reads as one word there and not in running text. */}
+                <span data-mobile-effort-value={open ? "" : undefined} className="petite-caps text-[13px] font-semibold text-fg">
+                  {effortLabel(effort)}
+                </span>
+              </div>
+              <StepSlider
+                steps={option.efforts.map((level) => ({ value: level, label: effortLabel(level) }))}
+                value={effort}
+                onChange={(next) => setDraft((previous) => ({ ...previous, effort: next }))}
+                label={`Effort for ${option.label}`}
+                data={open ? { "data-mobile-effort-slider": option.model } : undefined}
+              />
+            </div>
+          </Collapse>
+        )}
+      </div>
     )
   }
 
@@ -223,14 +323,6 @@ export function MobileModelSheet({
       </div>
     ))
   }
-
-  const efforts = checkedOption?.efforts ?? []
-  // EVERY CHIP WHOLE, on an equal-width grid that wraps. Claude Code's six levels at 14px measure ~410px
-  // of chip and the sheet has 339px at 375 wide; the row used to scroll sideways and cut Ultracode in
-  // half. Up to four levels make one row, five or six two rows of three, more than six rows of four — so
-  // no row is a lone chip, and every chip is wider than "Ultracode" (66px) at 375px.
-  const effortColumns = efforts.length <= 4 ? efforts.length : efforts.length <= 6 ? 3 : 4
-  const activeEffort = checkedOption && draft.effort === "" && checkedOption.allowDefaultEffort ? (checkedOption.defaultEffort ?? "") : draft.effort
 
   // A RADIX DIALOG, not a bare portal: the sheet opens from inside other modal layers — the thread
   // drawer and the new-thread page are both Radix dialogs, which make everything outside themselves
@@ -259,10 +351,21 @@ export function MobileModelSheet({
           }`}
         >
           <div className="mx-auto mt-[10px] h-[4px] w-[36px] shrink-0 rounded-full bg-muted/35" />
+          {/* Over the list, not in it, so Done stays in reach however far down the list is scrolled. */}
+          <div className="flex shrink-0 items-center justify-between px-[18px] pb-1.5 pt-1.5">
+            <RadixDialog.Title className="text-[16px] font-semibold text-fg">Model</RadixDialog.Title>
+            {/* Commits the checked model and its effort, as the scrim and Escape do. `-mr-3` lands the
+                word's ink on the 18px inset the rows end on. */}
+            <button
+              type="button"
+              data-mobile-model-done
+              onClick={() => close()}
+              className="relative -mr-3 h-[34px] rounded-full px-3 text-[15px] font-semibold text-fg after:absolute after:inset-x-0 after:-inset-y-[5px] after:content-[''] active:bg-hover"
+            >
+              Done
+            </button>
+          </div>
           <div ref={setScroller} data-scroll-view="one" data-mobile-model-list className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-none">
-            {/* The list's top padding is the title's: padding on the scroller would show rows above a stuck
-                provider heading. */}
-            <RadixDialog.Title className="px-[18px] pb-2.5 pt-3 text-[16px] font-semibold text-fg">Model</RadixDialog.Title>
             {groups.map((group, gi) => {
               const listed = profileGridListedOptions(group)
               const listedMore = profileGridListedMoreOptions(group)
@@ -301,7 +404,7 @@ export function MobileModelSheet({
                       </span>
                       <GroupMarks group={group} />
                       {/* Folded with the checked model inside, the trigger says so. */}
-                      {chosen && !open && <Check aria-hidden size={18} strokeWidth={2.6} className={`shrink-0 text-fg ${INK.check}`} />}
+                      {chosen && !open && <CheckMark className={`text-fg ${INK.check}`} />}
                       <ChevronDown aria-hidden size={16} className={`-ml-1 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""} ${INK.chevronBesideName}`} />
                     </button>
                     {open && (
@@ -347,44 +450,10 @@ export function MobileModelSheet({
               <div className="px-[18px] py-3 text-[14px] text-muted">No models available</div>
             )}
           </div>
-          <div data-mobile-model-footer className="shrink-0 border-t border-border pt-2.5">
-            <div className="px-[18px] pb-2 text-[16px] font-semibold text-fg">Effort</div>
-            {checkedOption && efforts.some(Boolean) ? (
-              <div
-                role="radiogroup"
-                aria-label="Effort"
-                data-mobile-effort-grid
-                className="grid gap-x-1.5 gap-y-2 px-[18px] pb-1"
-                style={{ gridTemplateColumns: `repeat(${effortColumns}, minmax(0, 1fr))` }}
-              >
-                {efforts.map((effort) => {
-                  const on = activeEffort === effort
-                  return (
-                    <button
-                      key={effort}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      data-mobile-effort={effort}
-                      // Picking an effort is the last choice the sheet holds, so it commits and closes.
-                      onClick={() => close({ ...draft, effort })}
-                      // 36px of chip, 44px of target: the hit area reaches 4px past each edge.
-                      className={`relative inline-flex h-[36px] min-w-0 items-center justify-center rounded-full border px-2 pb-[2px] text-[14px] after:absolute after:inset-x-0 after:-inset-y-[4px] after:content-[''] ${
-                        on ? "border-fg bg-fg font-semibold text-bg" : "border-border-strong text-muted active:bg-hover"
-                      }`}
-                    >
-                      <span className="truncate">{effortLabel(effort)}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            ) : (
-              <div data-mobile-effort-empty className="px-[18px] pb-1 text-[14px] text-muted">
-                {checkedOption ? "Set by the agent" : "Choose a model first"}
-              </div>
-            )}
-            {upgrade && (
-              <div data-mobile-model-upgrade className="mx-[18px] mt-3 flex items-center gap-3 border-t border-border pt-3">
+          {/* A thread whose model has a newer edition says so under the list, where it stays in view. */}
+          {upgrade && (
+            <div data-mobile-model-footer className="shrink-0 border-t border-border pt-2.5">
+              <div data-mobile-model-upgrade className="mx-[18px] flex items-center gap-3">
                 <span className="min-w-0 flex-1 text-[13px] leading-[18px] text-muted">
                   {upgrade.staged
                     ? `This thread will upgrade to ${upgrade.latest} on its next turn`
@@ -405,8 +474,8 @@ export function MobileModelSheet({
                   </button>
                 )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
