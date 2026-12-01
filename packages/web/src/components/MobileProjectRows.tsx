@@ -47,7 +47,8 @@ const ROW_FOLDER_INSET = 3
  * the project's asks in an accent badge. The number is `asks`, not the rail's `queued`: the threads waiting on
  * a human answer, counted with `boardAskThread`, the rule the Pinned and Projects tab badges count with.
  *
- * `current` is the scope the board in view shows, on the Projects tab: its row wears a check, and picking
+ * `current` is the scope the board in view shows, on the Projects tab: its row wears a check where its badge
+ * would be (CurrentCheck), and picking
  * it again calls `onPickCurrent` instead of reloading the board it is already on.
  */
 export function MobileProjectRows({ projects, home, counts, current, onPickCurrent }: {
@@ -211,8 +212,7 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress }: {
             {project.stale ? "Directory is missing" : <bdi>{shortPath(project.path, home)}</bdi>}
           </span>
         </span>
-        <RowAsks asks={counts?.asks ?? 0} />
-        {current ? <CurrentCheck /> : null}
+        {current ? <CurrentCheck /> : <RowAsks asks={counts?.asks ?? 0} />}
       </Link>
     </li>
   )
@@ -338,15 +338,13 @@ export function AllProjectsFolder({ projects, counts, size }: {
 }
 
 /**
- * The scope the board in view shows. After the row's counts, at the row's right edge.
- *
- * Pulled 4px toward the badge: the check's 18px box is 3px of air each side of its ink, so the row's gap-3
- * drew 15px of ink between the pill and the tick, and the two read as unrelated (measured 2026-12-01 at
- * 393px; 11px with the pull).
+ * The scope the board in view shows, at the row's right edge IN PLACE OF its badge (maintainer 2026-12-01: the
+ * check and the badge side by side read as two marks fighting for one slot). That board's asks are in its own
+ * Queue tab, which is why the Projects tab's badge leaves them out too (asksElsewhere).
  */
 function CurrentCheck() {
   return (
-    <span data-mobile-project-current aria-hidden className="-ml-1 -mr-0.5 flex shrink-0 text-fg">
+    <span data-mobile-project-current aria-hidden className="-mr-0.5 flex shrink-0 text-fg">
       <Check size={18} strokeWidth={2.4} />
     </span>
   )
@@ -382,7 +380,7 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
             as a box, its digits rode 1.75px above the name, measured 2026-11-19.) */}
         <span className="flex min-w-0 flex-1 items-center gap-3">
           <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-fg">{CONSOLE_LABEL}</span>
-          <RowAsks asks={asks} />
+          {current ? null : <RowAsks asks={asks} />}
         </span>
         {current ? <CurrentCheck /> : null}
       </Link>

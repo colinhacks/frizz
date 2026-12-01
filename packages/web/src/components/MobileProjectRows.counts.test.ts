@@ -34,6 +34,24 @@ test("a row shows its asks, and never how many threads are working", () => {
   assert.match(all, /data-mobile-project-counts[^>]*><span[^>]*>2<\/span>/)
 })
 
+// THE CURRENT ROW WEARS ITS CHECK IN PLACE OF ITS BADGE (2026-12-01): that board's asks are in its own Queue.
+test("the board in view's row draws its check and no badge; the other rows keep theirs", () => {
+  const counts = { zod: { queued: 1, running: 0, asks: 1 }, nub: { queued: 2, running: 0, asks: 2 } } as Record<string, ProjectRailCounts>
+  for (const current of ["zod", CONSOLE_SCOPE]) {
+    const html = renderToStaticMarkup(
+      createElement(QueryClientProvider, { client: new QueryClient() },
+        createElement(MemoryRouter, null,
+          createElement(MobileProjectRows, { projects: [project("zod"), project("nub")], home: "/Users/me", counts, current }))),
+    )
+    const row = (sel: string) => html.match(new RegExp(`<a[^>]*${sel}[^>]*>.*?</a>`))?.[0] ?? ""
+    const own = current === "zod" ? row('data-mobile-project-row="zod"') : row("data-mobile-console-row")
+    assert.match(own, /data-mobile-project-current/)
+    assert.doesNotMatch(own, /data-mobile-project-counts/)
+    assert.match(row('data-mobile-project-row="nub"'), /data-mobile-project-counts/)
+    assert.doesNotMatch(row('data-mobile-project-row="nub"'), /data-mobile-project-current/)
+  }
+})
+
 // THE PROJECTS TAB'S BADGE: the asks a phone cannot see from the board it is on.
 test("asksElsewhere counts every other open project's asks, and none on All projects", () => {
   const stale = { ...project("gone"), stale: true }
