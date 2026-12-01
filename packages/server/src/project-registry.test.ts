@@ -17,6 +17,7 @@ import {
   moveProjectDirectory,
   readRegistry,
   registerProject,
+  registryDisplayName,
   registryPath,
   renameProject,
   projectIconStatus,
@@ -212,6 +213,28 @@ test("a name override of null hands the card back to the folder's basename", () 
     const cleared = renameProject(A, { name: null }, home)
     assert.equal(cleared?.name, undefined)
     assert.equal("name" in cleared!, false, "the key is gone, not set to null")
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a project is named by its README's title under a rename, and the title is read again on every opening", () => {
+  const home = sandbox()
+  try {
+    const dir = project(home, "work/hey-api", A)
+    writeFileSync(join(dir, "README.md"), "<h1>Hey API</h1>\n")
+    const created = registerProject({ dir, id: A }, home).entry!
+    assert.equal(created.detectedName, "Hey API")
+    assert.equal(registryDisplayName(created), "Hey API")
+    assert.equal(created.slug, "hey-api", "the slug is still the folder's")
+
+    assert.equal(registryDisplayName(renameProject(A, { name: "API" }, home)!), "API", "the operator's rename wins")
+    assert.equal(registryDisplayName(renameProject(A, { name: null }, home)!), "Hey API", "and clearing it goes back to the title")
+
+    writeFileSync(join(dir, "README.md"), "# Notes\n")
+    const reopened = registerProject({ dir, id: A }, home).entry!
+    assert.equal(reopened.detectedName, undefined, "a title that no longer names the project is dropped")
+    assert.equal(registryDisplayName(reopened), "hey-api")
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
