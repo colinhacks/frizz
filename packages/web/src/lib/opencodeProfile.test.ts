@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { OpencodeModels } from "@frizz/shared"
 import { dispatchProfileUpdate } from "./dispatchPreferences.ts"
-import { opencodeProfileGroup, opencodeSelection, opencodeSlugOf } from "./opencodeProfile.ts"
+import { opencodeProfileGroup, opencodeSelection, opencodeSlugOf, sortOpencodeModels } from "./opencodeProfile.ts"
 import {
   moveProfileGridSelection,
   profileGridDisplayLabel,
@@ -44,10 +44,11 @@ test("the list is the models by name, each with its own levels, and no Default r
   const group = opencodeProfileGroup({ models: listed })
   assert.equal(group.layout, "dropdown")
   assert.equal(group.experimental, true)
+  // Sorted by provider, then name: openai before opencode.
   assert.deepEqual(profileGridListedOptions(group).map((option) => [option.model, option.label, option.section, option.efforts]), [
+    ["opencode:openai/gpt-5.5", "GPT-5.5", "openai", ["", "minimal", "xhigh"]],
     ["opencode:opencode/big-pickle", "Big Pickle", "opencode", ["", "low", "high"]],
     ["opencode:opencode/glm-5.3-flash-free", "GLM 5.3 Flash", "opencode", [""]],
-    ["opencode:openai/gpt-5.5", "GPT-5.5", "openai", ["", "minimal", "xhigh"]],
   ])
   // The bare slug, OpenCode's configured model, is checked on that model's own row.
   assert.equal(profileGridShownModel(group, "opencode:"), "opencode:opencode/big-pickle")
@@ -112,4 +113,39 @@ test("the dropdown group stays out of the Claude and Codex matrix", () => {
   assert.deepEqual(profileGridEfforts(groups), ["low", "high"])
   // Arrow keys move through the grid and never land on an OpenCode row.
   assert.equal(moveProfileGridSelection(groups, { provider: "claude", model: "sonnet", effort: "low" }, "ArrowDown"), null)
+})
+
+test("the list is sorted by provider, then by name, numeric-aware and ignoring case, with the configured model first", () => {
+  const unsorted: OpencodeModels = {
+    available: true,
+    version: "2.0.27",
+    defaultModel: "opencode:openai/gpt-5.9",
+    models: [
+      { providerID: "openai", id: "gpt-5.10", name: "GPT-5.10", variants: [] },
+      { providerID: "opencode", id: "big-pickle", name: "Big Pickle", variants: [] },
+      { providerID: "anthropic", id: "claude-sonnet-5", name: "claude Sonnet 5", variants: [] },
+      { providerID: "openai", id: "gpt-5.9", name: "GPT-5.9", variants: [] },
+      { providerID: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5", variants: [] },
+      { providerID: "openai", id: "gpt-5.5", name: "gpt-5.5", variants: [] },
+    ],
+  }
+  assert.deepEqual(sortOpencodeModels(unsorted.models).map((model) => model.id), [
+    "claude-opus-5-5", "claude-sonnet-5", "gpt-5.5", "gpt-5.9", "gpt-5.10", "big-pickle",
+  ])
+  const group = opencodeProfileGroup({ models: unsorted, saved: "opencode:mistral/devstral" })
+  // The configured-model row is still the first option (its listed row stands in for it), and a saved
+  // model the list does not have still trails the sorted list.
+  assert.equal(group.options[0]!.model, "opencode:")
+  assert.equal(group.options[0]!.aliasOf, "opencode:openai/gpt-5.9")
+  assert.deepEqual(group.options.slice(1).map((option) => option.model), [
+    "opencode:anthropic/claude-opus-5-5",
+    "opencode:anthropic/claude-sonnet-5",
+    "opencode:openai/gpt-5.5",
+    "opencode:openai/gpt-5.9",
+    "opencode:openai/gpt-5.10",
+    "opencode:opencode/big-pickle",
+    "opencode:mistral/devstral",
+  ])
+  // The input is not reordered in place.
+  assert.equal(unsorted.models[0]!.id, "gpt-5.10")
 })
