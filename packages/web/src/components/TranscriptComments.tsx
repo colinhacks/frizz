@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react"
 import { createPortal } from "react-dom"
 import { ChevronDown, ChevronRight, ChevronUp, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING } from "./ui/Popover.tsx"
@@ -6,7 +6,8 @@ import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { matchesShortcut } from "../lib/shortcuts.ts"
 import { isTouchPrimary } from "../lib/touch.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
-import { usePresence, type PresencePhase } from "../lib/presence.ts"
+import { usePresence } from "../lib/presence.ts"
+import { PresenceFrame } from "./ui/PresenceFrame.tsx"
 import { TranscriptOverlayContext } from "../lib/threadContexts.ts"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
@@ -995,7 +996,9 @@ export function PhoneCommentsLine(): ReactElement | null {
           end off it: "Jump to latest" came up, and a tap on that cleared the selection, so the bar went
           and the jump did nothing (2026-12-01). */}
       {overlay && selection.entries.map(({ key, phase }) => createPortal(
-        <CommentActionFrame key={key} phase={phase} onSettled={() => selection.settle(key)} className="flex gap-2 self-stretch" data-comment-selection-bar="">
+        // LAST in the layer's column, whatever mounted first: "Jump to latest" always stands above it, never
+        // under it (2026-12-01: "it should be a stable interface").
+        <PresenceFrame key={key} phase={phase} onSettled={() => selection.settle(key)} className="order-last flex gap-2 self-stretch" data-comment-selection-bar="">
           <button
             type="button"
             data-comment-selection
@@ -1021,12 +1024,12 @@ export function PhoneCommentsLine(): ReactElement | null {
           >
             Cancel
           </button>
-        </CommentActionFrame>,
+        </PresenceFrame>,
         overlay,
         key,
       ))}
       {pending.entries.map(({ key, phase }) => (
-        <CommentActionFrame key={key} phase={phase} onSettled={() => pending.settle(key)} className="mb-2 flex items-center gap-2 px-2.5">
+        <PresenceFrame key={key} phase={phase} onSettled={() => pending.settle(key)} className="mb-2 flex items-center gap-2 px-2.5">
           <button
             type="button"
             data-pending-comments={shown}
@@ -1039,44 +1042,10 @@ export function PhoneCommentsLine(): ReactElement | null {
             <ChevronRight size={16} aria-hidden className="text-attention/80" />
           </button>
           <span className="min-w-0 truncate text-[12.5px] text-muted">Sent with your next message</span>
-        </CommentActionFrame>
+        </PresenceFrame>
       ))}
       {listOpen && <PendingCommentsSheet onClose={() => setListOpen(false)} />}
     </>
-  )
-}
-
-/** One of the phone's comment actions in the frame that brings it in and takes it out (styles.css
- *  `.comment-action`). Settled when its OWN transitions finish, read off the animations rather than a
- *  `transitionend` and a timer, and at once when there are none, which is what reduced motion leaves: the
- *  same reading as a question's follow-up row (RegisteredQuestionCards FollowUpRow). */
-function CommentActionFrame({ phase, onSettled, className, children, ...rest }: {
-  phase: PresencePhase
-  onSettled: () => void
-  className: string
-  children: ReactNode
-  "data-comment-selection-bar"?: string
-}): ReactElement {
-  const ref = useRef<HTMLDivElement>(null)
-  const settled = useRef(onSettled)
-  settled.current = onSettled
-  useEffect(() => {
-    const el = ref.current
-    if (phase === "static" || !el) return
-    let current = true
-    const running = typeof el.getAnimations === "function" ? el.getAnimations() : []
-    void Promise.all(running.map((animation) => animation.finished)).then(
-      () => current && settled.current(),
-      () => {},
-    )
-    return () => {
-      current = false
-    }
-  }, [phase])
-  return (
-    <div ref={ref} {...rest} data-comment-action={phase} aria-hidden={phase === "leaving" || undefined} className={`comment-action ${className}`}>
-      {children}
-    </div>
   )
 }
 

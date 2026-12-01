@@ -332,7 +332,8 @@ try {
         }).filter(Boolean)
         // A sub-agent drawer's own: the thread page under it has its own, and it is not this surface's.
         const jumpScope = window.__surface === "sub" ? (document.querySelector("[data-subagent-header]")?.parentElement ?? document) : document
-        const jump = [...jumpScope.querySelectorAll("button")].some((b) => /Jump to latest/.test(b.textContent ?? "") && b.getBoundingClientRect().height > 0 && getComputedStyle(b).visibility !== "hidden" && getComputedStyle(b).opacity !== "0")
+        // By its marker, not its words: it is a round arrow since 2026-12-01, named only by its label.
+        const jump = [...jumpScope.querySelectorAll("[data-jump-to-latest]")].some((b) => b.getBoundingClientRect().height > 0 && getComputedStyle(b).visibility !== "hidden" && getComputedStyle(b).opacity !== "0")
         const chrome = { scroller: scroller === document.scrollingElement ? null : box4(scroller.getBoundingClientRect()), rowsX: [...xs].join(" ") }
         for (const [name, el] of Object.entries(read.chrome)) chrome[name] = Array.isArray(el) ? el.map((e) => rect(e)[0]).join(",") : rect(el)
         window.__frames.push({ t: performance.now(), st: Math.round(scroller.scrollTop), max: Math.round(scroller.scrollHeight - scroller.clientHeight), rows, jump, chrome, railRows, side, sideHeads, overlay, empty: read.rows.length === 0 })

@@ -147,7 +147,7 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   await sleep(40)
   const entering = await page.evaluate(() => {
     const bar = document.querySelector("[data-comment-selection-bar]")
-    return bar ? { phase: bar.dataset.commentAction, running: bar.getAnimations().length, opacity: Number(getComputedStyle(bar).opacity) } : null
+    return bar ? { phase: bar.dataset.presence, running: bar.getAnimations().length, opacity: Number(getComputedStyle(bar).opacity) } : null
   })
   check(entering && entering.phase === "entering" && entering.running > 0 && entering.opacity < 1, `the Comment bar fades and rises in (${JSON.stringify(entering)})`)
   check(selected, "a passage of the agent's message is selected")
@@ -157,7 +157,7 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   check(await page.evaluate(() => document.querySelector("[data-comment-selection-bar]")?.closest("[data-transcript-overlay]") != null), "the Comment bar floats in the transcript's overlay layer")
   const viewportWith = await page.$eval("[data-virtualized-transcript-scroll]", (e) => e.clientHeight)
   check(viewportWith === viewportBefore, `the Comment bar takes no height from the transcript (${viewportBefore} → ${viewportWith})`)
-  check(await page.$eval("[data-comment-selection-bar]", (e) => e.dataset.commentAction) === "static", "the Comment bar comes to rest once in")
+  check(await page.$eval("[data-comment-selection-bar]", (e) => e.dataset.presence) === "static", "the Comment bar comes to rest once in")
   const cb = await box(page, "[data-comment-selection]")
   check(cb && cb.h >= 44, `the bar's Comment button is at least 44px tall (${cb?.h})`)
   await shot(page, "touch-3-selection-bar")
@@ -168,7 +168,7 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   await sleep(30)
   const leaving = await page.evaluate(() => {
     const bar = document.querySelector("[data-comment-selection-bar]")
-    return bar ? { phase: bar.dataset.commentAction, running: bar.getAnimations().length, events: getComputedStyle(bar).pointerEvents } : null
+    return bar ? { phase: bar.dataset.presence, running: bar.getAnimations().length, events: getComputedStyle(bar).pointerEvents } : null
   })
   check(leaving && leaving.phase === "leaving" && leaving.running > 0 && leaving.events === "none", `Cancel takes the bar out with a fade, and it takes no taps on its way (${JSON.stringify(leaving)})`)
   await sleep(400)
@@ -251,6 +251,74 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   check(Boolean(await page.$("[data-pending-comments]")), "long: the pending pill shows")
   check(!(await jumpShown(page)), "long: the pending pill does not push the reader off the end (no Jump to latest)")
   await shot(page, "long-2-pending-pill")
+  await page.close()
+}
+
+// ── Jump to latest, and where it stands against the Comment bar ──────────────────────────────────────
+// A round arrow that rises in and sinks out, and always ABOVE the Comment bar, whichever came first
+// (2026-12-01: "Jump to latest can appear below the comment actions, depending on what happens first").
+{
+  const scrollUp = async (page) => {
+    const r = await box(page, "[data-virtualized-transcript-scroll]")
+    await page.mouse.move(r.x + r.w / 2, r.y + r.h / 2)
+    await page.mouse.wheel({ deltaY: -900 })
+    await sleep(900)
+  }
+  const toEnd = async (page) => {
+    await page.$eval("[data-virtualized-transcript-scroll]", (e) => { e.scrollTop = e.scrollHeight })
+    await sleep(900)
+  }
+  const stacked = (page) => page.evaluate(() => {
+    const jump = document.querySelector("[data-jump-to-latest]")?.getBoundingClientRect()
+    const bar = document.querySelector("[data-comment-selection-bar]")?.getBoundingClientRect()
+    return jump && bar ? { jumpBottom: Math.round(jump.bottom), barTop: Math.round(bar.top), jumpRight: Math.round(jump.right), barRight: Math.round(bar.right) } : null
+  })
+  const page = await open({ touch: true, query: "surface=full&long=1" })
+  await sleep(600)
+
+  // The arrow itself.
+  await scrollUp(page)
+  await sleep(10)
+  check(await jumpShown(page), "scrolled up, Jump to latest shows")
+  const jb = await box(page, "[data-jump-to-latest]")
+  const jh = await hitBox(page, "[data-jump-to-latest]")
+  const jumpLook = await page.$eval("[data-jump-to-latest]", (e) => ({ text: e.textContent.trim(), label: e.getAttribute("aria-label"), radius: getComputedStyle(e).borderRadius }))
+  check(jb && Math.abs(jb.w - jb.h) < 1 && jb.h >= 40, `it is a round button, 40px on a touch screen (${JSON.stringify(jb)})`)
+  check(jh && jh.h >= 44 && jh.w >= 44, `its hit area is 44px (${JSON.stringify(jh)})`)
+  check(jumpLook.text === "" && jumpLook.label === "Jump to latest", `it is an arrow with no words, named by its label (${JSON.stringify(jumpLook)})`)
+  await shot(page, "jump-1-arrow")
+
+  // Order 1: scrolled up first, then a passage selected.
+  await selectPassage(page)
+  await sleep(500)
+  let st = await stacked(page)
+  check(st && st.jumpBottom <= st.barTop - 4, `scrolled up then selected: the arrow stands above the Comment bar (${JSON.stringify(st)})`)
+  check(st && Math.abs(st.jumpRight - st.barRight) <= 1, "and its right edge lines up with the bar's")
+  await shot(page, "jump-2-above-bar")
+
+  // It goes with a fade: Jump to latest pressed, the marker leaves at once, the frame plays out, then is gone.
+  await page.evaluate(() => getSelection().removeAllRanges())
+  await sleep(400)
+  const jumpAt = await box(page, "[data-jump-to-latest]")
+  await page.touchscreen.tap(jumpAt.x + jumpAt.w / 2, jumpAt.y + jumpAt.h / 2)
+  await sleep(30)
+  const out = await page.evaluate(() => {
+    const frame = [...document.querySelectorAll("[data-transcript-overlay] [data-presence]")].find((f) => f.querySelector("button[aria-label='Jump to latest']"))
+    return { marker: document.querySelector("[data-jump-to-latest]") !== null, frame: frame?.dataset.presence ?? null }
+  })
+  check(!out.marker && out.frame === "leaving", `pressed, the arrow stops counting as shown at once and fades out (${JSON.stringify(out)})`)
+  await sleep(500)
+  check(!(await page.$("[data-transcript-overlay] button[aria-label='Jump to latest']")), "and is gone once its exit ends")
+  await toEnd(page)
+
+  // Order 2: a passage selected first, then scrolled up.
+  await selectPassage(page)
+  await sleep(500)
+  await scrollUp(page)
+  check(await jumpShown(page), "selected then scrolled up: Jump to latest shows")
+  st = await stacked(page)
+  check(st && st.jumpBottom <= st.barTop - 4, `selected then scrolled up: the arrow still stands above the Comment bar (${JSON.stringify(st)})`)
+  await shot(page, "jump-3-above-bar-other-order")
   await page.close()
 }
 

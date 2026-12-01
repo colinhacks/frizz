@@ -59,6 +59,9 @@ import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
 import { pressSendNow, sendNowStep, useDeliverQueuedNowSupported, useSendNowPending, useThreadCanSteer } from "../lib/deliverQueuedNow.ts"
 import { isTouchPrimary } from "../lib/touch.ts"
 import { QueuedMessageSheet } from "./QueuedMessageSheet.tsx"
+import { PresenceFrame } from "./ui/PresenceFrame.tsx"
+import { Tooltip } from "./Tooltip.tsx"
+import { usePresence } from "../lib/presence.ts"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
@@ -2256,22 +2259,35 @@ function VirtualizedThreadTranscript({
 // recomputing a content-space `top` every render — which meant it drifted with the content on every
 // scroll and snapped back a frame later.)
 function JumpToLatest({ overlay, hidden, onJump }: { overlay: HTMLElement | null; hidden: boolean; onJump: () => void }) {
-  if (!overlay || hidden) return null
-  return createPortal(
-    <button
-      type="button"
-      data-jump-to-latest
-      onClick={onJump}
-      // A finger's size on a touch screen: 36px tall at 13px where the desktop pill is 31 at 11 (measured
-      // 2026-11-19 at 393px: a 44x28 hit, floating over text the reader is trying to scroll past).
-      className="flex items-center gap-1.5 rounded-full border border-border-strong bg-elevated px-3 py-1.5 text-[11px] font-medium text-fg shadow-lg shadow-shadow-ink/30 hover:bg-panel-2 pointer-coarse:min-h-9 pointer-coarse:px-3.5 pointer-coarse:text-[13px] pointer-coarse:active:bg-panel-2"
-    >
-      {/* Lifted half a pixel at the touch size: centred as a box the 14px arrow's ink read 0.5px below
-          the 13px label's cap band (ink-align, 2026-11-19). */}
-      <ArrowDown size={12} className="pointer-coarse:size-[14px] pointer-coarse:-translate-y-[0.5px]" />
-      Jump to latest
-    </button>,
-    overlay,
+  // It rises in and sinks out (ui/PresenceFrame) rather than popping, and stays drawn while it leaves.
+  // `data-jump-to-latest` marks it only while it is showing, so "is it there?" — which every tail-follow
+  // check and e2e asks — reads false the moment the reader reaches the tail, not when the fade ends.
+  const presence = usePresence(hidden ? [] : ["jump"], (key) => key)
+  if (!overlay) return null
+  return (
+    <>
+      {presence.entries.map(({ key, phase }) => createPortal(
+        <PresenceFrame key={key} phase={phase} onSettled={() => presence.settle(key)}>
+          {/* A ROUND ARROW, the way chat apps draw it (2026-12-01: "I wonder if a simple arrow button would
+              be enough"): the words were a 31px pill on every surface, a wide mark floating over the text
+              the reader was scrolling through. 32px on a desktop, 40px to a finger with a 2px halo out to
+              44, and named by its tooltip and its label. */}
+          <Tooltip label="Jump to latest" side="left">
+            <button
+              type="button"
+              {...(phase === "leaving" ? {} : { "data-jump-to-latest": "" })}
+              aria-label="Jump to latest"
+              onClick={onJump}
+              className="relative flex size-8 items-center justify-center rounded-full border border-border-strong bg-elevated text-fg/90 shadow-lg shadow-shadow-ink/30 outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 pointer-coarse:size-10 pointer-coarse:before:absolute pointer-coarse:before:-inset-0.5 pointer-coarse:before:content-[''] pointer-coarse:active:bg-panel-2"
+            >
+              <ArrowDown aria-hidden className="size-4 pointer-coarse:size-[18px]" strokeWidth={2.2} />
+            </button>
+          </Tooltip>
+        </PresenceFrame>,
+        overlay,
+        key,
+      ))}
+    </>
   )
 }
 
