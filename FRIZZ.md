@@ -43,7 +43,7 @@ The token and the sign-off must agree. None of them applies while the instructio
 
 **A visible change is shown, not described: before/after pairs, directly under the verdict.** One ` ```lightbox ` fence, one pair per visible change. Shoot each pair the same way (same page, state, width, cropped to what changed) so it shares a row, and capture the before before your first edit or from a baseline worktree on `main`. A new surface shows the after alone; motion is a short recording. **A caption is a few words naming the difference**, `Before: tab keeps the old name` / `After: follows the rename`, never a sentence setting the scene (`Before (main): second tab 12s after alpha was renamed to alpha2 with its folder, still on /project/alpha and still named alpha`). What a picture shows, the prose does not say again.
 
-**Then, only if needed, a few one-line bullets:**
+**Then, only if needed, a few bullets of a dozen words or so, with no reason tacked on after a colon:**
 
 - a tweak or call beyond what was asked, that the maintainer might reverse: `Chip gray one shade darker (#717171).`
 - what you could NOT verify, when it matters: `Not tried on a real iPhone.`
