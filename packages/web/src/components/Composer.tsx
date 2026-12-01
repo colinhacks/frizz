@@ -20,7 +20,7 @@ import { localImageUrl } from "../lib/markdownTargets.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { basename } from "../lib/paths.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
-import { attachTrayHeight, keyboardSlot, latchKeyboard, yieldDelay, type AttachTrayState, type KeyboardLatch } from "../lib/attachTray.ts"
+import { attachTrayDrawn, attachTrayHeight, keyboardHeightFrom, keyboardSlot, latchKeyboard, yieldDelay, type AttachTrayState, type KeyboardLatch } from "../lib/attachTray.ts"
 import { PhoneAttachTray, type AttachTrayRow } from "./PhoneAttachTray.tsx"
 import { useFileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { BELOW_LINE, useSlashTypeahead } from "./SlashTypeahead.tsx"
@@ -89,8 +89,8 @@ async function uploadAttachment(file: File, name: string, project: string | unde
 // the keyboard while the panel above shrinks.
 //
 // Both + buttons open the ATTACH TRAY (PhoneAttachTray.tsx) in that spacer's place, at the keyboard's
-// height, rather than iOS's file menu: the keyboard goes down behind the tray and the tool row stays where
-// it was (lib/attachTray.ts). While the tray is open the + is a keyboard key, which focuses the prompt
+// height (or its rows', where they need more), rather than iOS's file menu: the keyboard goes down behind
+// the tray and the tool row stays where it was (lib/attachTray.ts). While the tray is open the + is a keyboard key, which focuses the prompt
 // inside the tap so iOS raises the keyboard, and the tray keeps the slot until the keyboard has filled it.
 export interface PhoneBarApi {
   /** Switch the bar back to the prompt and focus it (opens the keyboard: call it from a tap). */
@@ -693,6 +693,8 @@ export function Composer({
   // The + in whichever row draws it (the bar's resting row, or a toolbar): one is mounted at a time.
   const attachRef = useRef<HTMLButtonElement>(null)
   const [trayHeight, setTrayHeight] = useState(0)
+  // What the tray's rows need (PhoneAttachTray measures it). Kept across openings: the rows do not change.
+  const [trayFloor, setTrayFloor] = useState(0)
   const [trayRow, setTrayRow] = useState<AttachTrayRow | null>(null)
   const openTray = () => {
     // The keyboard is still up at the tap, settled, so this is the reading the tray must match. Not while
@@ -700,7 +702,8 @@ export function Composer({
     // tray already has its height.
     if (tray === "closed") {
       const width = window.innerWidth
-      keyboardLatch = latchKeyboard(keyboardLatch, keyboardInset, width)
+      // The keyboard's height, not the inset: a panned viewport hides part of it (lib/attachTray.ts).
+      keyboardLatch = latchKeyboard(keyboardLatch, keyboardHeightFrom(keyboardInset, window.visualViewport?.offsetTop ?? 0), width)
       setTrayHeight(attachTrayHeight(keyboardLatch, { width, height: window.innerHeight }))
     }
     setTray("open")
@@ -722,7 +725,7 @@ export function Composer({
   useEffect(() => {
     if (tray !== "yielding") return
     const timer = setTimeout(() => {
-      keyboardLatch = latchKeyboard(keyboardLatch, keyboardInset, window.innerWidth)
+      keyboardLatch = latchKeyboard(keyboardLatch, keyboardHeightFrom(keyboardInset, window.visualViewport?.offsetTop ?? 0), window.innerWidth)
       setTray("closed")
     }, yieldDelay(keyboardInset))
     return () => clearTimeout(timer)
@@ -895,12 +898,16 @@ export function Composer({
     // inset. Inside this root, so the panel above shrinks rather than the bar floating over it.
     // While the attach tray is up it IS that strip, at the keyboard's height, so the row never moves for
     // the keyboard going down behind it or coming back over it.
-    const slot = keyboardSlot(tray, trayHeight, keyboardInset)
+    // The slot takes the tray's DRAWN height, not the keyboard's alone: where its rows need more, the tray is
+    // taller than the keyboard (lib/attachTray.ts attachTrayDrawn). The tray's own CSS minimum would draw the
+    // same box either way; this keeps the number the composer reasons with equal to the one on the screen.
+    const slot = keyboardSlot(tray, attachTrayDrawn(trayHeight, trayFloor), keyboardInset)
     const keyboardSpacer = tray !== "closed" ? (
       <PhoneAttachTray
         ref={trayRef}
         id={trayId}
-        height={slot}
+        slot={slot}
+        onFloor={setTrayFloor}
         uploading={uploading}
         uploadingRow={trayRow}
         onFiles={(files, row) => {

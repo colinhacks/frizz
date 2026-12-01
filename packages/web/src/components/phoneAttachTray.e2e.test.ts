@@ -53,21 +53,31 @@ for (const layout of LAYOUTS) {
     try {
       await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
       await page.evaluateOnNewDocument(() => {
-        const w = window as unknown as { keyboard: boolean; samples: number[]; sampling: boolean }
+        const w = window as unknown as { keyboard: boolean; visualHeight: number; pan: number; samples: number[]; sampling: boolean }
         w.keyboard = false
+        w.visualHeight = 500
+        w.pan = 0
         w.samples = []
         w.sampling = false
         const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height")!
-        Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get() { return w.keyboard ? 500 : height.get!.call(this) } })
+        Object.defineProperty(VisualViewport.prototype, "height", { configurable: true, get() { return w.keyboard ? w.visualHeight : height.get!.call(this) } })
+        // iOS pans the visual viewport to show the caret while the keyboard is up, and the pan ends with it.
+        const offsetTop = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "offsetTop")!
+        Object.defineProperty(VisualViewport.prototype, "offsetTop", { configurable: true, get() { return w.keyboard ? w.pan : offsetTop.get!.call(this) } })
       })
       await page.goto(`${baseUrl}/${layout.url}`, { waitUntil: "networkidle0" })
       await page.waitForSelector(layout.prompt)
 
-      const keyboard = async (up: boolean) => {
-        await page.evaluate((up) => {
-          (window as unknown as { keyboard: boolean }).keyboard = up
+      // `visualHeight`: what is left of the 844px screen above the keyboard while it is up. `pan`: how far iOS
+      // has panned the visual viewport down the page to show the caret, while it is up.
+      const keyboard = async (up: boolean, visualHeight = KEYBOARD_VISUAL_HEIGHT, pan = 0) => {
+        await page.evaluate((up, visualHeight, pan) => {
+          const w = window as unknown as { keyboard: boolean; visualHeight: number; pan: number }
+          w.keyboard = up
+          w.visualHeight = visualHeight
+          w.pan = pan
           window.visualViewport!.dispatchEvent(new Event("resize"))
-        }, up)
+        }, up, visualHeight, pan)
       }
       const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
       const toolRowTop = () => page.$eval(layout.toolRow, (el) => el.getBoundingClientRect().top)
@@ -175,8 +185,9 @@ for (const layout of LAYOUTS) {
       assertStill(await stop(), top, "the + with the keyboard up")
       const opened = await tray()
       assert.equal(opened?.height, KEYBOARD, "the tray is the keyboard's height")
-      assert.deepEqual(opened?.rows, ["photos", "camera", "files", "paste"])
-      assert.deepEqual(opened?.labels, ["Photo library", "Take photo", "Choose file", "Paste image"])
+      // One row for iOS's own menu (library, camera and files), the camera with no menu, and the clipboard.
+      assert.deepEqual(opened?.rows, ["files", "camera", "paste"])
+      assert.deepEqual(opened?.labels, ["Photos and files", "Take photo", "Paste image"])
       assert.equal(await spacer(), 0, "the tray is the strip under the row, not an addition to it")
       assert.deepEqual(await attach(), { label: "Show keyboard", expanded: "true", focused: false })
       const inputs = await page.$$eval("[data-attach-tray] input[type=file]", (els) => els.map((el) => ({
@@ -184,21 +195,20 @@ for (const layout of LAYOUTS) {
         capture: el.getAttribute("capture"),
         multiple: (el as HTMLInputElement).multiple,
       })))
-      assert.deepEqual(inputs.slice(0, 2), [
-        { accept: "image/*", capture: null, multiple: true },
-        { accept: "image/*", capture: "environment", multiple: false },
-      ])
-      assert.ok(inputs[2]?.accept && inputs[2].accept.includes(".pdf"), "Choose file takes the composer's own allowlist")
+      assert.equal(inputs.length, 2)
+      assert.ok(inputs[0]?.accept?.includes(".pdf") && inputs[0].accept.includes(".png"), "Photos and files takes the composer's own allowlist")
+      assert.deepEqual({ ...inputs[0], accept: undefined }, { accept: undefined, capture: null, multiple: true }, "with no capture: iOS's menu, all three in one")
+      assert.deepEqual(inputs[1], { accept: "image/*", capture: "environment", multiple: false })
 
-      // ── A pick, through the photo library row: the tray stays, says "Uploading…", and the chip arrives.
+      // ── A pick, through the photos and files row: the tray stays, says "Uploading…", and the chip arrives.
       stop = await sample()
-      const [chooser] = await Promise.all([page.waitForFileChooser(), page.tap("[data-attach-tray-row=photos]")])
+      const [chooser] = await Promise.all([page.waitForFileChooser(), page.tap("[data-attach-tray-row=files]")])
       await chooser.accept([png])
-      await page.waitForFunction(() => document.querySelector<HTMLElement>("[data-attach-tray-row=photos]")?.innerText.includes("Uploading…"))
+      await page.waitForFunction(() => document.querySelector<HTMLElement>("[data-attach-tray-row=files]")?.innerText.includes("Uploading…"))
       await page.waitForSelector('[title="screenshot.png"]')
       await wait(150)
       assertStill(await stop(), top, "a pick and its upload")
-      assert.equal((await tray())?.labels[0], "Photo library", "the row says what it is again once the upload is done")
+      assert.equal((await tray())?.labels[0], "Photos and files", "the row says what it is again once the upload is done")
       assert.equal((await tray())?.height, KEYBOARD, "the tray stays up after a pick")
       assert.equal(await promptFocused(), false, "the upload does not hand the slot back to a keyboard nobody asked for")
 
@@ -254,6 +264,58 @@ for (const layout of LAYOUTS) {
       if (layout.name === "the new-thread page") assert.ok(await page.$("[data-phone-new-thread]"), "Escape closed the tray, not the page")
       await wait(50)
       assert.deepEqual(await attach(), { label: "Attach files", expanded: "false", focused: true }, "the focus goes back to the +")
+
+      // ── A keyboard measured short never clips the tray: its rows are its floor. An iPhone (2026-12-01) drew
+      // two of the rows and clipped the rest; here the latched keyboard is a deliberate 120px, far under them.
+      const TINY = 120
+      await page.tap(layout.prompt)
+      await keyboard(true, 844 - TINY)
+      await page.waitForFunction((h) => document.querySelector<HTMLElement>("[data-keyboard-spacer]")?.getBoundingClientRect().height === h, {}, TINY)
+      await wait(100)
+      const tinyTop = await toolRowTop()
+      stop = await sample()
+      await page.tap("[data-phone-attach]")
+      await wait(60)
+      await keyboard(false)
+      await page.waitForSelector("[data-attach-tray]")
+      await wait(300)
+      const risen = await stop()
+      const fit = await page.evaluate(() => {
+        const el = document.querySelector<HTMLElement>("[data-attach-tray]")!
+        const box = el.getBoundingClientRect()
+        const cs = getComputedStyle(el)
+        const rows = [...el.querySelectorAll<HTMLElement>("[data-attach-tray-row]")].map((row) => {
+          const r = row.getBoundingClientRect()
+          return { key: row.dataset.attachTrayRow, top: r.top, bottom: r.bottom }
+        })
+        return { top: box.top, bottom: box.bottom, height: box.height, paddingBottom: parseFloat(cs.paddingBottom), viewport: window.innerHeight, rows }
+      })
+      assert.ok(fit.height > TINY, `the tray is taller than the ${TINY}px keyboard (${fit.height}px)`)
+      assert.equal(fit.rows.length, 3)
+      for (const row of fit.rows) {
+        assert.ok(row.top >= fit.top && row.bottom <= fit.bottom - fit.paddingBottom, `the ${row.key} row is inside the tray, above its padding (${JSON.stringify(fit)})`)
+        assert.ok(row.bottom <= fit.viewport, `the ${row.key} row is on screen (${JSON.stringify(fit)})`)
+      }
+      assert.ok(fit.bottom <= fit.viewport + 0.5, "the tray ends at the bottom of the screen, not past it")
+      // The price of the floor: the row rises once, by what the tray adds over the keyboard, and then holds.
+      const rise = fit.height - TINY
+      assert.ok(Math.abs(risen[risen.length - 1]! - (tinyTop - rise)) <= 1, `the tool row sits on the tray (rose ${(tinyTop - risen[risen.length - 1]!).toFixed(1)}px, tray adds ${rise.toFixed(1)}px)`)
+
+      // ── A viewport panned to the caret: the inset reads the keyboard LESS the pan, and the pan ends with the
+      // keyboard. The tray is the keyboard's own height, not the inset's.
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"))
+      const PAN = 90
+      await page.tap(layout.prompt)
+      await keyboard(true, KEYBOARD_VISUAL_HEIGHT, PAN)
+      await page.waitForFunction((h) => document.querySelector<HTMLElement>("[data-keyboard-spacer]")?.getBoundingClientRect().height === h, {}, KEYBOARD - PAN)
+      await wait(100)
+      await page.tap("[data-phone-attach]")
+      await wait(60)
+      await keyboard(false)
+      await page.waitForSelector("[data-attach-tray]")
+      await wait(150)
+      assert.equal((await tray())?.height, KEYBOARD, `the tray is the ${KEYBOARD}px keyboard, not the ${KEYBOARD - PAN}px strip it covered while panned`)
 
       assert.deepEqual(errors, [])
     } finally {

@@ -1,24 +1,35 @@
-import { forwardRef, useRef, type ReactNode } from "react"
-import { Camera, ClipboardPaste, FolderOpen, Images, Loader2 } from "lucide-react"
+import { forwardRef, useLayoutEffect, useRef, type ReactNode } from "react"
+import { Camera, ClipboardPaste, Images, Loader2 } from "lucide-react"
 import { ATTACHMENT_ACCEPT } from "@frizz/shared"
 import { showToast } from "../store.ts"
 
 // THE PHONE'S ATTACH TRAY, in the keyboard's place under the composer's tool row (lib/attachTray.ts has
-// why, and Composer.tsx the state). Its rows are the three choices iOS's own file menu offers, each a picker
-// of its own so a tap goes straight there, plus a paste:
+// why, and Composer.tsx the state). Its rows are the pickers a web page can actually reach on iOS, plus a paste:
 //
-//   Photo library — `accept="image/*"`, which iOS opens as the photo picker.
-//   Take photo    — `capture="environment"`, which goes straight to the rear camera with no menu first.
-//   Choose file   — the composer's own allowlist (ATTACHMENT_ACCEPT), the Files app on iOS.
-//   Paste image   — the clipboard's images, read with the async Clipboard API. Hidden where the page cannot
-//                   read the clipboard at all (no API, or not a secure context: a phone on the LAN address).
+//   Photos and files — the composer's own allowlist (ATTACHMENT_ACCEPT), no `capture`. On iOS Safari a file
+//                      input without `capture` ALWAYS opens iOS's own menu first (Photo Library, Take Photo,
+//                      Choose Files), whatever its `accept` says: no page can open the photo library or the
+//                      Files app directly. So this one row is all three in one step.
+//   Take photo       — `capture="environment"`, the one input iOS opens with no menu: straight to the camera.
+//   Paste image      — the clipboard's images, read with the async Clipboard API. Hidden where the page cannot
+//                      read the clipboard at all (no API, or not a secure context: a phone on the LAN address).
+//
+// Until 2026-12-01 "Photo library" (`accept="image/*"`) and "Choose file" were rows of their own, as iOS's
+// menu names them. Both opened that same menu, so a tap on either was a choice made twice: the second time in
+// iOS's menu, which offered Photo Library again.
 //
 // Every picker is clicked INSIDE the tap: Safari refuses a file picker opened any later. What they pick goes
 // to the composer's one intake (`onFiles`, Composer's takeFiles), so the chips, the upload and its spinner
 // are the same as a paste or a drop. The tray stays open through the pick and the upload, the row that was
 // picked saying "Uploading…", as the project sheet's icon row does (MobileProjectActionsSheet).
+//
+// ITS HEIGHT is the keyboard's slot (`slot`), but never less than its rows: the slot is a MINIMUM and the rows,
+// their padding and the home indicator's inset are the box's own height, so a keyboard measured short (an
+// iPhone on 2026-12-01 drew two of the rows and clipped the rest) can only make it taller, never clip it. The
+// browser lays that floor out, at whatever size the phone renders the rows, and the tray reports it
+// (`onFloor`) so the composer's arithmetic uses the height it actually draws at (lib/attachTray.ts).
 
-export type AttachTrayRow = "photos" | "camera" | "files" | "paste"
+export type AttachTrayRow = "files" | "camera" | "paste"
 
 // The thread sheet's row (MobileThreadActionsSheet ROW_CLASS): a 50px finger target, a 19px icon in a 19px
 // column, 14px to its 15.5px label, so the tray reads as the phone's other sheets do.
@@ -29,16 +40,44 @@ const canPaste = () => typeof navigator !== "undefined" && typeof navigator.clip
 
 export const PhoneAttachTray = forwardRef<HTMLDivElement, {
   id: string
-  height: number
+  /** The keyboard's slot (lib/attachTray.ts keyboardSlot): the tray is at least this tall, taller when its
+   *  rows need more. */
+  slot: number
+  /** The height the rows need (rows, padding, the home indicator's inset), measured once laid out and again
+   *  whenever it changes. */
+  onFloor: (px: number) => void
   /** An upload is in flight (from here, or a paste or drop into the box): the rows wait for it. */
   uploading: boolean
   /** The row whose pick is uploading, which says so. */
   uploadingRow: AttachTrayRow | null
   onFiles: (files: File[], row: AttachTrayRow) => void
-}>(function PhoneAttachTray({ id, height, uploading, uploadingRow, onFiles }, ref) {
-  const photos = useRef<HTMLInputElement>(null)
+}>(function PhoneAttachTray({ id, slot, onFloor, uploading, uploadingRow, onFiles }, forwardedRef) {
   const camera = useRef<HTMLInputElement>(null)
   const files = useRef<HTMLInputElement>(null)
+  const box = useRef<HTMLDivElement | null>(null)
+  const rows = useRef<HTMLDivElement>(null)
+  const onFloorRef = useRef(onFloor)
+  onFloorRef.current = onFloor
+  // The floor is the rows' block plus the tray's own border and padding, read from the box rather than
+  // summed from constants: the padding carries `env(safe-area-inset-bottom)`, which only the phone knows.
+  // In a layout effect, so the composer has it before the first paint.
+  useLayoutEffect(() => {
+    const el = box.current
+    const inner = rows.current
+    if (!el || !inner) return
+    const measure = () => {
+      const cs = getComputedStyle(el)
+      const edges = ["borderTopWidth", "paddingTop", "paddingBottom", "borderBottomWidth"] as const
+      onFloorRef.current(Math.ceil(inner.getBoundingClientRect().height + edges.reduce((sum, k) => sum + (parseFloat(cs[k]) || 0), 0)))
+    }
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    // The rows' block, and the box (whose padding moves with the safe area when the phone turns).
+    const observer = new ResizeObserver(measure)
+    observer.observe(inner)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   const picker = (row: AttachTrayRow, input: React.RefObject<HTMLInputElement | null>, props: React.InputHTMLAttributes<HTMLInputElement>) => (
     <input
@@ -98,7 +137,11 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
 
   return (
     <div
-      ref={ref}
+      ref={(el) => {
+        box.current = el
+        if (typeof forwardedRef === "function") forwardedRef(el)
+        else if (forwardedRef) forwardedRef.current = el
+      }}
       id={id}
       data-attach-tray
       role="group"
@@ -108,16 +151,17 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
       // (Composer.tsx, and ThreadSheet's `data-claims-escape`).
       tabIndex={-1}
       data-claims-escape
-      style={{ height }}
-      className="shrink-0 overflow-y-auto overscroll-contain border-t border-border bg-panel pt-1.5 outline-none scrollbar-none"
+      // A minimum, not a height: the rows are the floor (above).
+      style={{ minHeight: slot }}
+      className="shrink-0 overflow-y-auto overscroll-contain border-t border-border bg-panel pt-1.5 pb-[calc(0.375rem_+_env(safe-area-inset-bottom))] outline-none scrollbar-none"
     >
-      {row("photos", <Images size={19} />, "Photo library", () => photos.current?.click())}
-      {row("camera", <Camera size={19} />, "Take photo", () => camera.current?.click())}
-      {row("files", <FolderOpen size={19} />, "Choose file", () => files.current?.click())}
-      {canPaste() && row("paste", <ClipboardPaste size={19} />, "Paste image", () => void paste())}
-      {picker("photos", photos, { accept: "image/*", multiple: true })}
-      {picker("camera", camera, { accept: "image/*", capture: "environment" })}
+      <div ref={rows} data-attach-tray-rows>
+        {row("files", <Images size={19} />, "Photos and files", () => files.current?.click())}
+        {row("camera", <Camera size={19} />, "Take photo", () => camera.current?.click())}
+        {canPaste() && row("paste", <ClipboardPaste size={19} />, "Paste image", () => void paste())}
+      </div>
       {picker("files", files, { accept: ATTACHMENT_ACCEPT, multiple: true })}
+      {picker("camera", camera, { accept: "image/*", capture: "environment" })}
     </div>
   )
 })
