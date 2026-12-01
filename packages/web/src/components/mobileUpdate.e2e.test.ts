@@ -129,3 +129,90 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await browser.close()
   }
 })
+
+// frizz-dev's update on a phone, tap to reload (2026-12-01). Every label the row shows is recorded, and
+// after the tap it says the update is under way until the page reloads: never "Update Frizz" in the gap
+// between the accepted POST and the first prepare poll, and never "Frizz is up to date" on the old page
+// once the new build answers. The reload is held back a second and a half to give that state time to show.
+test("a phone's update reads as under way from the tap until the reload", { skip: !url, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless({ protocolTimeout: 30_000 })
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(String(error)))
+    const dev = { updateRestart: true, dev: true, prepareProgress: true }
+    const before = { ...dev, updateAvailable: true, artifactDigest: "old", version: "aaaaaaa", updateVersion: "bbbbbbb" }
+    const after = { ...dev, updateAvailable: false, artifactDigest: "new", version: "bbbbbbb" }
+    const prepare = (elapsedMs: number) => ({
+      kind: "prepare",
+      title: "Building the update",
+      elapsedMs,
+      openNow: false,
+      steps: [{ key: "typecheck", label: "Type-checking", state: "live", elapsedMs }],
+    })
+    let acceptedAt: number | null = null
+    let tapped = false
+    await page.setRequestInterception(true)
+    page.on("request", async (request) => {
+      const path = new URL(request.url()).pathname
+      if (path === "/_frizz/control/status") {
+        const since = acceptedAt === null ? -1 : Date.now() - acceptedAt
+        const status = since < 0 ? before
+          : since < 1_500 ? before
+          : since < 3_500 ? { ...before, progress: prepare(since - 1_500) }
+          : after
+        return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready", ...status }) })
+      }
+      if (path === "/_frizz/control/update-restart" && request.method() === "POST") {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        acceptedAt = Date.now()
+        return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready" }) })
+      }
+      if (tapped && request.isNavigationRequest()) {
+        await new Promise((resolve) => setTimeout(resolve, 1_500))
+      }
+      return request.continue()
+    })
+    // Each document records the row's every label into this tab's sessionStorage, which the reload keeps.
+    await page.evaluateOnNewDocument(() => {
+      const doc = String(performance.timeOrigin)
+      let last: string | null = null
+      const record = () => {
+        const row = document.querySelector("[data-mobile-update-row]")
+        const label = row ? row.querySelector("span span")?.textContent ?? row.textContent : null
+        if (label === last) return
+        last = label
+        const log = JSON.parse(sessionStorage.getItem("__updateRowLabels") ?? "[]") as [string, string | null][]
+        log.push([doc, label])
+        sessionStorage.setItem("__updateRowLabels", JSON.stringify(log))
+      }
+      new MutationObserver(record).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
+    })
+    await page.setViewport({ width: 390, height: 844 })
+    await page.goto(url!, { waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-mobile-board]")
+    await page.click("[data-mobile-settings]")
+    await page.waitForSelector("[data-mobile-update-row]:not([disabled])")
+    tapped = true
+    const reloaded = page.waitForNavigation({ timeout: 30_000 })
+    await page.click("[data-mobile-update-row]")
+    await reloaded
+    await page.waitForSelector("[data-mobile-board]")
+    await page.click("[data-mobile-settings]")
+    await page.waitForFunction(() => document.querySelector("[data-mobile-update-row]")?.textContent === "Frizz is up to date")
+
+    const log = JSON.parse(await page.evaluate(() => sessionStorage.getItem("__updateRowLabels") ?? "[]")) as [string, string | null][]
+    const first = log[0][0]
+    const old = log.filter(([doc, label]) => doc === first && label !== null).map(([, label]) => label)
+    const tap = old.indexOf("Update Frizz")
+    assert.ok(tap >= 0, JSON.stringify(old))
+    const afterTap = old.slice(tap + 1)
+    assert.deepEqual(afterTap, ["Updating…", "Building the update", "Updating…"], JSON.stringify(old))
+    assert.equal(log.at(-1)![1], "Frizz is up to date")
+    assert.notEqual(log.at(-1)![0], first, "the up-to-date row is the reloaded page's")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
