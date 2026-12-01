@@ -9,7 +9,7 @@
 // The project defaults to the frizz repo itself (a GitHub repo, an empty board under the temp HOME).
 //
 // Usage:
-//   nub scripts/adhoc-stack.mjs [--port=4930] [--project=/abs/dir] [--claude-bin=/abs/bin] [--wakers] [--reaper] [--prime] [--keep] [--home=/abs] [--seed] [--prod [--web-dist=/abs]]
+//   nub scripts/adhoc-stack.mjs [--port=4930] [--project=/abs/dir] [--claude-bin=/abs/bin] [--wakers] [--reaper] [--prime] [--keep] [--home=/abs] [--unsaved-profile] [--seed] [--prod [--web-dist=/abs]]
 //
 // `--project` names a project ROOT: a Git repository, or a folder with no project above it. A folder
 // inside another project is refused, because the server would serve the one above (lib/adhoc-project.mjs).
@@ -247,6 +247,10 @@ process.on("uncaughtException", (e) => { console.error("[adhoc-stack] uncaught",
     process.exit(1)
   }
 }
+
+// A sandbox's prompt box opens on Claude, on every machine (lib/adhoc-profile.mjs). A real HOME keeps what
+// its operator chose.
+if (frizzRoot === "sandbox" && !flag("unsaved-profile")) (await import("./lib/adhoc-profile.mjs")).pinAdhocProfile(home)
 
 const { startServer } = await import("../packages/server/src/index.ts")
 try {

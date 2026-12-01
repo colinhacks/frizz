@@ -8,6 +8,7 @@ import { showToast } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { SIGN_IN_COMMAND, PROVIDER_LABEL } from "../lib/signIn.ts"
 import { Z_DIALOG_OVER_DIALOG } from "../lib/layers.ts"
+import { handleDialogEscape } from "../lib/selectOverlay.ts"
 
 // The sign-in gate modal. Shown when a dispatch targets a signed-out provider or the runtime 401
 // classifier flags a rejected credential. It hands the human the provider's own login command to run
@@ -66,6 +67,8 @@ export function SignInModal({
         <RadixDialog.Content
           aria-modal="true"
           aria-describedby={undefined}
+          // Escape closes this modal and not the new-thread page or drawer it opened over.
+          onEscapeKeyDown={handleDialogEscape}
           className={`fixed left-1/2 top-1/2 ${Z_DIALOG_OVER_DIALOG} w-[440px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none`}
         >
           <RadixDialog.Title className="mb-1 text-[14px] font-medium">Signed out of {label}</RadixDialog.Title>
@@ -159,6 +162,8 @@ export function LogoutConfirmModal({ backend, onClose }: { backend: AccountBacke
         <RadixDialog.Content
           aria-modal="true"
           aria-describedby={undefined}
+          // Escape closes this modal and not the new-thread page or drawer it opened over.
+          onEscapeKeyDown={handleDialogEscape}
           className={`fixed left-1/2 top-1/2 ${Z_DIALOG_OVER_DIALOG} w-[420px] max-w-[86vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none`}
         >
           <RadixDialog.Title className="mb-1 text-[14px] font-medium">Sign out of {label}?</RadixDialog.Title>

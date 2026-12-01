@@ -3184,6 +3184,7 @@ export function createBoard(
       projectLabel: project.repoLabel ?? (project.label === project.name ? name : project.label),
       ...(project.githubRepo ? { githubRepo: project.githubRepo } : {}),
       projectSlug: entry?.slug,
+      projectId: project.id,
       // So the client can expand a `~` a worker wrote in prose (see BoardSnapshot.homeDir).
       homeDir: homedir(),
     }

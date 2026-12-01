@@ -20,12 +20,13 @@ import {
   authoritySendsFetchMetadata,
   bindHostIsExposed,
   FORWARDED_HEADERS,
-  FRAME_REFUSED_HEADERS,
+  DOCUMENT_ISOLATION_HEADERS,
   isTrustedLocalHttpRequest,
   LOOPBACK_BIND_HOST,
   parseLocalHost,
   unlistedHostName,
   rejectWebSocketUpgrade,
+  VOUCHED_HEADER,
   type LocalAuthorityPolicy,
 } from "./local-origin.ts"
 import { ATTACHMENT_BAD_PAYLOAD, ATTACHMENT_INVALID_JSON, ATTACHMENT_MAX_BODY_BYTES, storeAttachment } from "./attachment-intake.ts"
@@ -37,6 +38,7 @@ import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
 import { refuseTransforms } from "./no-transform.ts"
+import { answerThrows, dropOnThrow } from "./raw-listener.ts"
 import { type RelayAccess } from "@frizz/shared/relay-protocol"
 import { FRIZZ_ROUTE_PREFIX, frizzRoute } from "@frizz/shared/routes"
 
@@ -231,8 +233,13 @@ function proxyHeaders(
   for (const name of FORWARDED_HEADERS) delete headers[name]
   // The browser could not stamp this one (see RestartSupervisorProxy.vouchesSameOrigin), and the
   // proxy has already checked what the stamp would have proved. Supply it so the child's own
-  // missing-Origin rules keep working instead of refusing the app's every read.
-  if (vouchSameOrigin) headers["sec-fetch-site"] = "same-origin"
+  // missing-Origin rules keep working instead of refusing the app's every read, and say it was
+  // supplied, so the child can ask an RPC read for the board's own header too (local-origin.ts).
+  delete headers[VOUCHED_HEADER]
+  if (vouchSameOrigin) {
+    headers["sec-fetch-site"] = "same-origin"
+    headers[VOUCHED_HEADER] = "1"
+  }
   delete headers.connection
   return headers
 }
@@ -493,13 +500,13 @@ export class RestartSupervisorProxy {
 
   async listen(): Promise<void> {
     if (this.server) return
-    const server = createServer((req, res) => {
+    const server = createServer(answerThrows((req, res) => {
       refuseTransforms(res)
       this.handle(req, res)
-    })
+    }))
     server.keepAliveTimeout = 5_000
     server.headersTimeout = 10_000
-    server.on("upgrade", (req, socket, head) => this.handleUpgrade(req, socket, head))
+    server.on("upgrade", dropOnThrow((req, socket, head) => this.handleUpgrade(req, socket, head)))
     await new Promise<void>((resolveListen, rejectListen) => {
       server.once("error", rejectListen)
       server.listen(this.options.port, this.host, () => {
@@ -523,19 +530,19 @@ export class RestartSupervisorProxy {
    */
   relayListener(): Promise<number> {
     this.relayPort ??= new Promise<number>((resolveListen, rejectListen) => {
-      const server = createServer((req, res) => {
+      const server = createServer(answerThrows((req, res) => {
         refuseTransforms(res)
         if (this.admitRelayed(req)) return this.handle(req, res)
         res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
         res.end("Forbidden")
-      })
+      }))
       server.keepAliveTimeout = 5_000
       server.headersTimeout = 10_000
       server.on("connection", (socket) => this.relayedSockets.add(socket))
-      server.on("upgrade", (req, socket, head) => {
+      server.on("upgrade", dropOnThrow((req, socket, head) => {
         if (this.admitRelayed(req)) return this.handleUpgrade(req, socket, head)
         rejectWebSocketUpgrade(socket, 403, "Forbidden")
-      })
+      }))
       server.once("error", rejectListen)
       server.listen(0, LOOPBACK_BIND_HOST, () => {
         server.off("error", rejectListen)
@@ -584,9 +591,11 @@ export class RestartSupervisorProxy {
    * never fires for it; a plain-http one is in the same boat as a LAN address and needs the vouch.
    *
    * What this gives up, stated plainly: on an exposed board a cross-site GET carries no Origin and no
-   * Fetch Metadata, so it is indistinguishable from the app's own read and is allowed. The response is
-   * still opaque to the caller (no CORS), Frizz's GET procedures are reads, and every mutation is a POST
-   * — which a browser always stamps with an Origin, and which is therefore still refused.
+   * Fetch Metadata, so it looks like the app's own request. The response is still opaque to the caller
+   * (no CORS), and every mutation is a POST, which a browser always stamps with an Origin and which is
+   * therefore still refused. An RPC read is the one GET that also has to carry the board's own
+   * RPC_CALL_HEADER (local-origin.ts sameOriginVouchHolds), because some reads start a process: until
+   * 2026-11-30 an `<img>` on any page could start one on a LAN board.
    */
   private vouchesSameOrigin(req: IncomingMessage): boolean {
     if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) return false
@@ -1092,7 +1101,7 @@ export class RestartSupervisorProxy {
     if (!redeemed?.ok) {
       // Say WHICH failure. "This link was already used" and "no such link" send a person to very
       // different next actions, and the store keeps consumed codes precisely so we can tell them apart.
-      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(unauthorizedPage(redeemed?.reason))
       return true
     }
@@ -1138,14 +1147,14 @@ export class RestartSupervisorProxy {
     // reject the very request that is meant to establish the session.
     if (this.arrivedPublicly(req) && this.exchangeCode(req, res)) return
     if (this.arrivedPublicly(req) && !this.sessionAccepted(req)) {
-      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(unauthorizedPage())
       return
     }
     if (!this.authorityAccepted(req)) {
       const name = unlistedHostName(req.headers.host, this.options.port, this.policy)
       if (name) {
-        res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+        res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
         res.end(req.method === "HEAD" ? undefined : unlistedHostPage(name))
         return
       }
@@ -1170,7 +1179,7 @@ export class RestartSupervisorProxy {
     }
     const childPort = this.options.childPort()
     if (!childPort) {
-      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": "2", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": "2", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(recoveryPage(req.url ?? "/"))
       return
     }
@@ -1190,7 +1199,7 @@ export class RestartSupervisorProxy {
     }))
     upstream.once("error", () => {
       if (res.headersSent) return res.destroy()
-      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(recoveryPage(req.url ?? "/", "unreachable"))
     })
     req.pipe(upstream)

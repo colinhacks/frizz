@@ -304,6 +304,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
         {/* List. `relative` holds the empty and error states, which fill it rather than size it. */}
         <div
           ref={listRef}
+          data-scroll-view={`${kind}:${sort}`}
           className={`relative min-h-[240px] flex-1 overflow-y-auto rounded-lg border border-border/70 bg-bg/40 transition-opacity ${
             list.isPlaceholderData ? "opacity-40" : ""
           }`}

@@ -264,8 +264,8 @@ async function slowCloseCase() {
     assert.equal(said().length, 2)
     // The stuck step leads, slowest first. On a loaded machine another step can cross the 1ms it takes to
     // be listed at all (`board 43ms, transports 3ms`, in a whole-suite run at load 44), so any that
-    // follow are allowed.
-    assert.match(said()[1]!.message, /^project slow-one took \d+ms to close: board \d+ms(, [a-z-]+ \d+ms)*$/)
+    // follow are allowed, whatever they are called (`Codex app-server bridge 2ms`).
+    assert.match(said()[1]!.message, /^project slow-one took \d+ms to close: board \d+ms(, [^,]+ \d+ms)*$/)
     assert.ok(!log.messages().some((message) => message.includes("quick-one")), "a project that closed at once is not mentioned")
   } finally {
     log.restore()

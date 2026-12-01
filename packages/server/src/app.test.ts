@@ -65,6 +65,17 @@ test("HTTP control plane accepts exact local origins and intentional no-Origin C
   })
   assert.equal(sameOriginBrowser.status, 400, "same-origin browser metadata reaches the route (which then rejects its missing path)")
 
+  // A LAN browser sends no Fetch Metadata, so the launcher vouches for it and says so. A vouched RPC read
+  // must also carry the header the board sets and no other site can: some reads start a process.
+  const host = `127.0.0.1:${port}`
+  const rpcRead = (headers: Record<string, string>) => app.request(`http://${host}/_frizz/rpc/noSuchProcedure`, { headers: { host, ...headers } })
+  const vouched = { "sec-fetch-site": "same-origin", "x-frizz-vouched": "1" }
+  assert.equal((await rpcRead(vouched)).status, 403, "an <img> on another page, vouched on a LAN board")
+  assert.notEqual((await rpcRead({ ...vouched, "x-frizz-call": "1" })).status, 403, "the board's own read")
+  assert.notEqual((await rpcRead({ "sec-fetch-site": "same-origin" })).status, 403, "a browser's own same-origin needs no header")
+  const vouchedImage = await app.request(`http://${host}/_frizz/local-image`, { headers: { host, ...vouched } })
+  assert.equal(vouchedImage.status, 400, "an image the board draws is not an RPC read, and stays vouched")
+
   for (const [host, origin] of [
     [`127.0.0.1:${port}`, `http://127.0.0.1:${port}`],
     [`localhost:${port}`, `http://localhost:${port}`],

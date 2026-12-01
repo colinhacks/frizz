@@ -364,7 +364,7 @@ export function RestartFailureNotice({
           that. Chrome reserves this block's scrollbar gutter but paints no thumb at rest, so a fold
           that lands mid-glyph reads as broken rather than as "scroll me" — at 256px an ordinary build
           failure lands inside the box entirely and only genuinely huge output ever meets the fold. */}
-      <pre className="relative mt-2.5 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-panel px-2.5 py-2 font-mono text-[11px] leading-relaxed text-fg/70">{message}</pre>
+      <pre className="relative mt-2.5 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-panel px-2.5 py-2 font-mono text-[11px] leading-relaxed text-fg/70" data-scroll-view="one">{message}</pre>
     </div>
   )
 }

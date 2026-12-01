@@ -95,7 +95,7 @@ export function ThreadDrawer({ id, slug, title, depth, widthDepth }: { id: numbe
       {(close) => (
         <>
           <SheetHeader title={title} subtitle={`${slug}.md`} onClose={close} />
-          <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+          <div data-scroll-view="one" className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
             {body.isLoading ? (
               <div className="text-[13px] text-muted">Loading…</div>
             ) : html ? (
