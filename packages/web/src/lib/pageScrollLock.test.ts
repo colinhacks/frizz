@@ -77,7 +77,7 @@ function withRootDom<T>(opts: { scrollY: number; body?: { position?: string; top
     style: {} as Record<string, string>,
     attr: opts.rootStyle ?? null,
     scrollHeight: 2400,
-    firstElementChild: first,
+    querySelector: (selector: string) => (selector === ":scope > [data-page-root]" ? first : null),
     getAttribute: () => root.attr,
     setAttribute: (_: string, value: string) => { root.attr = value },
     removeAttribute: () => { root.attr = null },

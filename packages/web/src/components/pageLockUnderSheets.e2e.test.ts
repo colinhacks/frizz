@@ -175,7 +175,9 @@ test("a sheet on a desktop locks the page without moving it, scrolled or not; th
 // (lib/settingsSheetMotion), and that pin is the page lock's own (lib/pageScrollLock pinPageRoot). Until
 // 2026-12-01 it ran beside the lock: the page read as unlocked at offset 0 under it, so a row that moved
 // above the reader while Settings was open moved the reader, and opened over a thread drawer it pinned the
-// board at its top. Needs two or more threads on the board, so one row sits above the reader.
+// board at its top. Needs two or more threads on the board, so one row sits above the reader. Run it with
+// the project rail on (the default): then `#root`'s first child is the rail's wrapper, not the page, and a
+// pin that lifted the first child left the board at its top.
 test("the phone's Settings sheet holds the page through the lock, over the board and over a drawer", {
   skip: !baseUrl || !slug,
   timeout: 120_000,
@@ -207,7 +209,7 @@ test("the phone's Settings sheet holds the page through the lock, over the board
     const readerTop = await second()
     const pin = () => phone.evaluate(() => ({
       root: document.getElementById("root")!.style.position,
-      margin: (document.getElementById("root")!.firstElementChild as HTMLElement).style.marginTop,
+      margin: document.querySelector<HTMLElement>("#root > [data-page-root]")!.style.marginTop,
       body: document.body.style.position,
       bodyTop: document.body.style.top,
       scrollY: window.scrollY,
