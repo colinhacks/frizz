@@ -382,6 +382,9 @@ async function runSupervisor(
           updateAvailable: probe.updateAvailable,
           version: probe.version,
           updateVersion: probe.updateVersion,
+          // A fresh reading of the checkout. The probe already rereads it on any status older than 5s, so
+          // this only makes the click's answer certain to postdate the click.
+          checkForUpdate: () => probe.refresh(),
           updateProgress: () => preparing,
           updateRestart: async () => {
             // A tab that has not polled since the checkout last matched can still click: building the

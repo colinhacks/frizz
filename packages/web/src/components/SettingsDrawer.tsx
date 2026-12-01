@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { Check, Copy } from "lucide-react"
+import { Check, Copy, Laptop } from "lucide-react"
 import { type Settings } from "@frizz/shared"
 import { store, type ConnectionState } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
@@ -15,7 +15,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { QuotaMeters } from "./QuotaBar.tsx"
-import { RestartFailureNotice, UPDATE_UNDONE, updateNews, useUpdateRestart } from "./RestartFrizzButton.tsx"
+import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountRow } from "./GithubAccountField.tsx"
@@ -221,6 +221,10 @@ const ORDER_OPTIONS = [
 ] as const
 const SNOOZE_OPTIONS = SNOOZE_PRESETS.map((p) => ({ value: p.value, label: p.kind === "calendar" ? `Until ${p.label}, ${p.detail}` : p.label }))
 
+// EVERY ROW IS ONE TARGET where it has one thing to do (2026-12-01): a switch's row toggles from anywhere
+// on it, as the snooze row opens its list from anywhere, and the GitHub row opens the account. The phone's
+// rows are 52px tall, so the target is the row and never the 31px switch. A row with several choices
+// (Theme, Order) keeps them as separate targets.
 function SettingsBody({
   phone,
   draft,
@@ -291,6 +295,7 @@ function SettingsBody({
           <SettingsRow
             phone={false}
             setting="project-rail"
+            onPress={draft ? () => update({ ...draft, projectRail: !draft.projectRail }) : undefined}
             label="Project sidebar"
             description={SETTINGS_DESCRIPTION.projectRail}
             control={<SettingsSwitch phone={false} label="Project sidebar" checked={draft?.projectRail ?? false} disabled={!draft} onChange={(projectRail) => draft && update({ ...draft, projectRail })} />}
@@ -301,6 +306,7 @@ function SettingsBody({
         <SettingsRow
           phone={phone}
           setting="wrap-code"
+          onPress={() => (prefs.wrapCode = !wrapCode)}
           label="Wrap code"
           description={SETTINGS_DESCRIPTION.wrapCode}
           control={<SettingsSwitch phone={phone} label="Wrap code" checked={wrapCode} onChange={(on) => (prefs.wrapCode = on)} />}
@@ -335,6 +341,7 @@ function SettingsBody({
           <SettingsRow
             phone={false}
             setting="dictation"
+            onPress={() => (prefs.dictation = !dictation)}
             label="Dictation"
             description={SETTINGS_DESCRIPTION.dictation}
             control={<SettingsSwitch phone={false} label="Dictation" checked={dictation} onChange={(on) => (prefs.dictation = on)} />}
@@ -350,6 +357,7 @@ function SettingsBody({
           <SettingsRow
             phone={phone}
             setting="notifications"
+            onPress={draft ? () => onNotifications(!draft.notifications) : undefined}
             label="Show notifications"
             description={SETTINGS_DESCRIPTION.notifications}
             control={<SettingsSwitch phone={phone} label="Show notifications" checked={draft?.notifications ?? false} disabled={!draft} onChange={onNotifications} />}
@@ -401,6 +409,7 @@ function SettingsBody({
         <SettingsRow
           phone={phone}
           setting="child-threads"
+          onPress={draft ? () => update({ ...draft, childThreads: !draft.childThreads }) : undefined}
           label="Child threads"
           description={SETTINGS_DESCRIPTION.childThreads}
           control={<SettingsSwitch phone={phone} label="Child threads" checked={draft?.childThreads ?? false} disabled={!draft} onChange={(childThreads) => draft && update({ ...draft, childThreads })} />}
@@ -413,60 +422,121 @@ function SettingsBody({
 /** The live connection, in the words the board's ⋯ sheet used before Settings took its reading over. */
 const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = {
   open: { dot: "bg-live", word: "Connected" },
-  connecting: { dot: "bg-muted", word: "Connecting…" },
+  connecting: { dot: "bg-muted", word: "Connecting" },
   closed: { dot: "bg-danger-fill", word: "Disconnected" },
 }
 
-const VALUE = "min-w-0 shrink truncate text-[15px] tabular-nums text-muted"
-
-/** The phone's Status group: the connection, the version and its update, then the quota left. */
+/** The phone's Status group: the connection, then Frizz's version and its update. */
 function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
-  const { connection } = useSnapshot(store)
-  const conn = CONNECTION_WORD[connection]
   const supervisor = useSupervisorStatus()
   const version = supervisor.data?.version
   // Always drawn, and always two lines like the update row that replaces it once the supervisor
   // answers: the card must not grow or shrink by a pixel as the readings arrive.
-  const versionRow = <SettingsRow phone setting="version" label="Frizz" description={<span className="block truncate tabular-nums">{version ?? (supervisor.isPending ? "Checking for updates…" : "Version unknown")}</span>} />
+  const versionRow = (
+    <SettingsRow
+      phone
+      setting="version"
+      leading={<FrizzMark />}
+      label={<FrizzVersion version={version} />}
+      description={<span className="block truncate">{supervisor.isPending ? "Checking for updates…" : version ? "Updates are not offered here" : "Version unknown"}</span>}
+    />
+  )
   return (
     <>
-      <SettingsRow
-        phone
-        setting="connection"
-        leading={<span aria-hidden className={`size-2 shrink-0 rounded-full ${conn.dot}`} />}
-        label={conn.word}
-        control={connection === "open" ? <span className={`${VALUE} max-w-[60%]`}>{location.host}</span> : undefined}
-      />
-      {offerUpdate ? <MobileUpdateRow fallback={versionRow} /> : versionRow}
-      <QuotaMeters />
+      <ConnectionRow />
+      <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
     </>
   )
 }
 
 /**
- * The phone's update verb: the desktop status row's button as a Status row (same hook, same request,
- * same blocking overlay), always two lines. Up to date, it reads `0.15.70 · Up to date`. When a
- * newer version has been OBSERVED, a patch included, it reads "Update available" with a dot, the step it
- * installs under it (`0.13.8 → 0.14.0`, the desktop popover's line) and an Update button. The board gear
- * wears the same dot by the same rule (`updateNews`), so it says there is news and this dot says which
- * row it is. frizz-dev names commits, so its row is dotted while the checkout has moved past the running
- * build. A rejected request leaves its failure card inline under the row, dismissible, rather than
- * anchored to a button the phone does not have.
+ * WHAT THIS PHONE IS CONNECTED TO, AND WHAT IT MAY DO THERE (2026-12-01). The row named the page's own host
+ * until then: the address already in the address bar, which said nothing the dot did not. It names the
+ * machine instead (the supervisor's `remoteHost`, "the Mac"), says what this session may do there, and
+ * offers the one thing a phone can do about a dropped connection, which is to load the page again.
+ */
+function ConnectionRow() {
+  const { connection } = useSnapshot(store)
+  const status = useSupervisorStatus().data
+  const conn = CONNECTION_WORD[connection]
+  const machine = status?.remoteSession ? status.remoteHost ?? "the computer running Frizz" : undefined
+  const label = connection === "open" ? `${conn.word}${machine ? ` to ${machine}` : ""}`
+    : connection === "connecting" ? `${conn.word}${machine ? ` to ${machine}` : ""}…`
+    : `${conn.word}${machine ? ` from ${machine}` : ""}`
+  const description = connection === "closed" ? "Threads stop updating until it reconnects"
+    : connection === "connecting" ? "Threads catch up once it connects"
+    : !machine ? "Threads update as they change"
+    : status?.remoteAccess === "read-and-answer" ? "Can read threads and answer questions"
+    : "Full control"
+  return (
+    <SettingsRow
+      phone
+      setting="connection"
+      leading={<ConnectionMark dot={conn.dot} />}
+      label={label}
+      description={description}
+      control={connection === "closed" ? <SettingsAction phone data="data-connection-reload" onClick={() => location.reload()}>Reload</SettingsAction> : undefined}
+    />
+  )
+}
+
+// THE STATUS ROWS LEAD WITH A MARK, as the GitHub row under them does, so all three names start on one
+// line (2026-12-01): the connection's bare 8px dot pushed its name in by 20px and the Frizz row's not at
+// all. The connection is the machine with its state on it; Frizz is the app's own icon.
+function ConnectionMark({ dot }: { dot: string }) {
+  return (
+    <span aria-hidden className="relative flex size-[30px] shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg">
+      <Laptop size={16} />
+      <span className={`absolute -bottom-0.5 -right-0.5 size-[10px] rounded-full ring-2 ring-panel ${dot}`} />
+    </span>
+  )
+}
+
+function FrizzMark() {
+  return <img aria-hidden alt="" src="/favicon.svg" className="size-[30px] shrink-0" />
+}
+
+/** "Frizz" and the running version, the update row's name in every state. */
+function FrizzVersion({ version, dot = false }: { version?: string; dot?: boolean }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-1.5">
+      <span className="shrink-0">Frizz</span>
+      {version ? <span data-mobile-update-version className="min-w-0 truncate tabular-nums text-muted">{version}</span> : null}
+      {dot ? <span data-mobile-update-row-notification aria-hidden className={UPDATE_DOT} /> : null}
+    </span>
+  )
+}
+
+/**
+ * The phone's update row: the desktop status row's button as a Status row (same hook, same request, same
+ * blocking overlay), always two lines.
  *
- * When the launcher installed a version and went back from it because it kept stopping, the row reads
- * "Update undone" with the step it undid (`0.14.0 → 0.13.8`), where the desktop popover has a sentence.
- * "Up to date" would be false there: the launcher has stopped offering that version.
+ * ONE PLACE FOR EACH THING (2026-12-01). Its name was "Frizz", "Update available", "Update undone",
+ * "Updating…" or the launcher's download title by turns, and the version moved between the name and the
+ * line under it. The name is now always Frizz and the RUNNING version, and the line under it is always the
+ * state: "Up to date · checked 4m ago", "0.14.0 is available", the download's live reading, "Updating…".
+ * A newer version OBSERVED, a patch included, dots the name, as the board gear's dot (`updateNews`) does.
+ *
+ * ITS VERB FOLLOWS THE STATE: Update while something newer is there, Check while nothing is. Check asks the
+ * launcher to look now (useUpdateCheck), rather than waiting up to half an hour for its own probe; a
+ * launcher that cannot look on request draws no Check. `installable` is false where nothing could finish an
+ * update (see SettingsDrawer's offerUpdate): the row still checks and says what it found, but offers no
+ * Update. A rejected request leaves its failure card inline under the row, dismissible.
+ *
+ * When the launcher installed a version and went back from it because it kept stopping, the line says so:
+ * "Up to date" would be false there, since the launcher has only stopped offering that version.
  *
  * With no supervisor to update through, the row is `fallback`: the bare version, or nothing.
  */
-export function MobileUpdateRow({ fallback = null }: { fallback?: ReactNode } = {}) {
+export function MobileUpdateRow({ fallback = null, installable = true }: { fallback?: ReactNode; installable?: boolean } = {}) {
   const control = useUpdateRestart()
+  const check = useUpdateCheck()
   // Before the early return: a hook runs on every render or on none.
   const total = useTickingElapsed(control.preparing)
   if (!control.visible) return <>{fallback}</>
   // The launcher installed this version and went back from it: the row says so, with the step it undid.
   const undone = control.current ? control.rejected : undefined
-  // Downloading ahead of the restart: the row is the launcher's title, with the live step's reading.
+  // Downloading ahead of the restart: the line is the launcher's title, with the live step's reading.
   const preparing = control.preparing
   // One line has no room to say WHICH step a count belongs to, so a build's row counts the whole build:
   // the running step's own count fell back to 0s each time one step handed over to the next.
@@ -475,44 +545,49 @@ export function MobileUpdateRow({ fallback = null }: { fallback?: ReactNode } = 
   const reading = live?.elapsedMs !== undefined ? total : live?.note
   const newer = updateNews(control) !== "none" && !preparing ? control.updateVersion : undefined
   const busy = control.busy || preparing !== undefined
-  const label = preparing
-    ? preparing.title
+  // EVERY STATE IS TWO LINES. The row goes offered → updating → reloaded, or offered → failed, and a state
+  // that dropped its second line moved everything under it by that line. The line is cut, never wrapped,
+  // so a long reading cannot add a third.
+  const state: ReactNode = preparing
+    ? [preparing.title, reading].filter(Boolean).join(" · ")
     : control.busy
       ? control.update ? "Updating…" : "Restarting…"
-      : undone ? UPDATE_UNDONE : newer ? "Update available" : "Frizz"
-  const step = newer && control.version ? `${control.version} → ${newer}` : undefined
-  // EVERY STATE IS TWO LINES. The row goes offered → updating → reloaded, or offered → failed, and a state
-  // that dropped its second line moved everything under it by that line, so each state says something
-  // there: the step it installs, the live reading, the running version. The line is cut, never wrapped,
-  // so a long reading cannot add a third.
-  const description = preparing
-    ? reading ?? step ?? control.version ?? ""
-    : undone && control.version
-      ? <span data-mobile-update-undone>{undone} → {control.version}</span>
-      : step
-        ? <span data-mobile-update-step>{step}</span>
-        : control.current
-          ? `${control.version ? `${control.version} · ` : ""}Up to date`
-          : control.version ?? "A newer build is ready"
+      : check.checking
+        ? "Checking for updates…"
+        : check.error
+          ? <span data-mobile-update-check-error className="text-danger">{check.error}</span>
+          : undone
+            ? <span data-mobile-update-undone>{undone} kept stopping, so it was undone</span>
+            : newer
+              ? <span data-mobile-update-step>{newer} is available</span>
+              : control.update
+                ? "A newer build is ready"
+                : control.current
+                  ? `Up to date${check.checked ? ` · checked ${check.checked}` : ""}`
+                  : "Restart to recover"
+  const verb = busy ? null
+    : control.update ? (installable ? "Update" : null)
+    : control.current ? (check.available ? "Check" : null)
+    : installable ? "Restart" : null
   return (
-    <div data-mobile-update aria-busy={busy || undefined}>
+    <div data-mobile-update aria-busy={busy || check.checking || undefined}>
       <SettingsRow
         phone
         setting="update"
-        label={
-          <span className="flex min-w-0 items-baseline gap-1.5">
-            <span className="truncate">{label}</span>
-            {newer && !control.busy ? <span data-mobile-update-row-notification aria-hidden className={UPDATE_DOT} /> : null}
-          </span>
-        }
-        description={<span data-mobile-update-reading className="block min-h-[17px] truncate tabular-nums">{description}</span>}
-        control={
-          busy || control.current ? null : (
-            <SettingsAction phone primary={Boolean(newer)} data="data-mobile-update-action" onClick={() => void control.run()}>
-              {control.update ? "Update" : "Restart"}
-            </SettingsAction>
-          )
-        }
+        leading={<FrizzMark />}
+        label={<FrizzVersion version={control.version} dot={Boolean(newer) && !control.busy} />}
+        description={<span data-mobile-update-reading className="block min-h-[17px] truncate">{state}</span>}
+        control={verb ? (
+          <SettingsAction
+            phone
+            primary={verb === "Update" && Boolean(newer)}
+            disabled={verb === "Check" && check.checking}
+            data="data-mobile-update-action"
+            onClick={() => (verb === "Check" ? check.run() : void control.run())}
+          >
+            {verb}
+          </SettingsAction>
+        ) : null}
       />
       {control.shownError ? (
         <RestartFailureNotice mobile update={control.update} message={control.shownError} outcome={control.outcome} onDismiss={control.dismiss} />
