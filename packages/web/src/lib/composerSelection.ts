@@ -7,10 +7,15 @@ import { useLayoutEffect, useRef, type RefObject } from "react"
 // of the text"), Chromium does the same, and every reopen mounts a new textarea. Reported on an iPhone,
 // 2026-12-01: "This is strictly worse than keeping it at the end or preserving the position."
 //
-// So a box that names a key here leaves its selection behind when it blurs or unmounts, and a new box on
-// the same key, mounting over a kept draft, takes it back: the selection the human left, or the END of
-// the text when none was kept (a draft restored after a reload, or never focused). The caret's line is
-// then scrolled into view, in the textarea and in whatever scroller holds a box that grows instead.
+// So a box that names its draft's key here leaves its selection behind as it moves, and a new box on the
+// same key, mounting over a kept draft, takes it back: the selection the human left, or the END of the
+// text when none was kept (a draft restored after a reload, or never focused). The caret's line is then
+// scrolled into view, in the textarea and in whatever scroller holds a box that grows instead.
+//
+// Every composer whose draft outlives its textarea had the bug, not only the New thread box: a thread's
+// reply box remounts when the pane moves to another thread and back, and every box remounts on a reload
+// (measured on a real stack, 2026-12-01: caret 0 both times). So Composer runs this for every box, keyed
+// by its `draftKey`, and a box with no key still opens with its caret at the end of its text.
 //
 // It is applied on the box's first focus that is NOT a press on the text: a tap or a click puts the caret
 // where it lands, and that wins. Which focus that is depends on the surface: a dialog's autofocus focuses
@@ -32,9 +37,9 @@ function remember(key: string, el: HTMLTextAreaElement): void {
 }
 
 /** The selection a box mounting over `value` should take: the kept one, clamped to the text, else the end. */
-export function restoredSelection(key: string, value: string): Kept {
+export function restoredSelection(key: string | undefined, value: string): Kept {
   const length = value.length
-  const k = kept.get(key)
+  const k = key === undefined ? undefined : kept.get(key)
   if (!k) return { start: length, end: length, direction: "none" }
   return { start: Math.min(k.start, length), end: Math.min(k.end, length), direction: k.direction }
 }
@@ -118,12 +123,17 @@ export function revealCaret(el: HTMLTextAreaElement): void {
 }
 
 /**
- * Keep a box's selection under `key` (see the header). Returns the handlers its textarea takes: `onFocus`
- * applies a pending restore, `onBlur` keeps the selection, and `onPointerDown` hands the caret to the press.
+ * Keep a box's selection under `key` (see the header). With no key the box still opens with its caret at the
+ * end of its text, and keeps nothing. Returns the handlers its textarea takes: `onFocus` applies a pending
+ * restore, `onSelect` and `onBlur` keep the selection, and `onPointerDown` hands the caret to the press.
  */
 export function useKeptSelection(ref: RefObject<HTMLTextAreaElement | null>, key: string | undefined) {
+  // Moved on at commit, not in render: a render can be dropped or wait, and until it commits the box still
+  // shows the old key's draft, which `onSelect` must keep under the old key.
   const keyRef = useRef(key)
-  keyRef.current = key
+  useLayoutEffect(() => {
+    keyRef.current = key
+  }, [key])
   // Whether this box still owes its first non-press focus a restore. A flag, not the target: the target is
   // read when it is applied, because another box on the same key (the sidebar's, under the dialog) can
   // have kept a newer selection since this one mounted.
@@ -132,10 +142,9 @@ export function useKeptSelection(ref: RefObject<HTMLTextAreaElement | null>, key
   // put the next draft's text in the box, and this tells the two apart.
   const shownValue = useRef<string | null>(null)
   const apply = (el: HTMLTextAreaElement) => {
-    const k = keyRef.current
-    if (!pending.current || !k) return
+    if (!pending.current) return
     pending.current = false
-    const target = restoredSelection(k, el.value)
+    const target = restoredSelection(keyRef.current, el.value)
     el.setSelectionRange(target.start, target.end, target.direction)
     revealCaret(el)
     // Once more after the box has settled: a first layout can precede its final height (Composer's own
@@ -146,7 +155,7 @@ export function useKeptSelection(ref: RefObject<HTMLTextAreaElement | null>, key
   }
   useLayoutEffect(() => {
     const el = ref.current
-    if (!key || !el) return
+    if (!el) return
     if (el.value) {
       const target = restoredSelection(key, el.value)
       pending.current = true
@@ -157,6 +166,7 @@ export function useKeptSelection(ref: RefObject<HTMLTextAreaElement | null>, key
       if (document.activeElement === el) apply(el)
     }
     return () => {
+      if (!key) return
       const current = ref.current ?? el
       // On a key change the box already holds the next draft, whose selection is not this key's; `onBlur`
       // kept this key's when focus left it. On an unmount the box still holds this key's text and caret.
@@ -169,10 +179,15 @@ export function useKeptSelection(ref: RefObject<HTMLTextAreaElement | null>, key
   useLayoutEffect(() => {
     shownValue.current = ref.current?.value ?? null
   })
-  if (!key) return undefined
+  // Kept as the caret moves too, not only on blur: a box handed another draft while it has focus (the
+  // phone's thread page moving to the next thread) fires no blur before the cleanup above skips it.
+  const keep = (el: HTMLTextAreaElement) => {
+    if (keyRef.current) remember(keyRef.current, el)
+  }
   return {
     onFocus: (el: HTMLTextAreaElement) => apply(el),
-    onBlur: (el: HTMLTextAreaElement) => remember(key, el),
+    onSelect: keep,
+    onBlur: keep,
     onPointerDown: () => {
       pending.current = false
     },
