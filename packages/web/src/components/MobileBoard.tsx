@@ -460,7 +460,7 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
   list: PhoneList
   rowProps: RowListProps
   /** Whether the list draws no row at all, leaving rows included: the empty queue's aurora waits for the last fold. */
-  onShownEmptyChange?: (empty: boolean) => void
+  onShownEmptyChange?: (empty: boolean | null) => void
 }) {
   const nodes = useRef(new Map<string, HTMLDivElement>())
   const anims = useRef(new Map<string, Animation>())
@@ -586,6 +586,9 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
 
   const empty = shown.length === 0
   useLayoutEffect(() => onShownEmptyChange?.(empty), [empty, onShownEmptyChange])
+  // Withdrawn when the list goes: a report outliving it would be read when the tab comes back, by then stale
+  // (the queue emptied on another tab), and flash the old badge count and hold the aurora down for a render.
+  useLayoutEffect(() => () => onShownEmptyChange?.(null), [onShownEmptyChange])
 
   return (
     <>
@@ -836,7 +839,10 @@ export function MobileBoard() {
   // The badge keeps its last count until then. Off the Queue tab nothing folds, so the board decides.
   const rowsKey = `${scope ?? ""}|${listKey}`
   const [shownEmpty, setShownEmpty] = useState<{ key: string; empty: boolean } | null>(null)
-  const onShownEmptyChange = useCallback((empty: boolean) => setShownEmpty({ key: rowsKey, empty }), [rowsKey])
+  const onShownEmptyChange = useCallback((empty: boolean | null) => {
+    if (empty === null) setShownEmpty((prev) => (prev?.key === rowsKey ? null : prev))
+    else setShownEmpty({ key: rowsKey, empty })
+  }, [rowsKey])
   const listShownEmpty = shownEmpty?.key === rowsKey ? shownEmpty.empty : (rows?.length ?? 0) === 0
   const queueShownEmpty = tab === "queue" && !statusView && !!board ? listShownEmpty : lists.queue.length === 0
   const lastQueueCount = useRef(0)
