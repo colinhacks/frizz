@@ -118,6 +118,13 @@ window.fetch = async (input, init) => {
     calls.push(JSON.parse(String(init?.body ?? "{}")))
     return new Response(JSON.stringify({ result: { interrupted: true } }), { headers: { "content-type": "application/json" } })
   }
+  // Taking a queued bubble back: recorded, and granted, so the words come back to the prompt box as they
+  // do against a live server (scripts/verify-phone-thread-actions.mjs).
+  if (url.pathname === "/_frizz/rpc/unqueueFollowUp") {
+    const calls = ((window as unknown as { __unqueueCalls?: unknown[] }).__unqueueCalls ??= [])
+    calls.push(JSON.parse(String(init?.body ?? "{}")))
+    return new Response(JSON.stringify({ result: { unqueued: true } }), { headers: { "content-type": "application/json" } })
+  }
   // A typed message sent from the prompt box — so a ⌘⏎ with words in the box can be told apart from one
   // that pressed Send now.
   if (url.pathname === "/_frizz/rpc/followUp") {

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlertTriangle, ArrowDown, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -57,6 +57,8 @@ import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
 import { pressSendNow, sendNowStep, useDeliverQueuedNowSupported, useSendNowPending, useThreadCanSteer } from "../lib/deliverQueuedNow.ts"
+import { isTouchPrimary } from "../lib/touch.ts"
+import { QueuedMessageSheet } from "./QueuedMessageSheet.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
@@ -3980,6 +3982,10 @@ function FailedSendRow({ deliveryId, text, rawText, error }: { deliveryId: strin
 // ("the transition time needs to be much faster" than the 150ms default). The cap is `.send-now-key`
 // (styles.css).
 //
+// A TOUCH SCREEN HAS NO ⌘⏎ AND NO CURSOR (2026-12-01). There the cap gives way to the ↑ the line wore
+// before it, and the line becomes a 36px outline pill whose hit halo reaches 44px, under `pointer-coarse`,
+// the query every touch size in the app is under (lib/touch.ts). The words and the place are the same.
+//
 // It carries its own leading spacer and draws nothing when there is nothing it can do, so a surface
 // mounts it under its queued tail unconditionally.
 export function QueuedSendNow() {
@@ -3989,6 +3995,7 @@ export function QueuedSendNow() {
   const steerable = useThreadCanSteer(slug)
   const pending = useSendNowPending(slug)
   if (!slug || !run) return null
+  const touch = isTouchPrimary()
   const step = sendNowStep(run, interruptible, steerable)
   if (!step) {
     // No Send now to offer, because this agent has no way to read a message early. Its place says what
@@ -4014,22 +4021,26 @@ export function QueuedSendNow() {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => pressSendNow(slug, run)}
           disabled={pending}
-          aria-keyshortcuts="Meta+Enter Control+Enter"
+          aria-keyshortcuts={touch ? undefined : "Meta+Enter Control+Enter"}
           title={`${step === "release"
             ? releaseTitle
-            : "Send now — the worker reads the queue immediately, and a command it is running carries on in the background"} (⌘⏎)`}
+            : "Send now — the worker reads the queue immediately, and a command it is running carries on in the background"}${touch ? "" : " (⌘⏎)"}`}
           // THE HAND REACHES PAST THE INK. The button's box is its ink edge to edge — the keycap's left
           // border to the end of "now", on a 16px line of 11.5px words — so a pointer a hair off either
           // end read as the plain arrow (maintainer 2026-10-20: "Send now isn't cursor-pointer"). The
           // `before:` box is an invisible hit halo, 8px either side and 4px above and below (the run's
           // 6px pitch still separates it from the last bubble), and as a positioned pseudo-element it
           // moves nothing. The pointer is declared here as well as by the global button rule.
-          className="relative flex cursor-pointer items-baseline outline-none transition-colors duration-50 before:absolute before:-inset-x-2 before:-inset-y-1 before:content-[''] hover:text-fg focus-visible:text-fg disabled:cursor-default disabled:opacity-50"
+          className="relative flex cursor-pointer items-baseline outline-none transition-colors duration-50 before:absolute before:-inset-x-2 before:-inset-y-1 before:content-[''] hover:text-fg focus-visible:text-fg disabled:cursor-default disabled:opacity-50 pointer-coarse:h-9 pointer-coarse:items-center pointer-coarse:rounded-full pointer-coarse:border pointer-coarse:border-border-strong pointer-coarse:bg-panel pointer-coarse:px-3.5 pointer-coarse:text-[14px] pointer-coarse:font-medium pointer-coarse:leading-none pointer-coarse:text-fg pointer-coarse:before:-inset-x-0.5 pointer-coarse:active:bg-panel-2"
         >
           {pending ? (
             // The spinner takes the cap's place while the press is in flight, at the arrow's old 1em size
             // and cap-band lift, and the words keep their place.
-            <Loader2 aria-hidden className="mr-1 size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] animate-spin" strokeWidth={2.4} />
+            <Loader2 aria-hidden className="mr-1 size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] animate-spin pointer-coarse:-ml-0.5 pointer-coarse:mr-1 pointer-coarse:translate-y-0 pointer-coarse:self-center" strokeWidth={2.4} />
+          ) : touch ? (
+            // Inside the pill's own 14px padding the arrow's ink stood 17.3px from the left border and the
+            // words' 14.4px from the right, 9.2px apart (ink-gaps --touch, dsf 4): 2px in, 2px closer.
+            <ArrowUp aria-hidden className="-ml-0.5 mr-1 size-[1.07em] shrink-0" strokeWidth={2.2} />
           ) : (
             // An INLINE <kbd> in a plain wrapper: a flex item is blockified, and a block ignores the
             // vertical-align that sets the cap on the words' cap band.
@@ -4037,7 +4048,7 @@ export function QueuedSendNow() {
               <kbd className="send-now-key">⌘⏎</kbd>
             </span>
           )}
-          <span className="underline decoration-border underline-offset-2">Send now</span>
+          <span className="underline decoration-border underline-offset-2 pointer-coarse:no-underline">Send now</span>
         </button>
       </div>
     </>
@@ -4091,6 +4102,11 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
   // A HELD message (sent to the queue) is Frizz's alone to hand back, on every backend: no provider
   // has it.
   const unqueueable = Boolean(queued && deliveryId && unqueueSlug && (unqueueSupported || held))
+  // On a touch screen the tap asks first (QueuedMessageSheet): a finger has no hover lift to warn that it
+  // takes the message back.
+  const [actionsOpen, setActionsOpen] = useState(false)
+  const bubbleRef = useRef<HTMLDivElement>(null)
+  const takeBack = (from: HTMLElement | null) => unqueue({ deliveryId: deliveryId!, text, rawText: rawText ?? text, from })
   // The other half of what can be done to a message that hasn't been read yet — stop waiting for it —
   // is the queue's, not this bubble's: one Send now under the whole run (QueuedSendNow).
   // The composer parks attached files in the draft as TRAILING standalone absolute-path lines
@@ -4125,13 +4141,17 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
             "data-unqueue": deliveryId,
             "aria-label": "Unqueue this message and put it back in the prompt box",
             title: unqueuePending ? "Taking it back…" : undefined,
-            onClick: (e: ReactMouseEvent<HTMLDivElement>) => unqueue({ deliveryId: deliveryId!, text, rawText: rawText ?? text, from: e.currentTarget }),
+            onClick: (e: ReactMouseEvent<HTMLDivElement>) => {
+              if (isTouchPrimary()) setActionsOpen(true)
+              else takeBack(e.currentTarget)
+            },
             onKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => {
               if (e.key !== "Enter" && e.key !== " ") return
               e.preventDefault()
-              unqueue({ deliveryId: deliveryId!, text, rawText: rawText ?? text, from: e.currentTarget })
+              takeBack(e.currentTarget)
             },
           } : {})}
+          ref={bubbleRef}
           // A retractable bubble LIFTS to FULL opacity under the pointer — so the one message in the
           // transcript that is still yours to change says so on hover instead of needing a permanent
           // control that would clutter every send. Opacity alone carries it, because opacity is already
@@ -4188,6 +4208,9 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
           row below it, the same layout shift that got the old permanent "queued" tag deleted. */}
       {unqueueable && unqueuePending && (
         <div aria-hidden className="h-0 overflow-visible text-[11px] text-muted">Taking it back…</div>
+      )}
+      {actionsOpen && unqueueSlug && (
+        <QueuedMessageSheet slug={unqueueSlug} text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
       )}
     </div>
   )

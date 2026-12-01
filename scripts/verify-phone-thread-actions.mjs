@@ -1,0 +1,209 @@
+// A THREAD'S ACTIONS ON A TOUCH SCREEN — Send now, a queued bubble, and an inline comment, driven with a
+// finger (2026-12-01).
+//
+// What a phone used to get: Send now wore the `⌘⏎` keycap, though a phone has no ⌘ key, and was a 16px
+// line of 11.5px words; a tap on a queued bubble took it back at once; a comment was written in a desktop
+// card hung off the passage, a 13px box that made iOS Safari zoom the page, with 26px buttons, and the
+// pending comments were counted on a line with 20×14px arrows.
+//
+// What this checks, each in the real browser under touch emulation (`pointer: coarse`, the query every
+// touch size in the app is under):
+//   · Send now has no keycap, is a pill at least 36px tall with a 44px hit area, and still presses
+//     `deliverQueuedNow`;
+//   · a tap on a queued bubble opens the queued-message sheet instead of taking it back, and its Take back
+//     to edit does take it back;
+//   · selecting a passage puts the Comment button in the bar above the prompt box (and none over the
+//     passage); the comment is written in a sheet whose box is 16px and whose buttons are 44px or more;
+//     the pending count is a pill that opens the list, a row opens the comment, and Delete removes it;
+//   · with a mouse, Send now keeps its keycap and a queued bubble's click still takes it back at once.
+//
+// Run against queued-spacing-fixture.html on a plain Vite dev server (the frizz stack's Vite falls back to
+// index.html for every unknown path):
+//   (cd packages/web && nubx vite --port 5412 --strictPort)
+//   nub scripts/verify-phone-thread-actions.mjs --url=http://localhost:5412/queued-spacing-fixture.html --shots=/abs/dir
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
+
+const args = process.argv.slice(2)
+const opt = (k, d) => { const hit = args.find((a) => a.startsWith(`--${k}=`)); return hit ? hit.slice(k.length + 3) : d }
+const base = opt("url", "http://localhost:5412/queued-spacing-fixture.html")
+const at = (query) => `${base}${base.includes("?") ? "&" : "?"}${query}`
+const shots = opt("shots")
+if (shots) mkdirSync(shots, { recursive: true })
+
+const { launchHeadless } = await import("./lib/headless-browser.mjs")
+const browser = await launchHeadless({ protocolTimeout: 60_000 })
+let failures = 0
+const fail = (msg) => { failures++; console.log(`FAIL  ${msg}`) }
+const pass = (msg) => console.log(`PASS  ${msg}`)
+const check = (ok, msg) => (ok ? pass(msg) : fail(msg))
+const pageErrors = []
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function open({ touch, query = "surface=full" }) {
+  const page = await browser.newPage()
+  if (touch) {
+    // No iPhone user agent: the headless shell stops answering under one (on main as well, 2026-12-01), and
+    // nothing here reads it. Touch emulation is what sets `pointer: coarse`.
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
+  } else {
+    await page.setViewport({ width: 900, height: 800, deviceScaleFactor: 2 })
+  }
+  page.on("pageerror", (e) => pageErrors.push(`${touch ? "touch" : "mouse"}: ${e}`))
+  // Not `networkidle0`: the full page keeps its socket to the server trying, so the network never rests.
+  await page.goto(at(query), { waitUntil: "domcontentloaded", timeout: 120000 })
+  await page.waitForSelector(`[data-frizz-msg="q3"]`, { timeout: 120000 })
+  await sleep(400)
+  return page
+}
+
+const shot = async (page, name) => {
+  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) })
+}
+const box = (page, sel) => page.evaluate((s) => {
+  const el = document.querySelector(s)
+  if (!el) return null
+  const r = el.getBoundingClientRect()
+  return { x: r.x, y: r.y, w: r.width, h: r.height }
+}, sel)
+// The hit area a finger gets: the element's box, grown by its `::before` halo when it has one.
+const hitBox = (page, sel) => page.evaluate((s) => {
+  const el = document.querySelector(s)
+  if (!el) return null
+  const r = el.getBoundingClientRect()
+  const before = getComputedStyle(el, "::before")
+  if (before.content === "none" || before.position !== "absolute") return { w: r.width, h: r.height }
+  const px = (v) => (v === "auto" ? 0 : -parseFloat(v))
+  return { w: r.width + px(before.left) + px(before.right), h: r.height + px(before.top) + px(before.bottom) }
+}, sel)
+const tap = async (page, sel) => {
+  const b = await box(page, sel)
+  if (!b) throw new Error(`nothing to tap at ${sel}`)
+  await page.touchscreen.tap(b.x + b.w / 2, b.y + b.h / 2)
+  await sleep(450)
+}
+const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringify(text)}]`
+
+// ── touch ────────────────────────────────────────────────────────────────────────────────────────────
+{
+  const page = await open({ touch: true })
+  check(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), "the emulated phone reads as a touch screen (pointer: coarse)")
+
+  // Send now
+  const sendNow = await page.evaluate(() => {
+    const b = document.querySelector("[data-send-now]")
+    return b ? { kbd: Boolean(b.querySelector("kbd")), text: b.textContent.trim(), svg: Boolean(b.querySelector("svg")), keys: b.getAttribute("aria-keyshortcuts"), title: b.title } : null
+  })
+  check(sendNow && !sendNow.kbd && sendNow.svg, `Send now draws an arrow and no keycap (${JSON.stringify(sendNow)})`)
+  check(sendNow && !sendNow.keys && !sendNow.title.includes("⌘"), "Send now names no chord in its title or aria-keyshortcuts")
+  const sb = await box(page, "[data-send-now]")
+  const sh = await hitBox(page, "[data-send-now]")
+  check(sb && sb.h >= 36, `Send now is at least 36px tall (${sb?.h})`)
+  check(sh && sh.h >= 44, `Send now's hit area is at least 44px tall (${sh?.h})`)
+  await shot(page, "touch-1-send-now")
+  await tap(page, "[data-send-now]")
+  const pushes = await page.evaluate(() => window.__pushNowCalls?.length ?? 0)
+  check(pushes === 1, `a tap on Send now asks the server to deliver the queue (${pushes} call)`)
+
+  // A queued bubble
+  await tap(page, `[data-frizz-msg="q2"] [data-unqueue]`)
+  const sheet = await page.$("[data-queued-message-sheet]")
+  check(Boolean(sheet), "a tap on a queued bubble opens the queued-message sheet")
+  check(await page.evaluate(() => document.querySelector(`[data-frizz-msg="q2"]`) !== null), "the bubble is still queued while the sheet is up")
+  await shot(page, "touch-2-queued-sheet")
+  const rows = await page.$$eval("[data-queued-message-sheet] [data-queued-action]", (els) => els.map((e) => ({ action: e.dataset.queuedAction, h: e.getBoundingClientRect().height })))
+  check(rows.some((r) => r.action === "take-back") && rows.every((r) => r.h >= 44), `the sheet's rows are 44px or more (${JSON.stringify(rows)})`)
+  await tap(page, `[data-queued-action="take-back"]`)
+  await sleep(300)
+  check(!(await page.$("[data-queued-message-sheet]")), "Take back to edit closes the sheet")
+  const unqueued = await page.evaluate(() => (window.__unqueueCalls ?? []).map((c) => c.deliveryId))
+  check(unqueued.length === 1 && unqueued[0] === "d-q2", `Take back to edit takes back the tapped message (${JSON.stringify(unqueued)})`)
+  const composer = await page.evaluate(() => document.querySelector("textarea")?.value ?? "")
+  check(composer.includes("I want to see both."), `and puts its words back in the prompt box (${JSON.stringify(composer)})`)
+  check(!(await page.$(`[data-frizz-msg="q2"]`)), "and its bubble leaves the queue")
+
+  // A comment
+  const selected = await page.evaluate(() => {
+    const msg = document.querySelector(`[data-frizz-msg="a1"]`)
+    const walker = document.createTreeWalker(msg, NodeFilter.SHOW_TEXT)
+    for (let n; (n = walker.nextNode());) {
+      const i = n.data.indexOf("reproducing the queued tail")
+      if (i < 0) continue
+      const r = document.createRange()
+      r.setStart(n, i)
+      r.setEnd(n, i + "reproducing the queued tail".length)
+      const s = getSelection()
+      s.removeAllRanges()
+      s.addRange(r)
+      return true
+    }
+    return false
+  })
+  check(selected, "a passage of the agent's message is selected")
+  await sleep(400)
+  check(Boolean(await page.$("[data-comment-selection-bar]")), "the bar above the prompt box offers Comment for the selection")
+  check(!(await page.$("[data-comment-button]")), "no Comment button floats over the selection")
+  const cb = await box(page, "[data-comment-selection]")
+  check(cb && cb.h >= 44, `the bar's Comment button is at least 44px tall (${cb?.h})`)
+  await shot(page, "touch-3-selection-bar")
+  await tap(page, "[data-comment-selection]")
+  check(Boolean(await page.$("[data-comment-sheet]")), "Comment opens the comment sheet")
+  const quote = await page.$eval("[data-comment-sheet-quote]", (e) => e.textContent).catch(() => "")
+  check(quote.includes("reproducing the queued tail"), `the sheet quotes the passage (${JSON.stringify(quote)})`)
+  const fontSize = await page.$eval("[data-comment-sheet] textarea", (e) => parseFloat(getComputedStyle(e).fontSize))
+  check(fontSize >= 16, `the comment box is at least 16px, so iOS does not zoom (${fontSize}px)`)
+  await tap(page, "[data-comment-sheet] textarea")
+  await page.keyboard.type("Check the wrapped case too")
+  await shot(page, "touch-4-comment-sheet")
+  // With no keyboard up, nothing pads the buttons: the sheet ends 14px under them.
+  const below = await page.evaluate(() => {
+    const footer = document.querySelector("[data-comment-sheet-footer]")
+    const sheet = document.querySelector("[data-comment-sheet]")
+    return { spacer: footer.getBoundingClientRect().height - footer.firstElementChild.getBoundingClientRect().height, gap: sheet.getBoundingClientRect().bottom - footer.firstElementChild.getBoundingClientRect().bottom, sheetH: sheet.getBoundingClientRect().height }
+  })
+  check(below.spacer <= 15 && below.gap <= 40, `no keyboard spacer pads the sheet's buttons with no keyboard up (${JSON.stringify(below)})`)
+  const sheetButtons = await page.$$eval("[data-comment-sheet-footer] button", (els) => els.map((e) => ({ t: e.textContent.trim(), h: e.getBoundingClientRect().height })))
+  check(sheetButtons.length >= 2 && sheetButtons.every((b) => b.h >= 44), `the sheet's buttons are 44px or more (${JSON.stringify(sheetButtons)})`)
+  await tap(page, "[data-comment-save]")
+  await sleep(300)
+  check(!(await page.$("[data-comment-sheet]")), "Add comment closes the sheet")
+  const pill = await page.$eval("[data-pending-comments]", (e) => ({ t: e.textContent.trim(), h: e.getBoundingClientRect().height })).catch(() => null)
+  check(pill && /1\s*comment/.test(pill.t) && pill.h >= 36, `the pending count is a pill (${JSON.stringify(pill)})`)
+  check(((await hitBox(page, "[data-pending-comments]"))?.h ?? 0) >= 44, "the pill's hit area is at least 44px tall")
+  await shot(page, "touch-5-pending-pill")
+
+  await tap(page, "[data-pending-comments]")
+  check(Boolean(await page.$("[data-pending-comments-sheet]")), "the pill opens the list of pending comments")
+  await shot(page, "touch-6-pending-list")
+  const row = await page.$eval("[data-pending-comment]", (e) => e.textContent).catch(() => "")
+  check(row.includes("Check the wrapped case too"), "the list shows the comment's words")
+  await tap(page, "[data-pending-comment]")
+  await sleep(300)
+  check(!(await page.$("[data-pending-comments-sheet]")) && Boolean(await page.$("[data-comment-sheet]")), "a row opens that comment in its own sheet")
+  check(Boolean(await page.$("[data-comment-delete]")), "an existing comment's sheet offers Delete")
+  await shot(page, "touch-7-edit-sheet")
+  await tap(page, "[data-comment-delete]")
+  await sleep(300)
+  check(!(await page.$("[data-comment-sheet]")) && !(await page.$("[data-pending-comments]")), "Delete removes the comment and its count")
+  await page.close()
+}
+
+// ── mouse ────────────────────────────────────────────────────────────────────────────────────────────
+{
+  const page = await open({ touch: false })
+  check(!(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)), "the desktop page reads as a mouse (pointer: fine)")
+  const kbd = await page.evaluate(() => document.querySelector("[data-send-now] kbd")?.textContent ?? null)
+  check(kbd === "⌘⏎", `with a mouse, Send now keeps its ⌘⏎ keycap (${kbd})`)
+  await shot(page, "mouse-1-send-now")
+  await page.click(`[data-frizz-msg="q2"] [data-unqueue]`)
+  await sleep(400)
+  check(!(await page.$("[data-queued-message-sheet]")), "with a mouse, a click on a queued bubble opens no sheet")
+  const unqueued = await page.evaluate(() => (window.__unqueueCalls ?? []).map((c) => c.deliveryId))
+  check(unqueued.length === 1 && unqueued[0] === "d-q2", `with a mouse, the click still takes the message back at once (${JSON.stringify(unqueued)})`)
+  await page.close()
+}
+
+check(pageErrors.length === 0, `no page errors${pageErrors.length ? `: ${pageErrors.join(" | ")}` : ""}`)
+await browser.close()
+console.log(failures ? `\n${failures} failed` : "\nall passed")
+process.exit(failures ? 1 : 0)
