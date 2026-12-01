@@ -1568,7 +1568,10 @@ function readCapture(path: string): CaptureRecord[] {
   } catch {
     return []
   }
-  return contents.split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaptureRecord)
+  // The fake appends one line per record while this polls, so the text after the last newline can be a
+  // record caught mid-write (CI: "Unterminated string in JSON"). Only newline-terminated lines are whole.
+  const whole = contents.slice(0, contents.lastIndexOf("\n") + 1)
+  return whole.split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaptureRecord)
 }
 
 async function waitForCapture(path: string, predicate: (rows: CaptureRecord[]) => boolean): Promise<CaptureRecord[]> {

@@ -4,7 +4,7 @@ import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import { AlertTriangle, ArrowDown, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
-import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, stepsReportOf } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
 import { useBackgroundShellLines, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
@@ -100,7 +100,7 @@ import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STA
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { agentCompletionCall, subAgentCompletionOutcome } from "../lib/subAgentCompletion.ts"
 import { agentReading } from "../lib/agentReading.ts"
-import { awaitingDefersToQuestions, awaitingProseBlock, awaitingStatesNothing } from "../lib/awaitingPresentation.ts"
+import { awaitingBareWithoutThread, awaitingDefersToQuestions, awaitingProseBlock, awaitingStatesNothing } from "../lib/awaitingPresentation.ts"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ThreadLinks } from "./ThreadLinks.tsx"
 import { TRANSCRIPT_META_LABEL_CLASS, transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
@@ -396,6 +396,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           simply never given the same treatment. */}
       <div className="relative min-h-0 flex-1 flex flex-col">
       <div
+        data-scroll-view="one"
         ref={transcriptRef}
         data-drawer-transcript-scroll
         data-virtualized-transcript-scroll
@@ -2563,7 +2564,7 @@ function settledFenceDraws(hints: readonly AwaitingHint[]): boolean {
 // park draws only its prose (renderText).
 function signOffFenceDraws(m: ChatMessage, fence: { hints: readonly AwaitingHint[]; body: string }): boolean {
   if (!m.keptSignOff) return false
-  return (m.keptSignOff === "newest" && !(awaitingDefersToQuestions(fence.hints) || quietPark(fence.hints) || awaitingStatesNothing(fence))) || awaitingProseBlock(fence.body) !== null
+  return (m.keptSignOff === "newest" && !(awaitingDefersToQuestions(fence.hints) || quietPark(fence.hints) || awaitingBareWithoutThread(fence))) || awaitingProseBlock(fence.body) !== null
 }
 // A `status: working` or `watching` fence: the server keeps such a rest in view only for the words it carries
 // (server sign-offs.ts), and its wait was never the human's to read, so a kept one draws its prose alone.
@@ -3056,8 +3057,9 @@ function useForegroundRunning(status: ToolStatus | undefined, backgroundState: T
     if (!pending || running) return
     const started = startedAt ? Date.parse(startedAt) : Number.NaN
     if (!Number.isFinite(started)) return
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(FOREGROUND_MARK_AFTER_MS - (Date.now() - started), 0))
-    return () => clearTimeout(timer)
+    // `runAt`, not a bare timer: one that woke a millisecond early stored a `now` just short of the mark,
+    // `running` stayed false, the deps did not change, and the mark never lit for that command.
+    return runAt(started + FOREGROUND_MARK_AFTER_MS, () => setNow(Date.now()))
   }, [pending, running, startedAt])
   return running
 }
@@ -3892,7 +3894,8 @@ function SentContextBody({ body, items }: { body: string; items: SentContextItem
         )
       })}
       {openItem && (
-        <span className="mt-2 block cursor-auto rounded-md border border-bg/20 bg-bg/[0.06] px-2 py-1.5" onClick={(e) => e.stopPropagation()}>
+        // Keyed by the item, quote box and all: another chip's quote opens at its top.
+        <span key={openItem.token} className="mt-2 block cursor-auto rounded-md border border-bg/20 bg-bg/[0.06] px-2 py-1.5" onClick={(e) => e.stopPropagation()}>
           <span className="block truncate font-mono-keep text-[11px] text-user-bubble-fg/60">{openItem.display}{openItem.startLine !== undefined ? ` · ${openItem.startLine === openItem.endLine ? `line ${openItem.startLine}` : `lines ${openItem.startLine}-${openItem.endLine}`}` : ""}</span>
           <span className="mt-1 block max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono-keep text-[11.5px] leading-4 text-user-bubble-fg/80">{openItem.text}</span>
         </span>
@@ -4454,8 +4457,10 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
         // newest. Its wait is over, though, so it draws its prose and no card (`"earlier"`): one rest, one
         // awaiting card. A fence that names questions keeps only its prose, which is all it draws when it
         // is live, and so does a quiet park, kept since 2026-11-17 for its words alone (server sign-offs.ts).
+        // So does a fence whose card would have nothing to say without its thread: no prose, title, steps or
+        // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30).
         if (fseg.fenceKind === "awaiting" && staleAwaiting && !m.fenceRefused && !restingCardShown && m.keptSignOff) {
-          if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingStatesNothing(fseg)) {
+          if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingBareWithoutThread(fseg)) {
             const prose = awaitingProseBlock(fseg.body)
             if (prose) push(<ProseHtml key={`${keyBase}-f${fi}`} md={prose} />)
           } else push(<AwaitingBackgroundCard key={`${keyBase}-f${fi}`} fence={{ body: fseg.body, hints: fseg.hints }} />)

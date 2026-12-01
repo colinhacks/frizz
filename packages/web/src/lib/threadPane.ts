@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { proxy } from "valtio"
 import { closeDrawersById, showInPane, store } from "../store.ts"
-import { prefersReducedMotion, SPLIT_MIN_PX } from "./sheet.ts"
+import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
+import { prefersReducedMotion } from "./sheet.ts"
 
 // THE ONE-THREAD PANE (maintainer 2026-11-06: "we may just be optimized for only showing one card on the
 // screen at a time"; tried on its own branch and landed 2026-11-09). The board's right-hand column shows
@@ -37,10 +38,11 @@ export function artifactsParam(search: string): PaneArtifacts {
 
 // BESIDE THE SIDEBAR THE RAIL STANDS BY ITSELF ONLY WHERE IT FITS THERE (maintainer 2026-11-11: "the artifact
 // sidebar should be visible on the screens that can support it by default. On the others, it should not
-// be"). That is the three columns' width, PANE_WIDE_MIN_PX; narrower, it stands only when asked for. FULL
-// SCREEN IT STANDS AT EVERY WIDTH (maintainer 2026-11-30: "when someone fullscreens a thread it should
-// always show artifacts"), from the split width up, where it has room (SidePane and ChatView's `railBeside`
-// draw nothing narrower); and entering full screen drops any earlier choice to hide it (setPaneFolded).
+// be"). That is the three columns' width, WIDE_MIN_PX (lib/breakpoints.ts); narrower, it stands only when
+// asked for. FULL SCREEN IT STANDS AT EVERY WIDTH (maintainer 2026-11-30: "when someone fullscreens a thread
+// it should always show artifacts"), from the split width up, where it has room (SidePane and ChatView's
+// `railBeside` draw nothing narrower); and entering full screen drops any earlier choice to hide it
+// (setPaneFolded).
 function railByDefault(wide: boolean, folded: boolean): boolean {
   return wide || folded
 }
@@ -145,13 +147,13 @@ export function sendAndNext(canSend: boolean, submit: () => void): void {
 // AT 1360PX AND WIDER THE PANE IS THREE COLUMNS (maintainer 2026-11-06, "4C"): the sidebar's minimum 300,
 // the thread's 720 and the rail's 340 add up to exactly 1360, so from there on nothing has to be put away
 // to show the rail. Narrower, the sidebar and the rail cannot both stand beside a thread, and only full
-// screen brings the rail back.
-export const PANE_WIDE_MIN_PX = 1360
+// screen brings the rail back. The width is the ladder's `wide` band in lib/breakpoints.ts, asked below
+// as its WIDE_QUERY.
+
 // The thread's MINIMUM in the three columns, at every Thread width setting: the cap the setting raises is
 // lib/fullLayout.ts THREAD_WIDTH_PX, and a wider cap moves this line nowhere (ThreadPane.tsx PaneLayout).
 export const PANE_THREAD_PX = 720
 export const PANE_SIDEBAR_MAX_PX = 480
-const WIDE_QUERY = `(min-width: ${PANE_WIDE_MIN_PX}px)`
 
 // One MediaQueryList for every caller, as lib/mobile.ts keeps for the phone breakpoint.
 let wideMedia: MediaQueryList | null = null
@@ -213,10 +215,9 @@ export function setPaneRailShown(next: boolean): void {
   })
 }
 
-// THE RAIL HAS ROOM BESIDE A THREAD FROM THE SPLIT WIDTH UP (lib/sheet.ts SPLIT_MIN_PX), as on /full: with the
+// THE RAIL HAS ROOM BESIDE A THREAD FROM THE SPLIT WIDTH UP (lib/breakpoints.ts SPLIT_QUERY), as on /full: with the
 // sidebar beside them only at the three columns' width, full screen from here. Narrower, nothing stands
 // beside the thread, so there is nothing to show or hide.
-const SPLIT_QUERY = `(min-width: ${SPLIT_MIN_PX}px)`
 let splitMedia: MediaQueryList | null = null
 const splitListeners = new Set<() => void>()
 function subscribeSplit(callback: () => void): () => void {

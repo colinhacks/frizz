@@ -174,7 +174,7 @@ not listening; `Disconnected from … port 22` → sshd is up and your key is be
 - **A long run will outlive a foreground command.** Redirect to a file on the GUEST, run the SSH
   command in the background, and poll the guest-side file — an SSH pipe left open for ten minutes gets
   `client_loop: send disconnect: Broken pipe`, and the harness reports the *pipeline's* exit code, so a
-  dead run arrives labelled "exit 0".
+  dead run arrives labeled "exit 0".
 
 ## Other gotchas
 

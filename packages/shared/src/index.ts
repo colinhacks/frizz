@@ -2269,12 +2269,13 @@ function signoffNudgeAwaitingLines(needsInput: boolean): string[] {
     "  - `watching` — something has to HAPPEN outside the thread: a release, a review, another agent's",
     "    merge, the next daily cycle. The thread is snoozed, and nothing on its row moves, until a named",
     "    item reports or `for:` runs out.",
-    "  - `needs_input` — the human can read, try or act on something NOW while the work runs (a partial",
-    "    result, a file you wrote, a server to try), even if you need nothing back from them. The thread",
-    "    goes into their queue, and the prose under `---` says what to look at.",
-    "  `working` and `watching` owe NO write-up: the fence alone is the whole message. If you wrote ANY",
-    "  words for the human at this rest, it is `needs_input` — nothing else is put in front of them. A rest",
-    "  on running work with NO fence is a bare rest, and it lands in the human's queue.",
+    "  - `needs_input` — the human can read, try or act on something NOW while the work runs (a server to",
+    "    try, a deliverable ready for review), even if you need nothing back from them. The thread goes",
+    "    into their queue, and the prose under `---` says what to look at. Routine progress while your",
+    "    own sub-agents or shells keep working is `working`, not `needs_input`.",
+    "  `working` and `watching` owe NO write-up: the fence alone is the whole message (any milestone note",
+    "  written above a `working` fence stays in the transcript without queuing the thread). A rest on",
+    "  running work with NO fence is a bare rest, and it lands in the human's queue.",
   ]
 }
 
@@ -5502,6 +5503,11 @@ export const BoardSnapshot = z.object({
   // Optional so a pre-restart server keeps working; absent means "fall back to `/`", i.e. the old
   // behaviour. Registry-derived, so it is the same slug every other surface links to.
   projectSlug: z.string().optional(),
+  // This project's registry id, which no rename changes — the slug and the folder both can. A page
+  // whose address stops answering looks the project up by it to find where it went (web
+  // api/project-address.ts). Optional so a pre-restart server keeps working; absent means the page
+  // looks itself up by slug, and a renamed project reads as gone.
+  projectId: z.string().optional(),
   // The server's home directory — the expansion of a `~` a worker wrote in prose. Agents reference
   // files that way constantly (`~/.claude/CLAUDE.md`), and the browser has no way to derive it, so a
   // `~`-anchored Markdown link had no absolute path to become and stayed a same-origin anchor that
@@ -7853,6 +7859,7 @@ export * from "./relay-protocol.ts"
 export * from "./shell-writes.ts"
 export * from "./sign-off.ts"
 export * from "./thread-slug.ts"
+export * from "./run-at.ts"
 
 // ---- Rendered conversation (parsed mechanically from the session JSONL — no AI) ----
 
@@ -8457,6 +8464,14 @@ export const ProjectCard = z.object({
   iconIsCustom: z.boolean().optional(),
   /** Built-in project kind, when Frizz provides this project automatically (e.g. `"home"` for `$HOME`). */
   builtin: z.literal("home").optional(),
+  /**
+   * "owner/repo" when the project's origin remote is github.com: the phone's project sheet links it. The
+   * same host-strict answer as `BoardSnapshot.githubRepo`, read off the project as the server OPENED it,
+   * so the list stays one file read. Absent for a project with no github.com origin, and for one this
+   * server has not opened (another Frizz serves it, its folder is gone, or the boot has not reached it).
+   * Opening one with a repo announces `projects-changed`, so a tab holding the list re-reads it.
+   */
+  githubRepo: z.string().optional(),
 })
 export type ProjectCard = z.infer<typeof ProjectCard>
 
@@ -8495,6 +8510,37 @@ export const DirectoryPickResult = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("unavailable"), reason: z.string() }),
 ])
 export type DirectoryPickResult = z.infer<typeof DirectoryPickResult>
+
+/**
+ * A folder "Add a project" offers, in a listing or among the suggestions (server folder-browse.ts).
+ * `display` is its path as a person reads it (`~/code/app`), `where` the folder it sits in (`~/code`), and
+ * `project` the slug of the project it already is, so the row opens that board instead of offering an add.
+ */
+export const FolderRow = z.object({
+  name: z.string(),
+  path: z.string(),
+  display: z.string(),
+  where: z.string(),
+  repo: z.boolean(),
+  project: z.string().nullable(),
+})
+export type FolderRow = z.infer<typeof FolderRow>
+
+/** One folder's subfolders, for browsing to a project from a device that has no folder picker. */
+export const FolderListing = z.object({
+  path: z.string(),
+  /** `path` as a person reads it: `~/code/app`. */
+  display: z.string(),
+  /** Null at the filesystem's root. */
+  parent: z.string().nullable(),
+  parentDisplay: z.string().nullable(),
+  /** What adding this folder registers: the checkout it sits in, or the folder itself (chosenProjectRoot). */
+  adds: z.object({ path: z.string(), name: z.string(), project: z.string().nullable() }),
+  rows: z.array(FolderRow),
+  /** More subfolders than a listing carries; the rest are found by asking again with a `match`. */
+  truncated: z.boolean(),
+})
+export type FolderListing = z.infer<typeof FolderListing>
 
 /** Where a thread slug actually lives, for a link that no longer says which project it belongs to. */
 export const ThreadLocation = z.object({ projectSlug: z.string(), projectName: z.string() })

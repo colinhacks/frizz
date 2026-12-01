@@ -22,7 +22,7 @@ import { showToast, store } from "../store.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
-import { BootSteps, bootViewFraction } from "./BootProgress.tsx"
+import { BootSteps, bootViewFraction, useTickingSteps } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
 
 // RefreshCw's arrowheads advance clockwise, matching Tailwind's clockwise animate-spin keyframes.
@@ -45,17 +45,32 @@ export function isBadgeRelease(currentVersion: string | undefined, updateVersion
 }
 
 /**
- * Should a PASSIVE update mark show — a dot on a control that is not itself the update? The phone board's
- * gear wears one (MobileBoard.tsx); the rule is the desktop button's, so a patch, a version-less
- * frizz-dev build and a supervisor with no update verb all stay dark.
+ * What an update would install, for every mark that announces one: nothing, a patch, or a new release
+ * line. `update` is `canUpdateRestart` (the verb is wired and the launcher has not said it is current),
+ * and only a version the launcher has NAMED is news. The registry launcher names only a version npm has
+ * that is newer than the running one, and clears it once an update commits or it goes back from one
+ * (src/production.ts). frizz-dev names the checkout's commit while it has moved past the running build
+ * (src/source-update.ts), never a release line, so it reads as a patch.
+ *
+ * Each surface picks which kinds it marks, and none decides "is there news" for itself: until
+ * 2026-11-30 the desktop button, the phone gear and the phone Settings row each had their own predicate.
+ * - The desktop button (RestartActionButton) dots a release line only. It shows a patch anyway: grayed
+ *   out when Frizz is up to date, full strength when anything newer is out.
+ * - The phone gear (MobileBoard.tsx) and the "Update Frizz" row it leads to (SettingsDrawer.tsx
+ *   MobileUpdateRow) dot either kind. The gear looks the same either way, so it is the phone's only sign
+ *   of an update. It dotted a release line only from 2026-10-08 to 2026-11-30 (#116), and in that time it never
+ *   lit: frizz-server shipped some 50 patches and no new release line.
  */
-export function showsUpdateBadge(status: Pick<FrizzSupervisorStatus, "updateRestart" | "updateAvailable" | "version" | "updateVersion"> | null): boolean {
-  return canUpdateRestart(status as FrizzSupervisorStatus | null) && isBadgeRelease(status?.version, status?.updateVersion)
+export type UpdateNews = "none" | "patch" | "releaseLine"
+
+export function updateNews({ update, version, updateVersion }: { update: boolean; version?: string; updateVersion?: string }): UpdateNews {
+  if (!update || !updateVersion) return "none"
+  return isBadgeRelease(version, updateVersion) ? "releaseLine" : "patch"
 }
 
-// The generic spelling, kept for the launchers that cannot name versions: frizz-dev (an update
-// rebuilds from source, so there is no version to name) and a registry launcher whose registry probe
-// has not answered yet. A registry launcher that HAS observed a newer version gets the specific
+// The generic spelling, kept for a launcher that has not named the target yet: a registry launcher
+// whose registry probe has not answered, frizz-dev before its first reading of the checkout, and an
+// older launcher that never names one. A launcher that HAS observed a newer version gets the specific
 // sentence below instead, which is what actually tells the operator they are behind.
 const updateCopy = "Install the latest version of Frizz. Your running threads will not be affected."
 const newerVersionCopy = "A newer version of Frizz is available. Your running threads will not be affected."
@@ -74,7 +89,7 @@ export const UPDATE_UNDONE = "Update undone"
 const launcherCopy = (latest: string) =>
   `The npx frizz command has a newer version, ${latest}. Stop Frizz and run npx frizz again to get it.`
 // While an update downloads ahead of its restart (FrizzSupervisorStatus.progress, kind "prepare").
-export const PREPARING_COPY = "Frizz keeps running while this downloads. The restart afterwards takes a few seconds."
+export const PREPARING_COPY = "Frizz keeps running while the update gets ready. The restart afterwards takes a few seconds."
 const undoneCopy = (rejected: string, version: string | undefined) =>
   `Frizz ${rejected} kept stopping after it was installed, so ${version ?? "the version before it"} is running again. The next version will be offered here.`
 
@@ -337,7 +352,7 @@ export function RestartFailureNotice({
           that. Chrome reserves this block's scrollbar gutter but paints no thumb at rest, so a fold
           that lands mid-glyph reads as broken rather than as "scroll me" — at 256px an ordinary build
           failure lands inside the box entirely and only genuinely huge output ever meets the fold. */}
-      <pre className="relative mt-2.5 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-panel px-2.5 py-2 font-mono text-[11px] leading-relaxed text-fg/70">{message}</pre>
+      <pre className="relative mt-2.5 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-panel px-2.5 py-2 font-mono text-[11px] leading-relaxed text-fg/70" data-scroll-view="one">{message}</pre>
     </div>
   )
 }
@@ -411,7 +426,7 @@ export function RestartActionButton({
     >
       <RefreshCw size={rail ? RAIL_ICON : STATUS_ROW_ICON} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
       {/* The popover only opens on hover, so the mark calls out a new RELEASE LINE, not routine patch
-          churn. frizz-dev remains unbadged because it has no package versions to compare. */}
+          churn. frizz-dev stays unbadged: it names commits, never a release line. */}
       {/* 4px at a 2px inset, both MEASURED (dsf-8 crop + geometry, 2026-08-24): RefreshCw's ink corner
           sits at 4.75px inset, so a 5px dot at 2.5px touched the top-right arrowhead tip; this circle's
           ink clears that tip by ~1.9px, and the 2px inset keeps the whole dot inside the focus ring's
@@ -421,7 +436,7 @@ export function RestartActionButton({
           (center 26.4px, 13.6px into the square, radius 0.7): 2.6px of clearance, the row's 1.9 scaled up;
           at 8px in it was 1.2 and read as touching. Its far edge stays 6px from the 12px corner arc's center,
           inside the focus ring. */}
-      {update && !busy && isBadgeRelease(version, updateVersion) && (
+      {!busy && updateNews({ update, version, updateVersion }) === "releaseLine" && (
         <span
           aria-hidden="true"
           data-update-dot=""
@@ -510,7 +525,8 @@ export function useUpdateRestart() {
   const updateAvailable = canUpdateRestart(status)
   const versions = { version: status?.version, updateVersion: status?.updateVersion }
   // An update downloading ahead of its restart, from whichever tab started it: every open tab shows it.
-  const preparing = isPreparingUpdate(status) ? status?.progress : undefined
+  // Its running step counts up on this page's clock between polls (BootProgress.tsx useTickingSteps).
+  const preparing = useTickingSteps(isPreparingUpdate(status) ? status?.progress : undefined)
 
   // A failure the SUPERVISOR reports (a build that won't compile, an artifact that won't promote)
   // never reaches the click handler's catch — the POST was accepted, and the overlay simply drops

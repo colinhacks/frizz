@@ -19,7 +19,7 @@ import type {
 } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
-import { shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import {
   failClosedAmbiguousInteraction,
   interactionRecordKey,
@@ -625,15 +625,7 @@ function InteractionApprovalCard({
         // otherwise double up with this). Enter on a button still activates the button.
         onKeyDown={(event) => {
           if (event.target instanceof HTMLButtonElement) return
-          if (shouldSubmitStagedEnter({
-            key: event.key,
-            altKey: event.altKey,
-            ctrlKey: event.ctrlKey,
-            metaKey: event.metaKey,
-            shiftKey: event.shiftKey,
-            isComposing: event.nativeEvent.isComposing,
-            keyCode: event.nativeEvent.keyCode,
-          })) {
+          if (shouldSubmitStagedEnter(boxKey(event))) {
             event.preventDefault()
             if (delivery.actionsEnabled && primaryFormDecision) submitDecision(primaryFormDecision)
           }
@@ -805,7 +797,7 @@ function BoundedPlainText({ text }: { text: string }) {
   return (
     <details className="rounded-md border border-border/70 bg-panel/60">
       <summary className="cursor-pointer px-2.5 py-2 text-[11px] text-muted outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-50">Request message</summary>
-      <div className="max-h-52 overflow-auto border-t border-border/60 px-2.5 py-2 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg/80">{text}</div>
+      <div data-scroll-view="one" className="max-h-52 overflow-auto border-t border-border/60 px-2.5 py-2 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg/80">{text}</div>
     </details>
   )
 }
@@ -815,7 +807,7 @@ function UrlElicitation({ url }: { url: string }) {
   return (
     <div>
       <div className="text-[11px] font-medium text-fg">Open this page to continue</div>
-      <code className="mt-1.5 block max-h-24 overflow-auto break-all rounded-md border border-border bg-bg/40 px-2.5 py-2 font-mono-keep text-[10.5px] text-fg/80">{url}</code>
+      <code data-scroll-view="one" className="mt-1.5 block max-h-24 overflow-auto break-all rounded-md border border-border bg-bg/40 px-2.5 py-2 font-mono-keep text-[10.5px] text-fg/80">{url}</code>
       {href ? (
         <a
           href={href}

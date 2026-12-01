@@ -14,23 +14,26 @@ export interface FrizzSupervisorStatus {
   /** Only frizz-dev's durable supervisor can safely build and promote a replacement artifact. */
   updateRestart?: boolean
   /**
-   * Is a newer artifact actually available? Sent only by a launcher that can answer it (the registry
-   * launcher, which knows its own version and the registry's latest). ABSENT means "cannot tell —
-   * assume yes", which is right for frizz-dev, where an update rebuilds from source and is always
-   * meaningful.
+   * Is a newer artifact actually available? Sent by a launcher that can answer it: the registry
+   * launcher, which knows its own version and the registry's latest, and frizz-dev, which compares the
+   * checkout's source fingerprint with the running build's (src/source-update.ts) and is false only
+   * once a reading proves the two match. ABSENT means "cannot tell — assume yes", which is what an
+   * older launcher sends.
    */
   updateAvailable?: boolean
   /**
-   * The RUNNING application-server version. It changes after a child-only update; absence on
-   * frizz-dev and old monolithic supervisors keeps their existing versionless UI unchanged.
+   * The RUNNING application-server version. It changes after a child-only update. frizz-dev names its
+   * build by short commit, `-dirty` for uncommitted edits. Absence on old monolithic supervisors keeps
+   * their versionless UI unchanged.
    */
   version?: string
   /** The stable launcher package version, displayed as a diagnostic only when the launcher sends it. */
   launcherVersion?: string
   /**
    * The target application-server version behind `updateAvailable`, once the launcher has actually
-   * observed one. Absent while the registry has not answered and on frizz-dev, so the popover only
-   * ever names a version it can deliver.
+   * observed one. Absent while the registry has not answered, so the popover only ever names a version
+   * it can deliver. On frizz-dev it is the checkout's commit label, and never the same string as
+   * `version` while an update is offered.
    */
   updateVersion?: string
   /**
@@ -111,8 +114,8 @@ export type RestartFailureOutcome =
 
 /**
  * Which of the two failures a `failed` status is reporting, judged by the version it carries against
- * the one that was running when the operator clicked. Identical (or both absent — frizz-dev names no
- * version, and its durable supervisor rolls back in place) ⇒ the previous version kept running.
+ * the one that was running when the operator clicked. Identical (or both absent, from a launcher that
+ * names no version) ⇒ the previous version kept running.
  * Different ⇒ the new version answered, so it is the one that failed.
  */
 export function restartFailureOutcome(versionAtRequest: string | undefined, status: Pick<FrizzSupervisorStatus, "version">): RestartFailureOutcome {
@@ -292,8 +295,7 @@ export function canRestart(status: FrizzSupervisorStatus | null): boolean {
  * production Frizz still read "Update Frizz" and a click reinstalled its own version and restarted the
  * app for nothing — measured end-to-end against the published package.
  *
- * `updateAvailable` absent ⇒ treated as available, so frizz-dev (which can always rebuild from source,
- * and has no "already current" notion) is unchanged.
+ * `updateAvailable` absent ⇒ treated as available, so a launcher that cannot tell keeps the verb.
  */
 export function canUpdateRestart(status: FrizzSupervisorStatus | null): boolean {
   return status?.updateRestart === true && status.updateAvailable !== false

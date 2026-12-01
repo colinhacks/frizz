@@ -63,6 +63,8 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/fullscreenEscape.e2e.test.ts",
   "packages/web/src/components/fullscreenOpsInRail.e2e.test.ts",
   "packages/web/src/components/mobileThreadBack.e2e.test.ts",
+  "packages/web/src/components/mobileViewScroll.e2e.test.ts",
+  "packages/web/src/components/transcriptSelectionTouch.e2e.test.ts",
   "packages/web/src/components/mobileStickySections.e2e.test.ts",
   "packages/web/src/components/mobileLandscapeShell.e2e.test.ts",
   "packages/web/src/components/mobileUpdate.e2e.test.ts",
@@ -80,10 +82,13 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/pageLockUnderSheets.e2e.test.ts",
   "packages/web/src/components/projectGridReorder.e2e.test.ts",
   "packages/web/src/components/transcriptComments.e2e.test.ts",
+  "packages/web/src/components/touchReturn.e2e.test.ts",
   "packages/web/src/components/dispatchedPromptFirst.e2e.test.ts",
   "packages/web/src/components/openLanding.e2e.test.ts",
   "packages/web/src/components/transcriptScrollMemory.e2e.test.ts",
   "packages/web/src/components/questionStackGap.e2e.test.ts",
+  "packages/web/src/components/phoneAddProject.e2e.test.ts",
+  "packages/web/src/components/phoneProjectHeader.e2e.test.ts",
   // And a BUILT bundle behind it (`adhoc-stack.mjs --prod`): the policy it checks is not sent by a vite.
   "packages/web/src/components/documentPolicy.e2e.test.ts",
 ];

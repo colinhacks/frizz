@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, type ButtonHTMLAttributes, type ReactNode } from "react"
+import { useCallback, useLayoutEffect, useMemo, useRef, type ButtonHTMLAttributes, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
@@ -61,7 +61,7 @@ import { StatusRow } from "./StatusRow.tsx"
 // 70px down instead while a Projects | Console pill stood above it, until 2026-11-10.
 
 export const CONSOLE_SIDEBAR_COLUMN_CLASS =
-  `sticky top-0 self-start h-screen ${SIDEBAR_WIDTH_CLASS} flex flex-col pb-4 max-[800px]:static max-[800px]:h-auto max-[800px]:pt-16`
+  `sticky top-0 self-start h-screen ${SIDEBAR_WIDTH_CLASS} flex flex-col pb-4 max-columns:static max-columns:h-auto max-columns:pt-16`
 
 /**
  * A 16px project square beside a 19px title line: the half-step that centres it on the line.
@@ -113,6 +113,11 @@ export function ConsoleSidebar() {
   const snoozed = useMemo(() => (group === "status" ? consoleSnoozed(all) : []), [group, all])
   const done = useMemo(() => (group === "status" ? consoleDone(all) : []), [group, all])
   const { railRef, activeId } = usePaneMarker()
+  // By status and by project are two different lists, so a switch opens the new one at its top
+  // (scrollViews.guard.test.ts). Its chip is the list's first item, so this is seldom far.
+  useLayoutEffect(() => {
+    if (railRef.current) railRef.current.scrollTop = 0
+  }, [group, railRef])
 
   const square = (t: ThreadView) => <RowSquare project={bySlug.get(keyProject(t.id) ?? "")} />
   // By status the rows speak for the Console's shelf; by project, for each project board's own.
@@ -145,7 +150,7 @@ export function ConsoleSidebar() {
 
   return (
     <aside ref={stackedRailAnchor} className={`${CONSOLE_SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`} data-console-sidebar>
-      <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col max-[800px]:max-h-none">
+      <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col max-columns:max-h-none">
         <div className="mb-5 shrink-0 px-0.5">
           <ConsoleDispatch />
         </div>
@@ -157,10 +162,10 @@ export function ConsoleSidebar() {
             the list would leave anything spanning it 7px short of the prompt box's right edge. So the list
             reaches 7px past the column, its scrollbar standing in the gap beside it, and the rows take the
             7px back. */}
-        <div ref={railRef} data-sidebar-rail className="-mt-5 -mr-[var(--sbw)] min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pb-10 pt-5 max-[800px]:mr-0 max-[800px]:overflow-y-visible">
+        <div ref={railRef} data-sidebar-rail data-scroll-view={group} className="-mt-5 -mr-[var(--sbw)] min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pb-10 pt-5 max-columns:mr-0 max-columns:overflow-y-visible">
           <RailViewChips group={group} queued={queueRows.length > 0} />
           {/* The rows keep the column's measure, out of the scrollbar's gutter (above). */}
-          <div className="mr-[var(--sbw)] max-[800px]:mr-0">
+          <div className="mr-[var(--sbw)] max-columns:mr-0">
             {group === "status" ? (
               <>
                 {!nothingOpen && (

@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
-import type { SocketClientMsg, SocketServerMsg } from "@frizz/shared"
+import type { ProjectCard, SocketClientMsg, SocketServerMsg } from "@frizz/shared"
 import { store } from "../store.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
@@ -23,6 +23,7 @@ import {
   stopConsoleFeed,
 } from "./consoleFeed.ts"
 import { localFileQueryKey } from "../lib/localFileQuery.ts"
+import { followProjectAddress } from "./project-address.ts"
 
 // The stage-2 multiplexed client: ONE WebSocket("/ws") carrying the board channel (deltas + notify,
 // driven through the shared BoardStream) AND per-thread transcript push (replacing the 1.5s
@@ -86,10 +87,20 @@ const stream = new BoardStream(
   () => resume.progressed(),
 )
 
+// The list the address check read is the registry as it stands: the rail draws from it at once, rather
+// than from a cache that may still hold the project this page just lost.
+function followAddress(): void {
+  void followProjectAddress((projects) => qc?.setQueryData<ProjectCard[]>(["projectsList"], projects))
+}
+
 // The page's board: read over HTTP (from the page's own project — `rpc` resolves it per call), resumed
 // on the live socket. `send` runs only between a hello and a drop, on the socket that said hello.
 const resume = new BoardResume({
-  read: () => rpc.boardState(),
+  // A refused read is how a page on a dead address hears of it when no socket says so (project-address.ts).
+  read: () => rpc.boardState().catch((error: unknown) => {
+    followAddress()
+    throw error
+  }),
   adopt: (state) => stream.adopt(state),
   held: () => stream.held(),
   send: (bootId, seq) => {
@@ -151,8 +162,10 @@ function connect(): void {
   ws = sock
   protocolReady = false
   lastMsg = Date.now()
+  let opened = false
 
   sock.onopen = () => {
+    opened = true
     // The server spoke WebSocket on /ws → the route exists → commit to socket mode.
     confirmed = true
     lastMsg = Date.now()
@@ -197,6 +210,9 @@ function connect(): void {
   sock.onclose = () => {
     if (ws !== sock) return // superseded by a newer socket (resync/forceReconnect already handled it)
     ws = null
+    // Refused before it opened: the server restarting, or this page's project no longer at this address
+    // (renamed with its folder, renamed while this page had no socket, deleted). The registry says which.
+    if (!opened) followAddress()
     onDrop()
   }
 

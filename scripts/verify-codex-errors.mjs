@@ -78,7 +78,7 @@ try {
   console.log(packageDir ? "Verifying the installed npm package" : "Building the artifact")
   const artifact = packageDir ? {
     runtimeDir: join(packageDir, "runtime"), webDir: join(packageDir, "web-dist"), digest: undefined,
-  } : buildFrizzArtifact(source, join(root, "artifacts"))
+  } : await buildFrizzArtifact(source, join(root, "artifacts"))
   const boot = async () => {
     output = ""
     server = spawn(process.execPath, [packageDir ? join(packageDir, "dist", "dev-child.js") : join(artifact.runtimeDir, "src", "index.js")], {

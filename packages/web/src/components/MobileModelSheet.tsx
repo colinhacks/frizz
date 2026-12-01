@@ -143,7 +143,7 @@ export function MobileModelSheet({
           }`}
         >
           <div className="mx-auto mt-[10px] h-[4px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <div className="min-h-0 overflow-y-auto pt-2 scrollbar-none">
+          <div data-scroll-view="one" className="min-h-0 overflow-y-auto pt-2 scrollbar-none">
             <RadixDialog.Title className="px-[18px] pb-2.5 pt-1 text-[16px] font-semibold text-fg">Model</RadixDialog.Title>
             {groups.map((group, gi) => {
               const listed = profileGridListedOptions(group)
@@ -237,8 +237,9 @@ export function MobileModelSheet({
             {checkedOption && checkedOption.efforts.some(Boolean) ? (
               // ONE row, as the design draws it. A provider with a ceiling offers six levels, which is wider
             // than the phone at a tappable size, so the row scrolls sideways rather than wrapping — the
-            // clipped last chip is the cue that there is more.
-            <div role="radiogroup" aria-label="Effort" className="flex gap-1.5 overflow-x-auto px-[18px] pb-1.5 pt-1.5 scrollbar-none">
+            // clipped last chip is the cue that there is more. Keyed by the model: another model's levels open
+            // at the row's start, not wherever the last model's row was scrolled.
+            <div key={`${draft.provider}:${checkedOption.model}`} role="radiogroup" aria-label="Effort" className="flex gap-1.5 overflow-x-auto px-[18px] pb-1.5 pt-1.5 scrollbar-none">
                 {checkedOption.efforts.map((effort) => {
                   const activeEffort = draft.effort === "" && checkedOption.allowDefaultEffort ? (checkedOption.defaultEffort ?? "") : draft.effort
                   const on = activeEffort === effort
