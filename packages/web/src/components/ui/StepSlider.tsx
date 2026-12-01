@@ -12,6 +12,10 @@ import { useRef, type KeyboardEvent, type PointerEvent } from "react"
 // travels sideways past a slop (a drag), or when it lifts where it landed (a tap, which jumps to the
 // nearest step). A vertical pan is the list's: `touch-action: pan-y` hands it to the browser, which cancels
 // the pointer, and the value never moved.
+//
+// A value that is none of the steps (an Antigravity model left on its agent's own level, which agy did not
+// name) selects no step: no thumb and no fill, rather than a thumb on the first step the value is not.
+// Any tap, drag or key then picks a real step, the first one included.
 
 const SLOP_PX = 6
 // The thumb's radius: the track's ends are inset by it, so the thumb at either end stays inside the box.
@@ -22,6 +26,7 @@ export function StepSlider<V extends string>({
   value,
   onChange,
   label,
+  unsetLabel,
   data,
 }: {
   steps: readonly { value: V; label: string }[]
@@ -29,13 +34,17 @@ export function StepSlider<V extends string>({
   onChange: (value: V) => void
   /** The accessible name. */
   label: string
+  /** What a screen reader hears while the value is none of the steps. */
+  unsetLabel?: string
   data?: Record<string, string | undefined>
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
   const gesture = useRef<{ x: number; dragging: boolean } | null>(null)
-  const index = Math.max(0, steps.findIndex((step) => step.value === value))
+  // -1 when the value is none of the steps: then nothing is drawn as chosen, and every step is a change.
+  const index = steps.findIndex((step) => step.value === value)
+  const unset = index < 0
   const last = steps.length - 1
-  const fraction = last > 0 ? index / last : 0
+  const fraction = !unset && last > 0 ? index / last : 0
 
   const stepAt = (clientX: number) => {
     const box = trackRef.current!.getBoundingClientRect()
@@ -86,8 +95,8 @@ export function StepSlider<V extends string>({
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={last}
-      aria-valuenow={index}
-      aria-valuetext={steps[index]?.label}
+      aria-valuenow={unset ? undefined : index}
+      aria-valuetext={unset ? unsetLabel : steps[index]?.label}
       {...data}
       onPointerDown={press}
       onPointerMove={drag}
@@ -95,7 +104,8 @@ export function StepSlider<V extends string>({
       // A touch iOS takes over for a scroll ends here, never in pointerup: the gesture ends with no step set.
       onPointerCancel={() => (gesture.current = null)}
       onKeyDown={onKeyDown}
-      className="group relative h-[36px] w-full cursor-pointer touch-pan-y select-none rounded-full outline-none"
+      // The focus ring is the thumb's; with no thumb (no step chosen) the track wears it.
+      className={`group relative h-[36px] w-full cursor-pointer touch-pan-y select-none rounded-full outline-none ${unset ? "focus-visible:ring-2 focus-visible:ring-focus" : ""}`}
     >
       <div aria-hidden className="absolute inset-x-[13px] top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-border" />
       <div aria-hidden className="absolute left-[13px] top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-fg transition-[width] duration-150 ease-out motion-reduce:transition-none" style={{ width: `calc((100% - ${THUMB_PX}px) * ${fraction})` }} />
@@ -108,12 +118,14 @@ export function StepSlider<V extends string>({
           style={{ left: at(last > 0 ? i / last : 0) }}
         />
       ))}
-      <span
-        aria-hidden
-        data-step-slider-thumb=""
-        className="absolute top-1/2 size-[26px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg shadow-[0_1px_4px_rgb(0_0_0/0.3)] transition-[left] duration-150 ease-out group-focus-visible:ring-2 group-focus-visible:ring-focus group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-panel motion-reduce:transition-none"
-        style={{ left: at(fraction) }}
-      />
+      {!unset && (
+        <span
+          aria-hidden
+          data-step-slider-thumb=""
+          className="absolute top-1/2 size-[26px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg shadow-[0_1px_4px_rgb(0_0_0/0.3)] transition-[left] duration-150 ease-out group-focus-visible:ring-2 group-focus-visible:ring-focus group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-panel motion-reduce:transition-none"
+          style={{ left: at(fraction) }}
+        />
+      )}
     </div>
   )
 }

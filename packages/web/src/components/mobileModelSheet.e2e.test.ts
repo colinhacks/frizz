@@ -197,6 +197,33 @@ test("one slider, under the checked model: checking another moves it there, and 
   }
 })
 
+test("an effort that is none of the model's levels selects no step, and its first level can still be picked", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  // An Antigravity model agy names no current level for, saved on "" (its own default): the slider must not
+  // draw "Low" while the value reads "Default", and Low must be one tap away.
+  const { page, errors, close } = await openPage("view=dispatch&antigravity=ultra&selected=unset-effort")
+  try {
+    await openSheet(page)
+    await page.waitForSelector("[data-mobile-effort-slider='antigravity:gemini-4-hydrogen']")
+    const before = await page.$eval("[data-mobile-effort-slider]", (el) => ({
+      thumb: Boolean(el.querySelector("[data-step-slider-thumb]")),
+      valueText: el.getAttribute("aria-valuetext"),
+      valueNow: el.getAttribute("aria-valuenow"),
+      shown: document.querySelector("[data-mobile-effort-value]")?.textContent,
+    }))
+    assert.deepEqual(before, { thumb: false, valueText: "Default", valueNow: null, shown: "Default" })
+
+    await tapEffort(page, "low")
+    await page.waitForSelector("[data-mobile-effort-slider] [data-step-slider-thumb]")
+    assert.equal(await page.$eval("[data-mobile-effort-value]", (el) => el.textContent), "Low")
+    assert.equal(await page.$eval("[data-mobile-effort-slider]", (el) => el.getAttribute("aria-valuetext")), "Low")
+    await done(page)
+    assert.equal((await profile(page)).effort, "low")
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
 test("the effort slider moves on a sideways drag and on a tap, by whole steps, and by the keyboard", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage(LARGE)
   try {

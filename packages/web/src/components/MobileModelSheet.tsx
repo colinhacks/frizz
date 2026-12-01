@@ -297,6 +297,7 @@ export function MobileModelSheet({
                 value={effort}
                 onChange={(next) => setDraft((previous) => ({ ...previous, effort: next }))}
                 label={`Effort for ${option.label}`}
+                unsetLabel={effortLabel(effort)}
                 data={open ? { "data-mobile-effort-slider": option.model } : undefined}
               />
             </div>
