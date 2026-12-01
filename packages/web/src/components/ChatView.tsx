@@ -70,6 +70,7 @@ import { noteGithubRefs } from "../lib/githubHovercards.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { prefs } from "../lib/prefs.ts"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
+import { getThemePresetSnapshot, subscribeThemePreset } from "../lib/themePreset.ts"
 import { isVisualizationThemeAck, visualizationThemeMessage } from "../lib/visualizationThemeProtocol.ts"
 import { canAdoptThread } from "../lib/adoption.ts"
 import { emptyTranscriptState } from "../lib/emptyTranscript.ts"
@@ -5036,6 +5037,8 @@ export function InlineVisualization({ file }: { file: string }) {
   const requestId = useRef(0)
   const loadedSrc = useRef<string | null>(null)
   const { resolved } = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
+  // A palette preset changes the variables visualizationTheme() reads: resend them when one is applied.
+  const { applied: palette } = useSyncExternalStore(subscribeThemePreset, getThemePresetSnapshot, getThemePresetSnapshot)
   // A Console key names its project; the route is that project's, with the real slug.
   const keyed = slug ? splitThreadKey(slug) : null
   const src = slug ? `${keyed ? projectApiBase(keyed.project) : apiBase()}/local-visualization?slug=${encodeURIComponent(keyed?.slug ?? slug)}&file=${encodeURIComponent(file)}` : null
@@ -5085,7 +5088,7 @@ export function InlineVisualization({ file }: { file: string }) {
 
   useEffect(() => {
     sendTheme()
-  }, [resolved, sendTheme])
+  }, [resolved, palette, sendTheme])
 
   useEffect(() => () => window.clearTimeout(paletteTimeout.current), [])
 
