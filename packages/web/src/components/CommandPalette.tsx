@@ -96,7 +96,7 @@ export function CommandPalette() {
           placeholder="Jump to a thread or run a command…"
           className="w-full px-4 h-12 bg-transparent outline-none border-b border-border text-sm placeholder:text-muted"
         />
-        <Command.List className="max-h-[52vh] overflow-y-auto py-1.5">
+        <Command.List data-scroll-view="one" className="max-h-[52vh] overflow-y-auto py-1.5">
           <Command.Empty className="px-4 py-6 text-center text-sm text-muted">No matches.</Command.Empty>
 
           <Command.Group heading="Actions" className="cmdk-group">

@@ -1,6 +1,7 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
+import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
 
 // THE PHONE'S BOTTOM SHEET, on Radix Dialog rather than a hand-rolled fixed div, for one reason that
@@ -70,16 +71,66 @@ export function MobileBottomSheet({
           }}
           // Close THIS layer and stop there: the thread under it must not also unwind on one keystroke.
           onEscapeKeyDown={handleDialogEscape}
-          className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel pb-[calc(14px+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
+          className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] pb-[calc(var(--sheet-gap)+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
             shown ? "translate-y-0" : "translate-y-full"
           } ${className}`}
         >
           <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
           <div aria-hidden className="mx-auto mt-[6px] mb-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+          <div ref={scrollerRef} data-scroll-view={scrollKey} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
           {footer}
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
   )
 }
+
+/** A sheet's pinned row of buttons, riding the software keyboard: a spacer under the buttons, sized to the
+ *  strip the keyboard covers (lib/keyboardInset), lifts them above it while one of the sheet's own text
+ *  fields has focus. The sheet is pinned to the layout viewport's bottom, which the keyboard does not move.
+ *  The answer sheet's footer and the comment sheet's (TranscriptComments) are both this one.
+ *  The spacer also carries the sheet's own bottom gap (`--sheet-gap`): the inset lifts the buttons' edge
+ *  exactly to the keyboard's top, and the sheet's padding stays under the keyboard, so without it the
+ *  buttons sat flush on the keys (2026-12-01). The safe area stays under the keyboard, where it belongs. */
+export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNode; dataAttr?: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // MEASURED ONLY WHILE ONE OF THE SHEET'S OWN FIELDS HAS FOCUS — the only time a keyboard can be up
+  // over it. Measuring from mount read the sheet mid-slide: it enters at translate-y-full, so its
+  // footer's bottom sat a whole sheet below the visible band and the "inset" came back as the sheet's
+  // own height, which padded the footer with a sheet of empty space.
+  const [typing, setTyping] = useState(false)
+  useEffect(() => {
+    let frame = 0
+    const check = () => {
+      cancelAnimationFrame(frame)
+      // focusout fires before the next element takes focus; read activeElement once it has settled.
+      frame = requestAnimationFrame(() => {
+        const el = document.activeElement
+        // An <input> too: a secret step's box is a password field.
+        setTyping((el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) && ref.current?.parentElement?.contains(el) === true)
+      })
+    }
+    check()
+    document.addEventListener("focusin", check)
+    document.addEventListener("focusout", check)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener("focusin", check)
+      document.removeEventListener("focusout", check)
+    }
+  }, [])
+  const inset = useKeyboardInset(ref, typing)
+  const dataProps = dataAttr ? { [dataAttr]: "" } : {}
+  return (
+    <div ref={ref} {...dataProps} className="shrink-0">
+      <div className="flex items-center gap-2.5 px-[18px] pt-3.5">{children}</div>
+      {inset > 0 && <div aria-hidden style={{ height: `calc(${inset}px + var(--sheet-gap, 0px))` }} />}
+    </div>
+  )
+}
+
+// The phone sheets' buttons (the answer sheet's and the comment sheet's): 46px tall, a 44px target with
+// air, at the sheet's 15.5px type.
+export const SHEET_BUTTON = "flex h-[46px] shrink-0 items-center justify-center rounded-[12px] text-[15.5px] font-semibold outline-none"
+export const SHEET_BUTTON_QUIET = "px-[18px] text-muted active:bg-hover focus-visible:bg-hover"
+export const SHEET_BUTTON_SOLID = "bg-fg text-bg active:opacity-90"

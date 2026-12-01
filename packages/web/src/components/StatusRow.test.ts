@@ -222,8 +222,8 @@ test("the house goes to the grid even while the Console is the kept home", () =>
 })
 
 // WHILE THE RAIL SHOWS, it holds Settings and reload at its foot (ProjectRail.tsx RailFoot), and the row
-// says where you are (2026-11-30). The rail is opt-in, so the row with neither is the default everywhere
-// the tests above render it; these pin the other half, and that the two never both draw the controls.
+// says where you are (2026-11-30). The tests above render the row without the rail (turned off, under
+// 800px, a phone); these pin the other half, and that the two never both draw the controls.
 test("while the rail shows, the row has no gear, no reload and no house: the rail's foot and head hold them", () => {
   for (const onConsole of [false, true]) {
     const html = render("colinhacks/frizz", { projectName: "frizz", onConsole, rail: true })

@@ -9,6 +9,7 @@ import {
   createSourceUpdateProbe,
   observeSource,
   sourceBuildLabel,
+  statusHasConflicts,
   statusTouchesFingerprint,
   type BuiltSource,
   type SourceObservation,
@@ -302,6 +303,53 @@ test("statusTouchesFingerprint reads -z porcelain, renames included", () => {
   assert.equal(statusTouchesFingerprint(" M src/index.ts\0"), true);
   assert.equal(statusTouchesFingerprint("R  src/new.ts\0src/old.ts\0"), true);
   assert.equal(statusTouchesFingerprint("?? src/name with spaces.ts\0"), true);
+});
+
+test("statusHasConflicts finds an unresolved conflict in an input, and only there", () => {
+  assert.equal(statusHasConflicts(""), false);
+  assert.equal(statusHasConflicts(" M src/index.ts\0?? src/new.ts\0"), false);
+  for (const code of ["UU", "AA", "DU", "UD", "AU", "UA", "DD"]) assert.equal(statusHasConflicts(`${code} src/index.ts\0`), true, code);
+  assert.equal(statusHasConflicts("UU packages/web/dist/out.js\0"), false, "a path the fingerprint skips");
+  assert.equal(statusHasConflicts("R  src/new.ts\0UU src/old.ts\0"), false, "a rename's source path is no status code");
+});
+
+// An agent's half-done merge sat in the checkout, the phone offered an update, and by the tap the merge
+// was aborted (colinhacks/frizz#154). A conflicted tree is never something to install.
+test("a checkout stopped on a merge conflict offers no update until the merge is resolved", async () => {
+  const source = sourceFixture();
+  try {
+    git(source, "init", "-q", "-b", "main");
+    git(source, "add", "-A");
+    git(source, "commit", "-q", "-m", "init");
+    git(source, "switch", "-q", "-c", "side");
+    writeFileSync(join(source, "src", "index.ts"), "export const side = 1\n");
+    git(source, "commit", "-q", "-am", "side");
+    git(source, "switch", "-q", "main");
+    writeFileSync(join(source, "src", "index.ts"), "export const main = 1\n");
+    git(source, "commit", "-q", "-am", "main");
+    let running: BuiltSource = { revision: git(source, "rev-parse", "HEAD"), fingerprint: relevantSourceFingerprint(source) };
+    const probe = createSourceUpdateProbe({ running: () => running, observe: () => observeSource(source) });
+    await probe.refresh();
+    assert.equal(probe.updateAvailable(), false);
+
+    assert.throws(() => git(source, "merge", "-q", "side"));
+    const conflicted = await observeSource(source);
+    assert.equal(conflicted.conflicted, true);
+    assert.notEqual(conflicted.fingerprint, running.fingerprint, "the markers move the fingerprint");
+    await probe.refresh();
+    assert.equal(probe.updateAvailable(), false);
+    assert.equal(probe.updateVersion(), undefined);
+
+    writeFileSync(join(source, "src", "index.ts"), "export const merged = 1\n");
+    git(source, "commit", "-q", "-am", "merge side");
+    await probe.refresh();
+    assert.equal(probe.updateAvailable(), true);
+    assert.equal((await observeSource(source)).conflicted, undefined);
+    running = { revision: git(source, "rev-parse", "HEAD"), fingerprint: relevantSourceFingerprint(source) };
+    assert.equal(probe.updateAvailable(), false);
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+  }
 });
 
 test("a reading that fails after a good one offers the update again, and says so once", async () => {

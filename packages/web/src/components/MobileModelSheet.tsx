@@ -4,7 +4,6 @@ import { Check, ChevronDown, Loader2 } from "lucide-react"
 import {
   profileGridAllOptions,
   profileGridDisplayParts,
-  profileGridEffortLabel,
   profileGridListedMoreOptions,
   profileGridListedOptions,
   profileGridResolveSelection,
@@ -15,10 +14,12 @@ import {
   type ProfileGridOption,
   type ProfileGridSelection,
 } from "../lib/profileGrid.ts"
+import { effortLabel } from "../lib/options.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
+import { handleDialogEscape } from "../lib/selectOverlay.ts"
 
 // THE PHONE'S MODEL AND EFFORT PICKER — a bottom sheet in place of the desktop's grid popover.
 //
@@ -131,6 +132,8 @@ export function MobileModelSheet({
         <RadixDialog.Content
           data-mobile-model-sheet
           aria-describedby={undefined}
+          // Escape closes this sheet and not the new-thread page or drawer it opened from.
+          onEscapeKeyDown={handleDialogEscape}
           // Focus nothing on open (a focused row would draw a ring the tap did not ask for), and give it
           // back to nobody on close: returning it to the prompt would raise the keyboard again.
           onOpenAutoFocus={(event) => event.preventDefault()}
@@ -140,7 +143,7 @@ export function MobileModelSheet({
           }`}
         >
           <div className="mx-auto mt-[10px] h-[4px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <div className="min-h-0 overflow-y-auto pt-2 scrollbar-none">
+          <div data-scroll-view="one" className="min-h-0 overflow-y-auto pt-2 scrollbar-none">
             <RadixDialog.Title className="px-[18px] pb-2.5 pt-1 text-[16px] font-semibold text-fg">Model</RadixDialog.Title>
             {groups.map((group, gi) => {
               const listed = profileGridListedOptions(group)
@@ -254,7 +257,7 @@ export function MobileModelSheet({
                         on ? "border-fg bg-fg font-semibold text-bg" : "border-border-strong text-muted active:bg-hover"
                       }`}
                     >
-                      {profileGridEffortLabel(effort)}
+                      {effortLabel(effort)}
                     </button>
                   )
                 })}
@@ -295,7 +298,7 @@ export function MobileModelSheet({
 }
 
 /**
- * The phone's model chip ("Opus 5.5 · high ⌄") and the sheet behind it. Takes the grid selector's own
+ * The phone's model chip ("Opus 5.5 · High ⌄") and the sheet behind it. Takes the grid selector's own
  * props, so every surface that renders a ProfileGridSelector gets the phone picker from the same call.
  */
 export function PhoneProfileSelector({

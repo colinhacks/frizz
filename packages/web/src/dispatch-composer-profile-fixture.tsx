@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { BoardSnapshot, CodexModel, DispatchPreferences, SetDispatchPreferenceInput } from "@frizz/shared"
@@ -61,6 +62,13 @@ window.fetch = async (input, init) => {
     settingsWrites.push(body)
     return json(settings)
   }
+  // An attachment the phone page's tray picks (phoneAttachTray.e2e.test.ts): stored nowhere, answered after
+  // 400ms so "Uploading…" can be seen, and named back as the path the chip shows.
+  if (url.pathname === "/_frizz/attach") {
+    const { name } = JSON.parse(String(init?.body ?? "{}")) as { name?: string }
+    await new Promise((resolve) => window.setTimeout(resolve, 400))
+    return new Response(JSON.stringify({ path: `/tmp/frizz-att/${name ?? "file"}` }), { headers: { "content-type": "application/json" } })
+  }
   if (url.pathname === "/_frizz/rpc/dispatch") {
     // A deliberately isolated RPC seam for visual QA: no local server state, worker, terminal, or
     // live thread can be touched from this fixture. The short delay leaves the optimistic task card
@@ -82,12 +90,42 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false,
 
 // `?phone` mounts the whole new-thread dialog instead, which below the phone breakpoint is the phone's
 // full-screen new-thread page (phoneNewThreadPan.e2e.test.ts), with the keyboard's pan guard that
-// PageHosts mounts on every page of the app.
+// PageHosts mounts on every page of the app. It opens with the page; × or Escape closes it, and the "New"
+// button under it opens it again, as the phone's tab bar does (newThreadCaret.e2e.test.ts).
+//
+// `?phone&sidebar` starts with the dialog closed and puts the sidebar's prompt box under it, on the same
+// draft, as a project's page does, with a button that points the page at another project (its draft key
+// follows the board's directory, and the sidebar's box stays mounted across the change).
 const phone = new URL(window.location.href).searchParams.has("phone")
+const sidebar = new URL(window.location.href).searchParams.has("sidebar")
+const PROJECT_DIRS = ["/fixture/dispatch-composer", "/fixture/other-project"]
 
 function PhonePage() {
   useKeyboardPanGuard()
-  return <NewThreadDialog onClose={() => {}} />
+  const [open, setOpen] = useState(!sidebar)
+  return (
+    <main className="min-h-screen bg-bg p-6">
+      <button type="button" data-fixture-open-new-thread onClick={() => setOpen(true)} className="rounded-md border border-border px-3 py-1.5 text-[14px] text-fg">
+        New
+      </button>
+      {sidebar && (
+        <>
+          <button
+            type="button"
+            data-fixture-switch-project
+            onClick={() => { store.board = { projectDir: PROJECT_DIRS[(PROJECT_DIRS.indexOf(store.board?.projectDir ?? "") + 1) % PROJECT_DIRS.length] } as BoardSnapshot }}
+            className="ml-2 rounded-md border border-border px-3 py-1.5 text-[14px] text-fg"
+          >
+            Switch project
+          </button>
+          <section data-fixture-sidebar className="mt-4 max-w-sm">
+            <DispatchForm pendingCard={false} />
+          </section>
+        </>
+      )}
+      {open && <NewThreadDialog onClose={() => setOpen(false)} />}
+    </main>
+  )
 }
 
 createRoot(document.getElementById("root")!).render(

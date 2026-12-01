@@ -18,7 +18,7 @@ import { prefersReducedMotion } from "./sheet.ts"
 //   · the sidebar put away is the thread's own path, `…/thread/<slug>`, its full-screen page since
 //     2026-11-07, so every link to that page opens this view; beside the sidebar it is `?thread=<slug>`.
 //   · the artifact rail is `artifacts=shown` or `artifacts=hidden` when the reader chose against what the
-//     window does by itself, and absent otherwise (paneRailWanted).
+//     layout does by itself, and absent otherwise (paneRailWanted).
 // Both were remembered in localStorage until then (`frizz.threadPanePrototype.v1`), which is gone: the URL
 // is what is remembered now, and in the page the choice rides along from one thread to the next.
 
@@ -36,13 +36,21 @@ export function artifactsParam(search: string): PaneArtifacts {
   return value === "shown" || value === "hidden" ? value : "default"
 }
 
-// THE RAIL STANDS BY ITSELF ONLY WHERE IT FITS BESIDE THE SIDEBAR (maintainer 2026-11-11: "the artifact
+// BESIDE THE SIDEBAR THE RAIL STANDS BY ITSELF ONLY WHERE IT FITS THERE (maintainer 2026-11-11: "the artifact
 // sidebar should be visible on the screens that can support it by default. On the others, it should not
 // be"). That is the three columns' width, WIDE_MIN_PX (lib/breakpoints.ts); narrower, it stands only when
-// asked for.
-/** Does the reader want the rail, on a window that is (or is not) wide enough for the three columns? */
-export function paneRailWanted(artifacts: PaneArtifacts, wide: boolean): boolean {
-  return artifacts === "shown" || (artifacts === "default" && wide)
+// asked for. FULL SCREEN IT STANDS AT EVERY WIDTH (maintainer 2026-11-30: "when someone fullscreens a thread
+// it should always show artifacts"), from the split width up, where it has room (SidePane and ChatView's
+// `railBeside` draw nothing narrower); and entering full screen drops any earlier choice to hide it
+// (setPaneFolded).
+function railByDefault(wide: boolean, folded: boolean): boolean {
+  return wide || folded
+}
+
+/** Does the reader want the rail, on a window that is (or is not) wide enough for the three columns, full
+ *  screen or beside the sidebar? */
+export function paneRailWanted(artifacts: PaneArtifacts, wide: boolean, folded: boolean): boolean {
+  return artifacts === "shown" || (artifacts === "default" && railByDefault(wide, folded))
 }
 
 // The queue in the order the pane walks it, published by the mounted pane (usePaneQueue), so a click
@@ -182,23 +190,24 @@ export function setPaneFolded(next: boolean): void {
   if (paneProto.folded === next) return
   morph(() => {
     paneProto.folded = next
-    // The sidebar back on a window with no room for it and the rail together takes the rail's place: the
-    // reverse of showing the rail there, which put the sidebar away (setPaneRailShown).
-    if (!next && !isPaneWide() && paneProto.artifacts === "shown") paneProto.artifacts = "default"
+    // Full screen opens with the rail, whatever was chosen about it before (paneRailWanted). And the sidebar
+    // back on a window with no room for it and the rail together takes the rail's place: the reverse of
+    // showing the rail there, which put the sidebar away (setPaneRailShown).
+    if (next || !isPaneWide()) paneProto.artifacts = "default"
   })
 }
 
 // THE ARTIFACT RAIL, SHOWN OR PUT AWAY (maintainer 2026-11-09, of the collapse controls on the lines between
 // the columns: a dot that opens into a knob, "K5, let's lock it in"). The columns that are left re-centre as
 // a pair, and the thread's ops strip comes back above its transcript, as it does wherever no rail stands
-// beside it. A choice that matches what this window does by itself is no choice, and leaves the address
+// beside it. A choice that matches what the layout does by itself is no choice, and leaves the address
 // clean (paneRailWanted). Asked for on a window too narrow for the sidebar and the rail together, the rail
 // takes the sidebar's room (maintainer 2026-11-11: "it should also hide the regular sidebar if the screen is
 // not big enough to include both").
 export function setPaneRailShown(next: boolean): void {
   const wide = isPaneWide()
-  const artifacts: PaneArtifacts = next === wide ? "default" : next ? "shown" : "hidden"
   const folded = next && !wide ? true : paneProto.folded
+  const artifacts: PaneArtifacts = next === railByDefault(wide, folded) ? "default" : next ? "shown" : "hidden"
   if (paneProto.artifacts === artifacts && paneProto.folded === folded) return
   morph(() => {
     paneProto.artifacts = artifacts

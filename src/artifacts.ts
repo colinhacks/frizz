@@ -632,16 +632,16 @@ function cloneRelevantSourceTree(
 
 /**
  * Build tools need the already-installed native dependency graph. Keep its root store shared and
- * read-only by convention, while recreating package-level link farms inside the snapshot so their
- * workspace links resolve to snapshot source. An install that mutates node_modules concurrently is
- * outside the source-snapshot guarantee; the lockfile remains part of the source fingerprint and a
+ * read-only by convention, while recreating the link farms inside the snapshot so every workspace
+ * link resolves to snapshot source. An install that mutates node_modules concurrently is outside the
+ * source-snapshot guarantee; the lockfile remains part of the source fingerprint and a
  * dependency-changing install must complete before launching frizz-dev.
  */
 function attachInstalledDependencyClosure(source: string, snapshot: string): void {
   const installed = join(source, "node_modules");
   if (!existsSync(installed))
     throw new Error("Frizz source dependencies are not installed; run the project install first");
-  symlinkSync(installed, join(snapshot, "node_modules"), "dir");
+  linkInstalledModules(source, installed, snapshot, join(snapshot, "node_modules"));
   const packages = join(source, "packages");
   if (!existsSync(packages)) return;
   for (const name of readdirSync(packages)) {
@@ -656,6 +656,33 @@ function attachInstalledDependencyClosure(source: string, snapshot: string): voi
         return !DEPENDENCY_LINK_CACHE_DIRECTORIES.has(entry);
       },
     });
+  }
+}
+
+// THE ROOT node_modules IS A DIRECTORY OF LINKS, NOT ONE LINK (2026-11-30). It was a single link to
+// the checkout's, so `@frizz/server` and `@frizz/shared`, which the root installs as links to
+// `../../packages/*`, resolved to the CHECKOUT's packages: the root type-check and the runtime
+// bundle (src/index.ts imports @frizz/server 60-odd times) read live source the snapshot was taken
+// to freeze, and an edit landing mid-build could pass or ship. Libraries still resolve into the
+// checkout's install; a link into the checkout outside it is a workspace package, and points at the
+// snapshot's own copy. A scope directory is recreated the same way, one entry at a time.
+function linkInstalledModules(source: string, installed: string, snapshot: string, destination: string): void {
+  mkdirSync(destination);
+  const sourceModules = join(source, "node_modules");
+  for (const name of readdirSync(installed)) {
+    if (DEPENDENCY_LINK_CACHE_DIRECTORIES.has(name)) continue;
+    const entry = join(installed, name);
+    const link = join(destination, name);
+    const stat = lstatSync(entry);
+    if (name.startsWith("@") && stat.isDirectory()) {
+      linkInstalledModules(source, entry, snapshot, link);
+      continue;
+    }
+    const target = stat.isSymbolicLink() ? resolve(installed, readlinkSync(entry)) : undefined;
+    const workspace =
+      target !== undefined && containedPath(source, target) && !containedPath(sourceModules, target);
+    if (workspace) symlinkSync(relative(destination, join(snapshot, relative(source, target))), link);
+    else symlinkSync(entry, link);
   }
 }
 

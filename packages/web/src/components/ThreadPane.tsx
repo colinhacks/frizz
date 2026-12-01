@@ -89,7 +89,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   // arrived, then took it away.
   const folded = proto.folded && (slug !== null || snap.routeThreadSlug !== null)
   const threeColumns = wide && !folded
-  const railShown = threeColumns && paneRailWanted(proto.artifacts, wide)
+  const railShown = threeColumns && paneRailWanted(proto.artifacts, wide, false)
   // A file wants more room than the rail's 340, so while one is open the thread and the file take the page
   // (PaneThread) and the sidebar gives up what they need of it: the file gets the thread's width before the
   // sidebar stands above its minimum.
@@ -166,13 +166,21 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
           width, and not across full screen, where the same element waits off the left edge and a pointer
           at that edge peeks it over the thread. Swapping it for another element there remounted the whole
           sidebar on every fold, and it came back scrolled to its top with the open thread's row out of
-          view. The edge strip is the only thing full screen adds, in a slot of its own. */}
+          view. The edge strip is the only thing full screen adds, in a slot of its own.
+
+          The edge is the project rail's right side while the rail stands (`--rail-inset`, ProjectRail.tsx):
+          at the window's own edge the rail covered the strip, and the peek could not be reached. A pointer
+          that crosses the strip on its way OUT of the rail is going to the page, not reaching for the
+          sidebar, so only one arriving from the page side opens it. */}
       {folded ? (
         <div
           aria-hidden="true"
           data-pane-edge
-          onMouseEnter={() => setPeek(true)}
-          className="fixed inset-y-0 left-0 z-20 w-2"
+          onMouseEnter={(e) => {
+            if (e.relatedTarget instanceof Element && e.relatedTarget.closest("[data-project-rail]")) return
+            setPeek(true)
+          }}
+          className="fixed inset-y-0 left-[var(--rail-inset,0px)] z-20 w-2"
         />
       ) : null}
       <div
@@ -182,7 +190,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
         onMouseLeave={folded ? () => setPeek(false) : undefined}
         className={
           folded
-            ? `fixed left-0 top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl ${peekSlides ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
+            ? `fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl ${peekSlides ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
             : `h-full px-4 [view-transition-name:pane-sidebar] [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`
         }
         style={folded ? undefined : { flex: sidebarFlex, minWidth: sidebarMin, maxWidth: PANE_SIDEBAR_MAX_PX }}
@@ -216,9 +224,10 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
   const queryClient = useQueryClient()
   const threeColumns = wide && !folded
   // The rail has room beside the thread full screen (from the split width up, as on /full) and in the three
-  // columns, and stands there when the reader wants it (lib/threadPane.ts paneRailWanted).
+  // columns, and stands there when the reader wants it: full screen, unless they put it away
+  // (lib/threadPane.ts paneRailWanted).
   const railRoom = folded || threeColumns
-  const railWanted = paneRailWanted(artifacts, wide)
+  const railWanted = paneRailWanted(artifacts, wide, folded)
   const railBeside = railRoom && railWanted
   // A file is asked for, so it opens beside the thread with the rail put away too, over nothing.
   const sidePane = railRoom && (railWanted || snap.filePanels.length > 0)
@@ -316,7 +325,7 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
             threeColumns
               // The Thread width setting's cap, which `main` holds room for beside the rail once the window
               // has it, and gives way below that: to the 720 every setting keeps at 1360, and under it only
-              // to the opt-in project rail, whose 57px the 1360 does not count.
+              // to the project rail, whose 57px the 1360 does not count.
               ? fileBeside ? "w-[var(--full-thread)] shrink-0" : "shrink"
               : folded
                 ? sidePane ? "w-[var(--full-thread-narrow)] shrink-0 split:w-[var(--full-thread)]" : "w-[var(--full-thread-narrow)] shrink-0"

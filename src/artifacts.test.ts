@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,11 +14,12 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { createServer } from "node:net";
 import { test } from "node:test";
 import {
@@ -618,6 +620,67 @@ test("a captured source snapshot remains usable after the checkout changes", () 
     const entry = join(source, "packages", "server", "src", "entry.ts");
     writeFileSync(entry, "export const version = 2\n");
     assert.equal(readFileSync(join(snapshot.sourceDir, "packages", "server", "src", "entry.ts"), "utf8"), "export const version = 1\n");
+  } finally {
+    rmSync(snapshot.dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The checkout's root node_modules links its workspace packages (`@frizz/server -> ../../packages/server`)
+// beside its libraries. When the snapshot linked that whole directory, every `@frizz/*` import from
+// src/ read the checkout's live packages, so the type-check and the runtime bundle saw edits made
+// after the capture. The claim is about the whole class: no link in the snapshot resolves into the
+// checkout's source, only into its installed libraries.
+test("no link in a captured snapshot resolves into the checkout's source", () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-snapshot-links-"));
+  const source = sourceFixture(root);
+  for (const file of WORKER_PLUGIN_REQUIRED_FILES) {
+    mkdirSync(dirname(join(source, file)), { recursive: true });
+    writeFileSync(join(source, file), "snapshot fixture\n");
+  }
+  mkdirSync(join(source, "packages", "shared"), { recursive: true });
+  writeFileSync(join(source, "packages", "shared", "index.ts"), "export const shared = 1\n");
+  const modules = join(source, "node_modules");
+  const library = join(modules, ".store", "lib@1.0.0", "node_modules", "lib");
+  mkdirSync(library, { recursive: true });
+  writeFileSync(join(library, "index.js"), "export default 1\n");
+  symlinkSync(".store/lib@1.0.0/node_modules/lib", join(modules, "lib"));
+  mkdirSync(join(modules, "@types"));
+  symlinkSync("../.store/lib@1.0.0/node_modules/lib", join(modules, "@types", "lib"));
+  mkdirSync(join(modules, "@frizz"));
+  symlinkSync("../../packages/server", join(modules, "@frizz", "server"));
+  symlinkSync("../../packages/shared", join(modules, "@frizz", "shared"));
+  mkdirSync(join(modules, ".vite"));
+  mkdirSync(join(source, "packages", "server", "node_modules", "@frizz"), { recursive: true });
+  symlinkSync("../../../shared", join(source, "packages", "server", "node_modules", "@frizz", "shared"));
+  const snapshot = captureFrizzSourceSnapshot(source, root);
+  try {
+    const links: string[] = [];
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        const stat = lstatSync(path);
+        if (stat.isSymbolicLink()) links.push(path);
+        else if (stat.isDirectory()) walk(path);
+      }
+    };
+    walk(snapshot.sourceDir);
+    assert.ok(links.length >= 5, `the fixture's links were found: ${links.join(", ")}`);
+    // Real paths on both sides: the temp directory is itself behind a link on macOS (/var -> /private/var).
+    const checkout = realpathSync(source);
+    for (const link of links) {
+      const target = realpathSync(link);
+      const inCheckout = relative(checkout, target);
+      const inSource = !inCheckout.startsWith("..") && !inCheckout.startsWith("node_modules");
+      assert.ok(!inSource, `${relative(snapshot.sourceDir, link)} resolves into the checkout's source at ${target}`);
+    }
+    // An edit after the capture reaches neither a workspace package nor a library's resolution.
+    writeFileSync(join(source, "packages", "server", "src", "entry.ts"), "export const version = 2\n");
+    const through = join(snapshot.sourceDir, "node_modules", "@frizz", "server", "src", "entry.ts");
+    assert.equal(readFileSync(through, "utf8"), "export const version = 1\n");
+    assert.equal(readFileSync(join(snapshot.sourceDir, "node_modules", "lib", "index.js"), "utf8"), "export default 1\n");
+    assert.equal(readFileSync(join(snapshot.sourceDir, "node_modules", "@types", "lib", "index.js"), "utf8"), "export default 1\n");
+    assert.ok(!existsSync(join(snapshot.sourceDir, "node_modules", ".vite")), "the checkout's caches stay out");
   } finally {
     rmSync(snapshot.dir, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });

@@ -10,7 +10,7 @@ import "./styles.css"
 // The sidebar's one-click recovery verb: a STOPPED row (an exited session) — and a row KILLED by a
 // usage limit frizz will auto-resume — expose a hover-revealed Retry on the right edge. This fixture
 // renders the REAL ThreadRow for the two stopped rows (a [!] stalled crash AND a […] exited-at-rest)
-// and the limit-killed row (the YELLOW hourglass — accent like the [!], since 2026-08-31), plus — for
+// and the limit-killed row (the stall's yellow [!] since 2026-11-30), plus — for
 // contrast — a live working row and a live turn-idle resting row (neither may grow the button).
 // Clicking Retry POSTs the ordinary
 // follow-up; we stub /rpc/followUp so the click drives the real retrySession → showToast → Toaster path

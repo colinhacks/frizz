@@ -1,24 +1,25 @@
 import { useSyncExternalStore } from "react"
+import { subscribeMedia } from "./mediaQuery.ts"
 
 // The screen's device pixels per CSS pixel, live: it changes when a window moves to another display
-// and when the page is zoomed, and a `resolution` media query is the only thing that says so.
+// and when the page is zoomed, and a `resolution` media query is the only thing that says so. Through
+// lib/mediaQuery, which answers nothing where there is no `matchMedia` rather than throwing: a bare call
+// here took the whole board down with the project rail that reads it.
 
-function subscribe(onChange: () => void): () => void {
-  let query: MediaQueryList | undefined
-  const changed = () => {
-    listen()
-    onChange()
-  }
+export function subscribeDevicePixelRatio(onChange: () => void): () => void {
+  let stop = () => {}
   // A query matches ONE ratio, so it fires once on leaving it; each change re-arms it at the new one.
   const listen = () => {
-    query?.removeEventListener("change", changed)
-    query = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
-    query.addEventListener("change", changed)
+    stop()
+    stop = subscribeMedia(`(resolution: ${window.devicePixelRatio}dppx)`, () => {
+      listen()
+      onChange()
+    })
   }
   listen()
-  return () => query?.removeEventListener("change", changed)
+  return () => stop()
 }
 
 export function useDevicePixelRatio(): number {
-  return useSyncExternalStore(subscribe, () => window.devicePixelRatio || 1, () => 1)
+  return useSyncExternalStore(subscribeDevicePixelRatio, () => window.devicePixelRatio || 1, () => 1)
 }

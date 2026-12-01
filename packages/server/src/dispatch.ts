@@ -499,9 +499,11 @@ export function scratchpadOrientation(sessionId: string, kind: BackendKind = "cl
 // repo. The marker says `[FRIZZ.md truncated]`, and nobody reads their own system prompt to find it.
 // 24,000 characters is ~6k tokens, against a contract already several times that. It cleared the real
 // file with 45% headroom when it was set; the file has since grown to within 1% of it (23,845
-// characters on 2026-11-10). `frizzConfigBlock injects this repo's own FRIZZ.md IN FULL` fails
-// LOUDLY the next time the file outgrows it, which is the actual guard — the number is only a number.
-const FRIZZ_MD_MAX_CHARS = 24_000
+// characters on 2026-11-10), and passed it on 2026-11-30 (26,189 after the Copywriter section landed,
+// so workers lost the git rules again), when it went to 32,000 (~8k tokens). `frizzConfigBlock injects
+// this repo's own FRIZZ.md IN FULL` fails LOUDLY the next time the file outgrows it, which is the
+// actual guard — the number is only a number.
+const FRIZZ_MD_MAX_CHARS = 32_000
 const FRIZZ_MD_MAX_BYTES = 64 * 1024
 export function frizzConfigBlock(projectDir: string): string {
   const path = join(projectDir, "FRIZZ.md")

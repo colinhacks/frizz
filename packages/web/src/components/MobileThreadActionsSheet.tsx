@@ -32,7 +32,7 @@ import { profileGridDisplayParts } from "../lib/profileGrid.ts"
 import { antigravityProfileGroup, antigravitySelection } from "../lib/antigravityProfile.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { useAntigravityModels } from "../hooks/useAntigravityModels.ts"
-import { contextLine, displayUrl, effortWord, isLoopbackUrl } from "../lib/mobileThread.ts"
+import { contextLine, displayUrl, isLoopbackUrl } from "../lib/mobileThread.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { HumanTodoList } from "./AwaitingSteps.tsx"
@@ -506,7 +506,7 @@ function RenameView({ thread, back, dismiss }: { thread: ThreadView; back: () =>
 
 // ── shared pieces ─────────────────────────────────────────────────────────────────────────────────
 
-/** `Opus 5 · high` — the composer chip's reading, in running text. Reads the composer's own cached
+/** `Opus 5 · High` — the composer chip's reading, in running text. Reads the composer's own cached
  *  profile query, so it names the same edition the chip does (a running thread's actual model, via
  *  `runningModelLabel`, not whatever its family resolves to now). */
 export function useModelEffortLabel(thread: ThreadView | undefined): string | null {
@@ -532,7 +532,8 @@ export function useModelEffortLabel(thread: ThreadView | undefined): string | nu
     : [{ id: thread.backend ?? "claude", label: "", options: profiles.data?.options ?? [] }]
   const parts = profileGridDisplayParts(groups, antigravity ? antigravitySelection(model, effort) : { model, effort }, "", thread.runningModelLabel)
   const name = [parts.name, parts.edition].filter(Boolean).join(" ")
-  return [name || null, effortWord(parts.effort)].filter(Boolean).join(" · ") || null
+  // `parts.effort` is already the effort's label ("High"), the word the model chip prints.
+  return [name || null, parts.effort].filter(Boolean).join(" · ") || null
 }
 
 // Rows are the mockup's `.act`: 50px tall (a 44px target with air), an 18px inset, a 19px muted icon in
@@ -553,10 +554,15 @@ function ActionRow({ icon, label, value, chevron, trailing, onClick, disabled, d
     <button type="button" data-thread-action={data} disabled={disabled} onClick={onClick} className={ROW_CLASS}>
       <span aria-hidden className="flex w-[19px] shrink-0 items-center justify-center text-muted">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
+      {/* A value and its chevron sit on the value's cap band by the browser's arithmetic, as the phone board's
+          Done row does (MobileBoard): `self-baseline` puts the 15px glyph's box bottom on the baseline and
+          `7.5px − 0.5cap` centres it on the band, so it stays level wherever the row lands as the text snaps
+          to whole pixels. Box-centred, it read ±0.5px as the row moved (2026-11-30). A chevron alone, or one
+          beside a trailing control, has no text to sit on and stays centred. */}
       {(value || chevron || trailing) && (
-        <span className="ml-auto flex shrink-0 items-center gap-1 text-[14px] text-muted">
+        <span className={`ml-auto flex shrink-0 gap-1 text-[14px] text-muted ${value && !trailing ? "items-baseline" : "items-center"}`}>
           {value}
-          {chevron && <ChevronRight size={15} className="text-muted-70" />}
+          {chevron && <ChevronRight size={15} className={value && !trailing ? "shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" : "text-muted-70"} />}
           {trailing}
         </span>
       )}
