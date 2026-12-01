@@ -942,7 +942,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
   const cleanupSubscriptions = createRetryableCleanup(tenant.subscriptions)
   const cleanupScheduler = createRetryableCleanup(tenant.scheduler)
   const cleanupBoard = createRetryableCleanup(tenant.board)
-  const cleanupBridge = createRetryableCleanup(tenant.bridge)
+  const cleanupBridges = createRetryableCleanup(tenant.bridges)
   const cleanupVite = createRetryableCleanup(async () => { await vite?.close() })
   const cleanupGithub = createRetryableCleanup(async () => { await githubInit })
   const cleanupStorage = createRetryableCleanup(async () => {
@@ -972,10 +972,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       { name: "context subscriptions", run: cleanupSubscriptions },
       { name: "wake scheduler", run: cleanupScheduler },
       { name: "board producer and watcher", run: cleanupBoard },
-      {
-        name: "Codex app-server bridge",
-        run: cleanupBridge,
-      },
+      { name: "runtime bridges", run: cleanupBridges },
       {
         name: "Vite",
         requiredForStorage: false,

@@ -52,6 +52,8 @@ class FakeAppServerProcess extends EventEmitter implements CodexAppServerProcess
   interruptBehavior: "accept" | "reject-ended" | "reject-running" | "accept-no-end" = "accept"
   killed = false
   readonly version: string
+  // Set to model a daemon attachment, which lets go by half-closing (CodexAppServerProcess.release).
+  release?: () => void
   afterInitializeResponse?: () => void
   afterThreadStartResponse?: () => void
   serviceExitCode = 0
@@ -2585,6 +2587,7 @@ function scriptedHostHarness(
   const hostCalls: Array<{ frizzMcp?: unknown }> = []
   let nextResumeThreadStatus: { type: string; activeFlags?: string[] } | undefined
   let nextBackgroundTerminals: Record<string, Array<Record<string, unknown>>> | undefined
+  let nextOnCreate: ((process_: FakeAppServerProcess) => void) | undefined
   const newBridge = () => {
     const bridge = new CodexAppServerBridge({
       projectId: "project-1",
@@ -2600,6 +2603,8 @@ function scriptedHostHarness(
         // is the same call whose reconciliation the status has to steer.
         process_.resumeThreadStatus = nextResumeThreadStatus
         process_.backgroundTerminals = nextBackgroundTerminals
+        nextOnCreate?.(process_)
+        nextOnCreate = undefined
         processes.push(process_)
         process_.serviceExitCode = serviceExitCode ?? 0
         return { process: process_, generation, reattached, daemonPid: 4242, droppedWhileDetached, authAccountId: options.authAccountId, ...(runtimeLeased ? { runtimeLeased } : {}) }
@@ -2629,6 +2634,10 @@ function scriptedHostHarness(
     /** What the NEXT app-server process reports from `thread/backgroundTerminals/list`. */
     backgroundTerminals(terminals: Record<string, Array<Record<string, unknown>>> | undefined) {
       nextBackgroundTerminals = terminals
+    },
+    /** Runs on the NEXT app-server process as it is created, before the bridge has said anything to it. */
+    onNextProcess(hook: (process_: FakeAppServerProcess) => void) {
+      nextOnCreate = hook
     },
     close() {
       for (const bridge of bridges.reverse()) bridge.close()
@@ -2685,6 +2694,91 @@ test("a lossless reattach to the same app-server keeps the in-flight turn exactl
     "a live turn is never resumed out from under itself",
   )
   h.close()
+})
+
+// The daemon writes what it queued while detached straight after its hello, AHEAD of the reply to the
+// bridge's `initialize`. A `turn/completed` dispatched there met a bridge with no connection epoch and
+// no rebound thread, matched nothing, and left the rejoined thread running forever: every follow-up
+// was refused as "already has an active turn".
+test("a turn that ended while the server restarted is settled by the lossless rejoin", async () => {
+  let plan = { generation: "gen-A", reattached: false, droppedWhileDetached: 0 }
+  const h = scriptedHostHarness(() => plan)
+  try {
+    const bridge = h.newBridge()
+    const binding = await bridge.startDisposableSession({ threadSlug: "ended-in-gap", sessionId: "ended-in-gap-session", cwd: h.dir, ephemeral: false })
+    const { turnId } = await bridge.startTurn({ threadSlug: binding.threadSlug, sessionId: binding.sessionId, text: "Work" })
+    await waitFor(() => bridge.binding(binding.threadSlug, binding.sessionId)?.currentTurnId === turnId, "turn active")
+    const threadId = bridge.binding(binding.threadSlug, binding.sessionId)!.codexThreadId
+    bridge.close()
+
+    plan = { generation: "gen-A", reattached: true, droppedWhileDetached: 0 }
+    h.onNextProcess((process_) => process_.notify("turn/completed", { threadId, turn: { id: turnId } }))
+    const restarted = h.newBridge()
+    await restarted.warmUp()
+    const rejoined = restarted.binding(binding.threadSlug, binding.sessionId)!
+    assert.equal(rejoined.state, "active")
+    assert.equal(rejoined.currentTurnId, null, "the queued completion settled the turn")
+    const next = await restarted.startTurn({ threadSlug: binding.threadSlug, sessionId: binding.sessionId, text: "Next" })
+    assert.notEqual(next.turnId, turnId)
+  } finally { h.close() }
+})
+
+// A replay bigger than the bridge holds while it connects is a stream with a hole in it. Failing the
+// connection over it mid-handshake would refork the daemon and kill every turn running in it, so the
+// rejoin is read as a lossy one instead: codex is asked what is still running.
+test("a replay larger than the bridge holds is a lossy rejoin, never a refork", async () => {
+  let plan = { generation: "gen-A", reattached: false, droppedWhileDetached: 0 }
+  const h = scriptedHostHarness(() => plan)
+  try {
+    const bridge = h.newBridge()
+    const binding = await bridge.startDisposableSession({ threadSlug: "overflowed", sessionId: "overflowed-session", cwd: h.dir, ephemeral: false })
+    const { turnId } = await bridge.startTurn({ threadSlug: binding.threadSlug, sessionId: binding.sessionId, text: "Work" })
+    await waitFor(() => bridge.binding(binding.threadSlug, binding.sessionId)?.currentTurnId === turnId, "turn active")
+    const threadId = bridge.binding(binding.threadSlug, binding.sessionId)!.codexThreadId
+    bridge.close()
+
+    plan = { generation: "gen-A", reattached: true, droppedWhileDetached: 0 }
+    h.resumeThreadStatus({ type: "idle" })
+    const replayed = 40_001
+    h.onNextProcess((process_) => {
+      for (let i = 0; i < replayed - 1; i++) process_.notify("frizz/test-noise", { i })
+      process_.notify("turn/completed", { threadId, turn: { id: turnId } })
+    })
+    const restarted = h.newBridge()
+    await restarted.resumeOwnedSession(binding.threadSlug, binding.sessionId)
+    const events = h.diagnostics.map((event) => (event as { event: string }).event)
+    assert.equal(h.processes.length, 2, "the daemon was rejoined, not replaced")
+    assert.ok(!events.includes("daemon-reforked") && !events.includes("protocol-failure"), events.join(", "))
+    assert.ok(h.diagnostics.some((event) => (event as { event: string; dropped?: number }).event === "daemon-events-dropped" && (event as { dropped: number }).dropped === replayed))
+    assert.ok(h.processes[1]!.clientRequests.some((message) => message.method === "thread/resume"), "codex was asked what is still running")
+    assert.equal(restarted.binding(binding.threadSlug, binding.sessionId)!.currentTurnId, null)
+  } finally { h.close() }
+})
+
+// A bridge that closes on a restart used to destroy its attachment, and whatever the daemon had
+// already written to it went too: a `turn/completed` in flight was lost to both servers. Closing now
+// half-closes and reads to the end of the daemon's stream, so that completion is settled here.
+test("a turn that ends as the bridge closes is settled from what was still in flight", async () => {
+  const h = scriptedHostHarness(() => ({ generation: "gen-A", reattached: false, droppedWhileDetached: 0 }))
+  try {
+    let inFlight: (() => void) | undefined
+    h.onNextProcess((process_) => { process_.release = () => inFlight?.() })
+    const bridge = h.newBridge()
+    const binding = await bridge.startDisposableSession({ threadSlug: "ended-at-close", sessionId: "ended-at-close-session", cwd: h.dir, ephemeral: false })
+    const { turnId } = await bridge.startTurn({ threadSlug: binding.threadSlug, sessionId: binding.sessionId, text: "Work" })
+    await waitFor(() => bridge.binding(binding.threadSlug, binding.sessionId)?.currentTurnId === turnId, "turn active")
+    const threadId = bridge.binding(binding.threadSlug, binding.sessionId)!.codexThreadId
+    const process_ = h.processes[0]!
+    // What the daemon had written before it saw our FIN, then the end of its side.
+    inFlight = () => setTimeout(() => {
+      process_.notify("turn/completed", { threadId, turn: { id: turnId } })
+      process_.stdout.end()
+    }, 20)
+    await bridge.shutdown()
+    const after = h.newBridge().binding(binding.threadSlug, binding.sessionId)!
+    assert.equal(after.state, "detached")
+    assert.equal(after.currentTurnId, null, "the completion that was in flight settled the turn")
+  } finally { h.close() }
 })
 
 // ---- ground truth beats guessing: the two endings of a lossy rejoin -------------------------------

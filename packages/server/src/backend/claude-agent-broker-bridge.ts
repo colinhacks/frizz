@@ -151,6 +151,10 @@ export interface ClaudeSpawnDispatchInput {
 // outright, and eagerComposerSubmission has a non-UUID fallback for browsers without crypto.randomUUID,
 // so anything else degrades to a fresh uuid and the text path — never a throw on the operator's send.
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// How long a stopping server reads what each session's daemon had already sent (shutdown). The ACP
+// and Codex bridges give their connections the same second.
+const SHUTDOWN_READ_GRACE_MS = 1_000
 function inputIdFor(deliveryId: string | undefined): string {
   return deliveryId && UUID_SHAPE.test(deliveryId) ? deliveryId : randomUUID()
 }
@@ -362,6 +366,13 @@ export interface ClaudeAgentBrokerBridge {
   retireDaemon(input: { threadSlug: string; sessionId: string; reason?: BrokerRetirementReason }): boolean
   releaseSession(threadSlug: string, sessionId: string, reason: "session-replaced" | "session-deleted"): boolean
   close(): void
+  /**
+   * close() for a server that is stopping: every session's daemon keeps running, and what each one had
+   * already sent is still read for up to a second (ClaudeBrokerClient.release). A turn that ends as
+   * the server stops then retires its leftover permission cards now, instead of leaving them showing on
+   * the next server until their deadline.
+   */
+  shutdown(): Promise<void>
 }
 
 /**
@@ -1129,5 +1140,17 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
     },
 
     close() { unsubInteractions?.(); pendingPerms.clear(); for (const cancel of deadlineTimers.values()) cancel(); deadlineTimers.clear(); for (const s of sessions.values()) s.client.close(); sessions.clear() },
+
+    async shutdown() {
+      // Nothing may answer a daemon through a closing client, so stop listening first. `pendingPerms`
+      // stays until the reads end: a withdrawal read on the way out still finds its card.
+      unsubInteractions?.()
+      for (const cancel of deadlineTimers.values()) cancel()
+      deadlineTimers.clear()
+      const releasing = [...sessions.values()].map((s) => s.client.release(SHUTDOWN_READ_GRACE_MS))
+      sessions.clear()
+      await Promise.all(releasing)
+      pendingPerms.clear()
+    },
   }
 }
