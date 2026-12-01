@@ -122,6 +122,15 @@ const LONG_PRESS_MS = 500
 // composer: it is the device's keyboard, so the reply bar can use what the new-thread page measured.
 let keyboardLatch: KeyboardLatch | null = null
 
+// What a tap outside the composer is measured against, to close the attach tray (below): the Radix layer it
+// lands in, and the child of <body> holding it. A portal (the model sheet, its scrim) is a body child of its own.
+const TRAY_LAYER = "[role=dialog],[role=alertdialog],[data-radix-popper-content-wrapper]"
+function topLevelOf(el: Element): Element {
+  let node = el
+  while (node.parentElement && node.parentElement !== document.body) node = node.parentElement
+  return node
+}
+
 // HOLDING THE BAR OPEN. The open box's toolbar is only there while the field has focus or text — but a
 // control in it that opens a sheet (the model chip) closes the keyboard first, which blurs an empty
 // field, which would unmount the toolbar and the sheet it just opened along with it. A toolbar control
@@ -736,6 +745,36 @@ export function Composer({
     }
     window.addEventListener("keydown", onKeyDown, true)
     return () => window.removeEventListener("keydown", onKeyDown, true)
+  }, [tray])
+  // A TAP OUTSIDE THE COMPOSER CLOSES THE TRAY, as it would have put the keyboard away: the transcript above a
+  // reply bar, the new-thread page's header (iMessage closes its drawer the same way). Without it the only way
+  // to read the thread under an open tray was to raise the keyboard and then dismiss that. Closed, the tray
+  // hands the slot back to no keyboard, and a reply bar with nothing in it folds to its single row.
+  //
+  // On the CLICK, not the pointerdown: the tap still does what it would have done with the keyboard up (a link
+  // in the transcript opens), and it does it where the finger was. Collapsing the slot at pointerdown would grow
+  // the transcript before the tap is hit-tested, and a transcript that follows its tail moves its messages
+  // down by the tray's height under the finger. A pan ends in no click, so scrolling the transcript leaves the
+  // tray up, as it leaves the keyboard up.
+  //
+  // Only a tap on the surface the composer sits in, though — the drawer or new-thread page holding it, or the
+  // page. A layer over it is not that surface: the model sheet the tool row opens and its scrim (portaled
+  // beside the page), a menu or a popover. Neither is the composer itself: its rows, the tray, the + that is
+  // the keyboard key, and the prompt, which yields to the keyboard on its own focus.
+  useEffect(() => {
+    if (tray !== "open") return
+    const onClick = (event: MouseEvent) => {
+      const root = phoneRootRef.current
+      const target = event.target
+      if (!root || !(target instanceof Element) || root.contains(target)) return
+      if (target !== document.body && target !== document.documentElement) {
+        if (target.closest(TRAY_LAYER) !== root.closest(TRAY_LAYER)) return
+        if (topLevelOf(target) !== topLevelOf(root)) return
+      }
+      closeTray()
+    }
+    window.addEventListener("click", onClick, true)
+    return () => window.removeEventListener("click", onClick, true)
   }, [tray])
   // A window widened past the phone breakpoint has no tray to draw.
   const isPhone = Boolean(phone)

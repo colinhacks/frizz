@@ -46,7 +46,9 @@ function Bar() {
   return (
     <div data-fixture-thread-page className="fixed inset-0 flex flex-col bg-bg text-fg">
       <header className="flex min-h-[56px] shrink-0 items-center border-b border-border px-4 text-[15px] font-semibold">Fix the flaky upload</header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[15px] leading-[22px] text-fg/85">
+      <div data-fixture-transcript className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[15px] leading-[22px] text-fg/85">
+        {/* A link in the transcript: a tap on it under the attach tray still follows it, as it would under the keyboard. */}
+        <p className="mb-3">The failing run is <a data-fixture-transcript-link href="#run-4821" className="text-accent underline">run 4821</a>.</p>
         {Array.from({ length: 12 }, (_, i) => <p key={i} className="mb-3">Message {i + 1} of the transcript, long enough to wrap onto a second line at a phone's width.</p>)}
       </div>
       <div data-thread-composer-box="fixture" data-phone-thread-bar="">

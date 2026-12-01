@@ -120,6 +120,45 @@ for (const layout of LAYOUTS) {
       await page.tap(layout.prompt)
       await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"), { timeout: 2_000 })
 
+      // ── A tap outside the composer closes the tray, as it would have put the keyboard away. What is over the
+      // composer, or part of it, is not outside: the model sheet its tool row opens, that sheet's scrim, and the
+      // tray's own rows.
+      const trayUp = async () => Boolean(await page.$("[data-attach-tray]"))
+      await page.tap("[data-phone-attach]")
+      await page.waitForSelector("[data-attach-tray]")
+      await page.tap("[data-phone-profile-chip]")
+      await page.waitForSelector("[data-mobile-model-sheet]")
+      await wait(300)
+      await page.tap("[data-mobile-model-row]")
+      await wait(150)
+      assert.equal(await trayUp(), true, "a tap inside the model sheet leaves the tray up")
+      await page.touchscreen.tap(195, 30) // the sheet's scrim, above it
+      await page.waitForFunction(() => !document.querySelector("[data-mobile-model-sheet]"), { timeout: 2_000 })
+      await wait(150)
+      assert.equal(await trayUp(), true, "the tap that puts the model sheet away leaves the tray up")
+      {
+        const [chooser] = await Promise.all([page.waitForFileChooser(), page.tap("[data-attach-tray-row=files]")])
+        await chooser.cancel()
+      }
+      const trayBox = await page.$eval("[data-attach-tray]", (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.bottom - 20 } })
+      await page.touchscreen.tap(trayBox.x, trayBox.y) // the tray under its rows
+      await wait(150)
+      assert.equal(await trayUp(), true, "a row's picker and the tray's own space leave the tray up")
+      if (layout.name === "a thread's reply bar") {
+        // The transcript: a link in it is followed, as under the keyboard, and the bar folds to its row.
+        await page.tap("[data-fixture-transcript-link]")
+        await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"), { timeout: 2_000 })
+        assert.equal(await page.evaluate(() => location.hash), "#run-4821", "the tap that closed the tray still followed the link")
+        assert.equal(await page.$eval("[data-phone-composer=bar]", (el) => el.hasAttribute("data-phone-composer-open")), false, "an empty bar folds once the tray is gone")
+      } else {
+        // Anything outside the composer, e.g. the page's header. The page stays open.
+        const header = await page.$eval("[data-phone-new-thread] header", (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width * 0.55, y: r.y + r.height / 2 } })
+        await page.touchscreen.tap(header.x, header.y)
+        await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"), { timeout: 2_000 })
+        assert.ok(await page.$("[data-phone-new-thread]"), "the tap closed the tray, not the page")
+      }
+      assert.equal(await spacer(), 0, "the slot goes back to no keyboard")
+
       // ── The keyboard is up, and the + is tapped.
       await page.tap(layout.prompt)
       await keyboard(true)
