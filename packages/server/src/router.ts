@@ -804,7 +804,7 @@ export async function stopAndForgetRegisteredRuntime(
  * both icon mutations): they went out of sync the moment the icon fields arrived, and a card whose
  * `iconVersion` is missing is a square that silently keeps showing the icon it just replaced.
  */
-function projectCard(entry: RegistryEntry, stale: boolean, home = homedir()): ProjectCard {
+function projectCard(entry: RegistryEntry, stale: boolean, home = homedir(), githubRepo?: string): ProjectCard {
   const builtin = isHomeDirectory(entry.path, home) ? ("home" as const) : undefined
   return {
     id: entry.id,
@@ -829,6 +829,7 @@ function projectCard(entry: RegistryEntry, stale: boolean, home = homedir()): Pr
     iconStatus: projectIconStatus(entry, undefined, home),
     iconIsCustom: entry.iconSource === "custom" ? true : undefined,
     ...(builtin ? { builtin } : {}),
+    ...(githubRepo ? { githubRepo } : {}),
   }
 }
 
@@ -996,6 +997,13 @@ export function createRouter(ctx: AppContext) {
   // puts words in front of one records who asked — through this, so each records the same way. This
   // project is the one whose board answered; an add or a remove names the project it acted on instead.
   const thisProject = { id: ctx.project.id, dir: ctx.project.dir }
+  // Every registered project, with each OPEN one's github.com repo (ProjectCard.githubRepo): taken from the
+  // project its board was opened with, so the list runs no `git` per project.
+  const projectCards = (): ProjectCard[] => {
+    const open = ctx.activeTenants?.() ?? [{ project: ctx.project }]
+    const repos = new Map(open.flatMap(({ project }) => (project.githubRepo ? [[project.id, project.githubRepo] as const] : [])))
+    return listProjects().map((entry) => projectCard(entry, entry.stale, undefined, repos.get(entry.id)))
+  }
   const audit = <T>(
     action: AuditAction,
     base: AuditFields | (() => AuditFields),
@@ -5897,8 +5905,7 @@ export function createRouter(ctx: AppContext) {
      */
     projectsList: query({
       output: z.array(ProjectCard),
-      handler: async () =>
-        listProjects().map((entry) => projectCard(entry, entry.stale)),
+      handler: async () => projectCards(),
     }),
 
     /**
@@ -5960,7 +5967,7 @@ export function createRouter(ctx: AppContext) {
       output: z.array(ProjectCard),
       handler: async ({ input }) => {
         reorderProjects(input.ids)
-        return listProjects().map((entry) => projectCard(entry, entry.stale))
+        return projectCards()
       },
     }),
 

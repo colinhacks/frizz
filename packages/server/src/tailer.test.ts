@@ -11,7 +11,7 @@ import type { CodexModel, ServerEvent } from "@frizz/shared"
 import { AwaitingHint, QUESTION_FENCE_RETIRED_AT, shellDoneMessage, wakeDeliveryToken } from "@frizz/shared"
 import { permMarkerPath, type Project } from "./project.ts"
 import { degradeIfAwaitingAnswer, deriveNeedsYou } from "./board.ts"
-import { frizzHookFailure, hookFailureLine, FRIZZ_HOOK_FILES, HOOK_FAILURE_REPORT_EVERY_MS, type HookFailure, parseLine, applyRecord, applyEvent, computeTurn, newTailState, createTailer, shellProbeTtlMs, defaultBrokerDaemonAlive, hasQuestionBlock, isClaudeAuthErrorText, isRealUserMessage, parseSignalFence, FENCE_BODY_MAX, markerDecision, pendingCallDeadline, unwrapShellCommand, FOREIGN_FRESH_MS, parseWindowsShellHolderReport, probeShellsAlive, probeShellVerdicts, findShellProcesses, windowsShellHolderCommand, type ShellLaunch, type ShellVerdict } from "./tailer.ts"
+import { frizzHookFailure, hookFailureLine, FRIZZ_HOOK_FILES, HOOK_FAILURE_REPORT_EVERY_MS, type HookFailure, parseLine, applyRecord, applyEvent, computeTurn, newTailState, createTailer, shellProbeTtlMs, defaultBrokerDaemonAlive, hasQuestionBlock, isClaudeAuthErrorText, isRealUserMessage, parseSignalFence, FENCE_BODY_MAX, markerDecision, pendingCallDeadline, unwrapShellCommand, FOREIGN_FRESH_MS, parseWindowsShellHolderReport, probeShellsAlive, probeShellVerdicts, findShellProcesses, shellForkWindow, shellForkWindowClosesAt, windowsShellHolderCommand, type ShellLaunch, type ShellVerdict } from "./tailer.ts"
 import { claudeBrokerRecordPath } from "./backend/claude-broker-host.ts"
 import { buildClaudePermissionInteraction } from "./backend/claude-permission-interactions.ts"
 import type { AgentBackend, NormalizedEvent } from "./backend/types.ts"
@@ -5625,19 +5625,65 @@ async function until(cond: () => boolean, ms = 5000) {
   }
 }
 
+// THE WINDOW AGAINST WHAT `ps` CAN PRINT, for every platform's clock. `ps` prints a fork at T as a whole
+// second no later than T: macOS truncates T itself, and Linux adds the start time to a `btime` that has
+// already lost a fraction of a second, so it prints floor(T - lost) for a lost in [0, 1s). Swept over
+// launch instants and lost fractions: every fork between the tool_use and the ack prints inside the
+// window (a live shell is never missed), and no fork after shellForkWindowClosesAt prints inside it (a
+// later sibling never keeps a dead shell alive). The sweep is what the real test below cannot be: it
+// covers the btime fractions a given machine never has.
+test("tailer: every fork in a shell's launch window prints inside it, and none after it closes, on Linux's clock and macOS's", () => {
+  const printed = (forkMs: number, lostMs: number) => Math.floor((forkMs - lostMs) / 1000) * 1000
+  for (const platform of ["linux", "darwin"] as const) {
+    const losts = platform === "linux" ? [0, 1, 250, 500, 750, 999] : [0]
+    for (let launchedAtMs = 1_000_000; launchedAtMs < 1_002_000; launchedAtMs += 37) {
+      for (const ackDelayMs of [0, 5, 480, 999, 1000, 2600]) {
+        const launch: ShellLaunch = { outputFile: "/t/x.output", sessionId: "s", launchedAtMs, ackedAtMs: launchedAtMs + ackDelayMs }
+        const { from, to } = shellForkWindow(launch, 0)
+        const closesAt = shellForkWindowClosesAt(launch, platform)
+        for (const lostMs of losts) {
+          for (let forkMs = launchedAtMs; forkMs <= launch.ackedAtMs!; forkMs += 7) {
+            const at = printed(forkMs, lostMs)
+            assert.ok(at >= from && at <= to, `${platform}: a fork at ${forkMs} printed ${at} falls outside [${from}, ${to}]`)
+          }
+          for (const forkMs of [closesAt + 1, closesAt + 13, closesAt + 999]) {
+            assert.ok(printed(forkMs, lostMs) > to, `${platform}: a fork at ${forkMs}, after the window closed, printed inside it`)
+          }
+        }
+      }
+    }
+  }
+})
+
+// Until its `sh` has redirected and exec'd, an exec'd shell still holds its output file and lsof alone
+// answers for it, so the process table is never asked. This waits for the state those tests are about,
+// asked of lsof alone (a bare path carries no launch facts).
+async function untilUnheld(outputFile: string) {
+  for (const deadline = Date.now() + 15_000; (await probeShellsAlive([outputFile])).get(outputFile) !== false; ) {
+    if (Date.now() > deadline) throw new Error(`nothing let go of ${outputFile}`)
+    await new Promise((r) => setTimeout(r, 50))
+  }
+}
+
 test("tailer: the real probe finds an exec'd shell that redirected away from its output file, and still retires one that exited", { skip: process.platform === "win32" ? "lsof and ps are POSIX" : false }, async () => {
   const dir = tmp("frizz-shell-exec-")
   const sid = randomUUID()
   const cli = await fakeClaudeCli(sid)
   try {
-    // FIRST the one that dies, so its launch window cannot contain the live one's fork: `ps` reads fork
-    // times to the second and the window is widened a second each way, so they must sit >2s apart.
+    // FIRST the one that dies, and the live ones only once their forks can no longer print inside its
+    // window — the probe's own arithmetic says when (shellForkWindowClosesAt). A fixed 2.5s pause stood
+    // here, and on Linux, whose `ps` prints forks up to 2s early, it failed one CI run in two.
     const exited = await cli.launch(join(dir, "exited.output"), `exec true > ${join(dir, "exited.log")} 2>&1`)
     await until(() => isGone(exited.pid))
-    await new Promise((r) => setTimeout(r, 2500))
-    const live = await cli.launch(join(dir, "live.output"), `exec sleep 60 > ${join(dir, "live.log")} 2>&1`)
-    const held = await cli.launch(join(dir, "held.output"), "sleep 60")
-    await new Promise((r) => setTimeout(r, 300)) // let each `sh` finish its redirect and exec
+    const closesAt = shellForkWindowClosesAt(exited.launch)
+    await until(() => Date.now() > closesAt, closesAt - Date.now() + 5000)
+    // Both asked in the same tick, so the CLI forks `held` milliseconds after `live`: it is in live's
+    // window by construction, which the same-window assertion below depends on.
+    const [live, held] = await Promise.all([
+      cli.launch(join(dir, "live.output"), `exec sleep 60 > ${join(dir, "live.log")} 2>&1`),
+      cli.launch(join(dir, "held.output"), "sleep 60"),
+    ])
+    await untilUnheld(live.launch.outputFile)
 
     const verdicts = await probeShellsAlive([exited.launch, live.launch, held.launch])
     assert.equal(verdicts.get(held.launch.outputFile), true, "control: a shell that keeps its output file is held, as before")
@@ -5649,7 +5695,7 @@ test("tailer: the real probe finds an exec'd shell that redirected away from its
     assert.equal((await probeShellsAlive([stranger])).get(live.launch.outputFile), false, "a process under another session's CLI is not this shell")
 
     // And the live one, once it really dies, goes too — the same probe, the same shell. But `held` was
-    // forked in the same second under the same CLI, so it shares the window: while it runs, the dead one
+    // forked straight after it under the same CLI, so it shares the window: while it runs, the dead one
     // still reads alive. That is the documented bias (findShellProcesses) — a slower demotion, never a
     // false one — and once the sibling goes, so does the verdict.
     process.kill(live.pid, "SIGKILL")
@@ -5661,6 +5707,41 @@ test("tailer: the real probe finds an exec'd shell that redirected away from its
   } finally {
     cli.close()
   }
+})
+
+// LINUX'S `ps` READS A FORK UP TO 2s EARLY, AND THE PROBE ITSELF MUST AGREE. procps builds `lstart` from
+// /proc/stat's `btime`, which the kernel floors to the second, plus WHOLE seconds since boot, floored again:
+// so it reads up to 2s below the real fork time, where a Mac's reads under 1s below (psForkTimeEarlyMs).
+// The window sweep above checks the window's arithmetic; this checks findShellProcesses against a `ps`
+// table shaped that way. A live shell read at its earliest still falls in its own window, and a fork
+// after shellForkWindowClosesAt cannot keep an earlier, dead shell alive.
+test("tailer: a fork Linux's ps reads 2s early stays in its own window, and out of one that has closed", async () => {
+  const sid = "11111111-2222-4333-8444-555555555555"
+  const base = Date.parse("2026-11-30T15:38:30.000Z")
+  // The worst case: a boot whose true time is .999 into its second, so the floored btime loses the most.
+  const bootMs = base - 3_600_000 + 999
+  const linuxLstartMs = (forkMs: number) => Math.floor(bootMs / 1000) * 1000 + Math.floor((forkMs - bootMs) / 1000) * 1000
+  const exited = { outputFile: "/t/exited.output", sessionId: sid, launchedAtMs: base + 100, ackedAtMs: base + 400 }
+  const probe = async (forkMs: number, launch: ShellLaunch) => {
+    const table = [
+      `  100     1 ${lstartOf(base - 120_000)}    `, // the session's CLI
+      `  700   100 ${lstartOf(linuxLstartMs(forkMs))}    `, // the live shell, as Linux's ps reports it
+    ].join("\n")
+    const ps = (async (_file: string, args: string[]) => args[0] === "-ax"
+      ? { stdout: table, stderr: "" }
+      : { stdout: `  100 /x/claude --session-id=${sid}`, stderr: "" }) as never
+    return (await findShellProcesses([launch], { exec: ps, nowMs: base + 600_000 })).get(launch.outputFile)
+  }
+  // 2.5s past the dead shell's ack, the live fork reads 1.1s early, inside the dead one's window: alive.
+  assert.equal(linuxLstartMs(exited.ackedAtMs + 2500), base + 1000)
+  assert.equal(await probe(exited.ackedAtMs + 2500, exited), true, "the spacing that flaked: the dead shell reads alive")
+  // Once the dead shell's window has closed, the reading clears it: the dead shell reads gone.
+  const forkMs = shellForkWindowClosesAt(exited, "linux") + 1
+  assert.equal(await probe(forkMs, exited), false, "a fork after the window closes cannot keep the dead shell alive")
+  // And the live shell is still found in its own window, at the earliest Linux can read it.
+  const live = { outputFile: "/t/live.output", sessionId: sid, launchedAtMs: forkMs - 5, ackedAtMs: forkMs + 300 }
+  assert.equal(linuxLstartMs(forkMs), Math.floor(live.launchedAtMs / 1000) * 1000 - 1000, "the reading sits exactly on the window's start")
+  assert.equal(await probe(forkMs, live), true, "a live shell is never read out of its own window")
 })
 
 // END TO END THROUGH THE TAILER: the transcript a real worker writes, the real (async, batched) probe,
@@ -5680,13 +5761,16 @@ test("tailer: an exec'd background shell with redirected output reads running wh
       JSON.stringify({ ...bashBg("toolu_sh", "Running the e2e harness", "exec sleep 60 > e2e.out 2>&1"), timestamp: iso(shell.launch.launchedAtMs!) }),
       JSON.stringify({ ...resultText("toolu_sh", `Command running in background with ID: bExec. Output is being written to: ${outputFile}.`), timestamp: iso(shell.launch.ackedAtMs!) }),
     ])
-    const t = makeTailer(h)
-    // The read queues the probe and the verdict lands for the NEXT read, as in the lsof case above. The
-    // wait is fixed rather than polled on purpose: the "stale" read below is what proves it is long
-    // enough for a verdict to land, so the "running" read cannot pass by reading too early.
+    await untilUnheld(outputFile)
+    // The real probe, untouched; the wrapper only counts its answers. The read queues the probe and the
+    // verdict lands for the NEXT read, so each read below waits for an answer to a probe asked after it.
+    // A fixed 2.5s pause stood here, which a slow `lsof` plus `ps` on a loaded runner can outlast.
+    let landed = 0
+    const t = makeTailer(h, { probeShells: async (batch) => { try { return await probeShellVerdicts(batch) } finally { landed++ } } })
     const settle = async () => {
+      const asked = landed
       t.get("t")
-      await new Promise((r) => setTimeout(r, 2500))
+      await until(() => landed > asked, 15_000)
       return t.get("t")?.bgShells[0]?.state
     }
     h.clock.ms = shell.launch.ackedAtMs! + 2 * 60_000 // past the grace window, young enough for the 30s TTL
