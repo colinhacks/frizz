@@ -341,7 +341,10 @@ function useFolderBrowser(onClose: () => void) {
   // What Add registers is the checkout the folder sits in (server chosenProjectRoot), so that is the name it
   // carries: inside `~/code/app/packages` it reads "Add app". Home and the root offer none (addsAProject).
   const addShown = shown && !listingError && !placeholder && addsAProject(shown)
-    ? { label: shown.adds.project ? `Open ${shown.adds.name}` : `Add ${shown.adds.name}`, path: shown.adds.path, run: () => add.mutate(shown.adds.path) }
+    ? { label: shown.adds.project ? `Open ${shown.adds.name}` : `Add ${shown.adds.name}`, path: shown.adds.path, run: () => {
+        // The phone's add row stays at full strength, spinning, through its own add, so a second tap lands.
+        if (!add.isPending) add.mutate(shown.adds.path)
+      } }
     : null
   // Where the folder's own add will stand, kept while the folder loads, so stepping into one does not take
   // the footer away and put it back a moment later. Not for a folder that will not have one.
