@@ -45,7 +45,7 @@ import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { appPushedCurrentEntry, queueDestination, spaNavigate } from "../lib/router.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
-import { QueueAurora } from "./QueueAurora.tsx"
+import { forgoAuroraEntrance, QueueAurora } from "./QueueAurora.tsx"
 import { PhoneTabBadge } from "./PhoneTabBadge.tsx"
 import { useShownTitle } from "../lib/pendingRename.ts"
 
@@ -771,6 +771,11 @@ export function MobileBoard() {
   const projectsAsks = asksElsewhere(registry.data, projectCounts.data, scope)
 
   const statusView = snap.view.startsWith("status:") ? snap.view.slice(7) : null
+  // A page that opens on another tab or a status list has no aurora entrance to play later (QueueAurora).
+  const openedOnQueue = useRef(tab === "queue" && !statusView).current
+  useEffect(() => {
+    if (!openedOnQueue) forgoAuroraEntrance()
+  }, [openedOnQueue])
   // `/status/archived` is the Working tab's Done row: every Done thread, drawn as a phone list. Any
   // other status is a desktop list the phone has no tab for, drawn as the workpane draws it.
   const allDone = statusView === "archived"

@@ -56,9 +56,9 @@ export interface AuroraState {
   layers: Spring[]
 }
 
-/** Hidden and at rest: what the Queue tab starts from, so the sky rises the same way however it got empty. */
-export function auroraAtRest(): AuroraState {
-  return { target: 0, since: Infinity, layers: Array.from({ length: LAYERS }, () => ({ level: 0, velocity: 0 })) }
+/** Every layer settled at `level`: 0 hidden, where an entrance starts from, or 1 already shown. */
+export function auroraAtRest(level: 0 | 1 = 0): AuroraState {
+  return { target: level, since: Infinity, layers: Array.from({ length: LAYERS }, () => ({ level, velocity: 0 })) }
 }
 
 /** One step of every layer toward `target`, `dt` in seconds. A layer still in its delay keeps heading where it was. */

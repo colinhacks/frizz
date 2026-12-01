@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
 import { useMediaQuery } from "../lib/mediaQuery.ts"
 import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, drawAurora, stepAurora } from "../lib/queueAurora.ts"
@@ -8,6 +8,19 @@ import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, drawAurora, step
 const CANVAS_SCALE = 0.5
 /** Ambient drift runs at 30fps; the spring still steps every frame it gets, so the fade stays smooth. */
 const DRIFT_FRAME_MS = 1000 / 30
+
+// THE ENTRANCE PLAYS ONCE PER PAGE, AND ONLY FOR A REASON (2026-12-01). It played on every mount, so
+// going back to an empty Queue from another tab drew the whole slow rise again, building up to a change
+// that had not happened (Lubos: "too slow and builds anticipation even when the state hasn't changed"). It
+// now plays when the page loads onto the Queue tab, and when the queue empties while the tab is open;
+// any other mount draws the aurora already settled. A page that loads onto another tab, or a later board
+// (Back from a thread's own page mounts a new one), has no entrance left to play.
+let entrancePending = true
+
+/** The page did not land on the Queue tab, so the first time it is opened is not an arrival. */
+export function forgoAuroraEntrance(): void {
+  entrancePending = false
+}
 
 /**
  * The phone Queue tab's empty state (lib/queueAurora.ts): an aurora across the top of the list and
@@ -40,8 +53,17 @@ export function QueueAurora({ empty, headerPx, barPx }: {
   const stillRef = useRef(still)
   stillRef.current = still
   const wakeRef = useRef<() => void>(() => {})
+  // Read once, at mount: whether this mount draws the entrance, or starts where the queue already is.
+  const enterRef = useRef<boolean | null>(null)
+  if (enterRef.current === null) {
+    enterRef.current = entrancePending
+    entrancePending = false
+  }
+  const startShown = !enterRef.current && empty
 
-  useEffect(() => {
+  // A layout effect, drawing its first frame before the browser paints, so a tab opened onto an empty
+  // queue never shows a frame without its sky.
+  useLayoutEffect(() => {
     const canvas = canvasRef.current
     const g = canvas?.getContext("2d")
     if (!canvas || !g) return
@@ -61,9 +83,7 @@ export function QueueAurora({ empty, headerPx, barPx }: {
     observer.observe(canvas)
     resize()
 
-    // Entering the tab starts from nothing, so the sky rises the same way whether the queue just emptied
-    // or the tab was opened onto an empty queue.
-    let aurora = auroraAtRest()
+    let aurora = auroraAtRest(startShown ? 1 : 0)
     let clock = 0
     let last = 0
     let lastDrawn = -Infinity
@@ -103,7 +123,7 @@ export function QueueAurora({ empty, headerPx, barPx }: {
       if (!frame) frame = requestAnimationFrame(tick)
     }
     wakeRef.current = wake
-    wake()
+    tick(performance.now())
     return () => {
       cancelAnimationFrame(frame)
       observer.disconnect()
@@ -122,7 +142,7 @@ export function QueueAurora({ empty, headerPx, barPx }: {
       style={{ top: `calc(${headerPx}px + env(safe-area-inset-top))`, bottom: `calc(${barPx}px + env(safe-area-inset-bottom))` }}
     >
       <canvas ref={canvasRef} className="absolute inset-0 size-full" />
-      <div ref={copyRef} data-queue-clear className="absolute inset-x-0 top-[46%] px-10 text-center" style={{ opacity: 0 }}>
+      <div ref={copyRef} data-queue-clear className="absolute inset-x-0 top-[46%] px-10 text-center" style={{ opacity: startShown ? 1 : 0 }}>
         <p className="m-0 text-[19px] font-[650] leading-[25px] tracking-[-0.015em] text-fg">All clear</p>
       </div>
     </div>
