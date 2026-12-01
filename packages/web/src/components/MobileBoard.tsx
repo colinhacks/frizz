@@ -24,6 +24,7 @@ import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
+import { PinnedEmpty } from "./PinnedEmpty.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
@@ -803,8 +804,10 @@ export function MobileBoard() {
           )
         ) : rows && rows.length > 0 ? (
           <div><ThreadRows rows={rows} list={tab === "pinned" ? "pinned" : "queue"} rowProps={rowProps} /></div>
+        ) : tab === "pinned" ? (
+          <PinnedEmpty />
         ) : (
-          <EmptyBand label={tab === "pinned" ? "Nothing pinned. Hold a thread to pin it." : "Nothing in the queue."} />
+          <EmptyBand label="Nothing in the queue." />
         )}
       </div>
 
