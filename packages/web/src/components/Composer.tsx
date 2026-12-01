@@ -5,7 +5,7 @@ import { ATTACHMENT_ACCEPT, ATTACHMENT_MAX_BYTES, isAllowedAttachmentName, type 
 import { showToast } from "../store.ts"
 import { joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
 import { splitProseByTokens } from "../lib/composerContext.ts"
-import { isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter } from "../lib/composerKeyboard.ts"
+import { boxKey, isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter } from "../lib/composerKeyboard.ts"
 import { composerRail, MIC_GLYPH, PAPERCLIP_GLYPH, PROMPT_BOX_CORNER, PROMPT_FOOTER_ROW, PROMPT_ROW_INSET, PROMPT_ROW_INSET_SINGLE_LINE, RAIL_MARK_SQUARE, SEND_SOLO_WIDTH, sendSplitWidth } from "../lib/iconRhythm.ts"
 import type { SendMode } from "../lib/sendMode.ts"
 import { SendSplitButton } from "./SendSplitButton.tsx"
@@ -542,15 +542,7 @@ export function Composer({
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     const el = e.currentTarget
-    const keyboardEvent = {
-      key: e.key,
-      altKey: e.altKey,
-      ctrlKey: e.ctrlKey,
-      metaKey: e.metaKey,
-      shiftKey: e.shiftKey,
-      isComposing: e.nativeEvent.isComposing,
-      keyCode: e.keyCode,
-    }
+    const keyboardEvent = boxKey(e)
     // The open skills menu claims its keys FIRST — Enter accepts rather than sends, Escape closes it
     // rather than blurring (SlashTypeahead.tsx).
     if (slash.onKeyDown(e)) return
@@ -585,7 +577,8 @@ export function Composer({
     }
     if (shouldSubmitComposerEnter(keyboardEvent, canSend)) {
       // A plain Enter is the ordinary send. Shift/Option-Enter and IME confirmations retain the
-      // native textarea behavior, so they cannot accidentally submit or lose their newline.
+      // native textarea behavior, so they cannot accidentally submit or lose their newline. On a touch
+      // screen it never gets here: Return is the newline there, and Send is the button.
       e.preventDefault()
       e.stopPropagation()
       submit()

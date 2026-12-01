@@ -8,7 +8,7 @@ import { rpc } from "../api/rpc.ts"
 import { formatAgo } from "../lib/durationLabels.ts"
 import { GOAL_GLYPH, RAIL_MARK_SQUARE } from "../lib/iconRhythm.ts"
 import { showToast } from "../store.ts"
-import { shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { panelWidthOn } from "../lib/overlaySurface.ts"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING as COLLISION_MARGIN } from "./ui/Popover.tsx"
 import { useSlashTypeahead } from "./SlashTypeahead.tsx"
@@ -691,15 +691,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
           // success, and the panel stays open to retry on a refusal. An open `/` menu takes Enter first.
           onKeyDown={(e) => {
             if (slash.onKeyDown(e)) return
-            if (shouldSubmitStagedEnter({
-              key: e.key,
-              altKey: e.altKey,
-              ctrlKey: e.ctrlKey,
-              metaKey: e.metaKey,
-              shiftKey: e.shiftKey,
-              isComposing: e.nativeEvent.isComposing,
-              keyCode: e.nativeEvent.keyCode,
-            })) {
+            if (shouldSubmitStagedEnter(boxKey(e))) {
               e.preventDefault()
               save()
             }
