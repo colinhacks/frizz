@@ -168,6 +168,11 @@ test("a long provider list loads on its tab, gets a search field and section hea
     await page.keyboard.type("zzz")
     await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row]").length === 0)
     assert.match(await page.$eval("[data-mobile-model-list]", (el) => el.textContent ?? ""), /No models match/)
+    // Return puts the keyboard away (the field's form blurs it) and leaves the sheet and the query as they are.
+    await page.keyboard.press("Enter")
+    await page.waitForFunction(() => !document.activeElement?.matches("[data-mobile-model-search]"))
+    assert.equal(await page.$eval("[data-mobile-model-search]", (el) => (el as HTMLInputElement).value), "zzz")
+    assert.ok(await page.$("[data-mobile-model-sheet]"))
     // Claude Code's short list has no search field.
     await page.tap("[data-mobile-model-tab='claude']")
     await page.waitForSelector("[data-mobile-model-panel='claude']")

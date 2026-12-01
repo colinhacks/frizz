@@ -342,6 +342,16 @@ export function MobileModelSheet({
               </div>
             )}
             {searchable && (
+              // Return closes the keyboard: the matches are already listed under the field. A one-line
+              // field's Return submits its form, so the form's submit is what blurs it, and no key handler
+              // reads Enter for itself (lib/enterKey.guard.test.ts).
+              <form
+                role="search"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  event.currentTarget.querySelector("input")?.blur()
+                }}
+              >
               <label className={`flex h-[40px] items-center gap-1.5 rounded-[12px] border border-border-strong bg-bg px-3 focus-within:border-fg/40 ${note ? "mt-2" : ""}`}>
                 <Search aria-hidden size={16} className="shrink-0 text-muted" />
                 <input
@@ -356,8 +366,6 @@ export function MobileModelSheet({
                   }}
                   onFocus={() => setTyping(true)}
                   onBlur={() => setTyping(false)}
-                  // Return closes the keyboard: the matches are already listed under the field.
-                  onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur() }}
                   enterKeyHint="search"
                   autoComplete="off"
                   autoCorrect="off"
@@ -383,6 +391,7 @@ export function MobileModelSheet({
                   </button>
                 )}
               </label>
+              </form>
             )}
           </div>
         )}
