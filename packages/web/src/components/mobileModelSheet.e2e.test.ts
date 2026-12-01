@@ -276,9 +276,21 @@ test("with the keyboard up, the search field and the matches stay in the visible
       }
     })
     assert.deepEqual(band, { sheetTopVisible: true, searchAbove: true, listEndsAtKeyboard: true, firstRowAbove: true, listAtTop: true })
-    // The keyboard going away brings the footer back.
-    await page.$eval("[data-mobile-model-search]", (el) => (el as HTMLInputElement).blur())
+    // A tap on a match while the field still has focus checks that row on the FIRST tap: the field keeps
+    // focus through the press, so the sheet does not reflow under the finger before the click lands.
+    const match = await page.$eval("[data-mobile-model-list] [data-mobile-model-row][aria-checked='false']", (el) => ({
+      model: el.getAttribute("data-mobile-model-row")!,
+      label: el.textContent!,
+    }))
+    await page.tap(`[data-mobile-model-row='${match.model}']`)
+    assert.equal(await page.$eval(`[data-mobile-model-row='${match.model}']`, (el) => el.getAttribute("aria-checked")), "true")
+    // Then the keyboard goes away and the sheet folds back, so the effort can be picked for it.
     await page.waitForSelector("[data-mobile-model-footer]")
+    assert.equal(await page.evaluate(() => document.activeElement?.matches("[data-mobile-model-search]") ?? false), false)
+    assert.ok(
+      (await page.$eval("[data-mobile-effort-model]", (el) => el.textContent ?? "")).startsWith(`OpenCode · ${match.label}`),
+      "the footer names the tapped match",
+    )
     assert.deepEqual(errors, [])
   } finally {
     await close()

@@ -305,7 +305,19 @@ export function MobileModelSheet({
         role="radio"
         aria-checked={checked}
         data-mobile-model-row={option.model}
-        onClick={() => pick(group, option)}
+        // A tap on a search match while the keyboard is up: the press must not take focus from the field,
+        // or its blur ends `typing` on mousedown, and the title, the strip, the note and the footer
+        // re-mount and the height cap lifts BEFORE the click resolves. The rows move under the finger, the
+        // release lands on another element, and the tap is lost. So the field keeps focus through the
+        // press, and the click puts the keyboard away after it has checked the row: the sheet folds back
+        // with the footer, where the effort for that row is the next tap. (The Clear button holds focus
+        // the same way.)
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          pick(group, option)
+          const focused = document.activeElement
+          if (focused instanceof HTMLElement && focused.matches("[data-mobile-model-search]")) focused.blur()
+        }}
         className="flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left active:bg-hover"
       >
         <span className={`min-w-0 flex-1 truncate ${dim ? "text-[15px] text-fg/90" : "text-[15.5px] text-fg"}`}>
