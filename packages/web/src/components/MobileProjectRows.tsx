@@ -1,4 +1,5 @@
 import { Check, Plus } from "lucide-react"
+import type { CSSProperties } from "react"
 import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
@@ -178,10 +179,28 @@ function MobileAddProjectRow() {
 function RowAsks({ asks }: { asks: number }) {
   if (asks === 0) return null
   return (
-    <span data-mobile-project-counts className="shrink-0 whitespace-nowrap text-[13px] font-bold tabular-nums text-accent">
-      {asks}
+    <span
+      data-mobile-project-counts
+      className={`flex h-[22px] shrink-0 items-center justify-center rounded-full bg-accent-fill text-[12.5px] font-semibold leading-none proportional-nums text-on-accent ${rowAsksWidth(asks)}`}
+    >
+      {/* The cap band, not the line box: centered as a line box, the digits' ink rides low (ProjectRail's
+          QueueBadge has the measurement). */}
+      <span style={TRIM_TO_CAP}>{asks}</span>
+      <span className="sr-only"> waiting on you</span>
     </span>
   )
+}
+
+const TRIM_TO_CAP = { textBox: "trim-both cap alphabetic" } as CSSProperties
+
+/**
+ * A row's ask badge, the desktop rail's QueueBadge at list-row size (2026-12-01: it was a bare accent
+ * number, which read as stray text beside the name rather than as a count). A circle for one digit, and a
+ * fixed width per digit count past that, so the pill centers the digits itself and every two-digit badge
+ * is the same width down the list.
+ */
+function rowAsksWidth(asks: number): string {
+  return asks < 10 ? "w-[22px]" : asks < 100 ? "w-[29px]" : "w-[37px]"
 }
 
 /**
@@ -234,10 +253,16 @@ export function AllProjectsFolder({ projects, counts, size }: {
   )
 }
 
-/** The scope the board in view shows. After the row's counts, at the row's right edge. */
+/**
+ * The scope the board in view shows. After the row's counts, at the row's right edge.
+ *
+ * Pulled 4px toward the badge: the check's 18px box is 3px of air each side of its ink, so the row's gap-3
+ * drew 15px of ink between the pill and the tick, and the two read as unrelated (measured 2026-12-01 at
+ * 393px; 11px with the pull).
+ */
 function CurrentCheck() {
   return (
-    <span data-mobile-project-current aria-hidden className="-mr-0.5 flex shrink-0 text-fg">
+    <span data-mobile-project-current aria-hidden className="-ml-1 -mr-0.5 flex shrink-0 text-fg">
       <Check size={18} strokeWidth={2.4} />
     </span>
   )
@@ -268,10 +293,10 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
         className="flex min-h-[62px] items-center gap-3 border-b border-border/70 px-[18px] py-2 active:bg-hover"
       >
         <AllProjectsFolder projects={projects} counts={counts} size={ROW_ICON} />
-        {/* One line of text, so the numbers share the name's BASELINE. Centred as two boxes, the way a
-            project's row centres its numbers on a name and a path, they rode 1.75px above it (measured
-            2026-11-19, 393px wide: 91.75 against 93.5). */}
-        <span className="flex min-w-0 flex-1 items-baseline gap-3">
+        {/* The badge is a box now, not a bare number, so it centers on the row the way a project's row
+            centers it on a name and a path. (A bare number was put on the name's baseline instead: centered
+            as a box, its digits rode 1.75px above the name, measured 2026-11-19.) */}
+        <span className="flex min-w-0 flex-1 items-center gap-3">
           <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-fg">{CONSOLE_LABEL}</span>
           <RowAsks asks={asks} />
         </span>

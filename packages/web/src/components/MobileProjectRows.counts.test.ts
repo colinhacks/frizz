@@ -20,18 +20,18 @@ const render = (projects: ProjectCard[], counts: Record<string, ProjectRailCount
 
 // A ROW SAYS WHAT NEEDS YOU THERE, AND NOTHING ELSE (2026-11-30). A muted "N working" stood beside the accent
 // number on every row and on All projects; what is running in a project is no reason to go to it.
-test("a row shows its asks in the accent, and never how many threads are working", () => {
+test("a row shows its asks in an accent badge, and never how many threads are working", () => {
   const counts = { zod: { queued: 3, running: 4, asks: 2 }, nub: { queued: 0, running: 5, asks: 0 } } as Record<string, ProjectRailCounts>
   const html = render([project("zod"), project("nub")], counts)
   assert.doesNotMatch(html, /working/)
   const zod = html.match(/<a[^>]*data-mobile-project-row="zod"[^>]*>.*?<\/a>/)?.[0] ?? ""
-  assert.match(zod, /data-mobile-project-counts[^>]*text-accent[^>]*>2</)
+  assert.match(zod, /data-mobile-project-counts[^>]*bg-accent-fill[^>]*><span[^>]*>2<\/span><span class="sr-only"> waiting on you<\/span>/)
   // A project with nothing to answer draws no number at all, however busy it is.
   const nub = html.match(/<a[^>]*data-mobile-project-row="nub"[^>]*>.*?<\/a>/)?.[0] ?? ""
   assert.doesNotMatch(nub, /data-mobile-project-counts/)
   // All projects sums the asks alone.
   const all = html.match(/<a[^>]*data-mobile-console-row[^>]*>.*?<\/a>/)?.[0] ?? ""
-  assert.match(all, /data-mobile-project-counts[^>]*>2</)
+  assert.match(all, /data-mobile-project-counts[^>]*><span[^>]*>2<\/span>/)
 })
 
 // THE PROJECTS TAB'S BADGE: the asks a phone cannot see from the board it is on.
