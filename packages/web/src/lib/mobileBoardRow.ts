@@ -223,9 +223,13 @@ export function rowSecondLine(
   // nothing to show says how the process went.
   if (kind === "stalled") {
     const said = handoff()
-    // A handoff's own bold verdict joins with a colon, and its own leading dash goes, so the house shape
-    // "**Fixed** — the arm builds" reads "Stalled — Fixed: the arm builds", not two dashes in a row.
-    if (said) return { lead: "Stalled", text: `— ${said.lead ? `${said.lead}: ${said.text.replace(/^—\s*/, "")}` : said.text}` }
+    // A handoff's own bold verdict joins with ONE colon: a colon or dash the handoff already put between
+    // them goes, so "**Fixed** — the arm builds", "**Fixed**: the arm builds" and "**Fixed:** the arm
+    // builds" all read "Stalled — Fixed: the arm builds".
+    if (said) {
+      if (!said.lead) return { lead: "Stalled", text: `— ${said.text}` }
+      return { lead: "Stalled", text: `— ${said.lead.replace(/\s*:$/, "")}: ${said.text.replace(/^[—:]\s*/, "")}` }
+    }
     return { lead: "Stalled", text: t.crashed === true ? "— the agent exited mid-turn" : "— the agent's process exited" }
   }
   // The live line is the call the agent is waiting on, labelled exactly as the chat's working indicator

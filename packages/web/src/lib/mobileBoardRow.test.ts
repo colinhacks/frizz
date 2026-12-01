@@ -173,8 +173,10 @@ test("a stopped row says why on its second line, which a phone has no hover to s
   // A stall keeps the agent's last words after its verdict: what Retry will pick up.
   assert.deepEqual(rowSecondLine(thread({ runtime: "exited", crashed: true, lastAssistantLine: "Running the suite" }), "stalled", false, now), { lead: "Stalled", text: "— Running the suite" })
   assert.deepEqual(rowSecondLine(thread({ runtime: "exited", lastAssistantLine: "**Fixed** the parser" }), "stalled", false, now), { lead: "Stalled", text: "— Fixed: the parser" })
-  // The house handoff shape keeps one dash, not two.
-  assert.deepEqual(rowSecondLine(thread({ runtime: "exited", lastAssistantLine: "**Fixed** — the arm builds on Node 24" }), "stalled", false, now), { lead: "Stalled", text: "— Fixed: the arm builds on Node 24" })
+  // However the handoff separated its verdict, the row joins it with one colon and keeps one dash.
+  for (const line of ["**Fixed** — the arm builds", "**Fixed**: the arm builds", "**Fixed:** the arm builds"]) {
+    assert.deepEqual(rowSecondLine(thread({ runtime: "exited", lastAssistantLine: line }), "stalled", false, now), { lead: "Stalled", text: "— Fixed: the arm builds" }, line)
+  }
   // With nothing said, how the process went.
   assert.deepEqual(rowSecondLine(thread({ runtime: "exited", crashed: true }), "stalled", false, now), { lead: "Stalled", text: "— the agent exited mid-turn" })
   assert.deepEqual(rowSecondLine(thread({ runtime: "exited" }), "stalled", false, now), { lead: "Stalled", text: "— the agent's process exited" })
