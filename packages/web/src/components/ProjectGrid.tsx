@@ -19,19 +19,20 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode, type RefObject } from "react"
 import { Ellipsis, Loader2, Plus, Settings as SettingsIcon } from "lucide-react"
-import { Link, useNavigate } from "react-router"
+import { Link } from "react-router"
 import { useSnapshot } from "valtio"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { cellShift, edgeScrollVelocity, moveItem, nearestCell, rowNeighbour, type CellSlot } from "../lib/railReorder.ts"
 import { showToast, store } from "../store.ts"
-import { AddProjectDialog } from "./AddProjectDialog.tsx"
+import { useAddProject, type AddProject } from "./AddProjectDialog.tsx"
 import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
-import { ProjectSquare, projectSquareLabel, railCountsLabel, warmProjectPicker } from "./ProjectRail.tsx"
+import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRail.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
@@ -272,15 +273,16 @@ function TileName({ project, title, menu }: { project: ProjectCard; title: strin
 /** The first tile: a dashed square that opens the folder picker. FIRST, so it is always in the upper-left
  *  cell — after the projects it sat wherever the list happened to end (maintainer 2026-10-10: "move the
  *  Add a project card to the upper left"). */
-function AddTile({ pending, onClick }: { pending: boolean; onClick: () => void }) {
+function AddTile({ add }: { add: AddProject }) {
+  const pending = add.choosing
   return (
     <button
       type="button"
       data-home-add
-      // The picker is built while the pointer is on its way to the click — see warmProjectPicker.
-      onPointerEnter={warmProjectPicker}
-      onFocus={warmProjectPicker}
-      onClick={onClick}
+      // The picker is built while the pointer is on its way to the click (AddProjectDialog warmProjectPicker).
+      onPointerEnter={add.warm}
+      onFocus={add.warm}
+      onClick={add.start}
       disabled={pending}
       className="group/tile flex flex-col items-center pb-1 pt-1.5 outline-none"
       style={{ width: TILE_PX }}
@@ -368,22 +370,15 @@ function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[
  *
  * Dashed and never filled, like the home screen's Add tile, because it is an affordance, not a project.
  */
-function PhantomCard({
-  hero,
-  pending,
-  onClick,
-}: {
-  hero?: boolean
-  pending?: boolean
-  onClick: () => void
-}) {
+function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
+  const pending = add.choosing
   return (
     <button
       type="button"
-      // The picker is built while the pointer is on its way to the click — see warmProjectPicker.
-      onPointerEnter={warmProjectPicker}
-      onFocus={warmProjectPicker}
-      onClick={onClick}
+      // The picker is built while the pointer is on its way to the click (AddProjectDialog warmProjectPicker).
+      onPointerEnter={add.warm}
+      onFocus={add.warm}
+      onClick={add.start}
       disabled={pending}
       className={`${CARD_BASE} items-center justify-center gap-1.5 border-dashed border-border-strong bg-transparent text-muted hover:border-accent hover:text-fg ${
         hero ? "min-h-[118px]" : "min-h-[74px]"
@@ -405,7 +400,9 @@ function PhantomCard({
  * A phone reaches it only when a bare `/` has no board to forward to (lib/phoneScope.ts), or through an
  * address that says it was asked for: PROJECTS_HREF, the launcher's `?add=`, the server's `?unknown=`.
  * A long-press on a row opens the project's sheet: its icon, its name, deleting it
- * (MobileProjectActionsSheet.tsx). Adding a project stays on the desktop.
+ * (MobileProjectActionsSheet.tsx). Adding is the list's first row (MobileProjectRows MobileAddProjectRow),
+ * which an empty machine shows alone; it was desktop-only until 2026-11-30, while adding meant a native
+ * picker on the computer running Frizz.
  *
  * The gear opens Settings, which is mounted HERE on this page: the board's <App/> is what normally hosts
  * it, and <App/> does not render on `/`.
@@ -413,6 +410,7 @@ function PhantomCard({
 function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[]; home: string | undefined }) {
   const { showSettings } = useSnapshot(store)
   const counts = useProjectCounts()
+  const readAndAnswerHost = useReadAndAnswerHost()
   return (
     <div data-mobile-projects-page className="min-h-dvh bg-bg">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]">
@@ -428,13 +426,16 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
           </button>
         </div>
       </header>
-      {projects.length === 0 ? (
-        <p className="m-0 px-10 pt-24 text-center text-[15px] text-muted">No projects yet. Add one from Frizz on a computer.</p>
-      ) : (
-        <div className="pb-[env(safe-area-inset-bottom)]">
-          <MobileProjectRows projects={projects} home={home} counts={counts.data} />
-        </div>
-      )}
+      <div className="pb-[env(safe-area-inset-bottom)]">
+        <MobileProjectRows projects={projects} home={home} counts={counts.data} />
+        {/* An empty machine shows the add row alone. A read-and-answer session has no add row, so it is told
+            where adding happens. */}
+        {projects.length === 0 && readAndAnswerHost ? (
+          <p data-mobile-projects-empty className="m-0 px-[18px] pt-4 text-[14px] leading-[20px] text-muted">
+            No projects yet. Add one on {readAndAnswerHost}.
+          </p>
+        ) : null}
+      </div>
       {showSettings ? <SettingsDrawer /> : null}
     </div>
   )
@@ -628,8 +629,8 @@ function useTileReorder(data: readonly ProjectCard[] | undefined, gridRef: RefOb
 }
 
 export function ProjectGrid() {
-  // The typed-path dialog is the FALLBACK, not the front door: it opens only when the machine has no
-  // picker, or the picker failed to open and said why.
+  // On a mouse the folder browser is the FALLBACK, not the front door: it opens only when the machine has
+  // no picker, or the picker failed to open and said why. A touch screen goes straight to it.
   // `?add=<dir>` is the LAUNCHER asking, not a registration: running `frizz` in an unknown folder
   // no longer adopts it, it sends you here to say yes. Read once — the answer belongs to this visit,
   // and leaving it in the URL would re-ask on every reload.
@@ -638,7 +639,10 @@ export function ProjectGrid() {
     if (value) history.replaceState(null, "", location.pathname)
     return value
   })
-  const [fallback, setFallback] = useState<{ reason?: string } | null>(proposed ? {} : null)
+  // The tile's press, its panel and its folder browser, the rail's and the phone's too. A launcher's `?add=`
+  // asks about that one folder at once. Null for a session that may not add one.
+  const addProject = useAddProject({ proposed })
+  const readAndAnswerHost = useReadAndAnswerHost()
   // `?unknown=<slug>` is the SERVER saying it sent a page here rather than let it hang: `/project/<x>`
   // for a project nobody has used to render the app anyway, where every call came back 404, the board
   // never arrived, and the page sat on "connecting…" forever (index.ts `unknownProjectPage`). A URL
@@ -650,22 +654,6 @@ export function ProjectGrid() {
     history.replaceState(null, "", location.pathname)
     showToast(`No project named ${slug} — showing all projects instead`, { duration: 7000 })
   }, [])
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const pick = useMutation({
-    mutationFn: () => rpc.projectPick({}),
-    onSuccess: (result) => {
-      if (result.kind === "cancelled") return
-      if (result.kind === "unavailable") {
-        setFallback({ reason: result.reason })
-        return
-      }
-      void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-      navigate(projectHref(result.project.slug))
-    },
-    // A picker that throws is still a machine without a working picker.
-    onError: (error) => setFallback({ reason: error instanceof Error ? error.message : String(error) }),
-  })
   const { data, isPending, error } = useProjectsList()
   // The rail's poll, under the rail's key: one request feeds the rail on a board, every tile here and the
   // All projects tile's total.
@@ -676,13 +664,11 @@ export function ProjectGrid() {
   const gridRef = useRef<HTMLDivElement>(null)
   const reorder = useTileReorder(data, gridRef)
   const projects = reorder.projects ?? []
-  const fallbackDialog = fallback ? (
-    <AddProjectDialog reason={fallback.reason} proposed={proposed} onClose={() => setFallback(null)} />
-  ) : null
+  const fallbackDialog = addProject?.dialog
 
   // Below the phone breakpoint the page is a list, not a grid (MobileProjectList). The two one-shot
   // readers above still ran — `?add=` and `?unknown=` belong to this arrival on either shell — and the
-  // typed-path dialog still mounts if a launcher asked for one.
+  // add dialog still mounts if a launcher asked for one.
   if (isMobile && data) {
     return (
       <>
@@ -706,16 +692,23 @@ export function ProjectGrid() {
               serves them all from here.
             </p>
           </div>
-          <div className="grid w-full max-w-[360px] grid-cols-1">
-            <PhantomCard hero pending={pick.isPending} onClick={() => pick.mutate()} />
-          </div>
-          <p className="mt-6 text-[11.5px] text-muted-70">
-            {/* `npx frizz`, and a folder: whoever is reading this ran `npx frizz`, so no `frizz` is on
-                their PATH, and a project does not have to be a repository. */}
-            Or run{" "}
-            <code className="rounded border border-border bg-panel px-1.5 py-0.5 font-mono text-muted">npx frizz</code>{" "}
-            inside a folder, and this page offers to add it.
-          </p>
+          {addProject ? (
+            <div className="grid w-full max-w-[360px] grid-cols-1">
+              <PhantomCard hero add={addProject} />
+            </div>
+          ) : null}
+          {addProject ? (
+            <p className="mt-6 text-[11.5px] text-muted-70">
+              {/* `npx frizz`, and a folder: whoever is reading this ran `npx frizz`, so no `frizz` is on
+                  their PATH, and a project does not have to be a repository. */}
+              Or run{" "}
+              <code className="rounded border border-border bg-panel px-1.5 py-0.5 font-mono text-muted">npx frizz</code>{" "}
+              inside a folder, and this page offers to add it.
+            </p>
+          ) : (
+            // Read and answer: the server refuses this session an add (useAddProject), so it is told where.
+            <p className="text-[13px] text-muted">Add one on {readAndAnswerHost}.</p>
+          )}
         </div>
         {fallbackDialog}
       </div>
@@ -747,7 +740,7 @@ export function ProjectGrid() {
               className="grid w-full max-w-[952px] justify-center gap-x-2 gap-y-6"
               style={{ gridTemplateColumns: `repeat(auto-fit, ${TILE_PX}px)` }}
             >
-              <AddTile pending={pick.isPending} onClick={() => pick.mutate()} />
+              {addProject ? <AddTile add={addProject} /> : null}
               {projects.length > 1 ? <AllProjectsTile projects={projects} counts={counts.data} /> : null}
               {reorder.pinned.map((project) => (
                 <ProjectTile key={project.id} project={project} counts={counts.data?.[project.id]} home={home} pinned />

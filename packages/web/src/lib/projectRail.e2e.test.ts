@@ -167,12 +167,13 @@ test("reloading with the rail on renders it before settingsGet answers, from the
 // "ADD A PROJECT" ON THE RAIL, WITH NO PICKER TO OPEN, ASKS FOR THE FOLDER WHERE THE OPERATOR IS. The
 // server answers `unavailable` when the machine has no folder picker, and at once when the page is on
 // another machine than the picker would open on (server router `pickerOnAnotherScreen`). The rail then
-// sent its operator to `/`, where nothing opened: the grid shows the typed-path dialog for its own click
-// only, and `/` is the Console for whoever keeps it as home. It opens the dialog itself now.
+// sent its operator to `/`, where nothing opened: the grid shows the add dialog for its own click only,
+// and `/` is the Console for whoever keeps it as home. It opens the folder browser itself now, its field
+// ready for a path (AddProjectDialog).
 //
 // The picker's two procedures are answered HERE, in the page, and never reach the server: a real answer
 // from this machine's own tab is a native panel on the screen of whoever runs the test.
-test("the rail's Add a project, told there is no picker, opens the typed-path dialog in place", {
+test("the rail's Add a project, told there is no picker, opens the folder browser in place", {
   skip: !baseUrl,
   timeout: 90_000,
 }, async () => {
@@ -203,7 +204,6 @@ test("the rail's Add a project, told there is no picker, opens the typed-path di
       void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ result }) })
     })
     const add = 'nav[aria-label="Projects"] button[aria-label="Add a project"]'
-    const dialog = () => page.evaluate(() => document.querySelector('[role="dialog"]')?.textContent ?? null)
 
     for (const path of [`/project/${slug}`, "/console"]) {
       await page.goto(`${baseUrl}${path}`, { waitUntil: "domcontentloaded" })
@@ -211,7 +211,7 @@ test("the rail's Add a project, told there is no picker, opens the typed-path di
       await page.click(add)
       await page.waitForFunction(() => document.querySelector('[role="dialog"]') !== null, { timeout: 5_000 })
         .catch(() => assert.fail(`${path}: no dialog opened, at ${page.url()}`))
-      assert.equal(await dialog().then((text) => text?.includes(`${reason}. Paste the folder instead`)), true, `${path}: the dialog says why and what to do`)
+      assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('[role="dialog"] input') && document.querySelector('[role="dialog"] [data-folder-list]') !== null), true, `${path}: the folder browser, its field focused`)
       assert.equal(new URL(page.url()).pathname, path, "the operator is where they were")
       assert.equal(await page.$eval(add, (button) => (button as HTMLButtonElement).disabled), false, "the square is not left disabled")
       await page.keyboard.press("Escape")

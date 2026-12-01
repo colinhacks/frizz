@@ -8504,6 +8504,37 @@ export const DirectoryPickResult = z.discriminatedUnion("kind", [
 ])
 export type DirectoryPickResult = z.infer<typeof DirectoryPickResult>
 
+/**
+ * A folder "Add a project" offers, in a listing or among the suggestions (server folder-browse.ts).
+ * `display` is its path as a person reads it (`~/code/app`), `where` the folder it sits in (`~/code`), and
+ * `project` the slug of the project it already is, so the row opens that board instead of offering an add.
+ */
+export const FolderRow = z.object({
+  name: z.string(),
+  path: z.string(),
+  display: z.string(),
+  where: z.string(),
+  repo: z.boolean(),
+  project: z.string().nullable(),
+})
+export type FolderRow = z.infer<typeof FolderRow>
+
+/** One folder's subfolders, for browsing to a project from a device that has no folder picker. */
+export const FolderListing = z.object({
+  path: z.string(),
+  /** `path` as a person reads it: `~/code/app`. */
+  display: z.string(),
+  /** Null at the filesystem's root. */
+  parent: z.string().nullable(),
+  parentDisplay: z.string().nullable(),
+  /** What adding this folder registers: the checkout it sits in, or the folder itself (chosenProjectRoot). */
+  adds: z.object({ path: z.string(), name: z.string(), project: z.string().nullable() }),
+  rows: z.array(FolderRow),
+  /** More subfolders than a listing carries; the rest are found by asking again with a `match`. */
+  truncated: z.boolean(),
+})
+export type FolderListing = z.infer<typeof FolderListing>
+
 /** Where a thread slug actually lives, for a link that no longer says which project it belongs to. */
 export const ThreadLocation = z.object({ projectSlug: z.string(), projectName: z.string() })
 export type ThreadLocation = z.infer<typeof ThreadLocation>
