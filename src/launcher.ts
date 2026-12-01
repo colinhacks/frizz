@@ -1112,6 +1112,9 @@ export interface WaitForWorkspaceOptions {
    */
   stateDir?: string;
   hardTimeoutMs?: number;
+  /** The clock and the pause between looks, for a test to drive the deadlines without the real clock. */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -1131,33 +1134,36 @@ export async function waitForWorkspace(
   timeoutMs = LAUNCH_TIMEOUT_MS,
   options: WaitForWorkspaceOptions = {}
 ): Promise<FrizzHealth> {
-  const started = Date.now();
+  const clock = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms: number) => delay(ms));
+  const started = clock();
   // Moved out by every moment the boot spends downloading a runtime: a first boot on a slow connection
   // fetches several hundred MB, and giving up on it exited the launcher mid-download (2026-11-15).
   let hardDeadline = started + (options.hardTimeoutMs ?? LAUNCH_HARD_TIMEOUT_MS);
   let stallDeadline = started + timeoutMs;
   let lastStep = -1;
   let lastPhase: string | undefined;
-  let lastCheck = started;
+  let lastLook = started;
   let downloading = false;
   for (;;) {
     const health = await probeFrizz(port, expected);
     if (health) return health;
-    if (downloading) hardDeadline += Date.now() - lastCheck;
-    lastCheck = Date.now();
-    if (options.stateDir) {
-      const progress = readBootProgress(options.stateDir);
-      const live = progress && pidIsAlive(progress.pid) ? progress : null;
-      downloading = bootIsDownloading(live);
-      // Only a live publisher's ADVANCING counter buys patience. A leftover file from a dead boot has
-      // no live pid; a stuck one stops advancing. Either way the stall window closes on schedule.
-      if (live && live.step > lastStep) {
-        lastStep = live.step;
-        lastPhase = live.phase;
-        stallDeadline = Date.now() + timeoutMs;
-      }
+    const progress = options.stateDir ? readBootProgress(options.stateDir) : null;
+    const live = progress && pidIsAlive(progress.pid) ? progress : null;
+    // One reading per look, taken after everything the look does: the time since a look that saw a
+    // download is credited before the deadlines are checked, so no stall in between counts against
+    // the hard cap. Time before the first look that sees a download is not credited.
+    const now = clock();
+    if (downloading) hardDeadline += now - lastLook;
+    lastLook = now;
+    downloading = bootIsDownloading(live);
+    // Only a live publisher's ADVANCING counter buys patience. A leftover file from a dead boot has
+    // no live pid; a stuck one stops advancing. Either way the stall window closes on schedule.
+    if (live && live.step > lastStep) {
+      lastStep = live.step;
+      lastPhase = live.phase;
+      stallDeadline = now + timeoutMs;
     }
-    const now = Date.now();
     if (now >= stallDeadline || now >= hardDeadline) {
       const waited = Math.ceil((now - started) / 1000);
       throw new Error(
@@ -1166,7 +1172,7 @@ export async function waitForWorkspace(
           : `Frizz did not become healthy on port ${port} within ${waited}s`
       );
     }
-    await delay(150);
+    await sleep(150);
   }
 }
 

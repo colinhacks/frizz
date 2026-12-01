@@ -62,7 +62,12 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
   const caret = caretFor && caretFor.text === text ? caretFor.caret : null
   const noteCaret = (el: HTMLTextAreaElement) => {
     // A selection is not a caret: dragging across `/rev` must not open the menu.
-    setCaretFor(el.selectionStart === el.selectionEnd ? { text: el.value, caret: el.selectionStart } : null)
+    const text = el.value
+    const caret = el.selectionStart === el.selectionEnd ? el.selectionStart : null
+    // A keystroke notes the caret twice, from `onChange` and again from the `select` event that follows it,
+    // with the same text and position both times. Keeping the old object lets React skip the second render
+    // of the whole box, which was one of the two renders every character cost.
+    setCaretFor((prev) => caret === null ? null : prev?.text === text && prev.caret === caret ? prev : { text, caret })
   }
   const token = suggest && caret !== null ? slashTokenAt(text, caret) : null
   // `position` names one token in one draft: the key a highlight and an Escape belong to.
