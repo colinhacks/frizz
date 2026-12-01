@@ -1,4 +1,5 @@
 import type { ProjectCard } from "@frizz/shared"
+import { hasAllProjects } from "./allProjects.ts"
 import { CONSOLE_PATH, projectHref } from "./base-path.ts"
 
 // WHERE A PHONE OPENS: the Queue of the board it last showed (colinhacks/frizz#91).
@@ -35,15 +36,6 @@ export function rememberedPhoneScope(): PhoneScope | null {
   } catch {
     return null
   }
-}
-
-/**
- * Whether there are enough open projects for All projects to gather: two. With one, it is that board again.
- * The one rule for the places that offer All projects on a phone: the Projects list's row, and where a
- * bare `/` goes.
- */
-export function hasAllProjects(projects: readonly ProjectCard[] | undefined): boolean {
-  return (projects ?? []).filter((p) => !p.stale).length >= 2
 }
 
 /** The board a phone's bare `/` opens, or null for the Projects page itself. */
