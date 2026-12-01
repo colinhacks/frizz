@@ -166,8 +166,10 @@ function DiffBody({ hunks, collapsedAfter, line, commenting }: {
               onKeyDown={(event) => gutter.onKeyDown(event, row)}
               onBlur={gutter.onBlur}
             >
-              <span className="frizz-diff-num-text">{num}</span>
-              <span aria-hidden className="frizz-diff-num-glyph"><MessageSquarePlus /></span>
+              <span className="frizz-diff-num-text">
+                {num}
+                <span aria-hidden className="frizz-diff-num-glyph"><MessageSquarePlus /></span>
+              </span>
             </button>
           ) : (
             <span className="frizz-diff-gutter">{num}</span>

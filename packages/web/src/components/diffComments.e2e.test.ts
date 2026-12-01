@@ -120,12 +120,12 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     // Pointing at a row puts the comment glyph over its number.
     await page.hover(`${surface} [data-diff-edit="${resolver}"] [data-diff-row="3"] .frizz-diff-code`)
     const glyph = await page.$eval(gutter(surface, resolver, 3), (el) => ({
-      glyph: getComputedStyle(el.querySelector(".frizz-diff-num-glyph")!).display,
+      glyph: getComputedStyle(el.querySelector(".frizz-diff-num-glyph")!).visibility,
       number: getComputedStyle(el.querySelector(".frizz-diff-num-text")!).visibility,
       label: el.getAttribute("aria-label"),
       title: el.getAttribute("title"),
     }))
-    assert.deepEqual(glyph, { glyph: "flex", number: "hidden", label: "Comment on line 41", title: "Comment on this line · Shift-click to select a range" })
+    assert.deepEqual(glyph, { glyph: "visible", number: "hidden", label: "Comment on line 41", title: "Comment on this line · Shift-click to select a range" })
     const card = await box(page, `${surface} [data-diff-edit="${resolver}"]`)
     await shot("1-gutter-hover", { x: card.x - 10, y: card.y - 10, width: 320, height: card.height + 20 })
 
