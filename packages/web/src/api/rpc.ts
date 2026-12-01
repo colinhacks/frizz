@@ -1,7 +1,7 @@
 import { noteServerBootId } from "./boot.ts"
 import { store } from "../store.ts"
 import { PROCEDURES, type Api, type ProcType, type RpcCallOpts } from "./contract.ts"
-import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared"
+import { FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER } from "@frizz/shared"
 import { apiBase, isConsolePath, projectApiBase } from "../lib/base-path.ts"
 import { splitThreadKey, threadKey } from "../lib/threadKey.ts"
 
@@ -230,7 +230,8 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
   if (type === "query") {
     const url = new URL(`${base}/rpc/${name}`, location.origin)
     if (input !== undefined) url.searchParams.set("input", JSON.stringify(input))
-    const res = await fetch(url.toString(), { signal: opts?.signal, priority: queryPriority(name) }).catch(unanswered(opts))
+    // RPC_CALL_HEADER: the board's word that it asked, which a LAN board needs from a read (shared/routes.ts).
+    const res = await fetch(url.toString(), { headers: { [RPC_CALL_HEADER]: "1" }, signal: opts?.signal, priority: queryPriority(name) }).catch(unanswered(opts))
     noteServerBootId(res.headers.get("x-frizz-boot")) // notice a server restart on any RPC roundtrip
     return finish(await parseRpcResponse(res, name))
   }

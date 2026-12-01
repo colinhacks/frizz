@@ -79,7 +79,7 @@ Every folder you add becomes a project with its own board, all served by the one
 
 The Console, beside Projects on the home page, puts every open project's threads on one board, grouped by status or by project.
 
-The project rail keeps every project one click away, with a count of what needs you on each icon. It is off by default; switch it on under **Settings → Project sidebar**.
+The project rail keeps every project one click away, with a count of what needs you on each icon, and Settings and reload at its foot. **Settings → Project sidebar** turns it off.
 
 ### Threads
 

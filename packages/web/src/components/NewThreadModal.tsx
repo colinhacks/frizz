@@ -360,6 +360,9 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
     // (PhonePermissionNote), and the agent, since only Claude's threads start in it. Null and undefined until loaded.
     permissionMode,
     backend: resolved?.backend,
+    // The draft's key, which the box keeps its caret under as well (Composer `draftKey`): a box reopened
+    // over a kept draft comes back with the selection it was left with, or the caret at the end.
+    promptKey,
   }
 }
 
@@ -398,6 +401,7 @@ function LocalDispatchForm({
         onSubmit={form.submit}
         placeholder="Describe the task…"
         slashSuggest={form.slashSuggest}
+        draftKey={form.promptKey}
         minHeight={96}
         maxHeight={277}
         busy={form.busy}
@@ -544,6 +548,7 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           onSubmit={form.submit}
           placeholder="Describe the task…"
           slashSuggest={form.slashSuggest}
+          draftKey={form.promptKey}
           minHeight={120}
           maxHeight={100_000}
           busy={form.busy}

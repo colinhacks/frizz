@@ -92,6 +92,7 @@ function ProjectChip({ project, projects, onPick }: { project: ProjectCard; proj
               right edge and 7px from the left. With the scrollbar hidden too, a long list still scrolls by wheel
               and by the arrow keys, and the arrows stay over the rail. */}
           <RadixDropdown.RadioGroup
+            data-scroll-view="one"
             value={project.slug}
             onValueChange={onPick}
             className="scrollbar-none max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] min-w-0 flex-1 p-1.5 pr-[42px] [overflow-y:auto]"
@@ -217,6 +218,7 @@ export function PhoneProjectList({ project, projects, onPick, onClose, bottom }:
   return (
     <div data-phone-project-list className="absolute inset-x-0 top-0 z-[2] flex flex-col" style={{ bottom }}>
       <div
+        data-scroll-view="one"
         id={PHONE_PROJECT_LIST_ID}
         role="radiogroup"
         aria-label="Project"

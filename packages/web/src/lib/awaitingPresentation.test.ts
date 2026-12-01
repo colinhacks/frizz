@@ -5,6 +5,7 @@ import {
   AWAITING_KIND,
   AWAITING_NO_PROSE,
   awaitingDefersToQuestions,
+  awaitingBareWithoutThread,
   awaitingProseBlock,
   awaitingStatesNothing,
   prWatchRefs,
@@ -101,6 +102,18 @@ test("a fence states nothing only when no line of it reaches the reader", () => 
   for (const kind of ["title", "step", "question", "shell", "agent", "timer", "pr", "issue", "run", "command", "thread"] as const) {
     assert.equal(awaitingStatesNothing({ body: "", hints: [status, { kind, value: "x" }] }), false, `a \`${kind}\` hint states something`)
   }
+})
+
+// …AND WITHOUT ITS THREAD, a card can say only what its fence carries: a name with no row behind it is not
+// something to draw, while prose, a title, steps and a watched ref are.
+test("a fence is bare without its thread when it carries only names and status", () => {
+  const status = { kind: "status" as const, value: "needs_input" }
+  assert.equal(awaitingBareWithoutThread({ body: "", hints: [status, { kind: "agent", value: "a9c1e7f2" }, { kind: "shell", value: "bq81zt2kx" }] }), true)
+  assert.equal(awaitingBareWithoutThread({ body: "", hints: [status] }), true)
+  assert.equal(awaitingBareWithoutThread({ body: "", hints: [status, { kind: "pr", value: "acme/sdk#412" }] }), false, "a watched PR draws its ref")
+  assert.equal(awaitingBareWithoutThread({ body: "", hints: [status, { kind: "title", value: "Upload flake" }] }), false)
+  assert.equal(awaitingBareWithoutThread({ body: "", hints: [status, { kind: "step", value: "Approve the run" }] }), false)
+  assert.equal(awaitingBareWithoutThread({ body: "CI is green; acme has not reviewed.", hints: [status] }), false)
 })
 
 // THE RAIL'S WAIT CLAUSE. The sidebar row is a TITLE and nothing else (maintainer 2026-08-19), so what

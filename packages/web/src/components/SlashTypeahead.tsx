@@ -189,6 +189,7 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
   const menu = open ? (
     <AnchoredLayer place={place}>
       <div
+        data-scroll-view="one"
         ref={listRef}
         data-slash-menu
         // On the list, not each row: a press on its padding or its scrollbar would blur the box too,
