@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from "react"
 import type { ThreadView } from "@frizz/shared"
 import { showToast } from "../store.ts"
+import { focusInTap } from "../lib/focusInTap.ts"
 import { renameThread, useShownTitle } from "../lib/pendingRename.ts"
 import { THREAD_TITLE_MAX_LENGTH, manualThreadTitleSeed, threadTitleToCommit } from "../lib/threadTitle.ts"
 
@@ -50,14 +51,6 @@ export function useThreadRename<E extends Editor>(thread: ThreadView): ThreadRen
   const [draft, setDraft] = useState("")
   const [pending, setPending] = useState(false)
   const ref = useRef<E | null>(null)
-  useEffect(() => {
-    if (!editing) return
-    const frame = requestAnimationFrame(() => {
-      ref.current?.focus()
-      ref.current?.select()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [editing])
   // A drawer can switch slugs without remounting its header. Never carry a half-entered title into
   // another thread; changing selection has the same semantics as cancelling with Escape.
   useEffect(() => {
@@ -65,10 +58,17 @@ export function useThreadRename<E extends Editor>(thread: ThreadView): ThreadRen
     setDraft("")
   }, [slug])
 
+  // The editor is drawn and focused before the click returns, so a phone raises its keyboard for it
+  // (lib/focusInTap.ts). A frame later, it took a second tap on the field.
   function start(): void {
     if (!canRename || pending) return
-    setDraft(manualThreadTitleSeed(shown, slug))
-    setEditing(true)
+    focusInTap(() => ref.current, {
+      commit: () => {
+        setDraft(manualThreadTitleSeed(shown, slug))
+        setEditing(true)
+      },
+      select: true,
+    })
   }
   function cancel(): void {
     setEditing(false)
@@ -90,9 +90,15 @@ export function useThreadRename<E extends Editor>(thread: ThreadView): ThreadRen
         showToast("Thread renamed")
       },
       (error: unknown) => {
-        setPending(false)
-        setDraft(title)
-        setEditing(true)
+        // Reopened on what was typed, after the server's answer: there is no tap left to focus inside.
+        focusInTap(() => ref.current, {
+          commit: () => {
+            setPending(false)
+            setDraft(title)
+            setEditing(true)
+          },
+          select: true,
+        })
         showToast(error instanceof Error ? error.message : "Could not rename thread")
       },
     )

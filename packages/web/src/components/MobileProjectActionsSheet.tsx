@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
-import { flushSync } from "react-dom"
 import { ExternalLink, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { useBoard } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
+import { focusInTap } from "../lib/focusInTap.ts"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter, SheetPageTitle } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
 import {
@@ -56,7 +56,7 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // THE RENAME FIELD IS FOCUSED INSIDE THE TAP. iOS raises the keyboard only for a focus made inside the
 // tap, and the desktop's dialog mounted after the sheet had closed, a history pop later: its field took the
 // focus with no keyboard, and the operator had to tap it again. So "Rename" commits its page synchronously
-// (flushSync) and focuses the field before the tap's handler returns, and the act rides the keyboard up.
+// (lib/focusInTap.ts) and focuses the field before the tap's handler returns; the act rides the keyboard up.
 
 /**
  * The thread sheet's row (MobileThreadActionsSheet ROW_CLASS), so the phone's two action sheets read alike —
@@ -148,18 +148,16 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
   // Not mid-act: coming back in resets the page (startRename, startRemove), and a reset would drop the call
   // in flight, freeing its button for a second one.
   const back = () => { if (!removal.pending && !rename.pending) setPage("actions") }
-  // INSIDE THE TAP: the page is committed by the time flushSync returns, so the focus below is the tap's
-  // own, the one iOS raises the keyboard for. Each visit starts from the project's name, selected, so
-  // typing replaces it, as on the desktop.
-  const startRename = () => {
-    flushSync(() => {
-      rename.reset()
-      setPage("rename")
+  // INSIDE THE TAP (lib/focusInTap.ts), the focus iOS raises the keyboard for. Each visit starts from the
+  // project's name, selected, so typing replaces it, as on the desktop.
+  const startRename = () =>
+    focusInTap(() => nameField.current, {
+      commit: () => {
+        rename.reset()
+        setPage("rename")
+      },
+      select: true,
     })
-    const field = nameField.current
-    field?.focus()
-    field?.setSelectionRange(0, field.value.length)
-  }
   const startRemove = () => {
     // Every confirmation starts where the first did: the threads kept, and no earlier error.
     removal.reset()
