@@ -26,7 +26,7 @@ export function forgoAuroraEntrance(): void {
  * The phone Queue tab's empty state (lib/queueAurora.ts): an aurora across the top of the list and
  * "All clear" under it, fading in when the queue empties and out when an ask arrives.
  *
- * ONE LINE, NO NUMBERS (2026-12-01). It carried "8 finished today · 3 working" for a day: the Working
+ * NO NUMBERS (2026-12-01). It carried "8 finished today · 3 working" for a day: the Working
  * badge already counts what runs, the way the header's second line was dropped for repeating the badges,
  * and "finished today" counted only threads marked done, not the asks answered, which is most of what
  * empties a queue.
@@ -143,8 +143,17 @@ export function QueueAurora({ empty, headerPx, barPx }: {
       style={{ top: `calc(${headerPx}px + env(safe-area-inset-top))`, bottom: `calc(${barPx}px + env(safe-area-inset-bottom))` }}
     >
       <canvas ref={canvasRef} className="absolute inset-0 size-full" />
-      <div ref={copyRef} data-queue-clear className="absolute inset-x-0 top-[46%] px-10 text-center" style={{ opacity: startShown ? 1 : 0 }}>
-        <p className="m-0 text-[19px] font-[650] leading-[25px] tracking-[-0.015em] text-fg">All clear</p>
+      {/* THE PINNED TAB'S EMPTY STATE, WORD FOR WORD IN SHAPE (2026-12-01): a heading and a muted line under
+          it, standing where the board's EmptyStage stands its empty states (centered, lifted 96px), behind a
+          160px slot where the Pinned tab draws its demo card and the 26px under it (PinnedEmpty). The aurora
+          is this tab's picture, so the slot stays empty, and the two headings land on one line: they stood
+          35px apart, and "All clear" alone under the aurora read as a caption rather than a heading. */}
+      <div className="absolute inset-0 flex flex-col items-center justify-center px-10 pb-24 text-center">
+        <div aria-hidden className="h-[160px] shrink-0" />
+        <div ref={copyRef} data-queue-clear style={{ opacity: startShown ? 1 : 0 }}>
+          <p className="m-0 text-[19px] font-[650] leading-[25px] tracking-[-0.015em] text-fg">All clear</p>
+          <p className="m-0 mt-1.5 max-w-[270px] text-balance text-[15px] leading-[21px] text-muted">Nothing needs you right now.</p>
+        </div>
       </div>
     </div>
   )
