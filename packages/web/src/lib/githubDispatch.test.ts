@@ -88,5 +88,5 @@ test("an acp profile is judged on its AGENT: a model inside an installed agent d
   assert.equal(dispatchProfileError({ backend: "acp", model: "acp:opencode@openai/gpt-5.5" }, [codexModel], agents), undefined)
   assert.equal(dispatchProfileError({ backend: "acp", model: "acp:opencode" }, [codexModel], agents), undefined)
   assert.match(dispatchProfileError({ backend: "acp", model: "acp:cursor@gpt-5.5" }, [codexModel], agents) ?? "", /not installed/)
-  assert.match(dispatchProfileError({ backend: "acp", model: "acp:nope" }, [codexModel], agents) ?? "", /not in the catalogue/)
+  assert.match(dispatchProfileError({ backend: "acp", model: "acp:nope" }, [codexModel], agents) ?? "", /not in the catalog/)
 })

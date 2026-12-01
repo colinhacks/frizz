@@ -6,7 +6,7 @@
     {
       "name": "frizz",
       "source": "./cc-worker",
-      "description": "Worker-side plugin for frizz sessions: the worker contract seed, sub-agent profiles, the on-demand gh/handoff/waits skills, and the hooks that keep a dashboard worker signalling correctly."
+      "description": "Worker-side plugin for frizz sessions: the worker contract seed, sub-agent profiles, the on-demand gh/handoff/waits skills, and the hooks that keep a dashboard worker signaling correctly."
     }
   ]
 }

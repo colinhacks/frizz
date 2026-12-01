@@ -162,6 +162,8 @@ export const REMOTE_ACCESS = {
   projectAdd: "full",
   projectPick: "full",
   projectPickWarm: "full",
+  projectFolders: "full",
+  projectFolderSuggestions: "full",
   projectRemove: "full",
   projectRename: "full",
   projectIconPick: "full",

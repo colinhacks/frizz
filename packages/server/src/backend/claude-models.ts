@@ -134,7 +134,7 @@ export async function readClaudeModels(options: ReadClaudeModelsOptions = {}): P
     })
     .catch((err: unknown) => {
       failedAt.set(executable, Date.now())
-      options.log?.(`claude models: could not read the runtime's catalogue (${err instanceof Error ? err.message : String(err)}); labelling the picker by family`)
+      options.log?.(`claude models: could not read the runtime's catalog (${err instanceof Error ? err.message : String(err)}); labeling the picker by family`)
       return CLAUDE_MODELS_FALLBACK
     })
     .finally(() => inFlight.delete(executable))
