@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { ChevronLeft } from "lucide-react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
-import { useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
+import { keepMovedFocus, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 
 // THE PHONE'S BOTTOM SHEET, on Radix Dialog rather than a hand-rolled fixed div, for one reason that
@@ -64,8 +64,9 @@ export function MobileBottomSheet({
   }, [scrollKey])
   const dataProps = dataAttr ? { [dataAttr]: "" } : {}
   return (
-    <RadixDialog.Root open onOpenChange={(open) => { if (!open) onRequestClose() }}>
-      <RadixDialog.Portal>
+    <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) onRequestClose() }}>
+      {/* Drawn through its exit, closed (lib/sheetMotion keepMovedFocus). */}
+      <RadixDialog.Portal forceMount>
         <RadixDialog.Overlay ref={setScrim} data-sheet-phase={phase} className={`phone-sheet-scrim fixed inset-0 ${Z_MODAL} bg-scrim-50`} />
         <RadixDialog.Content
           ref={setContentEl}
@@ -78,6 +79,7 @@ export function MobileBottomSheet({
             event.preventDefault()
             contentRef.current?.focus({ preventScroll: true })
           }}
+          onCloseAutoFocus={keepMovedFocus}
           // Close THIS layer and stop there: the thread under it must not also unwind on one keystroke.
           onEscapeKeyDown={handleDialogEscape}
           className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] pb-[calc(var(--sheet-gap)+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none phone-sheet ${className}`}

@@ -76,7 +76,7 @@ export function MobileAnswerSheet({
   // layer on the phone, which makes everything outside its stack click-through and pulls focus back
   // into itself, so a sheet outside the stack drew over the drawer and took neither a tap nor a keystroke.
   return (
-    <ModalSurface data-mobile-answer-sheet label="Answer questions" className={`fixed inset-0 ${Z_MODAL} flex flex-col justify-end`}>
+    <ModalSurface data-mobile-answer-sheet label="Answer questions" leaving={phase === "leaving"} className={`fixed inset-0 ${Z_MODAL} flex flex-col justify-end`}>
       <button
         ref={setScrim}
         aria-label="Close"

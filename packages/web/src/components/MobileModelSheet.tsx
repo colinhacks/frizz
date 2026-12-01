@@ -121,10 +121,6 @@ export function MobileModelSheet({
   const draftRef = useRef(draft)
   draftRef.current = draft
   const closedRef = useRef(false)
-  // Opened again while it was still leaving, it is this same sheet coming back, and it can close again.
-  useEffect(() => {
-    if (phase !== "leaving") closedRef.current = false
-  }, [phase])
   function close(selection: Partial<ProfileGridSelection> = draftRef.current) {
     if (closedRef.current) return
     closedRef.current = true
@@ -251,8 +247,9 @@ export function MobileModelSheet({
   // The popover layer (lib/layers.ts) clears every surface a model chip can sit in, the GitHub picker's
   // dialog included.
   return (
-    <RadixDialog.Root open onOpenChange={(open) => { if (!open) close() }}>
-      <RadixDialog.Portal>
+    <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) close() }}>
+      {/* Drawn through its exit, closed (lib/sheetMotion keepMovedFocus). */}
+      <RadixDialog.Portal forceMount>
         <RadixDialog.Overlay
           ref={setScrim}
           data-mobile-model-sheet-scrim

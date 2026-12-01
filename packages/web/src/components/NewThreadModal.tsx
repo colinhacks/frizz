@@ -641,8 +641,9 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
     }, 0)
   }, [])
   return (
-    <RadixDialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
-      <RadixDialog.Portal>
+    <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) onClose() }}>
+      {/* Drawn through a phone's exit, closed (lib/sheetMotion keepMovedFocus). */}
+      <RadixDialog.Portal forceMount>
         {/* Frosted glass: heavy blur + saturation over a light black wash, so the board reads as a
             texture behind the dialog rather than going fully dark. */}
         {/* On a phone the page covers the board, so its scrim is only ever seen while the page moves: a plain
@@ -668,6 +669,9 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
+            // Not over a focus that went somewhere while a phone's page slid away (lib/sheetMotion).
+            const active = document.activeElement
+            if (active && active !== document.body) return
             const opener = openerRef.current
             if (opener?.isConnected) opener.focus({ preventScroll: true })
           }}
