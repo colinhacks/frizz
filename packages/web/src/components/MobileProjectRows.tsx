@@ -1,11 +1,13 @@
 import { Check, Plus } from "lucide-react"
+import { useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { CONSOLE_SCOPE, hasAllProjects, type PhoneScope } from "../lib/phoneScope.ts"
 import { useLongPress } from "../lib/longPress.ts"
+import { prefersReducedMotion } from "../lib/sheet.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
-import { useAddProject } from "./AddProjectDialog.tsx"
+import { InlineFolderBrowser, useAddProject, type AddProject } from "./AddProjectDialog.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
@@ -59,25 +61,101 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
     onPickCurrent()
   }
   const sheet = useProjectSheet(home)
+  const add = useAddProject({ inline: true })
+  const browsing = add?.browsing ?? false
+  const panes = usePaneSwap(browsing ? "browser" : "projects")
+  const open = projects.filter((p) => !p.stale)
+  // Home alone is what a new machine has (server ensureHomeProject): say what the add row is for.
+  const homeOnly = add !== null && open.length > 0 && open.every((p) => p.builtin === "home")
+  const pane = (name: Pane, body: ReactNode) => {
+    const role = panes.current === name ? "current" : panes.leaving === name ? "leaving" : null
+    if (!role) return null
+    return (
+      <div
+        key={name}
+        data-mobile-list-pane={name}
+        inert={role === "leaving"}
+        aria-hidden={role === "leaving" || undefined}
+        onAnimationEnd={(event) => { if (role === "leaving" && event.target === event.currentTarget) panes.left() }}
+        className={role === "leaving" ? "frizz-list-pane-out pointer-events-none absolute inset-x-0 top-0" : panes.swapped ? "frizz-list-pane-in" : ""}
+      >
+        {body}
+      </div>
+    )
+  }
   return (
     <>
-    <ul className="m-0 list-none p-0">
-      <MobileAddProjectRow />
-      <MobileAllProjectsRow projects={projects} counts={counts} current={current === CONSOLE_SCOPE} onClick={pickCurrent(CONSOLE_SCOPE)} />
-      {projects.map((project) => (
-        <ProjectRow
-          key={project.id}
-          project={project}
-          home={home}
-          counts={counts?.[project.id]}
-          current={current === project.slug}
-          onClick={pickCurrent(project.slug)}
-          onLongPress={sheet.open}
-        />
-      ))}
-    </ul>
+    <div onKeyDown={(event) => { if (event.key === "Escape" && browsing) add?.stop() }}>
+      <MobileAddProjectRow add={add} />
+      {/* The browser takes the projects' place rather than opening over the page: the tab bar stays live,
+          so going to another tab needs nothing closed first, and the add row above both is the way back. The
+          two are keyed and kept in one order, so the one leaving is the same element that was there, its
+          folder and scroll intact while it fades. */}
+      <div className="relative">
+        {pane("projects", (
+          <>
+          {/* No browser menu on a long-press anywhere in the list. A project's row opens its own sheet
+              (useLongPress); All projects has no actions, so its long-press does nothing, where it used to
+              raise the browser's "Open in new tab" menu over the one row that had none of its own. */}
+          <ul className="m-0 list-none select-none p-0 [-webkit-touch-callout:none]" onContextMenu={(event) => event.preventDefault()}>
+            <MobileAllProjectsRow projects={projects} counts={counts} current={current === CONSOLE_SCOPE} onClick={pickCurrent(CONSOLE_SCOPE)} />
+            {projects.map((project) => (
+              <ProjectRow
+                key={project.id}
+                project={project}
+                home={home}
+                counts={counts?.[project.id]}
+                current={current === project.slug}
+                onClick={pickCurrent(project.slug)}
+                onLongPress={sheet.open}
+              />
+            ))}
+          </ul>
+          {homeOnly ? <HomeOnlyNote /> : null}
+          </>
+        ))}
+        {add ? pane("browser", <InlineFolderBrowser onClose={add.stop} />) : null}
+      </div>
+    </div>
     {sheet.element}
     </>
+  )
+}
+
+type Pane = "projects" | "browser"
+
+/**
+ * Which pane the list draws, and the one leaving while the other arrives. `swapped` is false until the first
+ * swap, so a list that just mounted is drawn still rather than rising into place on every visit. Without
+ * motion nothing leaves: the cut is the transition.
+ */
+function usePaneSwap(pane: Pane): { current: Pane; leaving: Pane | null; swapped: boolean; left: () => void } {
+  const [current, setCurrent] = useState(pane)
+  const [leaving, setLeaving] = useState<Pane | null>(null)
+  const [swapped, setSwapped] = useState(false)
+  if (current !== pane) {
+    setCurrent(pane)
+    setSwapped(true)
+    setLeaving(prefersReducedMotion() ? null : current)
+  }
+  return { current: pane, leaving: leaving === pane ? null : leaving, swapped, left: () => setLeaving(null) }
+}
+
+/**
+ * Under a list of Home alone: what Home is, and what adding gets. A new machine's list is that (Home is
+ * registered at boot and cannot be deleted), so this is the first-run explanation, and it goes once a second
+ * project is there.
+ */
+function HomeOnlyNote() {
+  return (
+    <div data-mobile-home-only className="px-[18px] pt-4 text-[14px] leading-[20px] text-muted">
+      <p className="m-0">Home is your home folder, for threads that don't belong to a repository. Add a project to give a repository a board of its own.</p>
+      <p className="m-0 mt-2.5">
+        Or run{" "}
+        <code className="rounded border border-border bg-panel px-1.5 py-0.5 font-mono text-[12.5px] text-fg">npx frizz</code>{" "}
+        in a folder on the computer running Frizz.
+      </p>
+    </div>
   )
 }
 
@@ -127,8 +205,9 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress }: {
  * "ADD A PROJECT" ON A PHONE, a row in the list's own shape: a dotted square where a project's square sits,
  * the label where its name sits. The phone had no way to add one until 2026-11-30, because adding opened
  * a native folder picker on the computer running Frizz (39db08a6, 2026-09-30). Since 5a58f118 a page on
- * another machine gets the add dialog, a folder browser, and on a touch screen the browser is what the press
- * opens (useAddProject, the rail's and the grid's flow too).
+ * another machine gets the folder browser, and on a touch screen the browser is what the press opens
+ * (useAddProject, the rail's and the grid's flow too). Here the browser is not a dialog: it opens in the
+ * list, in the projects' place, under this row (2026-12-01), so the tab bar stays live while it is open.
  *
  * FIRST IN THE LIST, as the grid's tile is first (maintainer 2026-10-10: "move the Add a project card to the
  * upper left"): after the projects it sat wherever the list happened to end. The rail's square is at the
@@ -137,37 +216,38 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress }: {
  *
  * Not drawn under read and answer, which the server refuses an add (useAddProject is null).
  */
-function MobileAddProjectRow() {
-  const add = useAddProject()
+function MobileAddProjectRow({ add }: { add: AddProject | null }) {
   if (!add) return null
+  const open = add.browsing
   return (
-    <li>
-      <button
-        type="button"
-        data-mobile-add-project
-        onPointerEnter={add.warm}
-        onFocus={add.warm}
-        onClick={add.start}
-        disabled={add.choosing}
-        className="flex min-h-[62px] w-full items-center gap-3 border-b border-border/70 px-[18px] py-2 text-left active:bg-hover disabled:opacity-50"
+    <button
+      type="button"
+      data-mobile-add-project
+      aria-expanded={open}
+      onPointerEnter={add.warm}
+      onFocus={add.warm}
+      // The whole row opens the browser and closes it again: its + turns into the ×, and there is no second
+      // control to close it with (2026-12-01: a Cancel beside the × was two ways to do one thing).
+      onClick={open ? add.stop : add.start}
+      disabled={add.choosing}
+      className={`flex min-h-[62px] w-full select-none items-center gap-3 border-b px-[18px] py-2 text-left transition-colors duration-200 [-webkit-touch-callout:none] active:bg-hover disabled:opacity-50 ${open ? "border-transparent" : "border-border/70"}`}
+    >
+      {/* The rail's dotted squircle at the row's 34px, its 16px plus scaled with it. Dotted, not the
+          grid's dashed: at this size dashes read as a frame (ProjectRail's add square has the reason). Open,
+          it is a solid square like a project's, holding the ×. */}
+      <span
+        aria-hidden
+        className={`flex shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-border-strong transition-[background-color,color] duration-200 ${open ? "border-solid bg-elevated text-fg" : "border-dotted text-muted-80"}`}
+        style={{ width: ROW_ICON, height: ROW_ICON }}
       >
-        {/* The rail's dotted squircle at the row's 34px, its 16px plus scaled with it. Dotted, not the
-            grid's dashed: at this size dashes read as a frame (ProjectRail's add square has the reason). */}
-        <span
-          aria-hidden
-          className="flex shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80"
-          style={{ width: ROW_ICON, height: ROW_ICON }}
-        >
-          <Plus size={14} />
-        </span>
-        {/* A mouse in a phone-sized window on the Frizz machine still gets the native panel, which is in
-            front of it: the grid's tile reads the same while it is out. */}
-        <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-muted">
-          {add.choosing ? "Choosing a folder…" : "Add a project"}
-        </span>
-      </button>
-      {add.dialog}
-    </li>
+        <Plus size={14} className={`transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${open ? "rotate-45" : ""}`} />
+      </span>
+      {/* A mouse in a phone-sized window on the Frizz machine still gets the native panel, which is in
+          front of it: the grid's tile reads the same while it is out. */}
+      <span className={`min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] transition-colors duration-200 ${open ? "text-fg" : "text-muted"}`}>
+        {add.choosing ? "Choosing a folder…" : "Add a project"}
+      </span>
+    </button>
   )
 }
 
@@ -265,7 +345,7 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
         onClick={onClick}
         data-mobile-console-row
         aria-current={current ? "page" : undefined}
-        className="flex min-h-[62px] items-center gap-3 border-b border-border/70 px-[18px] py-2 active:bg-hover"
+        className="flex min-h-[62px] select-none items-center gap-3 [-webkit-touch-callout:none] border-b border-border/70 px-[18px] py-2 active:bg-hover"
       >
         <AllProjectsFolder projects={projects} counts={counts} size={ROW_ICON} />
         {/* One line of text, so the numbers share the name's BASELINE. Centred as two boxes, the way a

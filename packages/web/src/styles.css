@@ -868,6 +868,18 @@ a[href] {
   .frizz-loader-pen { stroke-dasharray: none; animation: frizz-loader-breathe 2.8s ease-in-out infinite; }
 }
 
+/* THE PHONE PROJECTS LIST'S TWO PANES (MobileProjectRows ListPanes): the projects, and the folder browser that
+   takes their place while "Add a project" is open. The one arriving rises 6px into place a beat after the one
+   leaving, laid over it, starts to fade, so the two never read as one list. Without motion it is a cut, and
+   the script draws no leaving pane at all (it would wait on an animationend that never fires). */
+@keyframes frizz-list-pane-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes frizz-list-pane-out { to { opacity: 0; transform: translateY(4px); } }
+.frizz-list-pane-in { animation: frizz-list-pane-in 260ms cubic-bezier(0.32, 0.72, 0, 1) 60ms both; }
+.frizz-list-pane-out { animation: frizz-list-pane-out 140ms cubic-bezier(0.4, 0, 1, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .frizz-list-pane-in, .frizz-list-pane-out { animation: none; }
+}
+
 /* Radix popover/dropdown/dialog enter animations. Kept subtle — a short fade + tiny rise. */
 @keyframes pop-in {
   from {

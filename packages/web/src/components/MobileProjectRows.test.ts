@@ -56,3 +56,36 @@ test("a read-and-answer session draws no add row: the server refuses it projectP
   // Control: the same list under full control draws it, so the absence above is the access and not the render.
   assert.match(render([project("zod")], { remoteAccess: "full" }), /data-mobile-add-project/)
 })
+
+// THE BROWSER OPENS IN THE LIST, NOT OVER IT (2026-12-01). The row is a disclosure: it says whether the browser
+// under it is open, and the same row closes it again, so there is no Cancel beside it. Driven on a real stack
+// by phoneAddProject.e2e.test.ts; here, the closed state every list starts in.
+test("the add row is a disclosure, closed, with the projects under it", () => {
+  const html = render([project("zod"), project("nub")])
+  const row = html.match(/<button[^>]*data-mobile-add-project[^>]*>/)?.[0] ?? ""
+  assert.match(row, /aria-expanded="false"/)
+  assert.doesNotMatch(html, />Cancel</)
+  assert.match(html, /data-mobile-list-pane="projects"/)
+  assert.doesNotMatch(html, /data-mobile-list-pane="browser"|data-inline-folder-browser/)
+})
+
+// A LONG-PRESS NEVER RAISES THE BROWSER'S OWN MENU. A project's row opens its sheet; All projects has no actions,
+// and was the one row that answered a long-press with "Open in new tab" and the link preview.
+test("no row in the list offers the browser's long-press menu", () => {
+  const html = render([project("zod"), project("nub")])
+  const list = html.match(/<ul[^>]*>/)?.[0] ?? ""
+  assert.match(list, /select-none/)
+  assert.match(list, /\[-webkit-touch-callout:none\]/)
+  const console = html.match(/<a[^>]*data-mobile-console-row[^>]*>/)?.[0] ?? ""
+  assert.match(console, /\[-webkit-touch-callout:none\]/, "All projects draws no callout of its own")
+})
+
+// HOME ALONE IS A NEW MACHINE'S LIST (the server registers it at boot, and it cannot be deleted), so that list
+// says what Home is and what adding gets. A second project, or a session that cannot add, says nothing.
+test("a list of Home alone says what Home is for, and goes quiet once there is more", () => {
+  const home = { ...project("home"), name: "Home", path: "/Users/me", builtin: "home" } as ProjectCard
+  assert.match(render([home]), /data-mobile-home-only/)
+  assert.match(render([home]), /npx frizz/)
+  assert.doesNotMatch(render([home, project("zod")]), /data-mobile-home-only/)
+  assert.doesNotMatch(render([home], { remoteAccess: "read-and-answer", remoteHost: "colin's Mac" }), /data-mobile-home-only/)
+})
