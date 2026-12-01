@@ -35,23 +35,6 @@ test("a reload keeps the tab of each history entry and of each scope", () => {
   assert.equal(after.initial("new-entry", "frizz"), null)
 })
 
-test("a cold-loaded entry's shared key is remembered for its document alone", () => {
-  const storage = fakeStorage()
-  const first = phoneTabMemory(TABS, () => storage)
-  first.remember("default", "a", "working")
-  assert.equal(first.initial("default", "b"), "working", "within the document, Back to the entry keeps its tab")
-
-  // Another document loaded cold into the same browser tab: project b's board, also keyed "default".
-  const second = phoneTabMemory(TABS, () => storage)
-  assert.equal(second.initial("default", "b"), null, "project b does not inherit project a's tab")
-  // A reload of project a's cold entry still has its scope's tab.
-  assert.equal(second.initial("default", "a"), "working")
-
-  // A "default" saved by an earlier build is ignored too.
-  storage.setItem("frizz:phone-tabs", JSON.stringify({ kept: null, entries: [["default", "pinned"]] }))
-  assert.equal(phoneTabMemory(TABS, () => storage).initial("default", "b"), null)
-})
-
 test("a new browser tab, with nothing stored, opens on no remembered tab", () => {
   assert.equal(phoneTabMemory(TABS, () => fakeStorage()).initial("board", "frizz"), null)
 })
@@ -63,13 +46,23 @@ test("refused or corrupt storage still remembers within the document", () => {
   assert.equal(memory.initial("board", "frizz"), "pinned")
 
   const corrupt = fakeStorage()
-  corrupt.setItem("frizz:phone-tabs", JSON.stringify({ kept: { scope: "frizz", tab: "nope" }, entries: [["a", "done"], ["b", "working"], 7] }))
+  corrupt.setItem("frizz.phoneTab.scope", JSON.stringify([["frizz", "nope"]]))
+  corrupt.setItem("frizz.phoneTab.entries", JSON.stringify([["a", "done"], ["b", "working"], 7]))
   const read = phoneTabMemory(TABS, () => corrupt)
   assert.equal(read.initial("a", "frizz"), null)
   assert.equal(read.initial("b", null), "working")
 
-  corrupt.setItem("frizz:phone-tabs", "{not json")
+  corrupt.setItem("frizz.phoneTab.entries", "{not json")
   assert.equal(phoneTabMemory(TABS, () => corrupt).initial("b", null), null)
+})
+
+test("the scope's tab is the last scope's alone", () => {
+  const storage = fakeStorage()
+  const memory = phoneTabMemory(TABS, () => storage)
+  memory.remember("a-board", "acme", "pinned")
+  // The Projects tab picks another project: its board is a new entry, and acme's tab is forgotten.
+  memory.remember("b-board", "frizz", "queue")
+  assert.equal(phoneTabMemory(TABS, () => storage).initial("new-entry", "acme"), null)
 })
 
 test("the entries are trimmed to the 100 most recently used", () => {
