@@ -7,8 +7,8 @@ import { compile } from "tailwindcss"
 // `ring-inset` DRAWS THE RING IN THE WRONG COLOR HERE. The theme names a color `inset` (`bg-inset`, the
 // sunken fill), so Tailwind reads `ring-inset` twice: as the inset placement AND as the ring color
 // `inset`, and the color rule lands after `ring-border`, `ring-accent/90` or `ring-focus-ink-60` in the
-// stylesheet. Until 2026-12-02 that left fifteen rings drawn in the sunken fill: the frames of the
-// project chip and a prompt's mention chips, the model grid's checked cell, and eleven keyboard focus
+// stylesheet. Until 2026-12-02 that left fourteen rings drawn in the sunken fill: the frames of the
+// project chip and a prompt's mention chips, the model grid's checked cell, and eight keyboard focus
 // rings, none of which anyone could see. `inset-ring` / `inset-ring-<color>` is Tailwind's own inset
 // ring, with a color of its own, and is what to write instead.
 
