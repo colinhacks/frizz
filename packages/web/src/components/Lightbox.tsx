@@ -57,9 +57,22 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 // commit, rather than re-tiling it until its 404 comes back, and asks for the file again in the background
 // (recheckBroken): a file that loads now, retaken by the worker or back after a server restart, gets its
 // tile, which is the one change of height a reader wants.
+//
+// Shapes and failures are keyed by the URL the file is served from (fileKey), which names the project, so
+// one path in two projects is two entries. Each cache keeps its newest REMEMBERED entries: a board stays
+// open for days over thousands of screenshots, and an entry only matters for a message the reader can
+// still scroll back to.
 const knownShapes = new Map<string, number>()
-const knownBroken = new Set<string>()
+const knownBroken = new Map<string, true>()
 const knownWidths = new Map<string, number>()
+const REMEMBERED = 2000
+const fileKey = (path: string) => localImageUrl(path)
+
+function remember<V>(cache: Map<string, V>, key: string, value: V) {
+  cache.delete(key)
+  cache.set(key, value)
+  if (cache.size > REMEMBERED) cache.delete(cache.keys().next().value!)
+}
 
 // Asks for each of `paths` again, off the page, and calls `found` with the shape of any that loads, once it
 // is no longer known as failed.
@@ -69,8 +82,8 @@ function recheckBroken(paths: string[], found: (path: string, ratio: number) => 
     const loaded = (width: number, height: number) => {
       if (!width || !height) return
       const ratio = width / height
-      knownBroken.delete(path)
-      knownShapes.set(path, ratio)
+      knownBroken.delete(fileKey(path))
+      remember(knownShapes, fileKey(path), ratio)
       if (live) found(path, ratio)
     }
     if (isLightboxVideo(path)) {
@@ -127,7 +140,7 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   // The files already known as failed when this gallery mounted are asked for again, once per mount; one
   // that fails while it is mounted waits for the next. So a gallery scrolled in and out asks once per
   // return, and never twice for one failure.
-  const [failedBefore] = useState(() => tiles.flatMap((tile) => (tile.path !== null && knownBroken.has(tile.path) ? [tile.path] : [])))
+  const [failedBefore] = useState(() => tiles.flatMap((tile) => (tile.path !== null && knownBroken.has(fileKey(tile.path)) ? [tile.path] : [])))
   useEffect(() => {
     if (failedBefore.length === 0) return
     return recheckBroken(failedBefore, (path, ratio) => setRatios((prev) => ({ ...prev, [path]: ratio })))
@@ -137,9 +150,9 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   // serve, or a file that failed to load, is listed under them as its plain path — the fallback BlockImage
   // gives a single picture — rather than as a tile, where an empty box drew the eye harder than any
   // picture beside it.
-  const shown = tiles.filter((tile) => tile.path !== null && !broken[tile.path] && !knownBroken.has(tile.path))
+  const shown = tiles.filter((tile) => tile.path !== null && !broken[tile.path] && !knownBroken.has(fileKey(tile.path)))
   const missing = tiles.filter((tile) => !shown.includes(tile))
-  const ratioOf = (tile: Tile) => clamp(ratios[tile.path!] || knownShapes.get(tile.path!) || DEFAULT_RATIO, MIN_RATIO, MAX_RATIO)
+  const ratioOf = (tile: Tile) => clamp(ratios[tile.path!] || knownShapes.get(fileKey(tile.path!)) || DEFAULT_RATIO, MIN_RATIO, MAX_RATIO)
   const rows = justifyRows(shown.map(ratioOf), width, {
     gap: GAP,
     target: targetRowHeight(width),
@@ -173,11 +186,11 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
               labelled={labelled}
               onOpen={() => openLightbox(images, row.start + offset)}
               onShape={(ratio) => {
-                knownShapes.set(tile.path!, ratio)
+                remember(knownShapes, fileKey(tile.path!), ratio)
                 setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))
               }}
               onBroken={() => {
-                knownBroken.add(tile.path!)
+                remember(knownBroken, fileKey(tile.path!), true)
                 setBroken((prev) => ({ ...prev, [tile.path!]: true }))
               }}
             />
@@ -299,7 +312,7 @@ function useContentWidth(el: HTMLElement | null, key: string): number {
   useLayoutEffect(() => {
     if (!el) return
     const keep = (next: number) => {
-      knownWidths.set(key, next)
+      remember(knownWidths, key, next)
       setWidth(next)
     }
     keep(el.clientWidth)
