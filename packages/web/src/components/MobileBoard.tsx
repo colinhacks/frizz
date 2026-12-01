@@ -119,10 +119,6 @@ type Tab = "queue" | "working" | "pinned" | "projects"
 // (lib/phoneTabMemory.ts).
 const tabMemory = phoneTabMemory<Tab>(["queue", "working", "pinned", "projects"])
 
-// The status-list history entries a board pushed over its own list, by react-router's location key, so
-// their ← pops back to that list (MobileBoard's leaveStatus).
-const pushedStatusEntries = new Set<string>()
-
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
   const { node, tip } = sessionIndicatorFor(t)
@@ -575,26 +571,19 @@ export function MobileBoard() {
   // `/status/archived` is the Working tab's Done row: every Done thread, drawn as a phone list. Any
   // other status is a desktop list the phone has no tab for, drawn as the workpane draws it.
   const allDone = statusView === "archived"
-  // The list a status view replaced, pushed from here: leaving it goes Back to it rather than writing a
-  // second board entry over it, which would leave Back doing nothing once. Kept by history entry, not as
-  // a flag: Back and then Forward return to the very entry this board pushed, and a flag Back had cleared
-  // sent its ← to replace it instead, which put a second Working entry on the stack.
-  // The entry the push left, until the pushed one has arrived: the store's view and the router's location
-  // land in separate renders, in either order.
-  const pushingFrom = useRef<string | null>(null)
+  // All done threads is the Working tab's page, however it was reached: a reload, a deep link and Forward
+  // arrive with another tab selected, and its ← must land on the tab the bar shows lit.
   useEffect(() => {
-    if (!statusView || pushingFrom.current === null || pushingFrom.current === entryKey) return
-    pushedStatusEntries.add(entryKey)
-    pushingFrom.current = null
-  }, [statusView, entryKey])
+    if (allDone) setTabState("working")
+  }, [allDone])
+  // Leaving All done threads pops the entry that opened it, as a thread's ← does (appPushedCurrentEntry: a
+  // reload or Forward on it still counts), rather than writing a second board entry over it, which would
+  // leave Back doing nothing once. Only this board opens it, so what is under it is this board.
   const leaveStatus = () => {
-    if (pushedStatusEntries.has(entryKey) && appPushedCurrentEntry()) history.back()
+    if (allDone && appPushedCurrentEntry()) history.back()
     else spaNavigate(queueDestination("/"), { replace: true })
   }
-  const openAllDone = () => {
-    pushingFrom.current = entryKey
-    spaNavigate(queueDestination("/status/archived"))
-  }
+  const openAllDone = () => spaNavigate(queueDestination("/status/archived"))
   const selectTab = (next: Tab) => {
     setOpenSwipe(null)
     setTabState(next)

@@ -6,10 +6,11 @@ import test from "node:test"
 // already that far down; and Back from the Done list brought the Working tab back wherever the Done list
 // had been left. Real server, real board, real history.
 //
-// An isolated adhoc-stack with a dozen Done threads, so both lists scroll at 390×420. Never point at a live board:
-//   nub scripts/adhoc-stack.mjs --port=<port>        (prints the board url and the sandbox HOME)
-//   seed it (seed-rail-bands.mjs's recipe, with a dozen archived threads)
-//   FRIZZ_MOBILE_VIEW_SCROLL_E2E_URL=http://127.0.0.1:<port>/project/<slug> nub --test <this file>
+// An isolated adhoc-stack with eight snoozed and fourteen Done threads, so both lists scroll at 390×420 on
+// snoozed rows alone. Never point at a live board:
+//   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo>   (its json line names `home` and `launcher`)
+//   nub scripts/seed-console-bands.mjs --home=<home> --project=<launcher.id>=<launcher.dir> --done=14 --snoozed=8
+//   FRIZZ_MOBILE_VIEW_SCROLL_E2E_URL=http://127.0.0.1:<port>/project/<slug> nub run test <this file>
 const url = process.env.FRIZZ_MOBILE_VIEW_SCROLL_E2E_URL
 
 test("each phone list keeps its own scroll offset across the Done list and Back", { skip: !url, timeout: 120_000 }, async () => {
@@ -17,6 +18,12 @@ test("each phone list keeps its own scroll offset across the Done list and Back"
   const browser = await launchHeadless()
   try {
     const page = await browser.newPage()
+    // A phone's Back is not instant. Each ← lands 100ms after it is pressed, so a scroll that fires before
+    // the Back has landed is recorded against the entry still on screen, as it is on a slow device.
+    await page.evaluateOnNewDocument(() => {
+      const back = history.back.bind(history)
+      history.back = () => void setTimeout(back, 100)
+    })
     const errors: string[] = []
     page.on("pageerror", (error) => errors.push(String(error)))
     // Short, so the Working tab's five recent Done rows and its "All done threads" row scroll.
@@ -90,6 +97,19 @@ test("each phone list keeps its own scroll offset across the Done list and Back"
     await page.click('[data-mobile-tab="working"]')
     await list("working")
     near(await scrollY(), 0, "the Working tab picked from the Done list")
+
+    // A reload keeps the tab's history, and the places its entries kept (iOS reloads a tab it put away).
+    await page.$eval("[data-mobile-all-done]", (row) => row.scrollIntoView({ block: "center" }))
+    const workingAgain = await scrollY()
+    await page.click("[data-mobile-all-done]")
+    await list("all-done")
+    await scrollTo(150)
+    await page.reload({ waitUntil: "networkidle2" })
+    await list("all-done")
+    near(await scrollY(), 0, "the reloaded Done list opens at its top")
+    await page.goBack()
+    await list("working")
+    near(await scrollY(), workingAgain, "Back from the reloaded Done list to the Working tab")
 
     assert.deepEqual(errors, [])
   } finally {

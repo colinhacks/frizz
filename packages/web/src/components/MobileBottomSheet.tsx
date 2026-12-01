@@ -20,7 +20,8 @@ import { Z_MODAL } from "../lib/layers.ts"
 //
 // `scrollKey` names what the sheet is showing, for a sheet that pages through several views in its one
 // scroller (a question's steps, the ⋯ sheet's sub-pages): each new one starts at its top, rather than as
-// far down as the last was scrolled.
+// far down as the last was scrolled. Required, so a sheet that comes to page cannot forget it: one that
+// only ever shows one view passes a constant.
 export function MobileBottomSheet({
   title,
   onRequestClose,
@@ -38,7 +39,7 @@ export function MobileBottomSheet({
   footer?: ReactNode
   className?: string
   dataAttr?: string
-  scrollKey?: string
+  scrollKey: string
 }) {
   const [shown, setShown] = useState(false)
   const contentRef = useRef<HTMLDivElement>(null)
