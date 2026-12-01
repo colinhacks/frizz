@@ -868,7 +868,7 @@ a[href] {
   .frizz-loader-pen { stroke-dasharray: none; animation: frizz-loader-breathe 2.8s ease-in-out infinite; }
 }
 
-/* THE PHONE PROJECTS LIST'S TWO PANES (MobileProjectRows ListPanes): the projects, and the folder browser that
+/* THE PHONE PROJECTS LIST'S TWO PANES (MobileProjectRows usePaneSwap): the projects, and the folder browser that
    takes their place while "Add a project" is open. The one leaving, laid over the other, is gone in 110ms;
    the one arriving waits 90ms of that and then rises 6px into place, so two lists of text are never
    legible over each other (an even crossfade drew project names through the folder rows). Without motion it is a cut, and

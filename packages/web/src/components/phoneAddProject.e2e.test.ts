@@ -230,6 +230,24 @@ test("a phone adds projects by tapping through folders and suggestions, and land
       .catch(() => assert.fail("the projects did not come back"))
     assert.equal(await page.$eval(addRow, (button) => button.getAttribute("aria-expanded")), "false")
 
+    // The rise plays once per swap. The board hides the Projects tab with display:none, which restarts any
+    // animation still on it when it shows again, so a later visit must find the list still: one pane, nothing
+    // animating. A swap cut short by leaving the tab mid-way must not leave the old pane behind either.
+    const settledOnReturn = async (what: string) => {
+      await page.tap('[data-mobile-tab="queue"]')
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      await page.tap('[data-mobile-tab="projects"]')
+      const panes = await page.$$eval("[data-mobile-board-list] [data-mobile-list-pane]", (all) =>
+        all.map((pane) => ({ name: pane.getAttribute("data-mobile-list-pane"), animating: pane.getAnimations().length })))
+      assert.deepEqual(panes, [{ name: "projects", animating: 0 }], what)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    await settledOnReturn("a later visit to the tab replays nothing")
+    await open()
+    await page.tap(addRow)
+    await page.tap('[data-mobile-tab="queue"]')
+    await settledOnReturn("a swap cut short by leaving the tab leaves no pane behind")
+
     assert.deepEqual(asked.filter((procedure) => procedure === "projectPick"), [], "a finger never asks for the native panel")
     assert.deepEqual(errors, [], "no page errors")
   } finally {

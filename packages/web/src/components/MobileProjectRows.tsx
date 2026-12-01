@@ -1,5 +1,5 @@
 import { Check, Plus } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
@@ -70,14 +70,20 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
   const pane = (name: Pane, body: ReactNode) => {
     const role = panes.current === name ? "current" : panes.leaving === name ? "leaving" : null
     if (!role) return null
+    // Its own animation only: the rows inside it animate too (the add row's +), and theirs bubble here.
+    const settle = (event: React.AnimationEvent) => {
+      if (event.target !== event.currentTarget) return
+      if (role === "leaving") panes.left()
+      else panes.arrived()
+    }
     return (
       <div
         key={name}
         data-mobile-list-pane={name}
         inert={role === "leaving"}
         aria-hidden={role === "leaving" || undefined}
-        onAnimationEnd={(event) => { if (role === "leaving" && event.target === event.currentTarget) panes.left() }}
-        className={role === "leaving" ? "frizz-list-pane-out pointer-events-none absolute inset-x-0 top-0" : panes.swapped ? "frizz-list-pane-in" : ""}
+        onAnimationEnd={settle}
+        className={role === "leaving" ? "frizz-list-pane-out pointer-events-none absolute inset-x-0 top-0" : panes.arriving ? "frizz-list-pane-in" : ""}
       >
         {body}
       </div>
@@ -134,21 +140,45 @@ const ADD_ROW_PX = 62
 const UNDER_HEADER = `calc(${UNDER_HEADER_PX}px + env(safe-area-inset-top))`
 const UNDER_ADD_ROW = `calc(${UNDER_HEADER_PX + ADD_ROW_PX}px + env(safe-area-inset-top))`
 
+/** Longest a swap's animations run (styles.css frizz-list-pane-in: 90ms delay + 260ms), and some slack. */
+const PANE_SWAP_MS = 400
+
 /**
- * Which pane the list draws, and the one leaving while the other arrives. `swapped` is false until the first
- * swap, so a list that just mounted is drawn still rather than rising into place on every visit. Without
- * motion nothing leaves: the cut is the transition.
+ * Which pane the list draws, the one leaving while the other arrives, and whether the current one is still
+ * arriving. A pane rises into place once per swap, never on mount: the board's Projects tab is `display:none`
+ * while another tab is open, and CSS restarts an animation when its element is shown again, so a class left
+ * on the pane would replay the rise on every visit to the tab. Without motion nothing leaves and nothing
+ * arrives: the cut is the transition.
+ *
+ * A swap settles on its animations' own ends, and by the clock too: a tab hidden mid-swap cancels them, which
+ * fires no `animationend` (and React has no handler for `animationcancel`), and a leaving pane left mounted
+ * would fade out over the list on the next visit.
  */
-function usePaneSwap(pane: Pane): { current: Pane; leaving: Pane | null; swapped: boolean; left: () => void } {
+function usePaneSwap(pane: Pane): { current: Pane; leaving: Pane | null; arriving: boolean; left: () => void; arrived: () => void } {
   const [current, setCurrent] = useState(pane)
   const [leaving, setLeaving] = useState<Pane | null>(null)
-  const [swapped, setSwapped] = useState(false)
+  const [arriving, setArriving] = useState(false)
   if (current !== pane) {
+    const motion = !prefersReducedMotion()
     setCurrent(pane)
-    setSwapped(true)
-    setLeaving(prefersReducedMotion() ? null : current)
+    setArriving(motion)
+    setLeaving(motion ? current : null)
   }
-  return { current: pane, leaving: leaving === pane ? null : leaving, swapped, left: () => setLeaving(null) }
+  useEffect(() => {
+    if (!arriving && leaving === null) return
+    const timer = setTimeout(() => {
+      setArriving(false)
+      setLeaving(null)
+    }, PANE_SWAP_MS)
+    return () => clearTimeout(timer)
+  }, [current, arriving, leaving])
+  return {
+    current: pane,
+    leaving: leaving === pane ? null : leaving,
+    arriving,
+    left: () => setLeaving(null),
+    arrived: () => setArriving(false),
+  }
 }
 
 /**
