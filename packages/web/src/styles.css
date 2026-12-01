@@ -868,34 +868,35 @@ a[href] {
   .frizz-loader-pen { stroke-dasharray: none; animation: frizz-loader-breathe 2.8s ease-in-out infinite; }
 }
 
-/* THE PHONE'S EMPTY PINNED TAB (PinnedEmpty.tsx). The card and the words come into focus as they arrive,
-   the way "All clear" does over the empty queue: a 10px rise, a slight growth and a blur that clears. Then
-   the demo plays once, from 0.45s, over 2.4s: a fingertip lands on the middle row and presses (14–46%),
-   the row darkens under it, and the pin springs onto the row (44–58%) as the fingertip lifts. Every
-   animation fills `both`, so the card rests on its last frame, the pin in place and the row's title inked
-   like a real one, until the tab is opened again and mounts it fresh. Reduced motion draws that last frame
-   at once and fades the words in. */
+/* THE PHONE'S EMPTY PINNED TAB (PinnedEmpty.tsx). WITHOUT `data-pinned-entrance` the card is drawn settled:
+   the pin on the middle row and that row's title inked like a real one. That is every return to the tab,
+   by the Queue aurora's rule. WITH it, the entrance plays once and fills `both`, so it ends on that same
+   frame: the card and the words come into focus the way "All clear" does over the empty queue (a 10px
+   rise, a slight growth and a blur that clears), then from 0.45s, over 2.4s, a fingertip lands on the
+   middle row and presses (14–46%), the row darkens under it, and the pin springs onto the row (44–58%) as
+   the fingertip lifts. Reduced motion keeps the settled frame and fades the words in. */
 /* The placeholder rows' ink: the muted ink thinned in place, NOT the `muted-20`/`muted-15` tokens, which
    light mode makes opaque grays (theme.css: its secondary ink is opaque for contrast) and which drew the
    ghost bars darker than the pinned row's inked title there. */
 .pinned-demo-ghost { background: color-mix(in oklab, var(--color-muted) 24%, transparent); }
 .pinned-demo-ghost-faint { background: color-mix(in oklab, var(--color-muted) 15%, transparent); }
-[data-pinned-empty] .pinned-demo,
-[data-pinned-empty-words] {
-  animation: pinned-empty-focus 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-[data-pinned-empty-words] { animation-delay: 0.06s; }
-[data-pinned-empty-words] + [data-pinned-empty-words] { animation-delay: 0.12s; }
+[data-pinned-demo-held] [data-pinned-demo-title] { background: color-mix(in oklab, var(--color-fg) 55%, transparent); }
 [data-pinned-demo-finger] {
   opacity: 0;
   background: color-mix(in oklab, var(--color-fg) 16%, transparent);
   box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--color-fg) 35%, transparent);
   pointer-events: none;
-  animation: pinned-demo-finger 2.4s cubic-bezier(0.4, 0, 0.2, 1) 0.45s both;
 }
-[data-pinned-demo-held] { animation: pinned-demo-held 2.4s ease 0.45s both; }
-[data-pinned-demo-held] [data-pinned-demo-title] { animation: pinned-demo-title 2.4s ease 0.45s both; }
-[data-pinned-demo-pin] { animation: pinned-demo-pin 2.4s cubic-bezier(0.34, 1.56, 0.64, 1) 0.45s both; }
+[data-pinned-entrance] .pinned-demo,
+[data-pinned-entrance] [data-pinned-empty-words] {
+  animation: pinned-empty-focus 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+[data-pinned-entrance] [data-pinned-empty-words] { animation-delay: 0.06s; }
+[data-pinned-entrance] [data-pinned-empty-words] + [data-pinned-empty-words] { animation-delay: 0.12s; }
+[data-pinned-entrance] [data-pinned-demo-finger] { animation: pinned-demo-finger 2.4s cubic-bezier(0.4, 0, 0.2, 1) 0.45s both; }
+[data-pinned-entrance] [data-pinned-demo-held] { animation: pinned-demo-held 2.4s ease 0.45s both; }
+[data-pinned-entrance] [data-pinned-demo-held] [data-pinned-demo-title] { animation: pinned-demo-title 2.4s ease 0.45s both; }
+[data-pinned-entrance] [data-pinned-demo-pin] { animation: pinned-demo-pin 2.4s cubic-bezier(0.34, 1.56, 0.64, 1) 0.45s both; }
 @keyframes pinned-empty-focus { from { opacity: 0; transform: translateY(10px) scale(0.96); filter: blur(6px); } }
 @keyframes pinned-demo-finger {
   0% { opacity: 0; transform: scale(1.35); }
@@ -918,12 +919,12 @@ a[href] {
 }
 @keyframes pinned-empty-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  [data-pinned-empty] .pinned-demo,
-  [data-pinned-empty-words] { animation-name: pinned-empty-fade; }
-  [data-pinned-demo-finger],
-  [data-pinned-demo-held] { animation: none; }
-  [data-pinned-demo-held] [data-pinned-demo-title] { animation: none; background: color-mix(in oklab, var(--color-fg) 55%, transparent); }
-  [data-pinned-demo-pin] { animation: none; }
+  [data-pinned-entrance] .pinned-demo,
+  [data-pinned-entrance] [data-pinned-empty-words] { animation-name: pinned-empty-fade; }
+  [data-pinned-entrance] [data-pinned-demo-finger],
+  [data-pinned-entrance] [data-pinned-demo-held],
+  [data-pinned-entrance] [data-pinned-demo-held] [data-pinned-demo-title],
+  [data-pinned-entrance] [data-pinned-demo-pin] { animation: none; }
 }
 
 /* Radix popover/dropdown/dialog enter animations. Kept subtle — a short fade + tiny rise. */

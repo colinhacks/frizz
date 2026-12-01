@@ -24,7 +24,7 @@ import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
-import { PinnedEmpty } from "./PinnedEmpty.tsx"
+import { forgoPinnedEntrance, PinnedEmpty } from "./PinnedEmpty.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
@@ -569,6 +569,11 @@ export function MobileBoard() {
   const projectsAsks = asksElsewhere(registry.data, projectCounts.data, scope)
 
   const statusView = snap.view.startsWith("status:") ? snap.view.slice(7) : null
+  // A page that opens on another tab or a status list has no Pinned entrance to play later (PinnedEmpty).
+  const openedOnPinned = useRef(tab === "pinned" && !statusView).current
+  useEffect(() => {
+    if (!openedOnPinned) forgoPinnedEntrance()
+  }, [openedOnPinned])
   // `/status/archived` is the Working tab's Done row: every Done thread, drawn as a phone list. Any
   // other status is a desktop list the phone has no tab for, drawn as the workpane draws it.
   const allDone = statusView === "archived"
@@ -599,6 +604,14 @@ export function MobileBoard() {
 
   const workingRows = useMemo(() => [...lists.running, ...lists.snoozed], [lists.running, lists.snoozed])
   const rows = allDone ? lists.done : tab === "queue" ? lists.queue : tab === "working" ? workingRows : tab === "pinned" ? lists.pinned : null
+  // Whether the Pinned tab drew rows last render: an empty shelf mounted right after them emptied while the
+  // reader watched, which is the one later reason for its entrance to play (PinnedEmpty).
+  const onPinned = tab === "pinned" && !statusView
+  const pinnedHadRows = useRef(false)
+  const pinnedEmptiedHere = onPinned && pinnedHadRows.current
+  useEffect(() => {
+    pinnedHadRows.current = onPinned && lists.pinned.length > 0
+  })
 
   // A ROW ARRIVING, MOVING OR CHANGING HEIGHT ABOVE THE READER NEVER MOVES THEM (lib/readerPin). A thread
   // that rests can move into the Queue, and iOS Safari has no scroll anchoring at all, so the list holds
@@ -805,7 +818,7 @@ export function MobileBoard() {
         ) : rows && rows.length > 0 ? (
           <div><ThreadRows rows={rows} list={tab === "pinned" ? "pinned" : "queue"} rowProps={rowProps} /></div>
         ) : tab === "pinned" ? (
-          <PinnedEmpty />
+          <PinnedEmpty emptiedHere={pinnedEmptiedHere} />
         ) : (
           <EmptyBand label="Nothing in the queue." />
         )}

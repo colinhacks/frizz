@@ -1,4 +1,14 @@
+import { useRef } from "react"
 import { Pin } from "lucide-react"
+
+// The page's one unprompted entrance: the first mount, if the page landed on the Pinned tab. MobileBoard
+// forgoes it when the page lands anywhere else, and the first mount spends it either way.
+let entrancePending = true
+
+/** The page did not land on the Pinned tab, so the first time it is opened is not an arrival. */
+export function forgoPinnedEntrance(): void {
+  entrancePending = false
+}
 
 /** The ghost rows' bar widths, as a share of the row: title, then second line. */
 const GHOST_ROWS = [
@@ -19,18 +29,31 @@ const HELD_ROW = 1
  * never seen. A card of three placeholder rows plays it: a fingertip holds the middle row, the row darkens
  * under it, and a pin lands on it.
  *
- * IT PLAYS ONCE PER VISIT and rests on its last frame, the pin in place, so nothing loops in the corner of
- * the eye; opening the tab again mounts it again. Reduced motion draws that last frame and fades the words
- * in. The motion is styles.css § The phone's empty Pinned tab.
+ * IT PLAYS ONLY FOR A REASON, by the Queue aurora's rule (QueueAurora, 2026-12-01): when the page loads
+ * onto the Pinned tab, and when the shelf empties while the tab is open (`emptiedHere`, the last thread
+ * unpinned). Any other mount, a return from another tab or from a thread's own page, draws the last frame
+ * already settled, the pin in place: playing it again built up to a change that had not happened. The
+ * settled frame still shows the gesture's outcome, which is what a returning reader needs. Reduced motion
+ * draws that frame too, and fades the words in when it would have played. The motion is styles.css § The
+ * phone's empty Pinned tab.
  *
  * THE HEADING IS SET LIKE THE QUEUE'S "All clear" (QueueAurora), so the two empty tabs read as one family,
  * and the block stands where the board's loader does (the 96px lift every empty band takes). The Queue's
  * aurora stays the louder of the two: a shelf that is empty is mostly a first visit, a queue that is empty
  * is the goal. The words are the Console's too: its Pinned tab is the same list across every project.
  */
-export function PinnedEmpty() {
+export function PinnedEmpty({ emptiedHere = false }: {
+  /** The tab was showing pinned rows a moment ago, and the last one just left. */
+  emptiedHere?: boolean
+}) {
+  // Read once, at mount, and held in a ref, so a later render cannot start the entrance over.
+  const entranceRef = useRef<boolean | null>(null)
+  if (entranceRef.current === null) {
+    entranceRef.current = emptiedHere || entrancePending
+    entrancePending = false
+  }
   return (
-    <div data-pinned-empty className="flex flex-1 flex-col items-center justify-center px-10 pb-24 text-center">
+    <div data-pinned-empty data-pinned-entrance={entranceRef.current || undefined} className="flex flex-1 flex-col items-center justify-center px-10 pb-24 text-center">
       <div aria-hidden className="pinned-demo mb-[26px] w-[236px] overflow-hidden rounded-xl border border-border bg-panel">
         {GHOST_ROWS.map(([title, line], i) => (
           <div
