@@ -40,7 +40,7 @@ function modelParts(model: string): Pick<SubAgentProfileParts, "model" | "editio
 //   Codex:  explorer gpt-5.6-terra/high
 //   either: general-purpose claude-opus-5-5/high — a foreign agent type keeps its name and gains the pair
 // A Claude model half is the canonical wire id whenever the dispatch record states the edition, so a
-// child reads "opus 5.5 › high" as its parent's composer reads "Opus 5.5 › high".
+// child reads "opus 5.5 › High" as its parent's composer reads "Opus 5.5 › High".
 function cellParts(raw: string): SubAgentProfileParts {
   if (raw.startsWith("frizz:")) {
     const routed = raw.slice("frizz:".length).replace(/^frizz-/, "")

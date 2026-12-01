@@ -295,7 +295,7 @@ export function MobileModelSheet({
 }
 
 /**
- * The phone's model chip ("Opus 5.5 · high ⌄") and the sheet behind it. Takes the grid selector's own
+ * The phone's model chip ("Opus 5.5 · High ⌄") and the sheet behind it. Takes the grid selector's own
  * props, so every surface that renders a ProfileGridSelector gets the phone picker from the same call.
  */
 export function PhoneProfileSelector({

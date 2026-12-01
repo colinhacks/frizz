@@ -506,7 +506,7 @@ function RenameView({ thread, back, dismiss }: { thread: ThreadView; back: () =>
 
 // ── shared pieces ─────────────────────────────────────────────────────────────────────────────────
 
-/** `Opus 5 · high` — the composer chip's reading, in running text. Reads the composer's own cached
+/** `Opus 5 · High` — the composer chip's reading, in running text. Reads the composer's own cached
  *  profile query, so it names the same edition the chip does (a running thread's actual model, via
  *  `runningModelLabel`, not whatever its family resolves to now). */
 export function useModelEffortLabel(thread: ThreadView | undefined): string | null {

@@ -4,7 +4,7 @@ import { ageSpan } from "./activityTime.ts"
 import { formatRuntimeElapsed } from "./durationLabels.ts"
 
 // THE PHONE THREAD HEADER'S SUBTITLE, as data: what the thread is doing, then how long it has been
-// doing it, then what it runs on — `Needs you · 13h · Opus 5 · high`. The state word comes FIRST
+// doing it, then what it runs on — `Needs you · 13h · Opus 5 · High`. The state word comes FIRST
 // because it is the question a phone reader opens a thread to answer, and the accent on it means what
 // the accent means everywhere else in the app: this is waiting on you, and nothing else earns it.
 //

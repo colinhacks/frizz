@@ -1011,7 +1011,7 @@ export function liveAgents(thread: Pick<ThreadView, "subAgents">) {
 
 export function AgentRow({ agent, slug, now, onDismiss }: { agent: ThreadView["subAgents"][number]; slug: string; now: number; onDismiss?: () => void }) {
   const elapsed = compactElapsedSince(agent.startedAt, now)
-  // The profile in the words every other surface names a child's runtime with ("opus 5.5 › high", edition
+  // The profile in the words every other surface names a child's runtime with ("opus 5.5 › High", edition
   // and all — lib/subAgentProfile.ts). It lives in the TOOLTIP, not the status (maintainer 2026-10-08: "I
   // don't think the model and effort is very important") — the status track is width the title needs,
   // and the elapsed time is the one reading on this row that changes.

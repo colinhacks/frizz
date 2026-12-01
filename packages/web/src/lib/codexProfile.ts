@@ -10,8 +10,8 @@ import type { ProfileGridGroup, ProfileGridOption } from "./profileGrid.ts"
 
 // The fold only pays for itself on a LONG list. An account whose Codex lists three models (GPT-6 Luna,
 // GPT-5.6 Terra, GPT-5.6 Luna) showed two and hid the third behind "Other models", which read as a
-// model gone missing rather than a list kept tidy. So a list of this many models or fewer is shown
-// whole, with no fold; above it, superseded versions fold as described above.
+// model gone missing rather than a list kept tidy. So a list of fewer than this many models is shown
+// whole, with no fold; at or above it, superseded versions fold as described above.
 export const CODEX_FOLD_MIN_MODELS = 7
 
 const CODEX_LINE_PATTERN = /^([a-z]+)-?(\d+(?:\.\d+)*)(?:-(.+))?$/i

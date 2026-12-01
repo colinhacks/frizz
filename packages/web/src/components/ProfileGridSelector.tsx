@@ -45,7 +45,7 @@ function ModelLabel({ label, edition }: { label: string; edition?: string }) {
 }
 
 // The trigger's readout: the model, its version in the same dim ink as the menu's model column, then the
-// effort — "Opus 5.5 › high" with the 5.5 grayed, in the dispatch composer and a running thread's alike.
+// effort — "Opus 5.5 › High" with the 5.5 grayed, in the dispatch composer and a running thread's alike.
 function TriggerLabel({ name, edition, effort }: ProfileGridDisplayParts) {
   return (
     <>
