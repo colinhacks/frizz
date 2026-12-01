@@ -6,6 +6,11 @@
 // settled that layer is, 0 with an ask waiting and 1 at rest, and a critically damped spring pulls it
 // toward its target. An ask that lands halfway through the entrance turns it around from wherever it is,
 // keeping its velocity, so a queue that flips in and out quickly never restarts or snaps.
+//
+// THE DRIFT SETTLES TO A STILL FRAME (2026-12-01). The empty queue is the state the app sits in most, and
+// a drift that never stops kept a phone's main thread about 20% busy at 4x CPU throttling (7.8ms a draw,
+// 26 draws a second) for as long as the tab stayed open. So the ribbons drift while the sky rises and for
+// a few seconds after, slow to a stop (`driftSpeed`), and the loop sleeps on the last frame.
 
 export interface Spring {
   level: number
@@ -25,6 +30,15 @@ export function stepSpring(s: Spring, target: number, dt: number): Spring {
   // The last 0.2% is invisible, and a critically damped tail would otherwise keep the loop awake for seconds.
   if (Math.abs(target - level) < 0.002 && Math.abs(velocity) < 0.01) return { level: target, velocity: 0 }
   return { level, velocity }
+}
+
+/** Full drift for DRIFT_HOLD_S once the sky has risen, then easing to a stop over DRIFT_EASE_S. */
+export const DRIFT_HOLD_S = 4
+export const DRIFT_EASE_S = 4
+
+/** How fast the ribbons drift, 0–1, `restedFor` seconds after every layer reached its rest at 1. */
+export function driftSpeed(restedFor: number): number {
+  return 1 - smoothstep(DRIFT_HOLD_S, DRIFT_HOLD_S + DRIFT_EASE_S, restedFor)
 }
 
 /** Hermite smoothstep of `x` between `a` and `b`. */
@@ -78,13 +92,20 @@ export function copyProgress(level: number): number {
   return smoothstep(0.05, 0.9, level)
 }
 
-type Rgb = readonly [number, number, number]
+export type Rgb = readonly [number, number, number]
 
-// Three ribbons, back to front. Dark adds light onto the night ('lighter'); light lays tinted mist over the
-// page, stronger and a shade deeper, because added light vanishes on a near-white canvas.
-const RIBBONS: Record<"dark" | "light", { colors: readonly Rgb[]; alpha: number; blend: GlobalCompositeOperation }> = {
-  dark: { colors: [[61, 220, 151], [54, 182, 201], [138, 108, 240]], alpha: 0.24, blend: "lighter" },
-  light: { colors: [[34, 168, 122], [44, 136, 190], [122, 92, 224]], alpha: 0.2, blend: "source-over" },
+/** `#rrggbb` (what a canvas normalizes an opaque `fillStyle` to) as its three channels; null for anything else. */
+export function hexRgb(color: string): Rgb | null {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color.trim())
+  return m ? [parseInt(m[1]!, 16), parseInt(m[2]!, 16), parseInt(m[3]!, 16)] : null
+}
+
+// The ribbons' colors are the theme's `--frizz-aurora-1…3` (theme.css), back to front. How they are laid
+// down is this file's: dark adds light onto the night ('lighter'); light lays tinted mist over the page,
+// stronger, because added light vanishes on a near-white canvas.
+const BLEND: Record<"dark" | "light", { alpha: number; blend: GlobalCompositeOperation }> = {
+  dark: { alpha: 0.24, blend: "lighter" },
+  light: { alpha: 0.2, blend: "source-over" },
 }
 
 /**
@@ -93,10 +114,10 @@ const RIBBONS: Record<"dark" | "light", { colors: readonly Rgb[]; alpha: number;
  * Each ribbon is a run of thin vertical strips that fade in just below its edge and out again, brighter in
  * slow-moving folds, which is what makes it read as curtains of light rather than stacked hills.
  */
-export function drawAurora(g: CanvasRenderingContext2D, width: number, height: number, t: number, levels: readonly number[], theme: "dark" | "light", still = false) {
+export function drawAurora(g: CanvasRenderingContext2D, width: number, height: number, t: number, levels: readonly number[], theme: "dark" | "light", colors: readonly Rgb[], still = false) {
   g.clearRect(0, 0, width, height)
   if (levels.every((level) => level < 0.002)) return
-  const { colors, alpha, blend } = RIBBONS[theme]
+  const { alpha, blend } = BLEND[theme]
   g.globalCompositeOperation = blend
   const step = 3
   colors.forEach((c, b) => {

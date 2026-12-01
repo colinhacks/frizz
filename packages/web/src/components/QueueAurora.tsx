@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
 import { useMediaQuery } from "../lib/mediaQuery.ts"
-import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, drawAurora, stepAurora } from "../lib/queueAurora.ts"
+import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, drawAurora, driftSpeed, hexRgb, stepAurora, type Rgb } from "../lib/queueAurora.ts"
 
 /** The canvas is drawn at half the CSS size and stretched: the aurora is soft anyway, and a phone at dpr 3
  *  then paints 1/36 of the pixels it would at full resolution. */
@@ -22,6 +22,17 @@ export function forgoAuroraEntrance(): void {
   entrancePending = false
 }
 
+/** The theme's three ribbon colors (`--frizz-aurora-1…3` in theme.css), read off the live page so a
+ *  theme switch repaints in the new palette. The canvas normalizes each token to `#rrggbb`. */
+function ribbonColors(el: Element, g: CanvasRenderingContext2D): Rgb[] {
+  const style = getComputedStyle(el)
+  return [1, 2, 3].map((i) => {
+    g.fillStyle = "#000000"
+    g.fillStyle = style.getPropertyValue(`--frizz-aurora-${i}`).trim() || "#000000"
+    return hexRgb(String(g.fillStyle)) ?? [0, 0, 0]
+  })
+}
+
 /**
  * The phone Queue tab's empty state (lib/queueAurora.ts): an aurora across the top of the list and
  * "All clear" under it, fading in when the queue empties and out when an ask arrives.
@@ -35,9 +46,13 @@ export function forgoAuroraEntrance(): void {
  * over it while it fades. It sits at `-z-10` inside the list, which is `isolate`, so it paints above the
  * page's own background and under every row (rows have no fill). Fixed to the viewport between the header
  * and the bar, and never catches a tap.
+ *
+ * ASLEEP WHILE `covered`: a thread drawer hides the whole board on a phone, and answering the last ask in
+ * one empties the queue under it. The loop stops without stepping, so the sky rises when the drawer goes.
  */
-export function QueueAurora({ empty, headerPx, barPx }: {
+export function QueueAurora({ empty, covered, headerPx, barPx }: {
   empty: boolean
+  covered: boolean
   headerPx: number
   barPx: number
 }) {
@@ -45,6 +60,8 @@ export function QueueAurora({ empty, headerPx, barPx }: {
   const copyRef = useRef<HTMLDivElement>(null)
   const targetRef = useRef(empty ? 1 : 0)
   targetRef.current = empty ? 1 : 0
+  const coveredRef = useRef(covered)
+  coveredRef.current = covered
   const theme = useSyncExternalStore(subscribeTheme, () => getThemeSnapshot().resolved, () => "dark" as const)
   const themeRef = useRef(theme)
   themeRef.current = theme
@@ -52,7 +69,7 @@ export function QueueAurora({ empty, headerPx, barPx }: {
   const still = useMediaQuery("(prefers-reduced-motion: reduce)")
   const stillRef = useRef(still)
   stillRef.current = still
-  const wakeRef = useRef<() => void>(() => {})
+  const wakeRef = useRef<(recolor?: boolean) => void>(() => {})
   // Read once, at mount: whether this mount draws the entrance, or starts where the queue already is. Held
   // in a ref, never recomputed, so a later render cannot write the words' opacity over the loop's.
   const startShownRef = useRef<boolean | null>(null)
@@ -83,25 +100,36 @@ export function QueueAurora({ empty, headerPx, barPx }: {
     const observer = new ResizeObserver(resize)
     observer.observe(canvas)
     resize()
+    let colors = ribbonColors(canvas, g)
 
     let aurora = auroraAtRest(startShown ? 1 : 0)
     let clock = 0
+    let restedFor = 0
     let last = 0
     let lastDrawn = -Infinity
     let frame = 0
     const tick = (now: number) => {
       frame = 0
+      if (coveredRef.current) {
+        last = 0
+        return
+      }
       const dt = last ? Math.min(0.05, (now - last) / 1000) : 0
       last = now
       const target = targetRef.current
       aurora = stepAurora(aurora, target, dt)
-      if (!stillRef.current) clock += dt
       const settled = auroraSettled(aurora)
-      // At rest the drift needs no more than 30fps; while the level moves, every frame is drawn.
-      if (!settled || now - lastDrawn >= DRIFT_FRAME_MS) {
+      restedFor = settled && target === 1 ? restedFor + dt : 0
+      const speed = stillRef.current ? 0 : driftSpeed(restedFor)
+      clock += dt * speed
+      // Asleep once it is gone, or once it rests on a still frame; `wake` starts it again.
+      const asleep = settled && (target === 0 || speed === 0)
+      // At rest the drift needs no more than 30fps; while the level moves, every frame is drawn, and so is
+      // the frame it falls asleep on.
+      if (!settled || asleep || now - lastDrawn >= DRIFT_FRAME_MS) {
         lastDrawn = now
         const levels = aurora.layers.map((l) => l.level)
-        drawAurora(g, width, height, clock, levels, themeRef.current, stillRef.current)
+        drawAurora(g, width, height, clock, levels, themeRef.current, colors, stillRef.current)
         const copy = copyRef.current
         if (copy) {
           // The words come into focus as they arrive: a rise, a slight growth and a blur that clears,
@@ -113,14 +141,14 @@ export function QueueAurora({ empty, headerPx, barPx }: {
           copy.style.filter = still || p > 0.995 ? "none" : `blur(${(1 - p) * 6}px)`
         }
       }
-      // Asleep once it is gone, or once it is at rest with nothing to drift; `wake` starts it again.
-      if (settled && (target === 0 || stillRef.current)) {
+      if (asleep) {
         last = 0
         return
       }
       frame = requestAnimationFrame(tick)
     }
-    const wake = () => {
+    const wake = (recolor = false) => {
+      if (recolor) colors = ribbonColors(canvas, g)
       if (!frame) frame = requestAnimationFrame(tick)
     }
     wakeRef.current = wake
@@ -132,8 +160,9 @@ export function QueueAurora({ empty, headerPx, barPx }: {
     }
   }, [])
 
-  // A change of target, theme or motion setting wakes a sleeping loop.
-  useEffect(() => wakeRef.current(), [empty, theme, still])
+  // A change of target, theme, motion setting or cover wakes a sleeping loop; a theme change repaints too.
+  useEffect(() => wakeRef.current(true), [theme])
+  useEffect(() => wakeRef.current(), [empty, still, covered])
 
   return (
     <div

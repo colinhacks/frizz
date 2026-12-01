@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, LAYERS, stepAurora, stepSpring, type AuroraState, type Spring } from "./queueAurora.ts"
+import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, DRIFT_EASE_S, DRIFT_HOLD_S, driftSpeed, hexRgb, LAYERS, stepAurora, stepSpring, type AuroraState, type Spring } from "./queueAurora.ts"
 
 const FRAME = 1 / 60
 
@@ -77,4 +77,17 @@ test("the words arrive over their own layer's rise", () => {
   assert.equal(copyProgress(0), 0)
   assert.equal(copyProgress(1), 1)
   assert.ok(copyProgress(0.5) > 0 && copyProgress(0.5) < 1)
+})
+
+test("the drift slows to a stop after the sky has risen, so the loop can sleep on a still frame", () => {
+  assert.equal(driftSpeed(0), 1)
+  assert.equal(driftSpeed(DRIFT_HOLD_S), 1)
+  const mid = driftSpeed(DRIFT_HOLD_S + DRIFT_EASE_S / 2)
+  assert.ok(mid > 0 && mid < 1, `easing: ${mid}`)
+  assert.equal(driftSpeed(DRIFT_HOLD_S + DRIFT_EASE_S), 0)
+})
+
+test("the ribbon colors parse from the canvas's normalized #rrggbb", () => {
+  assert.deepEqual(hexRgb("#3ddc97"), [61, 220, 151])
+  assert.equal(hexRgb("rgba(0, 0, 0, 0)"), null)
 })

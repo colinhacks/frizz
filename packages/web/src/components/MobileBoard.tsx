@@ -964,7 +964,12 @@ export function MobileBoard() {
         }}
       >
         {onQueue ? (
-          <QueueAurora empty={queueShownEmpty} headerPx={HEADER_PX} barPx={BAR_PX} />
+          <QueueAurora
+            empty={queueShownEmpty}
+            covered={snap.drawers.some((d) => !d.closing)}
+            headerPx={HEADER_PX}
+            barPx={BAR_PX}
+          />
         ) : null}
         {/* Mounted from its first visit on, like the desktop rail in RootLayout: hiding it instead of tearing
             it down keeps every project square and its decoded icon in the DOM as you move between Queue,
