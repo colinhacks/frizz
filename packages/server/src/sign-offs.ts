@@ -58,14 +58,20 @@
 // properly", then "Find any related/similar bugs. This is not acceptable"):
 //   • A QUIET PARK THAT ANSWERS THE HUMAN, OR SAYS AS MUCH AS A WRITE-UP. The contract asks for the fence
 //     alone, and 6,369 of 7,896 quiet parks are. Of the 1,527 that carry words, the ones that matter are the
-//     worker's REPLY — the first rest after the human came in: a reply to "I feel like you've lost the plot"
-//     parked `status: working` on a sub-agent and folded under "Spawning the Fable reviewer now." — and the
-//     230 of 400 characters or more ("Yes, deploy 3 is ready…"), the line the afterword rule measured a
-//     write-up by. The rest are the one-liners a wake with nothing new gets ("That review is my own reply
-//     to Pullfrog.", "No findings. Waiting on CI."), and keeping each in view would line a babysitting
-//     stretch with them again. A kept quiet park still signs nothing off: it does not queue, the afterword
-//     rule does not reach past it (169 of the 173 lines it would have kept were status lines), and as the
-//     answer to a reminder it still takes the bare rest back.
+//     worker's REPLY — the first rest after the human came in: a reply to "I feel like you've lost the
+//     plot" parked `status: working` on a sub-agent and folded under "Spawning the Fable reviewer now." —
+//     and the 230 of 400 characters or more ("Yes, deploy 3 is ready…"), the line the afterword rule
+//     measured a write-up by. The rest are the one-liners a wake with nothing new gets ("That review is my
+//     own reply to Pullfrog.", "No findings. Waiting on CI."), and keeping each in view would line a
+//     babysitting stretch with them again. A kept quiet park still signs nothing off: it does not queue,
+//     the afterword rule does not reach past it (169 of the 173 lines it would have kept were status
+//     lines), and as the answer to a reminder it still takes the bare rest back.
+//     …AND THE NOTE ON A `status: working` REST (2026-11-28, colinhacks/frizz#92). The contract now lets
+//     a working rest carry a short note, a slice that landed or a call made on the way, where it used to
+//     send any words to `needs_input` and queue a thread whose own work was still running. That note is
+//     written for whoever opens the thread, so it is kept at any length. A `status: watching` park keeps
+//     the rule above, so a babysitting stretch's one-liners still fold, and so does a status line written
+//     as the answer to the sign-off reminder.
 //   • A HANDOFF WRITTEN MID-TURN. The contract tells a worker to ask the moment it finds a question and keep
 //     working, so a message that asks one — or ends on a ```done or a non-quiet ```awaiting — is often not
 //     the message its turn rests on. Unmarked, it folded, and where the turn then parked quietly the stretch
@@ -116,6 +122,12 @@ export function readRestMessage(m: Pick<TranscriptMessage, "text"> | undefined):
   if (fence.kind === "done") return "signOff"
   const status = awaitingStatus(fence.hints)
   return status === "working" || status === "watching" ? "quiet" : "signOff"
+}
+
+function isWorkingPark(m: Pick<TranscriptMessage, "text"> | undefined): boolean {
+  if (!m) return false
+  const fence = parseSignalFence(m.text)
+  return fence?.kind === "awaiting" && awaitingStatus(fence.hints) === "working"
 }
 
 // The message a turn RESTED ON: the newest agent prose before its `rest` divider, stepping over dividers,
@@ -227,8 +239,10 @@ export function readRests(messages: readonly TranscriptMessage[]): Rest[] {
     if (reading === "signOff" && !stands) standing = at >= 0 ? fenceOf(messages[at]) : undefined
     const marked = stands ? -1 : at >= 0 ? at : registered
     const writeUp = marked >= 0 ? writeUpBefore(messages, turnStart, marked) : -1
+    const prevNudged = rests.at(-1)?.nudged === true
     const said = reading === "quiet" && at >= 0 ? wordsSaid(messages[at].text) : 0
-    const says = said > 0 && (answering || said >= WRITE_UP_CHARS)
+    const working = reading === "quiet" && at >= 0 && isWorkingPark(messages[at])
+    const says = said > 0 && (answering || said >= WRITE_UP_CHARS || (working && !prevNudged))
     rests.push({ at: marked, writeUp, reading, nudged: nudgedAfter(messages, r), says, midTurn })
     answering = false
     turnStart = r + 1

@@ -4,7 +4,7 @@ import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import { AlertTriangle, ArrowDown, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
-import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, stepsReportOf } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
 import { useBackgroundShellLines, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
@@ -3056,8 +3056,9 @@ function useForegroundRunning(status: ToolStatus | undefined, backgroundState: T
     if (!pending || running) return
     const started = startedAt ? Date.parse(startedAt) : Number.NaN
     if (!Number.isFinite(started)) return
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(FOREGROUND_MARK_AFTER_MS - (Date.now() - started), 0))
-    return () => clearTimeout(timer)
+    // `runAt`, not a bare timer: one that woke a millisecond early stored a `now` just short of the mark,
+    // `running` stayed false, the deps did not change, and the mark never lit for that command.
+    return runAt(started + FOREGROUND_MARK_AFTER_MS, () => setNow(Date.now()))
   }, [pending, running, startedAt])
   return running
 }
