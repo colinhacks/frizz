@@ -247,6 +247,8 @@ export function App() {
   // workpane then renders in its final place on the first frame instead of centering alone and jumping
   // when the sidebar mounts. Written back on every board so the mirror tracks the answer.
   const reserveSidebar = board === null && readSidebarMirror(mirrorKey)
+  // Before the first board, a thread URL waiting to be placed: the desktop draws the pane for it now (below).
+  const threadLanding = board === null && snap.view === "todos" && snap.routeThreadSlug !== null
   const hasBeenVisible = sidebarPresence.current.hasBeenVisible
   useEffect(() => {
     if (board !== null && !undecided) writeSidebarMirror(mirrorKey, hasBeenVisible)
@@ -317,8 +319,17 @@ export function App() {
           (lib/sidebarPresence): an empty keyframe while the live stream reconnects or catches up must not
           unmount the pane and the thread open in it. A brand-new project keeps its centered first-task
           view below. */}
-      {board && snap.view === "todos" && hasBeenVisible ? (
-        <PaneLayout sidebar={<ErrorBoundary label="the sidebar">{onConsole ? <ConsoleSidebar /> : <Sidebar />}</ErrorBoundary>} />
+      {/* A COLD LINK TO A THREAD lays the pane out before the board arrives, the sidebar's column held empty
+          (2026-12-01). The page's 96px loader stood at the window's center until then and the pane's 40px one
+          took over 20px to the right of it (170px, full screen beside the rail), so the mark shrank and moved
+          as the board landed. The pane draws the parked thread's column at once (ThreadPane.tsx), and its
+          loader is the only one, where the thread will stand. */}
+      {(board && snap.view === "todos" && hasBeenVisible) || threadLanding ? (
+        <PaneLayout
+          sidebar={board
+            ? <ErrorBoundary label="the sidebar">{onConsole ? <ConsoleSidebar /> : <Sidebar />}</ErrorBoundary>
+            : <aside aria-hidden className={onConsole ? CONSOLE_SIDEBAR_COLUMN_CLASS : SIDEBAR_COLUMN_CLASS} data-sidebar-reserved />}
+        />
       ) : (
       <div className={`${BOARD_PAIR_CLASS} min-h-screen`}>
         {/* A genuinely fresh project keeps its centered first-task view. Once this project has had a
@@ -360,7 +371,7 @@ export function App() {
           workpane until 2026-11-02, and a reload with the sidebar column reserved put it 269px right of
           centre at 1440px (187px at 1000px), and 64px low where the pair stacks, under the reserved
           column's top padding. */}
-      <FrizzLoaderExit show={!board} className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
+      <FrizzLoaderExit show={!board && !threadLanding} className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
         <FrizzLoader label="Loading project" />
       </FrizzLoaderExit>
         </>

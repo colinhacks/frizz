@@ -27,7 +27,7 @@ import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
-import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE } from "./FrizzLoader.tsx"
+import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, THREAD_LOADER_SIZE } from "./FrizzLoader.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, asksLabel, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
@@ -945,6 +945,9 @@ export function MobileBoard() {
   // The list waits on the board, so the mark stands in for it: every tab but Projects and a status view,
   // which wait on their own reads.
   const boardLoading = !board && !onProjects && !(statusView && !allDone)
+  // A page opened on a thread's address waits for the board under that thread's sheet, which covers the
+  // screen once the board lands. Read once, so the loader keeps its place through its fade-out.
+  const [landingOnThread] = useState(() => store.routeThreadSlug !== null)
   const arriving = useBoardArrival(!!board)
 
   return (
@@ -1117,13 +1120,16 @@ export function MobileBoard() {
 
       {/* THE BOARD'S LOADER (FrizzLoader), fixed between the header and the bar like the aurora, so it overlays
           the list rather than standing in it: it fades out over the rows arriving under it. Lifted by the same
-          48px as an empty list's line (EmptyBand), so the two sit at one height. */}
+          48px as an empty list's line (EmptyBand), so the two sit at one height.
+          ON A THREAD'S ADDRESS it is the thread's mark instead, at the screen's center (2026-12-01): the sheet
+          that opens when the board lands covers the screen and its loaders stand there at THREAD_LOADER_SIZE,
+          so the 64px mark between the bars shrank and dropped 44px as it handed over. */}
       <FrizzLoaderExit
         show={boardLoading}
-        className="pointer-events-none fixed inset-x-0 flex items-center justify-center pb-24"
-        style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
+        className={`pointer-events-none fixed inset-x-0 flex items-center justify-center ${landingOnThread ? "inset-y-0" : "pb-24"}`}
+        style={landingOnThread ? undefined : { top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
-        <FrizzLoader label="Loading project" size={PHONE_BOARD_LOADER_SIZE} />
+        <FrizzLoader label={landingOnThread ? "Loading thread" : "Loading project"} size={landingOnThread ? THREAD_LOADER_SIZE : PHONE_BOARD_LOADER_SIZE} />
       </FrizzLoaderExit>
 
       {/* THE BAR. Fixed to the bottom edge and never moved by a script: no scroll listener hides it, and
