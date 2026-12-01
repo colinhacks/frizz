@@ -3,10 +3,12 @@ import { ArrowUpRight, Check, ChevronDown } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 import type { ProjectCard } from "@frizz/shared"
-import { projectHref } from "../lib/base-path.ts"
+import { hasAllProjects } from "../lib/allProjects.ts"
+import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
-import { useProjectsList } from "../lib/projectsQueries.ts"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
+import { AllProjectsFolder } from "./MobileProjectRows.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { useCurrentProject, useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
 
@@ -81,6 +83,7 @@ function CrumbMenu({
   actions?: ProjectActions
 }) {
   const list = useProjectsList()
+  const counts = useProjectCounts()
   const projects = (list.data ?? []).filter((project) => !project.stale)
   const current = currentSlug ? list.data?.find((project) => project.slug === currentSlug) : undefined
   const label = current?.name ?? name
@@ -127,6 +130,20 @@ function CrumbMenu({
           // which left the rows 7px further from the right edge than the left. ConsoleProjectChip.tsx has the same.
           className={`${OPAQUE_PORTAL_SURFACE_CLASS} max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] min-w-[200px] max-w-[280px] scrollbar-none rounded-lg p-1.5 [overflow-y:auto]`}
         >
+          {/* The way to the Console from a board with no rail: the grid's All projects tile, and the rail's
+              square, as this menu's first row (ProjectRail.tsx RailAllProjects). Never checked, since the
+              Console draws no crumb. */}
+          {hasAllProjects(list.data) && (
+            <>
+              <RadixDropdown.Item asChild>
+                <Link to={CONSOLE_PATH} data-project-crumb-console="" className={`${ROW} text-fg`}>
+                  <AllProjectsFolder projects={list.data ?? []} counts={counts.data} size={16} />
+                  <span className="min-w-0 flex-1 truncate">{CONSOLE_LABEL}</span>
+                </Link>
+              </RadixDropdown.Item>
+              <RadixDropdown.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
+            </>
+          )}
           {projects.map((project) => (
             <RadixDropdown.Item key={project.id} asChild>
               <Link to={projectHref(project.slug)} data-project-crumb-option={project.slug} className={`${ROW} text-fg`}>

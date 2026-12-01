@@ -25,6 +25,7 @@ import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
+import { hasAllProjects } from "../lib/allProjects.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { cellShift, edgeScrollVelocity, moveItem, nearestCell, rowNeighbour, type CellSlot } from "../lib/railReorder.ts"
@@ -324,8 +325,8 @@ const FOLDER_GAP = 6
  * the tile badge's own rule, so it reads as the total of what the eye has just added up. The line counted
  * the queue alone; the tooltip still splits the two.
  *
- * Drawn only with two projects or more: with one, the Console is that project's board again. No ⋯ menu,
- * since there is nothing to rename or delete, so the name is centred on its own.
+ * Drawn only with two open projects or more (lib/allProjects.ts): with one, the Console is that project's
+ * board again. No ⋯ menu, since there is nothing to rename or delete, so the name is centred on its own.
  */
 function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[]; counts: Record<string, ProjectRailCounts> | undefined }) {
   let queued = 0
@@ -743,7 +744,7 @@ export function ProjectGrid() {
               style={{ gridTemplateColumns: `repeat(auto-fit, ${TILE_PX}px)` }}
             >
               {addProject ? <AddTile add={addProject} /> : null}
-              {projects.length > 1 ? <AllProjectsTile projects={projects} counts={counts.data} /> : null}
+              {hasAllProjects(projects) ? <AllProjectsTile projects={projects} counts={counts.data} /> : null}
               {reorder.pinned.map((project) => (
                 <ProjectTile key={project.id} project={project} counts={counts.data?.[project.id]} home={home} pinned />
               ))}

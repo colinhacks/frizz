@@ -9,7 +9,8 @@ import { rpc } from "../api/rpc.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { useBoardLoaded, useBoardThreads } from "../hooks.ts"
 import { showToast, store } from "../store.ts"
-import { projectHref, projectSlug } from "../lib/base-path.ts"
+import { hasAllProjects } from "../lib/allProjects.ts"
+import { CONSOLE_LABEL, CONSOLE_PATH, isConsolePath, projectHref, projectSlug } from "../lib/base-path.ts"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
 import {
@@ -30,7 +31,7 @@ import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railReorder.ts"
 import { useAddProject } from "./AddProjectDialog.tsx"
-import { homeDirOf } from "./MobileProjectRows.tsx"
+import { AllProjectsFolder, homeDirOf } from "./MobileProjectRows.tsx"
 import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./ProjectActions.tsx"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
@@ -372,6 +373,58 @@ function QueueBadge({ count, className, ...data }: { count: number; className: s
           ink, so the browser centres it with nothing to re-measure when the type scale moves. */}
       <span style={{ textBox: "trim-both cap alphabetic" } as CSSProperties}>{count}</span>
     </span>
+  )
+}
+
+/**
+ * THE RAIL'S WAY TO THE CONSOLE: the grid's All projects tile (ProjectGrid.tsx AllProjectsTile) as the
+ * band's first square, the same folder of the busiest projects' icons. Until 2026-12-01 the grid's tile
+ * was a desktop's only way there, so from a board the Console was the house and then the tile.
+ *
+ * It wears a square's furniture and a square's rules, so it reads as one of them: the pill on the
+ * Console, the 75% rest, the lift on hover, and the queue badge, here the sum of the squares' badges
+ * below it, with the running count in the tooltip. It is not a project, so it takes no ⌘ chord, no
+ * menu and no drag, and it is drawn only while there are two open projects for it to gather
+ * (lib/allProjects.ts).
+ */
+function RailAllProjects({ projects, counts, current }: {
+  projects: readonly ProjectCard[]
+  counts: Record<string, ProjectRailCounts>
+  current: boolean
+}) {
+  let queued = 0
+  let running = 0
+  for (const c of Object.values(counts)) {
+    queued += c.queued
+    running += c.running
+  }
+  const split = railCountsLabel(queued, running)
+  return (
+    <Tooltip side="right" label={split ? `${CONSOLE_LABEL} — ${split}` : CONSOLE_LABEL}>
+      <Link
+        to={CONSOLE_PATH}
+        aria-label={CONSOLE_LABEL}
+        aria-current={current ? "page" : undefined}
+        data-rail-console=""
+        onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
+        className={`group relative flex h-10 w-full shrink-0 items-center justify-center outline-none ${RAIL_HIT_SQUARE}`}
+      >
+        <span
+          aria-hidden
+          className={`absolute left-0 w-[3px] rounded-r-full bg-fg transition-all duration-150 ${
+            current ? "h-7 opacity-100" : "h-2.5 opacity-0 group-hover:opacity-60"
+          }`}
+        />
+        <span
+          className={`rounded-[30%] transition-[transform,opacity] duration-150 group-hover:scale-[1.06] group-focus-visible:ring-1 group-focus-visible:ring-focus-ink-60 ${
+            current ? "" : "opacity-75 group-hover:opacity-100"
+          }`}
+        >
+          <AllProjectsFolder projects={projects} counts={counts} size={SQUARE} />
+        </span>
+        {queued ? <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" /> : null}
+      </Link>
+    </Tooltip>
   )
 }
 
@@ -721,6 +774,14 @@ export function ProjectRail() {
   const movable = drag?.list ?? optimistic ?? movableData
   const projects = [...pinned, ...movable]
   const countsFor = useRailCounts(current, projects)
+  // Each square's own counts, the board's live one included, so the All projects square's badge is the
+  // sum of the badges drawn under it.
+  const allCounts = hasAllProjects(data)
+    ? Object.fromEntries(projects.flatMap((project) => {
+      const counts = countsFor(project)
+      return counts ? [[project.id, counts] as const] : []
+    }))
+    : null
   // ⌘1–⌘9 count down the squares as drawn (lib/projectRail.ts railOrder), so each of the first nine says its
   // chord in its tooltip — in an app window only, where the chord is Frizz's (lib/shortcuts.ts).
   const keys = useShortcutContext()
@@ -898,6 +959,7 @@ export function ProjectRail() {
         // house's to hit, not a square's (lib/railControls.ts RAIL_HIT_HEAD).
         className="frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pb-1.5"
       >
+        {allCounts ? <RailAllProjects projects={projects} counts={allCounts} current={isConsolePath(here.pathname)} /> : null}
         {pinned.map((project, index) => (
           <RailLink
             key={project.id}
