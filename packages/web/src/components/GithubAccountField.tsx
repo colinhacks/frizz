@@ -25,8 +25,10 @@ export const GITHUB_ACCOUNT_KEY = ["githubAccount"] as const
 
 // The "opens elsewhere" arrow after the login: 0.85em of the name's size, muted. ArrowUpRight's ink is the
 // middle 10 of its 24 units, centered, so a box `self-baseline` lifted by half its height less half a cap
-// centers the ink on the name's capitals in any font and size (CLAUDE.md, the cap-band correction).
-const EXTERNAL_MARK = "size-[0.85em] shrink-0 self-baseline translate-y-[calc(0.425em_-_0.5cap)] text-muted"
+// centers the ink on the name's capitals in any font and size (CLAUDE.md, the cap-band correction). The
+// box's empty left side is 7 of its 24 units, 0.25em here, so pulling it in by that leaves the gap-1's 4px of
+// ink between name and arrow (measured 7.84px without it at 15.5px, 4.0 with it).
+const EXTERNAL_MARK = "-ml-[0.25em] size-[0.85em] shrink-0 self-baseline translate-y-[calc(0.425em_-_0.5cap)] text-muted"
 
 /** The sign-in's state and its three moves, for this row and the picker's sheet (GithubSignInSheet.tsx). */
 export function useGithubSignIn({ autoStart = false }: { autoStart?: boolean } = {}) {
