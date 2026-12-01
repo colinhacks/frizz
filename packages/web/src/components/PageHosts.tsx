@@ -16,7 +16,7 @@ export function PageHosts() {
   // (lib/touchPanGuard). One document listener, armed only while a text box has the focus.
   useKeyboardPanGuard()
   // A drag in from the screen's edge is the browser's Back, and a phone surface's scroll lock must not
-  // cancel it (lib/edgeSwipe). One passive window listener.
+  // cancel it (lib/edgeSwipe). Passive window capture listeners.
   useEdgeSwipePassThrough()
   return (
     <>

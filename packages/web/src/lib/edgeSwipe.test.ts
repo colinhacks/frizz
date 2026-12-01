@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { claimsSidewaysDrag, EDGE_PX, isEdgeSwipe } from "./edgeSwipe.ts"
+import { claimsSidewaysDrag, EDGE_PX, edgeSwipeTracker, isEdgeSwipe } from "./edgeSwipe.ts"
 
 const WIDTH = 390
 
@@ -35,4 +35,32 @@ test("an element that lets the browser pan sideways claims nothing", () => {
   for (const value of ["auto", "manipulation", "pan-x", "pan-x pan-y", "pan-left", "pan-right pinch-zoom", ""]) {
     assert.equal(claimsSidewaysDrag(value), false, value)
   }
+})
+
+test("a drag is kept from the page only while it still reads as the swipe, and never taken back", () => {
+  const drag = edgeSwipeTracker()
+  drag.start(3, 400, WIDTH, 1)
+  assert.equal(drag.move(3, 400, 1), false, "no movement yet")
+  assert.equal(drag.move(5, 400, 1), true, "a first pixel inward")
+  assert.equal(drag.move(30, 410, 1), true)
+  assert.equal(drag.move(34, 460, 1), false, "it turned down: the page's from here")
+  assert.equal(drag.move(80, 462, 1), false, "and it stays the page's")
+})
+
+test("a drag that does not start at an edge, or with one finger, is the page's throughout", () => {
+  const drag = edgeSwipeTracker()
+  drag.start(WIDTH / 2, 400, WIDTH, 1)
+  assert.equal(drag.move(WIDTH / 2 + 40, 400, 1), false)
+  drag.start(3, 400, WIDTH, 2)
+  assert.equal(drag.move(40, 400, 2), false, "a pinch that starts at the edge")
+  drag.start(3, 400, WIDTH, 1)
+  assert.equal(drag.move(40, 400, 2), false, "a second finger lands mid-swipe")
+  assert.equal(drag.move(60, 400, 1), false)
+})
+
+test("a lifted finger ends the drag", () => {
+  const drag = edgeSwipeTracker()
+  drag.start(3, 400, WIDTH, 1)
+  drag.end(0)
+  assert.equal(drag.move(40, 400, 1), false)
 })
