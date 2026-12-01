@@ -24,7 +24,7 @@ The injected block names your mode.
   keyward --reason "<what this command is for, in a sentence>" -- gh issue view 123 -R OWNER/REPO --comments
   ```
 
-  `gh` must be the first word after `--`: Keyward reads only that word, so `keyward -- npx gh …` is not recognised. The reason is shown on the human's Touch ID sheet, so write what they need to recognise the job; a run without `--reason` is refused before anything is asked. Otherwise the exit code is gh's own.
+  `gh` must be the first word after `--`: Keyward reads only that word, so `keyward -- npx gh …` is not recognized. The reason is shown on the human's Touch ID sheet, so write what they need to recognize the job; a run without `--reason` is refused before anything is asked. Otherwise the exit code is gh's own.
 
 ### Reads and writes in read-only mode
 
