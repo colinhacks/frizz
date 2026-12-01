@@ -227,7 +227,7 @@ const SNOOZE_OPTIONS = SNOOZE_PRESETS.map((p) => ({ value: p.value, label: p.kin
 // on it, as the snooze row opens its list from anywhere, and the GitHub row opens the account. The phone's
 // rows are 52px tall, so the target is the row and never the 31px switch. A row with several choices
 // (Theme, Order) keeps them as separate targets.
-function SettingsBody({
+export function SettingsBody({
   phone,
   draft,
   update,

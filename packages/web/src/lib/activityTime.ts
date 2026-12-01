@@ -113,8 +113,8 @@ export function wallClock(ms: number, nowMs = Date.now()): string {
 }
 
 /** A limit's reset as a wall clock, so a limit that resets tomorrow afternoon cannot read as if it comes
- *  back this hour. Shared by the drawer's LimitPauseCard and the rail's limit mark, so the two name one
- *  instant alike. */
+ *  back this hour. Read through lib/stopReason by the drawer's LimitPauseCard, the rail's limit mark and
+ *  the phone row, so all three name one instant alike. */
 export function limitResumeClock(unixSeconds: number): string {
   return wallClock(unixSeconds * 1000)
 }

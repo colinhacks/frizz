@@ -17,8 +17,8 @@
 //
 // THE ROOT PIN IS THE SAME LOCK, ONE LEVEL IN. The phone's Settings sheet moves the page itself (it recedes
 // behind the sheet, lib/settingsSheetMotion), and a transform on the page needs `#root` pinned to the
-// viewport rather than the body, with its content lifted by the offset (`margin-top: -y` on its first
-// child). While that pin is held it owns the offset: everything here reads and moves the root's, whatever
+// viewport rather than the body, with its content lifted by the offset (`margin-top: -y` on the page,
+// the element routes.tsx marks `data-page-root`). While that pin is held it owns the offset: everything here reads and moves the root's, whatever
 // the body holds beneath it, and releasing it hands the offset down to the body lock if one is still held,
 // or to the window. It ran beside this module until 2026-12-01, where nothing here could see it: under it
 // the page read as unlocked at offset 0, App took no lock of its own (the pinned document had no scroll
@@ -80,8 +80,10 @@ export function pinPageRoot(): HTMLElement | null {
   if (rootPin || typeof document === "undefined") return null
   const root = document.getElementById("root")
   if (!root) return null
-  const child = root.firstElementChild as HTMLElement | null
-  const first = child?.style ? child : null
+  // The page is the element routes.tsx marks, never `#root`'s first child: with the project rail on,
+  // that is the rail's `display: contents` wrapper, which a margin does not move, so the board behind the
+  // sheet showed its top and closing landed the reader at the top every time (colinhacks/frizz#140).
+  const first = root.querySelector<HTMLElement>(":scope > [data-page-root]")
   const y = pageScrollY()
   rootPin = { root, first, y, rootStyle: root.getAttribute("style"), firstMargin: first?.style.marginTop ?? "" }
   Object.assign(root.style, { position: "fixed", inset: "0", overflow: "hidden" })

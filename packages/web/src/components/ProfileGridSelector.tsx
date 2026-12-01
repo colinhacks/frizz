@@ -14,6 +14,7 @@ import {
   profileGridListedOptions,
   profileGridMorePickEffort,
   profileGridResolveSelection,
+  profileGridSections,
   profileGridShownModel,
   profileGridSelectionFromKey,
   profileGridSelectionKey,
@@ -559,14 +560,8 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
   // a `data-chosen` variant, as the cell's is through `data-[state=checked]`: a plain `border-accent/70` loses
   // to the cell's own `border-transparent` and `text-muted`, and drew a dim olive box with grey text.
   const chosenAttr = chosen ? { "data-chosen": "" } : {}
-  const sections: { label: string; options: ProfileGridOption[] }[] = []
-  for (const candidate of listed) {
-    const label = candidate.section ?? ""
-    const section = sections.find((entry) => entry.label === label) ?? sections[sections.push({ label, options: [] }) - 1]!
-    section.options.push(candidate)
-  }
   // A provider heading only sorts a list of several: with one provider it would repeat the band's own.
-  const providerHeadings = sections.filter((section) => section.label).length > 1
+  const { sections, headed: providerHeadings } = profileGridSections(listed)
   const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
   const item = `relative flex w-full min-w-0 cursor-pointer select-none items-center gap-1.5 overflow-hidden rounded-md py-1 pl-2 pr-7 text-left text-muted outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[state=checked]:font-medium data-[state=checked]:text-fg ${typography}`
   const trigger = `profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} gap-[3px] data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:ring-1 data-[chosen]:ring-inset data-[chosen]:ring-accent/90`
@@ -670,13 +665,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
   const effort = active && active.efforts.includes(value?.effort ?? "") ? value?.effort ?? "" : ""
   const levels = Boolean(active && (active.efforts.length > 1 || active.efforts.some(Boolean)))
   const chosenAttr = active ? { "data-chosen": "" } : {}
-  const sections: { label: string; options: ProfileGridOption[] }[] = []
-  for (const candidate of options) {
-    const label = candidate.section ?? ""
-    const section = sections.find((entry) => entry.label === label) ?? sections[sections.push({ label, options: [] }) - 1]!
-    section.options.push(candidate)
-  }
-  const sectionHeadings = sections.filter((section) => section.label).length > 1
+  const { sections, headed: sectionHeadings } = profileGridSections(options)
   const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
   const item = `relative flex w-full min-w-0 cursor-pointer select-none items-center gap-1.5 overflow-hidden rounded-md py-1 pl-2 pr-7 text-left text-muted outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[state=checked]:font-medium data-[state=checked]:text-fg ${typography}`
   const trigger = `profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} gap-[3px] data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:ring-1 data-[chosen]:ring-inset data-[chosen]:ring-accent/90`
