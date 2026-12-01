@@ -31,7 +31,7 @@
 // accent ref, the corner glyph) with no hierarchy between them.
 import { Fragment, useId, useRef, useState, type ReactNode } from "react"
 import { AlarmClock, Bell, Bot, Github, Hourglass, MessageCircleOff, Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
+import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
@@ -95,6 +95,8 @@ export function FrizzWake({ steer: served, text, sourceId, at }: { steer?: Githu
   if (limit) return <LimitResumeDivider window={limit.window} sourceId={sourceId} at={at} />
   const switched = parseLimitModelSwitchWake(text)
   if (switched) return <LimitModelSwitchDivider capped={switched.capped} to={switched.to} sourceId={sourceId} at={at} />
+  const accountSwitch = parseLimitAccountSwitchWake(text)
+  if (accountSwitch) return <LimitAccountSwitchDivider window={accountSwitch.window} sourceId={sourceId} at={at} />
   const park = parseParkWake(text)
   if (park) return <ParkDivider wake={park} sourceId={sourceId} at={at} />
   const lapsed = parsePrWatchExpiredWake(text)
@@ -635,6 +637,26 @@ function LimitModelSwitchDivider({ capped, to, sourceId, at }: { capped: string;
         <span className={WAKE_DIVIDER_WIDE_ONLY}> limit — switched to </span>
         <span className={WAKE_DIVIDER_NARROW_ONLY}> → </span>
         {to}
+      </span>
+    </WakeDivider>
+  )
+}
+
+// The account helper's answer to a limit: the cap still stands on the account the thread hit it on, and
+// the operator's account helper moved the provider to another of their accounts. It names no account, as the steer names none
+// (the label is the helper's, often an email, and a transcript gets shared).
+//
+// NARROW, IT IS "Switched account" ALONE. At 420px "Weekly limit — switched account" clipped to
+// "WEEKLY LIMIT — SWITCH…" (measured 2026-12-02), losing the news. Which window it was is what the
+// pause card right above the line already says in full.
+function LimitAccountSwitchDivider({ window, sourceId, at }: { window: LimitWindow; sourceId?: string; at?: string }) {
+  const named = window === "weekly" ? "Weekly" : window === "session" ? "Session" : window === "model" ? "Model" : null
+  const label = `${named ? `${named} usage limit` : "Usage limit"} — switched account`
+  return (
+    <WakeDivider icon={Hourglass} sourceId={sourceId} marker="limit-account-switch" ariaLabel={label} at={at}>
+      <span className="min-w-0 truncate">
+        <span className={WAKE_DIVIDER_WIDE_ONLY}>{named ? `${named} usage limit` : "Usage limit"} — switched account</span>
+        <span className={WAKE_DIVIDER_NARROW_ONLY}>Switched account</span>
       </span>
     </WakeDivider>
   )
