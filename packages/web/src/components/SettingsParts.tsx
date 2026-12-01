@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react"
 import type { ReactNode } from "react"
+import { Switch } from "./ui/Switch.tsx"
 
 // THE PARTS EVERY SETTINGS ROW IS BUILT FROM, on the phone's sheet and in the desktop drawer alike
 // (2026-12-01 redesign). One anatomy for every setting: its name, a line saying what it does, and its
@@ -59,28 +60,9 @@ export function SettingsRow({
   )
 }
 
-/** On/off. Off is a neutral track, on the live green; the knob slides on the sheet's own curve. */
-export function SettingsSwitch({ checked, onChange, label, phone, disabled = false }: { checked: boolean; onChange: (on: boolean) => void; label: string; phone: boolean; disabled?: boolean }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative shrink-0 rounded-full outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-45 ${checked ? "bg-live" : "bg-border-strong"} ${
-        phone ? "h-[31px] w-[51px] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-['']" : "h-5 w-[34px]"
-      }`}
-    >
-      <span
-        aria-hidden
-        className={`absolute left-0.5 top-0.5 rounded-full bg-white shadow-[0_1px_3px_rgb(0_0_0/0.3)] transition-transform duration-[250ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${
-          phone ? `size-[27px] ${checked ? "translate-x-5" : ""}` : `size-4 ${checked ? "translate-x-3.5" : ""}`
-        }`}
-      />
-    </button>
-  )
+/** On/off: the app's one switch (ui/Switch) at the row's scale, centered on the name and the line under it. */
+export function SettingsSwitch({ phone, ...props }: { checked: boolean; onChange: (on: boolean) => void; label: string; phone: boolean; disabled?: boolean }) {
+  return <Switch {...props} size={phone ? "lg" : "md"} align="center" />
 }
 
 /**

@@ -100,7 +100,7 @@ export function SettingsDrawer({ offerUpdate = false }: {
   }
 
   // Turning notifications on requests browser permission if not yet decided; we keep the toggle
-  // truthful about the OS-level grant so a green switch can't imply notifications that won't fire.
+  // truthful about the OS-level grant so a switch that reads On can't imply notifications that won't fire.
   async function toggleNotifications(on: boolean) {
     if (!draft) return
     if (on && typeof Notification !== "undefined" && Notification.permission === "default") {
