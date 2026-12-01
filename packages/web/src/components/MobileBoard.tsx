@@ -408,11 +408,39 @@ function ThreadRows({ rows, list, rowProps }: { rows: readonly ThreadView[]; lis
   )
 }
 
+/**
+ * WHERE AN EMPTY LIST STANDS: fixed to the screen between the header and the bar, lifted 96px off its
+ * center, and never in the list's flow. Every empty state on the phone board draws here (EmptyBand,
+ * PinnedEmpty), and phonePageFits.guard.test.ts fails on one that centers itself in the list instead.
+ *
+ * A PHONE PAGE IS AS TALL AS WHAT IS IN IT, AND NO TALLER (2026-12-01). The board, its list and the page
+ * frame around them used to stretch to the screen (`min-height: 100dvh`, `100svh`, `100vh`) so an empty
+ * state could center in the list's leftover height. iOS 26 Safari resolves those units taller than what is
+ * on screen while its toolbar is expanded (WebKit bug 297779 has `100dvh` about 40px past it), so every
+ * list that fit had that much scroll of its own: a short Queue, the empty Pinned tab, a few projects
+ * (iPhone, 2026-12-01). Sizing the list to `svh` fixed one tab and not the next. Now nothing on a phone
+ * page takes a viewport height, so a list that fits leaves the page no taller than the screen whatever the
+ * units resolve to, and an empty state stands here, fixed, where nothing has to stretch to place it.
+ * phonePageFits.guard.test.ts fails on a viewport height coming back. Inside the list, so it paints under
+ * the fixed header and bar.
+ */
+function EmptyStage({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      data-empty-stage
+      className="fixed inset-x-0 flex flex-col items-center justify-center px-10 pb-24 text-center"
+      style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
+    >
+      {children}
+    </div>
+  )
+}
+
 function EmptyBand({ label }: { label: string }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center px-10 pb-24 text-center">
+    <EmptyStage>
       <p className="m-0 text-[15px] text-muted">{label}</p>
-    </div>
+    </EmptyStage>
   )
 }
 
@@ -665,7 +693,8 @@ export function MobileBoard() {
   if (onProjects) projectsShown.current = true
 
   return (
-    <div data-mobile-board className="relative min-h-dvh bg-bg">
+    // NO VIEWPORT HEIGHT, here or on the list below: a phone page is as tall as what is in it (EmptyStage).
+    <div data-mobile-board className="relative bg-bg">
       {/* The header, fixed. `env(safe-area-inset-top)`: on a notched phone the status bar sits over the
           top of the viewport, and no headless shot has that inset — so this is a defect no screenshot
           here can show and every real device would. */}
@@ -734,7 +763,7 @@ export function MobileBoard() {
 
       <div
         data-mobile-board-list={listKey}
-        className="flex min-h-dvh flex-col"
+        className="flex flex-col"
         style={{
           paddingTop: UNDER_HEADER,
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,

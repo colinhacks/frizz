@@ -412,7 +412,8 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
   const counts = useProjectCounts()
   const readAndAnswerHost = useReadAndAnswerHost()
   return (
-    <div data-mobile-projects-page className="min-h-dvh bg-bg">
+    // No viewport height: a phone page is as tall as its rows (MobileBoard EmptyStage says why).
+    <div data-mobile-projects-page className="bg-bg">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]">
         <div className="flex h-[56px] items-center pl-[18px] pr-[5px]">
           <h1 className="m-0 min-w-0 flex-1 truncate text-[16.5px] font-semibold tracking-[-0.01em] text-fg">Projects</h1>
