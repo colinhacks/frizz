@@ -51,7 +51,8 @@ export function PinnedEmpty({ emptiedHere = false }: {
     entrancePending = false
   }
   return (
-    <div data-pinned-empty data-pinned-entrance={entranceRef.current || undefined} className="flex flex-1 flex-col items-center justify-center px-10 pb-24 text-center">
+    // Laid out by the board's EmptyStage, which holds it still between the header and the bar.
+    <div data-pinned-empty data-pinned-entrance={entranceRef.current || undefined} className="flex flex-col items-center">
       <div aria-hidden className="pinned-demo mb-[26px] w-[236px] overflow-hidden rounded-xl border border-border bg-panel">
         {GHOST_ROWS.map(([title, line], i) => (
           <div

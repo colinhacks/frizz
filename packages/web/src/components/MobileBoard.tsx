@@ -842,7 +842,7 @@ export function MobileBoard() {
         ) : rows && rows.length > 0 ? (
           <div><ThreadRows rows={rows} list={tab === "pinned" ? "pinned" : "queue"} rowProps={rowProps} /></div>
         ) : tab === "pinned" ? (
-          <PinnedEmpty emptiedHere={pinnedEmptiedHere} />
+          <EmptyStage><PinnedEmpty emptiedHere={pinnedEmptiedHere} /></EmptyStage>
         ) : (
           <EmptyBand label="Nothing in the queue." />
         )}
