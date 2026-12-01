@@ -53,13 +53,14 @@ export function QueueAurora({ empty, headerPx, barPx }: {
   const stillRef = useRef(still)
   stillRef.current = still
   const wakeRef = useRef<() => void>(() => {})
-  // Read once, at mount: whether this mount draws the entrance, or starts where the queue already is.
-  const enterRef = useRef<boolean | null>(null)
-  if (enterRef.current === null) {
-    enterRef.current = entrancePending
+  // Read once, at mount: whether this mount draws the entrance, or starts where the queue already is. Held
+  // in a ref, never recomputed, so a later render cannot write the words' opacity over the loop's.
+  const startShownRef = useRef<boolean | null>(null)
+  if (startShownRef.current === null) {
+    startShownRef.current = !entrancePending && empty
     entrancePending = false
   }
-  const startShown = !enterRef.current && empty
+  const startShown = startShownRef.current
 
   // A layout effect, drawing its first frame before the browser paints, so a tab opened onto an empty
   // queue never shows a frame without its sky.
