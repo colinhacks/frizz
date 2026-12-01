@@ -1,5 +1,6 @@
 import React, { useState, type CSSProperties, type ReactNode } from "react"
 import { proxy, useSnapshot } from "valtio"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, Check, Download, RefreshCw, Undo2, X } from "lucide-react"
 import type { BootView } from "@frizz/shared"
 import {
@@ -9,6 +10,7 @@ import {
   isPreparingUpdate,
   RELOAD_AFTER_UPDATE_RESTART,
   requestFrizzRestart,
+  requestFrizzUpdateCheck,
   requestFrizzUpdateRestart,
   restartFailureCopy,
   restartFailureOutcome,
@@ -17,13 +19,15 @@ import {
   frizzBuildIdentity,
   type FrizzSupervisorStatus,
 } from "../api/restart.ts"
-import { useSupervisorStatus } from "../api/supervisorStatus.ts"
+import { SUPERVISOR_STATUS_KEY, useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { showToast, store } from "../store.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction, useTickingSteps } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
+import { relativeAge } from "../lib/activityTime.ts"
+import { useNowMs } from "../lib/liveClock.ts"
 
 // RefreshCw's arrowheads advance clockwise, matching Tailwind's clockwise animate-spin keyframes.
 // Keep this exported contract covered by the focused component test when either icon or animation changes.
@@ -218,6 +222,7 @@ export function UpdateRestartPopover({
   launcherUpdate,
   preparing,
   side = "below",
+  check,
 }: {
   open: boolean
   update: boolean
@@ -235,6 +240,8 @@ export function UpdateRestartPopover({
   preparing?: BootView
   /** Which way the panel hangs off the button, and so which way its arrow points. */
   side?: PanelSide
+  /** Up to date, and a click looks again: the state of that look, for the line under the copy. */
+  check?: { checking: boolean; checked: string | null; error?: string }
 }) {
   if (!open) return null
   if (preparing) {
@@ -290,6 +297,11 @@ export function UpdateRestartPopover({
       </div>
       <p className="relative mt-2.5 text-[12px] leading-relaxed text-muted">{undone ? undoneCopy(undone, version) : current ? currentCopy : update ? (newer ? newerVersionCopy : updateCopy) : restartCopy}</p>
       {launcherUpdate && <p data-launcher-update className="relative mt-2 text-[12px] leading-relaxed text-muted">{launcherCopy(launcherUpdate)}</p>}
+      {current && check ? (
+        <p data-update-check className={`relative mt-2 text-[12px] leading-relaxed ${check.error && !check.checking ? "text-danger" : "text-muted"}`}>
+          {check.checking ? "Checking for updates…" : check.error ?? `${check.checked ? `Checked ${check.checked}. ` : ""}Click to check again.`}
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -369,6 +381,8 @@ export function RestartActionButton({
   onFocus,
   onBlur,
   onClick,
+  onCheck,
+  checking = false,
 }: {
   update: boolean
   busy: boolean
@@ -387,8 +401,15 @@ export function RestartActionButton({
   onFocus?: () => void
   onBlur?: () => void
   onClick: () => void
+  /** Up to date, and the launcher can look on request: the button checks instead of sitting greyed. */
+  onCheck?: () => void
+  /** That check is running: the arrows turn. */
+  checking?: boolean
 }) {
   const rail = placement === "rail"
+  // UP TO DATE IS NOT A DEAD END (2026-12-01): where the launcher can look on request, the button that
+  // greyed out says nothing is newer and checks again on a click. A launcher that cannot keeps it greyed.
+  const checks = current && onCheck !== undefined
   const square = rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
   if (preparing) {
     return (
@@ -412,19 +433,19 @@ export function RestartActionButton({
     <button
       type="button"
       aria-describedby="update-restart-popover"
-      aria-label={current ? (rejected ? UPDATE_UNDONE : "Frizz is up to date") : update ? "Update Frizz" : "Restart Frizz"}
+      aria-label={checks ? "Check for updates" : current ? (rejected ? UPDATE_UNDONE : "Frizz is up to date") : update ? "Update Frizz" : "Restart Frizz"}
       disabled={busy}
-      aria-busy={busy || undefined}
+      aria-busy={busy || checking || undefined}
       // aria-disabled, not the native attribute, for the same reason as AiRenameButton: the popover
       // that explains the grey hangs off this button's focus and its wrapper's hover. The button
       // itself takes no pointer, so it paints no hover fill and a click never reaches it.
-      aria-disabled={current || undefined}
-      className={`relative ${square}${current ? " pointer-events-none opacity-40" : ""}`}
+      aria-disabled={(current && !checks) || undefined}
+      className={`relative ${square}${current && !checks ? " pointer-events-none opacity-40" : current ? " text-muted" : ""}`}
       onFocus={onFocus}
       onBlur={onBlur}
-      onClick={current ? undefined : onClick}
+      onClick={checks ? onCheck : current ? undefined : onClick}
     >
-      <RefreshCw size={rail ? RAIL_ICON : STATUS_ROW_ICON} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
+      <RefreshCw size={rail ? RAIL_ICON : STATUS_ROW_ICON} aria-hidden="true" className={busy || checking ? "animate-spin" : undefined} />
       {/* The popover only opens on hover, so the mark calls out a new RELEASE LINE, not routine patch
           churn. frizz-dev stays unbadged: it names commits, never a release line. */}
       {/* 4px at a 2px inset, both MEASURED (dsf-8 crop + geometry, 2026-08-24): RefreshCw's ink corner
@@ -637,6 +658,53 @@ export function useUpdateRestart() {
   }
 }
 
+function checkedAgo(at: number | undefined, now: number): string | null {
+  if (!at) return null
+  return now - at < 60_000 ? "just now" : relativeAge(new Date(at).toISOString(), now)
+}
+
+/** A check that answers faster than this still reads as one: the words hold for at least this long. */
+const CHECK_MIN_MS = 700
+/** When this page last finished a check, for a launcher that does not say when it last looked (frizz-dev). */
+let checkedHere: number | undefined
+
+/**
+ * "Check for updates": the launcher looks for a newer version now (requestFrizzUpdateCheck) instead of at
+ * its next half-hourly probe, and the shared status poll is refetched so every reader sees the answer.
+ * The phone's update row and the desktop's up-to-date button both run it.
+ */
+export function useUpdateCheck() {
+  const queryClient = useQueryClient()
+  const status = useSupervisorStatus().data ?? null
+  const now = useNowMs()
+  const check = useMutation({
+    mutationFn: async () => {
+      const started = Date.now()
+      try {
+        await requestFrizzUpdateCheck()
+        // The whole status, refetched rather than taken from the answer: what this request's session may
+        // do rides only on a status read.
+        await queryClient.refetchQueries({ queryKey: SUPERVISOR_STATUS_KEY, exact: true })
+        checkedHere = Date.now()
+      } finally {
+        const left = CHECK_MIN_MS - (Date.now() - started)
+        if (left > 0) await new Promise((resolve) => window.setTimeout(resolve, left))
+      }
+    },
+  })
+  return {
+    /** The launcher can look on request. */
+    available: status?.checkUpdate === true,
+    checking: check.isPending,
+    /** Why the last check could not look, until the next one starts. */
+    error: check.error instanceof Error ? check.error.message : undefined,
+    /** How long ago the launcher last looked ("just now", "4m ago"): its own reading, or this page's last
+     *  check where it sends none. Null before either. */
+    checked: checkedAgo(status?.updateCheckedAt ?? checkedHere, now),
+    run: () => { if (!check.isPending) check.mutate() },
+  }
+}
+
 /** The least room a shifted panel keeps from the viewport's edge — the Popover primitive's own margin. */
 const PANEL_VIEWPORT_MARGIN = 12
 
@@ -731,6 +799,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
   const side: PanelSide = placement === "rail" ? "right" : "below"
   const [open, setOpen] = useState(false)
   const control = useUpdateRestart()
+  const check = useUpdateCheck()
   if (!control.visible) return null
 
   return (
@@ -758,6 +827,8 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
         rejected={control.rejected}
         preparing={control.preparing}
         placement={placement}
+        onCheck={check.available ? check.run : undefined}
+        checking={check.checking}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onClick={() => {
@@ -774,7 +845,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
         </AnchoredPanel>
       ) : open ? (
         <AnchoredPanel side={side}>
-          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} />
+          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} />
         </AnchoredPanel>
       ) : null}
     </div>

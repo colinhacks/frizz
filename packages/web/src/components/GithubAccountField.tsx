@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, Copy } from "lucide-react"
+import { ArrowUpRight, Check, Copy } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { GithubAccount } from "@frizz/shared"
 import { useRpc } from "../lib/projectScope.tsx"
@@ -22,6 +22,11 @@ import { SettingsAction, SettingsRow } from "./SettingsParts.tsx"
 const BUTTON = "button-outline shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-[12px] text-fg outline-none transition-colors hover:bg-panel-2 disabled:opacity-45"
 
 export const GITHUB_ACCOUNT_KEY = ["githubAccount"] as const
+
+// The "opens elsewhere" arrow after the login: 0.85em of the name's size, muted. ArrowUpRight's ink is the
+// middle 10 of its 24 units, centered, so a box `self-baseline` lifted by half its height less half a cap
+// centers the ink on the name's capitals in any font and size (CLAUDE.md, the cap-band correction).
+const EXTERNAL_MARK = "size-[0.85em] shrink-0 self-baseline translate-y-[calc(0.425em_-_0.5cap)] text-muted"
 
 /** The sign-in's state and its three moves, for this row and the picker's sheet (GithubSignInSheet.tsx). */
 export function useGithubSignIn({ autoStart = false }: { autoStart?: boolean } = {}) {
@@ -88,12 +93,16 @@ export function GithubAccountRow({ phone }: { phone: boolean }) {
     if (data.source === "env") {
       return <SettingsRow phone={phone} setting="github" leading={<GithubMark phone={phone} />} label="GitHub" description={<>Using <code>FRIZZ_GITHUB_TOKEN</code> from the server's environment</>} />
     }
+    // The account's own name, as GitHub writes it (no "@", which is a mention, not a name), and the whole
+    // row opens that account on GitHub. Sign out keeps its own press.
     return (
       <SettingsRow
         phone={phone}
         setting="github"
         leading={<GithubMark phone={phone} />}
-        label={data.login ? `@${data.login}` : "GitHub"}
+        href={data.login ? `https://github.com/${encodeURIComponent(data.login)}` : undefined}
+        hrefLabel={data.login ? `Open ${data.login} on GitHub` : undefined}
+        label={data.login ? <span className="flex min-w-0 items-baseline gap-1"><span className="truncate">{data.login}</span><ArrowUpRight aria-hidden className={EXTERNAL_MARK} /></span> : "GitHub"}
         description={phone ? "GitHub · read-only" : SETTINGS_DESCRIPTION.github}
         control={<SettingsAction phone={phone} disabled={signOut.isPending} onClick={() => signOut.mutate()}>Sign out</SettingsAction>}
       />

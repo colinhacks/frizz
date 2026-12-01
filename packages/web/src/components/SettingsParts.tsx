@@ -33,6 +33,9 @@ export function SettingsRow({
   setting,
   leading,
   tone = "default",
+  onPress,
+  href,
+  hrefLabel,
 }: {
   label: ReactNode
   description?: ReactNode
@@ -42,12 +45,31 @@ export function SettingsRow({
   setting: string
   leading?: ReactNode
   tone?: "default" | "danger"
+  /**
+   * The whole row is the control's target: a press anywhere on it does what its control does. A switch's
+   * row toggles the switch, as the snooze row's tap anywhere opens its list (PhonePickerControl).
+   */
+  onPress?: () => void
+  /** The whole row opens this page in a new tab, and its control still takes its own press. */
+  href?: string
+  /** The link's accessible name: unlike a press, the link is a target of its own. */
+  hrefLabel?: string
 }) {
+  const whole = onPress !== undefined || href !== undefined
+  // Under everything else in the row. A press is hidden from assistive tech: the control itself stays the
+  // one thing a keyboard or a screen reader reaches, with its own name. A link is a target of its own and
+  // is reached as one. The pressed tint is a phone's only feedback that the tap landed; the desktop hovers.
+  const surface = `absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${phone ? "active:bg-hover" : "hover:bg-hover"}`
   return (
     <div
       data-setting={setting}
       className={`relative flex items-center ${phone ? "min-h-[52px] gap-3 px-[14px] py-2.5" : "min-h-[50px] gap-4 px-[14px] py-[11px]"}`}
     >
+      {href !== undefined ? (
+        <a aria-label={hrefLabel} href={href} target="_blank" rel="noreferrer" data-setting-press className={surface} />
+      ) : onPress !== undefined ? (
+        <span aria-hidden data-setting-press onClick={onPress} className={surface} />
+      ) : null}
       {leading}
       <div className="min-w-0 flex-1">
         <div className={`${phone ? "text-[15.5px] leading-[21px]" : "text-[13px] font-medium leading-[18px]"} ${tone === "danger" ? "text-danger" : "text-fg"}`}>{label}</div>
@@ -55,7 +77,9 @@ export function SettingsRow({
           <div className={`mt-0.5 text-muted ${phone ? "text-[13px] leading-[17px]" : "text-[12px] leading-4"}`}>{description}</div>
         ) : null}
       </div>
-      {control}
+      {/* Positioned, so it paints over the row's press surface and keeps its own press and hover. Only
+          then: the phone picker's select covers the row because nothing between them is positioned. */}
+      {whole && control ? <div className="relative flex shrink-0">{control}</div> : control}
     </div>
   )
 }

@@ -12,6 +12,7 @@ import {
   SUPERVISOR_RESTART_PATH,
   SUPERVISOR_UPDATE_RESTART_PATH,
   SUPERVISOR_STATUS_PATH,
+  SUPERVISOR_CHECK_UPDATE_PATH,
   SUPERVISOR_ACCESS_CODE_PATH,
   SUPERVISOR_SESSIONS_PATH,
   SUPERVISOR_SIGN_OUT_PATH,
@@ -323,6 +324,59 @@ test("status names the running and newer versions only when the launcher supplie
     assert.match((await get(port, SUPERVISOR_STATUS_PATH)).body, /"version":"0\.4\.3"/, "a child-only commit can update the running version without replacing the listener")
     const versionless = (await get(barePort, SUPERVISOR_STATUS_PATH)).body
     assert.doesNotMatch(versionless, /"version"|"launcherVersion"|"updateVersion"|"launcherUpdate"/, "a legacy supervisor stays byte-identical")
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await bare.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
+// "Check for updates": the launcher looks now, and the answer carries the fresh reading. A launcher that
+// cannot look says so with a 409 and never advertises the verb, and a failed look is the click's answer.
+test("check-update runs the launcher's check and answers with the status it produced", async () => {
+  const current = await child("checking")
+  const port = await freePort()
+  let observed: string | undefined
+  let checkedAt: number | undefined
+  let checks = 0
+  let fail: string | undefined
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    updateRestart: async () => ({ state: "ready" }),
+    updateAvailable: () => observed !== undefined,
+    version: "0.4.2",
+    updateVersion: () => observed,
+    updateCheckedAt: () => checkedAt,
+    checkForUpdate: async () => {
+      checks += 1
+      if (fail) throw new Error(fail)
+      observed = "0.4.3"
+      checkedAt = 1_800_000_000_000
+    },
+  })
+  const barePort = await freePort()
+  const bare = new RestartSupervisorProxy({ port: barePort, childPort: () => current.port, restart: async () => ({ state: "ready" }) })
+  try {
+    await proxy.listen()
+    await bare.listen()
+    const before = (await get(port, SUPERVISOR_STATUS_PATH)).body
+    assert.match(before, /"checkUpdate":true/, "a launcher that can look advertises it")
+    assert.doesNotMatch(before, /"updateCheckedAt"/, "and has not looked yet")
+    assert.equal((await get(port, SUPERVISOR_CHECK_UPDATE_PATH)).status, 405, "a GET changes nothing")
+    const checked = await get(port, SUPERVISOR_CHECK_UPDATE_PATH, "POST")
+    assert.equal(checked.status, 200)
+    assert.equal(checks, 1)
+    assert.match(checked.body, /"updateAvailable":true/)
+    assert.match(checked.body, /"updateVersion":"0\.4\.3"/)
+    assert.match(checked.body, /"updateCheckedAt":1800000000000/)
+    fail = "registry unreachable"
+    const failed = await get(port, SUPERVISOR_CHECK_UPDATE_PATH, "POST")
+    assert.equal(failed.status, 502)
+    assert.match(failed.body, /registry unreachable/)
+    assert.doesNotMatch((await get(barePort, SUPERVISOR_STATUS_PATH)).body, /"checkUpdate"|"updateCheckedAt"/, "a launcher that cannot look stays byte-identical")
+    assert.equal((await get(barePort, SUPERVISOR_CHECK_UPDATE_PATH, "POST")).status, 409)
   } finally {
     await proxy.close().catch(() => undefined)
     await bare.close().catch(() => undefined)

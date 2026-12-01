@@ -21,11 +21,19 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     page.on("pageerror", (error) => errors.push(String(error)))
     let status: Record<string, unknown> | null = null
     let requests = 0
+    // What a check finds: null answers the check with a failure, as the other control POSTs are answered.
+    let checkFinds: Record<string, unknown> | null = null
     await page.setRequestInterception(true)
     page.on("request", async (request) => {
       const path = new URL(request.url()).pathname
       if (path === "/_frizz/control/status") {
         if (!status) return request.respond({ status: 404, body: "" })
+        return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready", ...status }) })
+      }
+      if (path === "/_frizz/control/check-update" && request.method() === "POST") {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        if (!checkFinds) return request.respond({ status: 502, contentType: "application/json", body: JSON.stringify({ protocol: 1, error: "Could not reach npm: offline" }) })
+        status = { ...status, ...checkFinds }
         return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready", ...status }) })
       }
       if (path.startsWith("/_frizz/control/") && request.method() === "POST") {
@@ -57,7 +65,8 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     // move the sheet by a pixel. Each state's height is collected here and compared at the end.
     const heights: Record<string, number> = {}
     const measure = async (state: string) => { heights[state] = await page.$eval(ROW, (el) => el.getBoundingClientRect().height) }
-    const rowText = () => page.$eval(ROW, (el) => ({ text: el.querySelector(".min-w-0.flex-1")!.textContent, action: el.querySelector("[data-mobile-update-action]")?.textContent ?? null, dot: Boolean(el.querySelector("[data-mobile-update-row-notification]")) }))
+    // The name is always Frizz and the running version; the line under it is the state.
+    const rowText = () => page.$eval(ROW, (el) => ({ version: el.querySelector("[data-mobile-update-version]")?.textContent ?? null, line: el.querySelector("[data-mobile-update-reading]")!.textContent, action: el.querySelector("[data-mobile-update-action]")?.textContent ?? null, dot: Boolean(el.querySelector("[data-mobile-update-row-notification]")) }))
 
     // A new release line: the gear is dotted and says so; Settings offers the step.
     for (const width of [320, 390, 700]) {
@@ -67,7 +76,7 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
       assert.equal(await page.$("[data-mobile-more]"), null, "no ⋯ sheet on the board")
       await openSettings()
       await page.waitForSelector(ROW)
-      assert.deepEqual(await rowText(), { text: "Update available0.13.8 → 0.14.0", action: "Update", dot: true })
+      assert.deepEqual(await rowText(), { version: "0.13.8", line: "0.14.0 is available", action: "Update", dot: true })
       const rect = await page.$eval(ROW, (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height } })
       assert.ok(rect.left >= 0 && rect.right <= width && rect.height >= 44, JSON.stringify(rect))
     }
@@ -78,7 +87,7 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     assert.equal(await page.$eval("[data-mobile-settings]", (el) => el.getAttribute("aria-label")), "Settings, update available")
     await openSettings()
     await page.waitForSelector(ROW)
-    assert.deepEqual(await rowText(), { text: "Update available0.13.8 → 0.13.9", action: "Update", dot: true })
+    assert.deepEqual(await rowText(), { version: "0.13.8", line: "0.13.9 is available", action: "Update", dot: true })
     await measure("offered")
 
     // frizz-dev names no version: no dot anywhere, but the row keeps its Update button.
@@ -86,17 +95,34 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     assert.equal(await gearDot(), false)
     await openSettings()
     await page.waitForSelector(ROW)
-    assert.deepEqual(await rowText(), { text: "FrizzA newer build is ready", action: "Update", dot: false })
+    assert.deepEqual(await rowText(), { version: null, line: "A newer build is ready", action: "Update", dot: false })
     await measure("dev")
 
-    // Up to date: the running version, and no button.
+    // Up to date, from a launcher that cannot look on request: the running version, and no button.
     await load(390, { updateRestart: true, updateAvailable: false, version: "0.14.0" })
     assert.equal(await gearDot(), false)
     await openSettings()
     await page.waitForSelector(ROW)
-    assert.deepEqual(await rowText(), { text: "Frizz0.14.0 · Up to date", action: null, dot: false })
+    assert.deepEqual(await rowText(), { version: "0.14.0", line: "Up to date", action: null, dot: false })
     await measure("current")
-    assert.match(await page.$eval(ROW, (el) => el.textContent ?? ""), /0\.14\.0 · Up to date/)
+
+    // CHECK FOR UPDATES. A check that cannot reach npm says so on the line; one that finds a newer version
+    // turns the row into the offer, with no reload.
+    await load(390, { updateRestart: true, updateAvailable: false, version: "0.14.0", checkUpdate: true })
+    await openSettings()
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { version: "0.14.0", line: "Up to date", action: "Check", dot: false })
+    checkFinds = null
+    await page.click("[data-mobile-update-action]")
+    await page.waitForFunction(() => document.querySelector("[data-mobile-update-reading]")?.textContent === "Checking for updates…")
+    await measure("checking")
+    await page.waitForSelector("[data-mobile-update-check-error]")
+    assert.equal((await rowText()).line, "Could not reach npm: offline")
+    checkFinds = { updateAvailable: true, updateVersion: "0.14.1", updateCheckedAt: Date.now() }
+    await page.click("[data-mobile-update-action]")
+    await page.waitForFunction(() => document.querySelector("[data-mobile-update-reading]")?.textContent === "0.14.1 is available")
+    assert.deepEqual(await rowText(), { version: "0.14.0", line: "0.14.1 is available", action: "Update", dot: true })
+    await measure("found")
 
     // No supervisor: the gear opens Settings with no update row at all.
     await load(390, null)
@@ -121,13 +147,15 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await measure("after a rejection")
     assert.equal(new Set(Object.values(heights)).size, 1, `one row height in every state: ${JSON.stringify(heights)}`)
 
-    // The Projects page hosts Settings without App's update monitor, so it offers no update. A phone's
-    // bare `/` opens its last board (lib/phoneScope.ts); the page's own address shows the page.
+    // The Projects page hosts Settings without App's update monitor, so it offers no Update: the row says
+    // what is available and still checks. A phone's bare `/` opens its last board (lib/phoneScope.ts); the
+    // page's own address shows the page.
+    status = { ...minor, checkUpdate: true }
     await page.goto(new URL("/?home=projects", url!).href, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-mobile-projects-page]")
     await openSettings()
-    assert.equal(await page.$(ROW), null)
-    assert.equal(await gearDot(), false)
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { version: "0.13.8", line: "0.14.0 is available", action: null, dot: true })
 
     // Desktop is unchanged: one icon button in the status row, dotted for a release line only.
     await load(1440, minor)
@@ -138,6 +166,13 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await page.waitForFunction(() => document.querySelector("#update-restart-popover") === null)
     await page.waitForSelector('[data-status-row] button[aria-label="Update Frizz"]')
     assert.equal(await page.$('[data-status-row] button[aria-label="Update Frizz"] .bg-accent'), null)
+
+    // Up to date on the desktop, the greyed button checks on a click, and turns into the offer it finds.
+    await load(1440, { updateRestart: true, updateAvailable: false, version: "0.14.0", checkUpdate: true })
+    await page.waitForSelector('[data-status-row] button[aria-label="Check for updates"]:not([aria-disabled])')
+    checkFinds = { updateAvailable: true, updateVersion: "0.15.0" }
+    await page.click('[data-status-row] button[aria-label="Check for updates"]')
+    await page.waitForSelector('[data-status-row] button[aria-label="Update Frizz"] .bg-accent')
 
     assert.deepEqual(errors, [])
   } finally {
