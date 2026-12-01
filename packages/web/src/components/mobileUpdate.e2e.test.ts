@@ -157,15 +157,17 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await page.waitForSelector(ROW)
     assert.deepEqual(await rowText(), { version: "0.13.8", line: "0.14.0 is available", action: null, dot: true })
 
-    // Desktop is unchanged: one icon button in the status row, dotted for a release line only.
+    // Desktop is unchanged: one icon button, dotted for a release line only. It stands at the rail's foot
+    // (the rail is on by default since 2026-11-30) or in the status row without one; railSettings.e2e pins
+    // which, so this reads it wherever it is.
     await load(1440, minor)
-    await page.waitForSelector('[data-status-row] button[aria-label="Update Frizz"]')
-    assert.ok(await page.$('[data-status-row] button[aria-label="Update Frizz"] .bg-accent'))
+    await page.waitForSelector('[data-restart-frizz] button[aria-label="Update Frizz"]')
+    assert.ok(await page.$('[data-restart-frizz] button[aria-label="Update Frizz"] .bg-accent'))
     assert.equal(await page.$(ROW), null)
     await load(1440, { ...minor, updateVersion: "0.13.9" })
     await page.waitForFunction(() => document.querySelector("#update-restart-popover") === null)
-    await page.waitForSelector('[data-status-row] button[aria-label="Update Frizz"]')
-    assert.equal(await page.$('[data-status-row] button[aria-label="Update Frizz"] .bg-accent'), null)
+    await page.waitForSelector('[data-restart-frizz] button[aria-label="Update Frizz"]')
+    assert.equal(await page.$('[data-restart-frizz] button[aria-label="Update Frizz"] .bg-accent'), null)
 
     // Up to date on the desktop, the greyed button checks on a click, and turns into the offer it finds.
     await load(1440, { updateRestart: true, updateAvailable: false, version: "0.14.0", checkUpdate: true })

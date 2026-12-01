@@ -51,6 +51,7 @@ import {
   helpText,
   liveWorkspaceOwner,
   durableReexecArgs,
+  adoptSandbox,
   cleanupSandbox,
   parseCliArgs,
   prepareSandbox,
@@ -151,7 +152,8 @@ if (argv.includes("--prod"))
 
 // Before ANYTHING reads the home directory: the sandbox swaps $HOME for a throwaway, so every piece
 // of state after this line — registry, lock, logs, session key, cloud.json — is a disposable copy.
-const sandbox = options.sandbox ? prepareSandbox() : null;
+// A re-exec of this same launcher keeps the sandbox it already made, whatever its argv says (adoptSandbox).
+const sandbox = adoptSandbox() ?? (options.sandbox ? prepareSandbox() : null);
 if (sandbox) process.on("exit", () => cleanupSandbox(sandbox.home));
 
 const internalLaunch =

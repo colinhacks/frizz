@@ -124,10 +124,9 @@ test("full-screen file links push readers and Escape restores the reader underne
       await page.setViewport({ width, height: 900 })
       await page.keyboard.press("Escape")
       await waitCount(0)
-      // The rail stands by itself only where the sidebar could stand beside it too (lib/threadPane.ts
-      // paneRailWanted, 1360px); narrower, the last file closing leaves the thread on its own.
-      if (width >= 1360) assert.equal(await page.$eval("[data-side-pane] > div", (el) => el.inert), false)
-      else assert.equal(await page.$("[data-side-pane]"), null)
+      // Full screen the rail stands at every width it has room at (lib/threadPane.ts paneRailWanted), so the
+      // last file closing leaves the rail, live again.
+      assert.equal(await page.$eval("[data-side-pane] > div", (el) => el.inert), false)
     }
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
     await page.click('[data-standalone-thread] [data-local-path$="/first.md"]')

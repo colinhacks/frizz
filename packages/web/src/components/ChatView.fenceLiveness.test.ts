@@ -171,9 +171,9 @@ test("the newest sign-off's settled fence keeps its card, with no thread behind 
   const branch = render.slice(keep, render.indexOf("continue", keep + render.slice(keep).indexOf("} else push(")))
   // …and so does a quiet park, which the server keeps only for its words (server sign-offs.ts).
   // An EARLIER sign-off's wait is over: it keeps its words and no card, so one rest draws one card.
-  assert.match(branch, /if \(m\.keptSignOff === "earlier" \|\| awaitingDefersToQuestions\(fseg\.hints\) \|\| quietPark\(fseg\.hints\) \|\| awaitingStatesNothing\(fseg\)\) \{\n\s*const prose = awaitingProseBlock\(fseg\.body\)\n\s*if \(prose\) push\(<ProseHtml /)
+  assert.match(branch, /if \(m\.keptSignOff === "earlier" \|\| awaitingDefersToQuestions\(fseg\.hints\) \|\| quietPark\(fseg\.hints\) \|\| awaitingBareWithoutThread\(fseg\)\) \{\n\s*const prose = awaitingProseBlock\(fseg\.body\)\n\s*if \(prose\) push\(<ProseHtml /)
   assert.match(branch, /\} else push\(<AwaitingBackgroundCard key=\{`[^`]+`\} fence=\{\{ body: fseg\.body, hints: fseg\.hints \}\} \/>\)/, "no `thread`, so no rows and no verb")
-  assert.match(source, /function signOffFenceDraws\(m: ChatMessage, fence: \{ hints: readonly AwaitingHint\[\]; body: string \}\): boolean \{\n\s*if \(!m\.keptSignOff\) return false\n\s*return \(m\.keptSignOff === "newest" && !\(awaitingDefersToQuestions\(fence\.hints\) \|\| quietPark\(fence\.hints\) \|\| awaitingStatesNothing\(fence\)\)\) \|\| awaitingProseBlock\(fence\.body\) !== null\n\}/)
+  assert.match(source, /function signOffFenceDraws\(m: ChatMessage, fence: \{ hints: readonly AwaitingHint\[\]; body: string \}\): boolean \{\n\s*if \(!m\.keptSignOff\) return false\n\s*return \(m\.keptSignOff === "newest" && !\(awaitingDefersToQuestions\(fence\.hints\) \|\| quietPark\(fence\.hints\) \|\| awaitingBareWithoutThread\(fence\)\)\) \|\| awaitingProseBlock\(fence\.body\) !== null\n\}/)
   assert.match(source, /function quietPark\(hints: readonly AwaitingHint\[\]\): boolean \{\n\s*const status = awaitingStatus\(hints\)\n\s*return status === "working" \|\| status === "watching"\n\}/)
 })
 
