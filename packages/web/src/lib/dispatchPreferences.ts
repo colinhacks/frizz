@@ -25,6 +25,7 @@ import {
   claudeEfforts,
   claudeEffortOptions,
   codexEffortOptions,
+  effortLabel,
   modelGroups,
 } from "./options.ts"
 
@@ -210,7 +211,7 @@ export function resolveDispatchPreferences(
       : []
   const effortAvailable = backend === "acp" || backend === "opencode" || backend === "antigravity" || baseEfforts.some((option) => option.value === effort)
   const effortOptions = effort && !effortAvailable
-    ? [{ value: effort, label: `${effort} (unavailable)`, title: "Saved reasoning level is not available for this model" }, ...baseEfforts]
+    ? [{ value: effort, label: `${effortLabel(effort)} (unavailable)`, title: "Saved reasoning level is not available for this model" }, ...baseEfforts]
     : baseEfforts
   return {
     backend,
