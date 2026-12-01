@@ -5579,6 +5579,19 @@ export const ProviderQuota = z.object({
 })
 export type ProviderQuota = z.infer<typeof ProviderQuota>
 
+// What OpenCode spent today, for the usage card's OpenCode block (server: backend/opencode-usage.ts).
+// OpenCode reports no limits Frizz can read, so this is a bill, not a gauge: cost in US dollars and tokens
+// sent and written (input, output and reasoning; cache reads left out), summed over every OpenCode session
+// on the machine since local midnight.
+export const OpencodeUsage = z.object({
+  status: z.enum(["ok", "unavailable"]),
+  cost: z.number().optional(),
+  tokens: z.number().optional(),
+  sessions: z.number().optional(),
+  detail: z.string().optional(),
+})
+export type OpencodeUsage = z.infer<typeof OpencodeUsage>
+
 // The polled quota snapshot the sidebar status bar renders — one entry per agent backend.
 export const QuotaSnapshot = z.object({
   claude: ProviderQuota,

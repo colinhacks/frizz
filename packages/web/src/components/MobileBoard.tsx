@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { useLocation, useParams } from "react-router"
-import { type UseQueryResult } from "@tanstack/react-query"
+import { type UseQueryResult, useQueryClient } from "@tanstack/react-query"
+import { prefetchUsage } from "../lib/usage.ts"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ProjectRailCounts, type ThreadView } from "@frizz/shared"
 import { openThread, store } from "../store.ts"
@@ -532,6 +533,10 @@ export function MobileBoard() {
   useEffect(() => {
     if (scope) rememberPhoneScope(scope)
   }, [scope])
+  // The usage card in Settings opens on readings already in the cache (lib/usage.ts): nothing else on a
+  // phone asks for them, and the first Codex read can start a server.
+  const queryClient = useQueryClient()
+  useEffect(() => prefetchUsage(queryClient), [queryClient])
   const { key: entryKey } = useLocation()
   const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, scope) ?? "queue")
   useEffect(() => tabMemory.remember(entryKey, scope, tab), [scope, tab, entryKey])

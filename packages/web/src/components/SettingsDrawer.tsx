@@ -14,7 +14,7 @@ import { SaveStatus, useSettingsDraft, type SaveState } from "../hooks/useSettin
 import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { QuotaMeters } from "./QuotaBar.tsx"
+import { UsageCard } from "./UsageCard.tsx"
 import { RestartFailureNotice, UPDATE_UNDONE, updateNews, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
@@ -243,13 +243,18 @@ function SettingsBody({
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
   return (
     <>
-      {/* PHONE ONLY: the readings. The desktop's status row under the prompt box carries the connection,
-          the quota and the version; the phone has no such row, and these are what it opens Settings to
-          check, so they lead. */}
+      {/* PHONE ONLY: the readings. The desktop's status row under the prompt box carries the connection and
+          the version, and its gauge beside the model chip opens the same usage card; the phone has neither,
+          and these are what it opens Settings to check, so they lead. */}
       {phone ? (
-        <SettingsGroup label="Status" phone>
-          <StatusRows offerUpdate={offerUpdate} />
-        </SettingsGroup>
+        <>
+          <SettingsGroup label="Status" phone>
+            <StatusRows offerUpdate={offerUpdate} />
+          </SettingsGroup>
+          <SettingsGroup label="Usage" phone>
+            <UsageCard phone />
+          </SettingsGroup>
+        </>
       ) : null}
 
       {/* FIRST of the settings, on purpose: the one row that is an account rather than a preference, and
@@ -419,7 +424,7 @@ const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = 
 
 const VALUE = "min-w-0 shrink truncate text-[15px] tabular-nums text-muted"
 
-/** The phone's Status group: the connection, the version and its update, then the quota left. */
+/** The phone's Status group: the connection, then the version and its update. */
 function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
   const { connection } = useSnapshot(store)
   const conn = CONNECTION_WORD[connection]
@@ -438,7 +443,6 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
         control={connection === "open" ? <span className={`${VALUE} max-w-[60%]`}>{location.host}</span> : undefined}
       />
       {offerUpdate ? <MobileUpdateRow fallback={versionRow} /> : versionRow}
-      <QuotaMeters />
     </>
   )
 }

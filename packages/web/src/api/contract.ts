@@ -113,6 +113,7 @@ import type {
   AcpAgentModels,
   AcpAgentModelsInput,
   ProviderQuota,
+  OpencodeUsage,
   QuotaSnapshot,
   AuthSnapshot,
   AccountLogoutInput,
@@ -426,6 +427,7 @@ export interface Api {
   // showing Antigravity asks; `installedOnly` asks just whether `agy` is on the server's PATH.
   antigravityModels(input?: AntigravityModelsInput): Promise<AntigravityModels>
   antigravityQuota(input?: AntigravityQuotaInput, opts?: RpcCallOpts): Promise<ProviderQuota>
+  opencodeUsage(input?: { force?: boolean }, opts?: RpcCallOpts): Promise<OpencodeUsage>
   // Provider subscription quota (5h + weekly windows) for the sidebar status bar. `force` names the
   // provider whose freshness window an explicit user recheck bypasses (a bare `true` is Claude's).
   quota(input?: { force?: boolean | "claude" | "codex" }, opts?: RpcCallOpts): Promise<QuotaSnapshot>
@@ -620,6 +622,7 @@ export const PROCEDURES = {
   opencodeModels: "query",
   antigravityModels: "query",
   antigravityQuota: "query",
+  opencodeUsage: "query",
   quota: "query",
   authStatus: "query",
   accountLogout: "mutation",
