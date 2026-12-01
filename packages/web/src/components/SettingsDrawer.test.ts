@@ -168,7 +168,7 @@ test("the GitHub picker carries the repo link in its header, one settings gear b
   // The slug is no longer an em-dashed suffix of the title (the dash must be gone from the MARKUP;
   // the comments above it are prose and may carry one).
   assert.doesNotMatch(header.slice(header.indexOf("<h2")), /—/)
-  const link = pickerSource.slice(pickerSource.indexOf("function RepoLink"), pickerSource.indexOf("function Segmented"))
+  const link = pickerSource.slice(pickerSource.indexOf("function RepoLink"), pickerSource.indexOf("function StateIcon"))
   assert.match(link, /href=\{`https:\/\/github\.com\/\$\{nameWithOwner\}`\}/)
   assert.match(link, /target="_blank"/)
   assert.match(link, /<ArrowUpRight aria-hidden="true" className="-mx-\[0\.29em\] size-\[1em\] shrink-0 self-baseline translate-y-\[calc\(0\.5em_-_0\.5cap\)\]"/)
