@@ -1,11 +1,27 @@
 import assert from "node:assert/strict"
 import { join } from "node:path"
+import { writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { once } from "node:events"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 import { measureTextContrast, measureControlContrast, measureThreadTitleInk, measureAppearanceInk } from "./light-mode-contrast.mjs"
+
+/** An 8x crop of one element, rendered at 8x by Chrome's own clip scale, so the page's device scale never
+ *  changes. Switching it to 8 and back did the same until late in full runs, where Chrome stopped answering
+ *  the switch back (Emulation.setDeviceMetricsOverride, two minutes) with a model menu open. Puppeteer's
+ *  screenshot drops a clip's scale, so this goes to the protocol; clip coordinates are the page's. */
+export async function crop8x(page, handle, path) {
+  const box = await handle.boundingBox()
+  assert.ok(box, `${path}: the target has no box`)
+  const { pageLeft, pageTop } = await page.evaluate(() => ({ pageLeft: visualViewport.pageLeft, pageTop: visualViewport.pageTop }))
+  const cdp = await page.createCDPSession()
+  try {
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, clip: { x: box.x + pageLeft, y: box.y + pageTop, width: box.width, height: box.height, scale: 8 } })
+    writeFileSync(path, Buffer.from(data, 'base64'))
+  } finally { await cdp.detach() }
+}
 
 export async function checkSurfaceStates({ page, url, font, palette, out, check, result }) {
   const name = `${palette}-${font}`
@@ -31,14 +47,9 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
   const shot = async suffix => { await settle(); await page.screenshot({ path: join(out, `${name}-${suffix}.png`) }) }
   const contrast = async suffix => { await settle(); result[`${name}-${suffix}-contrast`] = await measureTextContrast(page) }
   const crop = async (selector, suffix) => {
-    const viewport = page.viewport()
-    await page.setViewport({ ...viewport, deviceScaleFactor: 8 })
-    try {
-      const element = await page.$(selector)
-      assert.ok(element, `Missing optical target ${selector}`)
-      await element.screenshot({ path: join(out, `${name}-${suffix}-ink.png`) })
-      await element.dispose()
-    } finally { await page.setViewport(viewport) }
+    const element = await page.$(selector)
+    assert.ok(element, `Missing optical target ${selector}`)
+    try { await crop8x(page, element, join(out, `${name}-${suffix}-ink.png`)) } finally { await element.dispose() }
   }
   await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 1 })
   await page.goto(url, { waitUntil: "networkidle2" })
@@ -210,11 +221,9 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
       assert.equal(await page.$eval(title, el => el.matches(':focus-visible') && el.classList.contains('focus-visible:ring-focus-ink-60')), true)
       await contrast(`title-${surface}-${width}`)
       result[`${name}-title-${surface}-${width}-ink`] = await measureThreadTitleInk(page, title)
-      await page.setViewport({ width, height: 1000, deviceScaleFactor: 8 })
-      const row = await (await page.$(title)).evaluateHandle(el => el.parentElement)
-      await row.screenshot({ path: join(out, `${name}-title-${surface}-${width}.png`) })
+      const row = (await (await page.$(title)).evaluateHandle(el => el.parentElement)).asElement()
+      await crop8x(page, row, join(out, `${name}-title-${surface}-${width}.png`))
       await row.dispose()
-      await page.setViewport({ width, height: 1000, deviceScaleFactor: 1 })
     }
   }
   check(`${name} desktop title focus, rename and cancel on the pane and full screen, and the phone's sheet rename from a row and a link`)

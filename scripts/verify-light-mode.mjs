@@ -12,7 +12,7 @@ import { seedLightModeFixture } from "./lib/light-mode-fixture.mjs"
 import { RestartSupervisorProxy } from "../packages/server/src/restart-supervisor.ts"
 import { openPage, checkThemePreferences, checkRichRendererState, checkIframeFirstPaint } from "./lib/light-mode-browser-checks.mjs"
 import { measureTextContrast, measureAppearanceInk } from "./lib/light-mode-contrast.mjs"
-import { checkSurfaceStates } from "./lib/light-mode-surfaces.mjs"
+import { checkSurfaceStates, crop8x } from "./lib/light-mode-surfaces.mjs"
 
 const source = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const baseline = process.argv.includes("--baseline")
@@ -119,9 +119,7 @@ try {
         const ink = await promisify(execFile)("nub", [join(source, "scripts/ink-gaps.mjs"), stack.url, 'button[aria-label="Appearance"] > span,button[aria-label="Appearance"] > svg', `--browser=${browser.wsEndpoint()}`, "--dsf=8", "--w=1440", "--h=1000", "--wait=300", `--before=${before}`], { cwd: source, encoding: "utf8" })
         writeFileSync(join(out, `${palette}-${font}-ink.txt`), ink.stdout)
         await page.bringToFront()
-        await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 8 })
-        await (await page.$('button[aria-label="Appearance"]')).screenshot({ path: join(out, `${palette}-${font}-appearance-crop.png`) })
-        await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 1 })
+        await crop8x(page, await page.$('button[aria-label="Appearance"]'), join(out, `${palette}-${font}-appearance-crop.png`))
       }
       await closeSettings()
       await page.goto(`${stack.url}/thread/theme-rich`, { waitUntil: "networkidle2" })
