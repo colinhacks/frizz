@@ -1,4 +1,4 @@
-import { OPENCODE_MODEL_PREFIX, opencodeModelRef, opencodeModelSlug, type OpencodeModels } from "@frizz/shared"
+import { OPENCODE_MODEL_PREFIX, opencodeModelRef, opencodeModelSlug, type OpencodeModel, type OpencodeModels } from "@frizz/shared"
 import type { ProfileGridGroup, ProfileGridOption, ProfileGridSelection } from "./profileGrid.ts"
 
 // OPENCODE IN THE MODEL MENU. OpenCode's models are whatever its running service lists (`GET /api/model`,
@@ -37,6 +37,26 @@ export function opencodeSlugOf(selection: { model: string; effort?: string }): s
   return opencodeModelSlug({ providerID: ref.providerID, id: ref.id, ...(selection.effort ? { variant: selection.effort } : {}) })
 }
 
+// OpenCode answers its models in whatever order its service holds them, and a person with keys for a few
+// providers gets a long list (80 models across several providers) that is hard to scan. The list is
+// sorted by provider, then by name, numeric-aware ("GPT-5.10" after "GPT-5.9") and ignoring case.
+const MODEL_ORDER = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
+
+/** OpenCode's listed models in the order the menu shows them: by provider, then by name. */
+export function sortOpencodeModels<T extends { providerID: string; name: string }>(models: readonly T[]): T[] {
+  return [...models].sort((a, b) => MODEL_ORDER.compare(a.providerID, b.providerID) || MODEL_ORDER.compare(a.name, b.name))
+}
+
+// The group is rebuilt on every render of the prompt box, and a list of hundreds of models costs most of a
+// millisecond to sort (0.7ms for 600, measured 2026-12-01). The list is the query's own array, the same
+// object until OpenCode answers again, so its sorted copy is kept beside it.
+const sortedLists = new WeakMap<readonly OpencodeModel[], OpencodeModel[]>()
+function sortedOnce(models: readonly OpencodeModel[]): OpencodeModel[] {
+  let sorted = sortedLists.get(models)
+  if (!sorted) sortedLists.set(models, sorted = sortOpencodeModels(models))
+  return sorted
+}
+
 /** The OpenCode group. `models` is undefined until the list has been asked for; `saved` is the stored slug,
  *  kept as an option even when the list does not have it, so it still reads as itself. */
 export function opencodeProfileGroup({ models, loading = false, saved, onRequestOptions }: {
@@ -45,12 +65,12 @@ export function opencodeProfileGroup({ models, loading = false, saved, onRequest
   saved?: string
   onRequestOptions?: () => void
 }): ProfileGridGroup {
-  const listed = models?.models ?? []
+  const listed = models ? sortedOnce(models.models) : []
   const defaultRef = opencodeModelRef(models?.defaultModel)
   const defaultListed = defaultRef ? listed.find((model) => model.providerID === defaultRef.providerID && model.id === defaultRef.id) : undefined
   const defaultName = defaultRef ? defaultListed?.name ?? `${defaultRef.providerID}/${defaultRef.id}` : undefined
   const named = (name: string | undefined) => ({ triggerLabel: "OpenCode", ...(name ? { triggerEdition: name } : {}) })
-  // The configured model. Once the list names it, the list shows that model's own row in its place
+  // The configured model, first, ahead of the sorted list. Once the list names it, the list shows that model's own row in its place
   // (`aliasOf`), so this row is seen only before the list arrives, or when OpenCode could not list it.
   const options: ProfileGridOption[] = [{
     model: OPENCODE_MODEL_PREFIX,

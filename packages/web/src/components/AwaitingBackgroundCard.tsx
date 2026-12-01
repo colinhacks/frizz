@@ -1011,7 +1011,7 @@ export function liveAgents(thread: Pick<ThreadView, "subAgents">) {
 
 export function AgentRow({ agent, slug, now, onDismiss }: { agent: ThreadView["subAgents"][number]; slug: string; now: number; onDismiss?: () => void }) {
   const elapsed = compactElapsedSince(agent.startedAt, now)
-  // The profile in the words every other surface names a child's runtime with ("opus 5.5 › high", edition
+  // The profile in the words every other surface names a child's runtime with ("opus 5.5 › High", edition
   // and all — lib/subAgentProfile.ts). It lives in the TOOLTIP, not the status (maintainer 2026-10-08: "I
   // don't think the model and effort is very important") — the status track is width the title needs,
   // and the elapsed time is the one reading on this row that changes.
@@ -1531,8 +1531,9 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
         // the card would be a bare heading. That is reachable only with nothing live to row — a
         // sub-agent's own transcript, or a park whose names have all just settled while their wake is on
         // its way (AWAITING_NO_PROSE) — and the sentence below is what it says instead. With a `title:` it
-        // never reaches here: the heading alone is that card (above).
-        : groups.length === 0 && !hasUnrowedWork(work) && steps.length === 0 ? <p className={CARD_BODY}>{AWAITING_NO_PROSE}</p>
+        // never reaches here: the heading alone is that card (above). Nor with a watched ref under it, which
+        // already says what the wait is on (2026-11-30).
+        : groups.length === 0 && unrowed.length === 0 && !hasUnrowedWork(work) && steps.length === 0 ? <p className={CARD_BODY}>{AWAITING_NO_PROSE}</p>
         : null}
       {steps.length > 0 && (stepsLive
         ? <LiveSteps thread={thread} onReplied={onReplied} onReplyFailed={onReplyFailed} />

@@ -38,7 +38,21 @@
       const frizzTheme = frizzThemePreference === "dark" || frizzThemePreference === "light" ? frizzThemePreference : frizzSystemDark ? "dark" : "light"
       document.documentElement.dataset.theme = frizzTheme
       document.documentElement.style.colorScheme = frizzTheme
-      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", frizzTheme === "dark" ? "#0d0e10" : "#f7f7f7")
+      // An optional palette preset (lib/themePreset.ts) replays its stored stylesheet before first paint.
+      // With none chosen this reads one missing key and stops.
+      let frizzCanvas = frizzTheme === "dark" ? "#0d0e10" : "#f7f7f7"
+      try {
+        const id = localStorage.getItem("frizz-theme-preset")
+        const cached = id && JSON.parse(localStorage.getItem("frizz-theme-preset-css"))
+        if (cached && cached.id === id && typeof cached.css === "string") {
+          const style = document.createElement("style")
+          style.id = "frizz-theme-preset"
+          style.textContent = cached.css
+          document.head.append(style)
+          if (typeof cached.canvas?.[frizzTheme] === "string") frizzCanvas = cached.canvas[frizzTheme]
+        }
+      } catch {}
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", frizzCanvas)
     </script>
     <!-- THE NAVIGATION GATE. `frizzNavigate` is the only way this page reloads itself or sends itself
          somewhere: lib/navigation.ts is the app's way in, and navigation.guard.test.ts fails on any

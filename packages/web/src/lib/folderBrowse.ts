@@ -18,6 +18,25 @@ export function splitPathQuery(query: string): { folder: string; name: string } 
   return { folder: query.slice(0, cut + 1), name: query.slice(cut + 1) }
 }
 
+/**
+ * WHETHER THE FOLDER SHOWN IS ONE TO ADD. Not home: it is a built-in project already (server
+ * ensureHomeProject), so the footer drawn there only ever read "Open home folder", an exit out of a dialog for
+ * adding one. Not the root either, whose name is empty, so its footer read "Add ". The server names home `~`
+ * (folder-browse.ts listFolder).
+ */
+export function addsAProject(listing: FolderListing): boolean {
+  return listing.adds.name !== "~" && listing.adds.name !== ""
+}
+
+/**
+ * The same, before the listing is back, from the folder asked for: so the footer's place is kept for a folder
+ * that will have one, and not for home or the root, which will not.
+ */
+export function mayAddAProject(display: string): boolean {
+  const bare = display.replace(/[\\/]+$/u, "")
+  return bare !== "~" && bare !== "" && !/^[A-Za-z]:$/u.test(bare)
+}
+
 /** What Enter in the field does. */
 export type FolderSubmit = { kind: "choose"; row: FolderRow } | { kind: "add"; path: string } | null
 
@@ -46,6 +65,6 @@ export function folderSubmit({
   const name = (path ? splitPathQuery(query).name : query).trim()
   if (name && rows.length === 1) return { kind: "choose", row: rows[0]! }
   if (path) return { kind: "add", path: query.trim() }
-  if (name || !shown || placeholder) return null
+  if (name || !shown || placeholder || !addsAProject(shown)) return null
   return { kind: "add", path: shown.adds.path }
 }

@@ -40,6 +40,7 @@ import { lazyMcpEnabled, startLazyMcpHost, type LazyMcpHost } from "./lazy-mcp-h
 import { frizzRoots } from "../frizz-paths.ts"
 import { BROKER_DISALLOWED_TOOLS, claudeCompactionWindowOf } from "./types.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
+import { createRelay } from "./daemon-relay.ts"
 import { selfProcessStart } from "./daemon-identity.ts"
 import { createClaudeBrokerDiagnosticWriter, createClaudeBrokerExitWriter, type ClaudeBrokerExitReason } from "./claude-broker-diagnostics.ts"
 import { claudeClosureFingerprint, claudePluginSyncEnabled, createClaudePluginSync } from "./claude-plugin-sync.ts"
@@ -158,13 +159,18 @@ function mountLazily(project: WorkerMcpServers, host: LazyMcpHost | undefined, c
 
 export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBrokerOptions = {}): RunningBroker {
   const generation = config.generation ?? randomUUID()
-  let client: net.Socket | null = null
-  // 20,000 frames was the only bound; see emitEvent for why bytes matter more than count.
+  // 20,000 frames was the only bound; see the relay below for why bytes matter more than count.
   const MAX_BACKLOG_FRAMES = 20_000
   /** 64 MB of replay is a long detached window at the measured mean (~5 KB/frame ⇒ ~12,000 frames). */
   const MAX_BACKLOG_BYTES = 64 * 1024 * 1024
-  const eventBacklog: string[] = []
-  let eventBacklogBytes = 0
+  // The runtime attached to this session, and the events it misses while none is (daemon-relay.ts).
+  // CAPPED ON BOTH AXES. The count cap alone bounds the wrong quantity: measured over 108,718 real
+  // records of the maintainer's largest thread, a frame is 0.7 KB at p50 but 193 KB at p99 and 568 KB
+  // at the max — so 20,000 frames is ~105 MB of backlog at the MEAN and ~500 MB at the large end, per
+  // detached session. And it only fills WHILE DETACHED, which is precisely a frizz restart, when several
+  // daemons are detached at once. Drops the OLDEST first, the same semantic the count cap already had: a
+  // reconnecting client would rather have the recent story complete than the whole story truncated.
+  const relay = createRelay({ maxLines: MAX_BACKLOG_FRAMES, maxBytes: MAX_BACKLOG_BYTES, evict: "oldest", onDetach: () => armIdle() })
   // `shown` — frizz has been sent this request, so frizz has to be told if it is taken back.
   const pendingPermissions = new Map<string, { request: ClaudePermissionRequest; resolve: (d: ClaudePermissionDecision) => void; shown: boolean }>()
   let permSeq = 0
@@ -172,27 +178,13 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   let idleTimer: NodeJS.Timeout | undefined
   let strikes = 0
 
-  const write = (sock: net.Socket, frame: unknown) => sock.write(JSON.stringify(frame) + "\n")
-  const emitEvent = (event: ClaudeQueryEvent) => {
-    if (client) write(client, { t: "event", event })
-    else {
-      // CAPPED ON BOTH AXES. The count cap alone bounds the wrong quantity: measured over 108,718 real
-      // records of the maintainer's largest thread, a frame is 0.7 KB at p50 but 193 KB at p99 and
-      // 568 KB at the max — so 20,000 frames is ~105 MB of backlog at the MEAN and ~500 MB at the
-      // large end, per detached session. And it only fills WHILE DETACHED, which is precisely a frizz
-      // restart, when several daemons are detached at once.
-      const frame = JSON.stringify({ t: "event", event }) + "\n"
-      eventBacklog.push(frame)
-      eventBacklogBytes += Buffer.byteLength(frame)
-      // Drops the OLDEST first, the same semantic the count cap already had: a reconnecting client
-      // would rather have the recent story complete than the whole story truncated at the end.
-      while (eventBacklog.length > MAX_BACKLOG_FRAMES || eventBacklogBytes > MAX_BACKLOG_BYTES) {
-        const dropped = eventBacklog.shift()
-        if (dropped === undefined) break
-        eventBacklogBytes -= Buffer.byteLength(dropped)
-      }
-    }
+  // A reply to the attached runtime waits behind the events it is still owed, as it did when every frame
+  // went straight into its socket; a reply to a runtime since replaced goes to that one.
+  const write = (sock: net.Socket, frame: unknown) => {
+    if (sock === relay.attached()) relay.sendIfAttached(JSON.stringify(frame))
+    else sock.write(JSON.stringify(frame) + "\n")
   }
+  const emitEvent = (event: ClaudeQueryEvent) => { relay.send(JSON.stringify({ t: "event", event })) }
 
   const writeDiagnostic = config.diagnosticLogPath
     ? createClaudeBrokerDiagnosticWriter(config.diagnosticLogPath, { daemonPid: process.pid, generation })
@@ -309,16 +301,15 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
         const withdraw = () => {
           const wasShown = entry.shown
           settle({ behavior: "deny", message: "The turn was interrupted before this was answered." })
-          if (wasShown && client) write(client, { t: "permission-withdrawn", requestId })
+          if (wasShown) relay.sendIfAttached(JSON.stringify({ t: "permission-withdrawn", requestId }))
         }
         pendingPermissions.set(requestId, entry)
         if (context.signal.aborted) withdraw()
         else context.signal.addEventListener("abort", withdraw, { once: true })
         if (!settled) {
           showTimer = setTimeout(() => {
-            if (settled || entry.shown || !client) return
-            entry.shown = true
-            write(client, { t: "permission-request", requestId, request })
+            if (settled || entry.shown) return
+            entry.shown = relay.sendIfAttached(JSON.stringify({ t: "permission-request", requestId, request }))
           }, PERMISSION_SHOW_HOLD_MS)
         }
       })
@@ -333,7 +324,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
       // Persist FIRST, then relay. A `crashed` diagnostic is emitted with the process seconds from
       // gone, and relaying only reaches a frizz that happens to be attached right now.
       writeDiagnostic?.(diagnostic)
-      if (client) write(client, { t: "diagnostic", diagnostic })
+      relay.sendIfAttached(JSON.stringify({ t: "diagnostic", diagnostic }))
     },
   })
 
@@ -418,7 +409,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   )
 
   // Never once shut down. shutdown() clears this timer and then destroys the attached client, and that
-  // socket's 'close' lands a tick LATER — its handler below nulls `client` and calls back in here. Without
+  // socket's 'close' lands a tick LATER — the relay lets it go and calls back in here. Without
   // the `closed` check that re-armed a fresh, REF'D six-hour timer on a daemon already torn down. The
   // standalone daemon exits straight past it, but the embedded form (every broker in the tests) has no
   // exit: each such timer held the test process open, so claude-agent-broker.test.ts passed every test
@@ -473,14 +464,15 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     return run
   }
 
-  const armIdle = () => { if (client || closed) return; clearTimeout(idleTimer); idleTimer = setTimeout(() => shutdown(0, "idle-timeout"), IDLE_EXIT_MS) }
+  const armIdle = () => { if (relay.attached() || closed) return; clearTimeout(idleTimer); idleTimer = setTimeout(() => shutdown(0, "idle-timeout"), IDLE_EXIT_MS) }
 
   const server = net.createServer((sock) => {
-    client = sock; clearTimeout(idleTimer)
-    write(sock, { t: "hello", sessionId: handle.sessionId, generation })
-    for (const [requestId, entry] of pendingPermissions) { entry.shown = true; write(sock, { t: "permission-request", requestId, request: entry.request }) }
-    while (eventBacklog.length) sock.write(eventBacklog.shift()!)
-    eventBacklogBytes = 0
+    clearTimeout(idleTimer)
+    // The hello, every permission request still open, then the events it missed, in order.
+    relay.attach(sock, [
+      JSON.stringify({ t: "hello", sessionId: handle.sessionId, generation }),
+      ...[...pendingPermissions].map(([requestId, entry]) => { entry.shown = true; return JSON.stringify({ t: "permission-request", requestId, request: entry.request }) }),
+    ])
     let buf = ""
     sock.on("data", (chunk) => {
       buf += chunk
@@ -541,7 +533,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
             // Persist FIRST, then relay — same order and reasoning as the SDK's onDiagnostic above: a
             // drop is worth attributing even when no frizz is attached to hear it right now.
             writeDiagnostic?.(diagnostic)
-            if (client) write(client, { t: "diagnostic", diagnostic })
+            relay.sendIfAttached(JSON.stringify({ t: "diagnostic", diagnostic }))
           })
           const reloading = pluginSync?.beforeInput(!message?.parentToolUseId)
           if (reloading) void reloading.then(forward)
@@ -648,8 +640,6 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
         else if (msg.t === "set-mode") void handle.setPermissionMode(msg.mode as never).catch(() => {})
       }
     })
-    sock.on("close", () => { if (client === sock) { client = null; armIdle() } }) // frizz gone; the session stays alive
-    sock.on("error", () => {})
   })
 
   // WHICH socket file this daemon bound, by identity rather than by name (socket-ownership.ts, shared
@@ -692,7 +682,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     // embedded (test) form, which does not exit, is left holding an unref'd listener in that case.
     const pathIsSomeoneElses = published && process.platform !== "win32" && !socketPathIsOurs()
     if (published && !pathIsSomeoneElses && process.platform !== "win32") { try { unlinkSync(config.socketPath) } catch {} }
-    try { client?.destroy() } catch {}
+    try { relay.attached()?.destroy() } catch {}
     try { (server as { closeAllConnections?: () => void }).closeAllConnections?.() } catch {}
     if (pathIsSomeoneElses) { try { server.unref() } catch {} }
     else { try { server.close() } catch {} }
@@ -713,7 +703,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   // session back to the next attach, which cold-resumes from the transcript. An ATTACHED daemon is
   // left alone either way: its connection does not need the path, and it is not undiscoverable.
   const reach = setInterval(() => {
-    if (client || !config.recordPath) { strikes = 0; return }
+    if (relay.attached() || !config.recordPath) { strikes = 0; return }
     const owner = recordOwner()
     const socketLost = published && !socketPathIsOurs()
     if (owner === process.pid && !socketLost) { strikes = 0; return }

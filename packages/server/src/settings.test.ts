@@ -45,13 +45,13 @@ test("the rail, notifications and the file opener are the MACHINE's, shared by e
   try {
     const alpha = box.open("alpha")
     const beta = box.open("beta")
-    assert.equal(getSettings(alpha, box.home).projectRail, false)
+    assert.equal(getSettings(alpha, box.home).projectRail, true, "the rail is on by default")
 
-    setSettings(alpha, { ...defaultSettings(), projectRail: true, notifications: false, localFileOpener: "cursor" }, box.home)
+    setSettings(alpha, { ...defaultSettings(), projectRail: false, notifications: false, localFileOpener: "cursor" }, box.home)
 
     // The point: a project that was never touched sees it, because the value is not its to hold.
     const seen = getSettings(beta, box.home)
-    assert.equal(seen.projectRail, true)
+    assert.equal(seen.projectRail, false)
     assert.equal(seen.notifications, false)
     assert.equal(seen.localFileOpener, "cursor")
     assert.ok(existsSync(machineConfigPath(box.home)))

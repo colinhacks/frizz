@@ -336,6 +336,7 @@ function LocalThreadComposerBox({
           surface={SURFACE}
           value={message}
           onChange={setMessage}
+          draftKey={key}
           onSubmit={() => send()}
           onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
           slashSuggest={slashSuggest}
@@ -370,6 +371,7 @@ function LocalThreadComposerBox({
         surface={SURFACE}
         value={message}
         onChange={setMessage}
+        draftKey={key}
         onSubmit={() => send()}
         onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
         slashSuggest={slashSuggest}

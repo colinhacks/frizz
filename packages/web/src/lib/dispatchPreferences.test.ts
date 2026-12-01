@@ -2,6 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { acpAgentIdFromModel, acpModelIdFromModel, acpModelSlug, type CodexModel, type DispatchPreferences } from "@frizz/shared"
 import { applyDispatchPreferenceUpdate, dispatchModelGroups, dispatchProfileGroups, resolveDispatchPreferences } from "./dispatchPreferences.ts"
+import { effortLabel } from "./options.ts"
 
 const models: CodexModel[] = [
   { slug: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", defaultEffort: "medium", efforts: ["low", "medium", "high", "ultra"] },
@@ -27,7 +28,7 @@ test("provider switching restores each runtime's exact model and effort profile"
       { value: "low", label: "Low" },
       { value: "medium", label: "Medium" },
       { value: "high", label: "High" },
-      { value: "xhigh", label: "X-high" },
+      { value: "xhigh", label: effortLabel("xhigh") },
       { value: "max", label: "Max" },
       // Sonnet is xhigh-capable, so it carries the ultracode rung (xhigh + workflow orchestration).
       { value: "ultracode", label: "Ultracode" },
