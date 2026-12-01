@@ -889,6 +889,7 @@ export function ProjectRail() {
           `overflow-x` stays visible-ish via the mask rather than a clip so the held square's shadow
           and the current-page pill are not shaved off at the column's edge. */}
       <div
+        data-scroll-view="one"
         ref={bandRef}
         data-overflowing={overflowing || undefined}
         // `pb-1.5` absorbs the last square's queue badge (5px below its square): without it the badge

@@ -246,6 +246,7 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
     // Under option rows it needs its own air; straight under the question, the question's 12px is it.
     <div className={`px-[18px] ${(step.spec.options ?? []).length === 0 ? "" : "pt-3"}`}>
       <textarea
+        data-scroll-view="one"
         ref={ref}
         data-answer-text
         data-1p-ignore

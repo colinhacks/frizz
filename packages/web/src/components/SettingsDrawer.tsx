@@ -140,7 +140,7 @@ export function SettingsDrawer({ offerUpdate = false }: {
       >
         <SheetHeader title="Settings" actions={<SaveStatus state={saveState} />} onClose={close} />
 
-        <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-6">
+        <div data-scroll-view="one" className="flex-1 overflow-y-auto p-5 flex flex-col gap-6">
           {/* FIRST, on purpose: the one row that is an account rather than a preference, and the PR and
               issue watchers and the GitHub picker are off without it. Frizz's OWN GitHub sign-in
               (machine-wide, read-only) is not a server Settings value: it reads and writes through its
@@ -395,7 +395,7 @@ function MobileSettingsPage({
         <SaveStatus state={saveState} />
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+      <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
         <div data-mobile-connection className="flex items-center gap-2 px-[18px] pb-1 pt-[14px] text-[14px] leading-[20px] text-fg">
           <span aria-hidden className={`size-2 shrink-0 rounded-full ${conn.dot}`} />
           <span className="min-w-0 truncate">

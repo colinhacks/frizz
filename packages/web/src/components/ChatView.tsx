@@ -396,6 +396,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           simply never given the same treatment. */}
       <div className="relative min-h-0 flex-1 flex flex-col">
       <div
+        data-scroll-view="one"
         ref={transcriptRef}
         data-drawer-transcript-scroll
         data-virtualized-transcript-scroll
