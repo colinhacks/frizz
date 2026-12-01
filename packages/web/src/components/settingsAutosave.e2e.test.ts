@@ -21,7 +21,8 @@ async function launch(query = "") {
   page.on("console", (m) => { if (m.type() === "error" && !/404|favicon/i.test(m.text())) errors.push(m.text()) })
   page.on("pageerror", (e) => errors.push(String(e)))
   await page.goto(`${baseUrl}/settings-formatting-fixture.html${query}`, { waitUntil: "networkidle0" })
-  await page.waitForSelector('button[aria-label="Local file link opener"]')
+  // The rows that write server settings wait, disabled, for the draft; this one is live once it lands.
+  await page.waitForSelector('[data-setting="project-rail"] [role="switch"]:not([disabled])')
   return { browser, page, errors }
 }
 
@@ -38,8 +39,7 @@ test("the drawer offers no Save or Cancel — a toggle writes on the click", { s
 
     // Project sidebar: On. One discrete intent, so it must be on the wire without a debounce to wait out.
     await page.evaluate(() => {
-      const on = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "On")!
-      on.click()
+      document.querySelector<HTMLElement>('[data-setting="project-rail"] [role="switch"]')!.click()
     })
     await page.waitForFunction(() => (window as unknown as { __settingsWrites: Write[] }).__settingsWrites.length === 1, { timeout: 2000 })
 
@@ -66,7 +66,7 @@ test("a replayable refusal is replayed until it lands, and says so meanwhile", {
   const { browser, page, errors } = await launch("?retryableFailures=1")
   try {
     await page.evaluate(() => {
-      [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "On")!.click()
+      document.querySelector<HTMLElement>('[data-setting="project-rail"] [role="switch"]')!.click()
     })
     await page.waitForFunction(() => (window as unknown as { __settingsWrites: Write[] }).__settingsWrites.length === 1, { timeout: 2000 })
     // While the retry is pending the header owns up to it rather than implying the change was stored.
@@ -92,19 +92,17 @@ test("wrap code flips the page's attribute on the click, survives a reload, and 
   const { browser, page, errors } = await launch()
   try {
     const read = () => page.evaluate(() => {
-      let field = document.querySelector('button[aria-label="About Wrap code"]')!.parentElement!
-      while (!field.querySelector("button[aria-pressed]")) field = field.parentElement!
-      const pressed = [...field.querySelectorAll<HTMLElement>("button[aria-pressed=true]")].map((b) => (b.textContent ?? "").trim())
+      const on = document.querySelector('[data-setting="wrap-code"] [role="switch"]')!.getAttribute("aria-checked") === "true"
       return {
         attribute: document.documentElement.dataset.codeWrap,
-        pressed,
+        pressed: [on ? "On" : "Off"],
         stored: (JSON.parse(localStorage.getItem("frizz.prefs.v1") ?? "{}") as { wrapCode?: boolean }).wrapCode ?? null,
       }
     })
+    // The row is a switch now: pressing "On" or "Off" is a click only when it is not already there.
     const press = (label: string) => page.evaluate((want: string) => {
-      let field = document.querySelector('button[aria-label="About Wrap code"]')!.parentElement!
-      while (!field.querySelector("button[aria-pressed]")) field = field.parentElement!
-      ;[...field.querySelectorAll<HTMLElement>("button[aria-pressed]")].find((b) => b.textContent?.trim() === want)!.click()
+      const sw = document.querySelector<HTMLElement>('[data-setting="wrap-code"] [role="switch"]')!
+      if ((sw.getAttribute("aria-checked") === "true") !== (want === "On")) sw.click()
     }, label)
 
     // On by default, and the page says so before anyone has touched the row.
@@ -116,7 +114,7 @@ test("wrap code flips the page's attribute on the click, survives a reload, and 
 
     // A fresh load of the same browser starts off: the attribute is set from localStorage, not from a click.
     await page.reload({ waitUntil: "networkidle0" })
-    await page.waitForSelector('button[aria-label="About Wrap code"]')
+    await page.waitForSelector('[data-setting="wrap-code"] [role="switch"]')
     assert.deepEqual(await read(), { attribute: "off", pressed: ["Off"], stored: false })
 
     await press("On")

@@ -55,7 +55,7 @@ const DESKTOP_CLOSE_MS = 200
 // means it no longer lives here at all, so the tab strip went with it.
 //
 // ONE MAP, TWO SURFACES (2026-12-01 redesign). Below the phone breakpoint Settings is a sheet that rises
-// over the page (PhoneSettingsSheet); above it, a drawer at the right edge (DesktopSettingsDrawer). Both
+// over the page (PhoneSettingsSheet); above it, a drawer at the right edge (the rest of SettingsDrawer). Both
 // draw the SAME body, SettingsBody, in the same groups and order, so a setting is found in the same place
 // on either. Where a row is on one surface only, the fork is in SettingsBody with its reason.
 export function SettingsDrawer({ offerUpdate = false }: {

@@ -91,7 +91,7 @@ export async function measureControlContrast(page, samples) {
   }, samples)
 }
 
-export async function measureAppearanceInk(page, selector = 'button[aria-label="Appearance"]') {
+export async function measureAppearanceInk(page, selector = 'button[aria-label="Thread width"]') {
   return page.evaluate(selector => {
     const trigger = document.querySelector(selector)
     if (!trigger) throw new Error(`No control at ${selector}`)

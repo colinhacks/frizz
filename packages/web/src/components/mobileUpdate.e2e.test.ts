@@ -44,12 +44,16 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     }
     const openSettings = async () => {
       await page.click("[data-mobile-settings]")
-      await page.waitForSelector("[data-mobile-settings-page]")
-      // The page slides in from the right; measure it where it lands.
-      await page.waitForFunction(() => Math.abs(document.querySelector("[data-mobile-settings-page]")!.getBoundingClientRect().left) < 0.5)
+      await page.waitForSelector("[data-mobile-settings-page] [data-settings-sheet]")
+      // The sheet rises from the bottom; measure it where it lands.
+      await page.waitForFunction(() => {
+        const sheet = document.querySelector<HTMLElement>("[data-settings-sheet]")!
+        return sheet.style.transform === "translateY(0%)" && sheet.getAnimations().length === 0
+      })
     }
     const gearDot = async () => Boolean(await page.$("[data-mobile-settings] [data-mobile-update-notification]"))
-    const rowText = () => page.$eval("[data-mobile-update-row]", (el) => ({ text: el.textContent, disabled: (el as HTMLButtonElement).disabled, dot: Boolean(el.querySelector("[data-mobile-update-row-notification]")) }))
+    const ROW = '[data-setting="update"]'
+    const rowText = () => page.$eval(ROW, (el) => ({ text: el.querySelector(".min-w-0.flex-1")!.textContent, action: el.querySelector("[data-mobile-update-action]")?.textContent ?? null, dot: Boolean(el.querySelector("[data-mobile-update-row-notification]")) }))
 
     // A new release line: the gear is dotted and says so; Settings offers the step.
     for (const width of [320, 390, 700]) {
@@ -58,9 +62,9 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
       assert.equal(await page.$eval("[data-mobile-settings]", (el) => el.getAttribute("aria-label")), "Settings, update available")
       assert.equal(await page.$("[data-mobile-more]"), null, "no ⋯ sheet on the board")
       await openSettings()
-      await page.waitForSelector("[data-mobile-update-row]")
-      assert.deepEqual(await rowText(), { text: "Update Frizz0.13.8 → 0.14.0", disabled: false, dot: true })
-      const rect = await page.$eval("[data-mobile-update-row]", (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height } })
+      await page.waitForSelector(ROW)
+      assert.deepEqual(await rowText(), { text: "Update available0.13.8 → 0.14.0", action: "Update", dot: true })
+      const rect = await page.$eval(ROW, (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height } })
       assert.ok(rect.left >= 0 && rect.right <= width && rect.height >= 44, JSON.stringify(rect))
     }
 
@@ -69,34 +73,35 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await page.waitForSelector("[data-mobile-settings] [data-mobile-update-notification]")
     assert.equal(await page.$eval("[data-mobile-settings]", (el) => el.getAttribute("aria-label")), "Settings, update available")
     await openSettings()
-    await page.waitForSelector("[data-mobile-update-row]")
-    assert.deepEqual(await rowText(), { text: "Update Frizz0.13.8 → 0.13.9", disabled: false, dot: true })
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { text: "Update available0.13.8 → 0.13.9", action: "Update", dot: true })
 
-    // frizz-dev names no version: no dot anywhere, but the row stays live.
+    // frizz-dev names no version: no dot anywhere, but the row keeps its Update button.
     await load(390, { updateRestart: true, dev: true })
     assert.equal(await gearDot(), false)
     await openSettings()
-    await page.waitForSelector("[data-mobile-update-row]")
-    assert.deepEqual(await rowText(), { text: "Update Frizz", disabled: false, dot: false })
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { text: "Frizz", action: "Update", dot: false })
 
-    // Up to date: a muted, inert row.
+    // Up to date: the running version, and no button.
     await load(390, { updateRestart: true, updateAvailable: false, version: "0.14.0" })
     assert.equal(await gearDot(), false)
     await openSettings()
-    await page.waitForSelector("[data-mobile-update-row]")
-    assert.deepEqual(await rowText(), { text: "Frizz is up to date", disabled: true, dot: false })
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { text: "Frizz", action: null, dot: false })
+    assert.match(await page.$eval(ROW, (el) => el.textContent ?? ""), /0\.14\.0 · Up to date/)
 
     // No supervisor: the gear opens Settings with no update row at all.
     await load(390, null)
     assert.equal(await gearDot(), false)
     await openSettings()
-    assert.equal(await page.$("[data-mobile-update-row]"), null)
+    assert.equal(await page.$(ROW), null)
 
     // A rejected update: the blocking overlay rises, drops, and the failure stays inline, dismissible.
     await load(390, minor)
     await openSettings()
-    await page.waitForSelector("[data-mobile-update-row]")
-    await page.click("[data-mobile-update-row]")
+    await page.waitForSelector(ROW)
+    await page.click("[data-mobile-update-action]")
     await page.waitForSelector('[role="alertdialog"]')
     assert.ok(await page.$("[inert]"), "updating blocks background interaction")
     await page.waitForSelector('[data-mobile-update] [role="alert"]')
@@ -104,21 +109,21 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     assert.equal(await page.$('[role="alertdialog"]'), null)
     await page.click('[data-mobile-update] button[aria-label="Dismiss"]')
     assert.equal(await page.$('[data-mobile-update] [role="alert"]'), null)
-    assert.equal((await rowText()).disabled, false, "the row is live again after a rejection")
+    assert.equal((await rowText()).action, "Update", "the row offers the update again after a rejection")
 
     // The Projects page hosts Settings without App's update monitor, so it offers no update. A phone's
     // bare `/` opens its last board (lib/phoneScope.ts); the page's own address shows the page.
     await page.goto(new URL("/?home=projects", url!).href, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-mobile-projects-page]")
     await openSettings()
-    assert.equal(await page.$("[data-mobile-update-row]"), null)
+    assert.equal(await page.$(ROW), null)
     assert.equal(await gearDot(), false)
 
     // Desktop is unchanged: one icon button in the status row, dotted for a release line only.
     await load(1440, minor)
     await page.waitForSelector('[data-status-row] button[aria-label="Update Frizz"]')
     assert.ok(await page.$('[data-status-row] button[aria-label="Update Frizz"] .bg-accent'))
-    assert.equal(await page.$("[data-mobile-update-row]"), null)
+    assert.equal(await page.$(ROW), null)
     await load(1440, { ...minor, updateVersion: "0.13.9" })
     await page.waitForFunction(() => document.querySelector("#update-restart-popover") === null)
     await page.waitForSelector('[data-status-row] button[aria-label="Update Frizz"]')
