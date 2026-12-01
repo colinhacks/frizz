@@ -20,7 +20,7 @@ export { STALLED_RETRY_MESSAGE } from "../lib/retrySession.ts"
 // sits at the far RIGHT. The verbs SPLIT on kind:
 //   • SESSION (non-foreign): doc/open navigation, plus Retry on exactly the threads `offersRetry`
 //     picks — the STALLED ones (the rail's yellow [!]) and the ones KILLED by a usage limit frizz will
-//     auto-resume (the yellow hourglass, offered the same one-click continue). Every surface that renders this
+//     auto-resume (the same yellow [!], offered the same one-click continue). Every surface that renders this
 //     component reads that same derivation, so the verb can never disagree between the card, the header
 //     and the rail. It also carries the live-process MAINTENANCE verb, Restart worker, which sat in the
 //     lifecycle footer until 2026-08-26 (maintainer: "the restart worker button should be at the top. I

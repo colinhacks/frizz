@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
 import { Copy, ExternalLink, House, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation } from "react-router"
-import { threadParam } from "../lib/router.ts"
+import { isGridAddress } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -73,11 +73,15 @@ import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
  * left against 8.5px on the right. 57 gives it a 56px content box and a true 8/8.
  *
  * Exported as a pair so the reserved space and the painted width cannot drift apart.
+ *
+ * THE INSET IS ALSO A VARIABLE, `--rail-inset`: 57px where the rail stands, 0 where it does not (turned
+ * off, under 800px, a phone, a page that hides it). A `fixed` surface ignores the padding, so one pinned
+ * at the window's left edge sits UNDER the rail; it takes `left-[var(--rail-inset,0px)]` instead and
+ * lands beside it. Full screen's sidebar peek did not, and with the rail on it could not be reached
+ * (2026-11-30, once the rail was on by default; ThreadPane.tsx).
  */
 export const RAIL_WIDTH_CLASS = "w-[57px]"
-export const RAIL_INSET_CLASS = "max-columns:pl-0 phone:pl-0 pl-[57px]"
-/** What a fixed-position surface must clear to sit beside the rail rather than under it. */
-export const RAIL_WIDTH_PX = 57
+export const RAIL_INSET_CLASS = "[--rail-inset:57px] max-columns:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
 
 /**
  * A stable hue per project, from its id.
@@ -723,8 +727,8 @@ export function ProjectRail() {
   // The house always goes to the grid (lib/homeView.ts), so it is the current page only there — not on
   // the Console, and not on the launching project's unprefixed board, which names no slug either.
   const here = useLocation()
-  // `/?thread=<slug>` is the launching project's board, not the grid (routes.tsx RootRoute).
-  const onGrid = here.pathname === "/" && threadParam(here.search) === null
+  // `/?thread=<slug>` is the launching project's board, not the grid (lib/router.ts isGridAddress).
+  const onGrid = isGridAddress(here.pathname, here.search)
 
   /**
    * Fade the band's bottom edge ONLY while something is actually below it.
@@ -849,6 +853,7 @@ export function ProjectRail() {
   return (
     <nav
       aria-label="Projects"
+      data-project-rail
       className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col items-center border-r border-border bg-panel/60 py-3 max-columns:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
     >
       {/* A HOME GLYPH, not the Frizz mark. Two reasons, and the second is why it stopped being the
@@ -884,6 +889,7 @@ export function ProjectRail() {
           `overflow-x` stays visible-ish via the mask rather than a clip so the held square's shadow
           and the current-page pill are not shaved off at the column's edge. */}
       <div
+        data-scroll-view="one"
         ref={bandRef}
         data-overflowing={overflowing || undefined}
         // `pb-1.5` absorbs the last square's queue badge (5px below its square): without it the badge
