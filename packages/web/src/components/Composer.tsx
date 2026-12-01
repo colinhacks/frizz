@@ -442,7 +442,7 @@ export function Composer({
       run.token ? (
         // The vertical pad is free (vertical padding on an inline box never moves layout); the
         // horizontal pad is bought back by the negative margin so the advance width is untouched.
-        <span key={i} className="rounded bg-panel-2 py-0.5 -mx-0.5 px-0.5 ring-1 ring-inset ring-border">
+        <span key={i} className="rounded bg-panel-2 py-0.5 -mx-0.5 px-0.5 inset-ring inset-ring-border">
           {run.text}
         </span>
       ) : (

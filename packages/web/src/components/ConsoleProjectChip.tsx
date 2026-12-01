@@ -43,7 +43,7 @@ export function useConsoleDispatchTarget(enabled = true): { project: ProjectCard
 // prose's size. It is 20px tall, inside the line's 21px, with its 14px square 3px from each edge it meets. A
 // hover changes the fill and draws no edge. No chevron: the box's other dropdowns have none.
 const INLINE_CHIP =
-  "group inline-flex h-5 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-panel-2 pl-[3px] pr-1.5 text-left text-[12.5px] leading-none text-fg/85 outline-none ring-1 ring-inset ring-border transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-border-strong data-[state=open]:bg-hover-strong data-[state=open]:text-fg"
+  "group inline-flex h-5 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-panel-2 pl-[3px] pr-1.5 text-left text-[12.5px] leading-none text-fg/85 outline-none inset-ring inset-ring-border transition-colors hover:bg-hover-strong hover:text-fg focus-visible:inset-ring-border-strong data-[state=open]:bg-hover-strong data-[state=open]:text-fg"
 
 /** The PROJECT chip: where a task typed in this box will run. Never on a phone, whose new-thread page names the
  *  project in its header instead (PhoneProjectTitle), and whose board draws no prompt box. */

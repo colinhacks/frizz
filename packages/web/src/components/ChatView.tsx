@@ -407,7 +407,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         // the virtualized transcript sizes its content div to the virtualizer's exact totalSize (no room
         // for a trailing pad there). 20px of trailing space read as the last row crowding the prompt
         // box; 32px reads as an ending.
-        className="relative min-h-0 flex-1 overflow-y-auto pb-3 outline-none [overflow-anchor:none] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-60"
+        className="relative min-h-0 flex-1 overflow-y-auto pb-3 outline-none [overflow-anchor:none] focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
       >
       {count > 0 ? (
         <VirtualizedThreadTranscript
@@ -3321,7 +3321,7 @@ function SentFilesCard({ images, files, caption, status, durationMs }: { images:
         aria-controls={bodyId}
         aria-expanded={open}
         aria-label={`${open ? "Collapse" : "Expand"} files sent to you${summary ? `: ${summary}` : ""}`}
-        className="frizz-bash-header w-full text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-60"
+        className="frizz-bash-header w-full text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
       >
         <span className={TOOL_ROW_LEAD}>
           <span className="frizz-bash-label shrink-0">Sent to you</span>
@@ -3414,7 +3414,7 @@ function BashBlock({
         aria-controls={expandable ? bodyId : undefined}
         aria-expanded={expandable ? open : undefined}
         aria-label={`${expandable ? `${open ? "Collapse" : "Expand"} ` : ""}${prettyToolName(name)}${shownDesc ? `: ${shownDesc}` : ""}`}
-        className="frizz-bash-header w-full text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-60"
+        className="frizz-bash-header w-full text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
       >
         <span className={TOOL_ROW_LEAD}>
           <ToolLiveMark status={status} backgroundState={backgroundState} liveBackgroundState={liveBackgroundState} startedAt={startedAt} />
@@ -3807,7 +3807,7 @@ function SendMessageCard({ to, summary, body, type, status, durationMs }: { to?:
         aria-controls={hasBody ? bodyId : undefined}
         aria-expanded={hasBody ? open : undefined}
         aria-label={`${hasBody ? `${open ? "Collapse" : "Expand"} ` : ""}${label}${to ? ` to ${to}` : ""}`}
-        className="frizz-bash-header w-full text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-60"
+        className="frizz-bash-header w-full text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
         disabled={!hasBody}
       >
         <span className={TOOL_ROW_LEAD}>
