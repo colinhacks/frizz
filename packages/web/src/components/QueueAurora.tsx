@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
 import { useMediaQuery } from "../lib/mediaQuery.ts"
-import { copyOpacity, drawAurora, stepSpring, type Spring } from "../lib/queueAurora.ts"
+import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, drawAurora, stepAurora } from "../lib/queueAurora.ts"
 
 /** The canvas is drawn at half the CSS size and stretched: the aurora is soft anyway, and a phone at dpr 3
  *  then paints 1/36 of the pixels it would at full resolution. */
@@ -63,7 +63,7 @@ export function QueueAurora({ empty, headerPx, barPx }: {
 
     // Entering the tab starts from nothing, so the sky rises the same way whether the queue just emptied
     // or the tab was opened onto an empty queue.
-    let spring: Spring = { level: 0, velocity: 0 }
+    let aurora = auroraAtRest()
     let clock = 0
     let last = 0
     let lastDrawn = -Infinity
@@ -73,18 +73,23 @@ export function QueueAurora({ empty, headerPx, barPx }: {
       const dt = last ? Math.min(0.05, (now - last) / 1000) : 0
       last = now
       const target = targetRef.current
-      spring = stepSpring(spring, target, dt)
+      aurora = stepAurora(aurora, target, dt)
       if (!stillRef.current) clock += dt
-      const settled = spring.level === target && spring.velocity === 0
+      const settled = auroraSettled(aurora)
       // At rest the drift needs no more than 30fps; while the level moves, every frame is drawn.
       if (!settled || now - lastDrawn >= DRIFT_FRAME_MS) {
         lastDrawn = now
-        drawAurora(g, width, height, clock, spring.level, themeRef.current, stillRef.current)
+        const levels = aurora.layers.map((l) => l.level)
+        drawAurora(g, width, height, clock, levels, themeRef.current, stillRef.current)
         const copy = copyRef.current
         if (copy) {
-          const a = copyOpacity(spring.level)
-          copy.style.opacity = String(a)
-          copy.style.transform = `translateY(${stillRef.current ? 0 : (1 - a) * 8}px)`
+          // The words come into focus as they arrive: a rise, a slight growth and a blur that clears,
+          // the way the ribbons above them fade up out of nothing. Reduced motion keeps the fade alone.
+          const p = copyProgress(levels[COPY_LAYER]!)
+          const still = stillRef.current
+          copy.style.opacity = String(p)
+          copy.style.transform = still ? "none" : `translateY(${(1 - p) * 10}px) scale(${0.96 + 0.04 * p})`
+          copy.style.filter = still || p > 0.995 ? "none" : `blur(${(1 - p) * 6}px)`
         }
       }
       // Asleep once it is gone, or once it is at rest with nothing to drift; `wake` starts it again.

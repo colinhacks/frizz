@@ -2,10 +2,10 @@
 //
 // The queue empties and refills many times a day, so this is a resting state and not a celebration
 // (2026-12-01, picked from five concepts): no burst and no drawn-in shape, just slow ribbons of light at
-// the top of an otherwise empty screen. One value drives it. `level` is how settled the empty state is,
-// 0 with an ask waiting and 1 at rest, and a critically damped spring pulls it toward its target. An ask
-// that lands halfway through the entrance turns it around from wherever it is, keeping its velocity,
-// so a queue that flips in and out quickly never restarts or snaps.
+// the top of an otherwise empty screen. Each layer (a ribbon, or the words) has one value. `level` is how
+// settled that layer is, 0 with an ask waiting and 1 at rest, and a critically damped spring pulls it
+// toward its target. An ask that lands halfway through the entrance turns it around from wherever it is,
+// keeping its velocity, so a queue that flips in and out quickly never restarts or snaps.
 
 export interface Spring {
   level: number
@@ -33,9 +33,49 @@ export function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t)
 }
 
-/** The words come in last and leave first: they show only near the top of the curve. */
-export function copyOpacity(level: number): number {
-  return smoothstep(0.55, 0.95, level)
+// THE LAYERS ARRIVE ONE AFTER ANOTHER (2026-12-01). One shared level brought all three ribbons and the
+// words in as a single block. Now each has its own spring, and each starts after a short delay: the back
+// ribbon first, then the middle, then the front, then "All clear" once the ribbons have mostly settled. They leave in
+// the opposite order and faster: the words go first and the front ribbon next, so a new ask gets the
+// screen as promptly as before. Each layer keeps its own spring across a reversal, so a queue that empties and
+// refills mid-entrance turns every layer around from where it is.
+
+/** Seconds after the queue empties that each layer starts to rise: three ribbons, back to front, then the words. */
+export const LAYER_DELAY_IN = [0, 0.16, 0.32, 0.55] as const
+/** Seconds after an ask arrives that each layer starts to fall: the words and the front ribbon at once. */
+export const LAYER_DELAY_OUT = [0.1, 0.05, 0, 0] as const
+export const LAYERS = LAYER_DELAY_IN.length
+/** The words' layer, the last one. */
+export const COPY_LAYER = LAYERS - 1
+
+export interface AuroraState {
+  /** What every layer is heading for: 1 empty, 0 with an ask waiting. */
+  target: number
+  /** Seconds since `target` last changed, which is what each layer's delay counts from. */
+  since: number
+  layers: Spring[]
+}
+
+/** Hidden and at rest: what the Queue tab starts from, so the sky rises the same way however it got empty. */
+export function auroraAtRest(): AuroraState {
+  return { target: 0, since: Infinity, layers: Array.from({ length: LAYERS }, () => ({ level: 0, velocity: 0 })) }
+}
+
+/** One step of every layer toward `target`, `dt` in seconds. A layer still in its delay keeps heading where it was. */
+export function stepAurora(s: AuroraState, target: number, dt: number): AuroraState {
+  const since = target === s.target ? s.since + dt : 0
+  const delays = target > 0 ? LAYER_DELAY_IN : LAYER_DELAY_OUT
+  const layers = s.layers.map((layer, i) => stepSpring(layer, since >= delays[i]! ? target : 1 - target, dt))
+  return { target, since, layers }
+}
+
+export function auroraSettled(s: AuroraState): boolean {
+  return s.layers.every((l) => l.level === s.target && l.velocity === 0)
+}
+
+/** The words' entrance, 0 to 1, off their own layer: eased so they finish arriving as the spring settles. */
+export function copyProgress(level: number): number {
+  return smoothstep(0.05, 0.9, level)
 }
 
 type Rgb = readonly [number, number, number]
@@ -48,18 +88,20 @@ const RIBBONS: Record<"dark" | "light", { colors: readonly Rgb[]; alpha: number;
 }
 
 /**
- * Draw the aurora at `level` (0–1) and time `t` (seconds) into a `width` × `height` box, in CSS pixels.
- * The ribbons drift down 30px as they come in; `still` (reduced motion) leaves them in place, fading only.
+ * Draw the aurora, each ribbon at its own level (0–1, back to front), at time `t` (seconds) into a `width` ×
+ * `height` box, in CSS pixels. Each ribbon drifts down 30px as it comes in; `still` (reduced motion) leaves them in place, fading only.
  * Each ribbon is a run of thin vertical strips that fade in just below its edge and out again, brighter in
  * slow-moving folds, which is what makes it read as curtains of light rather than stacked hills.
  */
-export function drawAurora(g: CanvasRenderingContext2D, width: number, height: number, t: number, level: number, theme: "dark" | "light", still = false) {
+export function drawAurora(g: CanvasRenderingContext2D, width: number, height: number, t: number, levels: readonly number[], theme: "dark" | "light", still = false) {
   g.clearRect(0, 0, width, height)
-  if (level < 0.002) return
+  if (levels.every((level) => level < 0.002)) return
   const { colors, alpha, blend } = RIBBONS[theme]
   g.globalCompositeOperation = blend
   const step = 3
   colors.forEach((c, b) => {
+    const level = levels[b] ?? 0
+    if (level < 0.002) return
     const base = height * (0.1 + b * 0.075) - (still ? 0 : (1 - level) * 30)
     const a = alpha * level
     for (let x = 0; x <= width; x += step) {

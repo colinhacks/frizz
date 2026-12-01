@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { copyOpacity, stepSpring, type Spring } from "./queueAurora.ts"
+import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, LAYERS, stepAurora, stepSpring, type AuroraState, type Spring } from "./queueAurora.ts"
 
 const FRAME = 1 / 60
 
@@ -33,9 +33,48 @@ test("an ask landing mid-entrance turns the level around from where it is, witho
   assert.equal(trace.at(-1), 0)
 })
 
-test("the words show only near the top of the curve", () => {
-  assert.equal(copyOpacity(0), 0)
-  assert.equal(copyOpacity(0.5), 0)
-  assert.equal(copyOpacity(1), 1)
-  assert.ok(copyOpacity(0.75) > 0 && copyOpacity(0.75) < 1)
+function runAurora(s: AuroraState, target: number, frames: number, trace: number[][] = []): AuroraState {
+  for (let i = 0; i < frames; i++) {
+    s = stepAurora(s, target, FRAME)
+    trace.push(s.layers.map((l) => l.level))
+  }
+  return s
+}
+
+/** The first frame each layer moves off where it started. */
+function firstMoves(trace: number[][], from: number): number[] {
+  return trace[0]!.map((_, i) => trace.findIndex((frame) => Math.abs(frame[i]! - from) > 0.001))
+}
+
+test("the layers rise back to front, the words last, and leave in the opposite order", () => {
+  const up: number[][] = []
+  const shown = runAurora(auroraAtRest(), 1, 180, up)
+  assert.ok(auroraSettled(shown), "at rest within 3s")
+  const rising = firstMoves(up, 0)
+  for (let i = 1; i < LAYERS; i++) assert.ok(rising[i]! > rising[i - 1]!, `layer ${i} starts after layer ${i - 1}: ${rising}`)
+  assert.equal(rising[COPY_LAYER], Math.max(...rising))
+
+  const down: number[][] = []
+  const gone = runAurora(shown, 0, 120, down)
+  assert.ok(auroraSettled(gone) && gone.layers.every((l) => l.level === 0), "gone within 2s")
+  const falling = firstMoves(down, 1)
+  assert.equal(falling[COPY_LAYER], 0, "the words leave on the first frame")
+  assert.ok(falling[0]! > falling[1]! && falling[1]! > falling[2]!, `front ribbon first: ${falling}`)
+})
+
+test("a queue that refills mid-entrance turns each layer around where it is, without a jump", () => {
+  const trace: number[][] = []
+  const mid = runAurora(auroraAtRest(), 1, 25, trace)
+  runAurora(mid, 0, 120, trace)
+  for (let i = 0; i < LAYERS; i++) {
+    const steps = trace.slice(1).map((frame, f) => Math.abs(frame[i]! - trace[f]![i]!))
+    assert.ok(Math.max(...steps) < 0.05, `layer ${i}: largest frame-to-frame step ${Math.max(...steps)}`)
+    assert.equal(trace.at(-1)![i], 0)
+  }
+})
+
+test("the words arrive over their own layer's rise", () => {
+  assert.equal(copyProgress(0), 0)
+  assert.equal(copyProgress(1), 1)
+  assert.ok(copyProgress(0.5) > 0 && copyProgress(0.5) < 1)
 })
