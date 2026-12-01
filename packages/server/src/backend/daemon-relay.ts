@@ -2,7 +2,7 @@
 // families (the Claude session broker, the codex app-server daemon, the ACP agent daemon). Each relays
 // its child's output to whichever Frizz runtime holds its socket, and queues it while none does, so a
 // turn outlives a restart. Each kept its own copy of that until 2026-11-30 (the ACP one copied from the
-// codex one), and none of the copies let go of a runtime at its FIN.
+// codex one), and only the ACP copy had learned, in colinhacks/frizz#123, to let go of a runtime at its FIN.
 //
 // With node's default `allowHalfOpen: false`, a socket that reads its peer's FIN ends its own side a tick
 // later, and a write after that throws nothing: it fails with EPIPE a tick later still and DESTROYS the
