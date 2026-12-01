@@ -47,9 +47,10 @@ export function isBadgeRelease(currentVersion: string | undefined, updateVersion
 /**
  * What an update would install, for every mark that announces one: nothing, a patch, or a new release
  * line. `update` is `canUpdateRestart` (the verb is wired and the launcher has not said it is current),
- * and only a version the launcher has NAMED is news, so frizz-dev, which rebuilds from source and names
- * none, is always "none". The launcher names only a version npm has that is newer than the running one,
- * and clears it once an update commits or it goes back from one (src/production.ts).
+ * and only a version the launcher has NAMED is news. The registry launcher names only a version npm has
+ * that is newer than the running one, and clears it once an update commits or it goes back from one
+ * (src/production.ts). frizz-dev names the checkout's commit while it has moved past the running build
+ * (src/source-update.ts), never a release line, so it reads as a patch.
  *
  * Each surface picks which kinds it marks, and none decides "is there news" for itself: until
  * 2026-11-30 the desktop button, the phone gear and the phone Settings row each had their own predicate.
@@ -67,9 +68,9 @@ export function updateNews({ update, version, updateVersion }: { update: boolean
   return isBadgeRelease(version, updateVersion) ? "releaseLine" : "patch"
 }
 
-// The generic spelling, kept for the launchers that cannot name versions: frizz-dev (an update
-// rebuilds from source, so there is no version to name) and a registry launcher whose registry probe
-// has not answered yet. A registry launcher that HAS observed a newer version gets the specific
+// The generic spelling, kept for a launcher that has not named the target yet: a registry launcher
+// whose registry probe has not answered, frizz-dev before its first reading of the checkout, and an
+// older launcher that never names one. A launcher that HAS observed a newer version gets the specific
 // sentence below instead, which is what actually tells the operator they are behind.
 const updateCopy = "Install the latest version of Frizz. Your running threads will not be affected."
 const newerVersionCopy = "A newer version of Frizz is available. Your running threads will not be affected."
@@ -425,7 +426,7 @@ export function RestartActionButton({
     >
       <RefreshCw size={rail ? RAIL_ICON : STATUS_ROW_ICON} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
       {/* The popover only opens on hover, so the mark calls out a new RELEASE LINE, not routine patch
-          churn. frizz-dev remains unbadged because it has no package versions to compare. */}
+          churn. frizz-dev stays unbadged: it names commits, never a release line. */}
       {/* 4px at a 2px inset, both MEASURED (dsf-8 crop + geometry, 2026-08-24): RefreshCw's ink corner
           sits at 4.75px inset, so a 5px dot at 2.5px touched the top-right arrowhead tip; this circle's
           ink clears that tip by ~1.9px, and the 2px inset keeps the whole dot inside the focus ring's
