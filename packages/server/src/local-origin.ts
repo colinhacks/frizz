@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { isIP } from "node:net"
 import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
+import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared/routes"
 
 // Frizz deliberately binds its control plane to loopback. These are the only browser authorities the
 // product serves; DNS names that merely begin with "localhost" and alternate 127/8 spellings are not
@@ -70,16 +71,45 @@ export interface LocalAuthorityPolicy {
 }
 
 /**
- * What every document Frizz serves says about being put inside someone else's page: no.
+ * The launcher's mark on a request it vouched `Sec-Fetch-Site: same-origin` for because the browser could
+ * send no Fetch Metadata (restart-supervisor.ts vouchesSameOrigin). Any copy a client sent is removed
+ * before the launcher forwards, so only the launcher can set it. The server lets a vouched request read an
+ * RPC only when the board's own RPC_CALL_HEADER rides with it (app.ts).
+ */
+export const VOUCHED_HEADER = "x-frizz-vouched"
+
+/**
+ * May a request with no Origin, which says `Sec-Fetch-Site: same-origin`, have what it asks for?
+ *
+ * Yes when the browser said so itself. When the launcher said so for it, an RPC read also has to carry
+ * RPC_CALL_HEADER, which no page on another site can set without a preflight: that is the one difference
+ * left between the board's own read and an `<img>` some other page points at the same URL.
+ */
+export function sameOriginVouchHolds(request: { path: string; vouched: boolean; rpcCall: boolean }): boolean {
+  return !request.vouched || !request.path.startsWith(`${FRIZZ_ROUTE_PREFIX}/rpc/`) || request.rpcCall
+}
+
+/**
+ * What every document Frizz serves says about being put inside someone else's page, or opened by one: no.
  *
  * The board is one click from starting work, and it answers on a name a visitor is signed in to. Framed
  * under an invisible page, a tap on what looks like something else lands on the board's own controls,
- * with the visitor's own session (`/?add=` is a prefilled form away from a new project). Both headers,
- * because they cover different browsers and neither costs anything.
+ * with the visitor's own session (`/?add=` is a prefilled form away from a new project). Both frame
+ * headers, because they cover different browsers and neither costs anything.
+ *
+ * A page that opens the board in a popup instead keeps a live handle on it unless the board says
+ * otherwise, and a handle reads the board's frame count, whether it closed, and when it navigates:
+ * enough to guess a `?thread=`, and to time a popup so the visitor's next click lands on it.
+ * `same-origin` gives a board opened by any other site a window of its own, with no handle back. The
+ * board's own popups lose theirs too, which costs it nothing: the local page and every outbound link
+ * open with `noopener`, and the MCP sign-in tab is pointed at its provider and never touched again
+ * (McpPlug.tsx). A browser applies it only on a secure origin, which loopback and the relay are and a
+ * plain-HTTP LAN board is not. Until 2026-11-30 no document sent it (found reviewing colinhacks/frizz#110).
  */
-export const FRAME_REFUSED_HEADERS = {
+export const DOCUMENT_ISOLATION_HEADERS = {
   "x-frame-options": "DENY",
   "content-security-policy": "frame-ancestors 'none'",
+  "cross-origin-opener-policy": "same-origin",
 } as const
 
 /**
@@ -106,7 +136,7 @@ export function documentScriptPolicy(html: string): string {
     inline.push(`'sha256-${createHash("sha256").update(script[2]!.replace(/\r\n?/g, "\n")).digest("base64")}'`)
   }
   return [
-    FRAME_REFUSED_HEADERS["content-security-policy"],
+    DOCUMENT_ISOLATION_HEADERS["content-security-policy"],
     ["script-src 'self'", ...inline].join(" "),
     "object-src 'none'",
     "base-uri 'none'",

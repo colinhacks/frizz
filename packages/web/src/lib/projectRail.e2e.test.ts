@@ -86,9 +86,10 @@ test("flipping 'Project sidebar' on a board reached from the grid shows the rail
 // until then — so with the rail on, every refresh painted the page flush left and then pushed it 57px
 // right when the answer came (maintainer 2026-08-25: "This is layout shift"). The hook now mirrors
 // the last answer into localStorage and reads it while the query is pending. Holding the RPC response
-// is what turns "a beat late" into something an assertion can see; the control clears the mirror and
-// holds the same response, and the rail must NOT be there — otherwise the check would pass on a
-// page that simply rendered the rail unconditionally.
+// is what turns "a beat late" into something an assertion can see; the control writes "hidden" into the
+// mirror and holds the same response, and the rail must NOT be there — otherwise the check would pass on
+// a page that simply rendered the rail unconditionally. With no mirror at all the rail shows, as the
+// server's default has since 2026-11-30.
 test("reloading with the rail on renders it before settingsGet answers, from the localStorage mirror", {
   skip: !baseUrl,
   timeout: 90_000,
@@ -134,22 +135,32 @@ test("reloading with the rail on renders it before settingsGet answers, from the
     assert.ok(held.length > 0, "the reload asked for settings (the hold is real)")
     assert.equal(await rail(), true, "the rail is on the first render, with settingsGet still unanswered")
 
-    // CONTROL: no mirror, same hold — the rail must be absent, or the assertion above proved nothing.
-    // The held requests are NOT released first: the answer would land in the old document and the
-    // hook would write the mirror straight back, after this has cleared it. The reload cancels them.
+    // CONTROL: a mirror that says hidden, same hold — the rail must be absent, or the assertion above
+    // proved nothing. The held requests are NOT released first: the answer would land in the old
+    // document and the hook would write the mirror straight back, after this has changed it. The reload
+    // cancels them.
+    held = []
+    await page.evaluate(() => localStorage.setItem("frizz-project-rail", "hidden"))
+    await page.reload({ waitUntil: "domcontentloaded" })
+    await mounted()
+    await new Promise((r) => setTimeout(r, 500))
+    assert.ok(held.length > 0, "the control reload asked for settings too")
+    assert.equal(await rail(), false, "a mirror that says hidden keeps the rail off the first render")
+
+    // No mirror, same hold: the server's default, shown.
     held = []
     await page.evaluate(() => localStorage.removeItem("frizz-project-rail"))
     await page.reload({ waitUntil: "domcontentloaded" })
     await mounted()
     await new Promise((r) => setTimeout(r, 500))
-    assert.ok(held.length > 0, "the control reload asked for settings too")
-    assert.equal(await rail(), false, "with no mirror and no answer the rail stays hidden (the server default)")
+    assert.ok(held.length > 0, "the last reload asked for settings too")
+    assert.equal(await rail(), true, "with no mirror and no answer the rail shows (the server default)")
 
     for (const r of held) await r.continue()
     assert.deepEqual(errors, [], "no page errors")
   } finally {
     await browser.close()
-    await set(false)
+    await set(current.result.projectRail === true)
   }
 })
 

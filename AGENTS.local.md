@@ -44,6 +44,11 @@ several agents' work, an ugly merge — all fine. Never `git stash` in the share
 concurrent agents), never force-discard someone's committed work, and never stall a landing on "the
 tree isn't clean." Keep merging into `main`.
 
+- **Commit as you go:** small, frequent commits at each coherent checkpoint, not one big commit at the end. Committed work can't be clobbered.
+- **Commit your completed work before you rest.** Uncommitted work is unfinished work.
+- **Each sub-agent commits its own work before returning.** Don't collect a helper's diff and commit it on its behalf.
+- **Make worktrees with `git worktree add`, never the harness.** `EnterWorktree` and the Agent tool's `isolation: "worktree"` put theirs under `.claude/worktrees/`; make the checkout yourself and name its absolute path in a child's prompt.
+
 ## Committing out of a tree other agents are editing
 
 **Default to `git commit -m "…" -- <paths>`.** The pathspec form commits the working-tree content of
@@ -69,6 +74,43 @@ git config core.hooksPath scripts/githooks
 ```
 
 **Keep that value RELATIVE, and re-check it whenever the checkout moves.** Git accepts an absolute `core.hooksPath`, and this machine had one — `/Users/colinmcd94/Documents/projects/fray/scripts/githooks`, left from before the directory was renamed to `.../frizz`. Git does not warn when `core.hooksPath` names a directory that does not exist; it simply runs no hooks. Measured 2026-08-11 with a control pair: pointed at a real dir, a failing hook blocks the commit (exit 1); pointed at a missing dir, the identical commit succeeds (exit 0). So the backstop above was silently OFF for every agent commit between the rename and 2026-08-11 — the one guard against a tree-collapsing commit, gone exactly while nobody could tell. `git config core.hooksPath` must print `scripts/githooks`; if it prints an absolute path, reset it.
+
+# Work independently, see it through
+
+When you're given a task, own it end to end. Make the reasonable calls yourself and drive the work
+all the way to completion — don't stop halfway to ask for direction the task already implies, and
+don't hand back a plan where a finished change was asked for. Come back to the human only for
+genuinely human-owned decisions (product/security posture, destructive or irreversible actions) or a
+real blocker.
+
+# A task over several independent items is a fan-out — one sub-agent per item, from the start
+
+When the task names a SET of independent things — "check Andrew's PRs", "triage these issues", "audit each package", "review the open branches" — dispatch one background sub-agent per item as your FIRST move, and spend your own turn on what only you can do: the cross-item picture (conflicts between items, overlaps, ordering) and the final synthesis. Do not read, test and verify the items serially in your own context, and do not wait to be told to parallelize (maintainer 2026-10-08, after a worker reviewed six PRs one by one: *"for a request like this you should obviously defaulted using sub agents"*).
+
+- **Each child gets a self-contained brief:** the item, what you already know about it, the rules it must hold (read-only on GitHub, its own worktree under `.frizz/worktrees/`, no commits to `main`), what to actually exercise, and a report file of its own (in a Frizz thread, a file in your scratch directory). A child sees none of your context, so the brief is all it has.
+- **Each child verifies, not just reads.** Merging the item onto current `main` in its own worktree and running the gates and the real runtime check is the part that parallelizes best and costs most when done serially.
+- **Re-check what a child reports before it reaches the maintainer.** Its verdict is a lead; a blocker or an "it works" gets confirmed against the code or a reproduction by you.
+- **A single item, or items that are not independent, stay yours.** Fan-out is for breadth, not for splitting one change into pieces that must agree.
+
+# Decide and proceed — signal the call, don't stall on it
+
+When the task underspecifies something, your default is to DECIDE, not to ask. A reversible call
+costs minutes to redo; a round-trip to the human costs hours — so the bar for stopping is high, and it
+clears only when a wrong guess would be both costly and hard to undo.
+
+- **Proceed on any call you can reverse, and on any call you hold with high confidence.** If it's
+  derivable from the code, the conventions, or ordinary engineering judgment, it's yours — make it and
+  keep moving rather than handing back a question you could have answered.
+- **Give the human some indication of the approach you took, as you take it.** When you proceed on a
+  judgment call, name the direction you chose (and the notable alternative you passed on) so they can
+  course-correct early. A confident call the human can see is fine; a silent one they can't catch is not.
+- **Reserve questions for the genuinely human-owned and irreversible** — product or security posture,
+  destructive or irreversible actions, external-facing commitments, or a fork where a wrong pick is
+  expensive to unwind. Those earn a round-trip; little else does.
+- **Account for your decisions in the results summary.** Whenever you report back, explain the calls
+  you made along the way — the assumptions, the forks you resolved, the alternatives you rejected — so
+  the human reads your reasoning off the summary instead of reverse-engineering it from the diff.
+  Tersely, and in the write-up's prose.
 
 # Come to rest in as few words as the answer needs
 

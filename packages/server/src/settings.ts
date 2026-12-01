@@ -96,8 +96,10 @@ export const defaultSettings = (): Settings => ({
   // Unset = codex's own window for the model (272K on GPT-5.6). The schema and codexContextWindowConfig
   // explain the 872K ceiling a larger value is clamped to.
   codexContextWindow: undefined,
-  // Hidden until asked for — see the schema for why.
-  projectRail: false,
+  // Shown since 2026-11-30; it was hidden until asked for before then — see the schema. A machine that
+  // saved any setting while it was hidden stored `false` without anyone choosing it (setSettings writes
+  // every machine key), and keeps it until the toggle changes it, as a stored `permissionMode` does above.
+  projectRail: true,
   // An experiment, off until the operator turns it on — see the schema.
   childThreads: false,
 })

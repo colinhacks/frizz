@@ -32,7 +32,7 @@ const cases: { name: string; over: Partial<ThreadView>; glyph: string; spins: bo
   { name: "archived", over: { state: "archived" }, glyph: "lucide-check", spins: false },
   { name: "operator snooze", over: { needsYou: false, snoozedUntil: "2099-01-01T00:00:00Z" }, glyph: "lucide-alarm-clock", spins: false },
   { name: "worker timer", over: { awaitingBackground: true, watches: [{ kind: "timer", state: "armed", timer: { fireAt: "2099-01-01T00:00:00Z" } }] as never }, glyph: "lucide-hourglass", spins: false },
-  { name: "usage limit", over: { runtime: "exited", limitPause: { backend: "claude", autoResume: true } as never }, glyph: "lucide-hourglass", spins: false },
+  { name: "usage limit", over: { runtime: "exited", limitPause: { backend: "claude", autoResume: true } as never }, glyph: ">!</span>", spins: false },
 ]
 for (const { name, over, glyph, spins } of cases) {
   test(`mobile matches desktop: ${name}`, () => {

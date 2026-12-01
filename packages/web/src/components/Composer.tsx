@@ -772,7 +772,7 @@ export function Composer({
         <div ref={phoneRootRef} data-phone-composer="page" className={`flex min-h-0 flex-1 flex-col ${keyboardInset > 0 ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
           {/* `overscroll-contain`: a long prompt's scroll stops at its end rather than panning the page
               under the keyboard (lib/touchPanGuard). */}
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scrollbar-none">
+          <div data-scroll-view="one" className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scrollbar-none">
             {/* The menu's anchor is the LINE the `/` is on, not this page-tall column: anchored on the
                 column it had no room below and opened above the page's top edge, over the header. An
                 invisible copy of the prose up to the `/`, laid out exactly as the textarea's, says where

@@ -346,7 +346,31 @@ export function prepareSandbox(env: NodeJS.ProcessEnv = process.env, realHome: s
   // lands on the dashboard. A sandbox is a board to try things in, so its project is made one here.
   writeProjectIdFile(project, randomUUID());
   process.chdir(project);
+  env[FRIZZ_SANDBOX_OWNER] = `${process.pid} ${home}`;
   return { home, project };
+}
+
+/**
+ * The launcher that made a sandbox, and its throwaway home: `<pid> <home>`, set by prepareSandbox.
+ *
+ * Both of the launcher's re-execs replace its image with execve, which keeps the pid, the cwd and the
+ * environment and loses everything else. Update & Restart rebuilds argv without `--sandbox`
+ * (durableReexecArgs), so its successor forgot the sandbox, and the exit hook went with the old image:
+ * the throwaway home outlived the launch. `--dev` re-execs with the same argv, so its successor read
+ * `--sandbox` again and made a second home, with the first left behind. The environment is the one
+ * thing both carry, and the pid is what tells the launcher apart from its children: the server child
+ * and every worker inherit this variable along with HOME, and none of them may delete that home.
+ */
+export const FRIZZ_SANDBOX_OWNER = "FRIZZ_SANDBOX_OWNER";
+
+/** The sandbox this same process made under an earlier image, or null when it made none. */
+export function adoptSandbox(env: NodeJS.ProcessEnv = process.env, pid: number = process.pid): { home: string } | null {
+  const owner = env[FRIZZ_SANDBOX_OWNER];
+  const space = owner?.indexOf(" ") ?? -1;
+  if (!owner || space < 0 || owner.slice(0, space) !== String(pid)) return null;
+  const home = owner.slice(space + 1);
+  // prepareSandbox moved HOME there, and nothing since moves it back; a home that is not ours is not adopted.
+  return env.HOME === home ? { home } : null;
 }
 
 /**

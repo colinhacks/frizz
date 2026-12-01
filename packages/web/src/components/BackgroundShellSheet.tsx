@@ -332,7 +332,7 @@ function OutputSheet({
             onClose={close}
           />
 
-          <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+          <div data-scroll-view="one" ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
             {unavailable ? (
               <div className="flex h-full items-center justify-center px-8 text-center text-[13px] text-muted">{unavailableText}</div>
             ) : (

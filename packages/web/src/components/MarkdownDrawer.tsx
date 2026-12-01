@@ -157,7 +157,7 @@ export function MarkdownDrawer({ id, path, title, depth, widthDepth }: { id: num
               title and the path is the subtitle; neither needs a glyph to say "file". */}
           <SheetHeader title={title} subtitle={tildePath(resolved, homeDir)} subtitlePath onClose={close} />
           {/* A PDF's frame fills the body edge to edge; its viewer scrolls and pads itself. */}
-          <div className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
+          <div data-scroll-view="one" className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
             {pdf && body.data ? (
               <PdfView path={resolved} revision={body.data.modifiedAt} title={title} />
             ) : body.isLoading ? (

@@ -274,6 +274,7 @@ function DesktopProfileGridSelector({
       </RadixMenu.Trigger>
       <RadixMenu.Portal>
         <RadixMenu.Content
+          data-scroll-view="one"
           aria-label={menuAriaLabel}
           align="start"
           side={side}
@@ -585,7 +586,7 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
           <ChevronDown aria-hidden="true" size={12} className="shrink-0 text-fg/65" />
         </RadixMenu.SubTrigger>
         <RadixMenu.Portal>
-          <RadixMenu.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} models`} className={subContent}>
+          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} models`} className={subContent}>
             <RadixMenu.RadioGroup value={option.model}>
               {sections.map((section, index) => (
                 <RadixMenu.Group key={section.label || `s${index}`}>
@@ -625,7 +626,7 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
             <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/65" />
           </RadixMenu.SubTrigger>
           <RadixMenu.Portal>
-            <RadixMenu.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} reasoning levels`} className={subContent}>
+            <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} reasoning levels`} className={subContent}>
               <RadixMenu.RadioGroup value={effort || "__default__"}>
                 {option.efforts.map((level) => (
                   <RadixMenu.RadioItem
@@ -699,7 +700,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
           <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
         </RadixMenu.SubTrigger>
         <RadixMenu.Portal>
-          <RadixMenu.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} ${group.moreLabel ?? "other models"}`} className={subContent}>
+          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} ${group.moreLabel ?? "other models"}`} className={subContent}>
             <RadixMenu.RadioGroup value={active?.model ?? ""}>
               {sections.map((section, index) => (
                 <RadixMenu.Group key={section.label || `s${index}`}>
@@ -740,7 +741,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
             <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/65" />
           </RadixMenu.SubTrigger>
           <RadixMenu.Portal>
-            <RadixMenu.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} reasoning levels`} className={subContent}>
+            <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} reasoning levels`} className={subContent}>
               <RadixMenu.RadioGroup value={effort || "__default__"}>
                 {active.efforts.map((level) => (
                   <RadixMenu.RadioItem
