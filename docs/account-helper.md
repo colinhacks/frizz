@@ -4,7 +4,7 @@ Frizz can call an account helper to list Claude or Codex accounts beside the quo
 
 ## Configuration
 
-Add `accountHelper` to Frizz's machine `config.json` (`~/Library/Application Support/Frizz/config.json` on macOS, or `~/.local/share/frizz/config.json` / `$XDG_DATA_HOME/frizz/config.json` on Linux):
+Add `accountHelper` to `config.json` in Frizz's data folder: `~/.frizz/` if that folder exists, otherwise `$XDG_DATA_HOME/frizz/` when that variable is set, and otherwise `~/Library/Application Support/Frizz/` on macOS, `~/.local/share/frizz/` on Linux, or `%LOCALAPPDATA%\Frizz\Data\` on Windows.
 
 ```json
 {

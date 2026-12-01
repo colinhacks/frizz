@@ -103,7 +103,11 @@ setTimeout(() => {}, 60_000)
     const until = Date.now() + 3_000
     let alive = true
     while (alive && Date.now() < until) {
-      try { process.kill(seen.pid, 0) } catch { alive = false }
+      try {
+        process.kill(seen.pid, 0)
+        // Killed but not yet reaped (a PID 1 that never reaps, as in a container without an init) still answers signal 0.
+        if (process.platform === "linux" && readFileSync(`/proc/${seen.pid}/stat`, "utf8").split(") ").at(-1)?.startsWith("Z")) alive = false
+      } catch { alive = false }
       if (alive) await new Promise((resolve) => setTimeout(resolve, 50))
     }
     assert.equal(alive, false, "the helper's own child went with it")
