@@ -19,7 +19,7 @@
 // project on screen. So a rename of the project in view moves the address to the new slug, and a delete of it goes
 // home (`/`), rather than leaving the page on an address that no longer answers.
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Fragment, useRef, useState, type ReactNode } from "react"
+import { Fragment, lazy, Suspense, useRef, useState, type ReactNode } from "react"
 import { ImagePlus, Loader2, Palette, Pencil, RotateCcw, Trash2, type LucideIcon } from "lucide-react"
 import { useLocation, useNavigate } from "react-router"
 import { slugify, type ProjectCard } from "@frizz/shared"
@@ -30,10 +30,14 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
-import { ProjectColorDialog } from "./ProjectColorDialog.tsx"
 import { useProjectIconChange } from "./ProjectRail.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
+
+// LOADED ON FIRST USE. A project's color is optional, and the page of someone who never picks one should
+// not carry the picker: only the item that opens it, and the ring every colored square draws
+// (ProjectSquare), ship with the page.
+const ProjectColorDialog = lazy(() => import("./ProjectColorDialog.tsx").then((m) => ({ default: m.ProjectColorDialog })))
 
 /**
  * One thing that can be done to a project. Every door draws `ProjectActions.items` in its own shape and
@@ -126,7 +130,11 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
       <>
         {icon.fileInput}
         {renaming ? <RenameProjectDialog project={project} home={home} onRenamed={onRenamed} onClose={() => setRenaming(false)} /> : null}
-        {coloring ? <ProjectColorDialog project={project} onClose={() => setColoring(false)} /> : null}
+        {coloring ? (
+          <Suspense fallback={null}>
+            <ProjectColorDialog project={project} onClose={() => setColoring(false)} />
+          </Suspense>
+        ) : null}
         {deleting ? <DeleteProjectDialog project={project} home={home} onDeleted={onDeleted} onClose={() => setDeleting(false)} /> : null}
       </>
     ),
