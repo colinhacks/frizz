@@ -43,7 +43,9 @@ interface Scale {
 const PHONE: Scale = {
   block: "px-[14px] pb-3.5 pt-3",
   head: "text-[15.5px] leading-[21px]",
-  plan: "text-[13px]",
+  // Its own line height, shorter than the name's: the head aligns on the baseline (BlockHead), and a 13px
+  // run on the name's 21px line reached a pixel past it, so the block grew when the plan arrived.
+  plan: "text-[13px] leading-[17px]",
   row: "text-[13.5px] leading-[18px]",
   gap: "gap-2.5",
   note: "text-[12.5px] leading-[17px]",
@@ -54,7 +56,7 @@ const PHONE: Scale = {
 const DESKTOP: Scale = {
   block: "px-3 pb-3 pt-2.5",
   head: "text-[12px] leading-[17px]",
-  plan: "text-[11px]",
+  plan: "text-[11px] leading-[15px]",
   row: "text-[11px] leading-[15px]",
   gap: "gap-2",
   note: "text-[11px] leading-[15px]",
@@ -63,6 +65,9 @@ const DESKTOP: Scale = {
 }
 
 const POLL_MS = 30_000
+
+/** The fold's motion: the phone sheet's curve, at the length of its quicker moves. */
+const FOLD_MOTION = "duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
 
 export function UsageCard({ phone, lead, reading, rechecking }: {
   phone: boolean
@@ -84,6 +89,8 @@ export function UsageCard({ phone, lead, reading, rechecking }: {
   const auth = useQuery({ ...authQuery(), staleTime: 30_000 })
   const { shown, folded } = usageProviders({ lastUsed, defaultProvider, auth: auth.data, lead, now: Date.now() })
   const [open, setOpen] = useState(false)
+  // The folded blocks mount on the first open and stay, so closing can animate as opening does.
+  const [unfolded, setUnfolded] = useState(false)
   const drawn = open ? [...shown, ...folded] : shown
 
   const wants = (p: UsageProvider) => drawn.includes(p)
@@ -118,24 +125,47 @@ export function UsageCard({ phone, lead, reading, rechecking }: {
           type="button"
           data-usage-more=""
           aria-expanded={open}
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => {
+            setUnfolded(true)
+            setOpen((o) => !o)
+          }}
           className={`flex w-full items-center gap-1 text-left text-muted hover:text-fg ${scale.more}`}
         >
           <span className="min-w-0 truncate">Also signed in: {folded.map((p) => USAGE_LABEL[p]).join(", ")}</span>
           {/* Pulled in past its box's empty sides: the ink sits 6.5px after "Codex" on the phone, the snooze
               picker's own distance, and 5px at the panel's 11px (measured 10 and 8.5 at a plain gap-1). */}
-          <ChevronRight size={phone ? 16 : 12} aria-hidden className={`-ml-[3.5px] shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
+          <ChevronRight size={phone ? 16 : 12} aria-hidden className={`-ml-[3.5px] shrink-0 transition-transform ${FOLD_MOTION} ${open ? "rotate-90" : ""}`} />
         </button>
       )}
-      {open && folded.map(block)}
+      {/* THE FOLD OPENS AND CLOSES, rather than appearing (2026-12-01): its blocks snapped in and out and
+          moved everything under them in one frame. Rows 0fr → 1fr is the block's own height, whatever it
+          holds, with nothing to measure. The rule above each block is the block's own, inside the clip, so a
+          closed fold draws no second line under the button; the card's rule between its children is
+          switched off for the fold itself. */}
+      {folded.length > 0 && (
+        <div
+          data-usage-folded={open ? "open" : "closed"}
+          inert={!open}
+          className={`grid !border-t-0 transition-[grid-template-rows,opacity] ${FOLD_MOTION} ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
+        >
+          <div className="min-h-0 overflow-hidden [&>*]:border-t [&>*]:border-border">{unfolded && folded.map(block)}</div>
+        </div>
+      )}
     </>
   )
 }
 
 function BlockHead({ provider, plan, fetching, scale }: { provider: UsageProvider; plan?: string; fetching: boolean; scale: Scale }) {
   return (
-    <div className={`flex items-center gap-1.5 ${scale.head}`}>
-      <ProviderMark backend={provider} />
+    <div className={`flex items-baseline gap-1.5 ${scale.head}`}>
+      {/* ON THE NAME'S CAP BAND, at either scale (2026-12-01). The marks keep their sidebar sizes, whose ink
+          is about a cap tall beside a 15.5px name, but centering their BOX on the line left Claude's asterisk
+          0.96px low on the phone: its `translate-y-px` is the sidebar's nudge for an 11px title. Here the
+          box's bottom sits on the baseline and lifts by half its own height less half a cap, which the
+          browser resolves per font and size, so no nudge applies. */}
+      <span className="flex shrink-0 self-baseline translate-y-[calc(50%_-_0.5cap)] [&>span]:translate-y-0">
+        <ProviderMark backend={provider} />
+      </span>
       <span className="font-medium text-fg">{USAGE_LABEL[provider]}</span>
       {plan && <span className={`min-w-0 truncate text-muted ${scale.plan}`}>· {plan}</span>}
       {fetching && <Loader2 size={11} className="shrink-0 animate-spin text-muted" aria-label="Rechecking" />}
