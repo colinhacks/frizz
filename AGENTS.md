@@ -40,8 +40,8 @@ that happens to touch a `.tsx` file. Judge the change in front of you.
 
 **Drive it in Chrome, and carry the evidence in your handoff** (inspected screenshots, console/page-error
 check, the optical-review result, explicit browser-cleanup confirmation) when the change is: a new or
-restructured surface, layout or interaction flow; anything judged OPTICALLY — spacing, alignment, colour,
-truncation, a glyph beside text; behaviour you cannot predict from the code alone (live state, timing,
+restructured surface, layout or interaction flow; anything judged OPTICALLY — spacing, alignment, color,
+truncation, a glyph beside text; behavior you cannot predict from the code alone (live state, timing,
 streaming, restart/recovery, a seam between processes); a fix no test pins where the bug actually lives;
 or anything large, cross-cutting, or that you are unsure of.
 
@@ -109,7 +109,7 @@ an icon strip, a button rail, a footer of mixed glyphs and pills. The same law s
 boxes, so a bare glyph in a hover square and a bordered pill on one uniform `gap` drew ink distances
 from 5.78px to 20.50px on a single strip. It carries the ink-gap instrument (this repo's copy is
 `scripts/ink-gaps.mjs`), the negative-margin fix, and the pen-width rule for matching perceived weight
-— which no colour token can fix. It is a GLOBAL skill, not one of this repo's, so it needs no entry in
+— which no color token can fix. It is a GLOBAL skill, not one of this repo's, so it needs no entry in
 `.agents/skills/`.
 
 ## Every UI change gets an OPTICAL SPACING PASS before you call it done — no exceptions, no threshold
@@ -145,6 +145,24 @@ dispatches a worker", never "frizz dispatches a worker". Lowercase survives only
 identifiers, where it is part of the name: `npx frizz`, `FRIZZ.md`, `.frizz/`, `~/.frizz/`,
 `frizz-<slug>` session names, the `frizz`/`frizz-update` CLIs, and the `frizz:*` skill and sub-agent profile names.
 
+# Spelling: American English, everywhere you write
+
+Write American English in copy, comments, commit messages and docs: "color", "center", "centered",
+"behavior", "labeled", "recognize", "catalog", "gray", "judgment". The comments here drifted British
+(on 2026-11-30, the two main packages spelled "centered" the British way 127 times to 54), and the
+drift feeds itself: most of this text is written by agents, and an agent writes what it has just read.
+So every new line should be one fewer British example for the next agent to copy.
+
+- **Copy is held at zero.** A string a person or a worker reads — UI text, an `aria-label`, a toast, an
+  error, CLI output, the worker prompt, a README, a doc page, a skill — has no British spelling.
+- **Existing British words in comments stay** unless you are rewriting that text anyway. Do not sweep
+  them: a repo-wide rewrite conflicts with every agent landing on `main` at once.
+- **Names are not spelling.** Never rename an identifier, a CSS property, a settings key, a file, or a
+  value that is persisted or belongs to an outside API to fix its spelling. `"cancelled"` is one: it is
+  the product's own stored status and GitHub's run conclusion, so it stays.
+- `scripts/american-spelling.guard.test.mjs` fails on a British word in copy, this file included. It
+  does not read comments. Its header has the word list and what it skips.
+
 # Durations: ONE grammar, every reading — `40m`, `2h 35m`
 
 Every duration and relative age the product renders uses one spelling, and it is not negotiable per surface (maintainer 2026-08-31, after finding five of them in one app: *`"40 minutes" -> "40m"` … `2hr 35m` … Use this stylization everywhere. EVERYWHERE*, then, hours corrected the same evening: *h is better than hr*).
@@ -153,7 +171,7 @@ Every duration and relative age the product renders uses one spelling, and it is
 
 - **The canonical statement, with the reasoning, is the header comment of [`packages/web/src/lib/durationLabels.ts`](packages/web/src/lib/durationLabels.ts)**, and a test in that directory pins it as a SHAPE, so a reading that reverts to `40 min`, `12 minutes` or `1hr 5m` fails rather than shipping. Relative ages share one ladder in [`activityTime.ts`](packages/web/src/lib/activityTime.ts) (`ageLadder`) for the same reason: three copies of it had already drifted, and one carried a `0y ago` bug the other two also had.
 - **It reaches past the browser.** The same grammar spells the cadence in a Goal's trailer, the elapsed in a worker's wake header (`you last spoke 3h 12m ago`), the quota chips, the `frizz --sessions` CLI, and the board CLI's ETA. A worker reads its own duration readings; two vocabularies teach it there are two.
-- **What is NOT unified is the LADDER** — which units a reading climbs to, and how much precision it keeps. A countdown pads and ticks (`3h 05m`), the runtime slot drops seconds past a minute, a tool call keeps them, the GitHub cards stop at `2w` and then give a date. Those are per-surface behaviours with their own documented reasons; only the SPELLING is shared.
+- **What is NOT unified is the LADDER** — which units a reading climbs to, and how much precision it keeps. A countdown pads and ticks (`3h 05m`), the runtime slot drops seconds past a minute, a tool call keeps them, the GitHub cards stop at `2w` and then give a date. Those are per-surface behaviors with their own documented reasons; only the SPELLING is shared.
 - **The `for:` fence vocabulary is a separate contract that happens to agree.** `30s` / `15m` / `2h` / `3d` is a grammar the worker WRITES and Frizz PARSES, defined in the worker contract; the card echoes the worker's own token back. It reads identically to the house grammar today, which is a coincidence worth not relying on — a change to one must never be applied to the other by sweep, because restyling the fence breaks the parse and the contract at once.
 - **Running prose keeps its words.** "expires in 5 minutes" in a help line is a sentence, not a reading. The grammar governs a duration rendered as a VALUE: a column, a chip, a label, a status tail, a countdown, a tooltip.
 
@@ -174,7 +192,7 @@ Agents ran in tmux panes once, and the vocabulary outlived the transport by week
 
 What actually happens: a Claude thread is `claude_runtime="broker"`, and `claude-broker-host.ts` forks a daemon with `detached: true, stdio: "ignore"` into its **own process group**. That single fact is the answer to most operational questions — Ctrl-C on the server signals the launcher's group and cannot reach the daemon, so a running turn survives a stop; its events queue in a 20,000-frame backlog rather than dropping while nothing is attached, and the bridge replays them on reconnect. Sub-agents live inside that daemon's SDK session, so they ride along too.
 
-**So: never tell the operator anything about tmux, and never repeat "the agents are in tmux" as a reason a restart is safe.** It is safe, for a different reason, and saying the wrong one has cost real trust here. Three kinds of tmux reference survive on purpose. `isTmuxServer` in `orphan-reaper.ts` refuses to reap a tmux server process, because upgrading from a pre-cutover Frizz can leave one holding panes an operator is still reading. `storage.ts` and `legacy-project-db.ts` read databases written before the cutover: the `tmux_name` column they rename, and `'tmux'` as a transport value that is recognised and never written. And `qr.ts` asks whether the HUMAN's terminal is inside tmux before it draws a QR code there. Everything else that still says tmux is a dated comment saying it is gone, design history under `plans/` (left as a record, not as guidance), or something the sweep missed; treat the last kind as a bug and prefer `git log -S` over believing it.
+**So: never tell the operator anything about tmux, and never repeat "the agents are in tmux" as a reason a restart is safe.** It is safe, for a different reason, and saying the wrong one has cost real trust here. Three kinds of tmux reference survive on purpose. `isTmuxServer` in `orphan-reaper.ts` refuses to reap a tmux server process, because upgrading from a pre-cutover Frizz can leave one holding panes an operator is still reading. `storage.ts` and `legacy-project-db.ts` read databases written before the cutover: the `tmux_name` column they rename, and `'tmux'` as a transport value that is recognized and never written. And `qr.ts` asks whether the HUMAN's terminal is inside tmux before it draws a QR code there. Everything else that still says tmux is a dated comment saying it is gone, design history under `plans/` (left as a record, not as guidance), or something the sweep missed; treat the last kind as a bug and prefer `git log -S` over believing it.
 
 # There is NO pty. Everything Frizz runs talks over pipes
 
@@ -201,7 +219,7 @@ The trap is that `groups.ts` `sectionOf` returns `"active"` for Active AND Reste
 
 A thread is drawn in the board's pane, in its drawer and on its full-screen page, and a request names whichever one the maintainer was looking at. Build it for the thread. *"Drag a file anywhere onto a card in the queue"* (2026-10-12) was built on the queue card, the board's surface until the one-thread pane replaced it on 2026-11-09, and nowhere else, and the next day's report was that it did not work in full screen (maintainer 2026-10-13: *"Why is there so much … stuff we accidentally implemented just for the cue card, or just for the sidebar drawer, or just for the full screen view? This shouldn't even be structurally possible"*).
 
-- **Thread behaviour goes in the shell every surface mounts, `packages/web/src/components/ThreadSurface.tsx`**, and a host every page needs goes in `components/PageHosts.tsx`. All three draw `ThreadView` (`ChatView.tsx`), through `ThreadPane.tsx`, `ThreadSheet.tsx` and `StandaloneThreadPage.tsx`, and each of those decides layout and nothing else. The queue card, a second component the board drew until the pane, was deleted on 2026-11-10; a brand-new project's first screen is `FirstTaskView.tsx`, which draws no thread. `ThreadSurface.guard.test.ts` and `PageHosts.guard.test.ts` fail on a second copy; if one fails on your change, move the change, not the test. What a transcript message MEANS is the shell's as well: a surface draws one as `<ThreadMessage m index>` and passes `Message` nothing about questions, answers or fences itself. So are the list a surface draws (`useThreadMessages`), the status rung at its tail (`useRuntimeTail`, `<RuntimeStatusSlot>`), an earlier page (`lib/loadEarlier.ts`) and what a thread has running, watched or saved (`lib/threadOps.ts`). `ARCHITECTURE.md` § A thread's surfaces has the map, including which rows a surface shows and where the furniture between them is built.
+- **Thread behavior goes in the shell every surface mounts, `packages/web/src/components/ThreadSurface.tsx`**, and a host every page needs goes in `components/PageHosts.tsx`. All three draw `ThreadView` (`ChatView.tsx`), through `ThreadPane.tsx`, `ThreadSheet.tsx` and `StandaloneThreadPage.tsx`, and each of those decides layout and nothing else. The queue card, a second component the board drew until the pane, was deleted on 2026-11-10; a brand-new project's first screen is `FirstTaskView.tsx`, which draws no thread. `ThreadSurface.guard.test.ts` and `PageHosts.guard.test.ts` fail on a second copy; if one fails on your change, move the change, not the test. What a transcript message MEANS is the shell's as well: a surface draws one as `<ThreadMessage m index>` and passes `Message` nothing about questions, answers or fences itself. So are the list a surface draws (`useThreadMessages`), the status rung at its tail (`useRuntimeTail`, `<RuntimeStatusSlot>`), an earlier page (`lib/loadEarlier.ts`) and what a thread has running, watched or saved (`lib/threadOps.ts`). `ARCHITECTURE.md` § A thread's surfaces has the map, including which rows a surface shows and where the furniture between them is built.
 - **A difference between surfaces is a decision, written down where it is made**: a comment at the fork, with the reason. An absence nobody explained is a bug, and it is yours to close when you find it in what you are touching.
 - **Verify on every surface before you call it done.** On a desktop board every thread opens in the pane; the drawer is a phone's thread page, and what a thread link opens over a status list or a full-screen page. `threadSurfaceFileDrop.e2e.test.ts` drives all three on a real stack and is the shape to copy.
 

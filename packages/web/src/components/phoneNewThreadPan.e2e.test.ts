@@ -46,10 +46,10 @@ test("with the keyboard up, the phone's new-thread page cancels a drag that can 
       }, up)
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
-    const centre = () => page.$eval(prompt, (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
+    const center = () => page.$eval(prompt, (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
     const drag = async (dx: number, dy: number, from?: { x: number; y: number }, holdMs = 0) => {
       await page.evaluate(() => { (window as unknown as { moves: Move[] }).moves = [] })
-      const start = from ?? await centre()
+      const start = from ?? await center()
       await page.touchscreen.touchStart(start.x, start.y)
       if (holdMs) await new Promise((resolve) => setTimeout(resolve, holdMs))
       for (let step = 1; step <= 6; step++) await page.touchscreen.touchMove(start.x + (dx * step) / 6, start.y + (dy * step) / 6)
