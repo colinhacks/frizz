@@ -99,9 +99,6 @@ function sectionsOf(options: readonly ProfileGridOption[]): { label: string; opt
   return sections
 }
 
-// The chip text of a recent pick: what the model chip reads for it ("Opus 5.5 · high", "OpenCode Step 5"),
-// plus the section when another option in its group shares the name — OpenCode lists "GPT-6 Luna" under
-// two providers, and a chip that cannot say which is a coin toss.
 /** The option's section when another option in its group shares its name ("GPT-6 Luna" under two of
  *  OpenCode's providers), so a label that stands alone can still say which one it is. */
 function ambiguousSection(group: ProfileGridGroup | undefined, option: ProfileGridOption | undefined): string | undefined {
@@ -111,6 +108,9 @@ function ambiguousSection(group: ProfileGridGroup | undefined, option: ProfileGr
   return listed.filter((candidate) => candidate.label === option.label).length > 1 ? option.section : undefined
 }
 
+/** The chip text of a recent pick: what the model chip reads for it ("Opus 5.5 · high", "OpenCode Step 5"),
+ *  plus the section when the name alone is ambiguous (`ambiguousSection`): a chip that cannot say which
+ *  "GPT-6 Luna" it is would be a coin toss. */
 function RecentLabel({ groups, pick }: { groups: readonly ProfileGridGroup[]; pick: ProfileGridSelection }) {
   const { name, edition, effort } = profileGridDisplayParts(groups, pick)
   const group = groups.find((candidate) => candidate.id === pick.provider)
