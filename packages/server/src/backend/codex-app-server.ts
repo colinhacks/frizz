@@ -42,7 +42,7 @@ import { codexThreadMcpConfig, codexThreadMcpOff } from "./codex-mcp.ts"
 import { codexThreadShellConfig } from "./codex-shell-env.ts"
 import { codexProviderError } from "./codex-error.ts"
 import { CodexExecutionHealth } from "./codex-execution-health.ts"
-import { codexContextWindowConfig, type FrizzCli, type FrizzMcp } from "./types.ts"
+import { FRIZZ_CODEX_CLIENT_NAME, codexContextWindowConfig, type FrizzCli, type FrizzMcp } from "./types.ts"
 import { log as frizzLog } from "../logging.ts"
 import { isLinkTo } from "../project-registry.ts"
 import { ensureRuntime, isRuntimeDeferred } from "../runtime-deferral.ts"
@@ -198,7 +198,7 @@ const PROTOCOL_FINGERPRINT = [
 // The handshake identity. Shared with the daemon host, which performs `initialize` on our behalf and
 // serves the cached response to every later attachment — so the version gate below still reads the
 // REAL app-server userAgent, not something the daemon invented.
-export const CLIENT_INFO = Object.freeze({ name: "frizz", title: "Frizz", version: "0.0.1" })
+export const CLIENT_INFO = Object.freeze({ name: FRIZZ_CODEX_CLIENT_NAME, title: "Frizz", version: "0.0.1" })
 export const CLIENT_CAPABILITIES = Object.freeze({
   experimentalApi: true,
   requestAttestation: false,

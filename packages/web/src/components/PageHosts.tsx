@@ -2,6 +2,7 @@ import { GithubHovercards } from "./GithubHovercards.tsx"
 import { LightboxHost } from "./lazySurfaces.tsx"
 import { Toaster } from "./Toaster.tsx"
 import { useKeyboardPanGuard } from "../lib/touchPanGuard.ts"
+import { useEdgeSwipePassThrough } from "../lib/edgeSwipe.ts"
 
 // THE HOSTS EVERY PAGE MOUNTS, in one place. The router has two shells — the layout around the grid and
 // the boards (RootLayout), and the full-screen thread page, which sits outside that layout because it
@@ -14,6 +15,9 @@ export function PageHosts() {
   // A drag on a phone's text box must not pan the page under the keyboard, on any page or surface
   // (lib/touchPanGuard). One document listener, armed only while a text box has the focus.
   useKeyboardPanGuard()
+  // A drag in from the screen's edge is the browser's Back, and a phone surface's scroll lock must not
+  // cancel it (lib/edgeSwipe). Passive window capture listeners.
+  useEdgeSwipePassThrough()
   return (
     <>
       {/* `showToast` from anywhere needs somewhere to render: the grid is where a bad project URL lands,
