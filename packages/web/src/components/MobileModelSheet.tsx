@@ -237,8 +237,9 @@ export function MobileModelSheet({
             {checkedOption && checkedOption.efforts.some(Boolean) ? (
               // ONE row, as the design draws it. A provider with a ceiling offers six levels, which is wider
             // than the phone at a tappable size, so the row scrolls sideways rather than wrapping — the
-            // clipped last chip is the cue that there is more.
-            <div role="radiogroup" aria-label="Effort" className="flex gap-1.5 overflow-x-auto px-[18px] pb-1.5 pt-1.5 scrollbar-none">
+            // clipped last chip is the cue that there is more. Keyed by the model: another model's levels open
+            // at the row's start, not wherever the last model's row was scrolled.
+            <div key={`${draft.provider}:${checkedOption.model}`} role="radiogroup" aria-label="Effort" className="flex gap-1.5 overflow-x-auto px-[18px] pb-1.5 pt-1.5 scrollbar-none">
                 {checkedOption.efforts.map((effort) => {
                   const activeEffort = draft.effort === "" && checkedOption.allowDefaultEffort ? (checkedOption.defaultEffort ?? "") : draft.effort
                   const on = activeEffort === effort

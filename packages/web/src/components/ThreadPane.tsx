@@ -105,6 +105,18 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
     : `0 0 clamp(${sidebarMin}px, calc(100% - ${threadFloor} - ${railPx}px), ${PANE_SIDEBAR_MAX_PX}px)`
   const [peek, setPeek] = useState(false)
   if (!folded && peek) setPeek(false)
+  // The peek's slide is for the pointer at the edge, not for the fold: the sidebar is one element across
+  // full screen, so with the slide on from the start, folding played it as the docked column left, a second
+  // exit beside the fold's own view transition. It comes on once the folded sidebar has painted hidden.
+  const [peekSlides, setPeekSlides] = useState(false)
+  if (!folded && peekSlides) setPeekSlides(false)
+  useEffect(() => {
+    if (!folded) return
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => setPeekSlides(true))
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [folded])
   // The sidebar keeps 12px clear above and below what it centres (a board's 52px top was the line the first
   // queue card opened on), the Console's as a project's.
   const boardTop = "[&>aside]:!py-3"
@@ -150,41 +162,41 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
       data-pane-layout={folded ? "folded" : wide ? "wide" : "narrow"}
       className={`flex h-dvh w-full overflow-hidden ${folded || fileBeside ? "" : "justify-center"}`}
     >
-      {/* The sidebar never unmounts across the wide line: the same docked column at every width. Full
-          screen it waits off the left edge, and a pointer at that edge peeks it over the thread. The edge
-          is the project rail's right side while the rail stands (`--rail-inset`, ProjectRail.tsx): at the
-          window's own edge the rail covered the strip, and the peek could not be reached. A pointer that
-          crosses the strip on its way OUT of the rail is going to the page, not reaching for the sidebar,
-          so only one arriving from the page side opens it. */}
-      {!folded ? (
+      {/* The sidebar never unmounts: not across the wide line, where it is the same docked column at every
+          width, and not across full screen, where the same element waits off the left edge and a pointer
+          at that edge peeks it over the thread. Swapping it for another element there remounted the whole
+          sidebar on every fold, and it came back scrolled to its top with the open thread's row out of
+          view. The edge strip is the only thing full screen adds, in a slot of its own.
+
+          The edge is the project rail's right side while the rail stands (`--rail-inset`, ProjectRail.tsx):
+          at the window's own edge the rail covered the strip, and the peek could not be reached. A pointer
+          that crosses the strip on its way OUT of the rail is going to the page, not reaching for the
+          sidebar, so only one arriving from the page side opens it. */}
+      {folded ? (
         <div
-          data-pane-sidebar
-          className={`h-full px-4 [view-transition-name:pane-sidebar] [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`}
-          style={{ flex: sidebarFlex, minWidth: sidebarMin, maxWidth: PANE_SIDEBAR_MAX_PX }}
-        >
-          {sidebar}
-        </div>
-      ) : (
-        <>
-          <div
-            aria-hidden="true"
-            data-pane-edge
-            onMouseEnter={(e) => {
-              if (e.relatedTarget instanceof Element && e.relatedTarget.closest("[data-project-rail]")) return
-              setPeek(true)
-            }}
-            className="fixed inset-y-0 left-[var(--rail-inset,0px)] z-20 w-2"
-          />
-          <div
-            data-pane-sidebar-peek={peek ? "" : undefined}
-            inert={peek ? undefined : true}
-            onMouseLeave={() => setPeek(false)}
-            className={`fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl transition-[translate,opacity] duration-150 ease-out ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`}
-          >
-            {sidebar}
-          </div>
-        </>
-      )}
+          aria-hidden="true"
+          data-pane-edge
+          onMouseEnter={(e) => {
+            if (e.relatedTarget instanceof Element && e.relatedTarget.closest("[data-project-rail]")) return
+            setPeek(true)
+          }}
+          className="fixed inset-y-0 left-[var(--rail-inset,0px)] z-20 w-2"
+        />
+      ) : null}
+      <div
+        data-pane-sidebar={folded ? undefined : ""}
+        data-pane-sidebar-peek={folded && peek ? "" : undefined}
+        inert={folded && !peek ? true : undefined}
+        onMouseLeave={folded ? () => setPeek(false) : undefined}
+        className={
+          folded
+            ? `fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl ${peekSlides ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
+            : `h-full px-4 [view-transition-name:pane-sidebar] [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`
+        }
+        style={folded ? undefined : { flex: sidebarFlex, minWidth: sidebarMin, maxWidth: PANE_SIDEBAR_MAX_PX }}
+      >
+        {sidebar}
+      </div>
       <main
         id="workpane"
         className="h-full min-w-0"

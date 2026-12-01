@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
-import { useParams } from "react-router"
+import { useLocation, useParams } from "react-router"
 import { type UseQueryResult } from "@tanstack/react-query"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ProjectRailCounts, type ThreadView } from "@frizz/shared"
@@ -35,6 +35,7 @@ import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { canUpdateRestart } from "../api/restart.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
+import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { Z_CHROME } from "../lib/layers.ts"
 import { CONSOLE_LABEL, isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -113,6 +114,10 @@ type Tab = "queue" | "working" | "pinned" | "projects"
 // it mounts a new one: without this it came back on the Queue whatever tab it had left. Per scope, so
 // picking another project in the Projects tab opens that project's Queue, and a reload opens the Queue.
 let keptTab: { scope: PhoneScope; tab: Tab } | null = null
+// And by history entry (react-router's location key), which Back returns: Back from the board the Projects
+// tab opened comes back on the Projects tab it was picked from, where the one kept tab above, already the
+// new project's, gave the Queue.
+const tabByEntry = new Map<string, Tab>()
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
@@ -527,10 +532,14 @@ export function MobileBoard() {
   useEffect(() => {
     if (scope) rememberPhoneScope(scope)
   }, [scope])
-  const [tab, setTabState] = useState<Tab>(() => (keptTab && keptTab.scope === scope ? keptTab.tab : "queue"))
+  const { key: entryKey } = useLocation()
+  const [tab, setTabState] = useState<Tab>(() => tabByEntry.get(entryKey) ?? (keptTab && keptTab.scope === scope ? keptTab.tab : "queue"))
   useEffect(() => {
     if (scope) keptTab = { scope, tab }
-  }, [scope, tab])
+    tabByEntry.delete(entryKey)
+    tabByEntry.set(entryKey, tab)
+    if (tabByEntry.size > 100) tabByEntry.delete(tabByEntry.keys().next().value as string)
+  }, [scope, tab, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
@@ -581,11 +590,15 @@ export function MobileBoard() {
   }
   const openAllDone = () => spaNavigate(queueDestination("/status/archived"))
   const selectTab = (next: Tab) => {
-    if (statusView) leaveStatus()
     setOpenSwipe(null)
     setTabState(next)
-    // A tab is a different list: it starts at its top, and so does a tab picked again.
-    window.scrollTo({ top: 0, left: 0, behavior: "auto" })
+    // A tab is a different list: it starts at its top, and so does a tab picked again. Leaving a status
+    // list, the tab lands once the Back arrives (lib/pageViewScroll): scrolling here first would land while
+    // the status list is still on screen, which would keep that 0 as its own place for a Forward.
+    if (statusView) {
+      landNextViewAtTop()
+      leaveStatus()
+    } else window.scrollTo({ top: 0, left: 0, behavior: "auto" })
   }
 
   const workingRows = useMemo(() => [...lists.running, ...lists.snoozed], [lists.running, lists.snoozed])
@@ -608,6 +621,10 @@ export function MobileBoard() {
     committedRowsRef.current = { rows, key: listKey }
     if (pin) restoreReaderPin(pin)
   }, [rows, listKey])
+  // Every list shares the window's offset, so each keeps its own: the Done list opens at its top, and Back
+  // from it puts the Working tab where the reader left it (lib/pageViewScroll). Per board, too: another
+  // project's list is a different list.
+  usePageViewScroll(`${scope ?? ""}|${listKey}`)
 
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
