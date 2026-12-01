@@ -964,7 +964,7 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
           >
             {item.lines ? (
               <>
-                <span data-sent-location="" className="block truncate">{item.quote}</span>
+                <span data-sent-anchor="" className="block truncate">{item.quote}</span>
                 <span data-sent-lines="" className="mt-0.5 line-clamp-3 block whitespace-pre-wrap font-mono text-[11px] leading-[16px] [overflow-wrap:anywhere]">
                   {item.lines.map((line) => `${line.sign}${line.text}`).join("\n")}
                 </span>

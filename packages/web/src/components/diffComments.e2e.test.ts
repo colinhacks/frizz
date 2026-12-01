@@ -218,6 +218,21 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     await page.keyboard.press("Escape")
     await page.waitForSelector("[data-comment-editor]", { hidden: true, timeout: 5000 })
     assert.equal(await pendingCount(page, surface), 3, "Esc added nothing")
+    // From the keyboard: ⇧↓ twice from line 39 picks three rows, lit as it goes, and Enter (the number's own
+    // click) opens one card on them.
+    await page.focus(gutter(surface, resolver, 0))
+    await page.keyboard.down("Shift")
+    await page.keyboard.press("ArrowDown")
+    await page.keyboard.press("ArrowDown")
+    await page.keyboard.up("Shift")
+    assert.deepEqual((await tinted(page, surface)).slice(0, 3), ["0:0:active", "0:1:active", "0:2:active"], "the picked rows are lit")
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Comment on line 40", "the focus walked down the numbers")
+    await page.keyboard.press("Enter")
+    await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
+    assert.equal(await page.$eval("[data-comment-editor] textarea", (el) => el.getAttribute("aria-label")), "Comment on lines 39-40")
+    await page.keyboard.press("Escape")
+    await page.waitForSelector("[data-comment-editor]", { hidden: true, timeout: 5000 })
+    assert.equal(await pendingCount(page, surface), 3, "Esc added nothing")
 
     // …and the drawer, where a desktop thread still opens over a status list. It runs to the window's
     // edge, so there the card opens under the rows.
@@ -298,7 +313,7 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     )
     const bubble = await page.$eval(`${surface} [data-sent-comments="3"]`, (el) => { el.scrollIntoView({ block: "center" }); const r = el.closest("[data-frizz-msg]")!.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })
     assert.deepEqual(
-      await page.$$eval(`${surface} [data-sent-comments] [data-sent-location]`, (els) => els.map((el) => [el.textContent, el.closest("button")!.title])),
+      await page.$$eval(`${surface} [data-sent-comments] [data-sent-anchor]`, (els) => els.map((el) => [el.textContent, el.closest("button")!.title])),
       [
         ["Your edit to src/resolver.ts, lines 41-43 (old 41-42)", "Show these lines"],
         ["Your edit to src/cache.ts, line 14", "Show these lines"],

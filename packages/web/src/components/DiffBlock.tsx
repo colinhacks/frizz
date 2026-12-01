@@ -228,6 +228,13 @@ function useGutter(commenting: { comments: DiffComments; edit: number } | undefi
       if (!group || controller.dirty.current) return
       setCursor(row)
       setRange(null)
+      anchor.current = null
+      // Enter or Space on a number is the button's own click, with no pointer behind it (detail 0): it opens
+      // the rows picked with ⇧↑/⇧↓ when there are some. Read here rather than as a key, so both keys do it.
+      if (range && event.detail === 0) {
+        open(group, range[0], range[1])
+        return
+      }
       const draft = controller.draft
       if (event.shiftKey && draft?.diff?.editKey === key && draft.sourceId === sourceId) {
         const from = clicked.current !== null && clicked.current >= draft.start && clicked.current < draft.end ? clicked.current : draft.start
@@ -252,13 +259,6 @@ function useGutter(commenting: { comments: DiffComments; edit: number } | undefi
         }
         setCursor(to)
         focusRow(group, to)
-      } else if (event.key === "Enter") {
-        // Ahead of the click Enter makes on a button, which would open the one row.
-        event.preventDefault()
-        const [start, end] = range ?? [row, row + 1]
-        anchor.current = null
-        setRange(null)
-        if (!controller.dirty.current) open(group, start, end)
       } else if (event.key === "Escape" && range) {
         event.preventDefault()
         event.stopPropagation()
