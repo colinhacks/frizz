@@ -194,11 +194,11 @@ export interface DevSupervisorOptions {
   updateStabilizeMs?: number
   /** Cheap CACHED "is a newer artifact actually available" read; see RestartSupervisorProxy. */
   updateAvailable?: () => boolean
-  /** The active application-server version. Registry launcher only; see RestartSupervisorProxy. */
+  /** The active application-server version, or frizz-dev's build commit; see RestartSupervisorProxy. */
   version?: string | (() => string | undefined)
   /** Stable launcher package version, exposed only as a diagnostic beside the server version. */
   launcherVersion?: string
-  /** Cheap CACHED read of the newer registry version, when observed; see RestartSupervisorProxy. */
+  /** Cheap CACHED read of the newer version (registry or checkout), when observed; see RestartSupervisorProxy. */
   updateVersion?: () => string | undefined
   /** Launched from a source checkout (frizz-dev / `pnpm dev`)? See RestartSupervisorProxy. */
   dev?: boolean

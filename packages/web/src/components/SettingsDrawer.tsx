@@ -487,7 +487,7 @@ function MobileSettingsPage({
  * (`0.13.8 → 0.14.0`, the desktop popover's line), and a dot rides the label whenever a newer version
  * has been OBSERVED, a patch included. The board gear wears the same dot by the same rule
  * (`updateNews`), so it says there is news and this dot says which row it is.
- * frizz-dev rebuilds from source and names no version, so its row is live but undotted.
+ * frizz-dev names commits, so its row is dotted while the checkout has moved past the running build.
  *
  * Up to date, it stays as a muted, inert "Frizz is up to date", the desktop's grey state; the version
  * itself is the footer under it. A rejected request leaves its failure card inline under the row,

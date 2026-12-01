@@ -36,8 +36,8 @@ import {
   readStableArtifact,
   type ArtifactBuildStep,
 } from "./artifacts.ts";
+import { createSourceUpdateProbe, observeSource, type SourceUpdateProbe } from "./source-update.ts";
 import type { UpdatePrepareProgress } from "@frizz/server/dev-supervisor";
-
 import { assertLaunchPrerequisites, assertRequiredExecutables } from "./preflight.ts";
 import { DEFAULT_DEV_PORT, fallbackPort } from "@frizz/shared";
 import {
@@ -327,6 +327,8 @@ async function runSupervisor(
     "@frizz/server/dev-supervisor"
   );
   let supervisor: Awaited<ReturnType<typeof startDevSupervisor>>;
+  /** Compares the checkout with the running build; only the artifact route has one. */
+  let sourceUpdate: SourceUpdateProbe | undefined;
   const stableOptions = selectedArtifact
     ? (() => {
         let updateRollbackArtifact: typeof selectedArtifact | undefined;
@@ -334,6 +336,21 @@ async function runSupervisor(
         // button (dev-supervisor.ts updateProgress). Undefined outside that build.
         let preparing: UpdatePrepareProgress | undefined;
         let firstChildLaunch = true;
+        // The build the control-plane child serves, which is what an update is measured against.
+        let runningArtifact = selectedArtifact;
+        const probe = createSourceUpdateProbe({
+          running: () => ({
+            revision: runningArtifact.manifest.sourceRevision,
+            fingerprint: runningArtifact.manifest.sourceFingerprint,
+          }),
+          observe: () => observeSource(sourceWorkspaceDir()),
+          onError: (error) =>
+            logger.warn(
+              "launcher",
+              `could not read the checkout to compare it with the running build: ${error instanceof Error ? error.message : String(error)}`
+            ),
+        });
+        sourceUpdate = probe;
         const selectedChildLaunch = () => {
           // The launcher selected this artifact before starting the foreground supervisor. The first control-plane child is
           // pinned to that verified digest even if source or the durable pointer changes while the
@@ -347,6 +364,7 @@ async function runSupervisor(
               "the currently promoted Frizz artifact is missing or failed verification"
             );
           assertArtifactHostCompatible(artifact);
+          runningArtifact = artifact;
           return {
             entry: join(artifact.runtimeDir, "src", "index.js"),
             environment: {
@@ -361,8 +379,19 @@ async function runSupervisor(
         return {
           childLaunchProvider: selectedChildLaunch,
           watch: false,
+          updateAvailable: probe.updateAvailable,
+          version: probe.version,
+          updateVersion: probe.updateVersion,
           updateProgress: () => preparing,
           updateRestart: async () => {
+            // A tab that has not polled since the checkout last matched can still click: building the
+            // same source again would only re-exec this launcher onto the build it already serves.
+            await probe.refresh();
+            if (!probe.updateAvailable())
+              return {
+                state: "failed" as const,
+                message: `Frizz is already running this checkout (${probe.version()})`,
+              };
             // Build and verify before touching the healthy child. No source edit can enter this path.
             // An unverifiable current artifact leaves us without a rollback target but does not
             // block the update — see promoteCurrentSourceArtifact.
@@ -438,7 +467,7 @@ async function runSupervisor(
                   activityReadout?.notice(
                     "progress",
                     "Updating",
-                    `reloading this launcher in place on ${artifact.digest.slice(0, 12)}`
+                    `reloading this launcher in place on ${probe.label({ revision: artifact.manifest.sourceRevision, fingerprint: artifact.manifest.sourceFingerprint })}`
                   );
                   // The successor takes the tunnel over, so hand it back rather than leaving it. execve
                   // keeps this pid and its children, so a cloudflared left running here would outlive
@@ -589,8 +618,13 @@ async function runSupervisor(
   // Update Frizz execs into a promoted artifact and names its digest, while `--dev` re-execs this
   // launcher whenever its own source changes, where there is no artifact and nothing was updated.
   if (process.env.FRIZZ_DEV_REEXEC === "1") {
-    const digest = process.env.FRIZZ_STABLE_ARTIFACT?.slice(0, 12);
-    if (digest) activityReadout?.notice("done", "Updated", `now serving ${digest}`);
+    const digest = process.env.FRIZZ_STABLE_ARTIFACT;
+    if (digest) {
+      // The commit is the name a person knows the build by; the digest stays for matching it to the cache.
+      const commit = sourceUpdate?.version();
+      const named = commit ? `${commit} · ` : "";
+      activityReadout?.notice("done", "Updated", `now serving ${named}build ${digest.slice(0, 12)}`);
+    }
     else activityReadout?.notice("done", "Restarted", "this launcher reloaded itself in place");
   }
   persistLauncher(workspace, port, sourceWorkspaceDir());
