@@ -45,7 +45,7 @@ test("final validation rejects an unavailable model/effort pair without downgrad
       { backend: "codex", model: codexModel.slug, effort: "ultra", permissionMode: "default" },
       [{ ...codexModel, efforts: ["low", "medium", "high", "xhigh"] }],
     ) ?? "",
-    /ultra is not available/,
+    /Reasoning level Ultra is not available/,
   )
   assert.equal(dispatchProfileError({ backend: "codex", model: codexModel.slug, effort: "ultra" }, [codexModel]), undefined)
 })

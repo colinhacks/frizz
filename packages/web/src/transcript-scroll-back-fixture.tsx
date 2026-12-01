@@ -19,6 +19,9 @@ import "./styles.css"
 // through the same pipeline socket.ts runs a transcript push through. Until the first earlier page is in,
 // a push replaces the window whole, so each append also slides one message off its head.
 //   ?earlierDelay=400   how long an earlier page takes to arrive, in ms (default 0)
+//   ?whole=1            the window is the whole thread, with nothing earlier to load
+//   ?rest=1             the thread is at rest, so it opens on its landing and holds it
+//   ?phone=1            a thread page with a way to close, so at a phone's width it wears the phone's header
 const params = new URLSearchParams(location.search)
 const EARLIER_DELAY_MS = Number(params.get("earlierDelay") ?? 0)
 const WINDOW = 60
@@ -48,8 +51,8 @@ const page = (before: number) => {
 const initialPage: PaginatedTranscriptData = {
   messages: all.slice(HISTORY - WINDOW),
   transcriptKey: "fixture-key",
-  beforeCursor: `before:${HISTORY - WINDOW}`,
-  hasEarlier: true,
+  beforeCursor: params.has("whole") ? null : `before:${HISTORY - WINDOW}`,
+  hasEarlier: !params.has("whole"),
   reachedTurnBoundary: false,
   historyLoaded: false,
 }
@@ -109,7 +112,7 @@ const thread = {
   agents: [],
   errors: [],
   warnings: [],
-  runtime: "running",
+  runtime: params.has("rest") ? "turn-idle" : "running",
   unread: false,
   archived: false,
   hasPlan: false,
@@ -132,7 +135,7 @@ createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <div className="mx-auto flex h-dvh w-full max-w-[900px] min-w-0 flex-col overflow-hidden border-x border-border bg-panel">
-        <ThreadView slug={SLUG} showReturnToQueue />
+        {params.has("phone") ? <ThreadView slug={SLUG} onClose={() => {}} /> : <ThreadView slug={SLUG} showReturnToQueue />}
       </div>
     </TooltipProvider>
   </QueryClientProvider>,

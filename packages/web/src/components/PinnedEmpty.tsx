@@ -30,7 +30,7 @@ const HELD_ROW = 1
  * last thread unpinned). Any other mount, a return from another tab or from a thread's own page, draws the
  * last frame already settled, the pin in place: it played on every visit for an hour, and building up to a
  * change that had not happened read as noise. It is NOT tied to the page landing on this tab, as the phone
- * Queue's empty state proposed in colinhacks/frizz#127 is: a page almost never opens on Pinned, so that rule
+ * Queue's empty state (QueueAurora, colinhacks/frizz#127) is: a page almost never opens on Pinned, so that rule
  * left the one screen that teaches the gesture showing it settled. The settled frame still shows the
  * gesture's outcome, which is what a returning reader needs. Reduced motion draws that frame too, and fades
  * the words in when it would have played. The motion is styles.css § The phone's empty Pinned tab.

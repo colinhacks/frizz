@@ -1,13 +1,14 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { FolderRow } from "@frizz/shared"
 import { Check, ChevronLeft, ChevronRight, Folder, FolderGit2, Loader2, Plus } from "lucide-react"
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { projectHref } from "../lib/base-path.ts"
-import { folderSubmit, isPathQuery, splitPathQuery } from "../lib/folderBrowse.ts"
+import { addsAProject, folderSubmit, isPathQuery, mayAddAProject, splitPathQuery } from "../lib/folderBrowse.ts"
 import { isTouchPrimary } from "../lib/touch.ts"
+import { FrizzLoader } from "./FrizzLoader.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
@@ -18,8 +19,12 @@ export interface AddProject {
   start: () => void
   /** The pointer or the focus reached the control: build the panel ahead of the press (warmProjectPicker). */
   warm: () => void
-  /** The add dialog while it is open, else null. Rendered beside the control. */
+  /** The add dialog while it is open, else null. Rendered beside the control. Always null when `inline`. */
   dialog: ReactNode
+  /** The folder browser is open: the dialog, or for `inline`, the browser the control draws itself. */
+  browsing: boolean
+  /** Close the browser without adding. */
+  stop: () => void
 }
 
 /** A finger, not a mouse: a phone or a tablet, which is never the computer running Frizz. */
@@ -48,8 +53,11 @@ const touchScreen = isTouchPrimary
  * `proposed` is a folder the launcher asked about (`?add=`): the dialog opens on it, once. Closed, the offer
  * is spent, and every later add browses: the grid keeps `proposed` for as long as it is mounted, and held
  * here too it put that same question back up at every press until a reload (colinhacks/frizz#101 review).
+ *
+ * `inline` is the phone list's: no dialog, because the list draws the browser in its own place
+ * (InlineFolderBrowser, MobileProjectRows). The flow up to it is the same.
  */
-export function useAddProject({ proposed }: { proposed?: string } = {}): AddProject | null {
+export function useAddProject({ proposed, inline = false }: { proposed?: string; inline?: boolean } = {}): AddProject | null {
   const readAndAnswerHost = useReadAndAnswerHost()
   const [offered, setOffered] = useState(proposed)
   const [open, setOpen] = useState(Boolean(proposed))
@@ -79,7 +87,12 @@ export function useAddProject({ proposed }: { proposed?: string } = {}): AddProj
     warm: () => {
       if (!touchScreen()) warmProjectPicker()
     },
-    dialog: open ? <AddProjectDialog proposed={offered} onClose={() => { setOpen(false); setOffered(undefined) }} /> : null,
+    dialog: open && !inline ? <AddProjectDialog proposed={offered} onClose={() => { setOpen(false); setOffered(undefined) }} /> : null,
+    browsing: open,
+    stop: () => {
+      setOpen(false)
+      setOffered(undefined)
+    },
   }
 }
 
@@ -200,21 +213,25 @@ function useVisibleHeight(enabled: boolean): number | null {
  * a project is added (maintainer 2026-11-30, of the typed-path field it replaced: "typing out a full path is
  * not a good experience"). It opens on the repositories worth offering first (server folder-browse.ts
  * suggestFolders), with a row into the home folder; from there a tap on a folder goes into it, and a tap on
- * a repository adds it. The footer adds the folder being shown, for a project that is not a repository.
+ * a repository adds it. The folder being shown can be added as it is, for a project that is not a repository.
  *
  * The field narrows whatever is listed. A path typed into it (lib/folderBrowse.ts isPathQuery) lists the
  * folder it names and narrows that by the part after the last separator, so a path is still the quick way
  * for whoever knows it. What Enter does is lib/folderBrowse.ts folderSubmit.
+ *
+ * Drawn two ways from this one state: the dialog (FolderBrowserDialog), and on a phone, inside the Projects
+ * list itself (InlineFolderBrowser), where the tab bar stays live under it.
  */
-function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
+function useFolderBrowser(onClose: () => void) {
+  // Every open starts afresh, on the suggestions with the field empty, however the last one was closed. It
+  // reopened where it was left for a day (2026-12-01), and a browser left deep in a folder then had no quick
+  // way back to the top: closing it is how to start over (2026-12-02).
   const [query, setQuery] = useState("")
   // The folders gone into, newest last; empty is the suggestions. Back pops one.
-  const [trail, setTrail] = useState<string[]>([])
+  const [trail, setTrail] = useState<Step[]>([])
   const field = useRef<HTMLInputElement>(null)
-  const formId = useId()
-  const touch = touchScreen()
-  const visibleHeight = useVisibleHeight(touch)
   const add = useAddFolder(onClose)
+  const focusField = (options?: FocusOptions) => field.current?.focus(options)
 
   const pathMode = isPathQuery(query)
   const typed = pathMode ? splitPathQuery(query) : null
@@ -229,7 +246,7 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
     retry: false,
   })
   // With nothing to suggest, or no answer, the browser opens on the home folder instead.
-  const location = typed?.folder ?? trail.at(-1) ?? (suggestions.isError || suggestions.data?.length === 0 ? "~" : null)
+  const location = typed?.folder ?? trail.at(-1)?.path ?? (suggestions.isError || suggestions.data?.length === 0 ? "~" : null)
   const listing = useQuery({
     queryKey: ["projectFolders", location, ""],
     queryFn: () => rpc.projectFolders({ path: location ?? undefined }),
@@ -257,30 +274,44 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
   const rows = (location === null ? (suggestions.data ?? []) : (shown?.rows ?? [])).filter(matches)
   const listingError = location === null ? null : errorText(listing.error)
   const error = errorText(add.error) ?? listingError
-  const loading = location === null ? suggestions.isPending : listing.isPending
+  // A big folder searched on the server, before its answer: the rows the last answer or the first listing
+  // leaves are drawn meanwhile, and an empty list there is not yet "nothing matches".
+  const narrowing = location !== null && filter !== "" && listing.data?.truncated === true && (narrowed.isPending || narrowed.isPlaceholderData)
+  // Still on its way: the suggestions, a folder stepped into, and a typed path's folder or a search that has
+  // nothing to draw meanwhile. A typed path's last folder stays up while it has rows the next may keep.
+  const waiting = location === null ? suggestions.isPending : listing.isPending || ((placeholder || narrowing) && !listingError)
+  const loading = location === null ? suggestions.isPending : listing.isPending || (waiting && rows.length === 0)
+  // NOTHING TO SHOW, said rather than left blank: a folder with no folders in it, or a search none match.
+  // Only on an answer that is the folder's own, so it never flashes up before the rows do.
+  const empty = !waiting && !listingError && rows.length === 0
+    ? filter ? `No folders match “${(typed ? typed.name : query).trim()}”` : location === null ? null : "No folders in here"
+    : null
+  // The path an add is out for, so the spinner goes on what was pressed (a row, or the folder's own add).
+  const adding = add.isPending ? (add.variables ?? null) : null
 
   const choose = (row: FolderRow) => {
     if (add.isPending) return
     if (row.repo || row.project) return add.mutate(row.path)
     if (pathMode) setQuery(`${row.display}/`)
     else {
-      setTrail((trail) => [...trail, row.path])
+      setTrail((trail) => [...trail, { path: row.path, display: row.display }])
       setQuery("")
     }
   }
-  // Back undoes the last step into a folder. A path typed in, or the home folder opened because there was
-  // nothing to suggest, has no step to undo, so back there is up.
+  // Back undoes the last step into a folder, and is there from the moment of the step: while the folder
+  // loads, and when it cannot be read, which before left no way out of it but closing the browser. A path
+  // typed in, or the home folder opened because there was nothing to suggest, has no step to undo, so back
+  // there is up.
   const up = shown?.parentDisplay ?? null
-  const back = !shown
-    ? null
-    : pathMode
-      ? up === null ? null : () => setQuery(up === "/" ? "/" : `${up}/`)
-      : trail.length > 0
-        ? () => {
-          setTrail((trail) => trail.slice(0, -1))
-          setQuery("")
-        }
-        : shown.parent === null ? null : () => setTrail([shown.parent!])
+  const back = pathMode
+    ? up === null ? null : () => setQuery(up === "/" ? "/" : `${up}/`)
+    : trail.length > 0
+      ? () => {
+        setTrail((trail) => trail.slice(0, -1))
+        setQuery("")
+      }
+      : !shown || shown.parent === null ? null : () => setTrail([{ path: shown.parent!, display: shown.parentDisplay ?? shown.parent! }])
+  const backLabel = pathMode ? shown?.display : (shown?.display ?? trail.at(-1)?.display)
   // A step into a folder starts at its top, not at the scroll the last folder was left at, and an add that
   // failed in the last one is not this one's error.
   const form = useRef<HTMLFormElement>(null)
@@ -291,12 +322,172 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
     form.current?.parentElement?.scrollTo({ top: 0 })
     reset()
   }, [location, reset])
-  const footerName = shown ? (shown.adds.name === "~" ? "home folder" : shown.adds.name) : null
+  // What Add registers is the checkout the folder sits in (server chosenProjectRoot), so that is the name it
+  // carries: inside `~/code/app/packages` it reads "Add app". Home and the root offer none (addsAProject).
+  const addShown = shown && !listingError && !placeholder && addsAProject(shown)
+    ? { label: shown.adds.project ? `Open ${shown.adds.name}` : `Add ${shown.adds.name}`, path: shown.adds.path, run: () => {
+        // The phone's add row stays at full strength, spinning, through its own add, so a second tap lands.
+        if (!add.isPending) add.mutate(shown.adds.path)
+      } }
+    : null
+  // Where the folder's own add will stand, kept while the folder loads, so stepping into one does not take
+  // the footer away and put it back a moment later. Not for a folder that will not have one.
+  const addSlot = location !== null && !listingError && (shown && !placeholder ? addsAProject(shown) : mayAddAProject(typed?.folder ?? trail.at(-1)?.display ?? "~"))
+  // The spinner goes on the row whose add is out; anything else (the folder's add, a typed path) on the add.
+  const addingRow = adding !== null && rows.some((row) => row.path === adding)
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (add.isPending) return
+    const action = folderSubmit({ query, rows, shown, placeholder })
+    if (action?.kind === "choose") choose(action.row)
+    else if (action?.kind === "add") add.mutate(action.path)
+  }
+  return {
+    query, setQuery, field, focusField, form, add, adding, addingRow, error, loading, empty, rows, location, filter, shown, back, backLabel, choose, addShown, addSlot, submit,
+    browseHome: () => setTrail([{ path: "~", display: "~" }]),
+  }
+}
 
+/** A folder stepped into: what is asked for, and what the way back reads until its listing is back. */
+type Step = { path: string; display: string }
+
+type FolderBrowser = ReturnType<typeof useFolderBrowser>
+
+/**
+ * The field, and the rows under it: the browser's body, in the dialog and in the phone list alike. `inline`
+ * is the list's: rows on its 18px inset, and the folder shown added from a row at the top of the listing,
+ * where the dialog has a footer.
+ *
+ * Inline, everything above the folders sticks at `stickyTop` (the field, the way back and the add row), so
+ * only the folders scroll under it, as they do in the dialog's own box (2026-12-01).
+ */
+function FolderBrowserBody({ b, formId, inline, stickyTop }: { b: FolderBrowser; formId?: string; inline?: boolean; stickyTop?: string }) {
+  const inset = inline ? "px-[18px]" : "px-4"
+  const field = (
+    <>
+      {/* A path, not prose: no capital on the first letter, no "correction" of a folder name, no
+          squiggle. 16px on a phone, because iOS zooms the page into any field set smaller and leaves
+          it zoomed after the dialog closes. There, half a pixel more padding below than above: with even
+          padding its placeholder's capitals sat 0.5px low in the box (ink-align, 2026-11-30). */}
+      <input
+        ref={b.field}
+        value={b.query}
+        onChange={(event) => b.setQuery(event.target.value)}
+        placeholder="Search, or type a path"
+        aria-label="Folder"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        autoComplete="off"
+        enterKeyHint="go"
+        className={`w-full rounded-md border bg-bg px-2.5 py-1.5 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:min-h-[44px] phone:pb-[6.5px] phone:pt-[5.5px] phone:text-[16px] ${
+          b.error ? "border-danger-fill/60" : "border-border-strong"
+        }`}
+      />
+      {/* A path can be longer than the field is wide, and it has no spaces to wrap at. */}
+      {b.error ? <p className="mb-0 mt-1.5 text-[11.5px] text-danger [overflow-wrap:anywhere] phone:text-[13.5px]">{b.error}</p> : null}
+    </>
+  )
+  const nav = (
+    <>
+      {b.location === null ? (
+        b.filter ? null : (
+          <FolderButton inset={inset} data-folder-browse icon={<Folder size={15} />} trailing={<ChevronRight size={15} />} disabled={b.add.isPending} onClick={b.browseHome}>
+            Browse folders
+          </FolderButton>
+        )
+      ) : b.back && b.backLabel ? (
+        <FolderButton inset={inset} data-folder-back icon={<ChevronLeft size={15} />} disabled={b.add.isPending} onClick={b.back}>
+          <span className="font-mono text-[12px] text-muted phone:text-[14px]">{b.backLabel}</span>
+        </FolderButton>
+      ) : null}
+      {inline && b.addSlot ? (
+        // Held in place, unseen, until the folder is back and says what it adds (useFolderBrowser addSlot).
+        <FolderButton
+          inset={inset}
+          data-folder-add
+          icon={b.add.isPending && !b.addingRow ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} className="text-accent" />}
+          disabled={!b.addShown || (b.add.isPending && b.addingRow)}
+          aria-busy={b.add.isPending && !b.addingRow}
+          aria-hidden={!b.addShown}
+          tabIndex={b.addShown ? undefined : -1}
+          style={b.addShown ? undefined : { visibility: "hidden" }}
+          onClick={b.addShown?.run}
+        >
+          <span className="font-medium text-accent">{b.addShown?.label ?? " "}</span>
+        </FolderButton>
+      ) : null}
+    </>
+  )
+  const rows = (
+    <>
+      {b.loading ? (
+        // The house loader, which fades in only once a wait has gone on long enough to see (FrizzLoader): a
+        // folder on this machine lists in a few milliseconds, and a ring drawn at once flashed at every step.
+        <div data-folder-loading className="flex justify-center py-6"><FrizzLoader label="Loading folders" size={32} /></div>
+      ) : (
+        b.rows.map((row) => {
+          const adding = b.adding === row.path
+          return (
+            <FolderButton
+              key={row.path}
+              inset={inset}
+              data-folder-row={row.name}
+              icon={row.repo ? <FolderGit2 size={15} /> : <Folder size={15} />}
+              trailing={adding ? <Loader2 size={15} className="animate-spin" /> : row.project ? <Check size={15} /> : row.repo ? <Plus size={15} className="text-accent" /> : <ChevronRight size={15} />}
+              sub={b.location === null ? row.where : undefined}
+              // The row whose add is out stays at full strength, spinning, while the rest dim.
+              disabled={b.add.isPending && !adding}
+              aria-busy={adding}
+              onClick={() => b.choose(row)}
+            >
+              {row.name}
+            </FolderButton>
+          )
+        })
+      )}
+      {b.empty ? <p data-folder-empty className={`m-0 ${inset} py-3 text-[12.5px] text-muted [overflow-wrap:anywhere] phone:text-[14px]`}>{b.empty}</p> : null}
+      {b.shown?.truncated && !b.filter ? <p className={`m-0 ${inset} py-2 text-[11.5px] text-muted phone:text-[13px]`}>Type a name to find the rest</p> : null}
+    </>
+  )
+  if (inline) {
+    return (
+      <form ref={b.form} onSubmit={b.submit} style={{ scrollMarginTop: stickyTop }}>
+        {/* The page's own fill, solid, and a hairline. Not a stuck Working header's 92% under a blur
+            (MobileBoard WorkingSection): over a block this tall, the folder names passing under it read through
+            as ghost text (2026-12-01). */}
+        <div
+          data-folder-browser-head
+          className="sticky z-10 border-b border-border/70 bg-bg"
+          style={{ top: stickyTop }}
+        >
+          <div className={`${inset} pb-2.5 pt-1`}>{field}</div>
+          {nav}
+        </div>
+        <div className="pb-1" data-folder-list>{rows}</div>
+      </form>
+    )
+  }
+  return (
+    <form ref={b.form} id={formId} onSubmit={b.submit}>
+      <div className={`sticky top-0 z-[1] border-b border-border bg-panel ${inset} py-2.5`}>{field}</div>
+      <div className="py-1" data-folder-list>
+        {nav}
+        {rows}
+      </div>
+    </form>
+  )
+}
+
+function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
+  const b = useFolderBrowser(onClose)
+  const formId = useId()
+  const touch = touchScreen()
+  const visibleHeight = useVisibleHeight(touch)
   return (
     <Dialog
       open
-      onOpenChange={(open) => { if (!open && !add.isPending) onClose() }}
+      onOpenChange={(open) => { if (!open && !b.add.isPending) onClose() }}
       title="Add a project"
       className={`h-[min(440px,82vh)] w-[460px] max-w-[90vw] ${PHONE_FROM_TOP} phone:h-[calc(100dvh-env(safe-area-inset-top)-24px)]`}
       // A phone's dialog fills what the keyboard leaves, so the field and the rows under it stay above it.
@@ -305,91 +496,70 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
       // cover the rows a tap is the quick way through.
       onOpenAutoFocus={(event) => {
         event.preventDefault()
-        if (!touch) field.current?.focus()
+        if (!touch) b.focusField()
       }}
       footer={
-        // What Add registers is the checkout the folder sits in (server chosenProjectRoot), so that is the
-        // name it carries: inside `~/code/app/packages` it reads "Add app".
-        shown && !listingError && !placeholder ? (
+        b.addSlot ? (
+          // Held in place, unseen, until the folder is back and says what it adds (useFolderBrowser addSlot).
           <button
             type="button"
             data-dialog-default
-            disabled={add.isPending}
-            onClick={() => add.mutate(shown.adds.path)}
-            className={`${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0`}
+            disabled={!b.addShown || b.add.isPending}
+            aria-hidden={!b.addShown}
+            tabIndex={b.addShown ? undefined : -1}
+            onClick={b.addShown?.run}
+            className={`${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0 ${b.addShown ? "" : "invisible"}`}
           >
-            {add.isPending && <Loader2 size={12} className="shrink-0 animate-spin" />}
-            <span className="truncate">{shown.adds.project ? `Open ${footerName}` : `Add ${footerName}`}</span>
+            {b.add.isPending && !b.addingRow && <Loader2 size={12} className="shrink-0 animate-spin" />}
+            <span className="truncate">{b.addShown?.label ?? " "}</span>
           </button>
         ) : undefined
       }
     >
-      <form
-        ref={form}
-        id={formId}
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (add.isPending) return
-          const action = folderSubmit({ query, rows, shown, placeholder })
-          if (action?.kind === "choose") choose(action.row)
-          else if (action?.kind === "add") add.mutate(action.path)
-        }}
-      >
-        <div className="sticky top-0 z-[1] border-b border-border bg-panel px-4 py-2.5">
-          {/* A path, not prose: no capital on the first letter, no "correction" of a folder name, no
-              squiggle. 16px on a phone, because iOS zooms the page into any field set smaller and leaves
-              it zoomed after the dialog closes. There, half a pixel more padding below than above: with even
-              padding its placeholder's capitals sat 0.5px low in the box (ink-align, 2026-11-30). */}
-          <input
-            ref={field}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search, or type a path"
-            aria-label="Folder"
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            autoComplete="off"
-            enterKeyHint="go"
-            className={`w-full rounded-md border bg-bg px-2.5 py-1.5 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:min-h-[44px] phone:pb-[6.5px] phone:pt-[5.5px] phone:text-[16px] ${
-              error ? "border-danger-fill/60" : "border-border-strong"
-            }`}
-          />
-          {error ? <p className="mb-0 mt-1.5 text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
-        </div>
-        <div className="py-1" data-folder-list>
-          {location === null ? (
-            filter ? null : (
-              <FolderButton data-folder-browse icon={<Folder size={15} />} trailing={<ChevronRight size={15} />} onClick={() => setTrail(["~"])}>
-                Browse folders
-              </FolderButton>
-            )
-          ) : shown && back ? (
-            <FolderButton data-folder-back icon={<ChevronLeft size={15} />} onClick={back}>
-              <span className="font-mono text-[12px] text-muted phone:text-[14px]">{shown.display}</span>
-            </FolderButton>
-          ) : null}
-          {loading ? (
-            <div className="flex justify-center py-6 text-muted"><Loader2 size={16} className="animate-spin" /></div>
-          ) : (
-            rows.map((row) => (
-              <FolderButton
-                key={row.path}
-                data-folder-row={row.name}
-                icon={row.repo ? <FolderGit2 size={15} /> : <Folder size={15} />}
-                trailing={row.project ? <Check size={15} /> : row.repo ? <Plus size={15} className="text-accent" /> : <ChevronRight size={15} />}
-                sub={location === null ? row.where : undefined}
-                disabled={add.isPending}
-                onClick={() => choose(row)}
-              >
-                {row.name}
-              </FolderButton>
-            ))
-          )}
-          {shown?.truncated && !filter ? <p className="m-0 px-4 py-2 text-[11.5px] text-muted phone:text-[13px]">Type a name to find the rest</p> : null}
-        </div>
-      </form>
+      <FolderBrowserBody b={b} formId={formId} />
     </Dialog>
+  )
+}
+
+/**
+ * THE FOLDER BROWSER IN THE PHONE'S PROJECTS LIST, in place of the projects while it is open
+ * (MobileProjectRows): no dialog over the page, so the tab bar under it stays live and going to another tab
+ * needs nothing closed first (2026-12-01). The add row above it is the way out, and Escape.
+ *
+ * The field waits for a tap under a finger, as in the dialog: its keyboard would cover the rows. A mouse (a
+ * phone-sized window on the Frizz machine, whose panel was refused) gets it focused.
+ */
+export function InlineFolderBrowser({ onClose, stickyTop }: { onClose: () => void; stickyTop: string }) {
+  const b = useFolderBrowser(onClose)
+  const { focusField, form, location } = b
+  const focusOnce = useRef(focusField)
+  useEffect(() => {
+    if (!touchScreen()) focusOnce.current({ preventScroll: true })
+  }, [])
+  // A step into a folder shows it from its first row. The folders scroll with the page here, not in a box
+  // of their own as in the dialog, so a step taken from far down a long folder would land mid-way through
+  // the next: when the head is stuck, the page comes back to where the browser's top meets it.
+  const stepped = useRef(false)
+  useEffect(() => {
+    if (!stepped.current) {
+      stepped.current = true
+      return
+    }
+    const el = form.current
+    if (el && el.getBoundingClientRect().top < parseFloat(getComputedStyle(el).scrollMarginTop)) el.scrollIntoView({ block: "start" })
+  }, [form, location])
+  return (
+    <div
+      data-inline-folder-browser
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !b.add.isPending) {
+          event.stopPropagation()
+          onClose()
+        }
+      }}
+    >
+      <FolderBrowserBody b={b} inline stickyTop={stickyTop} />
+    </div>
   )
 }
 
@@ -398,12 +568,15 @@ function FolderButton({
   icon,
   trailing,
   sub,
+  inset = "px-4",
   children,
   ...button
 }: {
   icon: ReactNode
   trailing?: ReactNode
   sub?: string
+  /** The row's side padding: the dialog's 16px, or the phone list's 18px. */
+  inset?: string
   children: ReactNode
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">) {
   // A one-line row's icons rode 0.5-0.75px above the label's cap band under items-center (the system sans,
@@ -414,7 +587,7 @@ function FolderButton({
     <button
       type="button"
       {...button}
-      className="flex w-full items-center gap-2.5 px-4 py-1.5 text-left text-[13px] text-fg outline-none transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 disabled:opacity-50 phone:min-h-[48px] phone:text-[15px]"
+      className={`flex w-full items-center gap-2.5 ${inset} py-1.5 text-left text-[13px] text-fg outline-none transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 disabled:opacity-50 phone:min-h-[48px] phone:text-[15px]`}
     >
       <span className={icons}>{icon}</span>
       <span className="min-w-0 flex-1">

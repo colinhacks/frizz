@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { FolderListing, FolderRow } from "@frizz/shared"
-import { folderSubmit, isPathQuery, splitPathQuery } from "./folderBrowse.ts"
+import { addsAProject, folderSubmit, isPathQuery, mayAddAProject, splitPathQuery } from "./folderBrowse.ts"
 
 const row = (name: string, repo = false): FolderRow => ({ name, path: `/h/code/${name}`, display: `~/code/${name}`, where: "~/code", repo, project: null })
 const code: FolderListing = {
@@ -50,4 +50,16 @@ test("with the field empty, Enter is the footer's Add, and only on the folder's 
   assert.deepEqual(folderSubmit({ query: "", rows: code.rows, shown: code, placeholder: false }), { kind: "add", path: "/h/code" })
   assert.equal(folderSubmit({ query: "", rows: code.rows, shown: code, placeholder: true }), null)
   assert.equal(folderSubmit({ query: "", rows: [], shown: null, placeholder: false }), null, "the suggestions have no folder to add")
+})
+
+test("home and the root are not offered as a project to add, and Enter adds neither", () => {
+  const home: FolderListing = { ...code, path: "/h", display: "~", parent: "/", parentDisplay: "/", adds: { path: "/h", name: "~", project: "home" } }
+  const root: FolderListing = { ...code, path: "/", display: "/", parent: null, parentDisplay: null, adds: { path: "/", name: "", project: null } }
+  assert.equal(addsAProject(code), true)
+  assert.equal(addsAProject(home), false, "home is a built-in project already")
+  assert.equal(addsAProject(root), false)
+  assert.equal(folderSubmit({ query: "", rows: home.rows, shown: home, placeholder: false }), null)
+  assert.equal(folderSubmit({ query: "", rows: root.rows, shown: root, placeholder: false }), null)
+  for (const display of ["~", "~/", "/", "C:\\", "c:/"]) assert.equal(mayAddAProject(display), false, display)
+  for (const display of ["~/code", "~/code/", "/Users", "C:\\code\\"]) assert.equal(mayAddAProject(display), true, display)
 })
