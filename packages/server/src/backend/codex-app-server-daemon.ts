@@ -16,7 +16,7 @@
 // as JSON in FRIZZ_CODEX_APP_SERVER_DAEMON. This process has no stdio (stdio:"ignore"); its only
 // interface is the socket and the on-disk record file.
 import { spawn } from "node:child_process"
-import { createServer, type Socket } from "node:net"
+import { createServer } from "node:net"
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { StringDecoder } from "node:string_decoder"
@@ -24,6 +24,7 @@ import { sweepStaleSockets } from "./stale-socket-sweep.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
 import { selfProcessStart } from "./daemon-identity.ts"
 import { leaseRuntime } from "../runtime-lease.ts"
+import { createRelay } from "./daemon-relay.ts"
 
 interface DaemonConfig {
   projectId: string
@@ -123,10 +124,8 @@ function main(): void {
     windowsHide: true,
   }) as ReturnType<typeof spawn> & { stdin: NodeJS.WritableStream; stdout: NodeJS.ReadableStream; stderr: NodeJS.ReadableStream }
 
-  let client: Socket | null = null
-  let queuedLines: string[] = []
-  let queuedBytes = 0
-  let dropped = 0
+  // The runtime attached to this daemon, and what the app-server says while none is (daemon-relay.ts).
+  const relay = createRelay({ maxLines: MAX_QUEUED_LINES, maxBytes: MAX_QUEUED_BYTES, evict: "newest", onDetach: () => armIdleExit() })
   let idleTimer: NodeJS.Timeout | null = null
 
   let published = false
@@ -145,7 +144,7 @@ function main(): void {
   }
 
   const cleanup = (): void => {
-    try { client?.destroy() } catch {}
+    try { relay.attached()?.destroy() } catch {}
     // Both paths are DERIVED from (stateDir, projectId), so a successor daemon owns the very same
     // record and socket names. Unlink them unconditionally and a corpse deletes the LIVE daemon's
     // discoverability on its way out. Only ever remove what is still ours.
@@ -216,7 +215,7 @@ function main(): void {
   // full IDLE_EXIT_MS holding its app-server. The restart window never touches the socket file either.
   let unreachableStrikes = 0
   const checkReachable = (): void => {
-    if (client) { unreachableStrikes = 0; return }
+    if (relay.attached()) { unreachableStrikes = 0; return }
     const recorded = recordOwner() === process.pid
     if (recorded && socketPathIsOurs()) { unreachableStrikes = 0; return }
     if (++unreachableStrikes < REACHABILITY_STRIKES) return
@@ -231,12 +230,7 @@ function main(): void {
   // While nobody is attached (the restart window) every line is QUEUED rather than dropped. Losing a
   // `turn/completed` here would wedge the thread's `current_turn_id` forever; losing an approval
   // request would hang the turn on a card that never appears.
-  const toClient = (line: string): void => {
-    if (client) { try { client.write(`${line}\n`); return } catch { /* fall through to queue */ } }
-    if (queuedLines.length >= MAX_QUEUED_LINES || queuedBytes >= MAX_QUEUED_BYTES) { dropped++; return }
-    queuedLines.push(line)
-    queuedBytes += Buffer.byteLength(line) + 1
-  }
+  const toClient = (line: string): void => { relay.send(line) }
   const control = (payload: Record<string, unknown>): string => JSON.stringify({ frizz: 1, ...payload })
 
   // ---- handshake ----------------------------------------------------------------------------------
@@ -321,28 +315,15 @@ function main(): void {
 
   const server = createServer((sock) => {
     // One client at a time: a new frizz generation supersedes the old one's socket outright.
-    if (client) { try { client.destroy() } catch {} }
-    client = sock
+    const superseded = relay.attached()
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null }
     sock.setNoDelay(true)
-    try {
-      sock.write(`${control({ hello: 1, generation: config.generation, childPid: child.pid, droppedWhileDetached: dropped })}\n`)
-      // Flush everything the app-server said while nobody was listening, in order, before live traffic.
-      for (const line of queuedLines) sock.write(`${line}\n`)
-    } catch {}
-    queuedLines = []
-    queuedBytes = 0
-    dropped = 0
+    // Everything the app-server said while nobody was listening follows the hello, in order, before live traffic.
+    relay.attach(sock, [control({ hello: 1, generation: config.generation, childPid: child.pid, droppedWhileDetached: relay.dropped() })])
+    try { superseded?.destroy() } catch {}
     sock.on("data", lineReader(line => {
       if (!sock.destroyed) readClientLine(line)
     }, () => sock.destroy()))
-    const drop = (): void => {
-      if (client !== sock) return
-      client = null
-      armIdleExit()
-    }
-    sock.on("close", drop)
-    sock.on("error", drop)
   })
 
   // ---- stale socket sweep -------------------------------------------------------------------------
@@ -372,11 +353,7 @@ function main(): void {
   child.stdout.on("data", lineReader(readServerLine, () => {
     // Losing a lifecycle/approval frame must not look like a lossless stream. Detach without
     // killing the worker; the next hello forces the bridge to reconcile against provider state.
-    dropped++
-    const lostClient = client
-    client = null
-    lostClient?.destroy()
-    armIdleExit()
+    relay.detach(1)?.destroy()
   }))
   child.stderr.resume() // drained and discarded; the client sees stderr only via its own attachment
   // The app-server child itself ended — the single most important cause to distinguish. A non-zero
