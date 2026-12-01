@@ -234,7 +234,8 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     await projectsTab()
     assert.equal((await page.$$(`[data-mobile-board-list] [data-mobile-project-row="${alpha}"]`)).length, 1, "one row for a folder added twice")
 
-    // Closed without adding, it opens again where it was left: the folder, and the search typed into it.
+    // Closed without adding, it opens again afresh: on the suggestions, with the field empty, not on the folder
+    // and the search it was left at, which left no quick way back to the top (2026-12-02).
     await open()
     await browseInto(root)
     await inFolder(`~/${root}`)
@@ -244,9 +245,9 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     await page.tap(addRow)
     await closed("the row did not close the browser")
     await open()
-    await inFolder(`~/${root}`)
-    assert.equal(await page.$eval(field, (input) => (input as HTMLInputElement).value), "ALPHA-", "the search is still in the field")
-    assert.deepEqual(await shown(), [alpha], "and still narrows the folder")
+    await page.waitForSelector(`${dialog} [data-folder-browse]`, { timeout: 10_000 }).catch(() => assert.fail("it did not open on the suggestions"))
+    assert.equal(await page.$eval(field, (input) => (input as HTMLInputElement).value), "", "the search is gone")
+    assert.equal(await page.$(`${dialog} [data-folder-back]`), null, "no way back: nothing was gone into")
     await page.tap(addRow)
     await closed("the row did not close the browser")
 

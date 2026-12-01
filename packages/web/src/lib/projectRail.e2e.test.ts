@@ -206,8 +206,8 @@ test("the rail's Add a project, told there is no picker, opens the folder browse
       await page.keyboard.press("Escape")
       await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, { timeout: 5_000 })
     }
-    // Closed and opened again, it has what was typed, and the caret after it rather than before its first
-    // letter (2026-12-01).
+    // Closed and opened again, it starts afresh: what was typed is gone, and the field is focused for the next
+    // search (2026-12-02).
     const reopen = async () => {
       await page.click(add)
       await page.waitForSelector('[role="dialog"] input', { visible: true, timeout: 5_000 })
@@ -220,7 +220,7 @@ test("the rail's Add a project, told there is no picker, opens the folder browse
     assert.deepEqual(await page.$eval('[role="dialog"] input', (input) => {
       const field = input as HTMLInputElement
       return { value: field.value, focused: document.activeElement === field, caret: [field.selectionStart, field.selectionEnd] }
-    }), { value: "zzq", focused: true, caret: [3, 3] }, "the search survives a close, with the caret at its end")
+    }), { value: "", focused: true, caret: [0, 0] }, "a close throws the search away")
     await page.keyboard.press("Escape")
     assert.ok(asked.includes("projectPick"), "the click asked for the picker, and the page answered it")
     assert.deepEqual(errors, [], "no page errors")

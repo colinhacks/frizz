@@ -223,31 +223,15 @@ function useVisibleHeight(enabled: boolean): number | null {
  * list itself (InlineFolderBrowser), where the tab bar stays live under it.
  */
 function useFolderBrowser(onClose: () => void) {
-  const [query, setQuery] = useState(() => leftAt?.query ?? "")
+  // Every open starts afresh, on the suggestions with the field empty, however the last one was closed. It
+  // reopened where it was left for a day (2026-12-01), and a browser left deep in a folder then had no quick
+  // way back to the top: closing it is how to start over (2026-12-02).
+  const [query, setQuery] = useState("")
   // The folders gone into, newest last; empty is the suggestions. Back pops one.
-  const [trail, setTrail] = useState<Step[]>(() => leftAt?.trail ?? [])
+  const [trail, setTrail] = useState<Step[]>([])
   const field = useRef<HTMLInputElement>(null)
-  const added = useRef(false)
-  const add = useAddFolder(() => {
-    added.current = true
-    onClose()
-  })
-  // Closed without adding, it opens again where it was left; an add starts the next one afresh.
-  const now = useRef({ trail, query })
-  useEffect(() => {
-    now.current = { trail, query }
-  }, [trail, query])
-  useEffect(() => () => {
-    leftAt = added.current ? null : now.current
-  }, [])
-  // The field on a computer, with what was typed before still in it: the caret goes after it, where the next
-  // keystroke belongs, not before its first letter.
-  const focusField = (options?: FocusOptions) => {
-    const input = field.current
-    if (!input) return
-    input.focus(options)
-    input.setSelectionRange(input.value.length, input.value.length)
-  }
+  const add = useAddFolder(onClose)
+  const focusField = (options?: FocusOptions) => field.current?.focus(options)
 
   const pathMode = isPathQuery(query)
   const typed = pathMode ? splitPathQuery(query) : null
@@ -366,13 +350,6 @@ function useFolderBrowser(onClose: () => void) {
 
 /** A folder stepped into: what is asked for, and what the way back reads until its listing is back. */
 type Step = { path: string; display: string }
-
-/**
- * WHERE THE BROWSER WAS LEFT, for the next one to open on (2026-12-01). Closing it (the ×, Escape, the
- * phone's row) used to throw the folder and the search away, so a reopen started over from the suggestions
- * with the field empty. Once per page: an add clears it, and a reload starts afresh.
- */
-let leftAt: { trail: Step[]; query: string } | null = null
 
 type FolderBrowser = ReturnType<typeof useFolderBrowser>
 
