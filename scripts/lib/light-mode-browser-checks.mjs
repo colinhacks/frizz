@@ -1,10 +1,18 @@
 import assert from "node:assert/strict"
 import { join } from "node:path"
 
+/** Every page the verifier drives. A dev-server page loads hundreds of modules, which took past
+ *  puppeteer's 30s default on a Mac at load 174, so each navigation and wait gets two minutes. */
+export async function openPage(owner) {
+  const page = await owner.newPage()
+  page.setDefaultTimeout(120_000)
+  return page
+}
+
 export async function checkThemePreferences({ browser, url, check }) {
   const loadingContext = await browser.createBrowserContext()
   try {
-    const loadingPage = await loadingContext.newPage()
+    const loadingPage = await openPage(loadingContext)
     await loadingPage.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 1 })
     const held = []
     let unavailable = false
@@ -45,7 +53,7 @@ export async function checkThemePreferences({ browser, url, check }) {
   for (const scenario of cases) {
     const context = await browser.createBrowserContext()
     try {
-      const page = await context.newPage()
+      const page = await openPage(context)
       const errors = []
       page.on("pageerror", error => errors.push(String(error)))
       page.on("console", message => { if (message.type() === "error") errors.push(message.text()) })
@@ -84,7 +92,7 @@ export async function checkThemePreferences({ browser, url, check }) {
     } finally { await context.close() }
   }
 
-  const control = await browser.newPage()
+  const control = await openPage(browser)
   try {
     await control.evaluateOnNewDocument(() => {
       if (window !== top) return
@@ -104,8 +112,8 @@ export async function checkThemePreferences({ browser, url, check }) {
     check("First-paint negative control detects a late palette", [...new Set(frames)])
   } finally { await control.close() }
 
-  const page = await browser.newPage()
-  const peer = await browser.newPage()
+  const page = await openPage(browser)
+  const peer = await openPage(browser)
   try {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
     await peer.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
@@ -157,6 +165,8 @@ export async function checkRichRendererState({ page, url, check }) {
   const iframe = await page.waitForSelector('iframe[title="theme counter"]')
   const frame = await iframe.contentFrame()
   await frame.waitForSelector("#value")
+  // The iframe can sit outside the transcript's visible window: bring it in before clicking inside it.
+  await iframe.evaluate(el => el.scrollIntoView({ block: "center" }))
   await frame.click("#increment")
   const before = await frame.evaluate(() => ({ identity: window.mountIdentity, value: document.querySelector("#value").value, color: getComputedStyle(document.querySelector("#series span")).backgroundColor }))
   const beforeSrc = await iframe.evaluate(el => el.src)
@@ -201,7 +211,7 @@ export async function checkRichRendererState({ page, url, check }) {
 
 export async function checkIframeFirstPaint({ browser, url, check }) {
   for (const suppressAck of [false, true]) {
-    const page = await browser.newPage()
+    const page = await openPage(browser)
     try {
       await page.evaluateOnNewDocument(() => {
         if (window !== top) return
