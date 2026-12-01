@@ -426,7 +426,8 @@ export function primeFullscreenReturn(routedSlug: string | undefined): void {
   // The thread itself, only when the return URL names it and the board can already say it is here: the
   // same painted-open push resolveRoutedThread would make — just in the commit the snapshot actually
   // reads; applyPath then finds it already open and leaves it be.
-  if (routedSlug !== slug || !store.board) return
+  // The return URL names the thread by number (lib/threadHandle.ts); the page recorded its slug.
+  if (!routedSlug || resolveThreadHandle(routedSlug) !== slug || !store.board) return
   const route = resolveThreadRoute(store.board, slug, threadBySlug)
   if (route.kind !== "found") return
   if (store.drawers.some((d) => d.kind === "thread" && d.slug === slug && !d.closing)) return

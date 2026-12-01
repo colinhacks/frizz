@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ThreadView } from "@frizz/shared"
+import { displayTitle, SPINNING_UP_TITLE } from "@frizz/shared"
 import { handleFor, registerThreadHandleSource, resolveThreadHandle, threadHandle, titleTail } from "./threadHandle.ts"
 
 const thread = (id: string, number: number | undefined, title: string) =>
@@ -53,4 +54,15 @@ test("on the Console a number is looked up in its key's project, and a bare one 
   assert.equal(resolveThreadHandle("frizz~4"), "frizz~fix-it")
   assert.equal(resolveThreadHandle("4-fix-it"), "4-fix-it")
   assert.equal(resolveThreadHandle("frizz~fix-it"), "frizz~fix-it")
+})
+
+test("a placeholder title stays out of the address: the bare number until a real title arrives", () => {
+  // A new thread whose title is still provisional reads "Spinning up a thread…".
+  const provisional = { ...thread("i-d-like", 9, "I'd like…"), titleLocked: false, titleAuto: true, runtime: "running", spawnedAt: new Date().toISOString() } as unknown as ThreadView
+  assert.equal(displayTitle(provisional), SPINNING_UP_TITLE)
+  assert.equal(handleFor(provisional), "9")
+  // A title that falls back to the slug would put the prompt's opening words back in the address.
+  const slugTitled = { ...thread("i-d-like", 9, ""), titleLocked: false, titleAuto: false } as unknown as ThreadView
+  assert.equal(displayTitle(slugTitled), "i-d-like")
+  assert.equal(handleFor(slugTitled), "9")
 })

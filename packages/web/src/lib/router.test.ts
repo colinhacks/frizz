@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
-import { markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, store } from "../store.ts"
+import { markDrawerClosing, noteStandaloneThreadRender, openThread, primeFullscreenReturn, pushDrawer, resolveRoutedThread, store } from "../store.ts"
 import { appPushedCurrentEntry, boardThreadHref, primeRoute, queueDestination, startRouter, threadParam, withThreadParam } from "./router.ts"
 import { paneProto, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 
@@ -628,6 +628,33 @@ test("a cold link by number parks until the board can place it, then opens that 
     resolveRoutedThread()
     assert.equal(store.routeThreadSlug, null)
     assert.deepEqual(store.drawers.map((d) => [d.kind, d.slug]), [["thread", "i-d-like-to-improve-the-add"]])
+  } finally {
+    restore()
+    resetStore()
+  }
+})
+
+// Back from a phone's full-screen page: the board's first commit must already hold the thread's sheet,
+// or the reverse view transition has no surface to morph into. The return URL names the thread by its
+// number, and the page recorded the slug it showed.
+test("coming back from full screen opens the sheet at once when the address names the thread by number", () => {
+  resetStore()
+  const restore = mountPage({ phone: true })
+  // The return disarms the fullscreen door's morph on the document root first.
+  const page = globalThis as unknown as { document: { documentElement?: unknown }; window: { setTimeout?: unknown } }
+  page.document.documentElement = { removeAttribute: () => {}, style: { removeProperty: () => {} } }
+  page.window.setTimeout ??= () => 0
+  try {
+    store.board = { projectSlug: "fray", threads: [{ id: "i-d-like-to-improve-the-add", number: 142, title: "Improve", needsYou: false }] } as unknown as BoardSnapshot
+    noteStandaloneThreadRender("i-d-like-to-improve-the-add")
+    primeFullscreenReturn("142-improve")
+    assert.deepEqual(store.drawers.map((d) => [d.kind, d.slug]), [["thread", "i-d-like-to-improve-the-add"]])
+    // CONTROL — a return URL naming another thread opens nothing here.
+    resetStore()
+    store.board = { projectSlug: "fray", threads: [{ id: "i-d-like-to-improve-the-add", number: 142, title: "Improve", needsYou: false }] } as unknown as BoardSnapshot
+    noteStandaloneThreadRender("i-d-like-to-improve-the-add")
+    primeFullscreenReturn("7-other")
+    assert.deepEqual(store.drawers, [])
   } finally {
     restore()
     resetStore()

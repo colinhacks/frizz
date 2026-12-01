@@ -18,7 +18,7 @@
 // so `/thread/2026-roadmap` is the thread with that slug, not thread #2026. A thread the board does not
 // know (a legacy file thread has no number, a server older than the column sends none) keeps its slug.
 
-import { displayTitle, type ThreadView } from "@frizz/shared"
+import { displayTitle, SPINNING_UP_TITLE, UNTITLED_THREAD_TITLE, type ThreadView } from "@frizz/shared"
 import { slugify } from "@frizz/shared/slug"
 import { splitThreadKey, threadKey } from "./threadKey.ts"
 
@@ -54,7 +54,12 @@ export function titleTail(title: string): string {
 /** `thread`'s address-bar name: `<number>-<title>`, keyed like its id on the Console; its id without a number. */
 export function handleFor(thread: Pick<ThreadView, "id" | "number" | "title" | "aiTitle" | "titleAuto" | "titleLocked" | "spawnedAt" | "backend" | "runtime" | "foreign">): string {
   if (!thread.number) return thread.id
-  const tail = titleTail(displayTitle(thread))
+  // A placeholder is not a title: "Spinning up a thread…" while a new thread names itself, "Untitled
+  // thread", or the slug itself when nothing better exists. The bare number until a real title arrives,
+  // rather than a link copied in those seconds carrying the placeholder (or the prompt's opening words).
+  const title = displayTitle(thread)
+  const placeholder = title === SPINNING_UP_TITLE || title === UNTITLED_THREAD_TITLE || title === thread.id || title === splitThreadKey(thread.id)?.slug
+  const tail = placeholder ? "" : titleTail(title)
   const handle = tail ? `${thread.number}-${tail}` : String(thread.number)
   const parts = splitThreadKey(thread.id)
   return parts ? threadKey(parts.project, handle) : handle

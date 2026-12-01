@@ -1650,6 +1650,8 @@ test("threads written before numbers existed are numbered in spawn order on the 
   try {
     assert.equal(s.getSession("earlier")!.number, 1)
     assert.equal(s.getSession("later")!.number, 2)
+    // The newest numbered thread deleted before anything new is spawned: its number is still spent.
+    s.forgetSession("later")
     s.upsertSession(row({ slug: "new", thread_name: "frizz-new", session_id: "s3" }))
     assert.equal(s.getSession("new")!.number, 3)
   } finally {

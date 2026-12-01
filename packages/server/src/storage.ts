@@ -1710,6 +1710,12 @@ function ensureThreadNumbers(db: Database): void {
       assign.run(n, row.project_id, row.slug)
       next.set(row.project_id, n + 1)
     }
+    // The sequence moves past every number just given out, or deleting the newest of them before
+    // anything new is spawned would free its number for the next thread.
+    const advance = db.prepare(
+      "INSERT INTO session_number_seq (project_id, last) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET last = MAX(last, excluded.last)",
+    )
+    for (const [project, n] of next) advance.run(project, n - 1)
   })()
 }
 
