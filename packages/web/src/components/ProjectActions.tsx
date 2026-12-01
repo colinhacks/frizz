@@ -213,7 +213,9 @@ export function useRenameProject(project: ProjectCard, onRenamed?: (updated: Pro
   const folder = folderName(project.path)
   const parent = project.path.slice(0, project.path.length - folder.length)
   // Offered only when the folder already tracks the name AND the new name would leave it behind.
-  // Built-in Home never offers to rename `$HOME` itself.
+  // Built-in Home never offers to rename `$HOME` itself. A name read from the README ("Hey API" for
+  // `hey-api`) is not the folder's, so it is not offered there either, deliberately: the folder takes the
+  // typed name as written, and "Hey API Docs" would put spaces and capitals in a checkout's path.
   const offerFolder = !project.builtin && folder === project.name && trimmed.length > 0 && trimmed !== folder
   const mutation = useMutation({
     mutationFn: () => rpc.projectRename({ id: project.id, name: trimmed, renameDirectory: offerFolder && renameDirectory }),

@@ -56,10 +56,23 @@ test("the heading may match the unscoped package name instead of the folder", ()
   }
 })
 
-test("a tagline after the name is dropped", () => {
-  const p = project("nub", { "README.md": "# Nub — a faster Node toolchain\n" })
+test("a tagline after the name is dropped, however long it runs", () => {
+  const short = project("nub", { "README.md": "# Nub — a faster Node toolchain\n" })
+  const long = project("hey-api", { "README.md": "# Hey API — typed SDKs, schemas and clients generated from your OpenAPI spec\n" })
   try {
-    assert.equal(detectProjectName(p.dir), "Nub")
+    assert.equal(detectProjectName(short.dir), "Nub")
+    assert.equal(detectProjectName(long.dir), "Hey API")
+  } finally {
+    short.done()
+    long.done()
+  }
+})
+
+test("a README is read only as far as its head", () => {
+  // The title sits past the 16 KB the detector reads, so it is never seen.
+  const p = project("hey-api", { "README.md": `${"filler line\n".repeat(2000)}# Hey API\n` })
+  try {
+    assert.equal(detectProjectName(p.dir), undefined)
   } finally {
     p.done()
   }

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs"
+import { closeSync, openSync, readSync, readdirSync } from "node:fs"
 import { basename, join } from "node:path"
 
 // WHAT A PROJECT CALLS ITSELF, read from the project.
@@ -27,12 +27,23 @@ function compact(text: string): string {
   return text.normalize("NFKD").replace(/[̀-ͯ]/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
 }
 
+/** At most `bytes` of the file, read as that many and no more: a 40 MB README costs what a short one does. */
 function readHead(path: string, bytes: number): string | undefined {
+  let fd: number
   try {
-    const text = readFileSync(path, "utf8")
-    return text.length > bytes ? text.slice(0, bytes) : text
+    fd = openSync(path, "r")
   } catch {
     return undefined
+  }
+  try {
+    const buffer = Buffer.alloc(bytes)
+    const read = readSync(fd, buffer, 0, bytes, 0)
+    // A multi-byte character cut at the cap decodes as U+FFFD, past anything a heading or a name is read from.
+    return buffer.toString("utf8", 0, read)
+  } catch {
+    return undefined
+  } finally {
+    closeSync(fd)
   }
 }
 
@@ -115,13 +126,14 @@ export function detectProjectName(dir: string): string | undefined {
   const pkg = packageJson(dir)
   let named = asName(pkg?.displayName) ?? asName(pkg?.productName)
   if (!named) {
-    const title = asName(readmeTitle(readme(dir) ?? ""))
+    const title = readmeTitle(readme(dir) ?? "")
     if (title) {
       const packageName = typeof pkg?.name === "string" ? pkg.name.replace(/^@[^/]+\//u, "") : undefined
       const own = new Set([compact(folder), ...(packageName ? [compact(packageName)] : [])].filter(Boolean))
       // The heading, or its part before a tagline: "Hey API — typed SDKs from your spec" names "Hey API".
-      const candidates = [title, title.split(/\s+[-–—|:]\s+|:\s+/u)[0]?.trim() ?? ""]
-      named = candidates.find((candidate) => candidate && own.has(compact(candidate)))
+      // Each piece is held to a name's length on its own, so a long tagline does not throw out the name.
+      const candidates = [title, title.split(/\s+[-–—|:]\s+|:\s+/u)[0] ?? ""].map(asName)
+      named = candidates.find((candidate) => candidate !== undefined && own.has(compact(candidate)))
     }
   }
   return named && named !== folder ? named : undefined
