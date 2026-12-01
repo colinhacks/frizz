@@ -145,7 +145,9 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
   const githubRepo = project.githubRepo ?? (board?.projectSlug === project.slug ? board.githubRepo : undefined) ?? null
   const [page, setPage] = useState<ProjectSheetPage>("actions")
   const nameField = useRef<HTMLInputElement>(null)
-  const back = () => setPage("actions")
+  // Not mid-act: coming back in resets the page (startRename, startRemove), and a reset would drop the call
+  // in flight, freeing its button for a second one.
+  const back = () => { if (!removal.pending && !rename.pending) setPage("actions") }
   // INSIDE THE TAP: the page is committed by the time flushSync returns, so the focus below is the tap's
   // own, the one iOS raises the keyboard for. Each visit starts from the project's name, selected, so
   // typing replaces it, as on the desktop.
