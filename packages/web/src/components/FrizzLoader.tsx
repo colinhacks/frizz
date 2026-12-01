@@ -5,7 +5,9 @@ import { FRIZZ_MARK_PATH, FRIZZ_MARK_STROKE, FRIZZ_MARK_VIEWBOX } from "./frizzM
 // It replaced a 20px grey ring on 2026-11-02 (maintainer: "make it more prominent/interesting"). The mark is
 // one continuous stroke (assets/logo-concepts/build-fff.mjs), so a single dash travelling its length
 // writes it the way it was drawn: in from the left, a held beat on the finished mark, then the pen lifts
-// off the same way and starts again. A faint copy underneath keeps the shape legible mid-stroke.
+// off the same way and starts again. NO OUTLINE UNDER IT (2026-12-01): a faint copy of the whole mark sat
+// under the pen until then, so the shape showed before the pen reached it and the loader read as a gauge
+// filling up rather than the mark being written. The pen alone draws it from nothing.
 // The motion lives in styles.css § The page loader, with its reduced-motion form.
 //
 // ONE LOADER FOR ALL OF FRIZZ (2026-12-01). The phone board said "Loading…" in muted text and a thread
@@ -20,7 +22,6 @@ export function FrizzLoader({ label, size = BOARD_LOADER_SIZE }: { label: string
   return (
     <div role="status" aria-label={label} className="frizz-loader" style={{ width: size, height: size }}>
       <svg viewBox={FRIZZ_MARK_VIEWBOX} width={size} height={size} overflow="visible" aria-hidden className="block">
-        <path className="frizz-loader-track" d={FRIZZ_MARK_PATH} strokeWidth={FRIZZ_MARK_STROKE} />
         {/* pathLength 1 makes the dash pattern a fraction of the stroke, whatever its real length. */}
         <path className="frizz-loader-pen" d={FRIZZ_MARK_PATH} strokeWidth={FRIZZ_MARK_STROKE} pathLength={1} />
       </svg>

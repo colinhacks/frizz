@@ -854,7 +854,6 @@ a[href] {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.frizz-loader-track { opacity: 0.13; }
 .frizz-loader-pen {
   stroke-dasharray: 1 1;
   stroke-dashoffset: 1;
