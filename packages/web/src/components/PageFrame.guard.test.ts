@@ -34,8 +34,9 @@ test("the restart overlay, the reload onto a new build and the notifications mir
   // The control-plane view is stepped per answer by the frame, and raised optimistically by the button
   // that asks for a restart. A third writer is a second follower.
   assert.deepEqual(filesWith(/store\.controlPlaneState\s*=(?!=)/), [FRAME, "components/RestartFrizzButton.tsx"])
-  // The two reloads, each named by the function that decides it.
-  assert.deepEqual(filesWith("shouldReloadForNewBuild("), [FRAME, "api/restart.ts"].sort())
+  // The two reloads, each named by the function that decides it. The update control reads the new-build
+  // one too, to say "Updating…" until that reload lands (updateInFlight), and reloads nothing itself.
+  assert.deepEqual(filesWith("shouldReloadForNewBuild("), [FRAME, "api/restart.ts", "components/RestartFrizzButton.tsx"].sort())
   assert.deepEqual(filesWith("sessionStorage.getItem(RELOAD_AFTER_UPDATE_RESTART)"), [FRAME])
 })
 

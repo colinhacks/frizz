@@ -194,6 +194,8 @@ export interface DevSupervisorOptions {
   updateStabilizeMs?: number
   /** Cheap CACHED "is a newer artifact actually available" read; see RestartSupervisorProxy. */
   updateAvailable?: () => boolean
+  /** A fresh "is there anything to install" asked before an update is accepted; see RestartSupervisorProxy. */
+  alreadyCurrent?: () => Promise<string | undefined>
   /** The active application-server version, or frizz-dev's build commit; see RestartSupervisorProxy. */
   version?: string | (() => string | undefined)
   /** Stable launcher package version, exposed only as a diagnostic beside the server version. */
@@ -743,6 +745,7 @@ class Supervisor implements DevSupervisor {
       restart: () => this.restartFromBrowser(),
       updateRestart: this.updateRestart ? () => this.updateFromBrowser() : undefined,
       updateAvailable: opts.updateAvailable,
+      alreadyCurrent: opts.alreadyCurrent,
       version: opts.version,
       launcherVersion: opts.launcherVersion,
       updateVersion: opts.updateVersion,

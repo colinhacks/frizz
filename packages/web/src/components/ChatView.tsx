@@ -3,7 +3,7 @@ import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlertTriangle, ArrowDown, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -42,7 +42,7 @@ import { AnswersCard } from "./AnswersCard.tsx"
 import { StepsReportCard } from "./AwaitingSteps.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
 import { usePromptBoxSends } from "../lib/sendScope.tsx"
-import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, type SurfaceExit } from "../lib/threadContexts.ts"
+import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, TranscriptOverlayContext, type SurfaceExit } from "../lib/threadContexts.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
 import { ThreadSurface, useThreadMessages, useThreadSurface, useThreadTranscript, type ThreadTranscript } from "./ThreadSurface.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
@@ -57,6 +57,10 @@ import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
 import { pressSendNow, sendNowStep, useDeliverQueuedNowSupported, useSendNowPending, useThreadCanSteer } from "../lib/deliverQueuedNow.ts"
+import { isTouchPrimary, useTouchPrimary } from "../lib/touch.ts"
+import { QueuedMessageSheet } from "./QueuedMessageSheet.tsx"
+import { PresenceFrame } from "./ui/PresenceFrame.tsx"
+import { usePresence } from "../lib/presence.ts"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
@@ -70,6 +74,7 @@ import { noteGithubRefs } from "../lib/githubHovercards.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { prefs } from "../lib/prefs.ts"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
+import { getThemePresetSnapshot, subscribeThemePreset } from "../lib/themePreset.ts"
 import { isVisualizationThemeAck, visualizationThemeMessage } from "../lib/visualizationThemeProtocol.ts"
 import { canAdoptThread } from "../lib/adoption.ts"
 import { emptyTranscriptState } from "../lib/emptyTranscript.ts"
@@ -134,6 +139,7 @@ import {
   transcriptLandingEpoch,
 } from "../lib/transcriptScrollMemory.ts"
 import { fetchEarlierPage } from "../lib/loadEarlier.ts"
+import { TRANSCRIPT_TOP_EVENT } from "../lib/transcriptTop.ts"
 import { isIOSWebKit } from "../lib/iosWebKit.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, nextTailFollow, TAIL_FOLLOW_PX, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
@@ -489,11 +495,12 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
       </div>
       {/* Floating-affordance layer, pinned to the bottom-right of the scroll VIEWPORT. It is a
           sibling of the scroller, so nothing here moves when the transcript scrolls; the layer
-          itself is click-through and only its children take pointer events. */}
+          itself is click-through and only its children take pointer events. A column, so the phone's
+          Comment bar (TranscriptOverlayContext) runs the width under "Jump to latest" when both show. */}
       <div
         ref={setJumpOverlay}
         data-transcript-overlay
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-end p-4 [&>*]:pointer-events-auto"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-end gap-2 p-4 [&>*]:pointer-events-auto"
       />
       </div>
       {/* This entire footer is deliberately non-scrolling: transcript history alone overflows. */}
@@ -506,6 +513,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           sit under this and carried it, until the footer went on 2026-10-05. Not on a phone: its bar
           (Composer's phone layout) pads itself for the inset and the keyboard together. */}
       <div data-thread-chat-footer className={`z-10 shrink-0 border-t border-border/60 bg-panel ${phone ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
+        <TranscriptOverlayContext.Provider value={jumpOverlay}>
         <ThreadActionBar
           slug={slug}
           // THE LIVE OPS AS ONE LINE OF COUNTS over the prompt box, their rows one hover away
@@ -528,6 +536,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           // (and its rail's Goal) under the desktop header — which /full keeps at every width.
           phoneChrome={phone}
         />
+        </TranscriptOverlayContext.Provider>
       </div>
       {phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}
     </div>
@@ -677,9 +686,10 @@ function prependPageLanded(anchor: PrependAnchor, rows: readonly { key: string }
 // One hold on the transcript's scroller (see claimScroller in VirtualizedThreadTranscript).
 type ScrollClaim = {
   // What tail-follow does while it holds: stand ASIDE for a hold that is putting the reader somewhere, since
-  // the height it would reconcile against is in transit, or PIN the reader to the tail for one taking them there.
-  // A move to the tail ends an ASIDE hold and leaves a PIN one (releaseHoldsForTail).
-  tail: "aside" | "pin"
+  // the height it would reconcile against is in transit, or PIN the reader to the tail for one taking them there,
+  // or keep them at the TOP for one taking them there. A move to the tail leaves a PIN hold and ends any other
+  // (releaseHoldsForTail).
+  tail: "aside" | "pin" | "top"
   // Runs `step` on the next frame if this claim still holds the scroller then. Every hold's frames go through
   // here, so none can outlive its claim: a newer claim, a move to the tail and the unmount all end them
   // (ChatView.scrollClaims.guard.test.ts fails on a frame loop that does not).
@@ -1473,10 +1483,14 @@ function VirtualizedThreadTranscript({
   // passes it by for the page, and macOS rubber-banded the whole app with every one (up to 8px down and
   // back, replayed wheel events in headless Chromium, 2026-11-27).
   // A new gesture ends the hold at once: a touch, a press, or a wheel that turns or picks up again.
-  const holdAgainstMomentum = useCallback((scroller: HTMLElement) => {
+  // The phone header's jump to the top is the same at the other end, but for two things. A wheel that turns
+  // can only be on its way up, where there is nowhere to go, so it ends nothing. And what the virtualizer saved
+  // up meanwhile goes with the hold (jumpToTop says why): a fling's last frame off the top has it measure rows
+  // above the reader. `settled` runs once the hold has run out on its own.
+  const holdAgainstMomentum = useCallback((scroller: HTMLElement, end: "tail" | "top", settled?: () => void) => {
     let timer = 0
     const claim = claimScroller({
-      tail: "pin",
+      tail: end === "tail" ? "pin" : "top",
       end: () => {
         window.clearTimeout(timer)
         scroller.removeEventListener("wheel", onWheel)
@@ -1484,6 +1498,7 @@ function VirtualizedThreadTranscript({
         scroller.removeEventListener("pointerdown", release)
         scroller.style.overflowY = overflowY
         scroller.style.overscrollBehaviorY = overscrollBehaviorY
+        if (end === "top" && aliveRef.current) virtualizer.scrollToOffset(scroller.scrollTop, { behavior: "instant" })
       },
     })
     // Read once the claim is in: a hold from an earlier press has put back what it set.
@@ -1500,7 +1515,7 @@ function VirtualizedThreadTranscript({
     const flinging = started - touchInputAtRef.current < JUMP_MOMENTUM_MAX_MS
     const onWheel = (event: WheelEvent) => {
       const delta = Math.abs(event.deltaY)
-      if (event.deltaY > 0 || delta > lastDelta * 1.5 + 2) return release()
+      if ((end === "tail" && event.deltaY > 0) || delta > lastDelta * 1.5 + 2) return release()
       lastWheel = performance.now()
       lastDelta = delta
     }
@@ -1514,6 +1529,7 @@ function VirtualizedThreadTranscript({
       if (now - started >= JUMP_MOMENTUM_MAX_MS || (!flinging && now - started >= JUMP_MOMENTUM_MIN_MS && now - lastWheel >= JUMP_MOMENTUM_QUIET_MS)) {
         readerScrollUntilRef.current = 0
         release()
+        settled?.()
       } else timer = window.setTimeout(check, 16)
     }
     scroller.style.overflowY = "hidden"
@@ -1522,7 +1538,7 @@ function VirtualizedThreadTranscript({
     scroller.addEventListener("touchstart", release, { passive: true })
     scroller.addEventListener("pointerdown", release, { passive: true })
     timer = window.setTimeout(check, 16)
-  }, [claimScroller, releaseClaim])
+  }, [claimScroller, releaseClaim, virtualizer])
 
   // A WHEEL OVER "JUMP TO LATEST" SCROLLS THE TRANSCRIPT UNDER IT. The pill floats outside the scroller, so
   // every wheel that reached it scrolled nothing: a reader wheeling up from the tail brought it back under the
@@ -1870,7 +1886,7 @@ function VirtualizedThreadTranscript({
   // their own ways, said at each.
   const releaseHoldsForTail = useCallback(() => {
     const claim = claimRef.current
-    if (claim?.tail === "aside") releaseClaim(claim)
+    if (claim?.tail !== "pin") releaseClaim(claim)
     readerScrollUntilRef.current = 0
     followingTailRef.current = true
     setAtEnd(true)
@@ -2027,6 +2043,11 @@ function VirtualizedThreadTranscript({
     // position it is still correcting.
     const claim = claimRef.current
     if (claim?.tail === "aside") return
+    // The phone header's jump keeps them at the top, for the reason the tail's does below.
+    if (claim?.tail === "top") {
+      if (scroller.scrollTop > 0) virtualizer.scrollToOffset(0, { behavior: "instant" })
+      return
+    }
     // One taking the reader to the tail keeps them there. A scroller "Jump to latest" holds is not the
     // reader's to move (holdAgainstMomentum): what moves it is the momentum the jump interrupted, in the
     // frame before the hold reaches the compositor. That frame read as the reader leaving the tail and left
@@ -2077,7 +2098,7 @@ function VirtualizedThreadTranscript({
         openFolds: openFoldsRef.current,
       })
     }
-  }, [captureReaderAnchor, slug, transcriptRef])
+  }, [captureReaderAnchor, slug, transcriptRef, virtualizer])
 
   // OPENING A FOLD KEEPS THE PAGE WHERE IT WAS. The rows it stood for mount under the row above it, and a
   // reader at the tail is otherwise tail-follow's: the growth read as content arriving under them, the
@@ -2312,6 +2333,33 @@ function VirtualizedThreadTranscript({
     }
   }, [hasEarlier, loadingEarlier, readPrependAnchor, requestEarlier, syncTailFollow, transcriptRef, windowStart])
 
+  // THE PHONE HEADER'S TAP (lib/transcriptTop) takes the reader to the top of what is loaded at once, the way
+  // "Jump to latest" takes them to the tail, and outranks any hold in flight the same way. Their own move, so
+  // tail-follow leaves them there, and a trim of the window's head has no earlier place to put them back on.
+  // Through the virtualizer, never a bare `scrollTop`: on an iPhone it saves up the corrections for rows
+  // measured during a scroll and applies them 150ms after the scroll ends, and only `scrollToOffset` drops
+  // what is saved up. A scroll that climbed there over frames, measuring rows on the way, came back down by
+  // 2,158px on a 14,000px thread (iOS 27 Safari, 2026-11-30; mobileThreadTop.e2e.test.ts).
+  // It does not ask for an earlier page: one landing over a reader who has just asked for the top would put
+  // the top somewhere else. Their next touch there does, as any touch near the top does.
+  const jumpToTop = useCallback(() => {
+    const scroller = transcriptRef.current
+    if (!scroller) return
+    readerMovedRef.current = true
+    readerInputAtRef.current = performance.now()
+    readerAnchorRef.current = null
+    nearTopLoadArmedRef.current = false
+    followingTailRef.current = scroller.scrollHeight - scroller.clientHeight <= TAIL_FOLLOW_PX
+    setAtEnd(followingTailRef.current)
+    holdAgainstMomentum(scroller, "top", syncTailFollow)
+    virtualizer.scrollToOffset(0, { behavior: "instant" })
+  }, [holdAgainstMomentum, syncTailFollow, transcriptRef, virtualizer])
+  useEffect(() => {
+    const scroller = transcriptRef.current
+    scroller?.addEventListener(TRANSCRIPT_TOP_EVENT, jumpToTop)
+    return () => scroller?.removeEventListener(TRANSCRIPT_TOP_EVENT, jumpToTop)
+  }, [jumpToTop, transcriptRef])
+
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
 
@@ -2419,7 +2467,7 @@ function VirtualizedThreadTranscript({
           readerMovedRef.current = true
           tailHeightRef.current = -1
           const scroller = transcriptRef.current
-          if (scroller) holdAgainstMomentum(scroller)
+          if (scroller) holdAgainstMomentum(scroller, "tail")
           virtualizer.scrollToEnd({ behavior: "instant" })
         }}
       />
@@ -2433,29 +2481,40 @@ function VirtualizedThreadTranscript({
 // recomputing a content-space `top` every render — which meant it drifted with the content on every
 // scroll and snapped back a frame later.)
 function JumpToLatest({ overlay, hidden, onJump, onWheel }: { overlay: HTMLElement | null; hidden: boolean; onJump: () => void; onWheel: (event: WheelEvent) => void }) {
-  // Not React's `onWheel`, which listens passively: the pill's must keep the wheel from the page.
+  // Not React's `onWheel`, which listens passively: the button's must keep the wheel from the page.
   const wheelTarget = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return
     button.addEventListener("wheel", onWheel, { passive: false })
     return () => button.removeEventListener("wheel", onWheel)
   }, [onWheel])
-  if (!overlay || hidden) return null
-  return createPortal(
-    <button
-      ref={wheelTarget}
-      type="button"
-      data-jump-to-latest
-      onClick={onJump}
-      // A finger's size on a touch screen: 36px tall at 13px where the desktop pill is 31 at 11 (measured
-      // 2026-11-19 at 393px: a 44x28 hit, floating over text the reader is trying to scroll past).
-      className="flex items-center gap-1.5 rounded-full border border-border-strong bg-elevated px-3 py-1.5 text-[11px] font-medium text-fg shadow-lg shadow-shadow-ink/30 hover:bg-panel-2 pointer-coarse:min-h-9 pointer-coarse:px-3.5 pointer-coarse:text-[13px] pointer-coarse:active:bg-panel-2"
-    >
-      {/* Lifted half a pixel at the touch size: centred as a box the 14px arrow's ink read 0.5px below
-          the 13px label's cap band (ink-align, 2026-11-19). */}
-      <ArrowDown size={12} className="pointer-coarse:size-[14px] pointer-coarse:-translate-y-[0.5px]" />
-      Jump to latest
-    </button>,
-    overlay,
+  // It rises in and sinks out (ui/PresenceFrame) rather than popping, and stays drawn while it leaves.
+  // `data-jump-to-latest` marks it only while it is showing, so "is it there?" — which every tail-follow
+  // check and e2e asks — reads false the moment the reader reaches the tail, not when the fade ends.
+  const presence = usePresence(hidden ? [] : ["jump"], (key) => key)
+  if (!overlay) return null
+  return (
+    <>
+      {presence.entries.map(({ key, phase }) => createPortal(
+        <PresenceFrame key={key} phase={phase} onSettled={() => presence.settle(key)}>
+          <button
+            ref={wheelTarget}
+            type="button"
+            {...(phase === "leaving" ? {} : { "data-jump-to-latest": "" })}
+            onClick={onJump}
+            // A finger's size on a touch screen: 36px tall at 13px where the desktop pill is 31 at 11 (measured
+            // 2026-11-19 at 393px: a 44x28 hit, floating over text the reader is trying to scroll past).
+            className="flex items-center gap-1.5 rounded-full border border-border-strong bg-elevated px-3 py-1.5 text-[11px] font-medium text-fg shadow-lg shadow-shadow-ink/30 hover:bg-panel-2 pointer-coarse:min-h-9 pointer-coarse:px-3.5 pointer-coarse:text-[13px] pointer-coarse:active:bg-panel-2"
+          >
+            {/* Lifted half a pixel at the touch size: centred as a box the 14px arrow's ink read 0.5px below
+                the 13px label's cap band (ink-align, 2026-11-19). */}
+            <ArrowDown size={12} className="pointer-coarse:size-[14px] pointer-coarse:-translate-y-[0.5px]" />
+            Jump to latest
+          </button>
+        </PresenceFrame>,
+        overlay,
+        key,
+      ))}
+    </>
   )
 }
 
@@ -3854,7 +3913,7 @@ export function AgentBlock({
           // The profile sits HERE rather than beside the "Agent" label, where it was first put. Every
           // tool row in the transcript — Bash, Read, Edit — starts its detail immediately after the kind
           // label, so a variable-width cell in that position made the Agent row the one row whose title
-          // began somewhere else: `opus › high`, `sonnet › medium` and a legacy card with no cell at all
+          // began somewhere else: `opus › High`, `sonnet › Medium` and a legacy card with no cell at all
           // each pushed it to a different x, and a column of them read with a ragged left edge. The
           // right-hand slot already varies row to row, so it absorbs a second reading without moving
           // anything the eye scans down.
@@ -3863,7 +3922,7 @@ export function AgentBlock({
               {profile && (
                 <span
                   data-subagent-profile
-                  // Not on a phone: there "opus 5.5 › high" took the width of the title beside it, which
+                  // Not on a phone: there "opus 5.5 › High" took the width of the title beside it, which
                   // read "Audit every retry pa…" five rows running. The child's sheet says its profile.
                   className="shrink-0 whitespace-nowrap text-[11.5px] leading-none text-faint phone:hidden"
                   title={`Sub-agent profile: ${profile}`}
@@ -4169,6 +4228,10 @@ function FailedSendRow({ deliveryId, text, rawText, error }: { deliveryId: strin
 // ("the transition time needs to be much faster" than the 150ms default). The cap is `.send-now-key`
 // (styles.css).
 //
+// A TOUCH SCREEN HAS NO ⌘⏎ AND NO CURSOR (2026-12-01). There the cap gives way to the ↑ the line wore
+// before it, and the line becomes a 36px outline pill whose hit halo reaches 44px, under `pointer-coarse`,
+// the query every touch size in the app is under (lib/touch.ts). The words and the place are the same.
+//
 // It carries its own leading spacer and draws nothing when there is nothing it can do, so a surface
 // mounts it under its queued tail unconditionally.
 export function QueuedSendNow() {
@@ -4177,6 +4240,7 @@ export function QueuedSendNow() {
   const interruptible = useDeliverQueuedNowSupported(slug)
   const steerable = useThreadCanSteer(slug)
   const pending = useSendNowPending(slug)
+  const touch = useTouchPrimary()
   if (!slug || !run) return null
   const step = sendNowStep(run, interruptible, steerable)
   if (!step) {
@@ -4203,22 +4267,27 @@ export function QueuedSendNow() {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => pressSendNow(slug, run)}
           disabled={pending}
-          aria-keyshortcuts="Meta+Enter Control+Enter"
+          aria-keyshortcuts={touch ? undefined : "Meta+Enter Control+Enter"}
           title={`${step === "release"
             ? releaseTitle
-            : "Send now — the worker reads the queue immediately, and a command it is running carries on in the background"} (⌘⏎)`}
+            : "Send now — the worker reads the queue immediately, and a command it is running carries on in the background"}${touch ? "" : " (⌘⏎)"}`}
           // THE HAND REACHES PAST THE INK. The button's box is its ink edge to edge — the keycap's left
           // border to the end of "now", on a 16px line of 11.5px words — so a pointer a hair off either
           // end read as the plain arrow (maintainer 2026-10-20: "Send now isn't cursor-pointer"). The
           // `before:` box is an invisible hit halo, 8px either side and 4px above and below (the run's
           // 6px pitch still separates it from the last bubble), and as a positioned pseudo-element it
           // moves nothing. The pointer is declared here as well as by the global button rule.
-          className="relative flex cursor-pointer items-baseline outline-none transition-colors duration-50 before:absolute before:-inset-x-2 before:-inset-y-1 before:content-[''] hover:text-fg focus-visible:text-fg disabled:cursor-default disabled:opacity-50"
+          className="relative flex cursor-pointer items-baseline outline-none transition-colors duration-50 before:absolute before:-inset-x-2 before:-inset-y-1 before:content-[''] hover:text-fg focus-visible:text-fg disabled:cursor-default disabled:opacity-50 pointer-coarse:h-9 pointer-coarse:items-center pointer-coarse:rounded-full pointer-coarse:border pointer-coarse:border-border-strong pointer-coarse:bg-panel pointer-coarse:px-3.5 pointer-coarse:text-[14px] pointer-coarse:font-medium pointer-coarse:leading-none pointer-coarse:text-fg pointer-coarse:before:-inset-x-0.5 pointer-coarse:active:bg-panel-2"
         >
           {pending ? (
             // The spinner takes the cap's place while the press is in flight, at the arrow's old 1em size
             // and cap-band lift, and the words keep their place.
-            <Loader2 aria-hidden className="mr-1 size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] animate-spin" strokeWidth={2.4} />
+            <Loader2 aria-hidden className="mr-1 size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] animate-spin pointer-coarse:-ml-0.5 pointer-coarse:mr-1 pointer-coarse:translate-y-0 pointer-coarse:self-center" strokeWidth={2.4} />
+          ) : touch ? (
+            // Inside the pill's own 14px padding the arrow's ink stood 17.3px from the left border and the
+            // words' 14.4px from the right, 9.2px apart (ink-gaps --touch, dsf 4): 2px in, 2px closer. Its
+            // ink sat 0.44px below the words' cap band (ink-align, sans, dark and light, 2026-12-01).
+            <ArrowUp aria-hidden className="-ml-0.5 mr-1 size-[1.07em] shrink-0 -translate-y-[0.5px]" strokeWidth={2.2} />
           ) : (
             // An INLINE <kbd> in a plain wrapper: a flex item is blockified, and a block ignores the
             // vertical-align that sets the cap on the words' cap band.
@@ -4226,7 +4295,7 @@ export function QueuedSendNow() {
               <kbd className="send-now-key">⌘⏎</kbd>
             </span>
           )}
-          <span className="underline decoration-border underline-offset-2">Send now</span>
+          <span className="underline decoration-border underline-offset-2 pointer-coarse:no-underline">Send now</span>
         </button>
       </div>
     </>
@@ -4280,6 +4349,11 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
   // A HELD message (sent to the queue) is Frizz's alone to hand back, on every backend: no provider
   // has it.
   const unqueueable = Boolean(queued && deliveryId && unqueueSlug && (unqueueSupported || held))
+  // On a touch screen the tap asks first (QueuedMessageSheet): a finger has no hover lift to warn that it
+  // takes the message back.
+  const [actionsOpen, setActionsOpen] = useState(false)
+  const bubbleRef = useRef<HTMLDivElement>(null)
+  const takeBack = (from: HTMLElement | null) => unqueue({ deliveryId: deliveryId!, text, rawText: rawText ?? text, from })
   // The other half of what can be done to a message that hasn't been read yet — stop waiting for it —
   // is the queue's, not this bubble's: one Send now under the whole run (QueuedSendNow).
   // The composer parks attached files in the draft as TRAILING standalone absolute-path lines
@@ -4314,13 +4388,17 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
             "data-unqueue": deliveryId,
             "aria-label": "Unqueue this message and put it back in the prompt box",
             title: unqueuePending ? "Taking it back…" : undefined,
-            onClick: (e: ReactMouseEvent<HTMLDivElement>) => unqueue({ deliveryId: deliveryId!, text, rawText: rawText ?? text, from: e.currentTarget }),
+            onClick: (e: ReactMouseEvent<HTMLDivElement>) => {
+              if (isTouchPrimary()) setActionsOpen(true)
+              else takeBack(e.currentTarget)
+            },
             onKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => {
               if (e.key !== "Enter" && e.key !== " ") return
               e.preventDefault()
-              unqueue({ deliveryId: deliveryId!, text, rawText: rawText ?? text, from: e.currentTarget })
+              takeBack(e.currentTarget)
             },
           } : {})}
+          ref={bubbleRef}
           // A retractable bubble LIFTS to FULL opacity under the pointer — so the one message in the
           // transcript that is still yours to change says so on hover instead of needing a permanent
           // control that would clutter every send. Opacity alone carries it, because opacity is already
@@ -4377,6 +4455,12 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
           row below it, the same layout shift that got the old permanent "queued" tag deleted. */}
       {unqueueable && unqueuePending && (
         <div aria-hidden className="h-0 overflow-visible text-[11px] text-muted">Taking it back…</div>
+      )}
+      {/* Gated on `unqueueable` too: a message that stops being take-back-able while its sheet is up takes the
+          sheet with it, rather than leaving an action that can only fail. (Delivery itself remounts the
+          bubble out of the queued group, which closes the sheet anyway.) */}
+      {actionsOpen && unqueueable && unqueueSlug && (
+        <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
       )}
     </div>
   )
@@ -5036,6 +5120,8 @@ export function InlineVisualization({ file }: { file: string }) {
   const requestId = useRef(0)
   const loadedSrc = useRef<string | null>(null)
   const { resolved } = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
+  // A palette preset changes the variables visualizationTheme() reads: resend them when one is applied.
+  const { applied: palette } = useSyncExternalStore(subscribeThemePreset, getThemePresetSnapshot, getThemePresetSnapshot)
   // A Console key names its project; the route is that project's, with the real slug.
   const keyed = slug ? splitThreadKey(slug) : null
   const src = slug ? `${keyed ? projectApiBase(keyed.project) : apiBase()}/local-visualization?slug=${encodeURIComponent(keyed?.slug ?? slug)}&file=${encodeURIComponent(file)}` : null
@@ -5085,7 +5171,7 @@ export function InlineVisualization({ file }: { file: string }) {
 
   useEffect(() => {
     sendTheme()
-  }, [resolved, sendTheme])
+  }, [resolved, palette, sendTheme])
 
   useEffect(() => () => window.clearTimeout(paletteTimeout.current), [])
 

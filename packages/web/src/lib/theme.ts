@@ -10,6 +10,9 @@ export const THEME_STORAGE_KEY = "frizz-theme"
 
 const DARK_CANVAS = "#0d0e10"
 const LIGHT_CANVAS = "#f7f7f7"
+/** A palette preset's own canvases (lib/themePreset.ts), or null for the default palette above. */
+export interface ThemeCanvas { dark: string; light: string }
+let canvas: ThemeCanvas | null = null
 const listeners = new Set<() => void>()
 let snapshot: ThemeSnapshot = { preference: "system", resolved: "dark" }
 let media: MediaQueryList | undefined
@@ -39,7 +42,15 @@ function apply(next: ThemeSnapshot) {
   const root = document.documentElement
   root.dataset.theme = next.resolved
   root.style.colorScheme = next.resolved
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next.resolved === "dark" ? DARK_CANVAS : LIGHT_CANVAS)
+  const color = canvas?.[next.resolved] ?? (next.resolved === "dark" ? DARK_CANVAS : LIGHT_CANVAS)
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color)
+}
+
+/** The browser chrome follows the active palette preset's canvas; null returns it to the default's. */
+export function setThemeCanvas(next: ThemeCanvas | null) {
+  canvas = next
+  // Before initTheme the snapshot is a placeholder, and applying it would overwrite the resolved theme.
+  if (dispose) apply(snapshot)
 }
 
 function publish(preference: ThemePreference, dark = systemPrefersDark()) {

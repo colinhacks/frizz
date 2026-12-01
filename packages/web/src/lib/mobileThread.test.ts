@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ThreadView } from "@frizz/shared"
-import { compactTokens, contextLine, displayUrl, effortWord, isLoopbackUrl, mobileThreadAge, mobileThreadState, turnStartedAt } from "./mobileThread.ts"
+import { compactTokens, contextLine, displayUrl, isLoopbackUrl, mobileThreadAge, mobileThreadState, turnStartedAt } from "./mobileThread.ts"
 
 const now = Date.parse("2026-09-30T12:00:00.000Z")
 const ago = (ms: number) => new Date(now - ms).toISOString()
@@ -45,7 +45,7 @@ test("the turn starts at the newest landed human-side message", () => {
   assert.equal(turnStartedAt([]), undefined)
 })
 
-test("tokens and effort read in the phone footer's short grammar", () => {
+test("tokens read in the phone footer's short grammar", () => {
   assert.equal(compactTokens(118_234), "118k")
   assert.equal(compactTokens(288_000), "288k")
   assert.equal(compactTokens(1_000_000), "1M")
@@ -54,9 +54,6 @@ test("tokens and effort read in the phone footer's short grammar", () => {
   assert.equal(contextLine({ tokens: 118_234, window: 288_000 }), "Context 41% · 118k of 288k")
   assert.equal(contextLine(undefined), null)
   assert.equal(contextLine({ tokens: 5, window: 0 }), null)
-  assert.equal(effortWord("high"), "high")
-  assert.equal(effortWord("xhigh"), "x-high")
-  assert.equal(effortWord(undefined), undefined)
 })
 
 test("a link to the Frizz machine is recognised as unreachable from a phone", () => {
