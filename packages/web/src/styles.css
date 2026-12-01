@@ -848,6 +848,9 @@ a[href] {
    under the content arriving in its place. Kept in step with LOADER_EXIT_MS. */
 .frizz-loader-exit { transition: opacity 0.16s ease-out; }
 .frizz-loader-exit[data-frizz-loader-exit="leaving"] { opacity: 0; }
+/* …and its own fade-in stops where it got to, so a board that lands mid-fade never shows the mark brighter
+   on its way out than when it landed. */
+.frizz-loader-exit[data-frizz-loader-exit="leaving"] .frizz-loader { animation-play-state: paused; }
 .frizz-loader path {
   fill: none;
   stroke: var(--frizz-brand);

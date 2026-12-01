@@ -8,7 +8,7 @@ import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
-import { HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
+import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { sectionThreads, sessionIndicatorKind } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
@@ -28,7 +28,7 @@ import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
-import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, THREAD_LOADER_SIZE } from "./FrizzLoader.tsx"
+import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_LABEL, THREAD_LOADER_LABEL, THREAD_LOADER_SIZE } from "./FrizzLoader.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, asksLabel, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
@@ -727,10 +727,6 @@ function WorkingSection({ id, label, count, children }: { id: string; label: str
 // Re-measure if the gear's size or stroke moves.
 const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[5px] rounded-full bg-accent"
 
-// THE BAR'S MEASURE: 49px of slots over the home indicator's inset, and a hairline on top. The list pads
-// its bottom by the same sum, so its last row scrolls clear of the bar.
-const BAR_SLOTS_PX = 49
-const BAR_PX = BAR_SLOTS_PX + 1
 // THE HEADER'S MEASURE (lib/phoneHeader.ts): the header's row is drawn at HEADER_ROW_PX, the list pads its
 // top by UNDER_HEADER, and a Working section's header sticks at it, so the three cannot drift apart
 // (mobileStickySections.e2e.test.ts checks the painted edges agree).
@@ -1153,7 +1149,7 @@ export function MobileBoard() {
         className={`pointer-events-none fixed inset-x-0 flex items-center justify-center ${landingOnThread ? "inset-y-0" : "pb-24"}`}
         style={landingOnThread ? undefined : { top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
-        <FrizzLoader label={landingOnThread ? "Loading thread" : "Loading project"} size={landingOnThread ? THREAD_LOADER_SIZE : PHONE_BOARD_LOADER_SIZE} />
+        <FrizzLoader label={landingOnThread ? THREAD_LOADER_LABEL : PROJECT_LOADER_LABEL} size={landingOnThread ? THREAD_LOADER_SIZE : PHONE_BOARD_LOADER_SIZE} />
       </FrizzLoaderExit>
 
       {/* THE BAR. Fixed to the bottom edge and never moved by a script: no scroll listener hides it, and

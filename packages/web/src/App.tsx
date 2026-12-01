@@ -29,7 +29,7 @@ import { CommandPalette } from "./components/CommandPalette.tsx"
 import { StatusListView } from "./components/StatusListView.tsx"
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx"
 import { PageFrame } from "./components/PageFrame.tsx"
-import { FrizzLoader, FrizzLoaderExit } from "./components/FrizzLoader.tsx"
+import { FrizzLoader, FrizzLoaderExit, PROJECT_LOADER_LABEL } from "./components/FrizzLoader.tsx"
 import { ShortcutSheet } from "./components/ShortcutSheet.tsx"
 import { projectHref } from "./lib/base-path.ts"
 import { isAppWindow, useAppWindow } from "./lib/displayMode.ts"
@@ -372,7 +372,7 @@ export function App() {
           centre at 1440px (187px at 1000px), and 64px low where the pair stacks, under the reserved
           column's top padding. */}
       <FrizzLoaderExit show={!board && !threadLanding} className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
-        <FrizzLoader label="Loading project" />
+        <FrizzLoader label={PROJECT_LOADER_LABEL} />
       </FrizzLoaderExit>
         </>
       )}

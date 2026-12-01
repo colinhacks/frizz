@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { createLoaderClock, HANDOFF_MS } from "./loaderClock.ts"
+import { createLoaderClock, HANDOFF_MS, loaderClockFor } from "./loaderClock.ts"
 
 test("a loader with none before it starts its wait from nothing", () => {
   const clock = createLoaderClock()
@@ -47,4 +47,15 @@ test("the wait lasts while any loader is still on screen", () => {
   clock.enter(100)
   clock.leave(5000)
   assert.equal(clock.elapsed(9000), 9000)
+})
+
+test("a wait of one kind does not carry into another: the board's loader hands nothing to a thread's", () => {
+  const board = loaderClockFor("test board")
+  const thread = loaderClockFor("test thread")
+  assert.equal(loaderClockFor("test board"), board)
+  board.enter(0)
+  assert.equal(thread.elapsed(2000), 0)
+  thread.enter(2000)
+  board.leave(2000)
+  assert.equal(thread.elapsed(2100), 100)
 })

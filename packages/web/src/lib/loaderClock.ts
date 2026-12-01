@@ -38,5 +38,16 @@ export function createLoaderClock(): LoaderClock {
   }
 }
 
-/** The page's clock, shared by every FrizzLoader. */
-export const loaderClock = createLoaderClock()
+// ONE CLOCK PER KIND OF WAIT, named by the loader's label. A thread's route, chunk and transcript waits
+// are one wait on one spot, so they share "Loading thread". The board's wait is a different one: sharing its
+// clock put a slow board's elapsed time on the thread loader that mounted as the board landed, so a 40px mark
+// popped in at full opacity beside the fading board mark for the frames a transcript took (measured
+// 2026-12-01, a 2s board on the pane and on the phone's drawer).
+const clocks = new Map<string, LoaderClock>()
+
+/** The clock every loader with this label shares. */
+export function loaderClockFor(label: string): LoaderClock {
+  let clock = clocks.get(label)
+  if (!clock) clocks.set(label, (clock = createLoaderClock()))
+  return clock
+}
