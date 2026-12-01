@@ -572,7 +572,15 @@ export function MobileUpdateRow({ fallback = null, installable = true }: { fallb
     : control.current ? (check.available ? "Check" : null)
     : installable ? "Restart" : null
   return (
-    <div data-mobile-update aria-busy={busy || check.checking || undefined}>
+    <div
+      data-mobile-update
+      // The row's state for tests, read from what it does rather than its words: "offer" while a tap can
+      // start something, "updating" from the tap until the reload, "preparing" while the launcher shows its
+      // download, and "current" when it is up to date. The same states the old row's button carried as
+      // disabled, aria-busy and data-preparing (#128).
+      data-mobile-update-state={preparing ? "preparing" : control.busy ? "updating" : control.current ? "current" : "offer"}
+      aria-busy={busy || check.checking || undefined}
+    >
       <SettingsRow
         phone
         setting="update"

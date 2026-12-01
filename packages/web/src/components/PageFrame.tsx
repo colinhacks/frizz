@@ -81,10 +81,10 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
   // pure reducer in api/restart.ts; a null answer used to be ignored here outright, which is how a
   // successor that never came up left every tab behind the blocking overlay forever.
   const [hold, setHold] = useState<RestartHold>(IDLE_RESTART_HOLD)
-  // The build this page was served by (finding 8): the first identity any answer named. A later READY
-  // answer naming a different one means a new server is up under an old bundle — reload, whichever
-  // tab clicked. Cleared by the reload itself, since the next page captures the new identity first.
-  const seenBuild = useRef<string | null>(null)
+  // The build this page was served by (finding 8) is `store.servedBuild`: the first identity any answer
+  // named. A later READY answer naming a different one means a new server is up under an old bundle —
+  // reload, whichever tab clicked. It lives in the store so the update control reads the same comparison
+  // (RestartFrizzButton.tsx updateInFlight) and says "Updating…" until this reload lands.
   const reloading = useRef(false)
   useEffect(() => {
     const status = supervisorStatus
@@ -102,7 +102,7 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
       store.controlPlaneState = plane.state
       store.controlPlaneMessage = plane.message
       store.controlPlaneRestartAttempt = plane.attempt
-      if (seenBuild.current === null) seenBuild.current = frizzBuildIdentity(status)
+      if (store.servedBuild === null) store.servedBuild = frizzBuildIdentity(status)
     }
     // Step the hold on EVERY answer, null included — the null ones are the whole point. `restarting`
     // is what the page shows after applying this poll, so silence only ever accrues under the overlay.
@@ -120,7 +120,7 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
       // Every OTHER tab: no destination was armed here, but the server answering is not the one that
       // served this bundle. `reload()` rather than `replace(href)`, which is a same-document jump when
       // the URL carries a fragment and would load nothing.
-      if (shouldReloadForNewBuild(seenBuild.current, status)) {
+      if (shouldReloadForNewBuild(store.servedBuild, status)) {
         reloading.current = true
         navigate(null, { reason: "the server is a newer build than this page" })
         return
