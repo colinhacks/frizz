@@ -52,7 +52,7 @@ import { questionNeedsMachine } from "../lib/registeredQuestion.ts"
 import { PhoneAnswerBar, PhoneQuestionsContext, type PhoneQuestions } from "./PhoneQuestionCards.tsx"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
-import { limitResumeClock } from "../lib/activityTime.ts"
+import { limitResumeWhen, limitWindowName } from "../lib/stopReason.ts"
 import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
@@ -5143,9 +5143,9 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
   // Only Claude and Codex report a limit window Frizz can read; an ACP agent's limits stay inside its
   // own CLI, so a pause attributed to one is labelled generically rather than crashing on the lookup.
   const label = pause.backend === "acp" ? "The agent" : pause.backend === "opencode" ? "OpenCode" : pause.backend === "antigravity" ? "Antigravity" : PROVIDER_LABEL[pause.backend]
-  // The window is keyed "session", but it is labelled the way the provider's line above the card names
-  // it: Claude Code calls it the "5-hour limit" since 2.1.312 ("session limit" before).
-  const which = pause.window === "weekly" ? "weekly limit" : pause.window === "session" ? "5-hour limit" : "usage limit"
+  // The window and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
+  const which = limitWindowName(pause.window)
+  const when = limitResumeWhen(pause)
   const [continuing, setContinuing] = useState(false)
   const queryClient = useQueryClient()
   // "Continue now" is a manual override of the auto-resume — a turn-starting action exactly like a
@@ -5169,11 +5169,7 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
           card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
           card says only what THAT line cannot: what frizz is going to do about it. */}
       <span className={CARD_BODY}>
-        {pause.autoResume
-          ? pause.resumesAt
-            ? `Continuing automatically at ${limitResumeClock(pause.resumesAt)}.`
-            : "Continuing automatically once the window resets."
-          : "Continue it whenever you have capacity again."}
+        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
       </span>
       <CardActions>
         <button

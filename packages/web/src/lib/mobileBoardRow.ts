@@ -2,7 +2,7 @@ import { HEAD_MARKERS, awaitingFenceTitle, futureSnoozedUntil, type ThreadView }
 import type { SessionIndicatorKind } from "../groups.ts"
 import { awaitingProse, awaitingWaitClause, hintGloss } from "./awaitingPresentation.ts"
 import { toolActivityLabel } from "./toolActivity.ts"
-import { limitResumeClock } from "./activityTime.ts"
+import { limitResumeWhen, limitWindowName, stallReason } from "./stopReason.ts"
 
 // THE PHONE BOARD ROW'S SECOND LINE — what the thread wants, in one line.
 //
@@ -210,27 +210,24 @@ export function rowSecondLine(
     const gloss = t.lastFence?.kind === "awaiting" ? hintGloss(t.lastFence.hints, t.watches) : null
     return gloss ? { text: gloss } : handoff()
   }
-  // A STOPPED ROW SAYS WHY. On the desktop, hovering a stopped thread's yellow mark names how it stopped
-  // ("Stalled — the agent exited mid-turn", "Paused by the Claude 5-hour limit — continuing automatically
-  // at 4:10 PM"); a phone has no hover, so the line leads with it, in the tooltip's words.
+  // A STOPPED ROW. A stall and a usage limit wear one yellow [!] (Sidebar stoppedMark), and the desktop
+  // tells them apart in the mark's tooltip, which a phone cannot hover. So a limit's line is which window
+  // and when it comes back, the words the provider's own line said less cleanly (its zone, and a reset
+  // clock still printed on a pause too old to resume). The facts come from lib/stopReason, as the
+  // tooltip's do. No "Stalled" or "Limit" verdict leads either line: the mark already says it stopped
+  // (maintainer: no label that narrates state).
   if (kind === "limit") {
-    const p = t.limitPause
-    const which = p?.window === "weekly" ? "Weekly limit" : p?.window === "session" ? "5-hour limit" : "Usage limit"
-    const resume = p?.autoResume ? (p.resumesAt ? `continues at ${limitResumeClock(p.resumesAt)}` : "continues once it resets") : "Retry to continue"
-    return { lead: which, text: `— ${resume}` }
+    const when = limitResumeWhen(t.limitPause)
+    const which = limitWindowName(t.limitPause?.window)
+    return { text: `${which.charAt(0).toUpperCase()}${which.slice(1)} — ${when ? `continues ${when}` : "Retry to continue"}` }
   }
   // A stall keeps what the agent last said or did, the one clue to what Retry picks up; only a stall with
   // nothing to show says how the process went.
   if (kind === "stalled") {
     const said = handoff()
-    // A handoff's own bold verdict joins with ONE colon: a colon or dash the handoff already put between
-    // them goes, so "**Fixed** — the arm builds", "**Fixed**: the arm builds" and "**Fixed:** the arm
-    // builds" all read "Stalled — Fixed: the arm builds".
-    if (said) {
-      if (!said.lead) return { lead: "Stalled", text: `— ${said.text}` }
-      return { lead: "Stalled", text: `— ${said.lead.replace(/\s*:$/, "")}: ${said.text.replace(/^[—:]\s*/, "")}` }
-    }
-    return { lead: "Stalled", text: t.crashed === true ? "— the agent exited mid-turn" : "— the agent's process exited" }
+    if (said) return said
+    const why = stallReason(t.crashed)
+    return { text: `${why.charAt(0).toUpperCase()}${why.slice(1)}` }
   }
   // The live line is the call the agent is waiting on, labelled exactly as the chat's working indicator
   // labels it (toolActivityLabel: the Bash call's own description, else "Reading <path>", "Searching for
