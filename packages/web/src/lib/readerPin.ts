@@ -87,8 +87,9 @@ const ITEMS: readonly { attr: string; select: string }[] = [
 
 /**
  * The item the reader is in on this page, and where its top sits now — or null when no row is on
- * screen, or when every row is (see the header). The phone's fixed header (and a section header stuck under it) covers the top of its list and its
- * bottom bar the bottom, so what the reader sees is the band between them.
+ * screen, or when every row is (see the header). The phone's fixed header (and a section header stuck
+ * under it) covers the top of its list and its bottom bar the bottom, so what the reader sees is the
+ * band between them.
  */
 export function captureReaderPin(): ReaderPin | null {
   if (typeof document === "undefined") return null

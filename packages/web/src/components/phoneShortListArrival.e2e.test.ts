@@ -49,7 +49,7 @@ test("a row arriving above holds a long phone list still and scrolls a short one
       scrollY: Math.round(window.scrollY),
       header: Math.round(document.querySelector("[data-mobile-board-header]")!.getBoundingClientRect().bottom),
       tops: [...document.querySelectorAll("[data-mobile-board] [data-mobile-thread-row]")].map((row) =>
-        Math.round((row.closest("[data-row-motion]") ?? row).getBoundingClientRect().top)),
+        Math.round(row.getBoundingClientRect().top)),
     }))
 
     // Three rows, every one on screen, and the page left 40px of range as iOS leaves it.
