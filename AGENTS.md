@@ -26,9 +26,9 @@ When the maintainer says "cut a patch" or "cut a release", this is the whole job
 6. **Put the approval on the maintainer's screen, and do not call it cut until npm serves both versions.** `gh run list --workflow=release.yml --limit 1` names the run, and `gh run watch <id> --exit-status` follows it. The run ends once both versions are staged, so a green run means staged, not served. Once its `stage` job is green, run `stager ask 'frizz-server@<server version>' 'frizz@<shell version>'` and tell the maintainer once that the notification is up: Approve, one authenticator code (the `npm-web-approvals` skill has the details; never `stager approve`, which costs one browser approval per package). The daemon posts it the moment npm's review ends, which has taken up to 236 minutes, or queues it until then. Its one code approves the server first, because the shell fetches a server from the registry on first boot and a live shell with no server behind it is broken for whoever installs it, then the shell. Stager's notifications can sit beside another project's release, so say which one to approve. Then `stager await 'frizz-server@<server version>' 'frizz@<shell version>'` blocks until npm serves both: that, not the run, is the release's end. No GitHub step follows the approval: until 2026-11-12 a `finish` job held on a `release-approval` environment waited for npm, and resuming it cost the maintainer a Touch ID on every approval for a job that published and tagged nothing (maintainer: *"I thought the whole point of Stager is that it can resume those runs on its own"*). A staging step that fails with `E403 OIDC permission denied for this action` means the package's trusted publisher on npmjs.com does not allow `npm stage publish`; a maintainer must allow it there. If the run dies after npm accepts a package, `gh workflow run release.yml --ref release` finishes it without staging again. (Staging first ran from 2026-09-22 to 2026-09-30 and was dropped as too onerous, before stager could approve both packages with one code. It came back on 2026-11-06.)
 7. **Publish the release notes, with the tag and GitHub release, yourself — EVERY release, server-only ones included.** The maintainer, 2026-10-16: *"You should start publishing release notes with each one. That's important."* Once the run is green, from your own `gh` session:
    1. **Draft them:** `nub scripts/release-notes.mjs frizz-server > notes.md` (and `nub scripts/release-notes.mjs frizz > shell-notes.md` when the shell shipped too). It reads the range from npm, from the previous served version's `gitHead` to this one's, and drafts Added / Fixed / Faster sections from the conventional commit types. Every item links its commit, and its pull request with the author credited when it came through one. A Contributors section, the full commit list (collapsed) and a compare link follow.
-   2. **Edit the draft into notes.** Rewrite each drafted bullet in the product's words, as what someone running Frizz notices, never the commit subject. Merge bullets that are one change, drop what nobody would notice, and keep every link. Lead with what matters most, and delete the DRAFT line. The maintainer, of 0.15.28's first notes, two unlinked hand-written bullets: *"absolutely fucking terrible. They don't link to the relevant commits or PRs."*
+   2. **Edit the draft into notes.** Steer the dedicated Copywriter thread (see `# Dedicated copywriter thread` below) with the generated draft and changeset to rewrite each drafted bullet in the product's words, as what someone running Frizz notices, never the commit subject. Merge bullets that are one change, drop what nobody would notice, and keep every link. Lead with what matters most, and delete the DRAFT line. The maintainer, of 0.15.28's first notes, two unlinked hand-written bullets: *"absolutely fucking terrible. They don't link to the relevant commits or PRs."*
    3. **Publish them:** `nub scripts/tag-release.mjs frizz-server --notes-file notes.md`, and `nub scripts/tag-release.mjs --notes-file shell-notes.md` for a shell. It refuses notes that still carry the DRAFT line, link no commit or PR, or have no compare link. It appends the npm link itself. Re-run with corrected notes to replace a published release's notes.
-   4. **Comment the release on every pull request and issue it ships.** Each pull request in the notes, and each issue those pull requests or the release's own commits fixed, gets one short comment through `keyward --reason "…" -- gh pr comment <n>` or `gh issue comment <n>`: the version, linked to its GitHub release (`Shipped in [frizz-server v0.15.65](https://github.com/colinhacks/frizz/releases/tag/frizz-server-v0.15.65).`), then a thanks to an outside contributor or reporter. Load `colin-voice` first, and vary the wording when one person has several of them. A merged pull request or a closed issue is not on anyone's machine until npm serves it, and this comment is how its author learns that it is (maintainer 2026-11-27: *"remember to always post a comment on the issues/PRs that are fixes/landed in a given release"*).
+   4. **Comment the release on every pull request and issue it ships.** Each pull request in the notes, and each issue those pull requests or the release's own commits fixed, gets one short comment through `keyward --reason "…" -- gh pr comment <n>` or `gh issue comment <n>`: the version, linked to its GitHub release (`Shipped in [frizz-server v0.15.65](https://github.com/colinhacks/frizz/releases/tag/frizz-server-v0.15.65).`), then a thanks to an outside contributor or reporter. Steer the dedicated Copywriter thread to draft the comments in Colin's voice (varying the wording when one person has several of them), evaluate them, and post them. A merged pull request or a closed issue is not on anyone's machine until npm serves it, and this comment is how its author learns that it is (maintainer 2026-11-27: *"remember to always post a comment on the issues/PRs that are fixes/landed in a given release"*).
    - **Tags:** the shell's are `vX.Y.Z`, and the server's `frizz-server-vX.Y.Z`, never marked GitHub's "Latest" (that badge names what `npx frizz` installs). Both target the registry-recorded `gitHead`, never a checkout, and an existing tag is never moved. The workflow did this until 2026-10-12 and no longer can: GitHub refuses a workflow's own token a ref whose commit carries a different `.github/workflows/` than the run's checkout, which is the usual case once a later run reconciles an earlier shell (frizz 0.13.13). Your `gh` session has the workflow scope; the job now has read-only access to the repository (maintainer 2026-10-12: the releaser tags after the run).
 
 **A version bump on `main` is INERT until step 5 dispatches the workflow.** Pushing `main` publishes nothing, and neither does moving `release`; that silence is by design, and it is why step 4 has two pushes and step 5 exists at all. Release checks must compare both public manifests against their respective npm packages; a provider pin now ships in `frizz-server`, not necessarily a new shell. The trap that has actually broken releases at the install step — `pnpm install --frozen-lockfile` disagreeing with a lockfile `nub` wrote — and the full reasoning live in [`plans/runtime-pin-bumps.md`](plans/runtime-pin-bumps.md) § Then the releaser ships it.
@@ -38,10 +38,11 @@ When the maintainer says "cut a patch" or "cut a release", this is the whole job
 Browser QA is for the changes where a browser is what actually settles the question, not for every diff
 that happens to touch a `.tsx` file. Judge the change in front of you.
 
-**Drive it in Chrome, and carry the evidence in your handoff** (inspected screenshots, console/page-error
+**Drive it in Chrome, and carry the evidence in your handoff** (inspected before/after screenshots,
+placed directly under the verdict line as `FRIZZ.md` § The final write-up lays out; the console/page-error
 check, the optical-review result, explicit browser-cleanup confirmation) when the change is: a new or
-restructured surface, layout or interaction flow; anything judged OPTICALLY — spacing, alignment, colour,
-truncation, a glyph beside text; behaviour you cannot predict from the code alone (live state, timing,
+restructured surface, layout or interaction flow; anything judged OPTICALLY — spacing, alignment, color,
+truncation, a glyph beside text; behavior you cannot predict from the code alone (live state, timing,
 streaming, restart/recovery, a seam between processes); a fix no test pins where the bug actually lives;
 or anything large, cross-cutting, or that you are unsure of.
 
@@ -65,6 +66,44 @@ stack rules:
   never a global close or a broad `pkill`), and how to embed evidence so Frizz renders it inline.
 - **`real-subsystem-harness`** — for behavior no browser can reach: the broker socket, spawn/exec
   paths, migrations, a detached daemon's environment. Real resource, real function, negative control.
+
+# Verify end-to-end — test the whole, not the parts
+
+Every change you land needs to be VERIFIED, and the verification has to be proportionate to the change.
+The question is always the same one: what would actually make me confident this works? Answer it
+honestly, do that thing, and say in the handoff what you did.
+
+**Scale it.** A feature, a new surface, a seam between processes, anything whose runtime behavior you
+cannot predict from the code — exercise the real thing in the real runtime and observe the real outcome;
+nothing else counts. A small, well-understood fix in code you have read, pinned by a test at the level
+the bug actually lives at, is DONE when that test is green and you have re-read the diff. Do not spend a
+maintainer's hour booting a stack to re-confirm something you already know; do not skip the stack because
+booting it is tedious. The failure mode runs in both directions and only judgment tells them apart.
+
+- **Testing the real thing is the PRIMARY confidence mechanism — adversarial review is a supplement,
+  never a substitute, and never a reason to reach for a reviewer instead of a test.** If a change CAN
+  be exercised end-to-end, do THAT first; do not dispatch a self-review or a fresh-context reviewer as
+  a headline step in place of actually running it. A review only reasons about the code; a test
+  observes the runtime — and the runtime is the authority. When you catch yourself spinning up an
+  adversarial review of something you could instead just run, STOP and run it. Reserve review for what
+  you genuinely cannot execute yet (e.g. an unbuilt design), and even then treat its findings as
+  hypotheses to VERIFY by testing — not as verification. A reviewed plan is not a tested change.
+- Testing the pieces in isolation is NOT end-to-end, and when the change SPANS pieces that distinction
+  is the whole ballgame. A passing unit test, a mock, a typecheck, or a hand-driven PROXY (e.g. invoking
+  a CLI yourself with the flags the server *would* have passed, and concluding the server-spawned path
+  works) proves the parts — not the whole. The seam between the parts is exactly where the bug lives. If
+  a feature spawns/injects/renders something, drive the REAL spawned/injected/rendered thing and confirm
+  the observable result: the tool actually shows up in a real worker's registry and is callable; the page
+  actually renders in a real browser; the request actually succeeds against a real server. "I verified
+  the components" is how a broken feature ships. (A fix that lives INSIDE one piece — a projection, a
+  parser, a predicate — is a different case: a test at that level is the right level, not a stand-in.)
+- If genuine end-to-end testing is truly infeasible, that does NOT lower the bar — it raises it. Do a
+  rigorous ADVERSARIAL self-review: attack your own assumptions, enumerate every way the change could
+  fail in the real runtime, and trace the full path yourself end to end. Then dispatch a fresh-context
+  reviewer to do the same against your diff.
+- Never present an isolated or proxy check as if it were end-to-end. In your handoff, state plainly
+  what you actually exercised and what you could NOT, and why. "It should work" is not "it works" —
+  do not claim a thing is verified or done when you have only verified a stand-in for it.
 
 # Agents never touch the maintainer's real Chrome
 
@@ -96,7 +135,7 @@ real error. Two non-negotiables from it:
 
 - **You are the first reviewer of your own screenshot.** Capturing evidence is not reviewing evidence.
   Read the shot back and actively hunt for what is wrong with it — a glyph riding high, mismatched visual
-  weight, a collision at a narrow width. Never hand over a screenshot you have not personally critiqued.
+  weight, a collision at a narrow width. Never hand over a screenshot you have not personally critiqued. If you would not ship it to a design-conscious colleague without a caveat, fix the caveat instead of writing it.
   Capture at a scale where the detail is judgeable; a 40px component inside a 1400px shot cannot be
   reviewed, and glancing at it counts for nothing.
 - **Icon-beside-text alignment is an INK problem, and every glyph differs.** `items-center` centers a
@@ -109,7 +148,7 @@ an icon strip, a button rail, a footer of mixed glyphs and pills. The same law s
 boxes, so a bare glyph in a hover square and a bordered pill on one uniform `gap` drew ink distances
 from 5.78px to 20.50px on a single strip. It carries the ink-gap instrument (this repo's copy is
 `scripts/ink-gaps.mjs`), the negative-margin fix, and the pen-width rule for matching perceived weight
-— which no colour token can fix. It is a GLOBAL skill, not one of this repo's, so it needs no entry in
+— which no color token can fix. It is a GLOBAL skill, not one of this repo's, so it needs no entry in
 `.agents/skills/`.
 
 ## Every UI change gets an OPTICAL SPACING PASS before you call it done — no exceptions, no threshold
@@ -132,6 +171,14 @@ from taste.
 
 Anything drawn over the page — a menu, a popover, a sheet, a modal, a toast — takes its layer from [`packages/web/src/lib/layers.ts`](packages/web/src/lib/layers.ts), whose header states the four rules and the bugs behind each (one audit on 2026-11-01 found seven: a toast under the sign-in modal, the rail through the Settings scrim, Settings under a drawer, Escape on ⌘K closing the drawer beneath it, …). In short: no z-index above 20 anywhere else; a panel hanging off a trigger is portaled (Radix's `Portal`, or `ui/AnchoredLayer`), never `absolute` past its parent's edge; and a full-screen layer is a Radix dialog or `ui/ModalSurface`, because a drawer is a Radix layer and a plain `fixed` div loses Escape, the pointer and the focus to it whatever its z. `layers.guard.test.ts` fails on each of these, and `components/stackingOrder.e2e.test.ts` asks a real browser what is on top. A new layer goes into `layers.ts` beside what it must cover, never as a bigger number at the call site.
 
+# Dedicated copywriter thread — steer Copywriter for public and user-facing copy
+
+On the maintainer's Frizz board, public- and user-facing copy goes through the dedicated **Copywriter** thread (pinned on the `frizz` board; slug `copywriter-you-are-the-dedicated-copywriter`, or find it with `frizzctl threads --find copywriter`). Instead of drafting public copy from scratch in a feature, review, or release thread, steer Copywriter with a description of what needs to be written, evaluate the draft it sends back for technical accuracy, and then post, land, or hand it to the maintainer yourself.
+
+- **Surfaces Copywriter drafts:** GitHub comments (issue/PR replies, review replies, closing comments, release comments, tracking issues), release notes, blog posts, tweets and social posts, public docs (`README.md`, `docs/`, `site/`), marketing copy, and non-trivial user-facing UI copy where tone or framing matters. Code comments, commit messages, internal plans, scratch notes, and routine short UI labels stay in the originating thread.
+- **What to put in the brief:** the surface and audience, whether it goes out in Colin's voice (`colin-voice`) or neutral project/docs prose (`prose-writing`), the goal and any constraints, exact verified facts/links/commits, and the verbatim post or comment being answered when replying to a person. If the maintainer wrote a draft himself, pass it verbatim and mark it as his.
+- **Round-trip:** send one self-contained `frizzctl steer copywriter-you-are-the-dedicated-copywriter --message-file - <<'EOF' … EOF` message, continue independent work (or park quietly on a `frizzctl timer`), review the returned draft against the code and facts, and steer back if anything needs revision.
+
 # Copy capitalization: sentence case, never title case
 
 All user-visible copy uses SENTENCE case — capitalize only the first word and any proper nouns. This
@@ -145,6 +192,24 @@ dispatches a worker", never "frizz dispatches a worker". Lowercase survives only
 identifiers, where it is part of the name: `npx frizz`, `FRIZZ.md`, `.frizz/`, `~/.frizz/`,
 `frizz-<slug>` session names, the `frizz`/`frizz-update` CLIs, and the `frizz:*` skill and sub-agent profile names.
 
+# Spelling: American English, everywhere you write
+
+Write American English in copy, comments, commit messages and docs: "color", "center", "centered",
+"behavior", "labeled", "recognize", "catalog", "gray", "judgment". The comments here drifted British
+(on 2026-11-30, the two main packages spelled "centered" the British way 127 times to 54), and the
+drift feeds itself: most of this text is written by agents, and an agent writes what it has just read.
+So every new line should be one fewer British example for the next agent to copy.
+
+- **Copy is held at zero.** A string a person or a worker reads — UI text, an `aria-label`, a toast, an
+  error, CLI output, the worker prompt, a README, a doc page, a skill — has no British spelling.
+- **Existing British words in comments stay** unless you are rewriting that text anyway. Do not sweep
+  them: a repo-wide rewrite conflicts with every agent landing on `main` at once.
+- **Names are not spelling.** Never rename an identifier, a CSS property, a settings key, a file, or a
+  value that is persisted or belongs to an outside API to fix its spelling. `"cancelled"` is one: it is
+  the product's own stored status and GitHub's run conclusion, so it stays.
+- `scripts/american-spelling.guard.test.mjs` fails on a British word in copy, this file included. It
+  does not read comments. Its header has the word list and what it skips.
+
 # Durations: ONE grammar, every reading — `40m`, `2h 35m`
 
 Every duration and relative age the product renders uses one spelling, and it is not negotiable per surface (maintainer 2026-08-31, after finding five of them in one app: *`"40 minutes" -> "40m"` … `2hr 35m` … Use this stylization everywhere. EVERYWHERE*, then, hours corrected the same evening: *h is better than hr*).
@@ -153,7 +218,7 @@ Every duration and relative age the product renders uses one spelling, and it is
 
 - **The canonical statement, with the reasoning, is the header comment of [`packages/web/src/lib/durationLabels.ts`](packages/web/src/lib/durationLabels.ts)**, and a test in that directory pins it as a SHAPE, so a reading that reverts to `40 min`, `12 minutes` or `1hr 5m` fails rather than shipping. Relative ages share one ladder in [`activityTime.ts`](packages/web/src/lib/activityTime.ts) (`ageLadder`) for the same reason: three copies of it had already drifted, and one carried a `0y ago` bug the other two also had.
 - **It reaches past the browser.** The same grammar spells the cadence in a Goal's trailer, the elapsed in a worker's wake header (`you last spoke 3h 12m ago`), the quota chips, the `frizz --sessions` CLI, and the board CLI's ETA. A worker reads its own duration readings; two vocabularies teach it there are two.
-- **What is NOT unified is the LADDER** — which units a reading climbs to, and how much precision it keeps. A countdown pads and ticks (`3h 05m`), the runtime slot drops seconds past a minute, a tool call keeps them, the GitHub cards stop at `2w` and then give a date. Those are per-surface behaviours with their own documented reasons; only the SPELLING is shared.
+- **What is NOT unified is the LADDER** — which units a reading climbs to, and how much precision it keeps. A countdown pads and ticks (`3h 05m`), the runtime slot drops seconds past a minute, a tool call keeps them, the GitHub cards stop at `2w` and then give a date. Those are per-surface behaviors with their own documented reasons; only the SPELLING is shared.
 - **The `for:` fence vocabulary is a separate contract that happens to agree.** `30s` / `15m` / `2h` / `3d` is a grammar the worker WRITES and Frizz PARSES, defined in the worker contract; the card echoes the worker's own token back. It reads identically to the house grammar today, which is a coincidence worth not relying on — a change to one must never be applied to the other by sweep, because restyling the fence breaks the parse and the contract at once.
 - **Running prose keeps its words.** "expires in 5 minutes" in a help line is a sentence, not a reading. The grammar governs a duration rendered as a VALUE: a column, a chip, a label, a status tail, a countdown, a tooltip.
 
@@ -174,7 +239,7 @@ Agents ran in tmux panes once, and the vocabulary outlived the transport by week
 
 What actually happens: a Claude thread is `claude_runtime="broker"`, and `claude-broker-host.ts` forks a daemon with `detached: true, stdio: "ignore"` into its **own process group**. That single fact is the answer to most operational questions — Ctrl-C on the server signals the launcher's group and cannot reach the daemon, so a running turn survives a stop; its events queue in a 20,000-frame backlog rather than dropping while nothing is attached, and the bridge replays them on reconnect. Sub-agents live inside that daemon's SDK session, so they ride along too.
 
-**So: never tell the operator anything about tmux, and never repeat "the agents are in tmux" as a reason a restart is safe.** It is safe, for a different reason, and saying the wrong one has cost real trust here. Three kinds of tmux reference survive on purpose. `isTmuxServer` in `orphan-reaper.ts` refuses to reap a tmux server process, because upgrading from a pre-cutover Frizz can leave one holding panes an operator is still reading. `storage.ts` and `legacy-project-db.ts` read databases written before the cutover: the `tmux_name` column they rename, and `'tmux'` as a transport value that is recognised and never written. And `qr.ts` asks whether the HUMAN's terminal is inside tmux before it draws a QR code there. Everything else that still says tmux is a dated comment saying it is gone, design history under `plans/` (left as a record, not as guidance), or something the sweep missed; treat the last kind as a bug and prefer `git log -S` over believing it.
+**So: never tell the operator anything about tmux, and never repeat "the agents are in tmux" as a reason a restart is safe.** It is safe, for a different reason, and saying the wrong one has cost real trust here. Three kinds of tmux reference survive on purpose. `isTmuxServer` in `orphan-reaper.ts` refuses to reap a tmux server process, because upgrading from a pre-cutover Frizz can leave one holding panes an operator is still reading. `storage.ts` and `legacy-project-db.ts` read databases written before the cutover: the `tmux_name` column they rename, and `'tmux'` as a transport value that is recognized and never written. And `qr.ts` asks whether the HUMAN's terminal is inside tmux before it draws a QR code there. Everything else that still says tmux is a dated comment saying it is gone, design history under `plans/` (left as a record, not as guidance), or something the sweep missed; treat the last kind as a bug and prefer `git log -S` over believing it.
 
 # There is NO pty. Everything Frizz runs talks over pipes
 
@@ -201,7 +266,7 @@ The trap is that `groups.ts` `sectionOf` returns `"active"` for Active AND Reste
 
 A thread is drawn in the board's pane, in its drawer and on its full-screen page, and a request names whichever one the maintainer was looking at. Build it for the thread. *"Drag a file anywhere onto a card in the queue"* (2026-10-12) was built on the queue card, the board's surface until the one-thread pane replaced it on 2026-11-09, and nowhere else, and the next day's report was that it did not work in full screen (maintainer 2026-10-13: *"Why is there so much … stuff we accidentally implemented just for the cue card, or just for the sidebar drawer, or just for the full screen view? This shouldn't even be structurally possible"*).
 
-- **Thread behaviour goes in the shell every surface mounts, `packages/web/src/components/ThreadSurface.tsx`**, and a host every page needs goes in `components/PageHosts.tsx`. All three draw `ThreadView` (`ChatView.tsx`), through `ThreadPane.tsx`, `ThreadSheet.tsx` and `StandaloneThreadPage.tsx`, and each of those decides layout and nothing else. The queue card, a second component the board drew until the pane, was deleted on 2026-11-10; a brand-new project's first screen is `FirstTaskView.tsx`, which draws no thread. `ThreadSurface.guard.test.ts` and `PageHosts.guard.test.ts` fail on a second copy; if one fails on your change, move the change, not the test. What a transcript message MEANS is the shell's as well: a surface draws one as `<ThreadMessage m index>` and passes `Message` nothing about questions, answers or fences itself. So are the list a surface draws (`useThreadMessages`), the status rung at its tail (`useRuntimeTail`, `<RuntimeStatusSlot>`), an earlier page (`lib/loadEarlier.ts`) and what a thread has running, watched or saved (`lib/threadOps.ts`). `ARCHITECTURE.md` § A thread's surfaces has the map, including which rows a surface shows and where the furniture between them is built.
+- **Thread behavior goes in the shell every surface mounts, `packages/web/src/components/ThreadSurface.tsx`**, and a host every page needs goes in `components/PageHosts.tsx`. All three draw `ThreadView` (`ChatView.tsx`), through `ThreadPane.tsx`, `ThreadSheet.tsx` and `StandaloneThreadPage.tsx`, and each of those decides layout and nothing else. The queue card, a second component the board drew until the pane, was deleted on 2026-11-10; a brand-new project's first screen is `FirstTaskView.tsx`, which draws no thread. `ThreadSurface.guard.test.ts` and `PageHosts.guard.test.ts` fail on a second copy; if one fails on your change, move the change, not the test. What a transcript message MEANS is the shell's as well: a surface draws one as `<ThreadMessage m index>` and passes `Message` nothing about questions, answers or fences itself. So are the list a surface draws (`useThreadMessages`), the status rung at its tail (`useRuntimeTail`, `<RuntimeStatusSlot>`), an earlier page (`lib/loadEarlier.ts`) and what a thread has running, watched or saved (`lib/threadOps.ts`). `ARCHITECTURE.md` § A thread's surfaces has the map, including which rows a surface shows and where the furniture between them is built.
 - **A difference between surfaces is a decision, written down where it is made**: a comment at the fork, with the reason. An absence nobody explained is a bug, and it is yours to close when you find it in what you are touching.
 - **Verify on every surface before you call it done.** On a desktop board every thread opens in the pane; the drawer is a phone's thread page, and what a thread link opens over a status list or a full-screen page. `threadSurfaceFileDrop.e2e.test.ts` drives all three on a real stack and is the shape to copy.
 
@@ -235,8 +300,10 @@ global copy of the same name, or they drift and the agent lists it twice.
 
 Prefer Nub over direct `node`, `npm`, `npx`, `pnpm`, `yarn`, `tsx`, or `ts-node` commands. Run
 JavaScript and TypeScript files with `nub <file>`, package scripts with `nub run <script>`, installed
-CLIs with `nubx <tool>`, tests with `nub --test`, and installs with `nub install`. Nub transpiles
-TypeScript but does not typecheck it, so keep `tsc --noEmit` and project typecheck gates separate.
+CLIs with `nubx <tool>`, tests with `nub run test` (one file: `nub run test <file>`), and installs
+with `nub install`. A bare `nub --test` runs whatever node's default patterns match instead of the
+suite's globs, and skips the suite's completeness guard. Nub transpiles TypeScript but does not
+typecheck it, so keep `tsc --noEmit` and project typecheck gates separate.
 
 # Agent completion invariant
 

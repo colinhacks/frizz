@@ -15,7 +15,7 @@ import {
 } from "../lib/snooze.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { showToast } from "../store.ts"
-import { shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { Dialog } from "./ui/Dialog.tsx"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
@@ -271,15 +271,7 @@ export function SnoozeMenu({ thread, onSnoozed }: { thread: ThreadView; onSnooze
             onKeyDown={(event) => {
               // Enter (or ⌘/Ctrl-Enter) submits from inside the textarea; Shift/Option-Enter make the
               // newline — the three Enter keys every box shares (2026-08-26).
-              if (shouldSubmitStagedEnter({
-                key: event.key,
-                altKey: event.altKey,
-                ctrlKey: event.ctrlKey,
-                metaKey: event.metaKey,
-                shiftKey: event.shiftKey,
-                isComposing: event.nativeEvent.isComposing,
-                keyCode: event.nativeEvent.keyCode,
-              })) {
+              if (shouldSubmitStagedEnter(boxKey(event))) {
                 event.preventDefault()
                 submitCustom()
               }

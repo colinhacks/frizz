@@ -411,7 +411,7 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     const why = isProjectNamed && !named
       ? "named after the project"
       : named?.reason ?? (squareCut ? "the square logo" : "listed in the web manifest")
-    const colourless = svgDeclaresColour(path) === false ? ", no colour of its own" : ""
+    const colourless = svgDeclaresColour(path) === false ? ", no color of its own" : ""
     candidates.push({ path, score, dimensions, reason: `${size}, ${why}${colourless}, in ${where}` })
   }
 
@@ -444,7 +444,7 @@ export function iconMediaType(path: string): string | undefined {
 }
 
 export type ProjectIconResult =
-  | { status: 400 | 404 }
+  | { status: 204 | 400 | 404 }
   | {
       status: 200
       contentType: string
@@ -483,7 +483,12 @@ export function resolveProjectIconResponse(
   if (!entry) return { status: 404 }
 
   const path = resolveProjectIcon(id, (root) => detectProjectIcon(root)?.path, { home })
-  if (!path) return { status: 404 }
+  // A project with no icon is an ANSWER, not a missing resource: 204, and 404 stays for an id nobody
+  // registered. The square falls back to its monogram either way (the <img> errors on an empty body),
+  // but Chrome logs every 4xx an <img> gets as a console error, so a 404 here put one in devtools for
+  // each iconless project on a page drawing the project rail, which is every desktop page since the
+  // rail went on by default (2026-11-30), and failed every e2e that asserts a clean console.
+  if (!path) return { status: 204 }
   const contentType = iconMediaType(path)
   if (!contentType) return { status: 404 }
 

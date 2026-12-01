@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { proxy } from "valtio"
 import { closeDrawersById, showInPane, store } from "../store.ts"
-import { prefersReducedMotion, SPLIT_MIN_PX } from "./sheet.ts"
+import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
+import { prefersReducedMotion } from "./sheet.ts"
 
 // THE ONE-THREAD PANE (maintainer 2026-11-06: "we may just be optimized for only showing one card on the
 // screen at a time"; tried on its own branch and landed 2026-11-09). The board's right-hand column shows
@@ -17,7 +18,7 @@ import { prefersReducedMotion, SPLIT_MIN_PX } from "./sheet.ts"
 //   · the sidebar put away is the thread's own path, `…/thread/<slug>`, its full-screen page since
 //     2026-11-07, so every link to that page opens this view; beside the sidebar it is `?thread=<slug>`.
 //   · the artifact rail is `artifacts=shown` or `artifacts=hidden` when the reader chose against what the
-//     window does by itself, and absent otherwise (paneRailWanted).
+//     layout does by itself, and absent otherwise (paneRailWanted).
 // Both were remembered in localStorage until then (`frizz.threadPanePrototype.v1`), which is gone: the URL
 // is what is remembered now, and in the page the choice rides along from one thread to the next.
 
@@ -35,12 +36,21 @@ export function artifactsParam(search: string): PaneArtifacts {
   return value === "shown" || value === "hidden" ? value : "default"
 }
 
-// THE RAIL STANDS BY ITSELF ONLY WHERE IT FITS BESIDE THE SIDEBAR (maintainer 2026-11-11: "the artifact
+// BESIDE THE SIDEBAR THE RAIL STANDS BY ITSELF ONLY WHERE IT FITS THERE (maintainer 2026-11-11: "the artifact
 // sidebar should be visible on the screens that can support it by default. On the others, it should not
-// be"). That is the three columns' width, PANE_WIDE_MIN_PX; narrower, it stands only when asked for.
-/** Does the reader want the rail, on a window that is (or is not) wide enough for the three columns? */
-export function paneRailWanted(artifacts: PaneArtifacts, wide: boolean): boolean {
-  return artifacts === "shown" || (artifacts === "default" && wide)
+// be"). That is the three columns' width, WIDE_MIN_PX (lib/breakpoints.ts); narrower, it stands only when
+// asked for. FULL SCREEN IT STANDS AT EVERY WIDTH (maintainer 2026-11-30: "when someone fullscreens a thread
+// it should always show artifacts"), from the split width up, where it has room (SidePane and ChatView's
+// `railBeside` draw nothing narrower); and entering full screen drops any earlier choice to hide it
+// (setPaneFolded).
+function railByDefault(wide: boolean, folded: boolean): boolean {
+  return wide || folded
+}
+
+/** Does the reader want the rail, on a window that is (or is not) wide enough for the three columns, full
+ *  screen or beside the sidebar? */
+export function paneRailWanted(artifacts: PaneArtifacts, wide: boolean, folded: boolean): boolean {
+  return artifacts === "shown" || (artifacts === "default" && railByDefault(wide, folded))
 }
 
 // The queue in the order the pane walks it, published by the mounted pane (usePaneQueue), so a click
@@ -137,13 +147,13 @@ export function sendAndNext(canSend: boolean, submit: () => void): void {
 // AT 1360PX AND WIDER THE PANE IS THREE COLUMNS (maintainer 2026-11-06, "4C"): the sidebar's minimum 300,
 // the thread's 720 and the rail's 340 add up to exactly 1360, so from there on nothing has to be put away
 // to show the rail. Narrower, the sidebar and the rail cannot both stand beside a thread, and only full
-// screen brings the rail back.
-export const PANE_WIDE_MIN_PX = 1360
+// screen brings the rail back. The width is the ladder's `wide` band in lib/breakpoints.ts, asked below
+// as its WIDE_QUERY.
+
 // The thread's MINIMUM in the three columns, at every Thread width setting: the cap the setting raises is
 // lib/fullLayout.ts THREAD_WIDTH_PX, and a wider cap moves this line nowhere (ThreadPane.tsx PaneLayout).
 export const PANE_THREAD_PX = 720
 export const PANE_SIDEBAR_MAX_PX = 480
-const WIDE_QUERY = `(min-width: ${PANE_WIDE_MIN_PX}px)`
 
 // One MediaQueryList for every caller, as lib/mobile.ts keeps for the phone breakpoint.
 let wideMedia: MediaQueryList | null = null
@@ -180,23 +190,24 @@ export function setPaneFolded(next: boolean): void {
   if (paneProto.folded === next) return
   morph(() => {
     paneProto.folded = next
-    // The sidebar back on a window with no room for it and the rail together takes the rail's place: the
-    // reverse of showing the rail there, which put the sidebar away (setPaneRailShown).
-    if (!next && !isPaneWide() && paneProto.artifacts === "shown") paneProto.artifacts = "default"
+    // Full screen opens with the rail, whatever was chosen about it before (paneRailWanted). And the sidebar
+    // back on a window with no room for it and the rail together takes the rail's place: the reverse of
+    // showing the rail there, which put the sidebar away (setPaneRailShown).
+    if (next || !isPaneWide()) paneProto.artifacts = "default"
   })
 }
 
 // THE ARTIFACT RAIL, SHOWN OR PUT AWAY (maintainer 2026-11-09, of the collapse controls on the lines between
 // the columns: a dot that opens into a knob, "K5, let's lock it in"). The columns that are left re-centre as
 // a pair, and the thread's ops strip comes back above its transcript, as it does wherever no rail stands
-// beside it. A choice that matches what this window does by itself is no choice, and leaves the address
+// beside it. A choice that matches what the layout does by itself is no choice, and leaves the address
 // clean (paneRailWanted). Asked for on a window too narrow for the sidebar and the rail together, the rail
 // takes the sidebar's room (maintainer 2026-11-11: "it should also hide the regular sidebar if the screen is
 // not big enough to include both").
 export function setPaneRailShown(next: boolean): void {
   const wide = isPaneWide()
-  const artifacts: PaneArtifacts = next === wide ? "default" : next ? "shown" : "hidden"
   const folded = next && !wide ? true : paneProto.folded
+  const artifacts: PaneArtifacts = next === railByDefault(wide, folded) ? "default" : next ? "shown" : "hidden"
   if (paneProto.artifacts === artifacts && paneProto.folded === folded) return
   morph(() => {
     paneProto.artifacts = artifacts
@@ -204,10 +215,9 @@ export function setPaneRailShown(next: boolean): void {
   })
 }
 
-// THE RAIL HAS ROOM BESIDE A THREAD FROM THE SPLIT WIDTH UP (lib/sheet.ts SPLIT_MIN_PX), as on /full: with the
+// THE RAIL HAS ROOM BESIDE A THREAD FROM THE SPLIT WIDTH UP (lib/breakpoints.ts SPLIT_QUERY), as on /full: with the
 // sidebar beside them only at the three columns' width, full screen from here. Narrower, nothing stands
 // beside the thread, so there is nothing to show or hide.
-const SPLIT_QUERY = `(min-width: ${SPLIT_MIN_PX}px)`
 let splitMedia: MediaQueryList | null = null
 const splitListeners = new Set<() => void>()
 function subscribeSplit(callback: () => void): () => void {

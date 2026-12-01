@@ -73,6 +73,14 @@ export function projectSlug(pathname?: string): string | undefined {
 const CONSOLE_SEGMENT = "console"
 export const CONSOLE_PATH = `/${CONSOLE_SEGMENT}`
 
+/**
+ * The Console's name, the one the grid's tile wears. Like CONSOLE_PATH it is the route's, not the feed's: the
+ * phone header and the tab title read it off the path from the first paint, while the merged board is held
+ * back until every project has answered (api/consoleFeed.ts), which on a phone was a visible beat of "Frizz".
+ * Every surface that names the Console spells it with this.
+ */
+export const CONSOLE_LABEL = "All projects"
+
 /** Is this page the Console? */
 export function isConsolePath(pathname?: string): boolean {
   return here(pathname).split("/")[1] === CONSOLE_SEGMENT

@@ -122,20 +122,20 @@ test("each park wears its own shape, and none of them borrows GitHub's mark", ()
   }
 })
 
-test("a usage-limit kill wears the YELLOW hourglass even when the fence carries a watch", () => {
+test("a usage-limit kill wears the yellow [!] even when the fence carries a watch", () => {
   // The limit is what stopped this row — the fence's PR watch is a stale story from the rest BEFORE the
-  // kill — so the mark names THAT: the "limit" kind's accent hourglass (2026-08-31; it was the muted
-  // Snoozed hourglass before, which read as a calm park over a killed thread). The row is NOT dimmed
+  // kill — so the mark names THAT: the "limit" kind's yellow [!], the stall's mark (since 2026-11-30; the
+  // accent hourglass from 2026-08-31, the muted Snoozed hourglass before, which read as a calm park). The row is NOT dimmed
   // (isSnoozed refuses a limit kill) and carries the hover Retry beside the fullscreen door.
   const html = row({
     runtime: "exited",
     limitPause: { backend: "claude", window: "session", at: "2026-08-01T00:00:00.000Z", resumesAt: 32503680000, autoResume: true },
     lastFence: { kind: "awaiting", body: "PR is open.", hints: [watch("acme/app#391")] },
   } as unknown as Partial<ThreadView>)
-  assert.match(html, HOURGLASS)
+  assert.doesNotMatch(html, HOURGLASS)
   assert.doesNotMatch(html, GITHUB)
   assert.match(html, /data-rail-glyph="limit"/, "the resolved kind is the limit mark, not snoozed")
-  assert.match(html, /lucide-hourglass[^>]*text-accent/, "the hourglass wears the accent yellow")
+  assert.match(html, /border-accent\/90[\s\S]*?text-accent[^>]*>!</, "the stall's yellow [!]")
   assert.doesNotMatch(html, /opacity-65/, "a limit kill is not dimmed like a snoozed row")
   assert.match(html, /data-sidebar-retry/, "the hover Retry rides the row")
 })

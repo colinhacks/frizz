@@ -25,6 +25,8 @@ function render(
     githubRepo?: string | null
     projectName?: string
     onConsole?: boolean
+    /** The project rail is on screen (lib/projectRail.ts useProjectRailShowing), which a static render cannot measure. */
+    rail?: boolean
   } = {},
 ): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -46,7 +48,7 @@ function render(
     createElement(
       QueryClientProvider,
       { client },
-      createElement(MemoryRouter, null, createElement<NonNullable<ComponentProps<typeof StatusRow>>>(StatusRow, options.onConsole ? { onConsole: true } : null)),
+      createElement(MemoryRouter, null, createElement<NonNullable<ComponentProps<typeof StatusRow>>>(StatusRow, { ...(options.onConsole ? { onConsole: true } : {}), ...(options.rail === undefined ? {} : { railShown: options.rail }) })),
     ),
   )
 }
@@ -92,7 +94,7 @@ test("the row is LOOSE on the page — no fill, no border, no shadow, nothing fi
   // It was a fixed, opaque, shadowed chip in the page's top-left corner until 2026-08-19, because a
   // full sidebar or a scrolling narrow rail would paint through it. In the column there is nothing to
   // pass behind it, and a surface here would read as a second box stacked on the prompt box.
-  assert.match(html, /class="mb-2\.5 flex min-w-0 items-center gap-3 text-\[12px\]"/)
+  assert.match(html, /class="mb-2\.5 flex h-6 min-w-0 items-center gap-3 text-\[12px\]"/)
   for (const gone of [/\bfixed\b/, /\bz-20\b/, /bg-panel/, /shadow-sm/, /rounded-lg border border-border/]) {
     assert.doesNotMatch(html, gone)
   }
@@ -155,7 +157,11 @@ test("the row's gap is 12px of INK: one flex gap, and every icon square trimmed 
   // ink between two icon squares (measured 2026-08-14 with scripts/ink-gaps.mjs); the trims without a
   // matching gap pull the icons on top of each other. Every square takes its trim from
   // STATUS_ROW_ACTION, so a new row action inherits the rhythm instead of re-deriving it. Measured
-  // 2026-10-26: reload → settings 12px.
+  // 2026-10-26: reload → settings 12px. Re-measured 2026-11-30 on status-row-fixture.html (`scripts/ink-gaps.mjs
+  // --dsf=4 --pad=0`, sans): with the rail hidden, house → slash 10.00, slash → crumb 9.91, reload → GitHub
+  // 11.50, GitHub → settings 12.75, all as before; with the rail showing (`?rail=on`), the name → its arrow
+  // 4.16 (RailCrumb's 4px of ink) and a download chip → GitHub 11.72. The arrow's ink center sits on the
+  // name's cap band at a 0.00px residual.
   assert.equal(html.match(/class="-mx-1\.5 inline-flex h-6 w-6/g)?.length, 2, "home and settings")
   // The home square takes STATUS_ROW_ACTION's trim and NOTHING more. An extra `-ml-px` once REPLACED the
   // trim (`margin-left` outranks `margin-inline`) and left the house 5px inside the composer's border.
@@ -213,4 +219,49 @@ test("the house goes to the grid even while the Console is the kept home", () =>
   } finally {
     setHomeView("projects")
   }
+})
+
+// WHILE THE RAIL SHOWS, it holds Settings and reload at its foot (ProjectRail.tsx RailFoot), and the row
+// says where you are (2026-11-30). The tests above render the row without the rail (turned off, under
+// 800px, a phone); these pin the other half, and that the two never both draw the controls.
+test("while the rail shows, the row has no gear, no reload and no house: the rail's foot and head hold them", () => {
+  for (const onConsole of [false, true]) {
+    const html = render("colinhacks/frizz", { projectName: "frizz", onConsole, rail: true })
+    assert.match(html, /data-rail-shown="true"/)
+    assert.doesNotMatch(html, /aria-label="Settings"/, "the gear is at the rail's foot")
+    assert.doesNotMatch(html, /data-restart-frizz/, "reload is at the rail's foot")
+    assert.doesNotMatch(html, /aria-label="Projects"/, "the rail's own house stands at the top of the same column")
+    assert.doesNotMatch(html, /aria-label="Breadcrumb"|text-muted-45">\/</, "no breadcrumb and no slash")
+    assert.doesNotMatch(html, /data-project-crumb[=\s>]/, "the name is not a switcher: the rail is")
+    // The row keeps its icons' height with nothing but text at its left end, so turning the rail on does
+    // not move the prompt box below it.
+    assert.match(html, /class="mb-2\.5 flex h-6 min-w-0/)
+  }
+})
+
+test("while the rail shows, a github.com project's name is the link to its repo", () => {
+  const html = render("colinhacks/frizz", { projectName: "frizz", rail: true })
+  const link = html.match(/<a [^>]*data-rail-crumb-github[^>]*>/)?.[0]
+  assert.ok(link, "the name is a link")
+  assert.match(link, /href="https:\/\/github\.com\/colinhacks\/frizz"/)
+  assert.match(link, /target="_blank"/)
+  assert.match(link, /title="Open colinhacks\/frizz on GitHub"/)
+  assert.match(html, /<span class="min-w-0 truncate [^"]*">frizz<\/span><svg[^>]*lucide-arrow-up-right/, "the name, then the arrow that says where it goes")
+})
+
+test("while the rail shows, a project with no github.com origin is named in plain text", () => {
+  // A GitLab owner/repo: a label, but no `githubRepo`, so nowhere honest to link.
+  const gitlab = render("colinhacks/frizz", { projectName: "frizz", githubRepo: null, rail: true })
+  assert.doesNotMatch(gitlab, /<a [^>]*github\.com/)
+  assert.match(gitlab, /<span class="min-w-0 truncate font-semibold text-fg\/90">frizz<\/span>/)
+  // A remote-less directory names itself.
+  assert.match(render("scratch-pad", { rail: true }), />scratch-pad<\/span>/)
+  // Before a board: the placeholder, as the crumb draws it.
+  assert.match(render(null, { rail: true }), /identity-placeholder/)
+})
+
+test("while the rail shows, the Console's row names the page", () => {
+  const html = render("colinhacks/frizz", { onConsole: true, rail: true })
+  assert.match(html, /<span data-rail-crumb="" class="[^"]*">All projects<\/span>/)
+  assert.doesNotMatch(html, /github\.com/)
 })

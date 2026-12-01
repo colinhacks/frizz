@@ -4,11 +4,11 @@ import { streamSSE } from "hono/streaming"
 import { createReadStream } from "node:fs"
 import { Readable } from "node:stream"
 import { mountRouter } from "@frizz/rpc/server"
-import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX, type ServerEvent, frizzRoute } from "@frizz/shared"
+import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER, type ServerEvent, frizzRoute } from "@frizz/shared"
 import { createRouter } from "./router.ts"
 import { ATTACHMENT_INVALID_JSON, storeAttachment } from "./attachment-intake.ts"
 import type { AppContext } from "./context.ts"
-import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest } from "./local-origin.ts"
+import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, sameOriginVouchHolds, VOUCHED_HEADER } from "./local-origin.ts"
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
 import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { restoreToolImage } from "./transcript.ts"
@@ -58,8 +58,9 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // loopback family cannot borrow Frizz's browser authority. Reject all forwarded authority (Frizz does not
   // run behind a trusted proxy) and every non-local/mismatched Origin. Missing Origin is allowed
   // only for the read-only CLI health probe or a browser-forbidden `Sec-Fetch-Site: same-origin` request
-  // (same-origin GET/fetch requests may omit Origin). Browser WebSockets use the stricter mandatory
-  // same-origin policy in local-origin.ts.
+  // (same-origin GET/fetch requests may omit Origin). A `same-origin` the launcher supplied for a browser
+  // that could send none covers an RPC read only with the board's own header (sameOriginVouchHolds).
+  // Browser WebSockets use the stricter mandatory same-origin policy in local-origin.ts.
   app.use("*", async (c, next) => {
     const origin = c.req.header("origin")
     const allowMissingOrigin = origin === undefined && (
@@ -67,7 +68,11 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
       (c.req.method === "POST" && c.req.path === frizzRoute("/control/stop")) ||
       (c.req.method === "POST" && c.req.path === frizzRoute(LAUNCH_ROUTE_PATH)) ||
       (c.req.method === "POST" && c.req.path === frizzRoute(REMOTE_SETUP_PATH)) ||
-      c.req.header("sec-fetch-site") === "same-origin"
+      (c.req.header("sec-fetch-site") === "same-origin" && sameOriginVouchHolds({
+        path: c.req.path,
+        vouched: c.req.header(VOUCHED_HEADER) !== undefined,
+        rpcCall: c.req.header(RPC_CALL_HEADER) !== undefined,
+      }))
     )
     if (!isTrustedLocalHttpRequest({
       host: c.req.header("host"),
@@ -256,8 +261,8 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     return c.body(Readable.toWeb(stream) as ReadableStream<Uint8Array>, r.status, localImageHeaders(r))
   })
 
-  // A local file's bytes — a PDF inline for the reader's PDF view, anything else as a download for a
-  // phone — behind the readers' own openable roots (local-file.ts resolveServedLocalFile). One 404 for
+  // A local file's bytes — a PDF inline for the reader's PDF view, an HTML page as a sandboxed tab of
+  // its own, anything else as a download for a phone — behind the readers' own openable roots (local-file.ts resolveServedLocalFile). One 404 for
   // every refusal, so the route says nothing about what exists outside the gate. No byte ranges: the
   // PDF viewer reads the whole document off the navigation, and a download wants the whole file.
   app.get(frizzRoute("/local-file"), (c) => {
@@ -293,6 +298,8 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   app.get(frizzRoute("/project-icon"), (c) => {
     const size = Number(c.req.query("s")) || undefined
     const r = resolveProjectIconResponse(c.req.query("id"), { size })
+    // No icon: nothing to cache either, since one committed later must be found on the next load.
+    if (r.status === 204) return c.body(null, 204, { "cache-control": "private, no-cache" })
     if (r.status !== 200) return c.text(String(r.status), r.status)
     const headers: Record<string, string> = {
       "content-type": r.contentType,

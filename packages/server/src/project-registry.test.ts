@@ -149,6 +149,27 @@ test("a copied checkout is detected rather than stealing the original's board", 
   }
 })
 
+// A wrong-case path on a case-insensitive disk was taken for a COPY: the add that follows a duplicate wrote a
+// fresh id into the original's own `.frizz/.id` (2026-11-30). The same folder is the same project under
+// any spelling, and the registry keeps the spelling the disk uses.
+test("the same folder under another spelling is the same project, not a copy", (t) => {
+  const home = sandbox()
+  try {
+    const dir = project(home, "Code/App", A)
+    const variant = join(home, "code", "app")
+    if (!existsSync(variant)) return t.skip("this disk is case-sensitive")
+    const first = registerProject({ dir, id: A }, home)
+    const again = registerProject({ dir: variant, id: A }, home)
+    assert.equal(again.action, "reopened")
+    assert.equal(again.entry?.slug, first.entry?.slug)
+    assert.equal(again.entry?.path, canonical(dir), "the disk's own spelling")
+    assert.equal(readRegistry(home).projects.length, 1)
+    assert.equal(readFileSync(join(dir, ".frizz", ".id"), "utf8").trim(), A, "the id file is untouched")
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test("a directory whose id changed is re-keyed in place", () => {
   const home = sandbox()
   try {

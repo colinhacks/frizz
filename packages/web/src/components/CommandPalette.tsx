@@ -1,19 +1,41 @@
 import { useEffect, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
+import { Check } from "lucide-react"
+import { useNavigate } from "react-router"
 import { store, openThread, openNewThread, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoard, asThreads } from "../hooks.ts"
 import { sortThreads, displayTitle } from "../groups.ts"
 import { Z_PALETTE } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
+import { ProjectSquare } from "./ProjectRail.tsx"
+import { KeyHint } from "./Tooltip.tsx"
+import { projectHref, projectSlug } from "../lib/base-path.ts"
+import { railOrder } from "../lib/projectRail.ts"
+import { useProjectsList } from "../lib/projectsQueries.ts"
+import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
+import { useShortcutContext } from "../lib/shortcutContext.ts"
 
-// Cmd+K palette: fuzzy-jump to any thread (over title + slug, grouped like the sidebar) plus the
-// common actions. cmdk owns the filtering; we set each item's `value` to the text we want matched.
+// Cmd+K palette: fuzzy-jump to any thread (over title + slug, grouped like the sidebar), to any project,
+// plus the common actions. cmdk owns the filtering; we set each item's `value` to the text we want matched.
+//
+// IT IS THE KEYBOARD'S WAY EVERYWHERE THE BROWSER KEEPS A CHORD (2026-11-30). In a tab ⌘1–⌘9 switch the
+// browser's tabs and ⌘, opens its settings, so Frizz binds neither there (lib/shortcuts.ts); "Settings" and
+// the Projects group here reach the same places from any window, and name the chord where it works.
 export function CommandPalette() {
   const snap = useSnapshot(store)
   const board = useBoard()
   const [search, setSearch] = useState("")
+  const navigate = useNavigate()
+  const keys = useShortcutContext()
+  // THE RAIL'S LIST, IN THE RAIL'S ORDER (ProjectRail.tsx, lib/projectRail.ts railOrder), so the palette's
+  // projects read top to bottom as the squares do. A project whose directory is gone is left out, as the
+  // crumb's menu leaves it out (ProjectCrumb.tsx): the grid is where one is reopened or forgotten.
+  const projectList = useProjectsList()
+  const ordered = railOrder(projectList.data ?? [])
+  // The launching project is served unprefixed, so its path names no slug; the board carries it.
+  const currentProject = board?.projectSlug ?? projectSlug()
 
   // Whether this opening ended by RUNNING something. Escape and a press on the scrim hand the focus
   // back to where ⌘K was pressed (ui/ModalSurface); a command decides the focus for itself, and a jump
@@ -74,7 +96,7 @@ export function CommandPalette() {
           placeholder="Jump to a thread or run a command…"
           className="w-full px-4 h-12 bg-transparent outline-none border-b border-border text-sm placeholder:text-muted"
         />
-        <Command.List className="max-h-[52vh] overflow-y-auto py-1.5">
+        <Command.List data-scroll-view="one" className="max-h-[52vh] overflow-y-auto py-1.5">
           <Command.Empty className="px-4 py-6 text-center text-sm text-muted">No matches.</Command.Empty>
 
           <Command.Group heading="Actions" className="cmdk-group">
@@ -86,8 +108,13 @@ export function CommandPalette() {
             <Item value="queue todos inbox pending" onSelect={() => run(() => { closeDrawersById(store.drawers.map((d) => d.id)); store.view = "todos" })}>
               Queue
             </Item>
-            <Item value="open settings preferences" onSelect={() => run(() => (store.showSettings = true))}>
-              Open settings
+            <Item value="settings preferences open" onSelect={() => run(() => (store.showSettings = true))}>
+              Settings
+              <PaletteHint keys={shortcutHint("settings", keys)} />
+            </Item>
+            <Item value="keyboard shortcuts keys help hotkeys" onSelect={() => run(() => (store.showShortcuts = true))}>
+              Keyboard shortcuts
+              <PaletteHint keys={shortcutHint("shortcuts", keys)} />
             </Item>
             {selected && (
               <>
@@ -114,6 +141,27 @@ export function CommandPalette() {
             )}
           </Command.Group>
 
+          {ordered.some((project) => !project.stale) && (
+            <Command.Group heading="Projects" className="cmdk-group">
+              {ordered.map((project, position) => project.stale ? null : (
+                <Item
+                  key={project.id}
+                  value={`project ${project.name} ${project.slug}`}
+                  onSelect={() => run(() => { if (project.slug !== currentProject) navigate(projectHref(project.slug)) })}
+                  data-palette-project={project.slug}
+                  current={project.slug === currentProject}
+                >
+                  <ProjectSquare project={project} size={16} />
+                  <span className="truncate">{project.name}</span>
+                  {/* The project this page shows, as the crumb's menu marks it. */}
+                  {project.slug === currentProject ? <Check aria-label="Current project" size={13} className="shrink-0 text-fg/70" /> : null}
+                  {/* Its position in the rail, which is the chord: ⌘1 for the first square. */}
+                  <PaletteHint keys={projectHint(position, keys)} />
+                </Item>
+              ))}
+            </Command.Group>
+          )}
+
           {threads.length > 0 && (
             <Command.Group heading="Threads" className="cmdk-group">
               {threads.map((t) => (
@@ -130,11 +178,18 @@ export function CommandPalette() {
   )
 }
 
-function Item({ value, onSelect, children }: { value: string; onSelect: () => void; children: React.ReactNode }) {
+/** A row's chord, at its right end; nothing where the chord does not work in this window. */
+function PaletteHint({ keys }: { keys: string | null }) {
+  return keys ? <KeyHint keys={keys} className="ml-auto shrink-0 pl-2 text-[11px]" /> : null
+}
+
+function Item({ value, onSelect, children, current, ...data }: { value: string; onSelect: () => void; children: React.ReactNode; current?: boolean; "data-palette-project"?: string }) {
   return (
     <Command.Item
       value={value}
       onSelect={onSelect}
+      aria-current={current ? "page" : undefined}
+      {...data}
       className="mx-1.5 px-2.5 py-1.5 rounded flex items-center gap-2 text-sm cursor-pointer data-[selected=true]:bg-panel-2 data-[selected=true]:text-fg text-muted"
     >
       {children}

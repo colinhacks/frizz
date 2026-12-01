@@ -13,6 +13,7 @@ import { splitFrontmatter } from "../lib/frontmatter.ts"
 import { browserShowsPdf, isLocalMarkdownFile, isLocalPdfFile, localFileDir } from "../lib/markdownTargets.ts"
 import { basename, tildePath } from "../lib/paths.ts"
 import { contextChipLabel, insertTokenIntoProse, locateInSource, uniqueToken } from "../lib/composerContext.ts"
+import { matchesShortcut } from "../lib/shortcuts.ts"
 import { BinaryFileNotice, Frontmatter, FOOTER_STYLE, OpenAction, PdfView } from "./MarkdownDrawer.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { useLightboxIslands } from "./Lightbox.tsx"
@@ -127,7 +128,7 @@ export function FileViewerPanel({ slug, path, active }: { slug: string; path: st
       return untouched ? prose.length : Math.min(ta.selectionStart ?? prose.length, prose.length)
     }
     function onKey(e: KeyboardEvent) {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "i") return
+      if (!matchesShortcut(e, "comment")) return
       const root = rootRef.current
       const selection = window.getSelection()
       const range = selection && !selection.isCollapsed && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
@@ -215,8 +216,10 @@ export function FileViewerPanel({ slug, path, active }: { slug: string; path: st
           </div>
         }
       />
-      {/* A PDF's frame fills the body edge to edge; its viewer scrolls and pads itself. */}
-      <div className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
+      {/* A PDF's frame fills the body edge to edge; its viewer scrolls and pads itself. Keyed by the view:
+          a line of the source sits nowhere near the same offset rendered, so the other view opens at its
+          top rather than at an unrelated place. */}
+      <div key={view} className={`flex-1 min-h-0 ${pdf && body.data ? "flex flex-col" : "overflow-y-auto px-5 py-4"}`}>
         {pdf && body.data ? (
           <PdfView path={resolved} revision={body.data.modifiedAt} title={title} />
         ) : body.isLoading ? (

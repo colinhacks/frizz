@@ -2269,12 +2269,13 @@ function signoffNudgeAwaitingLines(needsInput: boolean): string[] {
     "  - `watching` — something has to HAPPEN outside the thread: a release, a review, another agent's",
     "    merge, the next daily cycle. The thread is snoozed, and nothing on its row moves, until a named",
     "    item reports or `for:` runs out.",
-    "  - `needs_input` — the human can read, try or act on something NOW while the work runs (a partial",
-    "    result, a file you wrote, a server to try), even if you need nothing back from them. The thread",
-    "    goes into their queue, and the prose under `---` says what to look at.",
-    "  `working` and `watching` owe NO write-up: the fence alone is the whole message. If you wrote ANY",
-    "  words for the human at this rest, it is `needs_input` — nothing else is put in front of them. A rest",
-    "  on running work with NO fence is a bare rest, and it lands in the human's queue.",
+    "  - `needs_input` — the human can read, try or act on something NOW while the work runs (a server to",
+    "    try, a deliverable ready for review), even if you need nothing back from them. The thread goes",
+    "    into their queue, and the prose under `---` says what to look at. Routine progress while your",
+    "    own sub-agents or shells keep working is `working`, not `needs_input`.",
+    "  `working` and `watching` owe NO write-up: the fence alone is the whole message (any milestone note",
+    "  written above a `working` fence stays in the transcript without queuing the thread). A rest on",
+    "  running work with NO fence is a bare rest, and it lands in the human's queue.",
   ]
 }
 
@@ -5384,7 +5385,7 @@ export function hasStandingQuestion(t: { readonly questions?: readonly { readonl
 }
 
 // Moved here from web/src/groups.ts (which re-exports it) on 2026-09-30 so the SERVER can count a
-// project's asks for the phone's projects list with the rule the board's "N need you" uses.
+// project's asks for the phone's projects list with the rule the phone board's tab badges use.
 // A thread "needs action" when it is genuinely waiting on the human — and ONLY once the agent has
 // actually come to rest on that wait. A mid-turn thread is still working; surfacing it as a card
 // gives an empty "no ask" card because the ask text lands only when the turn ends. These sort to top.
@@ -5460,8 +5461,8 @@ export function needsAction(t: ThreadView): boolean {
 
 /**
  * An ASK on the board: a queue row (the Rested/Active section, or the pinned shelf the phone folds into
- * the top of it) that is waiting on the human by `needsAction`. The phone board's "N need you" and the
- * phone projects list's accent count are both this, so the two cannot disagree. Narrower than
+ * the top of it) that is waiting on the human by `needsAction`. The phone board's Pinned and Projects tab
+ * badges and the phone projects list's accent counts are all this, so they cannot disagree. Narrower than
  * `queuedThread`, which also counts a rested handoff that asks nothing.
  */
 export function boardAskThread(t: ThreadView): boolean {
@@ -5502,6 +5503,11 @@ export const BoardSnapshot = z.object({
   // Optional so a pre-restart server keeps working; absent means "fall back to `/`", i.e. the old
   // behaviour. Registry-derived, so it is the same slug every other surface links to.
   projectSlug: z.string().optional(),
+  // This project's registry id, which no rename changes — the slug and the folder both can. A page
+  // whose address stops answering looks the project up by it to find where it went (web
+  // api/project-address.ts). Optional so a pre-restart server keeps working; absent means the page
+  // looks itself up by slug, and a renamed project reads as gone.
+  projectId: z.string().optional(),
   // The server's home directory — the expansion of a `~` a worker wrote in prose. Agents reference
   // files that way constantly (`~/.claude/CLAUDE.md`), and the browser has no way to derive it, so a
   // `~`-anchored Markdown link had no absolute path to become and stayed a same-origin anchor that
@@ -5666,12 +5672,13 @@ export const Settings = z.object({
   effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra", "ultracode"]).optional(),
   notifications: z.boolean(),
   /**
-   * The permanent column of project icons. OFF by default, on purpose.
+   * The permanent column of project icons, with Settings and reload at its foot. ON by default since
+   * 2026-11-30 (maintainer: "let's make it so that the project sidebar is visible by default"), once
+   * the rail had taken the gear and the reload button off the status row.
    *
-   * A rail of every project on the machine is a standing invitation to leave the thread you are in —
-   * "just too tempting" (maintainer 2026-08-06). Frizz's home is one board; the grid is a page you go
-   * to, not furniture you sit beside. Hidden, the way back is a breadcrumb in the status bar, which
-   * costs a click exactly when you meant to switch and nothing when you did not.
+   * It was off from 2026-08-06 to then, as a standing invitation to leave the thread you are in ("just
+   * too tempting"). Turned off, the status row keeps the way back: the house, the project switcher,
+   * reload and the gear (lib/projectRail.ts useProjectRailShowing).
    *
    * Machine-level: which chrome you want is a property of the person, not the repo.
    */
@@ -7748,17 +7755,12 @@ export type GithubBatchResult = z.infer<typeof GithubBatchResult>
 // A one-thread status change ships one ThreadView, not the whole ~310KB board — that is the byte win.
 
 // Board-level (non-thread) fields, diffed as a unit and shipped only when they change (BoardDelta.meta).
-export const BoardMeta = z.object({
-  projectDir: z.string(),
-  projectName: z.string(),
-  projectLabel: z.string(),
-  errors: z.array(z.string()),
-  warnings: z.array(z.string()),
-  // Structured mirror of `errors` (see BoardErrorItem), diffed + shipped with the rest of the board
-  // meta so the repair affordance survives a delta (not just the connect keyframe). Optional for the
-  // same pre-restart back-compat reason as on BoardSnapshot.
-  errorItems: z.array(BoardErrorItem).optional(),
-})
+// EVERY field of the snapshot but its threads, by construction. It was a hand-kept list until 2026-11-30,
+// and the three fields the snapshot gained after it (`githubRepo`, `projectSlug`, `homeDir`) never joined:
+// a page already open never heard that its project was renamed, and kept drawing it over an address that
+// answered 404. `errorItems` is normalized to [] in the meta (delta.ts metaOf) so the repair affordance
+// survives a delta, not just the connect keyframe.
+export const BoardMeta = BoardSnapshot.omit({ threads: true })
 export type BoardMeta = z.infer<typeof BoardMeta>
 
 // Keyed per-thread delta. `upserts` are COMPLETE ThreadViews for threads whose serialization changed (or
@@ -7851,11 +7853,13 @@ export * from "./fence-head.ts"
 export * from "./drainable-worker.ts"
 export * from "./interactions.ts"
 export * from "./launch-prefix.ts"
+export * from "./local-file-kind.ts"
 export * from "./receipt-bus.ts"
 export * from "./relay-protocol.ts"
 export * from "./shell-writes.ts"
 export * from "./sign-off.ts"
 export * from "./thread-slug.ts"
+export * from "./run-at.ts"
 
 // ---- Rendered conversation (parsed mechanically from the session JSONL — no AI) ----
 
@@ -8460,6 +8464,14 @@ export const ProjectCard = z.object({
   iconIsCustom: z.boolean().optional(),
   /** Built-in project kind, when Frizz provides this project automatically (e.g. `"home"` for `$HOME`). */
   builtin: z.literal("home").optional(),
+  /**
+   * "owner/repo" when the project's origin remote is github.com: the phone's project sheet links it. The
+   * same host-strict answer as `BoardSnapshot.githubRepo`, read off the project as the server OPENED it,
+   * so the list stays one file read. Absent for a project with no github.com origin, and for one this
+   * server has not opened (another Frizz serves it, its folder is gone, or the boot has not reached it).
+   * Opening one with a repo announces `projects-changed`, so a tab holding the list re-reads it.
+   */
+  githubRepo: z.string().optional(),
 })
 export type ProjectCard = z.infer<typeof ProjectCard>
 
@@ -8470,8 +8482,8 @@ export type ProjectCard = z.infer<typeof ProjectCard>
  * projects list. A project absent from the map has no board open on this server — no badge, not a zero.
  *
  * `asks` is the phone's number, not the rail's: the threads waiting on a human ANSWER (`boardAskThread`,
- * the board header's "N need you"), a subset of `queued` that leaves out rested handoffs. The phone's
- * projects list draws it in the accent; the desktop rail does not read it.
+ * the rule the phone's Pinned and Projects tab badges count with), a subset of `queued` that leaves out
+ * rested handoffs. The phone's projects list draws it in the accent; the desktop rail does not read it.
  */
 export const ProjectRailCounts = z.object({
   queued: z.number().int().nonnegative(),
@@ -8498,6 +8510,37 @@ export const DirectoryPickResult = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("unavailable"), reason: z.string() }),
 ])
 export type DirectoryPickResult = z.infer<typeof DirectoryPickResult>
+
+/**
+ * A folder "Add a project" offers, in a listing or among the suggestions (server folder-browse.ts).
+ * `display` is its path as a person reads it (`~/code/app`), `where` the folder it sits in (`~/code`), and
+ * `project` the slug of the project it already is, so the row opens that board instead of offering an add.
+ */
+export const FolderRow = z.object({
+  name: z.string(),
+  path: z.string(),
+  display: z.string(),
+  where: z.string(),
+  repo: z.boolean(),
+  project: z.string().nullable(),
+})
+export type FolderRow = z.infer<typeof FolderRow>
+
+/** One folder's subfolders, for browsing to a project from a device that has no folder picker. */
+export const FolderListing = z.object({
+  path: z.string(),
+  /** `path` as a person reads it: `~/code/app`. */
+  display: z.string(),
+  /** Null at the filesystem's root. */
+  parent: z.string().nullable(),
+  parentDisplay: z.string().nullable(),
+  /** What adding this folder registers: the checkout it sits in, or the folder itself (chosenProjectRoot). */
+  adds: z.object({ path: z.string(), name: z.string(), project: z.string().nullable() }),
+  rows: z.array(FolderRow),
+  /** More subfolders than a listing carries; the rest are found by asking again with a `match`. */
+  truncated: z.boolean(),
+})
+export type FolderListing = z.infer<typeof FolderListing>
 
 /** Where a thread slug actually lives, for a link that no longer says which project it belongs to. */
 export const ThreadLocation = z.object({ projectSlug: z.string(), projectName: z.string() })

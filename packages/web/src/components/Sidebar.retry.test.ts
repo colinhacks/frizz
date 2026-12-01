@@ -9,8 +9,8 @@ import { TooltipProvider } from "./Tooltip.tsx"
 
 // The sidebar's one-click recovery verb. It appears on the rows offersRetry picks: a session whose
 // PROCESS EXITED (mid-turn or at bare rest without a done fence — the yellow [!] stalled mark), AND a
-// session HELD on a usage limit frizz will auto-resume (which keeps its hourglass mark — the verb is
-// shared, the glyph is not). Never on a row that is working, needs-input ([?], answered not retried),
+// session HELD on a usage limit frizz will auto-resume (the same yellow [!] since 2026-11-30; its
+// tooltip names the limit). Never on a row that is working, needs-input ([?], answered not retried),
 // held for some OTHER reason (a user snooze, a timer wait), done, archived, or read-only-foreign — on
 // those "retry" either means nothing, has a better-suited affordance, or would interrupt live work.
 
@@ -77,14 +77,15 @@ test("an exited-at-rest row (process gone, no done fence, not a crash) also gets
 // The stalled mark the operator looks for: the accent (yellow, #e8b923) checkbox around a bold "!".
 const STALLED_MARK = /border-accent\/90[\s\S]*?text-accent[^>]*>!</
 
-test("a usage-limit-HELD row gets the Retry button but keeps its HELD (hourglass) mark, not [!]", () => {
+test("a usage-limit-HELD row gets the Retry button and the stall's yellow [!]", () => {
   // The maintainer's ask (2026-07-23): a thread held because it hit its session limit should get the
-  // same one-click Retry as a stalled row. But it is a genuine wait (frizz auto-resumes it), so it must
-  // NOT flip to the yellow [!] stall mark — the verb is shared, the glyph stays the held hourglass.
+  // same one-click Retry as a stalled row. Since 2026-11-30 it wears the same yellow [!] too (it wore a
+  // yellow hourglass before): both are dead threads, and the tooltip says which stop it was.
   const limitHeld = { runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } } as Partial<ThreadView>
   const html = row(limitHeld)
   assert.match(html, /data-sidebar-retry="stalled-thread"/, "the held-on-a-limit row exposes the retry control")
-  assert.doesNotMatch(html, STALLED_MARK, "…yet does NOT wear the yellow [!] — it is held, not stalled")
+  assert.match(html, STALLED_MARK, "…and wears the yellow [!], the stall's mark")
+  assert.doesNotMatch(html, /lucide-hourglass/, "…not the hourglass it wore until 2026-11-30")
 })
 
 test("a HELD row parked by something other than a limit (a user snooze) gets NO retry button", () => {

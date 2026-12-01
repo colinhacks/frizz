@@ -133,6 +133,8 @@ import {
   ThreadSlug,
   isDirectSubAgent,
   DirectoryPickResult,
+  FolderListing,
+  FolderRow,
   ThreadLocation,
   parseAwaitingDurationRaw,
   AWAITING_FOR_MAX_MS,
@@ -279,7 +281,7 @@ import { liveChildThreads } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
-import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
+import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, boardQueuedThread } from "@frizz/shared"
@@ -290,6 +292,7 @@ import { resolveProjectLabel } from "./project-identity.ts"
 import { registerProject, seedProjectId } from "./project-registry.ts"
 import { detectProjectIcon } from "./project-icon.ts"
 import { pickDirectory, pickImageFile, warmDirectoryPicker, warmImagePicker } from "./directory-picker.ts"
+import { listFolder, suggestFolders } from "./folder-browse.ts"
 import Database from "./sqlite.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { leaveRelocationLink, stampRelocation } from "./project-relocation.ts"
@@ -801,12 +804,12 @@ export async function stopAndForgetRegisteredRuntime(
  * both icon mutations): they went out of sync the moment the icon fields arrived, and a card whose
  * `iconVersion` is missing is a square that silently keeps showing the icon it just replaced.
  */
-function projectCard(entry: RegistryEntry, stale: boolean, home = homedir()): ProjectCard {
+function projectCard(entry: RegistryEntry, stale: boolean, home = homedir(), githubRepo?: string): ProjectCard {
   const builtin = isHomeDirectory(entry.path, home) ? ("home" as const) : undefined
   return {
     id: entry.id,
     slug: entry.slug,
-    name: entry.name ?? basename(entry.path) ?? entry.path,
+    name: registryDisplayName(entry),
     path: entry.path,
     lastOpenedAt: entry.lastOpenedAt,
     stale,
@@ -826,6 +829,7 @@ function projectCard(entry: RegistryEntry, stale: boolean, home = homedir()): Pr
     iconStatus: projectIconStatus(entry, undefined, home),
     iconIsCustom: entry.iconSource === "custom" ? true : undefined,
     ...(builtin ? { builtin } : {}),
+    ...(githubRepo ? { githubRepo } : {}),
   }
 }
 
@@ -907,7 +911,7 @@ function storeProjectIcon(id: string, name: string, bytes: Buffer): ProjectCard 
  * drew its panel on a screen nobody was watching while the page showed "Choosing a folder…" until the
  * five-minute timeout reaped it, and only then offered the typed path. So such a caller is told at once
  * that there is no picker for it, and no panel is built ahead of its click either. Every page that asks
- * already has the fallback: the typed-path dialog for a folder, the browser's file input for an icon.
+ * already has the fallback: the folder browser for a folder, the browser's file input for an icon.
  *
  * An SSH port-forward is loopback at both ends and cannot be told from a tab on this machine, so it
  * keeps the panel. Exported for its test.
@@ -993,6 +997,13 @@ export function createRouter(ctx: AppContext) {
   // puts words in front of one records who asked — through this, so each records the same way. This
   // project is the one whose board answered; an add or a remove names the project it acted on instead.
   const thisProject = { id: ctx.project.id, dir: ctx.project.dir }
+  // Every registered project, with each OPEN one's github.com repo (ProjectCard.githubRepo): taken from the
+  // project its board was opened with, so the list runs no `git` per project.
+  const projectCards = (): ProjectCard[] => {
+    const open = ctx.activeTenants?.() ?? [{ project: ctx.project }]
+    const repos = new Map(open.flatMap(({ project }) => (project.githubRepo ? [[project.id, project.githubRepo] as const] : [])))
+    return listProjects().map((entry) => projectCard(entry, entry.stale, undefined, repos.get(entry.id)))
+  }
   const audit = <T>(
     action: AuditAction,
     base: AuditFields | (() => AuditFields),
@@ -1276,6 +1287,11 @@ export function createRouter(ctx: AppContext) {
 
   type OpenProject = ReturnType<NonNullable<AppContext["activeTenants"]>>[number]
   const projectSlugOf = (id: string) => findById(id)?.slug ?? id
+  /** `frizzctl threads` names a project as the board does: from the registry, which a rename in place changes. */
+  const projectRef = (project: { id: string; name: string }) => {
+    const entry = findById(project.id)
+    return { slug: entry?.slug ?? project.id, id: project.id, name: entry ? registryDisplayName(entry) : project.name }
+  }
   const otherOpenProjects = (): OpenProject[] => (ctx.activeTenants?.() ?? []).filter((open) => open.project.id !== ctx.project.id)
 
   /**
@@ -1324,7 +1340,7 @@ export function createRouter(ctx: AppContext) {
     const sources = [{ project: ctx.project, board: ctx.board }, ...otherOpenProjects()]
     const read = await Promise.all(sources.map(async ({ project, board }) => {
       const threads = await board.snapshot().then((snap) => snap.threads, () => undefined)
-      return threads ? { project: { slug: projectSlugOf(project.id), id: project.id, name: project.name }, threads } : undefined
+      return threads ? { project: projectRef(project), threads } : undefined
     }))
     return read.filter((b) => b !== undefined)
   }
@@ -4632,7 +4648,7 @@ export function createRouter(ctx: AppContext) {
         const open = input.project ? openProjectNamed(input.project, "its threads cannot be listed from here") : undefined
         const project = open?.project ?? ctx.project
         const { threads } = await (open?.board ?? ctx.board).snapshot()
-        return listBoardThreads(threads, { slug: projectSlugOf(project.id), id: project.id, name: project.name }, { all: input.all })
+        return listBoardThreads(threads, projectRef(project), { all: input.all })
       },
     }),
 
@@ -5889,8 +5905,7 @@ export function createRouter(ctx: AppContext) {
      */
     projectsList: query({
       output: z.array(ProjectCard),
-      handler: async () =>
-        listProjects().map((entry) => projectCard(entry, entry.stale)),
+      handler: async () => projectCards(),
     }),
 
     /**
@@ -5952,7 +5967,7 @@ export function createRouter(ctx: AppContext) {
       output: z.array(ProjectCard),
       handler: async ({ input }) => {
         reorderProjects(input.ids)
-        return listProjects().map((entry) => projectCard(entry, entry.stale))
+        return projectCards()
       },
     }),
 
@@ -6174,6 +6189,18 @@ export function createRouter(ctx: AppContext) {
         // Reopened at once rather than on the next request, so its timers, watches and the relocation
         // sweep keep running even when no tab is open on it — every project is open while Frizz runs.
         if (path !== entry.path) void ctx.openProject?.(entry.id).catch(() => {})
+        else {
+          // Left open, the project's board still names its OLD slug: it reads the slug only when it
+          // rebuilds, and nothing on the board changed. A page at the new address then waits for a board
+          // naming that address, forever (web routes.tsx useProjectBinding), even across a reload, until
+          // the board happens to change. Rebuilding it now pushes the new slug to every page on it.
+          const open = (ctx.activeTenants?.() ?? [{ project: ctx.project, board: ctx.board }]).find((t) => t.project.id === entry.id)
+          try {
+            open?.board.refresh()
+          } catch {
+            // A board that is stopping (its project is being closed) is rebuilt when it next opens.
+          }
+        }
         return projectCard(updated, !existsSync(updated.path))
       },
     }),
@@ -6215,6 +6242,23 @@ export function createRouter(ctx: AppContext) {
       input: z.object({}),
       output: z.object({ warming: z.boolean() }),
       handler: async () => ({ warming: pickerOnAnotherScreen("folder") ? false : warmDirectoryPicker() }),
+    }),
+
+    /**
+     * One folder's subfolders, for the add dialog to browse down to a project where no folder picker opens
+     * (a phone, a page on another computer). No path is the home folder; `match` narrows a folder too big
+     * for one listing. Names only (folder-browse.ts).
+     */
+    projectFolders: query({
+      input: z.object({ path: z.string().optional(), match: z.string().optional() }),
+      output: FolderListing,
+      handler: async ({ input }) => listFolder(input.path, listProjects(), undefined, input.match),
+    }),
+
+    /** The folders the add dialog offers first: where Claude Code and Codex recently ran, and repos beside the projects. */
+    projectFolderSuggestions: query({
+      output: z.array(FolderRow),
+      handler: async () => suggestFolders(listProjects()),
     }),
 
     /**

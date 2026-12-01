@@ -124,10 +124,9 @@ test("full-screen file links push readers and Escape restores the reader underne
       await page.setViewport({ width, height: 900 })
       await page.keyboard.press("Escape")
       await waitCount(0)
-      // The rail stands by itself only where the sidebar could stand beside it too (lib/threadPane.ts
-      // paneRailWanted, 1360px); narrower, the last file closing leaves the thread on its own.
-      if (width >= 1360) assert.equal(await page.$eval("[data-side-pane] > div", (el) => el.inert), false)
-      else assert.equal(await page.$("[data-side-pane]"), null)
+      // Full screen the rail stands at every width it has room at (lib/threadPane.ts paneRailWanted), so the
+      // last file closing leaves the rail, live again.
+      assert.equal(await page.$eval("[data-side-pane] > div", (el) => el.inert), false)
     }
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
     await page.click('[data-standalone-thread] [data-local-path$="/first.md"]')
@@ -246,12 +245,20 @@ test("full-screen file links open what Frizz can show and hand the rest to the s
     assert.equal(opened.length, 1, "neither the picture nor the text reached the opener")
 
     // An HTML page is text too, but the browser is its viewer: on this wide window, where text opens
-    // beside the thread as source, a linked page still goes to the opener (maintainer 2026-11-02).
+    // beside the thread as source, a linked page opens as a tab of THIS browser (maintainer 2026-11-02;
+    // until 2026-11-30 it went to the desktop opener, which hands it to the OS's default browser). The
+    // link is a real anchor, so the context menu's "Open link in new tab" and a ⌘-click work too.
+    assert.deepEqual(await page.$eval(link("options.html"), (a) => [a.tagName, a.getAttribute("target")]), ["A", "_blank"])
+    assert.match(await page.$eval(link("options.html"), (a) => a.getAttribute("href") ?? ""), /^\/_frizz\/(?:[^/]+\/)?local-file\?path=.*options\.html$/)
     await page.click(link("options.html"))
-    await page.waitForFunction(() => document.querySelectorAll("[data-file-viewer-slot]").length === 0)
-    const toBrowser = Date.now() + 10_000
-    while (opened.length < 2 && Date.now() < toBrowser) await new Promise((r) => setTimeout(r, 50))
-    assert.match(opened[1] ?? "", /\/options\.html$/)
+    const tab = await (await browser.waitForTarget((t) => t.url().includes("local-file") && t.url().includes("options.html"), { timeout: 10_000 })).page()
+    // The tab's own navigation passed the origin gate (it rendered), and its script ran in the sandbox:
+    // an opaque origin, no reach into the board's storage, and the board's RPC refused.
+    await tab!.waitForFunction(() => document.title.startsWith("origin="), { timeout: 10_000 })
+    assert.equal(await tab!.title(), "origin=null storage=blocked rpc=refused")
+    assert.equal(await tab!.$eval("p", (p) => p.textContent), "A worker's options page")
+    await tab!.close()
+    assert.equal(opened.length, 1, "the page did not reach the desktop opener")
     assert.equal((await state()).panels, 0, "and no source panel opened for it")
 
     // A browser that would DOWNLOAD a PDF (Chrome's "Download PDF files", or this shell as it really
@@ -260,7 +267,7 @@ test("full-screen file links open what Frizz can show and hand the rest to the s
     const toOpener = page.waitForRequest((r) => r.url().endsWith("/openLocalFile") && (r.postData() ?? "").includes("report.pdf"), { timeout: 10_000 })
     await page.click(link("report.pdf"))
     await toOpener
-    assert.match(opened[2] ?? "", /\/report\.pdf$/)
+    assert.match(opened[1] ?? "", /\/report\.pdf$/)
     assert.equal((await state()).panels, 0, "and opens no blank panel")
     await page.evaluate(pdfViewer, true)
 
@@ -290,13 +297,15 @@ test("full-screen file links open what Frizz can show and hand the rest to the s
     } finally {
       rmSync(downloads, { recursive: true, force: true })
     }
-    assert.equal(opened.length, 3, "nothing on the phone reached the desktop opener")
+    assert.equal(opened.length, 2, "nothing on the phone reached the desktop opener")
     assert.equal(await page.$$eval(".frizz-sheet-panel", (els) => els.length), 0, "and no reader opened for either")
-    // An HTML page on a phone opens as source in the reader: the desktop opener is the wrong machine,
-    // and the server serves a page only as a sandboxed download, never as a document to render.
+    // An HTML page on a phone opens as a tab too, rendered: the phone's own browser is its viewer.
     await page.click(link("options.html"))
-    await page.waitForFunction(() => document.querySelector(".frizz-sheet-panel")?.textContent?.includes("page source, shown only on a phone"))
-    assert.equal(opened.length, 3, "and the page did not reach the desktop opener either")
+    const phoneTab = await (await browser.waitForTarget((t) => t.url().includes("local-file") && t.url().includes("options.html"), { timeout: 10_000 })).page()
+    await phoneTab!.waitForFunction(() => document.title.startsWith("origin="), { timeout: 10_000 })
+    await phoneTab!.close()
+    assert.equal(opened.length, 2, "and the page did not reach the desktop opener either")
+    assert.equal(await page.$$eval(".frizz-sheet-panel", (els) => els.length), 0, "nor opened as source")
 
     await page.evaluate(async () => {
       const path = "/src/api/rpc.ts"; const { rpc } = await import(path)

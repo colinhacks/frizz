@@ -1,4 +1,4 @@
-import { shouldSubmitStagedEnter, type ComposerKeyboardEvent } from "./composerKeyboard.ts"
+import { isSubmitEnter, type ComposerKeyboardEvent } from "./composerKeyboard.ts"
 
 // ENTER PRESSES A DIALOG'S DEFAULT BUTTON, the white one, wherever the focus is in the dialog (maintainer
 // 2026-11-24, of "End this session?": "When this or any other popover is showing on the screen and I
@@ -47,7 +47,7 @@ export function ownsEnter(target: EnterTarget): boolean {
 /** Enter, ⌘/Ctrl-Enter: the keys that send everywhere else (lib/composerKeyboard). Not Shift or Option,
  *  not an IME confirmation, not a held key, not one something already answered. */
 export function isDefaultEnter(event: ComposerKeyboardEvent & { repeat?: boolean; defaultPrevented?: boolean }): boolean {
-  return !event.repeat && !event.defaultPrevented && shouldSubmitStagedEnter(event)
+  return !event.repeat && !event.defaultPrevented && isSubmitEnter(event)
 }
 
 export function enterTargetOf(element: Element): EnterTarget {

@@ -11,17 +11,13 @@ import type { BoardSnapshot, ThreadView, BoardMeta, BoardDelta, ThreadSlug } fro
 // patch), a client applying deltas in order reproduces server state exactly — no drift to accumulate;
 // the only failure a delta stream can suffer is a DROPPED delta, which the seq counter makes detectable.
 
+// Every board-level field, copied whole rather than listed (BoardMeta is the snapshot less its threads), so
+// a field the snapshot gains reaches an open page on its first change, not only on the next keyframe.
 function metaOf(b: BoardSnapshot): BoardMeta {
-  return {
-    projectDir: b.projectDir,
-    projectName: b.projectName,
-    projectLabel: b.projectLabel,
-    errors: b.errors,
-    warnings: b.warnings,
-    // Normalize undefined→[] so metaS serialization is stable (an absent vs empty errorItems never
-    // reads as a spurious meta change) and the structured repair list survives every delta.
-    errorItems: b.errorItems ?? [],
-  }
+  const { threads: _threads, ...meta } = b
+  // Normalize undefined→[] so metaS serialization is stable (an absent vs empty errorItems never
+  // reads as a spurious meta change) and the structured repair list survives every delta.
+  return { ...meta, errorItems: b.errorItems ?? [] }
 }
 
 // The shape the differ hands back — the payload of a `board-delta` event minus the type/bootId envelope.
@@ -156,14 +152,8 @@ export function applyBoardDelta(
       for (let i = 0; i < board.threads.length; i++) positions.set(board.threads[i].id, i)
     }
   }
-  if (delta.meta) {
-    board.projectDir = delta.meta.projectDir
-    board.projectName = delta.meta.projectName
-    board.projectLabel = delta.meta.projectLabel
-    board.errors = delta.meta.errors
-    board.warnings = delta.meta.warnings
-    board.errorItems = delta.meta.errorItems
-  }
+  // Whole, for the reason metaOf copies it whole.
+  if (delta.meta) Object.assign(board, delta.meta)
 }
 
 // Client seq-gap decision (pure, so it is unit-tested without a DOM). Given the last-applied seq

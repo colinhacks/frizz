@@ -29,10 +29,11 @@
 // FRIZZ_ACP_DAEMON. This process has no stdio (stdio:"ignore"); its only interface is the socket and
 // the on-disk record file.
 import { spawn } from "node:child_process"
-import { createServer, type Socket } from "node:net"
+import { createServer } from "node:net"
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { StringDecoder } from "node:string_decoder"
+import { createRelay } from "./daemon-relay.ts"
 import { sweepStaleSockets } from "./stale-socket-sweep.ts"
 import { socketPathOwnership } from "./socket-ownership.ts"
 import { selfProcessStart } from "./daemon-identity.ts"
@@ -111,10 +112,8 @@ function main(): void {
     windowsHide: true,
   }) as ReturnType<typeof spawn> & { stdin: NodeJS.WritableStream; stdout: NodeJS.ReadableStream; stderr: NodeJS.ReadableStream }
 
-  let client: Socket | null = null
-  let queuedLines: string[] = []
-  let queuedBytes = 0
-  let dropped = 0
+  // The runtime attached to this daemon, and what the agent says while none is (daemon-relay.ts).
+  const relay = createRelay({ maxLines: MAX_QUEUED_LINES, maxBytes: MAX_QUEUED_BYTES, evict: "newest", onDetach: () => armIdleExit() })
   let idleTimer: NodeJS.Timeout | null = null
   let published = false
   // Whether the socket PATH still leads to the socket this daemon bound — by inode, not by name, since
@@ -132,7 +131,7 @@ function main(): void {
   }
 
   const cleanup = (): void => {
-    try { client?.destroy() } catch {}
+    try { relay.attached()?.destroy() } catch {}
     // Both paths are DERIVED from (stateDir, sessionId), so a successor daemon owns the very same record
     // and socket names. Only ever remove what is still ours.
     const owner = recordOwner()
@@ -176,7 +175,7 @@ function main(): void {
   // it, and two strikes so one unlucky stat cannot end a turn.
   let unreachableStrikes = 0
   const checkReachable = (): void => {
-    if (client) { unreachableStrikes = 0; return }
+    if (relay.attached()) { unreachableStrikes = 0; return }
     const recorded = recordOwner() === process.pid
     if (recorded && socketPathIsOurs()) { unreachableStrikes = 0; return }
     if (++unreachableStrikes < REACHABILITY_STRIKES) return
@@ -185,12 +184,7 @@ function main(): void {
   }
 
   // ---- child -> client ----------------------------------------------------------------------------
-  const toClient = (line: string): void => {
-    if (client) { try { client.write(`${line}\n`); return } catch { /* fall through to queue */ } }
-    if (queuedLines.length >= MAX_QUEUED_LINES || queuedBytes >= MAX_QUEUED_BYTES) { dropped++; return }
-    queuedLines.push(line)
-    queuedBytes += Buffer.byteLength(line) + 1
-  }
+  const toClient = (line: string): void => { relay.send(line) }
   const control = (payload: Record<string, unknown>): string => JSON.stringify({ frizz: 1, ...payload })
 
   // ---- id bookkeeping -----------------------------------------------------------------------------
@@ -230,9 +224,7 @@ function main(): void {
     }
     // A request from the agent (session/request_permission): remembered until a client answers it, so a
     // client that died holding the card can be replaced by one that gets the request again (below).
-    if (message.id !== undefined && message.method !== undefined) {
-      pendingFromChild.set(String(message.id), { line, queued: client === null })
-    }
+    if (message.id !== undefined && message.method !== undefined) pendingFromChild.set(String(message.id), line)
     toClient(line)
   }
 
@@ -240,7 +232,9 @@ function main(): void {
   // delivered to a client that then died (a restart with a card open) would otherwise wait forever:
   // the daemon only replays what it QUEUED while detached, and this one was delivered. On attach, any
   // entry that is not already in the queue is sent again, so the new runtime raises the card afresh.
-  const pendingFromChild = new Map<string, { line: string; queued: boolean }>()
+  // The queue itself says which: a flag set beside it went stale the moment a line could queue with a
+  // client still set (one that is no longer `writable`), and sent that request twice.
+  const pendingFromChild = new Map<string, string>()
 
   // ---- client -> child ----------------------------------------------------------------------------
   const readClientLine = (line: string): void => {
@@ -292,41 +286,24 @@ function main(): void {
 
   const server = createServer((sock) => {
     // One client at a time: a new frizz generation supersedes the old one's socket outright.
-    if (client) { try { client.destroy() } catch {} }
-    client = sock
+    const superseded = relay.attached()
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null }
     sock.setNoDelay(true)
-    try {
-      sock.write(`${control({
-        hello: 1,
-        generation: config.generation,
-        childPid: child.pid,
-        droppedWhileDetached: dropped,
-        initialize: initializeResult,
-        acpSessionId,
-        outstanding: [...pendingFromClient].map(([daemonId, owner]) => ({ daemonId, method: owner.method })),
-      })}\n`)
-      // Flush everything the agent said while nobody was listening, in order, before live traffic —
-      // then re-send any agent request an earlier client took delivery of and never answered.
-      for (const line of queuedLines) sock.write(`${line}\n`)
-      for (const entry of pendingFromChild.values()) {
-        if (!entry.queued) sock.write(`${entry.line}\n`)
-        entry.queued = false
-      }
-    } catch {}
-    queuedLines = []
-    queuedBytes = 0
-    dropped = 0
+    // The hello, then everything the agent said while nobody was listening, in order, before live
+    // traffic; then any agent request an earlier client took delivery of and never answered.
+    relay.attach(sock, [control({
+      hello: 1,
+      generation: config.generation,
+      childPid: child.pid,
+      droppedWhileDetached: relay.dropped(),
+      initialize: initializeResult,
+      acpSessionId,
+      outstanding: [...pendingFromClient].map(([daemonId, owner]) => ({ daemonId, method: owner.method })),
+    })], (flushed) => [...pendingFromChild.values()].filter((line) => !flushed.includes(line)))
+    try { superseded?.destroy() } catch {}
     sock.on("data", lineReader((line) => {
       if (!sock.destroyed) readClientLine(line)
     }, () => sock.destroy()))
-    const drop = (): void => {
-      if (client !== sock) return
-      client = null
-      armIdleExit()
-    }
-    sock.on("close", drop)
-    sock.on("error", drop)
   })
 
   const sweepOwnFamily = (): void =>
@@ -349,19 +326,13 @@ function main(): void {
   child.stdout.on("data", lineReader(readChildLine, () => {
     // Losing a frame must not look like a lossless stream: detach without killing the agent, and let
     // the next hello report the drop.
-    dropped++
-    const lostClient = client
-    client = null
-    lostClient?.destroy()
-    armIdleExit()
+    relay.detach(1)?.destroy()
   }))
   // stderr is the agent's only debugging channel. Forward it to an attached client as a control frame
   // (the client's adapter presents it as the process's stderr); while detached it is discarded.
   child.stderr.on("data", (chunk: Buffer | string) => {
-    if (!client) return
     for (const line of String(chunk).split("\n")) {
-      if (!line.trim()) continue
-      try { client.write(`${control({ stderr: line.slice(0, 2_000) })}\n`) } catch {}
+      if (line.trim()) relay.sendIfAttached(control({ stderr: line.slice(0, 2_000) }))
     }
   })
   child.on("exit", (code, signal) => die(0, signal ? `agent-killed-${signal}` : `agent-exited-code-${code ?? "null"}`))

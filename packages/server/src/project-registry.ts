@@ -254,9 +254,29 @@ export function deriveSlug(
  */
 function canonicalPath(dir: string): string {
   try {
-    return realpathSync(dir)
+    // `.native`, which asks the OS: the JS realpath keeps whatever case it was handed, so on a
+    // case-insensitive disk `~/documents/app` and `~/Documents/app` were two paths for one folder.
+    return realpathSync.native(dir)
   } catch {
-    return dir
+    try {
+      return realpathSync(dir)
+    } catch {
+      return dir
+    }
+  }
+}
+
+/**
+ * Whether two paths are one directory, however each is spelled: the same device and inode. A filesystem
+ * that reports no inode (0) answers no, so two different folders are never taken for one.
+ */
+function sameDirectory(a: string, b: string): boolean {
+  try {
+    const x = statSync(a)
+    const y = statSync(b)
+    return x.ino !== 0 && x.dev === y.dev && x.ino === y.ino
+  } catch {
+    return false
   }
 }
 
@@ -280,7 +300,12 @@ export function registerProject(
   const byId = registry.projects.find((p) => p.id === input.id)
 
   if (byId) {
-    if (byId.path === input.dir) {
+    // The same folder under another spelling is the same project, not a copy of it: a path typed in the
+    // wrong case on a case-insensitive disk was taken for a copy, and the add that follows a `duplicate`
+    // wrote a fresh id into the original's own `.frizz/.id`, cutting it off from its threads
+    // (2026-11-30). The entry takes the spelling the disk uses.
+    if (byId.path === input.dir || sameDirectory(byId.path, input.dir)) {
+      byId.path = input.dir
       byId.lastOpenedAt = at
       writeRegistry(registry, home)
       return { entry: byId, action: "reopened" }
@@ -294,9 +319,11 @@ export function registerProject(
     return { entry: byId, action: "moved" }
   }
 
-  // A known path whose id changed — the directory was replaced. The file in the tree wins.
-  const byPath = registry.projects.find((p) => p.path === input.dir)
+  // A known path whose id changed — the directory was replaced. The file in the tree wins. Known under any
+  // spelling, so an entry written before paths were stored in the disk's own case is not listed twice.
+  const byPath = registry.projects.find((p) => p.path === input.dir) ?? registry.projects.find((p) => sameDirectory(p.path, input.dir))
   if (byPath) {
+    byPath.path = input.dir
     byPath.id = input.id
     byPath.lastOpenedAt = at
     writeRegistry(registry, home)
@@ -559,6 +586,16 @@ export function findByPathCached(path: string, home = homedir()): RegistryEntry 
   const entry = findByPath(path, home)
   byPathMemo.set(memoKey, { key, entry })
   return entry
+}
+
+/**
+ * What a project is called: the operator's rename, else its folder's name. The ONE rule, read by every
+ * surface that names a project (the grid's card, a tenant's Project, the board), because a rename in
+ * place changes only the registry: a copy of the name taken when a tenant opened kept the old one on
+ * the board until Frizz restarted (2026-11-30).
+ */
+export function registryDisplayName(entry: Pick<RegistryEntry, "name" | "path">): string {
+  return entry.name ?? (basename(entry.path) || entry.path)
 }
 
 export function findBySlug(slug: string, home = homedir()): RegistryEntry | undefined {

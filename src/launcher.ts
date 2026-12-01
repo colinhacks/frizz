@@ -346,7 +346,31 @@ export function prepareSandbox(env: NodeJS.ProcessEnv = process.env, realHome: s
   // lands on the dashboard. A sandbox is a board to try things in, so its project is made one here.
   writeProjectIdFile(project, randomUUID());
   process.chdir(project);
+  env[FRIZZ_SANDBOX_OWNER] = `${process.pid} ${home}`;
   return { home, project };
+}
+
+/**
+ * The launcher that made a sandbox, and its throwaway home: `<pid> <home>`, set by prepareSandbox.
+ *
+ * Both of the launcher's re-execs replace its image with execve, which keeps the pid, the cwd and the
+ * environment and loses everything else. Update & Restart rebuilds argv without `--sandbox`
+ * (durableReexecArgs), so its successor forgot the sandbox, and the exit hook went with the old image:
+ * the throwaway home outlived the launch. `--dev` re-execs with the same argv, so its successor read
+ * `--sandbox` again and made a second home, with the first left behind. The environment is the one
+ * thing both carry, and the pid is what tells the launcher apart from its children: the server child
+ * and every worker inherit this variable along with HOME, and none of them may delete that home.
+ */
+export const FRIZZ_SANDBOX_OWNER = "FRIZZ_SANDBOX_OWNER";
+
+/** The sandbox this same process made under an earlier image, or null when it made none. */
+export function adoptSandbox(env: NodeJS.ProcessEnv = process.env, pid: number = process.pid): { home: string } | null {
+  const owner = env[FRIZZ_SANDBOX_OWNER];
+  const space = owner?.indexOf(" ") ?? -1;
+  if (!owner || space < 0 || owner.slice(0, space) !== String(pid)) return null;
+  const home = owner.slice(space + 1);
+  // prepareSandbox moved HOME there, and nothing since moves it back; a home that is not ours is not adopted.
+  return env.HOME === home ? { home } : null;
 }
 
 /**
@@ -1112,6 +1136,9 @@ export interface WaitForWorkspaceOptions {
    */
   stateDir?: string;
   hardTimeoutMs?: number;
+  /** The clock and the pause between looks, for a test to drive the deadlines without the real clock. */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -1131,33 +1158,36 @@ export async function waitForWorkspace(
   timeoutMs = LAUNCH_TIMEOUT_MS,
   options: WaitForWorkspaceOptions = {}
 ): Promise<FrizzHealth> {
-  const started = Date.now();
+  const clock = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms: number) => delay(ms));
+  const started = clock();
   // Moved out by every moment the boot spends downloading a runtime: a first boot on a slow connection
   // fetches several hundred MB, and giving up on it exited the launcher mid-download (2026-11-15).
   let hardDeadline = started + (options.hardTimeoutMs ?? LAUNCH_HARD_TIMEOUT_MS);
   let stallDeadline = started + timeoutMs;
   let lastStep = -1;
   let lastPhase: string | undefined;
-  let lastCheck = started;
+  let lastLook = started;
   let downloading = false;
   for (;;) {
     const health = await probeFrizz(port, expected);
     if (health) return health;
-    if (downloading) hardDeadline += Date.now() - lastCheck;
-    lastCheck = Date.now();
-    if (options.stateDir) {
-      const progress = readBootProgress(options.stateDir);
-      const live = progress && pidIsAlive(progress.pid) ? progress : null;
-      downloading = bootIsDownloading(live);
-      // Only a live publisher's ADVANCING counter buys patience. A leftover file from a dead boot has
-      // no live pid; a stuck one stops advancing. Either way the stall window closes on schedule.
-      if (live && live.step > lastStep) {
-        lastStep = live.step;
-        lastPhase = live.phase;
-        stallDeadline = Date.now() + timeoutMs;
-      }
+    const progress = options.stateDir ? readBootProgress(options.stateDir) : null;
+    const live = progress && pidIsAlive(progress.pid) ? progress : null;
+    // One reading per look, taken after everything the look does: the time since a look that saw a
+    // download is credited before the deadlines are checked, so no stall in between counts against
+    // the hard cap. Time before the first look that sees a download is not credited.
+    const now = clock();
+    if (downloading) hardDeadline += now - lastLook;
+    lastLook = now;
+    downloading = bootIsDownloading(live);
+    // Only a live publisher's ADVANCING counter buys patience. A leftover file from a dead boot has
+    // no live pid; a stuck one stops advancing. Either way the stall window closes on schedule.
+    if (live && live.step > lastStep) {
+      lastStep = live.step;
+      lastPhase = live.phase;
+      stallDeadline = now + timeoutMs;
     }
-    const now = Date.now();
     if (now >= stallDeadline || now >= hardDeadline) {
       const waited = Math.ceil((now - started) / 1000);
       throw new Error(
@@ -1166,7 +1196,7 @@ export async function waitForWorkspace(
           : `Frizz did not become healthy on port ${port} within ${waited}s`
       );
     }
-    await delay(150);
+    await sleep(150);
   }
 }
 

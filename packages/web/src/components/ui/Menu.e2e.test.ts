@@ -7,13 +7,13 @@ import test from "node:test"
 // the snooze menu in its header; _DRAWER_SLUG is a SNOOZED thread, opened as a modal thread drawer over a
 // status list. A desktop board opens EVERY thread in its pane and never a drawer (store.paneEnabled,
 // since 2026-11-09), so the drawer comes from the one board view that has no pane: a status list,
-// `/status/<status>?thread=<slug>`. At 800px and below that drawer is modal (useNarrowDrawer).
+// `/status/<status>?thread=<slug>`. Below 800px that drawer is modal (useNarrowDrawer).
 //
 // Recipe. The URL is the stack's project board (its json line's "url"), not the bare origin, which is
 // the project grid and has no board. seed-overlay-e2e.mjs seeds the snoozed drawer thread; the queued
-// one is the same row unsnoozed under another slug and session. Keep the project rail off (a fresh
-// stack's default; projectSwitch.e2e turns it on): the rail covers the bottom-left corner where the
-// outside-click probe sits, so the probe never receives the click.
+// one is the same row unsnoozed under another slug and session. The outside-click probe sits in the
+// bottom-RIGHT corner: the project rail (on by default since 2026-11-30) covers the bottom-left one, and
+// a probe there never receives the click.
 //   nub scripts/adhoc-stack.mjs --port=45790 --project=/abs/throwaway-repo > /tmp/stack.log 2>&1 &
 //   nub scripts/seed-overlay-e2e.mjs --home=<home> --cwd=/abs/throwaway-repo
 //   D=$(ls -d <home>/.claude/projects/*); S=0ae7e2e0-0000-4000-8000-00000000000
@@ -94,7 +94,7 @@ test("Snooze menu stays non-modal and preserves anchored menu interactions", {
       target.id = "menu-outside-probe"
       target.textContent = "outside probe"
       target.style.position = "fixed"
-      target.style.left = "0"
+      target.style.right = "0"
       target.style.bottom = "0"
       target.addEventListener("click", () => target.dataset.clicked = "true")
       document.body.append(target)

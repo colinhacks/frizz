@@ -116,6 +116,8 @@ test("a rest with no fence is told how to sign off, and the text names all three
     assert.match(h.delivered[0], /status: working/)
     for (const word of ["working", "watching", "needs_input"]) assert.match(h.delivered[0], new RegExp(`- \`${word}\` — `))
     assert.match(h.delivered[0], /`working` and `watching` owe NO write-up/)
+    assert.match(h.delivered[0], /Routine progress while your\s+own sub-agents or shells keep working is `working`, not `needs_input`\./)
+    assert.doesNotMatch(h.delivered[0], /If you wrote ANY\s+words for the human at this rest, it is `needs_input`/)
     assert.match(SIGNOFF_NUDGE_MESSAGE, /shells: \[<the id your runtime gave you>\]/)
     assert.match(SIGNOFF_NUDGE_MESSAGE, /prs: \[owner\/repo#123\]/)
     assert.doesNotMatch(SIGNOFF_NUDGE_MESSAGE, /needs_input|status:/, "a pre-cut worker is not taught a key its contract never had")

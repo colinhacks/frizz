@@ -54,14 +54,16 @@ test("a hashed asset is immutable; the shell that names it is not", async () => 
 // On Windows the platform `normalize` turns "/" into "\", which missed the root test, resolved the
 // URL to the dist directory itself, and answered "not found" — while every other route worked, so
 // only the grid was broken and only there (2026-09-09).
-test("no document can be framed, a revalidated one included", async () => {
+test("no document can be framed, or keep a handle on a board it opened, a revalidated one included", async () => {
   const shell = await fetch(`${origin}/`)
   assert.equal(shell.headers.get("x-frame-options"), "DENY")
   assert.match(shell.headers.get("content-security-policy") ?? "", /^frame-ancestors 'none';/)
+  assert.equal(shell.headers.get("cross-origin-opener-policy"), "same-origin")
   const again = await fetch(`${origin}/`, { headers: { "if-none-match": shell.headers.get("etag")! } })
   assert.equal(again.status, 304)
   assert.equal(again.headers.get("x-frame-options"), "DENY")
   assert.match(again.headers.get("content-security-policy") ?? "", /^frame-ancestors 'none';/)
+  assert.equal(again.headers.get("cross-origin-opener-policy"), "same-origin")
   // An asset is not a document: nothing runs in it, and it only refuses to be framed.
   const asset = await fetch(`${origin}/assets/index-AAAA.js`)
   assert.equal(asset.headers.get("content-security-policy"), "frame-ancestors 'none'")

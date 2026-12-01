@@ -28,6 +28,23 @@ const PREPARE_VIEW = {
   ],
 }
 
+// ?building is frizz-dev's source build in the same place (server/src/boot-view.ts, a `build` input):
+// each finished step with the time it took, and the running one counted up on this page's clock from
+// its `elapsedMs` (BootProgress.tsx useTickingSteps). Pair it with ?versionless, as frizz-dev names none.
+const BUILD_VIEW = {
+  kind: "prepare",
+  title: "Building the update",
+  elapsedMs: 6_200,
+  openNow: false,
+  steps: [
+    { key: "capture", label: "Copying the source", state: "done", note: "700ms" },
+    { key: "typecheck", label: "Type-checking", state: "live", note: "5s", elapsedMs: 5_500 },
+    { key: "web", label: "Building the web UI", state: "done", note: "2s" },
+    { key: "runtime", label: "Building the server", state: "done", note: "800ms" },
+    { key: "finalize", label: "Finishing the build", state: "todo" },
+  ],
+}
+
 // The restart overlay's checklist in each state the launcher reports (server/src/boot-view.ts).
 const stop = { key: "stop", label: "Stopped", version: "0.4.2", state: "done", note: "900ms" } as const
 const claudeReady = { key: "claude", label: "Claude Code", version: "2.1.325", state: "done", note: "on this Mac" } as const
@@ -65,7 +82,8 @@ window.fetch = async (input, init) => {
       : { updateAvailable: !params.has("current"), ...versions }
     // ?launcher adds a newer launcher than the one running, in whichever state the rest of the query asks for.
     const launcher = params.has("launcher") ? { launcherUpdate: "0.13.2" } : {}
-    const preparing = params.has("preparing") ? { prepareProgress: true, preparing: true, progress: PREPARE_VIEW } : {}
+    const progress = params.has("building") ? BUILD_VIEW : params.has("preparing") ? PREPARE_VIEW : undefined
+    const preparing = progress ? { prepareProgress: true, preparing: true, progress } : {}
     return new Response(JSON.stringify({ protocol: 1, state: "ready", updateRestart: true, ...offer, ...launcher, ...preparing }), {
       headers: { "content-type": "application/json" },
     })

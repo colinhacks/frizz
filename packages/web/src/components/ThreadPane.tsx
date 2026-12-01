@@ -13,7 +13,7 @@ import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { prefs } from "../lib/prefs.ts"
 import { ProjectScope } from "../lib/projectScope.tsx"
-import { SPLIT_MIN_PX } from "../lib/sheet.ts"
+import { SPLIT_QUERY } from "../lib/breakpoints.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
@@ -29,6 +29,8 @@ import { ThreadPageZone } from "./ThreadPageZone.tsx"
 import { LastActive } from "./LastActive.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
+import { matchesShortcut, shortcutHint, targetOwnsKeys } from "../lib/shortcuts.ts"
+import { useShortcutContext } from "../lib/shortcutContext.ts"
 
 // THE ONE-THREAD PANE (see lib/threadPane.ts): the board as a sidebar and one thread at full
 // height. The thread is the same ThreadView the drawer and /full draw; everything a queue card did about
@@ -43,7 +45,7 @@ import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 // that cap (maintainer 2026-11-18, closing colinhacks/frizz#77, which let the thread fill the row: "There is
 // no value in having the pane be that wide"), so nothing below changes with it: these are the sidebar's
 // minimums, and 300 + the thread's 720 + the rail's 340 is the 1360 the three columns start at at every
-// setting (PANE_WIDE_MIN_PX). Its 16px insets are the peek's, so the two read alike.
+// setting (lib/breakpoints.ts WIDE_MIN_PX). Its 16px insets are the peek's, so the two read alike.
 const WIDE_SIDEBAR_PX = 300
 const NARROW_SIDEBAR_PX = 272
 
@@ -87,7 +89,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   // arrived, then took it away.
   const folded = proto.folded && (slug !== null || snap.routeThreadSlug !== null)
   const threeColumns = wide && !folded
-  const railShown = threeColumns && paneRailWanted(proto.artifacts, wide)
+  const railShown = threeColumns && paneRailWanted(proto.artifacts, wide, false)
   // A file wants more room than the rail's 340, so while one is open the thread and the file take the page
   // (PaneThread) and the sidebar gives up what they need of it: the file gets the thread's width before the
   // sidebar stands above its minimum.
@@ -103,29 +105,47 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
     : `0 0 clamp(${sidebarMin}px, calc(100% - ${threadFloor} - ${railPx}px), ${PANE_SIDEBAR_MAX_PX}px)`
   const [peek, setPeek] = useState(false)
   if (!folded && peek) setPeek(false)
+  // The peek's slide is for the pointer at the edge, not for the fold: the sidebar is one element across
+  // full screen, so with the slide on from the start, folding played it as the docked column left, a second
+  // exit beside the fold's own view transition. It comes on once the folded sidebar has painted hidden.
+  const [peekSlides, setPeekSlides] = useState(false)
+  if (!folded && peekSlides) setPeekSlides(false)
+  useEffect(() => {
+    if (!folded) return
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => setPeekSlides(true))
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [folded])
   // The sidebar keeps 12px clear above and below what it centres (a board's 52px top was the line the first
   // queue card opened on), the Console's as a project's.
   const boardTop = "[&>aside]:!py-3"
 
+  // The chords are lib/shortcuts.ts's entries, which the "?" sheet lists and the full-screen doors' tooltips
+  // name; the conditions around them (a field, an overlay) are this handler's own.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "\\" && (e.metaKey || e.ctrlKey)) {
+      if (matchesShortcut(e, "fullScreen")) {
         e.preventDefault()
         setPaneFolded(!paneProto.folded)
         return
       }
-      if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      const step = matchesShortcut(e, "queueNext") ? 1 : matchesShortcut(e, "queuePrevious") ? -1 : 0
+      // ⌥↑/⌥↓ step from anywhere, a text field included, unless something took the key first: a focused
+      // rail square, or a pinned row, moves itself on the same chord (ProjectRail.tsx, Sidebar.tsx), and
+      // until 2026-11-30 the pane stepped as well, under the square being moved.
+      if (step !== 0 && e.altKey) {
+        if (e.defaultPrevented) return
         e.preventDefault()
-        stepPane(e.key === "ArrowDown" ? 1 : -1)
+        stepPane(step)
         return
       }
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
-      if (store.drawers.length > 0 || store.showPalette || store.showSettings || store.showNewThread) return
+      if (store.drawers.length > 0 || store.showPalette || store.showSettings || store.showNewThread || store.showShortcuts) return
       const target = e.target
-      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='menu'], [role='dialog']")) return
-      if (e.key === "j") stepPane(1)
-      else if (e.key === "k") stepPane(-1)
-      else if (e.key === "Enter" && !store.paneSlug && !(target instanceof HTMLButtonElement)) openFirstQueued()
+      if (targetOwnsKeys(target)) return
+      if (step !== 0) stepPane(step)
+      else if (matchesShortcut(e, "openFirst") && !store.paneSlug && !(target instanceof HTMLButtonElement)) openFirstQueued()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -142,34 +162,41 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
       data-pane-layout={folded ? "folded" : wide ? "wide" : "narrow"}
       className={`flex h-dvh w-full overflow-hidden ${folded || fileBeside ? "" : "justify-center"}`}
     >
-      {/* The sidebar never unmounts across the wide line: the same docked column at every width. Full
-          screen it waits off the left edge, and a pointer at that edge peeks it over the thread. */}
-      {!folded ? (
+      {/* The sidebar never unmounts: not across the wide line, where it is the same docked column at every
+          width, and not across full screen, where the same element waits off the left edge and a pointer
+          at that edge peeks it over the thread. Swapping it for another element there remounted the whole
+          sidebar on every fold, and it came back scrolled to its top with the open thread's row out of
+          view. The edge strip is the only thing full screen adds, in a slot of its own.
+
+          The edge is the project rail's right side while the rail stands (`--rail-inset`, ProjectRail.tsx):
+          at the window's own edge the rail covered the strip, and the peek could not be reached. A pointer
+          that crosses the strip on its way OUT of the rail is going to the page, not reaching for the
+          sidebar, so only one arriving from the page side opens it. */}
+      {folded ? (
         <div
-          data-pane-sidebar
-          className={`h-full px-4 [view-transition-name:pane-sidebar] [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`}
-          style={{ flex: sidebarFlex, minWidth: sidebarMin, maxWidth: PANE_SIDEBAR_MAX_PX }}
-        >
-          {sidebar}
-        </div>
-      ) : (
-        <>
-          <div
-            aria-hidden="true"
-            data-pane-edge
-            onMouseEnter={() => setPeek(true)}
-            className="fixed inset-y-0 left-0 z-20 w-2"
-          />
-          <div
-            data-pane-sidebar-peek={peek ? "" : undefined}
-            inert={peek ? undefined : true}
-            onMouseLeave={() => setPeek(false)}
-            className={`fixed left-0 top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl transition-[translate,opacity] duration-150 ease-out ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`}
-          >
-            {sidebar}
-          </div>
-        </>
-      )}
+          aria-hidden="true"
+          data-pane-edge
+          onMouseEnter={(e) => {
+            if (e.relatedTarget instanceof Element && e.relatedTarget.closest("[data-project-rail]")) return
+            setPeek(true)
+          }}
+          className="fixed inset-y-0 left-[var(--rail-inset,0px)] z-20 w-2"
+        />
+      ) : null}
+      <div
+        data-pane-sidebar={folded ? undefined : ""}
+        data-pane-sidebar-peek={folded && peek ? "" : undefined}
+        inert={folded && !peek ? true : undefined}
+        onMouseLeave={folded ? () => setPeek(false) : undefined}
+        className={
+          folded
+            ? `fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl ${peekSlides ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
+            : `h-full px-4 [view-transition-name:pane-sidebar] [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`
+        }
+        style={folded ? undefined : { flex: sidebarFlex, minWidth: sidebarMin, maxWidth: PANE_SIDEBAR_MAX_PX }}
+      >
+        {sidebar}
+      </div>
       <main
         id="workpane"
         className="h-full min-w-0"
@@ -197,9 +224,10 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
   const queryClient = useQueryClient()
   const threeColumns = wide && !folded
   // The rail has room beside the thread full screen (from the split width up, as on /full) and in the three
-  // columns, and stands there when the reader wants it (lib/threadPane.ts paneRailWanted).
+  // columns, and stands there when the reader wants it: full screen, unless they put it away
+  // (lib/threadPane.ts paneRailWanted).
   const railRoom = folded || threeColumns
-  const railWanted = paneRailWanted(artifacts, wide)
+  const railWanted = paneRailWanted(artifacts, wide, folded)
   const railBeside = railRoom && railWanted
   // A file is asked for, so it opens beside the thread with the rail put away too, over nothing.
   const sidePane = railRoom && (railWanted || snap.filePanels.length > 0)
@@ -246,7 +274,7 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
   // the window past the wide line unfolded takes the room away, and an open file with it.
   useEffect(() => {
     if (!railRoom) return
-    const split = window.matchMedia?.(`(min-width: ${SPLIT_MIN_PX}px)`)
+    const split = window.matchMedia?.(SPLIT_QUERY)
     if (!split) return
     const apply = () => { store.splitFileViewer = split.matches }
     apply()
@@ -297,7 +325,7 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
             threeColumns
               // The Thread width setting's cap, which `main` holds room for beside the rail once the window
               // has it, and gives way below that: to the 720 every setting keeps at 1360, and under it only
-              // to the opt-in project rail, whose 57px the 1360 does not count.
+              // to the project rail, whose 57px the 1360 does not count.
               ? fileBeside ? "w-[var(--full-thread)] shrink-0" : "shrink"
               : folded
                 ? sidePane ? "w-[var(--full-thread-narrow)] shrink-0 split:w-[var(--full-thread)]" : "w-[var(--full-thread-narrow)] shrink-0"
@@ -355,9 +383,11 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
 // of the column beside it. The left one is the header's full-screen door by another name.
 function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hidden: boolean; onToggle: () => void }) {
   const label = `${hidden ? "Show" : "Hide"} ${side === "left" ? "sidebar" : "artifacts"}`
+  // The left one is ⌘\ by another name (PaneLayout's handler), and says so.
+  const keys = useShortcutContext()
   const Icon = side === "left" ? (hidden ? PanelLeftOpen : PanelLeftClose) : (hidden ? PanelRightOpen : PanelRightClose)
   return (
-    <Tooltip label={label} side={side}>
+    <Tooltip label={label} side={side} shortcut={side === "left" ? shortcutHint("fullScreen", keys) : null}>
       <button
         type="button"
         data-pane-edge-toggle={side}
