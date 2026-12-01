@@ -29,18 +29,19 @@ const HELD_ROW = 1
  * never seen. A card of three placeholder rows plays it: a fingertip holds the middle row, the row darkens
  * under it, and a pin lands on it.
  *
- * IT PLAYS ONLY FOR A REASON, by the Queue aurora's rule (QueueAurora, 2026-12-01): when the page loads
- * onto the Pinned tab, and when the shelf empties while the tab is open (`emptiedHere`, the last thread
- * unpinned). Any other mount, a return from another tab or from a thread's own page, draws the last frame
- * already settled, the pin in place: playing it again built up to a change that had not happened. The
+ * IT PLAYS ONLY FOR A REASON (2026-12-01): when the page loads onto the Pinned tab, and when the shelf
+ * empties while the tab is open (`emptiedHere`, the last thread unpinned). Any other mount, a return from
+ * another tab or from a thread's own page, draws the last frame already settled, the pin in place: it
+ * played on every visit for an hour, and building up to a change that had not happened read as noise. The
  * settled frame still shows the gesture's outcome, which is what a returning reader needs. Reduced motion
  * draws that frame too, and fades the words in when it would have played. The motion is styles.css § The
- * phone's empty Pinned tab.
+ * phone's empty Pinned tab. (The phone Queue's empty state proposed in colinhacks/frizz#127 follows the
+ * same rule.)
  *
- * THE HEADING IS SET LIKE THE QUEUE'S "All clear" (QueueAurora), so the two empty tabs read as one family,
- * and the block stands where the board's loader does (the 96px lift every empty band takes). The Queue's
- * aurora stays the louder of the two: a shelf that is empty is mostly a first visit, a queue that is empty
- * is the goal. The words are the Console's too: its Pinned tab is the same list across every project.
+ * THE HEADING IS 19px at weight 650, a step above the rows' 15.5px titles, so it reads as the tab's one
+ * statement rather than another row; the help line under it is the 15px muted every empty band uses. It stands
+ * where the board's loader does (the 96px lift every empty band takes). The words are the Console's too:
+ * its Pinned tab is the same list across every project.
  */
 export function PinnedEmpty({ emptiedHere = false }: {
   /** The tab was showing pinned rows a moment ago, and the last one just left. */

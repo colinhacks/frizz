@@ -870,9 +870,9 @@ a[href] {
 
 /* THE PHONE'S EMPTY PINNED TAB (PinnedEmpty.tsx). WITHOUT `data-pinned-entrance` the card is drawn settled:
    the pin on the middle row and that row's title inked like a real one. That is every return to the tab,
-   by the Queue aurora's rule. WITH it, the entrance plays once and fills `both`, so it ends on that same
-   frame: the card and the words come into focus the way "All clear" does over the empty queue (a 10px
-   rise, a slight growth and a blur that clears), then from 0.45s, over 2.4s, a fingertip lands on the
+   when it is not an arrival (PinnedEmpty's header has the rule). WITH it, the entrance plays once and fills
+   `both`, so it ends on that same frame: the card and the words come into focus (a 10px rise, a slight
+   growth and a blur that clears), then from 0.45s, over 2.4s, a fingertip lands on the
    middle row and presses (14–46%), the row darkens under it, and the pin springs onto the row (44–58%) as
    the fingertip lifts. Reduced motion keeps the settled frame and fades the words in. */
 /* The placeholder rows' ink: the muted ink thinned in place, NOT the `muted-20`/`muted-15` tokens, which
