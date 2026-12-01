@@ -12,7 +12,7 @@ import test from "node:test"
 const url = process.env.FRIZZ_MOBILE_THREAD_BACK_E2E_URL
 const recordingDir = process.env.FRIZZ_MOBILE_THREAD_BACK_RECORD_DIR
 
-test("mobile thread Back returns direct/reloaded links to their project and pops live navigation", { skip: !url, timeout: 120_000 }, async () => {
+test("mobile thread Back returns direct/reloaded links to their project and pops live navigation", { skip: !url, timeout: 240_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -142,6 +142,79 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     assert.equal(await historyLength(), lateralLength, "← popped back to the first thread; it pushed nothing")
     await backToBoard()
     assert.equal(await historyLength(), lateralLength)
+    await backLeavesFrizz()
+
+    // THE SAME MOVE FROM A LAYER OVER THE THREAD — a reader, a reader over a reader, the actions sheet. Each
+    // pushed an entry of its own, and the second thread's was pushed on top before the layer could take it
+    // off. A Back that stopped on one did nothing visible, whichever Back it was: the browser's own (an
+    // edge swipe, Android's button) as much as the ←. See lib/backDismiss `stepOffStaleLayerEntries`.
+    const click = (html: string) => page.evaluate(html => {
+      const host = document.createElement("div")
+      host.innerHTML = html
+      const el = host.firstElementChild as HTMLElement
+      document.querySelector("[data-mobile-thread-back]")!.closest("[role='dialog']")!.append(el)
+      el.click()
+      el.remove()
+    }, html)
+    const entry = () => page.evaluate(() => (history.state as { frizzLayer?: number } | null)?.frizzLayer)
+    const opensLayer = async (open: () => Promise<void>) => {
+      const before = await entry()
+      await open()
+      await page.waitForFunction(before => (history.state?.frizzLayer ?? 0) > (before ?? 0), {}, before)
+    }
+    const reader = (name: string) => opensLayer(() => click(`<button data-local-path="/tmp/${name}.md">${name}</button>`))
+    const sheet = () => opensLayer(() => page.click("[data-mobile-thread-more]"))
+    const layers: [string, (() => Promise<void>)[]][] = [
+      ["a reader", [() => reader("one")]],
+      ["a reader over a reader", [() => reader("one"), () => reader("two")]],
+      ["the actions sheet", [sheet]],
+    ]
+    const toFirstThread = async (how: string) => {
+      await waitForThread()
+      await page.waitForFunction(() => !history.state?.frizzLayer, { timeout: 5_000 })
+        .catch(() => assert.fail(`${how}: Back stopped on a layer's entry`))
+    }
+    for (const [how, opens] of layers) {
+      await page.goto(outside)
+      await page.goto(url!, { waitUntil: "networkidle2" })
+      await openFromBoard()
+      for (const open of opens) await open()
+      await click(`<a href="${boardPath}/thread/done-thread">the done thread</a>`)
+      await waitForThread("done-thread")
+      await page.goBack()
+      await toFirstThread(how)
+      // Forward passes the layer's entry too, onto the thread it went to.
+      await page.goForward()
+      await waitForThread("done-thread")
+      await page.click("[data-mobile-thread-back]")
+      await toFirstThread(`${how}, by the ←`)
+      await backToBoard()
+      await backLeavesFrizz()
+    }
+
+    // Back closes a reader, and Forward returns to its entry with no reader to own it. The page stays on
+    // the thread's own, so the next ← leaves it.
+    await page.goto(url!, { waitUntil: "networkidle2" })
+    await openFromBoard()
+    await reader("one")
+    await page.goBack()
+    await page.waitForFunction(() => !history.state?.frizzLayer)
+    await page.evaluate(() => history.forward())
+    await toFirstThread("Forward onto a closed reader")
+    await backToBoard()
+    await backLeavesFrizz()
+
+    // A cold link's thread: its ← replaces the thread's OWN entry with the board, never the reader's over
+    // it, which would leave the thread under the board for the next Back to reopen.
+    await page.goto(outside)
+    await page.goto(threadUrl, { waitUntil: "networkidle2" })
+    await waitForThread()
+    await reader("one")
+    await click(`<a href="${boardPath}/thread/done-thread">the done thread</a>`)
+    await waitForThread("done-thread")
+    await page.goBack()
+    await toFirstThread("a cold link")
+    await backToBoard()
     await backLeavesFrizz()
 
     assert.deepEqual(errors, [])
