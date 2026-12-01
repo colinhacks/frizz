@@ -6,6 +6,7 @@ import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { CONSOLE_SCOPE, hasAllProjects, type PhoneScope } from "../lib/phoneScope.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { prefersReducedMotion } from "../lib/sheet.ts"
+import { HEADER_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { InlineFolderBrowser, useAddProject, type AddProject } from "./AddProjectDialog.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
@@ -64,9 +65,6 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
   const add = useAddProject({ inline: true })
   const browsing = add?.browsing ?? false
   const panes = usePaneSwap(browsing ? "browser" : "projects")
-  const open = projects.filter((p) => !p.stale)
-  // Home alone is what a new machine has (server ensureHomeProject): say what the add row is for.
-  const homeOnly = add !== null && open.length > 0 && open.every((p) => p.builtin === "home")
   const pane = (name: Pane, body: ReactNode) => {
     const role = panes.current === name ? "current" : panes.leaving === name ? "leaving" : null
     if (!role) return null
@@ -117,7 +115,6 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
               />
             ))}
           </ul>
-          {homeOnly ? <HomeOnlyNote /> : null}
           </>
         ))}
         {add ? pane("browser", <InlineFolderBrowser onClose={add.stop} stickyTop={UNDER_ADD_ROW} />) : null}
@@ -131,14 +128,11 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
 type Pane = "projects" | "browser"
 
 // WHILE THE BROWSER IS OPEN, ONLY ITS FOLDERS SCROLL (2026-12-01). The add row sticks under the page's
-// header (the board's and the Projects page's alike: a 56px row, its hairline, the status bar's inset; MobileBoard
-// HEADER_PX), and the browser's field, way back and add row stick under it, so the way out and the field stay
-// in reach however far down a folder goes.
-const UNDER_HEADER_PX = 56 + 1
+// header (the board's and the Projects page's alike: lib/phoneHeader.ts), and the browser's field, way back
+// and add row stick under it, so the way out and the field stay in reach however far down a folder goes.
 /** The add row's height, its `min-h-[62px]` (border-box, so its hairline is inside it). */
 const ADD_ROW_PX = 62
-const UNDER_HEADER = `calc(${UNDER_HEADER_PX}px + env(safe-area-inset-top))`
-const UNDER_ADD_ROW = `calc(${UNDER_HEADER_PX + ADD_ROW_PX}px + env(safe-area-inset-top))`
+const UNDER_ADD_ROW = `calc(${HEADER_PX + ADD_ROW_PX}px + env(safe-area-inset-top))`
 
 /** Longest a swap's animations run (styles.css frizz-list-pane-in: 90ms delay + 260ms), and some slack. */
 const PANE_SWAP_MS = 400
@@ -179,24 +173,6 @@ function usePaneSwap(pane: Pane): { current: Pane; leaving: Pane | null; arrivin
     left: () => setLeaving(null),
     arrived: () => setArriving(false),
   }
-}
-
-/**
- * Under a list of Home alone: what Home is, and what adding gets. A new machine's list is that (Home is
- * registered at boot and cannot be deleted), so this is the first-run explanation, and it goes once a second
- * project is there.
- */
-function HomeOnlyNote() {
-  return (
-    <div data-mobile-home-only className="px-[18px] pt-4 text-[14px] leading-[20px] text-muted">
-      <p className="m-0">Home is your home folder, for threads that don't belong to a repository. Add a project to give a repository a board of its own.</p>
-      <p className="m-0 mt-2.5">
-        Or run{" "}
-        <code className="rounded border border-border bg-panel px-1.5 py-0.5 font-mono text-[12.5px] text-fg">npx frizz</code>{" "}
-        in a folder on the computer running Frizz.
-      </p>
-    </div>
-  )
 }
 
 /**

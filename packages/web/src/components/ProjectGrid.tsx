@@ -36,6 +36,7 @@ import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRai
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
+import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -414,7 +415,7 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
   return (
     <div data-mobile-projects-page className="min-h-dvh bg-bg">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]">
-        <div className="flex h-[56px] items-center pl-[18px] pr-[5px]">
+        <div className="flex items-center pl-[18px] pr-[5px]" style={{ height: HEADER_ROW_PX }}>
           <h1 className="m-0 min-w-0 flex-1 truncate text-[16.5px] font-semibold tracking-[-0.01em] text-fg">Projects</h1>
           <button
             aria-label="Settings"

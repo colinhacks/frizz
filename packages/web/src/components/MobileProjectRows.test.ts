@@ -79,13 +79,3 @@ test("no row in the list offers the browser's long-press menu", () => {
   const console = html.match(/<a[^>]*data-mobile-console-row[^>]*>/)?.[0] ?? ""
   assert.match(console, /\[-webkit-touch-callout:none\]/, "All projects draws no callout of its own")
 })
-
-// HOME ALONE IS A NEW MACHINE'S LIST (the server registers it at boot, and it cannot be deleted), so that list
-// says what Home is and what adding gets. A second project, or a session that cannot add, says nothing.
-test("a list of Home alone says what Home is for, and goes quiet once there is more", () => {
-  const home = { ...project("home"), name: "Home", path: "/Users/me", builtin: "home" } as ProjectCard
-  assert.match(render([home]), /data-mobile-home-only/)
-  assert.match(render([home]), /npx frizz/)
-  assert.doesNotMatch(render([home, project("zod")]), /data-mobile-home-only/)
-  assert.doesNotMatch(render([home], { remoteAccess: "read-and-answer", remoteHost: "colin's Mac" }), /data-mobile-home-only/)
-})

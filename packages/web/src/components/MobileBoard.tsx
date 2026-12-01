@@ -8,6 +8,7 @@ import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
+import { HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { sectionThreads, sessionIndicatorKind } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
@@ -455,12 +456,9 @@ const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[
 // its bottom by the same sum, so its last row scrolls clear of the bar.
 const BAR_SLOTS_PX = 49
 const BAR_PX = BAR_SLOTS_PX + 1
-// THE HEADER'S MEASURE: a 56px row and a hairline under it, below the status bar's inset. The header's
-// row is drawn at this height, the list pads its top by the sum, and a Working section's header sticks at
-// it, so the three cannot drift apart (mobileStickySections.e2e.test.ts checks the painted edges agree).
-const HEADER_ROW_PX = 56
-const HEADER_PX = HEADER_ROW_PX + 1
-const UNDER_HEADER = `calc(${HEADER_PX}px + env(safe-area-inset-top))`
+// THE HEADER'S MEASURE (lib/phoneHeader.ts): the header's row is drawn at HEADER_ROW_PX, the list pads its
+// top by UNDER_HEADER, and a Working section's header sticks at it, so the three cannot drift apart
+// (mobileStickySections.e2e.test.ts checks the painted edges agree).
 
 // THE HEADER'S BUTTONS REACH ITS EDGES. Back and the gear are 44px circles in the 56px row, so a tap 6px
 // above or below either hit nothing until 2026-11-30. Each now takes the row's full height through a
