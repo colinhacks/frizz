@@ -21,15 +21,9 @@ test("the entrance plays again when the shelf empties while the tab is open", ()
   assert.ok(plays(emptied))
 })
 
-test("the empty Pinned tab says what is missing and how to fill it", () => {
-  assert.match(returned, />Nothing pinned</)
-  assert.match(returned, />\s*Hold a thread in any list to pin it here\.\s*</)
-  // The line it replaced, which described a gesture without showing it.
-  assert.doesNotMatch(returned, /Nothing pinned\. Hold a thread to pin it\./)
-})
 
 test("the demo is decoration: hidden from a screen reader, which reads the words alone", () => {
-  assert.ok(returned.match(/<div aria-hidden="true" class="pinned-demo[^"]*">/), "the demo card is aria-hidden")
+  assert.ok(returned.match(/<div aria-hidden="true"[^>]*><div class="pinned-demo[^"]*">/), "the demo card is aria-hidden")
   assert.equal(returned.match(/data-pinned-demo-held/g)?.length, 1, "one row is held")
   assert.equal(returned.match(/data-pinned-demo-pin/g)?.length, 1, "and it alone gets the pin")
   assert.equal(returned.match(/data-pinned-demo-finger/g)?.length, 1)

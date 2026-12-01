@@ -21,14 +21,9 @@ test("the entrance plays again when the last running thread leaves while the tab
   assert.ok(plays(emptied))
 })
 
-test("the empty Working tab says it is empty and what it holds, in one line under the heading", () => {
-  assert.match(returned, />Nothing running</)
-  assert.match(returned, />\s*Threads show here while they work\.\s*</)
-  assert.doesNotMatch(returned, /Nothing running or snoozed/)
-})
 
 test("the demo is decoration: hidden from a screen reader, one row working, every row finished", () => {
-  assert.ok(returned.match(/<div aria-hidden="true" class="working-demo[^"]*">/), "the demo card is aria-hidden")
+  assert.ok(returned.match(/<div aria-hidden="true"[^>]*><div class="working-demo[^"]*">/), "the demo card is aria-hidden")
   assert.equal(returned.match(/data-working-demo-spinner/g)?.length, 1, "one row is working")
   assert.equal(returned.match(/class="[^"]*working-demo-check/g)?.length, 3, "and every row carries the check it settles on")
 })

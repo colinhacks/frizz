@@ -1,17 +1,12 @@
 import { useRef } from "react"
 import { Pin } from "lucide-react"
+import { EmptyPicture, EmptyWords, GHOST_ROWS } from "./EmptyCard.tsx"
 
 // The page's one unprompted entrance, spent by the first mount: the first time this page shows the empty
 // shelf, whichever tab it opened on. Module state, so a board that mounts again (Back from a thread's own
 // page) finds it spent.
 let entrancePending = true
 
-/** The ghost rows' bar widths, as a share of the row: title, then second line. */
-const GHOST_ROWS = [
-  [62, 44],
-  [70, 38],
-  [54, 48],
-] as const
 /** The middle row is the one the demo holds and pins. */
 const HELD_ROW = 1
 
@@ -19,7 +14,7 @@ const HELD_ROW = 1
  * The phone's Pinned tab with nothing pinned (MobileBoard): a demo of the one way in, a heading, and a
  * line of help.
  *
- * SHOWN, NOT DESCRIBED (2026-12-01, option A of the Pinned tab proposal). Pin lives in the long-press sheet
+ * SHOWN, NOT DESCRIBED (2026-12-01). Pin lives in the long-press sheet
  * and nowhere else on the phone, so this tab is the only place that can show the gesture. It said "Nothing
  * pinned. Hold a thread to pin it." in one muted line until then, which described a gesture the reader had
  * never seen. A card of three placeholder rows plays it: a fingertip holds the middle row, the row darkens
@@ -53,7 +48,7 @@ export function PinnedEmpty({ emptiedHere = false }: {
   return (
     // Laid out by the board's EmptyStage, which holds it still between the header and the bar.
     <div data-pinned-empty data-pinned-entrance={entranceRef.current || undefined} className="flex flex-col items-center">
-      <div aria-hidden className="pinned-demo mb-[26px] w-[236px] overflow-hidden rounded-xl border border-border bg-panel">
+      <EmptyPicture card="pinned-demo">
         {GHOST_ROWS.map(([title, line], i) => (
           <div
             key={i}
@@ -74,11 +69,8 @@ export function PinnedEmpty({ emptiedHere = false }: {
             ) : null}
           </div>
         ))}
-      </div>
-      <p data-pinned-empty-words className="m-0 text-[19px] font-[650] leading-[25px] tracking-[-0.015em] text-fg">Nothing pinned</p>
-      <p data-pinned-empty-words className="m-0 mt-1.5 max-w-[270px] text-balance text-[15px] leading-[21px] text-muted">
-        Hold a thread in any list to pin it here.
-      </p>
+      </EmptyPicture>
+      <EmptyWords title="Nothing pinned" line="Hold a thread in any list to pin it here." />
     </div>
   )
 }

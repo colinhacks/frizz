@@ -898,11 +898,11 @@ a[href] {
   pointer-events: none;
 }
 [data-pinned-entrance] .pinned-demo,
-[data-pinned-entrance] [data-pinned-empty-words] {
+[data-pinned-entrance] [data-empty-words] {
   animation: pinned-empty-focus 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-[data-pinned-entrance] [data-pinned-empty-words] { animation-delay: 0.06s; }
-[data-pinned-entrance] [data-pinned-empty-words] + [data-pinned-empty-words] { animation-delay: 0.12s; }
+[data-pinned-entrance] [data-empty-words] { animation-delay: 0.06s; }
+[data-pinned-entrance] [data-empty-words] + [data-empty-words] { animation-delay: 0.12s; }
 [data-pinned-entrance] [data-pinned-demo-finger] { animation: pinned-demo-finger 2.4s cubic-bezier(0.4, 0, 0.2, 1) 0.45s both; }
 [data-pinned-entrance] [data-pinned-demo-held] { animation: pinned-demo-held 2.4s ease 0.45s both; }
 [data-pinned-entrance] [data-pinned-demo-held] [data-pinned-demo-title] { animation: pinned-demo-title 2.4s ease 0.45s both; }
@@ -930,7 +930,7 @@ a[href] {
 @keyframes pinned-empty-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   [data-pinned-entrance] .pinned-demo,
-  [data-pinned-entrance] [data-pinned-empty-words] { animation-name: pinned-empty-fade; }
+  [data-pinned-entrance] [data-empty-words] { animation-name: pinned-empty-fade; }
   [data-pinned-entrance] [data-pinned-demo-finger],
   [data-pinned-entrance] [data-pinned-demo-held],
   [data-pinned-entrance] [data-pinned-demo-held] [data-pinned-demo-title],
@@ -947,11 +947,11 @@ a[href] {
 .working-demo-check { color: color-mix(in oklab, var(--color-muted) 55%, transparent); }
 [data-working-demo-spinner] { opacity: 0; }
 [data-working-entrance] .working-demo,
-[data-working-entrance] [data-working-empty-words] {
+[data-working-entrance] [data-empty-words] {
   animation: pinned-empty-focus 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-[data-working-entrance] [data-working-empty-words] { animation-delay: 0.06s; }
-[data-working-entrance] [data-working-empty-words] + [data-working-empty-words] { animation-delay: 0.12s; }
+[data-working-entrance] [data-empty-words] { animation-delay: 0.06s; }
+[data-working-entrance] [data-empty-words] + [data-empty-words] { animation-delay: 0.12s; }
 [data-working-entrance] [data-working-demo-spinner] {
   /* Two turns, not infinite: the spinner is gone by 1.84s (58% of 2.4s, from 0.45s), and a turn left running would tick on an invisible element for as long as the tab stays open. */
   animation: working-demo-turn 1s linear 2, working-demo-spinner 2.4s ease 0.45s both;
@@ -974,7 +974,7 @@ a[href] {
 }
 @media (prefers-reduced-motion: reduce) {
   [data-working-entrance] .working-demo,
-  [data-working-entrance] [data-working-empty-words] { animation-name: pinned-empty-fade; }
+  [data-working-entrance] [data-empty-words] { animation-name: pinned-empty-fade; }
   [data-working-entrance] [data-working-demo-spinner],
   [data-working-entrance] [data-working-demo-check],
   [data-working-entrance] [data-working-demo-title] { animation: none; }

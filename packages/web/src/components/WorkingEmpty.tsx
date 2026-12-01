@@ -1,18 +1,12 @@
 import { useRef } from "react"
 import { Check } from "lucide-react"
+import { EmptyPicture, EmptyWords, GHOST_ROWS } from "./EmptyCard.tsx"
 
 // The page's one unprompted entrance, spent by the first mount: the first time this page shows the empty
 // Working tab, whichever tab it opened on (PinnedEmpty's rule). Module state, so a board that mounts again
 // (Back from a thread's own page) finds it spent.
 let entrancePending = true
 
-/** The ghost rows' bar widths, as a share of the row: title, then second line. PinnedEmpty's, so the two
- *  cards are one picture with a different ending. */
-const GHOST_ROWS = [
-  [62, 44],
-  [70, 38],
-  [54, 48],
-] as const
 /** The middle row is the one still working when the entrance starts. */
 const WORKING_ROW = 1
 
@@ -20,7 +14,7 @@ const WORKING_ROW = 1
  * The phone's Working tab with nothing running or snoozed (MobileBoard): a card of finished threads, a
  * heading, and a line saying what the tab holds.
  *
- * ONE FAMILY WITH THE QUEUE AND PINNED TABS (2026-12-01, option A of the Working tab proposal). It drew
+ * ONE FAMILY WITH THE QUEUE AND PINNED TABS (2026-12-01). It drew
  * "Nothing running or snoozed." in one muted line when nothing had ever run, and nothing at all once anything
  * had finished, which is the everyday case: a lone Done row at the top of a blank screen, reading like a list
  * that failed to load. Now both draw this, on the board's EmptyStage, and the Done row stays in the list
@@ -48,7 +42,7 @@ export function WorkingEmpty({ emptiedHere = false }: {
   return (
     // Laid out by the board's EmptyStage, which holds it still between the header and the bar.
     <div data-working-empty data-working-entrance={entranceRef.current || undefined} className="flex flex-col items-center">
-      <div aria-hidden className="working-demo mb-[26px] w-[236px] overflow-hidden rounded-xl border border-border bg-panel">
+      <EmptyPicture card="working-demo">
         {GHOST_ROWS.map(([title, line], i) => (
           <div
             key={i}
@@ -69,11 +63,8 @@ export function WorkingEmpty({ emptiedHere = false }: {
             </span>
           </div>
         ))}
-      </div>
-      <p data-working-empty-words className="m-0 text-[19px] font-[650] leading-[25px] tracking-[-0.015em] text-fg">Nothing running</p>
-      <p data-working-empty-words className="m-0 mt-1.5 max-w-[270px] text-balance text-[15px] leading-[21px] text-muted">
-        Threads show here while they work.
-      </p>
+      </EmptyPicture>
+      <EmptyWords title="Nothing running" line="Threads show here while they work." />
     </div>
   )
 }
