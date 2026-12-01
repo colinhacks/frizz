@@ -117,6 +117,7 @@ export function ThreadDrawer({ id, slug, title, depth, widthDepth }: { id: numbe
                 surface="adoptComposer"
                 value={message}
                 onChange={setMessage}
+                draftKey={messageKey}
                 onSubmit={() => {
                   if (!message.trim() || adopt.isPending) return
                   const submitted = message
