@@ -32,8 +32,10 @@ import { useCallback, useEffect, useRef, useState } from "react"
 // tagged 5 by the previous document is still in the stack, and a fresh count from 1 would read it as
 // pushed ABOVE this document's layers.
 let seq = Date.now()
-// Every token this document mints is above this; every token a previous document minted is below it.
-const documentStart = seq
+// The tokens whose layer is on screen. An entry tagged with any other token is STALE: its layer is gone,
+// and nothing but `stepOffStaleLayerEntries` will ever come off it. A previous document's tokens are never
+// in here, since no layer survives a document load.
+const liveTokens = new Set<number>()
 
 type LayerHistoryState = { frizzLayer?: number } | null
 
@@ -41,31 +43,67 @@ function currentToken(): number | undefined {
   return (history.state as LayerHistoryState)?.frizzLayer
 }
 
+function onStaleLayerEntry(): boolean {
+  const token = currentToken()
+  return token !== undefined && !liveTokens.has(token)
+}
+
+// The Navigation API, as far as this file needs it (TypeScript's DOM types have none of it yet).
+type NavigationLike = EventTarget & { canGoForward: boolean; currentEntry: { index: number } | null }
+type EntryChange = Event & { navigationType: string | null; from: { index: number } }
+
+function navigationApi(): NavigationLike | undefined {
+  return (window as { navigation?: NavigationLike }).navigation
+}
+
 /**
- * A RELOAD ON A LAYER ENTRY. history.state outlives a document load, so reloading with a sheet or a
- * reader up restores that layer's same-URL entry with nothing left to own it: the sheet is gone and its
- * entry stays. The page then sits one dead step above the router's own entry for the same URL. Back
- * did nothing visible, and the phone thread header's ← (which pops when the router pushed the entry,
- * lib/router appPushedCurrentEntry) popped onto the SAME thread and looked broken.
+ * BACK NEVER STOPS ON A STALE LAYER ENTRY. It has the page's own URL and nothing to close, so a Back that
+ * lands on it, or leaves it, does nothing visible. Entries go stale in the middle of the history, where
+ * nothing can remove them:
  *
- * No layer survives a document load, so any layer entry the document boots on is stale. Step off it
- * before anything else can push: a same-URL pop the router ignores (routes.tsx re-applies the URL
- * only when the pathname changes) and no listener here hears (nothing is mounted yet). Stacked layers
- * (a reader over a reader) left one entry each, so keep stepping while the entry under is another
- * stale one. main.tsx calls this once, at boot.
+ *   · a link inside a layer, or a toast or notification over it, opens another thread, and that thread's
+ *     own entry is pushed on top before the layer can take its entry off;
+ *   · a reload with a layer up restores its entry with no layer to own it;
+ *   · Back closes a layer, and Forward returns to its entry.
  *
- * A stale entry is still FORWARD of the page afterwards: a Forward press straight after the reload
- * lands on it as one dead step. The next push (opening anything) drops it from the history.
+ * So the rule is asked where every one of them shows, the POP: one that lands on a stale entry goes on the
+ * way it was going. That covers the browser's own Back, an edge swipe, Android's button, the phone thread
+ * header's ← and every `history.back()` in the app, because all of them arrive here. The router ignores
+ * the extra pop (routes.tsx re-applies the URL only when it changes), and the entry below a stale one is
+ * always the page it was pushed over, so going on can never leave Frizz.
+ *
+ * FORWARD goes on to what lies past the entry, and returns to the page when nothing does. Telling it from
+ * Back takes the Navigation API; a browser without one (iOS before 26.2) returns to the page either way,
+ * so there Forward does not get past a stale entry, and Back always does.
+ *
+ * main.tsx calls this once, at boot, before anything can push: the document may have loaded ON one.
  */
 export function stepOffStaleLayerEntries(): void {
-  const stale = (token: number | undefined) => token !== undefined && token < documentStart
-  if (!stale(currentToken())) return
+  let forward = false
+  const navigation = navigationApi()
+  navigation?.addEventListener("currententrychange", (event) => {
+    const { navigationType, from } = event as EntryChange
+    forward = navigationType === "traverse" && from.index < (navigation.currentEntry?.index ?? -1)
+  })
+  window.addEventListener("popstate", () => {
+    if (!onStaleLayerEntry()) return
+    if (forward && navigation?.canGoForward) history.forward()
+    else history.back()
+  })
+  if (onStaleLayerEntry()) history.back()
+}
+
+/**
+ * Run `then` when the Back the caller is about to ask for has landed. Not on the first popstate: a pop
+ * onto a stale entry is stepped on from, and a push in between would be what the next step pops.
+ */
+export function afterBack(then: () => void): void {
   const onPop = () => {
-    if (stale(currentToken())) history.back()
-    else window.removeEventListener("popstate", onPop)
+    if (onStaleLayerEntry()) return
+    window.removeEventListener("popstate", onPop)
+    then()
   }
   window.addEventListener("popstate", onPop)
-  history.back()
 }
 
 // One same-URL entry carrying the router's state (so react-router sees the location it already has)
@@ -74,6 +112,7 @@ function pushLayerEntry(): number {
   const token = ++seq
   const base = history.state && typeof history.state === "object" ? history.state : {}
   history.pushState({ ...base, frizzLayer: token }, "")
+  liveTokens.add(token)
   return token
 }
 
@@ -110,6 +149,7 @@ export function useBackDismiss(onDismissed: () => void): (then?: () => void) => 
       // Unmounted by its owner without a Back (the page under it went away): take our entry off if it
       // is still the current one, so it does not sit in the history as a dead step.
       if (currentToken() === token) history.back()
+      liveTokens.delete(token)
     }
   }, [finish])
 
@@ -140,8 +180,8 @@ export function useBackDismiss(onDismissed: () => void): (then?: () => void) => 
  * It watches its own `closing` flag instead, and when the layer starts to close with its entry still on
  * top, it takes the entry off. That step is DEFERRED a task and re-checked: a close that is part of a
  * navigation (another thread opening pushes its own URL in the same turn) has put a newer entry on top
- * by then, and a `back()` would pop THAT one. The entry is left behind in that case as one dead step,
- * which is the lesser harm.
+ * by then, and a `back()` would pop THAT one. The entry is left behind in that case, and the pop that
+ * next reaches it steps over it (`stepOffStaleLayerEntries`).
  *
  * "Below it" is a token comparison, not an equality: a reader stacked over another reader pushed a
  * newer entry, and Back from the top one must close it and leave the one under it alone.
@@ -181,6 +221,7 @@ export function useBackClosesLayer(enabled: boolean, closing: boolean, close: ()
     window.addEventListener("popstate", onPop)
     return () => {
       window.removeEventListener("popstate", onPop)
+      liveTokens.delete(tokenRef.current)
       popLater(false)
     }
   }, [active, popLater])
@@ -195,6 +236,7 @@ export function useBackClosesLayer(enabled: boolean, closing: boolean, close: ()
     const current = currentToken()
     if (poppedRef.current || current === undefined || current < tokenRef.current) {
       poppedRef.current = false
+      liveTokens.delete(tokenRef.current)
       tokenRef.current = pushLayerEntry()
     }
   }, [active, closing, popLater])
