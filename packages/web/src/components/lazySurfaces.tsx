@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState, type ComponentType, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { store } from "../store.ts"
-import { FrizzLoader, ThreadLoader } from "./FrizzLoader.tsx"
+import { ThreadLoader } from "./FrizzLoader.tsx"
 import { lazyModule } from "../lib/lazyModule.ts"
 
 // THE THREAD'S SURFACES LOAD AFTER THE BOARD, not with it.
@@ -19,8 +19,8 @@ import { lazyModule } from "../lib/lazyModule.ts"
 //   · a page whose first paint IS a thread — a `?thread=` link, a full-screen page — fetches it at boot
 //     (main.tsx), beside the board read rather than after it;
 //   · only a thread opened before the chunk lands draws a fallback, and it is the loading state that
-//     surface already draws while its thread resolves (ThreadPane / ThreadSheet's spinner, the board's
-//     FrizzLoader for the full-screen page).
+//     surface already draws while its thread resolves: the thread's loader (FrizzLoader.tsx ThreadLoader),
+//     which the next loader on that surface takes over from without starting again.
 //
 // Which branch a mount takes is decided ONCE per mount. Swapping a Suspense-wrapped lazy element for the
 // resolved component on a later render would be a different element type at the same position, and would
@@ -77,11 +77,12 @@ function SurfaceSpinner() {
   return <div className="flex flex-1 items-center justify-center"><ThreadLoader /></div>
 }
 
-/** The board's own loader, as App draws it before the first board snapshot. */
-function BoardLoader() {
+/** What the full-screen thread page draws while its chunk is on its way: the thread's loader, on the page's
+ *  center, so the route's and the transcript's loaders take over from it at the same size (FrizzLoader.tsx). */
+function StandalonePageLoader() {
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
-      <FrizzLoader label="Loading project" />
+      <ThreadLoader />
     </div>
   )
 }
@@ -95,9 +96,9 @@ export const MonitorSheet = lazySurface("MonitorSheet", () => null)
 export const TimerSheet = lazySurface("TimerSheet", () => null)
 // The rail beside an open thread in the pane: it stands beside the thread, so it arrives with it.
 export const SidePane = lazySurface("SidePane", () => null)
-// The full-screen page. main.tsx fetches the chunk at boot on its URL, so this is the board's loader only
-// while the chunk is still on its way.
-export const StandaloneThreadPage = lazySurface("StandaloneThreadPage", () => <BoardLoader />)
+// The full-screen page. main.tsx fetches the chunk at boot on its URL, so this is drawn only while the
+// chunk is still on its way.
+export const StandaloneThreadPage = lazySurface("StandaloneThreadPage", () => <StandalonePageLoader />)
 // A local Markdown file's reader, and the phone's ⋯ sheet: overlays, like the sheets above.
 export const MarkdownDrawer = lazySurface("MarkdownDrawer", () => null)
 export const ThreadActionsSheet = lazySurface("ThreadActionsSheet", () => null)

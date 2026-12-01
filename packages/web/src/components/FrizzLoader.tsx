@@ -1,5 +1,6 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { FRIZZ_MARK_PATH, FRIZZ_MARK_STROKE, FRIZZ_MARK_VIEWBOX } from "./frizzMarkPath.ts"
+import { loaderClock } from "../lib/loaderClock.ts"
 
 // THE PAGE LOADER: the fff mark WRITING ITSELF, for the wait before a board's first snapshot (App.tsx).
 // It replaced a 20px grey ring on 2026-11-02 (maintainer: "make it more prominent/interesting"). The mark is
@@ -18,12 +19,23 @@ export const BOARD_LOADER_SIZE = 96
 export const PHONE_BOARD_LOADER_SIZE = 64
 export const THREAD_LOADER_SIZE = 40
 
+/** Kept in step with styles.css § The page loader: the fade's delay, and one write-and-lift of the pen. */
+const LOADER_DELAY_MS = 250
+const LOADER_CYCLE_MS = 2800
+
 export function FrizzLoader({ label, size = BOARD_LOADER_SIZE }: { label: string; size?: number }) {
+  // A loader that takes over from another picks up the wait where it was (lib/loaderClock.ts): its fade
+  // starts that far in, so a mark already on screen stays there, and its pen carries on mid-stroke.
+  const [elapsed] = useState(() => loaderClock.elapsed(performance.now()))
+  useLayoutEffect(() => {
+    loaderClock.enter(performance.now())
+    return () => loaderClock.leave(performance.now())
+  }, [])
   return (
-    <div role="status" aria-label={label} className="frizz-loader" style={{ width: size, height: size }}>
+    <div role="status" aria-label={label} className="frizz-loader" style={{ width: size, height: size, animationDelay: `${LOADER_DELAY_MS - elapsed}ms` }}>
       <svg viewBox={FRIZZ_MARK_VIEWBOX} width={size} height={size} overflow="visible" aria-hidden className="block">
         {/* pathLength 1 makes the dash pattern a fraction of the stroke, whatever its real length. */}
-        <path className="frizz-loader-pen" d={FRIZZ_MARK_PATH} strokeWidth={FRIZZ_MARK_STROKE} pathLength={1} />
+        <path className="frizz-loader-pen" d={FRIZZ_MARK_PATH} strokeWidth={FRIZZ_MARK_STROKE} pathLength={1} style={{ animationDelay: `${-(elapsed % LOADER_CYCLE_MS)}ms` }} />
       </svg>
     </div>
   )
