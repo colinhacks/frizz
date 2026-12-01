@@ -12,6 +12,7 @@ import {
   profileGridSelectionFromKey,
   profileGridSelectionKey,
   profileGridSelectionKnown,
+  profileGridSections,
   profileGridSelections,
   profileGridTemplateColumns,
   type ProfileGridGroup,
@@ -190,4 +191,19 @@ test("the trigger splits the version off the model so it can be set in the editi
   assert.deepEqual(profileGridDisplayParts(groups, { model: "gpt-5.6-sol", effort: "ultra" }), { name: "GPT-5.6 Sol", effort: "ultra" })
   assert.deepEqual(profileGridDisplayParts(claude, undefined, "Profile loading…"), { name: "Profile loading…" })
   assert.equal(profileGridDisplayLabel(claude, { model: "opus", effort: "high" }, undefined, "Opus 5"), "Opus 5 › high")
+})
+
+test("a list is sectioned by provider in order of first appearance, and headed only when it spans several", () => {
+  const option = (model: string, section?: string) => ({ model, label: model, efforts: [], ...(section ? { section } : {}) })
+  const sectioned = profileGridSections([option("a", "opencode"), option("b", "opencode-go"), option("c", "opencode"), option("d")])
+  assert.deepEqual(sectioned.sections.map((section) => [section.label, section.options.map((o) => o.model)]), [
+    ["opencode", ["a", "c"]],
+    ["opencode-go", ["b"]],
+    ["", ["d"]],
+  ])
+  assert.equal(sectioned.headed, true)
+  // One provider, with or without unsectioned rows beside it: a heading would only repeat the group's own.
+  assert.equal(profileGridSections([option("a", "opencode"), option("b", "opencode")]).headed, false)
+  assert.equal(profileGridSections([option("a", "opencode"), option("b")]).headed, false)
+  assert.equal(profileGridSections([]).headed, false)
 })

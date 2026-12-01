@@ -169,6 +169,21 @@ export function profileGridListedMoreOptions(group: ProfileGridGroup): ProfileGr
   return group.moreOptions.filter((option) => !option.aliasOf || !all.some((target) => target.model === option.aliasOf))
 }
 
+/** A list split into provider sections (`option.section`), in order of first appearance, and whether to head
+ *  them: only a list that spans several providers, since one heading would repeat the group's own. The
+ *  desktop's submenus and the phone's sheet both section a list here, so the two cannot disagree on it: the
+ *  phone had flattened OpenCode's list with no headings, and drew "GPT-6 Luna" twice with nothing to tell the
+ *  two apart (colinhacks/frizz#131). */
+export function profileGridSections(options: readonly ProfileGridOption[]): { sections: { label: string; options: ProfileGridOption[] }[]; headed: boolean } {
+  const sections: { label: string; options: ProfileGridOption[] }[] = []
+  for (const option of options) {
+    const label = option.section ?? ""
+    const section = sections.find((entry) => entry.label === label) ?? sections[sections.push({ label, options: [] }) - 1]!
+    section.options.push(option)
+  }
+  return { sections, headed: sections.filter((section) => section.label).length > 1 }
+}
+
 /** The listed row that stands for `model`: its alias's target when that is the row shown in its place. */
 export function profileGridShownModel(group: ProfileGridGroup, model: string | undefined): string | undefined {
   const all = profileGridAllOptions(group)

@@ -14,9 +14,9 @@ import "./styles.css"
 //                     turn starts on the new edition by itself), current (no row at all).
 //   ?opencode=large — OpenCode with the 80-model list measured on a real machine (two providers that list
 //                     many of the same names), fetched LAZILY: nothing until the group asks, then 400ms of
-//                     loading, as `useOpencodeModels` behaves. The phone sheet's search, section headers and
-//                     tab switching are judged on it.
-//   ?acp=2          — two installed ACP agents beside the rest, for a tab track wider than a 375px phone.
+//                     loading, as `useOpencodeModels` behaves. The phone sheet's folded OpenCode row, its
+//                     provider headings and its pinned effort footer are judged on it.
+//   ?acp=2          — two installed ACP agents beside the rest, each a folded dropdown group on the phone.
 //   ?theme=light|dark. Sans always: the app pins `data-font="sans"` and a fixture that leaves it unset
 //   renders the mono default nobody sees.
 
