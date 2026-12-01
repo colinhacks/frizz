@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test, { after } from "node:test"
 import type { Browser } from "puppeteer"
+import { effortLabel } from "../lib/options.ts"
 
 // A SIGNED-OUT PROVIDER IN THE MODEL PICKER. Its models were listed like any other's, and the first sign
 // that a thread on one would not start was the sign-in at Send. The picker now says so beside the
@@ -121,9 +122,9 @@ test("Antigravity lists regular Gemini models in the effort grid and keeps Orche
     ])
     assert.deepEqual(geminiRows.filter((r) => r.truncated), [], "every native Gemini row fits without ellipsis")
     // One click picks a Gemini model and effort directly.
-    await page.click("[data-profile-grid-row='antigravity:gemini-4-hydrogen'] [role='menuitemradio'][aria-label*='X-high']")
+    await page.click(`[data-profile-grid-row='antigravity:gemini-4-hydrogen'] [role='menuitemradio'][aria-label*='${effortLabel("xhigh")}']`)
     await page.waitForSelector(".profile-grid-menu", { hidden: true })
-    assert.match(await page.$eval(".profile-grid-trigger", (el) => el.textContent ?? ""), /Hydrogen 4 › xhigh/i)
+    assert.match(await page.$eval(".profile-grid-trigger", (el) => el.textContent ?? ""), new RegExp(`Hydrogen 4 › ${effortLabel("xhigh")}`))
 
     // Non-Gemini models live under Other models and keep the Antigravity prefix in the trigger.
     await page.click(".profile-grid-trigger")
@@ -197,7 +198,7 @@ test("Codex lists only the frontier models in the grid, folds older versions und
     await page.evaluate(() => [...document.querySelectorAll('.profile-grid-submenu [role="menuitemradio"]')].find((el) => el.textContent?.trim() === "GPT-6 Astra")!.setAttribute("data-pick", ""))
     await page.click(".profile-grid-submenu [data-pick]")
     await page.waitForSelector(".profile-grid-menu", { hidden: true })
-    assert.match(await page.$eval(".profile-grid-trigger", (el) => el.textContent ?? ""), /GPT-6 Astra › medium/i)
+    assert.match(await page.$eval(".profile-grid-trigger", (el) => el.textContent ?? ""), /GPT-6 Astra › Medium/)
 
     // Reopening shows GPT-6 Astra active in the Other models row with its reasoning-level submenu.
     await page.click(".profile-grid-trigger")
@@ -206,10 +207,10 @@ test("Codex lists only the frontier models in the grid, folds older versions und
     assert.deepEqual(moreTriggers, ["GPT-6 Astra", "Medium"])
     await page.hover("[data-profile-grid-more='codex'] [aria-label='Codex reasoning level']")
     await page.waitForSelector(".profile-grid-submenu")
-    await page.evaluate(() => [...document.querySelectorAll('.profile-grid-submenu [role="menuitemradio"]')].find((el) => el.textContent?.trim() === "X-high")!.setAttribute("data-pick", ""))
+    await page.evaluate((label) => [...document.querySelectorAll('.profile-grid-submenu [role="menuitemradio"]')].find((el) => el.textContent?.trim() === label)!.setAttribute("data-pick", ""), effortLabel("xhigh"))
     await page.click(".profile-grid-submenu [data-pick]")
     await page.waitForSelector(".profile-grid-menu", { hidden: true })
-    assert.match(await page.$eval(".profile-grid-trigger", (el) => el.textContent ?? ""), /GPT-6 Astra › xhigh/i)
+    assert.match(await page.$eval(".profile-grid-trigger", (el) => el.textContent ?? ""), new RegExp(`GPT-6 Astra › ${effortLabel("xhigh")}`))
     assert.deepEqual(errors, [])
   } finally {
     await page.close()

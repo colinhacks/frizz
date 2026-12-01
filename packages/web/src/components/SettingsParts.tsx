@@ -36,6 +36,7 @@ export function SettingsRow({
   onPress,
   href,
   hrefLabel,
+  below,
 }: {
   label: ReactNode
   description?: ReactNode
@@ -54,7 +55,24 @@ export function SettingsRow({
   href?: string
   /** The link's accessible name: unlike a press, the link is a target of its own. */
   hrefLabel?: string
+  /**
+   * A control too wide for the row's right edge (the palette's tiles), drawn under the name and its line
+   * across the row's full width. A row with one takes no `control`, press or link.
+   */
+  below?: ReactNode
 }) {
+  if (below !== undefined) {
+    return (
+      <div data-setting={setting} className={phone ? "px-[14px] py-2.5" : "px-[14px] py-[11px]"}>
+        {leading}
+        <div className={`${phone ? "text-[15.5px] leading-[21px]" : "text-[13px] font-medium leading-[18px]"} text-fg`}>{label}</div>
+        {description ? (
+          <div className={`mt-0.5 text-muted ${phone ? "text-[13px] leading-[17px]" : "text-[12px] leading-4"}`}>{description}</div>
+        ) : null}
+        <div className={phone ? "mt-3" : "mt-2.5"}>{below}</div>
+      </div>
+    )
+  }
   const whole = onPress !== undefined || href !== undefined
   // Under everything else in the row. A press is hidden from assistive tech: the control itself stays the
   // one thing a keyboard or a screen reader reaches, with its own name. A link is a target of its own and

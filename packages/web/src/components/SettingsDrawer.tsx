@@ -23,6 +23,7 @@ import { GithubAccountRow } from "./GithubAccountField.tsx"
 import { PhonePickerControl, SettingsAction, SettingsGroup, SettingsRow, SettingsSegmented, SettingsSwitch } from "./SettingsParts.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
+import { PalettePicker } from "./PalettePicker.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 
@@ -269,6 +270,7 @@ function SettingsBody({
 
       <SettingsGroup label="Appearance" phone={phone}>
         <SettingsRow phone={phone} setting="theme" label="Theme" control={<SettingsSegmented phone={phone} label="Theme" value={theme.preference} options={THEME_OPTIONS} onChange={setThemePreference} />} />
+        <SettingsRow phone={phone} setting="palette" label="Palette" description={SETTINGS_DESCRIPTION.palette} below={<PalettePicker touch={phone} />} />
         {/* DESKTOP ONLY: a phone's thread is narrower than the narrowest width, and a phone has no rail. */}
         {phone ? null : (
           <SettingsRow

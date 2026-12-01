@@ -4,6 +4,17 @@ export interface RestartFrizzResult {
   protocol: 1
   state: "ready" | "restarting" | "failed"
   message?: string
+  /** On a refused update: there was nothing to install, so nothing went wrong (restart-supervisor.ts alreadyCurrent). */
+  current?: true
+}
+
+/**
+ * The launcher refused an update because the running Frizz is already the newest. A tab can offer an
+ * update that is gone by the click (frizz-dev's checkout moving under an agent's merge, a stale registry
+ * probe), and that answer is "up to date", not a failure card over a healthy Frizz.
+ */
+export class FrizzAlreadyCurrent extends Error {
+  override name = "FrizzAlreadyCurrent"
 }
 
 export interface FrizzSupervisorStatus {
@@ -352,6 +363,7 @@ async function requestFrizzRestartAction(path: "/_frizz/control/restart" | "/_fr
     throw new Error("Frizz restart controls are unavailable for this server")
   }
   if (!response.ok) {
+    if (result.current === true) throw new FrizzAlreadyCurrent(result.message ?? "Frizz is already up to date")
     throw new Error(result.message ?? `Restart request failed (${response.status})`)
   }
   if (result.state === "failed") throw new Error(result.message ?? "Frizz did not become ready")

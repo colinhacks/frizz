@@ -145,7 +145,7 @@ test("an agent row mirrors the child-line shape and shows exactly one running in
     // doubled by the meta badge.
     assert.equal(rows[0].indicators, 1)
     assert.doesNotMatch(rows[0].text, /running/)
-    assert.match(rows[0].rightText, /^opus › high (\d+m|<1m|\d+h( \d+m)?)$/)
+    assert.match(rows[0].rightText, /^opus › High (\d+m|<1m|\d+h( \d+m)?)$/)
 
     // A quiet child: the flat stale mark carries the state (its tooltip says so), with no dot and no
     // "running" badge to contradict it.
@@ -157,13 +157,13 @@ test("an agent row mirrors the child-line shape and shows exactly one running in
     // stale one, and still reads its runtime.
     assert.equal(rows[2].indicators, 0)
     assert.match(String(rows[2].quietMark), /^rested — /)
-    assert.match(rows[2].rightText, /^opus › high (\d+m|<1m|\d+h( \d+m)?)$/)
+    assert.match(rows[2].rightText, /^opus › High (\d+m|<1m|\d+h( \d+m)?)$/)
 
     // A completed child: no mark, no slot, just the bare runtime. A card that reports a runtime and shows
     // no liveness mark already says "it ran and stopped", so the verb is deliberately absent.
     assert.equal(rows[3].indicators, 0)
     assert.equal(rows[3].doneMarks, 0)
-    assert.equal(rows[3].rightText, "opus › high 3m")
+    assert.equal(rows[3].rightText, "opus › High 3m")
     assert.doesNotMatch(rows[3].text, /finished/)
 
     // A NON-nominal outcome keeps its verb — no mark can say it — but the WORD is the shared vocabulary,
@@ -173,10 +173,10 @@ test("an agent row mirrors the child-line shape and shows exactly one running in
     //     "done · 9ms" (maintainer: "this is way too scary looking") — hence both halves are pinned;
     //   • a FAILED child keeps the red the tool cards use for a real failure.
     assert.equal(rows[4].indicators, 0)
-    assert.equal(rows[4].rightText, "sonnet › medium stopped · 41m")
+    assert.equal(rows[4].rightText, "sonnet › Medium stopped · 41m")
     assert.doesNotMatch(rows[4].text, /killed/)
     assert.equal(rows[5].indicators, 0)
-    assert.equal(rows[5].rightText, "sonnet › medium failed · 12m")
+    assert.equal(rows[5].rightText, "sonnet › Medium failed · 12m")
     // The tones, sampled: the stop must be a NEUTRAL gray (r≈g≈b), the failure the red the tool cards own.
     const spread = (rgb: number[]) => Math.max(...rgb) - Math.min(...rgb)
     assert.ok(spread(rows[4].readingRgb) <= 24, `a stopped child must read neutral, not rgb(${rows[4].readingRgb})`)

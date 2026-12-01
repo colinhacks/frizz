@@ -9,7 +9,7 @@ import type { ProfileGridGroup, ProfileGridOption, ProfileGridSelection } from "
 //   - Regular Gemini models (Gemini 4 Neon, Carbon, Argon, Hydrogen, 3.8 Flash, …) sit directly in the
 //     effort matrix with their concrete thinking levels (low..xhigh). As with Claude Code ("Opus 5.5",
 //     not "Claude Opus 5.5"), their readout drops the "Gemini" prefix and trails the version in the
-//     edition ink ("Neon 4 › high", "Flash 3.8 › medium").
+//     edition ink ("Neon 4 › High", "Flash 3.8 › Medium").
 //   - Everything else `agy` serves (Orchestrator modes, partner Claude models, GPT-OSS) sits behind a
 //     compact "Other models" submenu at the bottom of the group (and a collapsible section on phone),
 //     prefixed with "Antigravity" in the trigger so Antigravity's Claude models are never mistaken for

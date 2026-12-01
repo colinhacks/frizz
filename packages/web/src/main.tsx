@@ -16,6 +16,7 @@ import { initSupervisorStatus } from "./api/supervisorStatus.ts"
 import { initFont } from "./lib/font.ts"
 import { initCodeWrap } from "./lib/codeWrap.ts"
 import { initTheme } from "./lib/theme.ts"
+import { initThemePreset } from "./lib/themePreset.ts"
 import { installExternalLinkInterceptor } from "./lib/external-links.ts"
 import { installLocalFileLinkInterceptor } from "./lib/local-file-links.ts"
 import { installCodeCopyInterceptor } from "./lib/copy-code.ts"
@@ -91,6 +92,7 @@ export const queryClient = new QueryClient({
 // unavailable (a pre-restart server). The socket writes transcript pushes into this queryClient's cache.
 if (!settingsFixture) {
   initTheme()
+  initThemePreset()
   connectSync(queryClient)
   // The Console's feed writes its projects' transcript pushes into the same cache (api/consoleFeed.ts).
   initConsoleFeed(queryClient)

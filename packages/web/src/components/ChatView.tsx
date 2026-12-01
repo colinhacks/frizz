@@ -70,6 +70,7 @@ import { noteGithubRefs } from "../lib/githubHovercards.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { prefs } from "../lib/prefs.ts"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
+import { getThemePresetSnapshot, subscribeThemePreset } from "../lib/themePreset.ts"
 import { isVisualizationThemeAck, visualizationThemeMessage } from "../lib/visualizationThemeProtocol.ts"
 import { canAdoptThread } from "../lib/adoption.ts"
 import { emptyTranscriptState } from "../lib/emptyTranscript.ts"
@@ -134,6 +135,7 @@ import {
   transcriptLandingEpoch,
 } from "../lib/transcriptScrollMemory.ts"
 import { fetchEarlierPage } from "../lib/loadEarlier.ts"
+import { TRANSCRIPT_TOP_EVENT } from "../lib/transcriptTop.ts"
 import { isIOSWebKit } from "../lib/iosWebKit.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, nextTailFollow, TAIL_FOLLOW_PX, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
@@ -677,9 +679,10 @@ function prependPageLanded(anchor: PrependAnchor, rows: readonly { key: string }
 // One hold on the transcript's scroller (see claimScroller in VirtualizedThreadTranscript).
 type ScrollClaim = {
   // What tail-follow does while it holds: stand ASIDE for a hold that is putting the reader somewhere, since
-  // the height it would reconcile against is in transit, or PIN the reader to the tail for one taking them there.
-  // A move to the tail ends an ASIDE hold and leaves a PIN one (releaseHoldsForTail).
-  tail: "aside" | "pin"
+  // the height it would reconcile against is in transit, or PIN the reader to the tail for one taking them there,
+  // or keep them at the TOP for one taking them there. A move to the tail leaves a PIN hold and ends any other
+  // (releaseHoldsForTail).
+  tail: "aside" | "pin" | "top"
   // Runs `step` on the next frame if this claim still holds the scroller then. Every hold's frames go through
   // here, so none can outlive its claim: a newer claim, a move to the tail and the unmount all end them
   // (ChatView.scrollClaims.guard.test.ts fails on a frame loop that does not).
@@ -1473,10 +1476,14 @@ function VirtualizedThreadTranscript({
   // passes it by for the page, and macOS rubber-banded the whole app with every one (up to 8px down and
   // back, replayed wheel events in headless Chromium, 2026-11-27).
   // A new gesture ends the hold at once: a touch, a press, or a wheel that turns or picks up again.
-  const holdAgainstMomentum = useCallback((scroller: HTMLElement) => {
+  // The phone header's jump to the top is the same at the other end, but for two things. A wheel that turns
+  // can only be on its way up, where there is nowhere to go, so it ends nothing. And what the virtualizer saved
+  // up meanwhile goes with the hold (jumpToTop says why): a fling's last frame off the top has it measure rows
+  // above the reader. `settled` runs once the hold has run out on its own.
+  const holdAgainstMomentum = useCallback((scroller: HTMLElement, end: "tail" | "top", settled?: () => void) => {
     let timer = 0
     const claim = claimScroller({
-      tail: "pin",
+      tail: end === "tail" ? "pin" : "top",
       end: () => {
         window.clearTimeout(timer)
         scroller.removeEventListener("wheel", onWheel)
@@ -1484,6 +1491,7 @@ function VirtualizedThreadTranscript({
         scroller.removeEventListener("pointerdown", release)
         scroller.style.overflowY = overflowY
         scroller.style.overscrollBehaviorY = overscrollBehaviorY
+        if (end === "top" && aliveRef.current) virtualizer.scrollToOffset(scroller.scrollTop, { behavior: "instant" })
       },
     })
     // Read once the claim is in: a hold from an earlier press has put back what it set.
@@ -1500,7 +1508,7 @@ function VirtualizedThreadTranscript({
     const flinging = started - touchInputAtRef.current < JUMP_MOMENTUM_MAX_MS
     const onWheel = (event: WheelEvent) => {
       const delta = Math.abs(event.deltaY)
-      if (event.deltaY > 0 || delta > lastDelta * 1.5 + 2) return release()
+      if ((end === "tail" && event.deltaY > 0) || delta > lastDelta * 1.5 + 2) return release()
       lastWheel = performance.now()
       lastDelta = delta
     }
@@ -1514,6 +1522,7 @@ function VirtualizedThreadTranscript({
       if (now - started >= JUMP_MOMENTUM_MAX_MS || (!flinging && now - started >= JUMP_MOMENTUM_MIN_MS && now - lastWheel >= JUMP_MOMENTUM_QUIET_MS)) {
         readerScrollUntilRef.current = 0
         release()
+        settled?.()
       } else timer = window.setTimeout(check, 16)
     }
     scroller.style.overflowY = "hidden"
@@ -1522,7 +1531,7 @@ function VirtualizedThreadTranscript({
     scroller.addEventListener("touchstart", release, { passive: true })
     scroller.addEventListener("pointerdown", release, { passive: true })
     timer = window.setTimeout(check, 16)
-  }, [claimScroller, releaseClaim])
+  }, [claimScroller, releaseClaim, virtualizer])
 
   // A WHEEL OVER "JUMP TO LATEST" SCROLLS THE TRANSCRIPT UNDER IT. The pill floats outside the scroller, so
   // every wheel that reached it scrolled nothing: a reader wheeling up from the tail brought it back under the
@@ -1870,7 +1879,7 @@ function VirtualizedThreadTranscript({
   // their own ways, said at each.
   const releaseHoldsForTail = useCallback(() => {
     const claim = claimRef.current
-    if (claim?.tail === "aside") releaseClaim(claim)
+    if (claim?.tail !== "pin") releaseClaim(claim)
     readerScrollUntilRef.current = 0
     followingTailRef.current = true
     setAtEnd(true)
@@ -2027,6 +2036,11 @@ function VirtualizedThreadTranscript({
     // position it is still correcting.
     const claim = claimRef.current
     if (claim?.tail === "aside") return
+    // The phone header's jump keeps them at the top, for the reason the tail's does below.
+    if (claim?.tail === "top") {
+      if (scroller.scrollTop > 0) virtualizer.scrollToOffset(0, { behavior: "instant" })
+      return
+    }
     // One taking the reader to the tail keeps them there. A scroller "Jump to latest" holds is not the
     // reader's to move (holdAgainstMomentum): what moves it is the momentum the jump interrupted, in the
     // frame before the hold reaches the compositor. That frame read as the reader leaving the tail and left
@@ -2077,7 +2091,7 @@ function VirtualizedThreadTranscript({
         openFolds: openFoldsRef.current,
       })
     }
-  }, [captureReaderAnchor, slug, transcriptRef])
+  }, [captureReaderAnchor, slug, transcriptRef, virtualizer])
 
   // OPENING A FOLD KEEPS THE PAGE WHERE IT WAS. The rows it stood for mount under the row above it, and a
   // reader at the tail is otherwise tail-follow's: the growth read as content arriving under them, the
@@ -2312,6 +2326,33 @@ function VirtualizedThreadTranscript({
     }
   }, [hasEarlier, loadingEarlier, readPrependAnchor, requestEarlier, syncTailFollow, transcriptRef, windowStart])
 
+  // THE PHONE HEADER'S TAP (lib/transcriptTop) takes the reader to the top of what is loaded at once, the way
+  // "Jump to latest" takes them to the tail, and outranks any hold in flight the same way. Their own move, so
+  // tail-follow leaves them there, and a trim of the window's head has no earlier place to put them back on.
+  // Through the virtualizer, never a bare `scrollTop`: on an iPhone it saves up the corrections for rows
+  // measured during a scroll and applies them 150ms after the scroll ends, and only `scrollToOffset` drops
+  // what is saved up. A scroll that climbed there over frames, measuring rows on the way, came back down by
+  // 2,158px on a 14,000px thread (iOS 27 Safari, 2026-11-30; mobileThreadTop.e2e.test.ts).
+  // It does not ask for an earlier page: one landing over a reader who has just asked for the top would put
+  // the top somewhere else. Their next touch there does, as any touch near the top does.
+  const jumpToTop = useCallback(() => {
+    const scroller = transcriptRef.current
+    if (!scroller) return
+    readerMovedRef.current = true
+    readerInputAtRef.current = performance.now()
+    readerAnchorRef.current = null
+    nearTopLoadArmedRef.current = false
+    followingTailRef.current = scroller.scrollHeight - scroller.clientHeight <= TAIL_FOLLOW_PX
+    setAtEnd(followingTailRef.current)
+    holdAgainstMomentum(scroller, "top", syncTailFollow)
+    virtualizer.scrollToOffset(0, { behavior: "instant" })
+  }, [holdAgainstMomentum, syncTailFollow, transcriptRef, virtualizer])
+  useEffect(() => {
+    const scroller = transcriptRef.current
+    scroller?.addEventListener(TRANSCRIPT_TOP_EVENT, jumpToTop)
+    return () => scroller?.removeEventListener(TRANSCRIPT_TOP_EVENT, jumpToTop)
+  }, [jumpToTop, transcriptRef])
+
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
 
@@ -2419,7 +2460,7 @@ function VirtualizedThreadTranscript({
           readerMovedRef.current = true
           tailHeightRef.current = -1
           const scroller = transcriptRef.current
-          if (scroller) holdAgainstMomentum(scroller)
+          if (scroller) holdAgainstMomentum(scroller, "tail")
           virtualizer.scrollToEnd({ behavior: "instant" })
         }}
       />
@@ -3854,7 +3895,7 @@ export function AgentBlock({
           // The profile sits HERE rather than beside the "Agent" label, where it was first put. Every
           // tool row in the transcript — Bash, Read, Edit — starts its detail immediately after the kind
           // label, so a variable-width cell in that position made the Agent row the one row whose title
-          // began somewhere else: `opus › high`, `sonnet › medium` and a legacy card with no cell at all
+          // began somewhere else: `opus › High`, `sonnet › Medium` and a legacy card with no cell at all
           // each pushed it to a different x, and a column of them read with a ragged left edge. The
           // right-hand slot already varies row to row, so it absorbs a second reading without moving
           // anything the eye scans down.
@@ -3863,7 +3904,7 @@ export function AgentBlock({
               {profile && (
                 <span
                   data-subagent-profile
-                  // Not on a phone: there "opus 5.5 › high" took the width of the title beside it, which
+                  // Not on a phone: there "opus 5.5 › High" took the width of the title beside it, which
                   // read "Audit every retry pa…" five rows running. The child's sheet says its profile.
                   className="shrink-0 whitespace-nowrap text-[11.5px] leading-none text-faint phone:hidden"
                   title={`Sub-agent profile: ${profile}`}
@@ -5036,6 +5077,8 @@ export function InlineVisualization({ file }: { file: string }) {
   const requestId = useRef(0)
   const loadedSrc = useRef<string | null>(null)
   const { resolved } = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
+  // A palette preset changes the variables visualizationTheme() reads: resend them when one is applied.
+  const { applied: palette } = useSyncExternalStore(subscribeThemePreset, getThemePresetSnapshot, getThemePresetSnapshot)
   // A Console key names its project; the route is that project's, with the real slug.
   const keyed = slug ? splitThreadKey(slug) : null
   const src = slug ? `${keyed ? projectApiBase(keyed.project) : apiBase()}/local-visualization?slug=${encodeURIComponent(keyed?.slug ?? slug)}&file=${encodeURIComponent(file)}` : null
@@ -5085,7 +5128,7 @@ export function InlineVisualization({ file }: { file: string }) {
 
   useEffect(() => {
     sendTheme()
-  }, [resolved, sendTheme])
+  }, [resolved, palette, sendTheme])
 
   useEffect(() => () => window.clearTimeout(paletteTimeout.current), [])
 
