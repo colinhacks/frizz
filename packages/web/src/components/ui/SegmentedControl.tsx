@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
+import { onRadioKey, radioTabIndex } from "../../lib/radioKeys.ts"
 
 // THE APP'S ONE SEGMENTED CONTROL: a few choices side by side, all on screen at once, the chosen one
 // lifted on a raised thumb that slides between them. Settings (Theme, Queue order) and the GitHub picker's
@@ -11,7 +12,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 //   "Recent" and "Reactions". Either way the thumb is MEASURED from the chosen segment's box, so it lands
 //   on it in any font and at any width, and follows it when the track resizes.
 // - Keyboard: one Tab stop, the chosen segment; the arrows, Home and End move the choice, as a native radio
-//   group does.
+//   group does (lib/radioKeys.ts).
 // - The frame is `inset-ring inset-ring-border`. Never `ring-1 ring-inset ring-border` here: this theme has
 //   a color named `inset`, so `ring-inset` would also set the ring's COLOR to the track's own fill.
 // - `size`: "sm" is the desktop's 24px segment at 12px, "md" the phone's 28px at 13px with a 44px target,
@@ -67,20 +68,6 @@ export function SegmentedControl<V extends string>({
     return () => observer.disconnect()
   }, [index, options.length, options.map((o) => o.label).join("\n")])
 
-  const move = (event: KeyboardEvent<HTMLButtonElement>, from: number) => {
-    const last = options.length - 1
-    const next =
-      event.key === "ArrowRight" || event.key === "ArrowDown" ? (from === last ? 0 : from + 1)
-      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (from === 0 ? last : from - 1)
-      : event.key === "Home" ? 0
-      : event.key === "End" ? last
-      : -1
-    if (next < 0) return
-    event.preventDefault()
-    onChange(options[next]!.value)
-    trackRef.current?.querySelectorAll<HTMLElement>("[data-segment]")[next]?.focus()
-  }
-
   return (
     <div
       ref={trackRef}
@@ -106,13 +93,18 @@ export function SegmentedControl<V extends string>({
             type="button"
             role="radio"
             aria-checked={on}
-            // One Tab stop: the chosen segment, or the first when nothing is chosen.
-            tabIndex={on || (index < 0 && i === 0) ? 0 : -1}
+            tabIndex={radioTabIndex(i, index)}
             data-segment=""
             data-on={on ? "" : undefined}
             {...o.data}
             onClick={() => onChange(o.value)}
-            onKeyDown={(event) => move(event, i)}
+            onKeyDown={(event) =>
+              onRadioKey(event, i, {
+                count: options.length,
+                pick: (next) => onChange(options[next]!.value),
+                focus: (next) => trackRef.current?.querySelectorAll<HTMLElement>("[data-segment]")[next]?.focus(),
+              })
+            }
             className={`relative whitespace-nowrap rounded-[7px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
               layout === "fit" ? "flex-auto" : ""
             } ${on ? "text-fg" : "text-muted hover:text-fg"} ${SIZE[size]} ${PAD[layout][size]}`}
