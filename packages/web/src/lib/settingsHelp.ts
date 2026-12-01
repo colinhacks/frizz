@@ -16,7 +16,7 @@ export const SETTINGS_HELP = {
 export const SETTINGS_DESCRIPTION = {
   github: "Read-only. The PR and issue watchers, the GitHub cards and the issue picker use it",
   githubSignedOut: "Signed out, so the PR and issue watchers are off",
-  palette: "Recolors surfaces and text in light and dark. A palette downloads only once chosen",
+  palette: "Recolors surfaces and text, in light and dark",
   threadWidth: "How wide a thread grows when the window has room",
   projectRail: "A column of every project down the left edge",
   wrapCode: "Long lines wrap instead of scrolling sideways",
