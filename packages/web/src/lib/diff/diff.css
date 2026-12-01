@@ -235,6 +235,44 @@
 
 .frizz-diff-code { flex: 1; min-width: 0; padding-right: 12px; }
 
+/* A LINE NUMBER THAT TAKES A COMMENT (DiffBlock, on a thread's surface): the gutter as a button, its number
+   in the gutter's own place and tone. Pointing at the row puts the comment glyph over the number, GitHub's
+   idiom, so the column says it can be clicked without a glyph on every line at rest. */
+.frizz-diff-num {
+  position: relative;
+  font: inherit;
+  line-height: inherit;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+  outline: none;
+}
+.frizz-diff-num-glyph {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 8px;
+  display: none;
+  align-items: center;
+  color: var(--color-muted);
+}
+.frizz-diff-num-glyph > svg { width: 13px; height: 13px; stroke-width: 2; }
+@media (hover: hover) {
+  .frizz-diff-line:hover > .frizz-diff-num .frizz-diff-num-glyph { display: flex; }
+  .frizz-diff-line:hover > .frizz-diff-num .frizz-diff-num-text { visibility: hidden; }
+  .frizz-diff-num:hover .frizz-diff-num-glyph { color: var(--color-fg); }
+}
+.frizz-diff-num:focus-visible .frizz-diff-num-glyph { display: flex; color: var(--color-fg); }
+.frizz-diff-num:focus-visible .frizz-diff-num-text { visibility: hidden; }
+.frizz-diff-num:focus-visible { box-shadow: inset 0 0 0 1px var(--color-focus-ink-60); }
+
+/* A COMMENTED ROW: the comment's yellow laid OVER the row's own add/del tint as an image, so both read. The
+   brighter one is the comment showing, the one being written, a range picked from the keyboard, and a sent
+   comment's rows for the moment its link lights them (TranscriptComments.tsx). */
+.frizz-diff-line[data-comment="soft"] { background-image: linear-gradient(var(--frizz-comment), var(--frizz-comment)); }
+.frizz-diff-line:is([data-comment="active"], [data-comment-flash]) { background-image: linear-gradient(var(--frizz-comment-active), var(--frizz-comment-active)); }
+
 /* Collapsed-context separator */
 .frizz-diff-sep {
   background: var(--color-panel);
