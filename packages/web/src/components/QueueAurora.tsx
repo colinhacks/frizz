@@ -35,7 +35,7 @@ export function QueueAurora({ empty, headerPx, barPx }: {
   const theme = useSyncExternalStore(subscribeTheme, () => getThemeSnapshot().resolved, () => "dark" as const)
   const themeRef = useRef(theme)
   themeRef.current = theme
-  // Reduced motion keeps the fade, which moves nothing, and freezes the drift.
+  // Reduced motion keeps only the fade: the drift freezes, and neither the ribbons nor the words slide in.
   const still = useMediaQuery("(prefers-reduced-motion: reduce)")
   const stillRef = useRef(still)
   stillRef.current = still
@@ -54,6 +54,8 @@ export function QueueAurora({ empty, headerPx, barPx }: {
       canvas.width = Math.max(1, Math.round(width * CANVAS_SCALE))
       canvas.height = Math.max(1, Math.round(height * CANVAS_SCALE))
       g.setTransform(CANVAS_SCALE, 0, 0, CANVAS_SCALE, 0, 0)
+      // Resizing the bitmap clears it, and a loop at rest under reduced motion is asleep: wake it to redraw.
+      wakeRef.current()
     }
     const observer = new ResizeObserver(resize)
     observer.observe(canvas)
@@ -77,12 +79,12 @@ export function QueueAurora({ empty, headerPx, barPx }: {
       // At rest the drift needs no more than 30fps; while the level moves, every frame is drawn.
       if (!settled || now - lastDrawn >= DRIFT_FRAME_MS) {
         lastDrawn = now
-        drawAurora(g, width, height, clock, spring.level, themeRef.current)
+        drawAurora(g, width, height, clock, spring.level, themeRef.current, stillRef.current)
         const copy = copyRef.current
         if (copy) {
           const a = copyOpacity(spring.level)
           copy.style.opacity = String(a)
-          copy.style.transform = `translateY(${(1 - a) * 8}px)`
+          copy.style.transform = `translateY(${stillRef.current ? 0 : (1 - a) * 8}px)`
         }
       }
       // Asleep once it is gone, or once it is at rest with nothing to drift; `wake` starts it again.

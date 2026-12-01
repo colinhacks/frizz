@@ -49,17 +49,18 @@ const RIBBONS: Record<"dark" | "light", { colors: readonly Rgb[]; alpha: number;
 
 /**
  * Draw the aurora at `level` (0–1) and time `t` (seconds) into a `width` × `height` box, in CSS pixels.
+ * The ribbons drift down 30px as they come in; `still` (reduced motion) leaves them in place, fading only.
  * Each ribbon is a run of thin vertical strips that fade in just below its edge and out again, brighter in
  * slow-moving folds, which is what makes it read as curtains of light rather than stacked hills.
  */
-export function drawAurora(g: CanvasRenderingContext2D, width: number, height: number, t: number, level: number, theme: "dark" | "light") {
+export function drawAurora(g: CanvasRenderingContext2D, width: number, height: number, t: number, level: number, theme: "dark" | "light", still = false) {
   g.clearRect(0, 0, width, height)
   if (level < 0.002) return
   const { colors, alpha, blend } = RIBBONS[theme]
   g.globalCompositeOperation = blend
   const step = 3
   colors.forEach((c, b) => {
-    const base = height * (0.1 + b * 0.075) - (1 - level) * 30
+    const base = height * (0.1 + b * 0.075) - (still ? 0 : (1 - level) * 30)
     const a = alpha * level
     for (let x = 0; x <= width; x += step) {
       const top = base + Math.sin(x * 0.011 + t * 0.22 * (1 + b * 0.3) + b * 1.7) * 16 + Math.sin(x * 0.029 - t * 0.35 + b) * 6
