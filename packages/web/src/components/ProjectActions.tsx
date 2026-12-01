@@ -1,4 +1,4 @@
-// WHAT CAN BE DONE TO A PROJECT — choose its icon, rename it, delete it — in ONE place, for every surface
+// WHAT CAN BE DONE TO A PROJECT — choose its icon or its color, rename it, delete it — in ONE place, for every surface
 // that offers it.
 //
 // These lived inside the home grid's tile menu (ProjectGrid.tsx) until 2026-11-30, which made the grid the
@@ -20,7 +20,7 @@
 // home (`/`), rather than leaving the page on an address that no longer answers.
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Fragment, useRef, useState, type ReactNode } from "react"
-import { ImagePlus, Loader2, Pencil, RotateCcw, Trash2, type LucideIcon } from "lucide-react"
+import { ImagePlus, Loader2, Palette, Pencil, RotateCcw, Trash2, type LucideIcon } from "lucide-react"
 import { useLocation, useNavigate } from "react-router"
 import { slugify, type ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -30,6 +30,7 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
+import { ProjectColorDialog } from "./ProjectColorDialog.tsx"
 import { useProjectIconChange } from "./ProjectRail.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
@@ -41,7 +42,7 @@ import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
  * where the dropdown's and the phone's did.
  */
 export interface ProjectAction {
-  key: "icon" | "reset-icon" | "rename" | "delete"
+  key: "icon" | "reset-icon" | "color" | "rename" | "delete"
   /** As a desktop menu reads it. The phone's sheet drops the trailing "…" (MobileProjectActionsSheet). */
   label: string
   icon: LucideIcon
@@ -50,7 +51,7 @@ export interface ProjectAction {
 }
 
 export interface ProjectActions {
-  /** In menu order: the icon's, then the project's. Delete is absent for a built-in project (Home). */
+  /** In menu order: the icon's and the color, then the project's. Delete is absent for a built-in project (Home). */
   items: readonly ProjectAction[]
   /** The menu's opening: "Choose an icon…" is one move away, so the server builds its picker now. */
   warm: () => void
@@ -81,6 +82,7 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   const mayChange = useMayChangeProjects()
   const [renaming, setRenaming] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [coloring, setColoring] = useState(false)
   const icon = useProjectIconChange(project)
   const isMobile = useIsMobile()
   const location = useLocation()
@@ -110,6 +112,8 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     // activation and refuses to open a picker at all. Clicked inside the tap, it opens.
     { key: "icon", label: icon.uploading ? "Uploading…" : "Choose an icon…", icon: ImagePlus, run: isMobile ? () => icon.chooseFile() : icon.choose },
     ...(icon.canReset ? [{ key: "reset-icon" as const, label: icon.resetLabel, icon: RotateCcw, run: icon.reset }] : []),
+    // How the square looks, so it stands with the icon rather than with the project's own actions below.
+    { key: "color", label: "Choose a color…", icon: Palette, run: () => setColoring(true) },
     { key: "rename", label: "Rename…", icon: Pencil, run: () => setRenaming(true) },
     ...(project.builtin ? [] : [{ key: "delete" as const, label: "Delete project…", icon: Trash2, danger: true as const, run: () => setDeleting(true) }]),
   ]
@@ -122,6 +126,7 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
       <>
         {icon.fileInput}
         {renaming ? <RenameProjectDialog project={project} home={home} onRenamed={onRenamed} onClose={() => setRenaming(false)} /> : null}
+        {coloring ? <ProjectColorDialog project={project} onClose={() => setColoring(false)} /> : null}
         {deleting ? <DeleteProjectDialog project={project} home={home} onDeleted={onDeleted} onClose={() => setDeleting(false)} /> : null}
       </>
     ),

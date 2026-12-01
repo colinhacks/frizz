@@ -37,6 +37,7 @@ import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON } from "../lib/railControls.ts"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
+import { projectColorValue, projectMonogramColors, projectRingWidth } from "../lib/projectColor.ts"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
@@ -163,6 +164,10 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   const fills = filled?.key === iconKey ? filled.fills : (seen ?? false)
   const isHome = project.builtin === "home"
   const hue = monogramHue(project.id)
+  // The operator's color, when the project has one (lib/projectColor.ts): a ring over the square and the
+  // monogram in its hue. Absent, nothing below draws differently.
+  const color = projectColorValue(project)
+  const tint = color ? projectMonogramColors(color) : undefined
   // Draw the image unless we KNOW there is nothing to draw. Skipping it for a project that has simply
   // never been scanned deadlocks the feature — the image request is what triggers the lazy scan, so
   // no request means no scan means never any icon. `iconVersion` cannot decide this on its own: it is
@@ -209,7 +214,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
         // surface with a letter on it, not as a colour chip. The letter carries the same hue at full
         // brightness so the pairing stays legible at any hue. The built-in Home tile uses the same
         // elevated surface + hairline as All projects instead of a random-hue monogram.
-        background: !showFallback || isHome ? undefined : `hsl(${hue} 32% 24%)`,
+        background: !showFallback || isHome ? undefined : (tint?.background ?? `hsl(${hue} 32% 24%)`),
       }}
     >
       {showFallback && (isHome ? (
@@ -237,7 +242,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
           className="absolute inset-0 flex items-center justify-center font-semibold leading-none"
           // 0.4em of the square: the same proportion Slack's initials use, and small enough that two
           // letters still clear the rounded corners.
-          style={{ fontSize: size * (small ? 0.56 : 0.4), color: `hsl(${hue} 55% 78%)` }}
+          style={{ fontSize: size * (small ? 0.56 : 0.4), color: tint?.letter ?? `hsl(${hue} 55% 78%)` }}
         >
           {/*
             `items-center` centres the LINE BOX, and a line box is half-leading plus a descender the
@@ -302,6 +307,17 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
         } ${loaded ? "opacity-100" : "opacity-0"}`}
       />
       )}
+      {color ? (
+        // OVER the picture, inset, so the square keeps its footprint: an outer ring would grow every 16px
+        // row mark into its neighbors (the Console row's squircle sits 4.5px away). The tile's own rounding
+        // clips it, so it follows the squircle exactly.
+        <span
+          aria-hidden
+          data-project-color-ring=""
+          className="pointer-events-none absolute inset-0 rounded-[inherit]"
+          style={{ boxShadow: `inset 0 0 0 ${projectRingWidth(size)}px ${color}` }}
+        />
+      ) : null}
     </span>
   )
 }

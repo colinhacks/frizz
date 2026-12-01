@@ -135,6 +135,19 @@
   --frizz-watch: #b47feb;
   --frizz-idle: #6b7280;
   --frizz-shell: #4a9eff;
+  /* PROJECT COLORS — an operator's marker for a project (@frizz/shared PROJECT_COLORS), drawn as a ring on
+     its square and a tint on its monogram. One lightness and chroma for every hue (OKLCH L 0.72 C 0.13 here,
+     L 0.57 C 0.13 in light, chroma clamped where sRGB runs out), so no color shouts over another. The hues
+     sit in the gaps the status colors leave (danger, accent, live, shell, watch), so a ringed project never
+     reads as a state. lib/projectColors.guard.test.ts measures both themes. */
+  --project-orange: #df8f48; /* L 0.72 C 0.130 H 60 */
+  --project-yellow: #aeaa3c; /* L 0.72 C 0.130 H 107 */
+  --project-teal: #24bf9e; /* L 0.72 C 0.131 H 174 */
+  --project-cyan: #0fb9cc; /* L 0.72 C 0.122 H 208 */
+  --project-blue: #44b0eb; /* L 0.72 C 0.129 H 237 */
+  --project-indigo: #929bf5; /* L 0.72 C 0.131 H 278 */
+  --project-magenta: #ce87d0; /* L 0.72 C 0.129 H 326 */
+  --project-pink: #e380aa; /* L 0.72 C 0.131 H 354 */
   --frizz-hover: rgb(255 255 255 / 0.04);
   --frizz-scrim: rgb(0 0 0 / 0.62);
   --sheet-shadow: rgb(0 0 0 / .8);
@@ -352,6 +365,15 @@
   --frizz-watch: #8250df;
   --frizz-idle: #6e7781;
   --frizz-shell: #0969da;
+  /* Project colors: OKLCH L 0.57 C 0.13, see the dark block. */
+  --project-orange: #ad620c; /* L 0.57 C 0.129 H 60 */
+  --project-yellow: #807b01; /* L 0.57 C 0.122 H 107 */
+  --project-teal: #028c72; /* L 0.57 C 0.109 H 173 */
+  --project-cyan: #0b8795; /* L 0.57 C 0.096 H 208 */
+  --project-blue: #0280b7; /* L 0.57 C 0.125 H 238 */
+  --project-indigo: #676dc2; /* L 0.57 C 0.130 H 278 */
+  --project-magenta: #9e59a0; /* L 0.57 C 0.131 H 326 */
+  --project-pink: #b0537d; /* L 0.57 C 0.130 H 354 */
   --frizz-hover: rgb(0 0 0 / 0.04);
   --frizz-scrim: rgb(31 35 40 / 0.42);
   --sheet-shadow: rgb(31 35 40 / .2);
@@ -532,6 +554,15 @@
     --frizz-watch: #8250df;
     --frizz-idle: #6e7781;
     --frizz-shell: #0969da;
+    /* Project colors: OKLCH L 0.57 C 0.13, see the dark block. */
+    --project-orange: #ad620c; /* L 0.57 C 0.129 H 60 */
+    --project-yellow: #807b01; /* L 0.57 C 0.122 H 107 */
+    --project-teal: #028c72; /* L 0.57 C 0.109 H 173 */
+    --project-cyan: #0b8795; /* L 0.57 C 0.096 H 208 */
+    --project-blue: #0280b7; /* L 0.57 C 0.125 H 238 */
+    --project-indigo: #676dc2; /* L 0.57 C 0.130 H 278 */
+    --project-magenta: #9e59a0; /* L 0.57 C 0.131 H 326 */
+    --project-pink: #b0537d; /* L 0.57 C 0.130 H 354 */
     --frizz-hover: rgb(0 0 0 / 0.04);
     --frizz-scrim: rgb(31 35 40 / 0.42);
     --sheet-shadow: rgb(31 35 40 / .2);
