@@ -1211,9 +1211,9 @@ function ProjectsTab({ registry, counts, current, onPickCurrent }: {
   if (registry.error && !registry.data) return <EmptyBand label={`Could not read the project registry: ${String(registry.error)}`} />
   if (!registry.data) {
     return (
-      <div className="flex flex-1 items-center justify-center pb-24">
+      <EmptyStage>
         <FrizzLoader label="Loading projects" size={PHONE_BOARD_LOADER_SIZE} />
-      </div>
+      </EmptyStage>
     )
   }
   return <MobileProjectRows projects={registry.data} home={homeDirOf(registry.data)} counts={counts} current={current} onPickCurrent={onPickCurrent} />
