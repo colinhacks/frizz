@@ -178,6 +178,33 @@ test("every full-screen layer is in Radix's layer stack", () => {
   assert.deepEqual(found, [])
 })
 
+// Rule 4 for the key. Radix hands Escape to the top dialog alone, but the key then goes on to DrawerStack's
+// window listener, which closes the app's own overlays (the new-thread page, Settings, a drawer) whatever
+// Radix did with it. So every Radix dialog says what it does with Escape: `handleDialogEscape` stops it
+// there. Escape on the phone's model sheet and on the sign-in modal closed the new-thread page under them
+// too, until 2026-11-30.
+test("every Radix dialog decides what Escape does past it", () => {
+  const found: string[] = []
+  for (const [file, text] of sources) {
+    for (const match of text.matchAll(/<\w*Dialog\.Content\b/g)) {
+      if (!/\bonEscapeKeyDown=/.test(openingTag(text, match.index))) found.push(`${file}:${text.slice(0, match.index).split("\n").length}`)
+    }
+  }
+  assert.deepEqual(found, [], "Give the dialog onEscapeKeyDown={handleDialogEscape} (lib/selectOverlay.ts), or a handler that says why the key goes on.")
+})
+
+/** A JSX opening tag from its `<` to the `>` that ends it, past any `=>` or `>` inside a `{…}` attribute. */
+function openingTag(text: string, start: number): string {
+  let depth = 0
+  for (let i = start + 1; i < text.length; i++) {
+    const c = text[i]
+    if (c === "{") depth++
+    else if (c === "}") depth--
+    else if (c === ">" && depth === 0 && text[i - 1] !== "=") return text.slice(start, i + 1)
+  }
+  return text.slice(start)
+}
+
 // A hand-made portal to <body> is a layer nothing ranks and nothing stacks: no z from lib/layers.ts, no
 // place in Radix's stack. The two that exist are the primitives built for it.
 const BODY_PORTALS_ALLOWED: Record<string, string> = {

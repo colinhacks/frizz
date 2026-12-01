@@ -23,6 +23,7 @@ import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
+import { handleDialogEscape } from "../lib/selectOverlay.ts"
 
 // THE PHONE'S MODEL AND EFFORT PICKER — a bottom sheet in place of the desktop's grid popover.
 //
@@ -459,7 +460,7 @@ export function MobileModelSheet({
             )}
           </div>
         )}
-        <div ref={panelScrollRef} data-mobile-model-list className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-none">
+        <div key={group.id} ref={panelScrollRef} data-mobile-model-list className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-none">
           <div role="radiogroup" aria-label={group.label}>
             {headed
               ? sectionsOf(matching).map((section, index) => (
@@ -540,6 +541,8 @@ export function MobileModelSheet({
           ref={setContent}
           data-mobile-model-sheet
           aria-describedby={undefined}
+          // Escape closes this sheet and not the new-thread page or drawer it opened from.
+          onEscapeKeyDown={handleDialogEscape}
           // Focus nothing on open (a focused row would draw a ring the tap did not ask for, and a focused
           // search field would raise the keyboard), and give it back to nobody on close: returning it to
           // the prompt would raise the keyboard again.
@@ -613,7 +616,11 @@ export function MobileModelSheet({
               </div>
             )}
             {activeGroup && (
+              // Keyed by the provider: one Content takes each tab's value in turn, so without the key the
+              // list scroller under it stayed mounted and a tab opened as far down as the last was left.
+              // The checked row is still brought into view once per tab (the reveal above).
               <RadixTabs.Content
+                key={activeGroup.id}
                 value={activeGroup.id}
                 data-mobile-model-panel={activeGroup.id}
                 className="flex min-h-0 flex-1 flex-col border-t border-border outline-none"

@@ -45,6 +45,10 @@ test("no switcher: the grid links to the Console once there are two projects, an
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${baseUrl}/`)
   await api.waitForHealth()
+  // The house this test follows stands in the status row only while the project rail is off (the rail's own
+  // house is the next test's), and the rail is on by default since 2026-11-30.
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  await api.mutate("settingsSet", { ...settings, projectRail: false })
   const initial = (await api.query("projectsList")) as Project[]
   const launching = initial.find((p) => p.slug !== "home")
   const home = initial.find((p) => p.slug === "home")
@@ -197,6 +201,7 @@ test("no switcher: the grid links to the Console once there are two projects, an
     assert.deepEqual(errors, [])
   } finally {
     if (added) await api.mutate("projectRemove", { id: added.id, deleteData: true }).catch(() => {})
+    await api.mutate("settingsSet", settings)
     await browser.close()
   }
 })

@@ -26,6 +26,7 @@ real `~/.frizz` SQLite:
 - `PORT` → a unique high port (never fights the dev server on 5175)
 - `FRIZZ_WAKERS_OFF=1` → scheduler OFF by default; pass `--wakers` to arm it when testing wake delivery
 - the orphan reaper OFF by default, so a disposable stack never reaps the real machine's processes
+- the prompt box opens on CLAUDE, saved as the sandbox's profile at boot, so what a test sees does not depend on whether this machine has OpenCode installed (`scripts/lib/adhoc-profile.mjs`); pass `--unsaved-profile` to verify the computed default itself
 - tenant priming OFF by default (`FRIZZ_TENANT_PRIME_OFF=1`), so a stack run with `--home=$HOME` never puts a second tailer on the maintainer's live boards; pass `--prime` to arm it under a sandbox HOME
 
 Boot it in the **background** (never foreground — it stays up until killed) and read back its json line:
@@ -43,7 +44,7 @@ Redirect to a file and poll the file.
 Flags: `--port=N`, `--project=/abs/dir` (defaults to the frizz repo), `--also-project=/abs/dir`
 (repeatable — see §2), `--creds` (links the real agent logins in, except Claude's on macOS, see
 § A real Claude worker), `--wakers`, `--reaper`,
-`--prime`, `--keep`, `--home=/abs`, `--seed`.
+`--prime`, `--keep`, `--home=/abs`, `--unsaved-profile`, `--seed`.
 
 `--project` names a project ROOT: a Git repository, or a folder with no project above it. A plain folder
 inside another project is refused, because the server would serve the project above it and run workers

@@ -7,7 +7,7 @@ import { innerPath, isConsolePath } from "./base-path.ts"
 import { COLUMNS_QUERY } from "./breakpoints.ts"
 import { useMediaQuery } from "./mediaQuery.ts"
 import { useIsMobile } from "./mobile.ts"
-import { threadParam } from "./router.ts"
+import { isGridAddress } from "./router.ts"
 import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
 
 /**
@@ -18,15 +18,16 @@ import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
  * 57px to the right in front of the operator on every refresh (maintainer 2026-08-25: "This is
  * layout shift"). Same problem, same cure as the font: `index.html` reads `frizz-font` from
  * localStorage before first paint, and `font.ts` writes it back whenever settings load. Wrong only on
- * the first load in a fresh browser profile — and wrong in the direction the server default is.
+ * the first load in a fresh browser profile, and then only on a machine that turned the rail off: an
+ * absent mirror reads as SHOWN, the server default since 2026-11-30.
  */
 const MIRROR_KEY = "frizz-project-rail"
 
 function readMirror(): boolean {
   try {
-    return localStorage.getItem(MIRROR_KEY) === "shown"
+    return localStorage.getItem(MIRROR_KEY) !== "hidden"
   } catch {
-    return false
+    return true
   }
 }
 
@@ -34,7 +35,7 @@ function writeMirror(shown: boolean) {
   try {
     localStorage.setItem(MIRROR_KEY, shown ? "shown" : "hidden")
   } catch {
-    // storage unavailable — the next load falls back to hidden, the server default
+    // storage unavailable — the next load falls back to shown, the server default
   }
 }
 
@@ -89,15 +90,14 @@ export const RAIL_WIDTH_QUERY = COLUMNS_QUERY
  * (routes.tsx RootLayout keeps it in a `display: none` wrapper there, so leaving the page does not
  * rebuild it):
  *   · the `/` grid, which IS the rail, larger: every project's square with its queue badge. A column of
- *     the same squares beside it says everything twice. (`/?thread=<slug>` is the launching project's
- *     board, not the grid.)
+ *     the same squares beside it says everything twice. Which addresses are the grid is
+ *     lib/router.ts `isGridAddress`.
  *   · a phone's full-screen thread page, which had no rail when it was a route of its own.
  * A pure function of the location, so a test can ask it without a router.
  */
 export function routeShowsRail(pathname: string, search: string, phone: boolean): boolean {
-  const onGrid = pathname === "/" && threadParam(search) === null
   const onPhoneThreadPage = phone && !isConsolePath(pathname) && parseStandaloneThreadPath(innerPath(pathname)) !== null
-  return !onGrid && !onPhoneThreadPage
+  return !isGridAddress(pathname, search) && !onPhoneThreadPage
 }
 
 /**

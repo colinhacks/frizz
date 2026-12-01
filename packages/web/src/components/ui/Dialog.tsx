@@ -80,7 +80,9 @@ export function Dialog({
               <X size={15} />
             </RadixDialog.Close>
           </header>
-          {children != null && <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
+          {/* Every dialog shows one view. One that comes to page through several needs a key on this body,
+              as MobileBottomSheet takes a `scrollKey` (scrollViews.guard.test.ts). */}
+          {children != null && <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
           {footer && (
             <footer className={`flex shrink-0 items-center justify-end gap-2 px-4 py-3 ${children != null ? "border-t border-border" : ""}`}>
               {footer}

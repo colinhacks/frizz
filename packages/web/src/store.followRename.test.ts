@@ -59,3 +59,33 @@ test("a board renamed under this page moves the address to the new slug, and not
     }
   }
 })
+
+// The id is the project's identity where the board carries one: a rename that also moved the folder is
+// still this page's project, and another project that took this folder is not.
+test("a board with an id is matched by its id, not its folder", async () => {
+  const here = { pathname: "/project/alpha", search: "", hash: "#top", origin: "http://127.0.0.1:1" }
+  const moves: { to: string | null; replace?: boolean }[] = []
+  const saved = { location: Object.getOwnPropertyDescriptor(globalThis, "location"), window: Object.getOwnPropertyDescriptor(globalThis, "window") }
+  Object.defineProperty(globalThis, "location", { configurable: true, writable: true, value: here })
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    writable: true,
+    value: { frizzNavigate: (to: string | null, options: { replace?: boolean }) => (moves.push({ to, replace: options.replace }), true) },
+  })
+  const withId = (slug: string, dir: string, projectId: string): BoardSnapshot => ({ ...board(slug, dir), projectId })
+  try {
+    const { setBoard, store } = await import("./store.ts")
+    store.board = null
+    assert.equal(setBoard(withId("alpha", "/code/alpha", "id-a")), true)
+    assert.equal(setBoard(withId("alpha-two", "/code/alpha-two", "id-a")), false)
+    assert.deepEqual(moves, [{ to: "/project/alpha-two#top", replace: true }], "the same id in a moved folder is followed")
+    moves.length = 0
+    assert.equal(setBoard(withId("other", "/code/alpha", "id-b")), false)
+    assert.deepEqual(moves, [], "another id in the same folder is another project")
+  } finally {
+    for (const [key, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  }
+})

@@ -59,7 +59,9 @@ import {
   supervisorNeedsAttention,
   workspaceLaunchTarget,
   type Workspace,
+  adoptSandbox,
   cleanupSandbox,
+  FRIZZ_SANDBOX_OWNER,
   prepareSandbox,
   SANDBOX_DROPPED_XDG_ROOTS,
 } from "./launcher.ts";
@@ -213,16 +215,8 @@ async function stopDisposableChild(
   await exited;
 }
 
-async function runRealCli(
-  cwd: string,
-  home: string,
-  args: string[]
-): Promise<{
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
-}> {
+/** This process's environment under `home`, without the launch identity a Frizz-dispatched runner carries. */
+function realCliEnv(home: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
@@ -238,11 +232,25 @@ async function runRealCli(
     "FRIZZ_LAUNCH_PROJECT_DIR",
     "FRIZZ_LAUNCH_STATE_DIR",
     "FRIZZ_LAUNCH_IDENTITY_SCOPE",
+    "FRIZZ_SANDBOX_OWNER",
   ])
     delete env[name];
+  return env;
+}
+
+async function runRealCli(
+  cwd: string,
+  home: string,
+  args: string[]
+): Promise<{
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+}> {
   const child = spawnChild(process.execPath, [cliEntry, ...args], {
     cwd,
-    env,
+    env: realCliEnv(home),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -2659,6 +2667,48 @@ test("--sandbox parses, refuses the running-board queries, and prepares a dispos
     cleanupSandbox(sandbox.home);
   }
   assert.equal(existsSync(sandbox.home), false);
+});
+
+test("--sandbox: the launcher that made a sandbox adopts it again, and nobody else does", () => {
+  const cwd = process.cwd();
+  const env: NodeJS.ProcessEnv = {};
+  assert.equal(adoptSandbox(env), null, "a launch that made no sandbox adopts none");
+  const sandbox = prepareSandbox(env);
+  try {
+    assert.equal(env[FRIZZ_SANDBOX_OWNER], `${process.pid} ${sandbox.home}`);
+    assert.deepEqual(adoptSandbox(env, process.pid), { home: sandbox.home });
+    // The server child and every worker inherit the variable along with HOME, under pids of their own.
+    assert.equal(adoptSandbox(env, process.pid + 1), null);
+    assert.equal(adoptSandbox({ ...env, HOME: tmpdir() }, process.pid), null, "nor a process living elsewhere");
+  } finally {
+    process.chdir(cwd);
+    cleanupSandbox(sandbox.home);
+  }
+});
+
+// The seam the leak lived in. Both re-execs replace the launcher's image with execve, which keeps the pid
+// and the environment and nothing else, and Update & Restart's argv carries no --sandbox. So the shim
+// below stands in for a sandbox launcher's first image, and execs into the CLI without the flag, as an
+// update does. Under the parent's pid it is a child that inherited the variable, and must delete nothing.
+test("--sandbox: a launcher re-execed without the flag still deletes its sandbox on exit", { skip: process.platform === "win32" && "execve is POSIX-only" }, async () => {
+  for (const owner of ["process.pid", "process.ppid"]) {
+    const home = mkdtempSync(join(tmpdir(), "frizz-sandbox-"));
+    try {
+      const shim = `process.env.${FRIZZ_SANDBOX_OWNER} = ${owner} + " " + process.env.HOME; process.execve(process.execPath, [process.execPath, ${JSON.stringify(cliEntry)}, "--status"], process.env);`;
+      const env = realCliEnv(home);
+      for (const name of SANDBOX_DROPPED_XDG_ROOTS) delete env[name];
+      const child = spawnChild(process.execPath, ["-e", shim], { cwd: home, env, stdio: "ignore" });
+      const timeout = setTimeout(() => child.kill("SIGKILL"), 12_000);
+      try {
+        await once(child, "exit");
+      } finally {
+        clearTimeout(timeout);
+      }
+      assert.equal(existsSync(home), owner === "process.ppid", `${owner}: the home ${owner === "process.pid" ? "is deleted" : "survives"}`);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
 });
 
 // A fresh machine has no `~/.frizz`, and frizz-paths.ts reads that directory's EXISTENCE as "legacy

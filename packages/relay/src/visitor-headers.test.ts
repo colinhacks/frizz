@@ -69,3 +69,35 @@ test("the relay's own headers never reach the board, and everything else does", 
     ["accept", "text/html"],
   ])
 })
+
+test("a board's security headers reach the visitor exactly as sent", () => {
+  // The board relies on each of these in the visitor's browser: a worker's HTML page runs in a CSP sandbox
+  // with no allow-same-origin (server local-file.ts HTML_PAGE_CSP), and a board document refuses frames
+  // and a handle from a page that opened it (local-origin.ts DOCUMENT_ISOLATION_HEADERS). Dropped or
+  // rewritten here, the page would run as the board itself.
+  const sent: Array<[string, string]> = [
+    ["content-type", "text/html; charset=utf-8"],
+    ["content-disposition", "inline; filename*=UTF-8''page.html"],
+    ["x-content-type-options", "nosniff"],
+    ["content-security-policy", "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'"],
+    ["referrer-policy", "no-referrer"],
+    ["x-frame-options", "DENY"],
+    ["cross-origin-opener-policy", "same-origin"],
+  ]
+  const visitor = headersForVisitor(sent, ADA)
+  for (const [name, value] of sent) assert.deepEqual(get(visitor, name), [value], name)
+})
+
+test("what the board judges a visitor's request by reaches it unchanged", () => {
+  // The board refuses a sandboxed page's requests by `Origin: null` and `Sec-Fetch-Site: cross-site`, and
+  // lets a vouched RPC read through only with the board's own `x-frizz-call` (server app.ts).
+  const sent: Array<[string, string]> = [
+    ["origin", "null"],
+    ["sec-fetch-site", "cross-site"],
+    ["sec-fetch-mode", "no-cors"],
+    ["sec-fetch-dest", "image"],
+    ["x-frizz-call", "1"],
+  ]
+  assert.deepEqual(headersForBoard(sent, ADA), sent)
+})
+

@@ -674,6 +674,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
       <div className="relative">
         {slash.menu}
         <textarea
+          data-scroll-view="one"
           ref={textarea}
           data-recurring-text
           data-1p-ignore
