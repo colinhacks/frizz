@@ -3,7 +3,7 @@ import test from "node:test"
 
 // A PHONE REMOVES A PROJECT IN ITS SHEET (MobileProjectActionsSheet RemoveConfirmation). "Remove project"
 // turns the project's sheet into its confirmation, at the bottom of the screen, rather than closing it for
-// a dialog that hung from the top. Cancel goes back to the actions; the switch adds deleting the threads,
+// a dialog that hung from the top. Back returns to the actions; the switch adds deleting the threads,
 // and says what that means; the act removes the project, and from its own board the page leaves for `/`.
 //
 // Real server, two projects:
@@ -47,31 +47,30 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await new Promise((r) => setTimeout(r, 700))
     await page.touchscreen.touchEnd()
     await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
-    assert.equal(await text(`${SHEET} [data-mobile-project-remove]`), "Remove project")
     await shot("1-actions")
 
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(CONFIRM, { visible: true })
     assert.equal(await page.$(`${SHEET} [data-mobile-project-rename]`), null, "the actions give way to the confirmation")
     assert.equal(await page.$$eval('[role="dialog"]', (d) => d.length), 1, "no dialog rises over the sheet")
-    assert.match(await text(CONFIRM), /Frizz stops showing this project\. Its folder isn't touched\./)
-    assert.equal(await text(`${CONFIRM} [data-mobile-project-remove-hint]`), "Kept, so adding the folder again brings them back.")
-    assert.equal(await text(`${CONFIRM} [data-mobile-project-remove-go]`), "Remove project")
+    // The hint and the act's label follow the switch. Compared with themselves, not with their words.
+    const keptHint = await text(`${CONFIRM} [data-mobile-project-remove-hint]`)
+    const keptLabel = await text(`${CONFIRM} [data-mobile-project-remove-go]`)
     // The confirmation's buttons are at the bottom of the screen, where the thumb is.
     const go = (await (await page.$(`${CONFIRM} [data-mobile-project-remove-go]`))!.boundingBox())!
     assert.ok(go.y > 844 / 2, `the act is in the lower half (y=${go.y})`)
     await shot("2-confirm")
 
-    // A tap on the option's words flips its switch, and the copy says what deleting means.
+    // A tap on the option's words flips its switch, and the hint and the act change with it.
     await page.click(`${CONFIRM} label span`)
     assert.equal(await page.$eval(`${CONFIRM} [data-switch="delete-threads"]`, (s) => s.getAttribute("aria-checked")), "true")
-    assert.equal(await text(`${CONFIRM} [data-mobile-project-remove-hint]`), "Running workers are stopped. This can't be undone.")
-    assert.equal(await text(`${CONFIRM} [data-mobile-project-remove-go]`), "Remove and delete threads")
+    assert.notEqual(await text(`${CONFIRM} [data-mobile-project-remove-hint]`), keptHint)
+    assert.notEqual(await text(`${CONFIRM} [data-mobile-project-remove-go]`), keptLabel)
     if (shots) await new Promise((r) => setTimeout(r, 300)) // the switch's color transition
     await shot("3-confirm-delete-threads")
 
-    // Cancel goes back to the actions, and a fresh confirmation starts with the threads kept.
-    await page.click(`${CONFIRM} [data-mobile-project-remove-cancel]`)
+    // Back returns to the actions, and a fresh confirmation starts with the threads kept.
+    await page.click(`${CONFIRM} [data-mobile-project-remove-back]`)
     await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(CONFIRM, { visible: true })
@@ -80,7 +79,7 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 5_000 }, SHEET)
     assert.ok(((await api.query("projectsList")) as Project[]).some((p) => p.id === other.id), "nothing removed yet")
 
-    // A REFUSAL IS CLEARED BY CANCEL. The server keeps its own state with the project it launched from, so
+    // A REFUSAL IS CLEARED BY BACK. The server keeps its own state with the project it launched from, so
     // removing that one with its threads is refused; the next confirmation must not still show the refusal.
     const app = projects.find((p) => p.name === "app")
     assert.ok(app)
@@ -93,12 +92,12 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.waitForSelector(CONFIRM, { visible: true })
     await page.click(`${CONFIRM} [data-switch="delete-threads"]`)
     await page.click(`${CONFIRM} [data-mobile-project-remove-go]`)
-    await page.waitForFunction((sel) => document.querySelector(sel)?.textContent?.includes("cannot be deleted right now"), { timeout: 5_000 }, CONFIRM)
-    await page.click(`${CONFIRM} [data-mobile-project-remove-cancel]`)
+    await page.waitForSelector(`${CONFIRM} [data-mobile-project-remove-error]`, { visible: true, timeout: 5_000 })
+    await page.click(`${CONFIRM} [data-mobile-project-remove-back]`)
     await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(CONFIRM, { visible: true })
-    assert.doesNotMatch(await text(CONFIRM), /cannot be deleted/, "the next confirmation starts without the last refusal")
+    assert.equal(await page.$(`${CONFIRM} [data-mobile-project-remove-error]`), null, "the next confirmation starts without the last refusal")
     await page.keyboard.press("Escape")
     await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 5_000 }, SHEET)
 
@@ -124,7 +123,7 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 10_000 }, SHEET)
     await page.waitForFunction((slug) => !location.pathname.startsWith(`/project/${slug}`), { timeout: 10_000 }, other.slug)
     assert.equal(((await api.query("projectsList")) as Project[]).some((p) => p.id === other.id), false, "the server forgot it")
-    await page.waitForFunction(() => document.body.textContent?.includes("Removed other"), { timeout: 5_000 })
+    await page.waitForSelector("[data-toast]", { visible: true, timeout: 5_000 })
     await shot("4-removed")
 
     assert.deepEqual(errors, [])

@@ -176,7 +176,7 @@ function ActionRow({ icon, onSelect, data, danger, children }: { icon: ReactNode
     <RadixDropdown.Item onSelect={onSelect} data-project-crumb-action={data} className={`${ROW} ${danger ? "text-danger data-[highlighted]:text-danger-soft" : "text-muted data-[highlighted]:text-fg"}`}>
       {/* Lifted 0.2px onto the label's cap band. Beside 12.5px sans, these 14px glyphs read +0.42px low
           (Pencil, Trash2, RotateCcw) and 0 (ImagePlus), dark and light, 2026-11-30: one lift puts all four
-          within 0.25px. */}
+          within 0.25px. CircleMinus, which took Trash2's place on 2026-12-01, reads the same as Pencil. */}
       <span className="flex w-4 shrink-0 -translate-y-[0.2px] justify-center">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{children}</span>
     </RadixDropdown.Item>

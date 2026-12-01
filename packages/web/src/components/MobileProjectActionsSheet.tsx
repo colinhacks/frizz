@@ -7,9 +7,9 @@ import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
 import { DELETE_THREADS_LABEL, REMOVE_SUMMARY, deleteThreadsHint, removeLabel, useMayChangeProjects, useProjectActions, useRemoveProject, type ProjectActions } from "./ProjectActions.tsx"
 import { Switch } from "./ui/Switch.tsx"
+import { ProjectSquare } from "./ProjectRail.tsx"
 
 type RemoveProject = ReturnType<typeof useRemoveProject>
-import { ProjectSquare } from "./ProjectRail.tsx"
 
 // THE PHONE'S PROJECT SHEET — a project's icon, its name, and removing it (ProjectActions.tsx), the items
 // the desktop keeps in the project's dropdown and the rail's right-click menu. A phone had none of them
@@ -34,7 +34,8 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // what removing does, the option to delete the threads too, and the two buttons at the bottom — rather than
 // closing it for the desktop's dialog, which hung from the top of the screen, out of the thumb's reach, over
 // a sheet that had just gone. An action sheet that asks before its destructive act is the platform's own
-// shape for this (iOS's confirmation dialogs rise from the bottom). Cancel goes back to the actions.
+// shape for this (iOS's confirmation dialogs rise from the bottom). Its Back button returns to the
+// actions; a phone's own Back closes the sheet.
 
 /**
  * The thread sheet's row (MobileThreadActionsSheet ROW_CLASS), so the phone's two action sheets read alike —
@@ -137,7 +138,7 @@ function ProjectSheet({ project, home, actions, removal, registerClose, onClose 
       {confirmingRemove ? <RemoveConfirmation
           removal={removal}
           // The next confirmation starts where every one does: the threads kept, and no earlier error.
-          onCancel={() => {
+          onBack={() => {
             removal.reset()
             setConfirmingRemove(false)
           }}
@@ -208,7 +209,7 @@ function ProjectSheet({ project, home, actions, removal, registerClose, onClose 
  * The sheet's second page: what removing does, the option to delete the threads with it, and the act. The
  * project's own header stays above it, so the path the summary refers to is on screen without repeating it.
  */
-function RemoveConfirmation({ removal, onCancel }: { removal: RemoveProject; onCancel: () => void }) {
+function RemoveConfirmation({ removal, onBack }: { removal: RemoveProject; onBack: () => void }) {
   return (
     <div data-mobile-project-remove-confirm="" className="border-t border-border/70 px-[18px] pt-3">
       <p className="m-0 text-[14px] leading-[20px] text-muted">{REMOVE_SUMMARY}</p>
@@ -220,7 +221,7 @@ function RemoveConfirmation({ removal, onCancel }: { removal: RemoveProject; onC
         </span>
         <Switch size="md" checked={removal.deleteThreads} onChange={removal.setDeleteThreads} label={DELETE_THREADS_LABEL} testId="delete-threads" />
       </label>
-      {removal.error ? <p className="m-0 mt-3 text-[13.5px] leading-[19px] text-danger">{removal.error}</p> : null}
+      {removal.error ? <p data-mobile-project-remove-error="" className="m-0 mt-3 text-[13.5px] leading-[19px] text-danger">{removal.error}</p> : null}
       <div className="mt-4 flex flex-col gap-2">
         <button
           type="button"
@@ -234,12 +235,12 @@ function RemoveConfirmation({ removal, onCancel }: { removal: RemoveProject; onC
         </button>
         <button
           type="button"
-          data-mobile-project-remove-cancel=""
-          onClick={onCancel}
+          data-mobile-project-remove-back=""
+          onClick={onBack}
           disabled={removal.pending}
           className="flex min-h-[46px] items-center justify-center rounded-[10px] bg-elevated px-4 text-[15.5px] font-medium leading-[21px] text-fg outline-none active:bg-hover focus-visible:ring-2 focus-visible:ring-focus-accent-60 disabled:opacity-45"
         >
-          Cancel
+          Back
         </button>
       </div>
     </div>

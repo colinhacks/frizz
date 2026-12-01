@@ -325,7 +325,7 @@ export const REMOVE_SUMMARY = "Frizz stops showing this project. Its folder isn'
 export const DELETE_THREADS_LABEL = "Also delete its threads"
 /** Under the option, what each answer means: both are true only of their own state. */
 export const deleteThreadsHint = (deleteThreads: boolean) =>
-  deleteThreads ? "Running workers are stopped. This can't be undone." : "Kept, so adding the folder again brings them back."
+  deleteThreads ? "Running workers are stopped. This can't be undone." : "Adding the folder again brings them back."
 export const removeLabel = (deleteThreads: boolean) => (deleteThreads ? "Remove and delete threads" : "Remove project")
 
 /**
