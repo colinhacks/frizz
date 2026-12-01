@@ -274,6 +274,9 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
         // Hover opened it, so focus stays where the operator left it: pulling focus into the panel would
         // steal the caret from the prompt box the pointer merely passed over on its way up.
         onOpenAutoFocus={(event) => event.preventDefault()}
+        // On a phone no press inside the card takes the prompt's focus either: its "Also signed in" fold is a
+        // button, and a tap that blurred the prompt would drop the keyboard and reflow the page under the card.
+        onMouseDown={phone ? (event) => event.preventDefault() : undefined}
         // The account helper's list puts addresses beside a reading, which needs the wider panel (#156). A
         // phone draws the card at its own type scale (UsageCard's PHONE), which needs the room as well.
         className={`${phone || reading?.helperAccounts?.accounts.length ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(17rem,calc(100vw-1.5rem))]"} overflow-hidden p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border`}

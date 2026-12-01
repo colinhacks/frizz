@@ -99,6 +99,10 @@ test("a tap on the gauge shows the breakdown and a second shuts it, with the pro
     // A tap anywhere else shuts it too, and the prompt still has the caret.
     await page.tap(GAUGE)
     await page.waitForSelector(GAUGE_PANEL)
+    // The card's own fold is a button too, and opening it leaves the caret where it was.
+    await page.tap(`${GAUGE_PANEL} [data-usage-more]`)
+    await page.waitForSelector(`${GAUGE_PANEL} [data-usage-more][aria-expanded="true"]`)
+    assert.equal(await promptFocused(page), true, "the card's fold keeps the keyboard up")
     await page.tap(PROMPT)
     await gone(page, GAUGE_PANEL)
     assert.equal(await promptFocused(page), true)
