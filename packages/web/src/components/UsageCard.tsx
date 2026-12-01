@@ -348,8 +348,6 @@ function SpendBlock({ usage, fetching, scale }: { usage: OpencodeUsage | undefin
     <div data-usage-provider="opencode" className={scale.block}>
       <BlockHead provider="opencode" fetching={fetching} scale={scale} />
       <div className="mt-2">{body}</div>
-      {/* Always drawn, loaded or not, so the block keeps one height. */}
-      <p className={`m-0 mt-1.5 text-muted ${scale.note}`}>OpenCode reports no limits, so this is what it spent today on this machine.</p>
     </div>
   )
 }

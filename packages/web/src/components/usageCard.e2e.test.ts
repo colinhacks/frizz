@@ -6,9 +6,8 @@ import test from "node:test"
 // Start with `nub scripts/adhoc-stack.mjs --port=49641 --project=/path/to/disposable/demo`, then run
 // `FRIZZ_USAGE_CARD_E2E_URL=<board URL> nub run test packages/web/src/components/usageCard.e2e.test.ts`.
 //
-// The phone's Settings Usage group must not move by a pixel as its readings arrive (maintainer
-// 2026-12-01: "make sure actions like that don't shift the layout, not even by 1px … it used to layout
-// shift even harder due to the usage section loading"). A device with nothing kept draws a placeholder of
+// The phone's Settings Usage group must not move by a pixel as its readings arrive: on main it pushed every
+// setting below it down 103px when the reading came 1.5s late (2026-12-01, colinhacks/frizz#142). A device with nothing kept draws a placeholder of
 // the reading's shape; a device with a kept reading draws that. Either way the fresh reading replaces it
 // in place.
 const url = process.env.FRIZZ_USAGE_CARD_E2E_URL

@@ -10,8 +10,8 @@ export type { LastUsed } from "./usageKept.ts"
 // The card (components/UsageCard.tsx) is the one reading of what each provider has left: the phone's
 // Settings draws it in a Usage group, and the desktop's gauge beside the model chip opens it as its panel.
 // It replaced two designs of one reading, the phone's list of Claude and Codex meters and the gauge's own
-// breakdown, after the maintainer found the phone showing Codex, which they never use, and not OpenCode,
-// which they do, and the list jumping when it loaded.
+// breakdown (colinhacks/frizz#142), whose author found the phone showing Codex, which they never use, and not
+// OpenCode, which they do, and the list jumping when it loaded.
 //
 // A PROVIDER IS SHOWN BECAUSE IT IS USED, not because it is installed or signed in: a thread on a board
 // this device has shown ran on it in the last 30 days, or it is the default for new threads. A Claude or
@@ -25,8 +25,7 @@ export type { LastUsed } from "./usageKept.ts"
 // its full height with the last numbers and the fresh ones replace them in place. A provider with no kept
 // reading draws a placeholder of the same shape. Opening Settings on a phone used to be the first thing
 // to ask for a reading at all, and a Codex read can start a `codex app-server`, so the list grew a second
-// later (the maintainer, 2026-12-01: "it used to layout shift even harder due to the usage section
-// loading").
+// later: 103px on a phone with the reading 1.5s late (2026-12-01).
 
 export type UsageProvider = UsageProviderKey
 
