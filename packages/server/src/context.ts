@@ -24,6 +24,7 @@ import type Database from "./sqlite.ts"
 import { getSettings, setSettings, resetSettings } from "./settings.ts"
 import { getDispatchPreferences, hasSavedDispatchPreferences, setDispatchPreference } from "./dispatch-preferences.ts"
 import { readQuota } from "./quota.ts"
+import { accountHelper, onAccountSwitch, type AccountHelper } from "./account-helper.ts"
 import { refreshClaudeQuotaInBackground } from "./backend/claude-quota.ts"
 import { createBoard, resolveSessionTitle, type BoardManager } from "./board.ts"
 import { createSessionPeerResolver, type SessionPeerThread } from "./session-peer.ts"
@@ -190,6 +191,9 @@ export interface AppContext {
   // Experimental foundation for NEW bridge-owned Codex sessions only. Undefined by default; it is
   // never selected by backendFor and therefore cannot migrate or control an existing TUI session.
   codexAppServer?: CodexAppServerBridge
+  // The operator's account helper for this server's home (account-helper.ts). The quota RPC lists its
+  // accounts beside each provider's reading; absent in hand-built test contexts.
+  accountHelper?: AccountHelper
   // The generic Agent Client Protocol bridge: any ACP agent the operator has installed, one stdio child
   // per thread (backend/acp-bridge.ts, plans/acp-backend.md). Always constructed; a dispatch fails with
   // an actionable message when the chosen agent is not installed.
@@ -1293,6 +1297,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // so consulting it per tick costs a live request only every few minutes. Read through the resolved
     // runtimes, as the quota RPC does: a bare call would start whatever `codex` is first on PATH.
     readQuota: () => readQuota({ claudeBin: opts.claudeBin, codexBin: opts.codexBin }),
+    // The operator's account helper, shared by every project so one wall asks for one handover. With
+    // none configured it answers nothing and asks nothing, and limits wait out their windows as before.
+    accountHandover: accountHelper(home),
     codexTurnLiveness: (slug, sessionId) => codexAppServer?.turnLiveness(slug, sessionId),
     // The only runtime that can answer is the broker: its daemon record is on disk while the daemon
     // lives and is unlinked when it dies (liveBrokerRecords checks the pid), so "did the process that
@@ -1409,6 +1416,8 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     },
   })
   resources.scheduler = scheduler
+  // A switch the helper made for ANY project frees this project's limited threads too, so look now.
+  contextUnsubscribers.push(onAccountSwitch(home, () => scheduler.kick()))
   opts.startup?.afterPhase?.("wake scheduler")
 
   // Reclaim the memory an IDLE broker thread holds — the `claude` CLI, the broker daemon, the frizz MCP
@@ -1466,6 +1475,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     storage,
     interactions: storage.interactions,
     codexAppServer,
+    accountHelper: accountHelper(home),
     acpBridge,
     opencodeBridge,
     antigravityBridge,
