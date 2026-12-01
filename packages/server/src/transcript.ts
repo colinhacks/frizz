@@ -1451,6 +1451,87 @@ function capEdit(s: string): string {
   return safe.length > EDIT_CAP ? detached(safe.slice(0, EDIT_CAP) + TRUNC_MARKER) : safe
 }
 
+// WHERE A CLAUDE EDIT SAT IN ITS FILE (TranscriptEdit.line), read off the Edit's structured result. Claude
+// Code records `originalFile` (the file before the edit) and `structuredPatch` (the unified hunks of the
+// whole file), and neither ever reaches the client: the file is whole, while the transport caps an edit
+// at EDIT_CAP for a reason. Claude Code keeps `originalFile` only for a file of at most 10,000 characters and
+// writes null above that (`edit_original_file_cut` in 2.1.328; the longest of 2,991 recorded on one machine,
+// 2.1.273-2.1.333, was 9,999), so the scan here never reads more than 10 KB, and the null is common (40-73%
+// of Edit results, by machine). `contentNotInModelContext` only correlates with it. The patch is the
+// fallback, and on its own it pins the line only where exactly one placement of `old_string` agrees with
+// every line the patch shows. Undefined whenever the answer is not certain: `replaceAll`, a string the file holds twice, an
+// `old_string` the result does not carry, a patch that fits nowhere or in two places. Measured on that
+// machine's 12,590 Edit results that carried `originalFile` (2026-12-01): the patch alone agreed with the
+// file on 12,380, left 210 unset, and named a wrong line on none.
+export function editStartLine(result: unknown): number | undefined {
+  if (!result || typeof result !== "object") return undefined
+  const r = result as { oldString?: unknown; originalFile?: unknown; structuredPatch?: unknown; replaceAll?: unknown }
+  if (r.replaceAll === true || typeof r.oldString !== "string" || r.oldString === "") return undefined
+  const old = r.oldString
+  if (typeof r.originalFile === "string") {
+    const at = r.originalFile.indexOf(old)
+    if (at >= 0) return r.originalFile.indexOf(old, at + 1) >= 0 ? undefined : r.originalFile.slice(0, at).split("\n").length
+  }
+  return patchStartLine(r.structuredPatch, old)
+}
+
+// Claude Code's patch spells a tab as two spaces where `old_string` keeps the tab, so both sides are
+// compared with tabs spelled that way (without it, every edit to a tab-indented file came out unset).
+const untab = (s: string): string => s.replace(/\t/g, "  ")
+
+/** The one line `old` can start on, given the file's lines the hunks show and where they changed it. */
+function patchStartLine(patch: unknown, old: string): number | undefined {
+  if (!Array.isArray(patch) || patch.length === 0) return undefined
+  // The old file's lines the hunks show, tabs spelled as the patch spells them (two spaces each).
+  const known = new Map<number, string>()
+  // Where the hunks changed the old file: a removed line at its own number, an added one between the
+  // lines around it (n - 0.5 for one added before old line n).
+  const changes: number[] = []
+  for (const hunk of patch) {
+    const h = hunk as { oldStart?: unknown; lines?: unknown }
+    if (!Number.isInteger(h?.oldStart) || !Array.isArray(h.lines)) return undefined
+    let n = h.oldStart as number
+    for (const raw of h.lines) {
+      if (typeof raw !== "string") return undefined
+      const sign = raw[0]
+      if (sign === " " || sign === "-") {
+        known.set(n, untab(raw.slice(1)))
+        if (sign === "-") changes.push(n)
+        n++
+      } else if (sign === "+") changes.push(n - 0.5)
+      else if (sign !== "\\") return undefined // "\ No newline at end of file" is the only other line
+    }
+  }
+  if (changes.length === 0 || known.size === 0) return undefined
+  const lines = old.split("\n").map(untab)
+  // `old` may start part-way into its first line and stop part-way into its last. The region it covers
+  // holds at least one of the patch's changes, though not necessarily all: a diff may slide an insertion
+  // past a line equal to the one it ends on, and a hook may have changed the file elsewhere.
+  const fits = (s: number): boolean => {
+    const end = s + lines.length - 1
+    if (!changes.some((at) => at >= s - 0.5 && at <= end + 0.5)) return false
+    let seen = 0
+    for (let i = 0; i < lines.length; i++) {
+      const line = known.get(s + i)
+      if (line === undefined) continue
+      seen++
+      const want = lines[i]
+      const ok = lines.length === 1 ? line.includes(want) : i === 0 ? line.endsWith(want) : i === lines.length - 1 ? line.startsWith(want) : line === want
+      if (!ok) return false
+    }
+    return seen > 0
+  }
+  const lo = Math.max(1, Math.floor(changes.reduce((a, b) => Math.min(a, b))) - lines.length)
+  const hi = Math.ceil(changes.reduce((a, b) => Math.max(a, b))) + 1
+  let found: number | undefined
+  for (let s = lo; s <= hi; s++) {
+    if (!fits(s)) continue
+    if (found !== undefined) return undefined
+    found = s
+  }
+  return found
+}
+
 // An Agent dispatch prompt is a full worker contract — often thousands of chars. Cap it like the
 // edit/command payloads so a transcript riding the board snapshot stays light; the marker signals the
 // client's AgentBlock body that the prompt is truncated.
@@ -2026,6 +2107,12 @@ function attachToolResults(
         if (answers) call.askAnswers = answers.map((a) => (a === null ? null : redactToolPayload(a)))
         continue
       }
+      // A completed Edit's result says where in the file it landed, so its card can number the file's
+      // lines. One call only: a MultiEdit's one patch combines all of its sub-edits.
+      if (call.edit && status === "completed" && entry.name === "Edit" && entry.calls.length === 1) {
+        const line = editStartLine(rec.toolUseResult)
+        if (line !== undefined) call.edit.line = line
+      }
       if (!text) continue
       // The runtime's stock paragraph for a call an interrupt cut off is addressed to the model and
       // says nothing the "cancelled" reading does not (see interruptCutToolResult).
@@ -2064,7 +2151,8 @@ function toolCalls(block: any, turn: { turnModel?: string; turnEffort?: string }
       return [{ name, detail, edit: { file, old: capEdit(input.old_string), new: capEdit(input.new_string), added: editLines(input.new_string), removed: editLines(input.old_string) } }]
     }
     if (name === "Write" && file && typeof input.content === "string") {
-      return [{ name, detail, edit: { file, old: "", new: capEdit(input.content), added: editLines(input.content), removed: 0 } }]
+      // A Write is the whole file, so its first line is the file's first.
+      return [{ name, detail, edit: { file, old: "", new: capEdit(input.content), added: editLines(input.content), removed: 0, line: 1 } }]
     }
     if (name === "MultiEdit" && file && Array.isArray(input.edits)) {
       const calls = input.edits

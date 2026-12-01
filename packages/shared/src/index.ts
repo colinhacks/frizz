@@ -7917,6 +7917,13 @@ export const TranscriptEdit = z.object({
   // transport, so a diffstat recomputed from them undercounts any large edit.
   added: z.number().int().nonnegative().optional(),
   removed: z.number().int().nonnegative().optional(),
+  // The 1-based line, in the file as it stood before the edit, of the edit's first line. Both sides of
+  // one edit start there, so the card numbers its rows as the file does rather than from 1 inside the
+  // snippet. Set for a Claude Edit from its result (transcript.ts editStartLine) and 1 for a Write.
+  // UNSET wherever it is not known for certain: a `replace_all` edit, a string the file holds twice, a
+  // MultiEdit (its one patch combines every sub-edit), and every Codex, OpenCode and ACP edit, whose
+  // records carry no position. Never guessed: a wrong number is worse than the snippet's own.
+  line: z.number().int().positive().optional(),
 })
 export type TranscriptEdit = z.infer<typeof TranscriptEdit>
 
