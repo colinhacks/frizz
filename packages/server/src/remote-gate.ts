@@ -170,6 +170,7 @@ export const REMOTE_ACCESS = {
   projectIconPickWarm: "full",
   projectIconSet: "full",
   projectIconClear: "full",
+  projectSetColor: "full",
   settingsSet: "full",
   dispatchPreferenceSet: "full",
   openLocalFile: "full",

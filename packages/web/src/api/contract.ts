@@ -129,6 +129,7 @@ import type {
   CancelInteractionResult,
   CompletionHold,
   ProjectCard,
+  ProjectColor,
   ProjectRailCounts,
   ThreadLocation,
   DirectoryPickResult,
@@ -474,6 +475,8 @@ export interface Api {
   projectIconPickWarm(input: { id: string }): Promise<{ warming: boolean }>
   projectIconSet(input: { id: string; name: string; data: string }): Promise<ProjectCard>
   projectIconClear(input: { id: string }): Promise<ProjectCard>
+  // A color name from PROJECT_COLORS, or null to clear it.
+  projectSetColor(input: { id: string; color: ProjectColor | null }): Promise<ProjectCard>
   // Rename a project: the name on its card and the slug in its URL, and — only with
   // `renameDirectory` — the folder itself, to a sibling of the same name. The dialog offers that
   // checkbox only when the folder is already named after the project, and leaves it off.
@@ -637,6 +640,7 @@ export const PROCEDURES = {
   projectIconPickWarm: "mutation",
   projectIconSet: "mutation",
   projectIconClear: "mutation",
+  projectSetColor: "mutation",
   projectRename: "mutation",
   settingsGet: "query",
   settingsSet: "mutation",

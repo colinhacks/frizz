@@ -78,6 +78,12 @@ export interface RegistryEntry {
    * default: a machine nobody has arranged still opens with what it was last working on at the top.
    */
   order?: number
+  /**
+   * The operator's color for this project, a NAME from `PROJECT_COLORS` (@frizz/shared). Typed as a
+   * string because the file may hold a name a later Frizz added or an earlier one dropped: the card
+   * mapper passes on only a name it knows, so an unknown one reads as no color rather than an error.
+   */
+  color?: string
 }
 
 export interface Registry {
@@ -828,6 +834,14 @@ export function resolveProjectIcon(
     target.iconScanVersion = version
   }, home)
   return found
+}
+
+/** Set the project's color (a `PROJECT_COLORS` name, validated by the caller), or clear it with `null`. */
+export function setProjectColor(id: string, color: string | null, home = homedir()): RegistryEntry | undefined {
+  return updateEntry(id, (entry) => {
+    if (color === null) delete entry.color
+    else entry.color = color
+  }, home)
 }
 
 /** Rename is the escape hatch for every derivation rule above, so it exists from day one. */

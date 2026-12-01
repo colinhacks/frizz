@@ -8407,6 +8407,26 @@ export type SocketServerMsg =
   | { t: "hb" }
 
 /**
+ * The colors an operator can give a project, by NAME — never a hex, so every theme draws its own value
+ * of each (web theme.css `--project-<name>`) and the registry stays readable.
+ *
+ * A marker of identity for telling projects apart in the All projects view, and optional: a project
+ * with none looks exactly as it did before colors existed. The hues sit in the gaps between the
+ * status colors (danger red, accent gold, live green, shell blue, watch violet), which is why there is
+ * no red, green or plain purple here: a project ringed in live green beside a running thread reads as
+ * a signal, not a name. web lib/projectColors.guard.test.ts measures that against every theme.
+ *
+ * In hue order, the order the picker draws them in. Appending a name is safe; renaming or removing
+ * one strands every registry entry that holds it (a stored name no longer listed reads as no color).
+ */
+export const PROJECT_COLORS = ["orange", "yellow", "teal", "cyan", "blue", "indigo", "magenta", "pink"] as const
+export const ProjectColor = z.enum(PROJECT_COLORS)
+export type ProjectColor = z.infer<typeof ProjectColor>
+export function isProjectColor(value: unknown): value is ProjectColor {
+  return typeof value === "string" && (PROJECT_COLORS as readonly string[]).includes(value)
+}
+
+/**
  * One card on the machine's project grid.
  *
  * Everything here comes from the registry index, which is why listing every project costs one file
@@ -8466,6 +8486,8 @@ export const ProjectCard = z.object({
    * Opening one with a repo announces `projects-changed`, so a tab holding the list re-reads it.
    */
   githubRepo: z.string().optional(),
+  /** The operator's color for this project (PROJECT_COLORS). Absent when none is set. */
+  color: ProjectColor.optional(),
 })
 export type ProjectCard = z.infer<typeof ProjectCard>
 

@@ -281,10 +281,10 @@ import { liveChildThreads } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
-import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
+import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectColor, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, boardQueuedThread } from "@frizz/shared"
+import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, isProjectColor, MONITOR_FALLBACK, ProjectCard, ProjectColor, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, boardQueuedThread } from "@frizz/shared"
 import { imageDimensions } from "./image-header.ts"
 import { homedir } from "node:os"
 import { chosenProjectRoot, ensureProjectIdFile, existingProjectId, isHomeDirectory, projectFrizzDir, writeProjectIdFile } from "./project-root.ts"
@@ -830,6 +830,8 @@ function projectCard(entry: RegistryEntry, stale: boolean, home = homedir(), git
     iconIsCustom: entry.iconSource === "custom" ? true : undefined,
     ...(builtin ? { builtin } : {}),
     ...(githubRepo ? { githubRepo } : {}),
+    // Only a name this build knows: a registry written by a newer Frizz may hold one it added.
+    ...(isProjectColor(entry.color) ? { color: entry.color } : {}),
   }
 }
 
@@ -6123,6 +6125,23 @@ export function createRouter(ctx: AppContext) {
         if (!clearProjectIcon(input.id)) throw new Error("No such project.")
         resolveProjectIcon(input.id, (root) => detectProjectIcon(root)?.path)
         const updated = findById(input.id)
+        if (!updated) throw new Error("No such project.")
+        return projectCard(updated, !existsSync(updated.path))
+      },
+    }),
+
+    /**
+     * Give a project a color, or take it away with `null`.
+     *
+     * A name from PROJECT_COLORS, never a value: each theme draws its own (web theme.css), and the
+     * schema refuses anything else, so the registry only ever holds a name some build listed. Writing
+     * the registry is what tells every open tab (projects-changed.ts), as a rename does.
+     */
+    projectSetColor: mutation({
+      input: z.object({ id: z.string().min(1), color: ProjectColor.nullable() }).strict(),
+      output: ProjectCard,
+      handler: async ({ input }) => {
+        const updated = setProjectColor(input.id, input.color)
         if (!updated) throw new Error("No such project.")
         return projectCard(updated, !existsSync(updated.path))
       },
