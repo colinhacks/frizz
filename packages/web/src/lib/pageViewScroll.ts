@@ -13,51 +13,33 @@
 // while the view stays the same — a thread drawer opening over the list, or closing — moves nothing here:
 // the overlay's page lock holds the list through it (App.tsx, lib/pageScrollLock).
 //
-// For this tab alone, in its session storage as well as in memory: a reload keeps the tab's history, and
-// Back from the reloaded page returns to an entry that still keeps its place (iOS reloads a tab it put
-// away in the background, so this is ordinary on a phone). While the board is mounted the browser's own
+// For this tab alone, in its session storage as well as in memory (lib/sessionMap): a reload keeps the
+// tab's history, and Back from the reloaded page returns to an entry that still keeps its place (iOS
+// reloads a tab it put away in the background, so this is ordinary on a phone). While the board is mounted the browser's own
 // restoration is off, so the reload itself opens at the top.
 
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { useLocation, useNavigationType } from "react-router"
 import { isPageScrollLocked, pageScrollY, shiftLockedPage } from "./pageScrollLock.ts"
+import { loadedEntryKey } from "./historyEntryKey.ts"
+import { sessionMap } from "./sessionMap.ts"
 
 type Kept = { view: string; y: number }
 
-// By history entry (react-router's location key, which a Back or Forward returns). Bounded, oldest out.
-const KEPT_MAX = 50
-const STORAGE_KEY = "frizz.pageViewScroll"
-const kept = readKept()
+const isKept = (value: unknown): value is Kept =>
+  typeof (value as Kept | null)?.view === "string" && typeof (value as Kept | null)?.y === "number"
 
-function readKept(): Map<string, Kept> {
-  try {
-    const rows: unknown = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "[]")
-    if (!Array.isArray(rows)) return new Map()
-    return new Map(rows.filter((row): row is [string, Kept] =>
-      Array.isArray(row) && typeof row[0] === "string" && typeof row[1]?.view === "string" && typeof row[1]?.y === "number").slice(-KEPT_MAX))
-  } catch {
-    return new Map()
-  }
-}
+// By history entry (react-router's location key, which a Back or Forward returns). Bounded, oldest out, and
+// written as the page goes away (a reload, a tab put in the background), not on every scroll.
+const kept = sessionMap("frizz.pageViewScroll", 50, isKept)
+const writeKept = () => kept.save()
 
-// Written as the page goes away (a reload, a tab put in the background), not on every scroll.
-function writeKept(): void {
-  try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify([...kept]))
-  } catch {
-    // No storage (a private window): the places last as long as the page.
-  }
-}
-
-// The entry this document loaded on (react-router keeps its key in the entry's state, and a cold link's has
-// none), and whether a board has mounted since: the first board mounted there is the load or the reload.
-const loadedEntry = typeof history === "undefined" ? null : ((history.state as { key?: string } | null)?.key ?? "default")
+// Whether a board has mounted since this document loaded: the first board mounted on the entry it loaded on
+// (lib/historyEntryKey) is the load or the reload.
 let mountedBefore = false
 
 function keep(entry: string, view: string, y: number): void {
-  kept.delete(entry)
   kept.set(entry, { view, y })
-  if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value as string)
 }
 
 // Set by a caller whose own navigation must start the next view at its top even when it is a Back (a tab
@@ -126,7 +108,7 @@ export function usePageViewScroll(view: string): void {
       // Mounting: only a return to an entry this tab remembers moves the page (Back from a page that
       // replaced the board). A load or a reload opens at the top, before the board has drawn a row, and the
       // entry it reloaded keeps that as its place rather than one the reader can no longer see.
-      const loading = !mountedBefore && entry === loadedEntry
+      const loading = !mountedBefore && entry === loadedEntryKey
       mountedBefore = true
       if (loading) {
         kept.delete(entry)

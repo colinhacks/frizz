@@ -1,3 +1,5 @@
+// First: the entry this document loaded on needs its own key before the router reads it.
+import "./lib/historyEntryKey.ts"
 import { useEffect, useLayoutEffect, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useParams, useRevalidator, useRouteError } from "react-router"
