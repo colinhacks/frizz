@@ -211,7 +211,7 @@ export function Sidebar() {
             the scroller, a row scrolled up was cut off 20px short of the box in a strip of page colour
             (maintainer 2026-10-20: "should look like they scroll behind the prompt box. no black padding
             under it"). At rest nothing moves: the first row sits where it did. */}
-        <div ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-columns:overflow-y-visible">
+        <div data-scroll-view="one" ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-columns:overflow-y-visible">
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
           <RailViewChips queued={rested.length > 0} />

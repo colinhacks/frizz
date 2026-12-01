@@ -143,7 +143,7 @@ export function MobileModelSheet({
           }`}
         >
           <div className="mx-auto mt-[10px] h-[4px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <div className="min-h-0 overflow-y-auto pt-2 scrollbar-none">
+          <div data-scroll-view="one" className="min-h-0 overflow-y-auto pt-2 scrollbar-none">
             <RadixDialog.Title className="px-[18px] pb-2.5 pt-1 text-[16px] font-semibold text-fg">Model</RadixDialog.Title>
             {groups.map((group, gi) => {
               const listed = profileGridListedOptions(group)
