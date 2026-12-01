@@ -2,12 +2,15 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // A SELECTION ON A PHONE (components/TranscriptComments.tsx). The browser makes a touch selection and
-// decides what a tap or a scroll does to it; the Comment button only has to keep out of the way.
+// decides what a tap or a scroll does to it; the Comment control only has to keep out of the way. On a
+// phone that control is the Comment bar's button, floating over the transcript above the prompt box
+// (PhoneCommentsLine), and nothing is drawn over the passage itself.
 //
 // Safari is what it got in the way of, and no headless browser here is Safari (the iPhone readings are in
 // the layer's own comment). What these pin is the cause, which any engine shows: a finger's press must not
 // take the button away, since Safari drops a tap whose press changed the page, and the button must not
-// wait for an end event, since an iPhone's handle sends none.
+// wait for an end event, since an iPhone's handle sends none. Then the button does its job: the comment
+// is written in the touch sheet and lands on the passage that was selected.
 //
 // An isolated adhoc-stack seeded by scripts/seed-done-thread.mjs. Never point at a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port>        (prints the board url and the sandbox HOME)
@@ -39,17 +42,20 @@ test("a finger's press leaves the Comment button and the selection to the browse
       getSelection()!.removeAllRanges()
       getSelection()!.addRange(range)
       const box = range.getBoundingClientRect()
-      return { x: box.x, y: box.y, right: box.right, bottom: box.bottom }
+      return { x: box.x, y: box.y, right: box.right, bottom: box.bottom, text: range.toString() }
     }, length)
     /** One pointer event on the passage, as the page hears it. */
     const pointer = (type: string, pointerType: string) => page.evaluate((type, pointerType) => {
       document.querySelector("[data-commentable]")!.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType, button: 0, clientX: 40, clientY: 700 }))
     }, type, pointerType)
     const frames = () => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 60)))))
-    const comment = () => page.$("[data-comment-button]").then(Boolean)
+    // The Comment bar's button. Its frame stays in the page while it fades out, so "gone" waits for it to
+    // leave the DOM, and "shows" for it to be there and visible.
+    const COMMENT = "[data-comment-selection]"
+    const comment = () => page.$(COMMENT).then(Boolean)
     const selected = () => page.evaluate(() => String(getSelection()))
-    const commentShows = () => page.waitForSelector("[data-comment-button]", { visible: true })
-    const commentGone = () => page.waitForFunction(() => !document.querySelector("[data-comment-button]"))
+    const commentShows = () => page.waitForSelector(COMMENT, { visible: true })
+    const commentGone = () => page.waitForFunction((sel) => !document.querySelector(sel), {}, COMMENT)
     const clear = async () => {
       await page.evaluate(() => getSelection()!.removeAllRanges())
       await commentGone()
@@ -58,6 +64,7 @@ test("a finger's press leaves the Comment button and the selection to the browse
     // A press anywhere in the thread, while a passage is selected, draws nothing and removes nothing.
     await select(15)
     await commentShows()
+    assert.equal(await page.$("[data-comment-button]"), null, "the bar offers Comment, so nothing floats over the passage")
     await pointer("pointerdown", "touch")
     await frames()
     assert.equal(await comment(), true, "a finger's press leaves the Comment button where it was")
@@ -72,15 +79,19 @@ test("a finger's press leaves the Comment button and the selection to the browse
     await frames()
     assert.equal(await comment(), true, "a dragged handle leaves Comment on the passage it selected")
 
-    // A mouse's drag does hide it, until whichever end event comes.
+    // A mouse's press leaves it too, through either end event. The floating button over the passage hid
+    // while a mouse dragged out a selection under it; the bar stands over the transcript, apart from the
+    // passage, and follows the selection alone.
     for (const end of ["pointerup", "pointercancel"]) {
       await clear()
       await select(15)
       await commentShows()
       await pointer("pointerdown", "mouse")
-      await commentGone()
+      await frames()
+      assert.equal(await comment(), true, "a mouse's press leaves the bar's Comment")
       await pointer(end, "mouse")
-      await commentShows()
+      await frames()
+      assert.equal(await comment(), true, `and so does its ${end}`)
     }
 
     // Real touches, which the browser acts on itself: a scroll keeps the passage and its Comment, a tap
@@ -93,6 +104,11 @@ test("a finger's press leaves the Comment button and the selection to the browse
       }
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
     }
+    /** A finger's tap on the middle of an element. */
+    const tap = async (selector: string) => {
+      const at = await page.$eval(selector, (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+      await touch(at.x, at.y)
+    }
     await clear()
     const box = await select(15)
     await commentShows()
@@ -103,6 +119,38 @@ test("a finger's press leaves the Comment button and the selection to the browse
     await touch(box.x + 200, box.bottom + 160)
     await commentGone()
     assert.equal(await selected(), "", "a tap elsewhere drops the passage")
+
+    // The bar's Comment writes the comment in the touch sheet, which quotes the passage, and Add comment
+    // leaves it on that passage: one pending comment, held over the text that was selected.
+    const passage = await select(15)
+    await commentShows()
+    // The bar fades and slides in: a finger taps it where it comes to rest.
+    await page.waitForSelector('[data-comment-selection-bar][data-presence="static"]')
+    await tap(COMMENT)
+    await page.waitForSelector("[data-comment-sheet] textarea", { visible: true })
+    // The sheet slides up and takes the focus itself: a finger taps into its box once it is at rest.
+    await page.waitForFunction(() => new Promise<boolean>((done) => {
+      const top = () => document.querySelector("[data-comment-sheet]")!.getBoundingClientRect().top
+      const was = top()
+      setTimeout(() => done(top() === was), 120)
+    }))
+    assert.equal(await page.$eval("[data-comment-sheet-quote]", (el) => el.textContent), passage.text, "the sheet quotes the selected passage")
+    await tap("[data-comment-sheet] textarea")
+    await page.keyboard.type("Say which one.")
+    await tap("[data-comment-sheet] [data-comment-save]")
+    await page.waitForFunction(() => !document.querySelector("[data-comment-sheet]"))
+    await page.waitForSelector('[data-pending-comments="1"]', { visible: true })
+    // Where it is held is read back after a reload, from the stored comment alone: its highlight covers the
+    // passage that was selected. (Read straight after Add comment it is not painted yet: while the sheet is
+    // open the transcript sits under the dialog's aria-hidden, which the layer's prose reader skips, and
+    // nothing paints again once the sheet has gone. Reported 2026-12-01, not pinned here.)
+    await page.reload({ waitUntil: "networkidle2" })
+    await page.waitForSelector('[data-pending-comments="1"]', { visible: true })
+    const painted = await page.waitForFunction(() => {
+      const soft = [...(CSS.highlights.get("frizz-comment") ?? [])].map((range) => String(range))
+      return soft.length ? soft : null
+    }, { timeout: 10_000 }).then((handle) => handle.jsonValue())
+    assert.deepEqual(painted, [passage.text], "the comment is held over the passage that was selected")
 
     assert.deepEqual(errors, [])
   } finally {
