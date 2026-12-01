@@ -11,7 +11,7 @@
 // settled card's record of one past rest (StepsList), whose boxes are controls only for what the list
 // still owes, and the human's reply (StepsReportCard), what one send said.
 import { useContext, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
-import { Check } from "lucide-react"
+import { Check, ChevronRight } from "lucide-react"
 import type { AwaitingStep, HumanTodo } from "@frizz/shared"
 import { useThreadHumanTodos } from "../hooks.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
@@ -19,6 +19,7 @@ import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import { sameStep, tickHumanTodo, useHumanTodos, useStepsAnswer, type StepsReply } from "../lib/stepsAnswer.ts"
 import { ThreadSlugContext } from "../lib/threadContexts.ts"
+import { transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { ReplyCard } from "./AnswersCard.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -202,9 +203,10 @@ export function LiveSteps({ thread, onReplied, onReplyFailed }: {
               aria-expanded={showEarlier}
               onClick={() => setShowEarlier((shown) => !shown)}
               onMouseDown={(event) => event.preventDefault()}
-              className="mb-2 block rounded text-[12px] leading-[18px] text-muted-70 outline-none hover:text-fg/85 focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+              className="group mb-2 flex w-fit items-baseline gap-1.5 rounded text-[12px] leading-[18px] text-muted-70 outline-none transition-colors hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
             >
-              {showEarlier ? "Hide completed" : `Show ${earlier.length} completed`}
+              <span>{showEarlier ? "Hide completed" : `Show ${earlier.length} completed`}</span>
+              <ChevronRight aria-hidden="true" size={12} className={transcriptMetaChevronClass(showEarlier)} />
             </button>
           )}
           <ul className="frizz-todos">
