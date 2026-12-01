@@ -1,8 +1,8 @@
-// WHAT CAN BE DONE TO A PROJECT — choose its icon, rename it, delete it — in ONE place, for every surface
+// WHAT CAN BE DONE TO A PROJECT — choose its icon, rename it, remove it — in ONE place, for every surface
 // that offers it.
 //
 // These lived inside the home grid's tile menu (ProjectGrid.tsx) until 2026-11-30, which made the grid the
-// only place on any device to rename or delete a project or change its icon: a phone, whose Projects list
+// only place on any device to rename or remove a project or change its icon: a phone, whose Projects list
 // has no menus, could do none of it, and on a desktop they were a page away from every board. Every door
 // to them now draws from `useProjectActions`, so none can come to offer different things or to reach the
 // server differently:
@@ -14,13 +14,13 @@
 // Not Settings: the drawer holds machine and browser preferences only, and a project's things are edited
 // where the project is (maintainer 2026-09-19, pinned by SettingsDrawer.test.ts).
 //
-// THE CURRENT PAGE FOLLOWS THE PROJECT. Renaming changes the slug in the URL, and deleting removes the
+// THE CURRENT PAGE FOLLOWS THE PROJECT. Renaming changes the slug in the URL, and removing takes away the
 // board: done from the grid that never mattered, but from the dropdown or the rail it is usually the
-// project on screen. So a rename of the project in view moves the address to the new slug, and a delete of it goes
+// project on screen. So a rename of the project in view moves the address to the new slug, and a removal of it goes
 // home (`/`), rather than leaving the page on an address that no longer answers.
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Fragment, useRef, useState, type ReactNode } from "react"
-import { ImagePlus, Loader2, Pencil, RotateCcw, Trash2, type LucideIcon } from "lucide-react"
+import { CircleMinus, ImagePlus, Loader2, Pencil, RotateCcw, type LucideIcon } from "lucide-react"
 import { useLocation, useNavigate } from "react-router"
 import { slugify, type ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -41,7 +41,7 @@ import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
  * where the dropdown's and the phone's did.
  */
 export interface ProjectAction {
-  key: "icon" | "reset-icon" | "rename" | "delete"
+  key: "icon" | "reset-icon" | "rename" | "remove"
   /** As a desktop menu reads it. The phone's sheet drops the trailing "…" (MobileProjectActionsSheet). */
   label: string
   icon: LucideIcon
@@ -50,7 +50,7 @@ export interface ProjectAction {
 }
 
 export interface ProjectActions {
-  /** In menu order: the icon's, then the project's. Delete is absent for a built-in project (Home). */
+  /** In menu order: the icon's, then the project's. Remove is absent for a built-in project (Home). */
   items: readonly ProjectAction[]
   /** The menu's opening: "Choose an icon…" is one move away, so the server builds its picker now. */
   warm: () => void
@@ -61,6 +61,11 @@ export interface ProjectActions {
   chooseIconFile: (onUploaded: () => void) => void
   /** An icon upload is in flight. */
   uploading: boolean
+  /**
+   * What follows a removal wherever it was confirmed: the page leaves a project that is no longer there.
+   * The phone sheet confirms a removal itself (MobileProjectActionsSheet), and calls this once it is done.
+   */
+  afterRemove: () => void
   /**
    * The hidden file input and whichever dialog is open. Render it once, OUTSIDE any menu: a menu unmounts
    * its items when it closes, and the click that opens a dialog is the one that closes the menu.
@@ -80,7 +85,7 @@ export function useMayChangeProjects(): boolean {
 export function useProjectActions(project: ProjectCard, home: string | undefined): ProjectActions | null {
   const mayChange = useMayChangeProjects()
   const [renaming, setRenaming] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [removing, setRemoving] = useState(false)
   const icon = useProjectIconChange(project)
   const isMobile = useIsMobile()
   const location = useLocation()
@@ -91,14 +96,14 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   // write, and the board under the dialog writes the address from the store (lib/router.ts startRouter) a
   // microtask after any write, for as long as it is mounted. Navigating in the same tick put that write
   // after ours: the board read its own project's address back over `/` and went straight back to the
-  // project just deleted. A task later, that write has found the address unchanged and done nothing.
+  // project just removed. A task later, that write has found the address unchanged and done nothing.
   const leave = (to: { pathname: string; search?: string }) => setTimeout(() => navigate(to, { replace: true }), 0)
   const onRenamed = (updated: ProjectCard) => {
     if (!inView || updated.slug === project.slug) return
     const from = `${PROJECT_PREFIX}/${project.slug}`
     leave({ pathname: `${PROJECT_PREFIX}/${updated.slug}${location.pathname.slice(from.length)}`, search: location.search })
   }
-  const onDeleted = () => {
+  const afterRemove = () => {
     if (inView) leave({ pathname: "/" })
   }
 
@@ -111,18 +116,23 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     { key: "icon", label: icon.uploading ? "Uploading…" : "Choose an icon…", icon: ImagePlus, run: isMobile ? () => icon.chooseFile() : icon.choose },
     ...(icon.canReset ? [{ key: "reset-icon" as const, label: icon.resetLabel, icon: RotateCcw, run: icon.reset }] : []),
     { key: "rename", label: "Rename…", icon: Pencil, run: () => setRenaming(true) },
-    ...(project.builtin ? [] : [{ key: "delete" as const, label: "Delete project…", icon: Trash2, danger: true as const, run: () => setDeleting(true) }]),
+    // REMOVE, NOT DELETE: what it does by default is take the project off Frizz's list, and its folder and
+    // its threads stay where they are, so adding the folder again brings it all back. "Delete" beside a
+    // path read as "delete that directory". Deleting is the dialog's opt-in, for the threads alone. A minus,
+    // not a bin, for the same reason.
+    ...(project.builtin ? [] : [{ key: "remove" as const, label: "Remove project…", icon: CircleMinus, danger: true as const, run: () => setRemoving(true) }]),
   ]
   return {
     items,
     warm: icon.warm,
     chooseIconFile: icon.chooseFile,
     uploading: icon.uploading,
+    afterRemove,
     host: (
       <>
         {icon.fileInput}
         {renaming ? <RenameProjectDialog project={project} home={home} onRenamed={onRenamed} onClose={() => setRenaming(false)} /> : null}
-        {deleting ? <DeleteProjectDialog project={project} home={home} onDeleted={onDeleted} onClose={() => setDeleting(false)} /> : null}
+        {removing ? <RemoveProjectDialog project={project} home={home} onRemoved={afterRemove} onClose={() => setRemoving(false)} /> : null}
       </>
     ),
   }
@@ -206,7 +216,7 @@ function RenameProjectDialog({
   const rename = useMutation({
     mutationFn: () => rpc.projectRename({ id: project.id, name: name.trim(), renameDirectory }),
     onSuccess: (updated) => {
-      // Into the cached list at once, for the reason the delete dialog drops it there: a refetch sent from
+      // Into the cached list at once, for the reason a removal drops it there: a refetch sent from
       // this project's page goes to its OLD slug's API address, which a rename just retired.
       queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.map((p) => (p.id === updated.id ? updated : p)))
       void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
@@ -285,7 +295,7 @@ function RenameProjectDialog({
               type="checkbox"
               checked={renameDirectory}
               onChange={(event) => setRenameDirectory(event.target.checked)}
-              // Same cap-band correction as the delete dialog's checkbox — see the readings there.
+              // Same cap-band correction as the remove dialog's checkbox — see the readings there.
               className="mt-[3px] accent-[var(--color-accent)]"
             />
             <span className="flex flex-col gap-0.5">
@@ -304,79 +314,93 @@ function RenameProjectDialog({
   )
 }
 
+// REMOVING A PROJECT, said the same way on every door: the desktop's dialog below and the phone sheet's
+// own confirmation (MobileProjectActionsSheet). The default is the act that is undone by adding the folder
+// again, and the one thing that cannot be undone, deleting the threads, is an opt-in under it. The folder
+// itself is never touched, and the copy says so first: "delete" beside a path read as "delete that
+// directory" (2026-12-01: the dialog said "delete" four ways and "forgets" a fifth).
+
+/** What the removal does, before the option. The path is left to the caller: the phone sheet shows it above. */
+export const REMOVE_SUMMARY = "Frizz stops showing this project. Its folder isn't touched."
+export const DELETE_THREADS_LABEL = "Also delete its threads"
+/** Under the option, what each answer means: both are true only of their own state. */
+export const deleteThreadsHint = (deleteThreads: boolean) =>
+  deleteThreads ? "Running workers are stopped. This can't be undone." : "Kept, so adding the folder again brings them back."
+export const removeLabel = (deleteThreads: boolean) => (deleteThreads ? "Remove and delete threads" : "Remove project")
+
 /**
- * The confirmation, and the one place the two levels of "delete" are spelled out.
- *
- * THE FOLDER IS NEVER TOUCHED, and saying so is the dialog's first job: "delete" beside a card that
- * shows a path reads as "delete that directory" until something says otherwise. The second job is the
- * checkbox, which is the whole difference between an act that is undone by adding the folder again and
- * one that is not undone at all.
+ * A removal: the option, the call, and what follows it. One hook, so the two confirmations cannot come to
+ * call the server or update the list differently.
  */
-function DeleteProjectDialog({
-  project,
-  home,
-  onDeleted,
-  onClose,
-}: {
-  project: ProjectCard
-  home: string | undefined
-  /** After the server has forgotten it, before the dialog closes. */
-  onDeleted?: () => void
-  onClose: () => void
-}) {
-  const [deleteData, setDeleteData] = useState(false)
+export function useRemoveProject(project: ProjectCard, onRemoved?: () => void) {
+  const [deleteThreads, setDeleteThreads] = useState(false)
   const queryClient = useQueryClient()
-  const remove = useMutation({
-    mutationFn: () => rpc.projectRemove({ id: project.id, deleteData }),
+  const mutation = useMutation({
+    mutationFn: () => rpc.projectRemove({ id: project.id, deleteData: deleteThreads }),
     onSuccess: (result) => {
-      // OUT OF THE CACHED LIST AT ONCE, before `onDeleted` leaves the page. `/` forwards from this list,
-      // and a refetch cannot be relied on to drop it in time: sent from the deleted project's own page, it
+      // OUT OF THE CACHED LIST AT ONCE, before `onRemoved` leaves the page. `/` forwards from this list,
+      // and a refetch cannot be relied on to drop it in time: sent from the removed project's own page, it
       // goes to that project's API address (lib/base-path.ts apiBase), which now answers 404, so the list
-      // kept the project and `/` forwarded straight back to the board just deleted.
+      // kept the project and `/` forwarded straight back to the board just removed.
       queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.filter((p) => p.id !== project.id))
       void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
       // The worker count is the part the operator could not have known they were asking for, so it is
       // reported rather than folded into a generic success.
-      showToast(
-        result.stoppedWorkers > 0
-          ? `Deleted ${project.name} — ${result.stoppedWorkers} ${result.stoppedWorkers === 1 ? "worker" : "workers"} stopped`
-          : `Deleted ${project.name}`,
-      )
-      onDeleted?.()
-      onClose()
+      const done = result.deletedData ? `Removed ${project.name} and deleted its threads` : `Removed ${project.name}`
+      showToast(result.stoppedWorkers > 0 ? `${done} · ${result.stoppedWorkers} ${result.stoppedWorkers === 1 ? "worker" : "workers"} stopped` : done)
+      onRemoved?.()
     },
   })
-  const error = remove.error instanceof Error ? remove.error.message : remove.error ? String(remove.error) : null
+  const error = mutation.error instanceof Error ? mutation.error.message : mutation.error ? String(mutation.error) : null
+  return { deleteThreads, setDeleteThreads, remove: () => mutation.mutate(), pending: mutation.isPending, error }
+}
+
+/** The desktop's confirmation: the rail's and the dropdown's "Remove project…". */
+function RemoveProjectDialog({
+  project,
+  home,
+  onRemoved,
+  onClose,
+}: {
+  project: ProjectCard
+  home: string | undefined
+  /** After the server has removed it, before the dialog closes. */
+  onRemoved?: () => void
+  onClose: () => void
+}) {
+  const removal = useRemoveProject(project, () => {
+    onRemoved?.()
+    onClose()
+  })
 
   return (
     <Dialog
       open
-      onOpenChange={(open) => { if (!open && !remove.isPending) onClose() }}
-      title={`Delete ${project.name}?`}
+      onOpenChange={(open) => { if (!open && !removal.pending) onClose() }}
+      title={`Remove ${project.name}?`}
       className={`w-[440px] max-w-[92vw] ${PHONE_DIALOG}`}
       footer={
         <button
           type="button"
-          onClick={() => remove.mutate()}
-          disabled={remove.isPending}
+          onClick={removal.remove}
+          disabled={removal.pending}
           className={`button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60 ${PHONE_BUTTON}`}
         >
-          {remove.isPending && <Loader2 size={12} className="animate-spin" />}
-          {deleteData ? "Delete project and threads" : "Delete project"}
+          {removal.pending && <Loader2 size={12} className="animate-spin" />}
+          {removeLabel(removal.deleteThreads)}
         </button>
       }
     >
       <div className={`flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted ${PHONE_BODY}`}>
-        <p>
-          Frizz forgets this project. The folder itself is not touched — nothing inside{" "}
-          <span className="font-mono text-[11.5px] phone:text-[13px] text-fg/80">{shortPath(project.path, home)}</span> is
-          changed or removed.
+        <p className="m-0">
+          Frizz stops showing this project. Its folder,{" "}
+          <span className="font-mono text-[11.5px] phone:text-[13px] text-fg/80">{shortPath(project.path, home)}</span>, isn't touched.
         </p>
         <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
           <input
             type="checkbox"
-            checked={deleteData}
-            onChange={(event) => setDeleteData(event.target.checked)}
+            checked={removal.deleteThreads}
+            onChange={(event) => removal.setDeleteThreads(event.target.checked)}
             // `mt-[3px]` sets the 13px box on the first line's CAP BAND rather than its line box — the
             // same ink-over-box correction every mark beside text here gets. Measured 2026-08-26
             // against a `1cap` probe on the label's own baseline, with the inline body font cleared so
@@ -385,15 +409,11 @@ function DeleteProjectDialog({
             className="mt-[3px] accent-[var(--color-accent)]"
           />
           <span className="flex flex-col gap-0.5">
-            <span>Also delete its threads and history</span>
-            <span className="text-[11.5px] text-muted-80 phone:text-[13px]">
-              {deleteData
-                ? "Everything Frizz has stored for this project, and any workers still running are stopped. This cannot be undone."
-                : "Left off, its threads are kept — adding the folder again brings the board back."}
-            </span>
+            <span>{DELETE_THREADS_LABEL}</span>
+            <span className="text-[11.5px] text-muted-80 phone:text-[13px]">{deleteThreadsHint(removal.deleteThreads)}</span>
           </span>
         </label>
-        {error ? <p className="text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
+        {removal.error ? <p className="m-0 text-[11.5px] text-danger phone:text-[13.5px]">{removal.error}</p> : null}
       </div>
     </Dialog>
   )

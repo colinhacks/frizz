@@ -5,10 +5,11 @@ import { useBoard } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
-import { useMayChangeProjects, useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
+import { DELETE_THREADS_LABEL, REMOVE_SUMMARY, deleteThreadsHint, removeLabel, useMayChangeProjects, useProjectActions, useRemoveProject, type ProjectActions } from "./ProjectActions.tsx"
+import { Switch } from "./ui/Switch.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 
-// THE PHONE'S PROJECT SHEET — a project's icon, its name, and deleting it (ProjectActions.tsx), the items
+// THE PHONE'S PROJECT SHEET — a project's icon, its name, and removing it (ProjectActions.tsx), the items
 // the desktop keeps in the project's dropdown and the rail's right-click menu. A phone had none of them
 // until 2026-11-30: they were the desktop grid's tile menu, and the phone's Projects list has no menus, so
 // a project added from a phone could not be renamed or removed from one.
@@ -26,6 +27,12 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // floating over the board, with nothing to say what it was for. So the sheet stays through the pick and
 // the upload, the row saying "Uploading…" once a file is chosen, and closes when the icon is saved. A
 // cancelled pick changes nothing: the sheet is where it was, as a cancelled iOS menu leaves its sheet.
+//
+// AND REMOVING, WHICH IS CONFIRMED IN THE SHEET. "Remove project" turns the sheet into its confirmation —
+// what removing does, the option to delete the threads too, and the two buttons at the bottom — rather than
+// closing it for the desktop's dialog, which hung from the top of the screen, out of the thumb's reach, over
+// a sheet that had just gone. An action sheet that asks before its destructive act is the platform's own
+// shape for this (iOS's confirmation dialogs rise from the bottom). Cancel goes back to the actions.
 
 /**
  * The thread sheet's row (MobileThreadActionsSheet ROW_CLASS), so the phone's two action sheets read alike —
@@ -82,8 +89,17 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
   // the same repo from the same project, so its sheet reads it there when the card has none.
   const board = useBoard()
   const githubRepo = project.githubRepo ?? (board?.projectSlug === project.slug ? board.githubRepo : undefined) ?? null
+  const [confirmingRemove, setConfirmingRemove] = useState(false)
+  // Closed once the server has removed it, and only then does the page leave a project that is gone.
+  const removal = useRemoveProject(project, () => dismiss(actions.afterRemove))
   return (
-    <MobileBottomSheet title={`${project.name} actions`} onRequestClose={() => dismiss()} dataAttr="data-mobile-project-sheet" scrollKey="actions">
+    <MobileBottomSheet
+      title={confirmingRemove ? `Remove ${project.name}?` : `${project.name} actions`}
+      // A removal in flight finishes with the sheet up, so its error has somewhere to show.
+      onRequestClose={() => { if (!removal.pending) dismiss() }}
+      dataAttr="data-mobile-project-sheet"
+      scrollKey={confirmingRemove ? "remove" : "actions"}
+    >
       <div className="flex items-center gap-3 px-[18px] pb-2.5 pt-1">
         <ProjectSquare project={project} size={34} />
         <div className="flex min-w-0 flex-1 flex-col">
@@ -94,6 +110,14 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
           </span>
         </div>
       </div>
+      {confirmingRemove ? <RemoveConfirmation
+          removal={removal}
+          // The next confirmation starts where every one does: with the threads kept.
+          onCancel={() => {
+            removal.setDeleteThreads(false)
+            setConfirmingRemove(false)
+          }}
+        /> : (
       <div className="border-t border-border/70 pt-1">
         {githubRepo ? (
           // A link, so the browser opens the repository in a tab of its own. The sheet closes behind it,
@@ -143,7 +167,7 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
               type="button"
               {...{ [`data-mobile-project-${item.key}`]: "" }}
               className={item.danger ? `${ROW_BASE} text-danger` : ROW_CLASS}
-              onClick={() => dismiss(item.run)}
+              onClick={item.key === "remove" ? () => setConfirmingRemove(true) : () => dismiss(item.run)}
             >
               <item.icon size={19} className={item.danger ? "shrink-0" : "shrink-0 text-muted"} aria-hidden />
               {sheetLabel(item.label)}
@@ -151,6 +175,49 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
           ),
         )}
       </div>
+      )}
     </MobileBottomSheet>
+  )
+}
+
+/**
+ * The sheet's second page: what removing does, the option to delete the threads with it, and the act. The
+ * project's own header stays above it, so the path the summary refers to is on screen without repeating it.
+ */
+function RemoveConfirmation({ removal, onCancel }: { removal: ReturnType<typeof useRemoveProject>; onCancel: () => void }) {
+  return (
+    <div data-mobile-project-remove-confirm="" className="border-t border-border/70 px-[18px] pt-3">
+      <p className="m-0 text-[14px] leading-[20px] text-muted">{REMOVE_SUMMARY}</p>
+      {/* The whole row flips the switch: the label is the switch's, so a tap on its words is a tap on it. */}
+      <label className="mt-3 flex cursor-pointer items-baseline gap-3 rounded-[10px] border border-border/70 px-3.5 py-2.5">
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-[15.5px] leading-[21px] text-fg">{DELETE_THREADS_LABEL}</span>
+          <span data-mobile-project-remove-hint="" className="text-[13px] leading-[18px] text-muted">{deleteThreadsHint(removal.deleteThreads)}</span>
+        </span>
+        <Switch size="md" checked={removal.deleteThreads} onChange={removal.setDeleteThreads} label={DELETE_THREADS_LABEL} testId="delete-threads" />
+      </label>
+      {removal.error ? <p className="m-0 mt-3 text-[13.5px] leading-[19px] text-danger">{removal.error}</p> : null}
+      <div className="mt-4 flex flex-col gap-2">
+        <button
+          type="button"
+          data-mobile-project-remove-go=""
+          onClick={removal.remove}
+          disabled={removal.pending}
+          className="flex min-h-[46px] items-center justify-center gap-2 rounded-[10px] bg-danger-button/90 px-4 text-[15.5px] font-medium leading-[21px] text-white outline-none transition-opacity active:opacity-85 focus-visible:ring-2 focus-visible:ring-focus-accent-60 disabled:opacity-60"
+        >
+          {removal.pending ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
+          {removeLabel(removal.deleteThreads)}
+        </button>
+        <button
+          type="button"
+          data-mobile-project-remove-cancel=""
+          onClick={onCancel}
+          disabled={removal.pending}
+          className="flex min-h-[46px] items-center justify-center rounded-[10px] bg-elevated px-4 text-[15.5px] font-medium leading-[21px] text-fg outline-none active:bg-hover focus-visible:ring-2 focus-visible:ring-focus-accent-60 disabled:opacity-45"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
   )
 }
