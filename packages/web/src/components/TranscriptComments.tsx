@@ -1,10 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import { ChevronDown, ChevronRight, ChevronUp, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING } from "./ui/Popover.tsx"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { matchesShortcut } from "../lib/shortcuts.ts"
 import { isTouchPrimary } from "../lib/touch.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
+import { usePresence, type PresencePhase } from "../lib/presence.ts"
+import { TranscriptOverlayContext } from "../lib/threadContexts.ts"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
 import {
@@ -964,10 +967,16 @@ export function PendingCommentsCount(): ReactElement | null {
 
 export function PhoneCommentsLine(): ReactElement | null {
   const controller = useTranscriptComments()
+  const overlay = useContext(TranscriptOverlayContext)
   const [listOpen, setListOpen] = useState(false)
   const mount = controller?.mountSelectionBar
-  useEffect(() => (COARSE && mount ? mount() : undefined), [mount])
+  useEffect(() => (COARSE && mount && overlay ? mount() : undefined), [mount, overlay])
   const n = controller?.comments.length ?? 0
+  const selection = usePresence(COARSE && overlay && controller?.selectionReady ? ["selection"] : [], (key) => key)
+  // The pill keeps its last count while it leaves, rather than reading "0 comments" on its way out.
+  const lastCount = useRef(n)
+  if (n > 0) lastCount.current = n
+  const pending = usePresence(COARSE && n > 0 ? ["pending"] : [], (key) => key)
   if (!controller) return null
   if (!COARSE) {
     if (n === 0) return null
@@ -978,53 +987,95 @@ export function PhoneCommentsLine(): ReactElement | null {
       </div>
     )
   }
-  if (controller.selectionReady) {
-    return (
-      <div data-comment-selection-bar className="mb-2 flex gap-2 px-2.5">
-        <button
-          type="button"
-          data-comment-selection
-          // ON THE PRESS, as the button over the selection does: the selection must still be there when
-          // it is read, and the tap that ends on this button can clear it first.
-          onPointerDown={(event) => {
-            event.preventDefault()
-            controller.commentOnSelection()
-          }}
-          onClick={(event) => {
-            if (event.detail === 0) controller.commentOnSelection()
-          }}
-          className={`${SHEET_BUTTON} flex-1 gap-2 rounded-full bg-fg text-bg active:opacity-90`}
-        >
-          <MessageSquarePlus size={18} strokeWidth={2} aria-hidden />
-          Comment
-        </button>
-        <button
-          type="button"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => window.getSelection()?.removeAllRanges()}
-          className={`${SHEET_BUTTON} rounded-full border border-border-strong px-[18px] font-medium text-muted active:bg-hover`}
-        >
-          Cancel
-        </button>
-      </div>
-    )
-  }
-  if (n === 0) return null
+  const shown = lastCount.current
   return (
-    <div className="mb-2 flex items-center gap-2 px-2.5">
-      <button
-        type="button"
-        data-pending-comments={n}
-        onClick={() => setListOpen(true)}
-        // 36px drawn, 44px to the finger: the halo reaches 4px past it above and below.
-        className="relative flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-attention/45 bg-panel pl-3 pr-2 text-[14px] text-attention outline-none before:absolute before:-inset-y-1 before:inset-x-0 before:content-[''] active:bg-panel-2"
-      >
-        <MessageSquare size={16} strokeWidth={2.1} aria-hidden />
-        <span><span className="font-semibold tabular-nums">{n}</span> comment{n === 1 ? "" : "s"}</span>
-        <ChevronRight size={16} aria-hidden className="text-attention/80" />
-      </button>
-      <span className="min-w-0 truncate text-[12.5px] text-muted">Sent with your next message</span>
+    <>
+      {/* THE COMMENT BAR FLOATS OVER THE TRANSCRIPT, in its overlay layer, rather than standing above the
+          prompt box. Standing there it took its height from the transcript, which moved a reader at the
+          end off it: "Jump to latest" came up, and a tap on that cleared the selection, so the bar went
+          and the jump did nothing (2026-12-01). */}
+      {overlay && selection.entries.map(({ key, phase }) => createPortal(
+        <CommentActionFrame key={key} phase={phase} onSettled={() => selection.settle(key)} className="flex gap-2 self-stretch" data-comment-selection-bar="">
+          <button
+            type="button"
+            data-comment-selection
+            // ON THE PRESS, as the button over the selection does: the selection must still be there when
+            // it is read, and the tap that ends on this button can clear it first.
+            onPointerDown={(event) => {
+              event.preventDefault()
+              controller.commentOnSelection()
+            }}
+            onClick={(event) => {
+              if (event.detail === 0) controller.commentOnSelection()
+            }}
+            className={`${SHEET_BUTTON} flex-1 gap-2 rounded-full bg-fg text-bg shadow-lg shadow-shadow-ink/30 active:opacity-90`}
+          >
+            <MessageSquarePlus size={18} strokeWidth={2} aria-hidden />
+            Comment
+          </button>
+          <button
+            type="button"
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => window.getSelection()?.removeAllRanges()}
+            className={`${SHEET_BUTTON} rounded-full border border-border-strong bg-elevated px-[18px] font-medium text-fg/80 shadow-lg shadow-shadow-ink/30 active:bg-panel-2`}
+          >
+            Cancel
+          </button>
+        </CommentActionFrame>,
+        overlay,
+        key,
+      ))}
+      {pending.entries.map(({ key, phase }) => (
+        <CommentActionFrame key={key} phase={phase} onSettled={() => pending.settle(key)} className="mb-2 flex items-center gap-2 px-2.5">
+          <button
+            type="button"
+            data-pending-comments={shown}
+            onClick={() => setListOpen(true)}
+            // 36px drawn, 44px to the finger: the halo reaches 4px past it above and below.
+            className="relative flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-attention/45 bg-panel pl-3 pr-2 text-[14px] text-attention outline-none before:absolute before:-inset-y-1 before:inset-x-0 before:content-[''] active:bg-panel-2"
+          >
+            <MessageSquare size={16} strokeWidth={2.1} aria-hidden />
+            <span><span className="font-semibold tabular-nums">{shown}</span> comment{shown === 1 ? "" : "s"}</span>
+            <ChevronRight size={16} aria-hidden className="text-attention/80" />
+          </button>
+          <span className="min-w-0 truncate text-[12.5px] text-muted">Sent with your next message</span>
+        </CommentActionFrame>
+      ))}
       {listOpen && <PendingCommentsSheet onClose={() => setListOpen(false)} />}
+    </>
+  )
+}
+
+/** One of the phone's comment actions in the frame that brings it in and takes it out (styles.css
+ *  `.comment-action`). Settled when its OWN transitions finish, read off the animations rather than a
+ *  `transitionend` and a timer, and at once when there are none, which is what reduced motion leaves: the
+ *  same reading as a question's follow-up row (RegisteredQuestionCards FollowUpRow). */
+function CommentActionFrame({ phase, onSettled, className, children, ...rest }: {
+  phase: PresencePhase
+  onSettled: () => void
+  className: string
+  children: ReactNode
+  "data-comment-selection-bar"?: string
+}): ReactElement {
+  const ref = useRef<HTMLDivElement>(null)
+  const settled = useRef(onSettled)
+  settled.current = onSettled
+  useEffect(() => {
+    const el = ref.current
+    if (phase === "static" || !el) return
+    let current = true
+    const running = typeof el.getAnimations === "function" ? el.getAnimations() : []
+    void Promise.all(running.map((animation) => animation.finished)).then(
+      () => current && settled.current(),
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [phase])
+  return (
+    <div ref={ref} {...rest} data-comment-action={phase} aria-hidden={phase === "leaving" || undefined} className={`comment-action ${className}`}>
+      {children}
     </div>
   )
 }

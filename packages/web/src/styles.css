@@ -945,6 +945,39 @@ a[href] {
   }
 }
 
+/* THE PHONE'S COMMENT ACTIONS COME AND GO (TranscriptComments PhoneCommentsLine): the Comment bar a
+   selection raises over the transcript, and the pending-comments pill above the prompt box. A short rise
+   and fade in, a quicker sink and fade out, so neither pops (2026-12-01: "too rough"). Only the paint
+   moves: neither changes height while it plays, so nothing under the transcript's reader shifts with it.
+   `data-comment-action` is the presence phase (lib/presence): a leaving one takes no taps. */
+.comment-action {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 160ms ease-out,
+    transform 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+.comment-action[data-comment-action="leaving"] {
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+  pointer-events: none;
+  transition:
+    opacity 110ms ease-in,
+    transform 140ms cubic-bezier(0.4, 0, 1, 1);
+}
+@starting-style {
+  .comment-action[data-comment-action="entering"] {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .comment-action,
+  .comment-action[data-comment-action] {
+    transition: none;
+  }
+}
+
 /* Rendered thread-file / transcript markdown — the assistant's PROSE reading surface. 14px (was 13):
    the transcript is what you actually read, so it gets the larger of the two type sizes; UI chrome
    (tool lines, labels, headers) stays smaller.

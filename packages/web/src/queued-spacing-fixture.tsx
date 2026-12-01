@@ -68,7 +68,21 @@ const thread = {
 
 store.board = { projectDir: "/fixture/frizz", threads: [thread] } as BoardSnapshot
 
+// ?long=1 — a transcript taller than the screen, so the reader sits at its end and "Jump to latest" can
+// show: anything that takes height from the transcript while the reader is there must not push them off
+// the end (scripts/verify-phone-thread-actions.mjs).
+const LONG = PARAMS.get("long") === "1"
+// Turns, not a run of replies: consecutive agent replies fold into one "Click to expand" row.
+const filler = (LONG ? Array.from({ length: 24 }, (_, i) => i) : []).map((i) => ({
+  sourceId: `f${i}`,
+  role: i % 2 ? "assistant" : "user",
+  text: `Earlier note ${i + 1}: the spacing between successive queued bubbles is measured from each bubble's box, and the run's own pitch keeps them apart.`,
+  tools: [],
+  parts: [{ kind: "text", text: `Earlier note ${i + 1}: the spacing between successive queued bubbles is measured from each bubble's box, and the run's own pitch keeps them apart.` }],
+  at: "2026-07-18T16:00:00.000Z",
+}))
 const messages: TranscriptMessage[] = [
+  ...(filler as unknown as TranscriptMessage[]),
   { sourceId: "u1", role: "user", text: "Look at the queued-message spacing.", tools: [], parts: [], at: "2026-07-18T17:15:00.000Z" },
   {
     sourceId: "a1",

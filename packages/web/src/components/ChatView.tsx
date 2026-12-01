@@ -42,7 +42,7 @@ import { AnswersCard } from "./AnswersCard.tsx"
 import { StepsReportCard } from "./AwaitingSteps.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
 import { usePromptBoxSends } from "../lib/sendScope.tsx"
-import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, type SurfaceExit } from "../lib/threadContexts.ts"
+import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, TranscriptOverlayContext, type SurfaceExit } from "../lib/threadContexts.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
 import { ThreadSurface, useThreadMessages, useThreadSurface, useThreadTranscript, type ThreadTranscript } from "./ThreadSurface.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
@@ -489,11 +489,12 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
       </div>
       {/* Floating-affordance layer, pinned to the bottom-right of the scroll VIEWPORT. It is a
           sibling of the scroller, so nothing here moves when the transcript scrolls; the layer
-          itself is click-through and only its children take pointer events. */}
+          itself is click-through and only its children take pointer events. A column, so the phone's
+          Comment bar (TranscriptOverlayContext) runs the width under "Jump to latest" when both show. */}
       <div
         ref={setJumpOverlay}
         data-transcript-overlay
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-end p-4 [&>*]:pointer-events-auto"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-end gap-2 p-4 [&>*]:pointer-events-auto"
       />
       </div>
       {/* This entire footer is deliberately non-scrolling: transcript history alone overflows. */}
@@ -506,6 +507,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           sit under this and carried it, until the footer went on 2026-10-05. Not on a phone: its bar
           (Composer's phone layout) pads itself for the inset and the keyboard together. */}
       <div data-thread-chat-footer className={`z-10 shrink-0 border-t border-border/60 bg-panel ${phone ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
+        <TranscriptOverlayContext.Provider value={jumpOverlay}>
         <ThreadActionBar
           slug={slug}
           // THE LIVE OPS AS ONE LINE OF COUNTS over the prompt box, their rows one hover away
@@ -528,6 +530,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           // (and its rail's Goal) under the desktop header — which /full keeps at every width.
           phoneChrome={phone}
         />
+        </TranscriptOverlayContext.Provider>
       </div>
       {phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}
     </div>

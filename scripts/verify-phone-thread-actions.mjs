@@ -82,6 +82,24 @@ const tap = async (page, sel) => {
   await page.touchscreen.tap(b.x + b.w / 2, b.y + b.h / 2)
   await sleep(450)
 }
+// Select a passage of the agent's reply, the way a long press does.
+const selectPassage = (page) => page.evaluate(() => {
+  const msg = document.querySelector(`[data-frizz-msg="a1"]`)
+  const walker = document.createTreeWalker(msg, NodeFilter.SHOW_TEXT)
+  for (let n; (n = walker.nextNode());) {
+    const i = n.data.indexOf("reproducing the queued tail")
+    if (i < 0) continue
+    const r = document.createRange()
+    r.setStart(n, i)
+    r.setEnd(n, i + "reproducing the queued tail".length)
+    const s = getSelection()
+    s.removeAllRanges()
+    s.addRange(r)
+    return true
+  }
+  return false
+})
+const jumpShown = (page) => page.evaluate(() => document.querySelector("[data-jump-to-latest]") !== null)
 const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringify(text)}]`
 
 // ── touch ────────────────────────────────────────────────────────────────────────────────────────────
@@ -123,29 +141,40 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   check(!(await page.$(`[data-frizz-msg="q2"]`)), "and its bubble leaves the queue")
 
   // A comment
-  const selected = await page.evaluate(() => {
-    const msg = document.querySelector(`[data-frizz-msg="a1"]`)
-    const walker = document.createTreeWalker(msg, NodeFilter.SHOW_TEXT)
-    for (let n; (n = walker.nextNode());) {
-      const i = n.data.indexOf("reproducing the queued tail")
-      if (i < 0) continue
-      const r = document.createRange()
-      r.setStart(n, i)
-      r.setEnd(n, i + "reproducing the queued tail".length)
-      const s = getSelection()
-      s.removeAllRanges()
-      s.addRange(r)
-      return true
-    }
-    return false
+  const viewportBefore = await page.$eval("[data-virtualized-transcript-scroll]", (e) => e.clientHeight)
+  const selected = await selectPassage(page)
+  // The bar rises in: caught mid-transition, it is `entering` with a transition of its own running.
+  await sleep(40)
+  const entering = await page.evaluate(() => {
+    const bar = document.querySelector("[data-comment-selection-bar]")
+    return bar ? { phase: bar.dataset.commentAction, running: bar.getAnimations().length, opacity: Number(getComputedStyle(bar).opacity) } : null
   })
+  check(entering && entering.phase === "entering" && entering.running > 0 && entering.opacity < 1, `the Comment bar fades and rises in (${JSON.stringify(entering)})`)
   check(selected, "a passage of the agent's message is selected")
   await sleep(400)
   check(Boolean(await page.$("[data-comment-selection-bar]")), "the bar above the prompt box offers Comment for the selection")
   check(!(await page.$("[data-comment-button]")), "no Comment button floats over the selection")
+  check(await page.evaluate(() => document.querySelector("[data-comment-selection-bar]")?.closest("[data-transcript-overlay]") != null), "the Comment bar floats in the transcript's overlay layer")
+  const viewportWith = await page.$eval("[data-virtualized-transcript-scroll]", (e) => e.clientHeight)
+  check(viewportWith === viewportBefore, `the Comment bar takes no height from the transcript (${viewportBefore} → ${viewportWith})`)
+  check(await page.$eval("[data-comment-selection-bar]", (e) => e.dataset.commentAction) === "static", "the Comment bar comes to rest once in")
   const cb = await box(page, "[data-comment-selection]")
   check(cb && cb.h >= 44, `the bar's Comment button is at least 44px tall (${cb?.h})`)
   await shot(page, "touch-3-selection-bar")
+  // Cancel: the bar sinks and fades out, then is gone.
+  const cancel = await page.evaluateHandle(() => [...document.querySelectorAll("[data-comment-selection-bar] button")].find((b) => b.textContent.trim() === "Cancel"))
+  const cb2 = await cancel.boundingBox()
+  await page.touchscreen.tap(cb2.x + cb2.width / 2, cb2.y + cb2.height / 2)
+  await sleep(30)
+  const leaving = await page.evaluate(() => {
+    const bar = document.querySelector("[data-comment-selection-bar]")
+    return bar ? { phase: bar.dataset.commentAction, running: bar.getAnimations().length, events: getComputedStyle(bar).pointerEvents } : null
+  })
+  check(leaving && leaving.phase === "leaving" && leaving.running > 0 && leaving.events === "none", `Cancel takes the bar out with a fade, and it takes no taps on its way (${JSON.stringify(leaving)})`)
+  await sleep(400)
+  check(!(await page.$("[data-comment-selection-bar]")), "the bar is gone once its exit ends")
+  await selectPassage(page)
+  await sleep(450)
   await tap(page, "[data-comment-selection]")
   check(Boolean(await page.$("[data-comment-sheet]")), "Comment opens the comment sheet")
   const quote = await page.$eval("[data-comment-sheet-quote]", (e) => e.textContent).catch(() => "")
@@ -185,6 +214,43 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   await tap(page, "[data-comment-delete]")
   await sleep(300)
   check(!(await page.$("[data-comment-sheet]")) && !(await page.$("[data-pending-comments]")), "Delete removes the comment and its count")
+  await page.close()
+}
+
+// ── a long transcript, read at its end ───────────────────────────────────────────────────────────
+// The comment actions must not push the reader off the end. The Comment bar used to take its height from
+// the transcript, which showed "Jump to latest"; a tap on that cleared the selection, so the bar went and
+// the jump did nothing (2026-12-01).
+{
+  const page = await open({ touch: true, query: "surface=full&long=1" })
+  await sleep(600)
+  const overflow = await page.$eval("[data-virtualized-transcript-scroll]", (e) => e.scrollHeight - e.clientHeight)
+  check(overflow > 400, `the long transcript is taller than the screen (${overflow}px to scroll)`)
+  check(!(await jumpShown(page)), "a long transcript opens at its end, with no Jump to latest")
+  // A long press is a finger on the transcript: the touch starts, the selection appears under it, the
+  // finger lifts. The transcript yields its tail-follow to a touching reader, which is where the bar's
+  // height used to push them off the end.
+  const at = await page.evaluate(() => {
+    const r = document.querySelector(`[data-frizz-msg="a1"]`).getBoundingClientRect()
+    return { x: r.x + 40, y: r.y + r.height / 2 }
+  })
+  await page.touchscreen.touchStart(at.x, at.y)
+  await sleep(550)
+  await page.touchscreen.touchEnd()
+  await sleep(60)
+  await selectPassage(page)
+  await sleep(700)
+  check(Boolean(await page.$("[data-comment-selection-bar]")), "long: the Comment bar shows for the selection")
+  check(!(await jumpShown(page)), "long: the Comment bar does not push the reader off the end (no Jump to latest)")
+  await shot(page, "long-1-selection-bar")
+  await tap(page, "[data-comment-selection]")
+  await page.$eval("[data-comment-sheet] textarea", (e) => e.focus())
+  await page.keyboard.type("A note")
+  await tap(page, "[data-comment-save]")
+  await sleep(700)
+  check(Boolean(await page.$("[data-pending-comments]")), "long: the pending pill shows")
+  check(!(await jumpShown(page)), "long: the pending pill does not push the reader off the end (no Jump to latest)")
+  await shot(page, "long-2-pending-pill")
   await page.close()
 }
 
