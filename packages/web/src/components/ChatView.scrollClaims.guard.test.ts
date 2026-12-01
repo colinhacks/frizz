@@ -45,7 +45,7 @@ test("every frame loop in the transcript goes through a claim on its scroller, o
 // moves, for up to five seconds, whatever the reader or a claim is doing. Write the scroller instead, inside a
 // claim. The full-screen hand-off and the tail opening started one until 2026-11-30.
 const LIBRARY_SCROLLS: { call: string; times: number; why: string }[] = [
-  { call: "virtualizer.scrollToEnd(", times: 1, why: "\"Jump to latest\": its loop re-aims at the tail after the hold against momentum lets go (see there)" },
+  { call: "virtualizer.scrollToEnd(", times: 1, why: "\"Jump to latest\", as colinhacks/frizz#90 shipped it; its hold and tail-follow own the reader meanwhile (see there)" },
 ]
 
 test("the transcript starts the virtualizer's own scroll loop only where it is listed", () => {

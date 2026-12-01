@@ -2412,9 +2412,9 @@ function VirtualizedThreadTranscript({
           // virtual-core's reconcile re-aims at the new end with another smooth `scrollTo`: 59-65 restarts and
           // 5.5-6s to cross a 16,000px folded thread on a stack (colinhacks/frizz#85; openLanding.e2e.test.ts
           // pins both). And `scrollToEnd`, the one move here not written to the scroller (see the guard test on
-          // claimScroller): the library's own frames go on re-aiming at the tail after the hold lets go, which a
-          // touch fling the hold has not quite spent needs. Written by the scroller's height instead, the reader
-          // was carried 104-487px back off the tail (phone surfaces on a stack, 3 checks in 12, 2026-11-30).
+          // claimScroller), as colinhacks/frizz#90 shipped it: its loop writes only when the tail's offset moves,
+          // and the hold and tail-follow keep the reader there meanwhile. A write of the scroller's height measured
+          // no different once the fling the hold let go too early was found (holdAgainstMomentum, 2026-11-30).
           releaseHoldsForTail()
           readerMovedRef.current = true
           tailHeightRef.current = -1
