@@ -37,7 +37,7 @@ import { FrizzWake } from "./FrizzWake.tsx"
 import { LinkifiedText } from "./LinkifiedText.tsx"
 import { parseSentContext, splitProseByTokens, tokenLabel, type SentContextItem } from "../lib/composerContext.ts"
 import { parseSentComments } from "../lib/transcriptComments.ts"
-import { SentCommentsList } from "./TranscriptComments.tsx"
+import { DiffCommentScope, SentCommentsList, useOpensForDiffComments } from "./TranscriptComments.tsx"
 import { AnswersCard } from "./AnswersCard.tsx"
 import { StepsReportCard } from "./AwaitingSteps.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
@@ -3116,6 +3116,9 @@ const FOLD_PROBE: ChatMessage = { role: "user", wake: true, text: "", tools: [],
 
 function MinimalToolActivity({ tools, at }: { tools: CollapsedTool[]; at?: string }) {
   const [expanded, setExpanded] = useState(false)
+  // An Edit card in here holding a pending comment on its lines opens the fold, so the card can open too.
+  const edits = useMemo(() => tools.flatMap((t) => t.edits ?? []), [tools])
+  useOpensForDiffComments(edits, () => setExpanded(true))
   const cardsId = useId()
   const total = tools.reduce((n, t) => n + t.count, 0)
   const label = settledToolActivityLabel(total, editedFileCount(tools))
@@ -4981,13 +4984,16 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // No gap on the container — between-block spacing is entirely the explicit VSpace elements.
   // `data-frizz-msg` stamps this root with the message's own `sourceId`: a stable per-message handle for
   // an inspector or an e2e selector, distinct from the pagination-anchor attribute (see the anchor test).
-  // `data-commentable` says its prose takes inline comments (TranscriptComments), which anchor on that id.
+  // `data-commentable` says its prose takes inline comments (TranscriptComments), which anchor on that id,
+  // and DiffCommentScope keys its edits so the lines of its Edit cards take them too.
   return (
     <div data-frizz-msg={m.sourceId} data-commentable="" className="flex flex-col text-[13px] min-w-0">
-      {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
-      {answerSheetOpen && answering && askBlocks.length > 0 ? (
-        <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
-      ) : null}
+      <DiffCommentScope sourceId={m.sourceId} tools={m.tools} parts={m.parts}>
+        {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
+        {answerSheetOpen && answering && askBlocks.length > 0 ? (
+          <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
+        ) : null}
+      </DiffCommentScope>
     </div>
   )
 }
