@@ -2319,8 +2319,9 @@ function VirtualizedThreadTranscript({
   // THE PHONE HEADER'S TAP (lib/transcriptTop): the reader's own scroll to the top, eased over a few frames.
   // It steps from where the scroller IS on each frame rather than gliding with `behavior: "smooth"`, because
   // a row the virtualizer measures on the way up writes its own correction, and that write ended a native
-  // glide part way up. Its frames claim the scroller, which ends a hold still keeping the reader where the
-  // thread opened; a tap in the first second otherwise came straight back. Its own effect, on deps that never
+  // glide part way up. Its frames go through its claim on the scroller (`claim.frame`), and taking the claim
+  // ends a hold still keeping the reader where the thread opened; a tap in the first second otherwise came
+  // straight back. Its own effect, on deps that never
   // change, because the reader-intent effect above re-runs while a scroll is under way, and its cleanup cut
   // this one off part way up. A finger on the transcript stops it.
   useEffect(() => {
@@ -2329,11 +2330,10 @@ function VirtualizedThreadTranscript({
     let claim: ScrollClaim | null = null
     const scrollToTop = () => {
       const started = performance.now()
-      let frame = 0
-      const own: ScrollClaim = claimScroller({ tail: "aside", end: () => cancelAnimationFrame(frame) })
+      const own: ScrollClaim = claimScroller({ tail: "aside" })
       claim = own
       const step = () => {
-        if (!aliveRef.current || claimRef.current !== own) return
+        if (!aliveRef.current) return
         // The reader's own scroll, as a gesture's is (markReaderIntent), so tail-follow leaves it be.
         readerMovedRef.current = true
         readerInputAtRef.current = performance.now()
@@ -2344,7 +2344,7 @@ function VirtualizedThreadTranscript({
           releaseClaim(own)
         } else {
           scroller.scrollTop = Math.floor(top * 0.7)
-          frame = requestAnimationFrame(step)
+          own.frame(step)
         }
       }
       step()
