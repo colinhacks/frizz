@@ -183,6 +183,54 @@ test("a long provider list loads on its tab, gets a search field and section hea
   }
 })
 
+test("each tab opens its own list at the top, however far down the last tab was left", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  // A phone held sideways: the sheet is short enough that Antigravity's list scrolls as well as OpenCode's.
+  const { page, errors, close } = await openPage(LARGE, { width: 390, height: 400 })
+  try {
+    await openSheet(page)
+    const scrollTop = () => page.$eval("[data-mobile-model-list]", (el) => el.scrollTop)
+    await page.tap("[data-mobile-model-tab='opencode']")
+    await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row]").length === 80)
+    await page.$eval("[data-mobile-model-list]", (el) => { el.scrollTop = 1500 })
+    assert.ok((await scrollTop()) > 1000)
+    // One panel shows each tab in turn; without a key per tab its scroller was reused, and Antigravity
+    // opened at the foot of its list, as far down as OpenCode had been left.
+    await page.tap("[data-mobile-model-tab='antigravity']")
+    await page.waitForSelector("[data-mobile-model-panel='antigravity']")
+    assert.ok(await page.$eval("[data-mobile-model-list]", (el) => el.scrollHeight > el.clientHeight + 40))
+    assert.equal(await scrollTop(), 0)
+    await page.tap("[data-mobile-model-tab='opencode']")
+    await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row]").length === 80)
+    assert.equal(await scrollTop(), 0)
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
+test("going back to the checked model's tab brings its row into view again", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage(`${LARGE}&selected=opencode`, { width: 390, height: 600 })
+  try {
+    await openSheet(page)
+    const checkedVisible = () => page.evaluate(() => {
+      const list = document.querySelector("[data-mobile-model-list]")!.getBoundingClientRect()
+      const row = document.querySelector("[data-mobile-model-row][aria-checked='true']")?.getBoundingClientRect()
+      return !!row && row.top >= list.top && row.bottom <= list.bottom
+    })
+    await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row]").length === 80)
+    assert.ok(await checkedVisible(), "revealed on open")
+    // Each tab's list mounts afresh at the top, so the reveal has to run again on every showing.
+    await page.tap("[data-mobile-model-tab='codex']")
+    await page.waitForSelector("[data-mobile-model-panel='codex']")
+    await page.tap("[data-mobile-model-tab='opencode']")
+    await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row]").length === 80)
+    assert.ok(await checkedVisible(), "revealed again on return")
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
 test("a committed pick shows as a recent chip next time, and tapping it commits and closes", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage(LARGE)
   try {

@@ -327,11 +327,18 @@ export function MobileModelSheet({
   }, [tab, contentEl])
 
   const panelScrollRef = useRef<HTMLDivElement>(null)
-  // Bring the checked row into view when its tab shows it, once per tab per open — OpenCode's configured
-  // model can sit sixty rows down. Re-run as a lazy list arrives, so a row that loads late is found.
+  // Bring the checked row into view each time its tab is shown — OpenCode's configured model can sit sixty
+  // rows down, and a tab's list is mounted afresh at the top whenever the tab is picked. Re-run as a lazy
+  // list arrives, so a row that loads late is found, but only once per showing, so it never pulls back a
+  // list somebody has since scrolled.
   const revealedRef = useRef(new Set<string>())
+  const shownTabRef = useRef<string | undefined>(undefined)
   const activeCount = activeGroup ? profileGridAllOptions(activeGroup).length : 0
   useEffect(() => {
+    if (activeGroup && shownTabRef.current !== activeGroup.id) {
+      shownTabRef.current = activeGroup.id
+      revealedRef.current.delete(activeGroup.id)
+    }
     // Not while the list is still loading: the saved model's stand-in row sits at the top until the list
     // arrives and moves it, and revealing the stand-in would spend the one reveal on the wrong place.
     if (!activeGroup || activeGroup.loading || revealedRef.current.has(activeGroup.id)) return
@@ -618,7 +625,7 @@ export function MobileModelSheet({
             {activeGroup && (
               // Keyed by the provider: one Content takes each tab's value in turn, so without the key the
               // list scroller under it stayed mounted and a tab opened as far down as the last was left.
-              // The checked row is still brought into view once per tab (the reveal above).
+              // The checked row is still brought into view each time its tab is shown (the reveal above).
               <RadixTabs.Content
                 key={activeGroup.id}
                 value={activeGroup.id}
