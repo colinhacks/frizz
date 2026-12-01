@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { ChevronDown, ChevronRight, ChevronUp, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
+import type { TranscriptEdit } from "@frizz/shared"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING } from "./ui/Popover.tsx"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { matchesShortcut } from "../lib/shortcuts.ts"
@@ -15,17 +16,34 @@ import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
 import {
   COMMENT_UI_ATTR,
   COMMENTABLE_ATTR,
+  DIFF_EDIT_ATTR,
+  DIFF_ROW_ATTR,
+  diffEditKey,
+  diffGroupIn,
+  diffLocationLabel,
+  diffRowsRange,
+  diffSelection,
   findPassage,
   inTranscriptOrder,
+  isEditOf,
+  messageEditKeys,
+  messageEdits,
   messageProseText,
   normalizePassage,
   offsetsToRange,
   parseStoredComments,
+  rangeToDiffRows,
   rangeToOffsets,
+  readDiffRows,
   resolveComment,
+  sentCommentEdit,
+  sentEditPath,
   serializeStoredComments,
   trimOffsets,
+  type DiffCommentLine,
+  type MessageWithEdits,
   type SentComment,
+  type SentEdit,
   type TranscriptComment,
 } from "../lib/transcriptComments.ts"
 
@@ -38,10 +56,29 @@ import {
 // ONE CONTROLLER PER SURFACE (useTranscriptCommentsController, called by useThreadSurface), so the pane,
 // the drawer and the full-screen page each get it from the shell (ThreadSurface.tsx). The comments
 // themselves live in the draft store, so every surface showing a thread shows the same ones.
+//
+// THE LINES OF AN EDIT take comments through the same controller and the same layer: the Edit card
+// (DiffBlock) draws a line number as a button that opens the card on its row, tints its commented rows
+// itself (a Highlight would paint only the code's text, not the row), and opens itself, and the fold of
+// tool rows it is in, while it holds a pending comment. Everything else (the card, its place in the
+// margin or under the lines, hover, ⌘I, the Comment button over a selection of code, the count, the
+// arrows, the send) is the passage's own path, with a Range over the rows standing in for the passage's.
+
+/** A comment being written, before it is added: a passage, or an edit's rows. */
+export type Draft = Omit<TranscriptComment, "id" | "text">
 
 export interface TranscriptComments {
   /** The pending comments, in transcript order. */
   comments: readonly TranscriptComment[]
+  /** The comment being written, whose card is open. */
+  draft: Draft | null
+  /** Open the card that writes a comment on a passage or on an edit's rows, in place of any other. */
+  startDraft(from: Draft): void
+  /** Close the card being written, keeping nothing. */
+  cancelDraft(): void
+  /** Whether the open card's words have changed: a stray click keeps such a card, and a shift-click on a
+   *  line number extends only an untouched one. */
+  dirty: { current: boolean }
   add(comment: Omit<TranscriptComment, "id">): void
   update(id: string, text: string): void
   remove(id: string): void
@@ -69,12 +106,17 @@ export interface TranscriptComments {
   mountSelectionBar(): () => void
   /** Scroll to a passage a SENT comment quoted, and light it for a moment. */
   revealQuote(quote: string): void
+  /** The same for the rows of an edit a sent comment quoted: its location and its rows, and the message
+   *  that sent them (`sentIn`), since the edit they were written on is the newest before it to hold them. */
+  revealLines(at: SentLines & { sentIn?: string }): void
   /** The latest scroll request the layer has to act on. */
   reveal: Reveal | null
 }
 
 export interface Focus { id: string | null; pinned: boolean }
-type Reveal = { seq: number } & ({ id: string } | { quote: string })
+type SentLines = { quote: string; lines: readonly Pick<DiffCommentLine, "sign" | "text">[] }
+/** A request to show a sent comment's rows names the one edit to look in (`sentCommentEdit`), or none. */
+type Reveal = { seq: number } & ({ id: string } | { quote: string } | { lines: SentLines; edit: SentEdit | null })
 
 const NO_FOCUS: Focus = { id: null, pinned: false }
 const TranscriptCommentsContext = createContext<TranscriptComments | null>(null)
@@ -97,7 +139,7 @@ function useStableList(next: TranscriptComment[]): TranscriptComment[] {
   return previous.current
 }
 
-export function useTranscriptCommentsController(slug: string, messages: readonly { sourceId?: string }[]): TranscriptComments {
+export function useTranscriptCommentsController(slug: string, messages: readonly MessageWithEdits<TranscriptEdit>[]): TranscriptComments {
   const projectDir = useProjectDir()
   const key = draftKey.comments(projectDir, slug)
   const [raw] = useDraft(key)
@@ -110,6 +152,8 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
   const startRef = useRef<(() => void) | null>(null)
   const [selectionReady, setSelectionReady] = useState(false)
   const [bars, setBars] = useState(0)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [dirty] = useState(() => ({ current: false }))
   // Every write reads the store first: another tab, or another surface of this thread, may have written
   // since this render.
   const write = useCallback((change: (list: TranscriptComment[]) => TranscriptComment[]) => {
@@ -121,6 +165,14 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
   focusRef.current = focus
   return useMemo<TranscriptComments>(() => ({
     comments,
+    draft,
+    startDraft: (from) => {
+      setDraft(from)
+      setFocus(NO_FOCUS)
+      window.getSelection()?.removeAllRanges()
+    },
+    cancelDraft: () => setDraft(null),
+    dirty,
     add: (comment) => write((list) => [...list, { ...comment, id: newId() }]),
     update: (id, text) => write((list) => list.map((c) => (c.id === id ? { ...c, text } : c))),
     remove: (id) => {
@@ -153,6 +205,10 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, id }))
     },
     revealQuote: (quote) => setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, quote })),
+    revealLines: ({ sentIn, ...lines }) => {
+      const edit = sentCommentEdit(messagesRef.current, sentIn, lines)
+      setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, lines, edit }))
+    },
     reveal,
     selectionReady,
     commentOnSelection: () => startRef.current?.(),
@@ -165,7 +221,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       setBars((n) => n + 1)
       return () => setBars((n) => n - 1)
     },
-  }), [comments, focus, reveal, write, key, selectionReady, bars])
+  }), [comments, draft, dirty, focus, reveal, write, key, selectionReady, bars])
 }
 
 // ── painting: the CSS Custom Highlight API ──────────────────────────────────────────────────────────────
@@ -193,14 +249,47 @@ function messageIn(root: HTMLElement, sourceId: string): Element | null {
   return root.querySelector(`[${COMMENTABLE_ATTR}][data-frizz-msg="${CSS.escape(sourceId)}"]`)
 }
 
-/** A passage a new comment is being written on. */
-type Selected = { sourceId: string; start: number; end: number; quote: string }
+/** Marks an Edit card's line-number button (DiffBlock). */
+export const DIFF_GUTTER_ATTR = "data-diff-gutter"
+
+/** The Range over a comment's rows in its message, while its Edit card draws them. */
+function resolveRows(message: Element, at: Pick<TranscriptComment, "start" | "end" | "diff">): Range | null {
+  const group = at.diff ? diffGroupIn(message, at.diff.editKey) : null
+  return group ? diffRowsRange(group, at.start, at.end) : null
+}
+
+/**
+ * Where a sent comment's rows are drawn now: in the group of the edit they were written on
+ * (`sentCommentEdit`), and only while it is one of the file the location names. Where the rows stand in it
+ * twice (two `}`), the run the location's line numbers name; without numbers to tell them apart, the first.
+ */
+function findSentRows(root: HTMLElement, edit: SentEdit, sent: SentLines): HTMLElement[] | null {
+  const message = messageIn(root, edit.sourceId)
+  const group = message && diffGroupIn(message, edit.editKey)
+  const path = sentEditPath(sent.quote)
+  if (!group || !path || !isEditOf(group.getAttribute("data-diff-file") ?? "", path)) return null
+  const rows = [...group.querySelectorAll<HTMLElement>(`[${DIFF_ROW_ATTR}]`)]
+  const read = readDiffRows(group, 0, rows.length)
+  const n = sent.lines.length
+  let first = -1
+  for (let i = 0; i + n <= read.length; i++) {
+    if (!sent.lines.every((line, k) => read[i + k].sign === line.sign && read[i + k].text === line.text)) continue
+    if (diffLocationLabel(path, read.slice(i, i + n)) === sent.quote) return rows.slice(i, i + n)
+    if (first < 0) first = i
+  }
+  return first < 0 ? null : rows.slice(first, first + n)
+}
+
+/** A passage, or an edit's rows, a new comment is being written on. */
+type Selected = Draft
 
 /**
  * The selection, when it is a passage this surface can take a comment on: inside one agent message's
  * prose, in this surface. A selection that runs on into another message's prose is not one passage.
+ * Code selected inside one edit of an Edit card is that edit's rows, from the first it takes a character
+ * of to the last.
  */
-function readSelection(root: HTMLElement): Selected | null {
+function readSelection(root: HTMLElement, projectDir: string | null | undefined): Selected | null {
   const selection = window.getSelection()
   if (!selection || selection.isCollapsed || !selection.rangeCount) return null
   const range = selection.getRangeAt(0)
@@ -208,6 +297,12 @@ function readSelection(root: HTMLElement): Selected | null {
   if (!message || !root.contains(message) || elementOf(range.startContainer)?.closest(`[${COMMENT_UI_ATTR}]`)) return null
   const sourceId = message.getAttribute("data-frizz-msg")
   if (!sourceId) return null
+  // One edit's rows. A selection that runs out of the edit takes the passage path below, as it always has.
+  const group = elementOf(range.startContainer)?.closest(`[${DIFF_EDIT_ATTR}]`)
+  if (group && message.contains(group) && group.contains(range.endContainer)) {
+    const rows = rangeToDiffRows(group, range)
+    return rows ? diffSelection(message, group, rows[0], rows[1], projectDir) : null
+  }
   const endMessage = elementOf(range.endContainer)?.closest(`[${COMMENTABLE_ATTR}]`)
   if (endMessage && endMessage !== message && rangeToOffsets(endMessage, range)) return null
   const offsets = rangeToOffsets(message, range)
@@ -326,16 +421,19 @@ function onTheWay(x: number, y: number, rects: DOMRect[]): boolean {
 export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): ReactElement | null {
   const controller = useTranscriptComments()
   const coarse = useTouchPrimary()
+  const projectDir = useProjectDir()
   const [paintKey] = useState(() => Symbol("transcript-comments"))
   const [selected, setSelected] = useState<Selected | null>(null)
   const [selecting, setSelecting] = useState(false)
-  const [draft, setDraft] = useState<Selected | null>(null)
+  // The card being written is the controller's, so an Edit card can open one from a line number.
+  const draft = controller?.draft ?? null
   const [flash, setFlash] = useState<Range | null>(null)
   const ranges = useRef(new Map<string, Range>())
   const draftRange = useRef<Range | null>(null)
   const selectedRange = useRef<Range | null>(null)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const dirty = useRef(false)
+  const noController = useRef(false)
+  const dirty = controller?.dirty ?? noController
   const comments = controller?.comments
   const focus = controller?.focus ?? NO_FOCUS
   const live = Boolean(root && controller && (comments!.length > 0 || draft || flash))
@@ -347,19 +445,21 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     const active: Range[] = []
     for (const comment of controller.comments) {
       const message = messageIn(root, comment.sourceId)
-      const range = message && resolveComment(message, comment)
+      const range = message && (comment.diff ? resolveRows(message, comment) : resolveComment(message, comment))
       if (!range) continue
       next.set(comment.id, range)
+      // An edit's rows tint themselves (DiffBlock): their Range is for pointing, placing and scrolling.
+      if (comment.diff) continue
       ;(comment.id === focus.id ? active : soft).push(range)
     }
     ranges.current = next
     draftRange.current = null
     if (draft) {
       const message = messageIn(root, draft.sourceId)
-      const range = message && offsetsToRange(message, draft.start, draft.end)
+      const range = message && (draft.diff ? resolveRows(message, draft) : offsetsToRange(message, draft.start, draft.end))
       if (range) {
         draftRange.current = range
-        active.push(range)
+        if (!draft.diff) active.push(range)
       }
     }
     if (flash) active.push(flash)
@@ -404,9 +504,9 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   useEffect(() => {
     if (!root || !controller) return
     const read = () => {
-      const next = readSelection(root)
+      const next = readSelection(root, projectDir)
       selectedRange.current = next ? window.getSelection()!.getRangeAt(0).cloneRange() : null
-      setSelected((was) => (was && next && was.sourceId === next.sourceId && was.start === next.start && was.end === next.end ? was : next))
+      setSelected((was) => (was && next && was.sourceId === next.sourceId && was.start === next.start && was.end === next.end && was.diff?.editKey === next.diff?.editKey ? was : next))
     }
     const down = (event: PointerEvent) => {
       if (event.pointerType !== "touch" && event.button === 0 && root.contains(event.target as Node)) setSelecting(true)
@@ -425,14 +525,16 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
       document.removeEventListener("pointerup", up, true)
       document.removeEventListener("pointercancel", up, true)
     }
-  }, [root, controller])
+  }, [root, controller, projectDir])
 
   const startDraft = useCallback((from: Selected) => {
-    setDraft(from)
     setSelected(null)
-    controller?.setFocus(NO_FOCUS)
-    window.getSelection()?.removeAllRanges()
+    controller?.startDraft(from)
   }, [controller])
+  // A card opened from an Edit card's line number takes the place of the Comment button too.
+  useEffect(() => {
+    if (draft) setSelected(null)
+  }, [draft])
 
   // The selection, told to the controller, so the phone's bar above the prompt box can offer the Comment
   // button (PhoneCommentsLine) where the layer would otherwise float one over the passage.
@@ -449,7 +551,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     if (!root || !controller) return
     const onKey = (event: KeyboardEvent) => {
       if (!matchesShortcut(event, "comment")) return
-      const passage = readSelection(root)
+      const passage = readSelection(root, projectDir)
       if (!passage) return
       event.preventDefault()
       event.stopPropagation()
@@ -457,7 +559,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     }
     document.addEventListener("keydown", onKey, true)
     return () => document.removeEventListener("keydown", onKey, true)
-  }, [root, controller, startDraft])
+  }, [root, controller, startDraft, projectDir])
 
   // POINTING AT A HIGHLIGHT shows its comment's card; a click on it, or into the card's box, pins it open.
   const hitTest = useCallback((x: number, y: number): string | null => {
@@ -521,8 +623,10 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
       if (focusRef.current.id && !focusRef.current.pinned) scheduleClose()
     }
     const click = (event: MouseEvent) => {
-      // A card whose words are being changed keeps the pointer's clicks from opening another.
+      // A card whose words are being changed keeps the pointer's clicks from opening another. A line
+      // number under a commented row opens a NEW comment there (DiffBlock), not the one already on it.
       if (window.getSelection()?.isCollapsed === false || dirty.current) return
+      if ((event.target as Element | null)?.closest?.(`[${DIFF_GUTTER_ATTR}]`)) return
       const id = hitTest(event.clientX, event.clientY)
       if (id) setFocus({ id, pinned: true })
     }
@@ -536,12 +640,47 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
       document.removeEventListener("pointerout", out)
       root.removeEventListener("click", click)
     }
-  }, [root, setFocus, hasComments, draft, hitTest, cancelClose, scheduleClose])
+  }, [root, setFocus, hasComments, draft, hitTest, cancelClose, scheduleClose, dirty])
 
   // A SCROLL REQUEST: the next/previous arrows, or a quote in a sent bubble.
+  //
+  // AN EDIT'S ROWS MAY NOT BE DRAWN YET: its card, and the fold of tool rows the card is in, open on the
+  // request (useOpensForDiffComments), and the rows are painted a frame or two later. So a request for
+  // rows looks again on each frame, for a moment, before it gives up.
   const reveal = controller?.reveal
   useEffect(() => {
     if (!reveal || !root) return
+    if ("lines" in reveal || ("id" in reveal && controller?.comments.find((c) => c.id === reveal.id)?.diff)) {
+      let frame = 0
+      let tries = 0
+      let lit: HTMLElement[] = []
+      let unlight: ReturnType<typeof setTimeout> | undefined
+      const look = () => {
+        frame = 0
+        if ("id" in reveal) {
+          const range = ranges.current.get(reveal.id)
+          if (range) return elementOf(range.startContainer)?.scrollIntoView({ block: "center", behavior: "smooth" })
+        } else {
+          // No edit before the send holds the rows (an earlier page not loaded): nothing to look for.
+          if (!reveal.edit) return
+          const rows = findSentRows(root, reveal.edit, reveal.lines)
+          if (rows) {
+            // The rows tint themselves for the moment the passage's flash would last.
+            lit = rows
+            for (const row of rows) row.setAttribute("data-comment-flash", "")
+            unlight = setTimeout(() => lit.forEach((row) => row.removeAttribute("data-comment-flash")), FLASH_MS)
+            return rows[0].scrollIntoView({ block: "center", behavior: "smooth" })
+          }
+        }
+        if (++tries < 30) frame = requestAnimationFrame(look)
+      }
+      look()
+      return () => {
+        cancelAnimationFrame(frame)
+        clearTimeout(unlight)
+        lit.forEach((row) => row.removeAttribute("data-comment-flash"))
+      }
+    }
     let range: Range | null = null
     if ("id" in reveal) range = ranges.current.get(reveal.id) ?? null
     else {
@@ -588,11 +727,13 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         <SheetPresence>
           {draft && (
             <CommentSheet
-              key={`${draft.sourceId}:${draft.start}:${draft.end}`}
+              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
               quote={draft.quote}
+              lines={draft.diff?.lines}
+              subject={draft.diff ? linesSubject(root, draft) : undefined}
               saved=""
-              onClose={() => setDraft(null)}
-              onSave={(text) => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text })}
+              onClose={() => controller.cancelDraft()}
+              onSave={(text) => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) })}
             />
           )}
         </SheetPresence>
@@ -601,6 +742,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
             <CommentSheet
               key={open.id}
               quote={open.quote}
+              lines={open.diff?.lines}
               saved={open.text}
               onClose={() => controller.setFocus(NO_FOCUS)}
               onSave={(text) => controller.update(open.id, text)}
@@ -628,6 +770,9 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     // Esc throws changes away, never a stray click.
     onInteractOutside: (event: Event) => {
       if (dirty.current) event.preventDefault()
+      // An Edit card's line number opens or widens the card itself (DiffBlock), so its press must not
+      // close the card first: a shift-click reads the card it widens.
+      else if ((event.target as Element | null)?.closest?.(`[${DIFF_GUTTER_ATTR}]`)) event.preventDefault()
     },
   } as const
   const onDirty = (next: boolean) => {
@@ -637,19 +782,20 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     <>
       <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />
 
-      <Popover open={Boolean(draft)} onOpenChange={(next) => { if (!next) setDraft(null) }}>
+      <Popover open={Boolean(draft)} onOpenChange={(next) => { if (!next) controller.cancelDraft() }}>
         <PopoverAnchor virtualRef={draftAnchor} />
         {draft && (
           <PopoverContent {...card} data-comment-editor="">
             <CommentCard
-              key={`${draft.sourceId}:${draft.start}:${draft.end}`}
+              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
               saved=""
+              subject={draft.diff ? linesSubject(root, draft) : undefined}
               onDirty={onDirty}
               onSave={(text) => {
-                controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text })
-                setDraft(null)
+                controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) })
+                controller.cancelDraft()
               }}
-              onCancel={() => setDraft(null)}
+              onCancel={() => controller.cancelDraft()}
             />
           </PopoverContent>
         )}
@@ -746,8 +892,11 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
  * through that entry (lib/backDismiss). A tap on the scrim closes it only while its words are as they
  * were: Cancel throws changes away, never a stray tap, as the desktop card does.
  */
-function CommentSheet({ quote, saved, onSave, onDelete, onClose }: {
+function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onClose }: {
+  /** The passage, or for a comment on an edit's lines its location, with the rows under it. */
   quote: string
+  lines?: readonly Pick<DiffCommentLine, "sign" | "text">[]
+  subject?: Subject
   saved: string
   onSave: (text: string) => void
   onDelete?: () => void
@@ -769,9 +918,18 @@ function CommentSheet({ quote, saved, onSave, onDelete, onClose }: {
     >
       <div {...{ [COMMENT_UI_ATTR]: "" }}>
         {/* No heading: the quote and the box say what the sheet is, as the desktop card's do. */}
-        <p data-comment-sheet-quote className="mx-[18px] mt-1.5 line-clamp-2 border-l-2 border-accent/70 pl-2.5 text-[13.5px] leading-[19px] text-muted">{quote}</p>
+        {lines ? (
+          // An edit's lines: the location, then the first three rows in mono, as a sent comment shows them.
+          <div data-comment-sheet-quote className="mx-[18px] mt-1.5 border-l-2 border-accent/70 pl-2.5 text-[13.5px] leading-[19px] text-muted">
+            <p className="truncate">{quote}</p>
+            <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap font-mono text-[12px] leading-[17px] [overflow-wrap:anywhere]">{lines.map((line) => `${line.sign}${line.text}`).join("\n")}</p>
+          </div>
+        ) : (
+          <p data-comment-sheet-quote className="mx-[18px] mt-1.5 line-clamp-2 border-l-2 border-accent/70 pl-2.5 text-[13.5px] leading-[19px] text-muted">{quote}</p>
+        )}
         <CommentCard
           touch
+          subject={subject}
           saved={saved}
           onDirty={(next) => { dirty.current = next }}
           onSave={(text) => dismiss(() => onSave(text))}
@@ -789,17 +947,34 @@ function CommentSheet({ quote, saved, onSave, onDelete, onClose }: {
 // dsf 4, sans). On 14px squares: 8px between the arrows, 10px from the label, 12px to Discard.
 const NAV_ICON = "flex h-5 w-3.5 items-center justify-center rounded text-muted-60 outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2"
 
+/** What a new comment on an edit's rows is about, as its card names it: by the numbers the card shows. */
+type Subject = { placeholder: string; label: string }
+function linesSubject(root: HTMLElement, draft: Draft): Subject {
+  const message = messageIn(root, draft.sourceId)
+  const group = message && draft.diff ? diffGroupIn(message, draft.diff.editKey) : null
+  const shown = group ? [...group.querySelectorAll(`[${DIFF_ROW_ATTR}]`)].slice(draft.start, draft.end).map((row) => row.getAttribute("data-diff-num")) : []
+  const first = shown[0]
+  const last = shown[shown.length - 1]
+  const one = draft.end - draft.start === 1
+  return {
+    placeholder: one ? "Comment on this line…" : "Comment on these lines…",
+    label: !first || !last ? (one ? "Comment on this line" : "Comment on these lines") : first === last ? `Comment on line ${first}` : `Comment on lines ${first}-${last}`,
+  }
+}
+
 /**
  * THE CARD, one shape for a comment being written and one already left: its words in a box, and a footer
  * band under them. A comment's words are edited by clicking into them, with no Edit button (maintainer
  * 2026-11-18: "You should just be able to click into the box and start editing"), so the band holds
  * Delete until the words change, and Cancel and Save once they have.
  */
-function CommentCard({ saved, onSave, onCancel, onDelete, onDirty, onEngage, touch = false }: {
+function CommentCard({ saved, subject, onSave, onCancel, onDelete, onDirty, onEngage, touch = false }: {
   /** Drawn in a touch screen's sheet (CommentSheet): 16px words in a box, and the sheet's 46px buttons. */
   touch?: boolean
   /** The words as they stand, "" for a new comment. */
   saved: string
+  /** What a new comment is on, where it is not a passage: an edit's rows. */
+  subject?: Subject
   onSave: (text: string) => void
   onCancel: () => void
   /** Absent for a new comment, which has nothing to delete. */
@@ -838,8 +1013,8 @@ function CommentCard({ saved, onSave, onCancel, onDelete, onDirty, onEngage, tou
       ref={ref}
       value={value}
       rows={1}
-      aria-label={isNew ? "Comment on this passage" : "Comment"}
-      placeholder={isNew ? "Comment on this passage…" : undefined}
+      aria-label={isNew ? subject?.label ?? "Comment on this passage" : "Comment"}
+      placeholder={isNew ? subject?.placeholder ?? "Comment on this passage…" : undefined}
       data-1p-ignore
       onFocus={onEngage}
       onChange={(event) => setValue(event.target.value)}
@@ -1130,7 +1305,8 @@ function PendingCommentsSheet({ onClose }: { onClose: () => void }): ReactElemen
 // ── a sent message's comments, in its bubble ────────────────────────────────────────────────────────────
 // Each comment under the passage it quotes. A quote is a link back to its passage while the transcript
 // still draws it. The bubble is the one LIGHT surface in the transcript, so the tints are `bg/…`, as the
-// ⌘I chips in it are (ChatView SentContextBody).
+// ⌘I chips in it are (ChatView SentContextBody). A comment on an edit's lines quotes its location and,
+// under it in mono, the first three of its rows, the whole block one link back to them.
 
 export function SentCommentsList({ items, divided }: { items: readonly SentComment[]; divided: boolean }): ReactElement {
   const controller = useTranscriptComments()
@@ -1140,20 +1316,118 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
         <div key={i}>
           <button
             type="button"
-            title={controller ? "Show this passage" : undefined}
+            title={controller ? (item.lines ? "Show these lines" : "Show this passage") : undefined}
             disabled={!controller}
             onClick={(event) => {
               event.stopPropagation()
-              controller?.revealQuote(item.quote)
+              // The message this bubble draws: the rows were written on an edit before it.
+              const sentIn = event.currentTarget.closest("[data-frizz-msg]")?.getAttribute("data-frizz-msg") ?? undefined
+              if (item.lines) controller?.revealLines({ quote: item.quote, lines: item.lines, sentIn })
+              else controller?.revealQuote(item.quote)
             }}
             onKeyDown={(event) => event.stopPropagation()}
-            className="line-clamp-2 block border-l-2 border-bg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 outline-none transition-colors enabled:hover:border-bg/50 enabled:hover:text-user-bubble-fg/85 focus-visible:border-bg/60"
+            className={`${item.lines ? "" : "line-clamp-2"} block border-l-2 border-bg/25 pl-2 text-left text-[12px] leading-[17px] text-user-bubble-fg/60 outline-none transition-colors enabled:hover:border-bg/50 enabled:hover:text-user-bubble-fg/85 focus-visible:border-bg/60`}
           >
-            {item.quote}
+            {item.lines ? (
+              <>
+                <span data-sent-anchor="" className="block truncate">{item.quote}</span>
+                <span data-sent-lines="" className="mt-0.5 line-clamp-3 block whitespace-pre-wrap font-mono text-[11px] leading-[16px] [overflow-wrap:anywhere]">
+                  {item.lines.map((line) => `${line.sign}${line.text}`).join("\n")}
+                </span>
+              </>
+            ) : item.quote}
           </button>
           <p className="mt-1 whitespace-pre-wrap">{item.text}</p>
         </div>
       ))}
     </div>
   )
+}
+
+// ── an Edit card's share ────────────────────────────────────────────────────────────────────────────────
+// What an Edit card (DiffBlock) and the fold of tool rows around it (ChatView MinimalToolActivity) read to
+// take comments on their rows. The message an edit is in says which message that is and what each of its
+// edits is keyed by (DiffCommentScope, on the agent message's root); outside one (a sub-agent's drill-in,
+// a fixture) a card takes no comments and draws as it always has.
+
+type EditKeys = { sourceId: string; keys: Map<TranscriptEdit, { key: string; order: number }> }
+const DiffScopeContext = createContext<EditKeys | null>(null)
+
+type ToolsLike = readonly { edit?: TranscriptEdit }[]
+/** The edits of one agent message, in the order it draws them, keyed for its cards. */
+export function DiffCommentScope({ sourceId, tools, parts, children }: {
+  sourceId?: string
+  tools: ToolsLike
+  parts?: readonly ({ kind: "tools"; tools: ToolsLike } | { kind: "text" })[]
+  children: ReactNode
+}): ReactElement {
+  const value = useMemo<EditKeys | null>(() => (sourceId ? { sourceId, keys: messageEditKeys(messageEdits({ tools, parts })) } : null), [sourceId, tools, parts])
+  return <DiffScopeContext.Provider value={value}>{children}</DiffScopeContext.Provider>
+}
+
+/** The tint a row of an Edit card takes: a pending comment's, or the brighter one of the comment showing
+ *  or being written. */
+export type RowTint = "soft" | "active"
+
+export interface DiffComments {
+  controller: TranscriptComments
+  sourceId: string
+  /** By the edit's index in the card. */
+  keys: { key: string; order: number }[]
+  /** The tint of each row, by the edit's index in the card and then the row's. */
+  tints: Map<number, Map<number, RowTint>>
+}
+
+/** An Edit card's comments: null where its rows take none. */
+export function useDiffComments(edits: readonly TranscriptEdit[]): DiffComments | null {
+  const controller = useTranscriptComments()
+  const scope = useContext(DiffScopeContext)
+  return useMemo(() => {
+    if (!controller || !scope) return null
+    const keys = edits.map((edit) => scope.keys.get(edit) ?? { key: diffEditKeyFallback(edit), order: 0 })
+    const tints = new Map<number, Map<number, RowTint>>()
+    const paint = (at: Draft, tint: RowTint) => {
+      if (!at.diff || at.sourceId !== scope.sourceId) return
+      keys.forEach(({ key }, index) => {
+        if (key !== at.diff!.editKey) return
+        const rows = tints.get(index) ?? new Map<number, RowTint>()
+        for (let row = at.start; row < at.end; row++) if (rows.get(row) !== "active") rows.set(row, tint)
+        tints.set(index, rows)
+      })
+    }
+    for (const comment of controller.comments) paint(comment, comment.id === controller.focus.id ? "active" : "soft")
+    if (controller.draft) paint(controller.draft, "active")
+    return { controller, sourceId: scope.sourceId, keys, tints }
+  }, [controller, scope, edits])
+}
+
+const diffEditKeyFallback = (edit: TranscriptEdit) => diffEditKey(edit)
+
+/**
+ * A disclosure that holds edits opens itself for their comments: when one of them gains a pending comment
+ * (and at once, on a page that loads with one), and on a request to show one (the arrows, a sent
+ * comment's link). The human can still close it. Returns whether it holds one.
+ */
+export function useOpensForDiffComments(edits: readonly TranscriptEdit[], open: () => void): boolean {
+  const controller = useTranscriptComments()
+  const scope = useContext(DiffScopeContext)
+  const keys = scope ? edits.map((edit) => scope.keys.get(edit)?.key ?? diffEditKeyFallback(edit)) : []
+  const holds = Boolean(controller && scope && controller.comments.some((c) => c.diff && c.sourceId === scope.sourceId && keys.includes(c.diff.editKey)))
+  const openRef = useRef(open)
+  openRef.current = open
+  // Before the paint, so a page that loads with a comment draws its rows at once, not a frame later.
+  useLayoutEffect(() => {
+    if (holds) openRef.current()
+  }, [holds])
+  const reveal = controller?.reveal
+  const sourceId = scope?.sourceId
+  useEffect(() => {
+    if (!reveal || !controller || !sourceId) return
+    if ("id" in reveal) {
+      const comment = controller.comments.find((c) => c.id === reveal.id)
+      if (comment?.diff && comment.sourceId === sourceId && keys.includes(comment.diff.editKey)) openRef.current()
+    } else if ("lines" in reveal && reveal.edit?.sourceId === sourceId && keys.includes(reveal.edit.editKey)) openRef.current()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request, keyed by its seq
+  }, [reveal?.seq])
+  return holds
 }

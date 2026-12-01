@@ -1,5 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { ChevronLeft } from "lucide-react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
@@ -140,3 +141,22 @@ export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNod
 export const SHEET_BUTTON = "flex h-[46px] shrink-0 items-center justify-center rounded-[12px] text-[15.5px] font-semibold outline-none"
 export const SHEET_BUTTON_QUIET = "px-[18px] text-muted active:bg-hover focus-visible:bg-hover"
 export const SHEET_BUTTON_SOLID = "bg-fg text-bg active:opacity-90"
+
+/**
+ * A sheet's page past its first: ‹ back to the page before, then what the page is — its name (the thread's
+ * ⋯ sheet: Snooze, Goal, Rename…), or the project it acts on (a project's Rename and Remove, whose header
+ * names the folder they act on). Every sheet that pages heads its later pages with this, so the way back is
+ * the same on all of them and no page needs a Back or Cancel button of its own. Escape, the scrim and the
+ * phone's own Back still close the whole sheet.
+ */
+export function SheetPageTitle({ children, back, count }: { children: ReactNode; back: () => void; count?: number }) {
+  return (
+    <div className="flex items-center gap-0.5 pb-1 pl-[6px] pr-[18px]">
+      <button type="button" aria-label="Back" data-sheet-back="" onClick={back} className="flex size-11 shrink-0 items-center justify-center rounded-full text-fg/85 outline-none active:bg-hover focus-visible:bg-hover">
+        <ChevronLeft size={21} />
+      </button>
+      <div data-sheet-title="" className="min-w-0 flex-1 truncate text-[16px] font-semibold leading-[22px]">{children}</div>
+      {count !== undefined && <span className="shrink-0 text-[12.5px] text-muted">{count}</span>}
+    </div>
+  )
+}

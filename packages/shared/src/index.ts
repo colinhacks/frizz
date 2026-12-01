@@ -2583,6 +2583,23 @@ export function parseLimitModelSwitchWake(text: string): { capped: string; to: s
   return m ? { capped: m[1], to: m[2] } : null
 }
 
+/** The message a worker receives when the operator's account helper moved the provider onto another
+ *  account after this thread hit a limit. Nothing reset, so it cannot borrow `limitResumeSteer`, and it
+ *  names no account: the label is the helper's to choose, often an email, and a transcript is shared. */
+export function limitAccountSwitchSteer(window: LimitWindow): string {
+  const which = window === "weekly" ? "weekly usage limit" : window === "session" ? "session usage limit" : window === "model" ? "model usage limit" : "usage limit"
+  return `⏳ The ${which} that interrupted you is still closed on that account — Frizz switched to another account. Continue exactly where you left off.`
+}
+
+const LIMIT_ACCOUNT_SWITCH = /^⏳ The (weekly usage limit|session usage limit|model usage limit|usage limit) that interrupted you is still closed on that account — Frizz switched to another account\. Continue exactly where you left off\.$/
+
+/** Which window sent the thread to another account, or `null` when this is not an account-switch wake. */
+export function parseLimitAccountSwitchWake(text: string): { window: LimitWindow } | null {
+  const m = LIMIT_ACCOUNT_SWITCH.exec(text.trim())
+  if (!m) return null
+  return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
+}
+
 const LIMIT_RESUME = /^⏳ The (weekly usage limit|session usage limit|model usage limit|usage limit) that interrupted you has reset\. Continue exactly where you left off\.$/
 
 /** Which window reset, or `null` when this is not a limit-resume wake. The chat draws one hairline from
@@ -5565,6 +5582,26 @@ export const QuotaWindow = z.object({
 })
 export type QuotaWindow = z.infer<typeof QuotaWindow>
 
+// ---- Helper accounts (the accounts an operator-configured account helper can switch between) ----
+// One account the helper can make active. `label` is whatever the helper chose to call it (an email, a
+// nickname); Frizz shows it and never parses it. `state` is the helper's verdict on whether the account
+// could take over right now.
+export const HelperAccount = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  state: z.enum(["ok", "spent", "reserved", "needs-login", "error"]),
+  detail: z.string().optional(), // why the state is what it is, in the helper's words
+  windows: z.array(QuotaWindow),
+})
+export type HelperAccount = z.infer<typeof HelperAccount>
+
+export const AccountList = z.object({
+  helper: z.string(), // the helper's own name, from its `describe` answer
+  active: z.string().optional(), // the id of the account the provider's CLI is signed in as
+  accounts: z.array(HelperAccount),
+})
+export type AccountList = z.infer<typeof AccountList>
+
 // One provider's quota. `status: "ok"` carries live windows; "unavailable" means we could not read it
 // (no recent session, endpoint unreachable, not logged in) and the UI shows a neutral dash + `detail`.
 export const ProviderQuota = z.object({
@@ -5581,8 +5618,13 @@ export const ProviderQuota = z.object({
     ordinaryUsageAllowed: z.boolean().nullable().optional(), // null is explicitly unavailable
     blocked: z.boolean().optional(), // explicit workspace/spend-control denial beats apparent headroom
   }).optional(),
+  // Every account an operator-configured ACCOUNT HELPER can sign this provider in as (account-helper.ts
+  // on the server). Absent when no helper is configured, when it does not serve this provider, or when
+  // its last answer failed: the windows above stay the signed-in account's either way.
+  helperAccounts: AccountList.optional(),
 })
 export type ProviderQuota = z.infer<typeof ProviderQuota>
+
 
 // The polled quota snapshot the sidebar status bar renders — one entry per agent backend.
 export const QuotaSnapshot = z.object({
@@ -7875,6 +7917,13 @@ export const TranscriptEdit = z.object({
   // transport, so a diffstat recomputed from them undercounts any large edit.
   added: z.number().int().nonnegative().optional(),
   removed: z.number().int().nonnegative().optional(),
+  // The 1-based line, in the file as it stood before the edit, of the edit's first line. Both sides of
+  // one edit start there, so the card numbers its rows as the file does rather than from 1 inside the
+  // snippet. Set for a Claude Edit from its result (transcript.ts editStartLine) and 1 for a Write.
+  // UNSET wherever it is not known for certain: a `replace_all` edit, a string the file holds twice, a
+  // MultiEdit (its one patch combines every sub-edit), and every Codex, OpenCode and ACP edit, whose
+  // records carry no position. Never guessed: a wrong number is worse than the snippet's own.
+  line: z.number().int().positive().optional(),
 })
 export type TranscriptEdit = z.infer<typeof TranscriptEdit>
 

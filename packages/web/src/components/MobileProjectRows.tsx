@@ -10,6 +10,7 @@ import { HEADER_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { InlineFolderBrowser, useAddProject, type AddProject } from "./AddProjectDialog.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { CountBadge } from "./CountBadge.tsx"
 
 // THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
 // board to forward to (ProjectGrid MobileProjectList), and the Projects tab of the board's bottom bar
@@ -43,10 +44,11 @@ const ROW_FOLDER_INSET = 3
  * then every project. The grid's order, tile for row (ProjectGrid AddTile, AllProjectsTile).
  *
  * Each row answers "where should I go": the project's own square, its name, its path, and at the right
- * the project's asks in the accent. The number is `asks`, not the rail's `queued`: the threads waiting on
+ * the project's asks in an accent badge. The number is `asks`, not the rail's `queued`: the threads waiting on
  * a human answer, counted with `boardAskThread`, the rule the Pinned and Projects tab badges count with.
  *
- * `current` is the scope the board in view shows, on the Projects tab: its row wears a check, and picking
+ * `current` is the scope the board in view shows, on the Projects tab: its row wears a check where its badge
+ * would be (CurrentCheck), and picking
  * it again calls `onPickCurrent` instead of reloading the board it is already on.
  */
 export function MobileProjectRows({ projects, home, counts, current, onPickCurrent }: {
@@ -210,8 +212,7 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress }: {
             {project.stale ? "Directory is missing" : <bdi>{shortPath(project.path, home)}</bdi>}
           </span>
         </span>
-        <RowAsks asks={counts?.asks ?? 0} />
-        {current ? <CurrentCheck /> : null}
+        {current ? <CurrentCheck /> : <RowAsks asks={counts?.asks ?? 0} />}
       </Link>
     </li>
   )
@@ -269,22 +270,27 @@ function MobileAddProjectRow({ add }: { add: AddProject | null }) {
 }
 
 /**
- * A row's one number: the threads waiting on an answer, in the accent. What is running in a project is not
- * a reason to go there, so the row does not say (2026-11-30: a muted "N working" stood beside it).
+ * A row's one number: the threads waiting on an answer. What is running in a project is not a reason to go
+ * there, so the row does not say (2026-11-30: a muted "N working" stood beside it).
+ *
+ * A badge, the desktop's count pill at list-row size (2026-12-01, colinhacks/frizz#146: a bare accent number
+ * read as stray text beside the name rather than as a count, and the Projects tab's badge that sums these
+ * rows was already a pill).
  */
 function RowAsks({ asks }: { asks: number }) {
   if (asks === 0) return null
-  return (
-    <span data-mobile-project-counts className="shrink-0 whitespace-nowrap text-[13px] font-bold tabular-nums text-accent">
-      {asks}
-    </span>
-  )
+  return <CountBadge count={asks} size="row" label={asksLabel(asks)} data-mobile-project-counts />
+}
+
+/** What a screen reader hears for a count of asks: a row's badge, and the Pinned and Projects tab badges. */
+export function asksLabel(asks: number): string {
+  return `${asks} need you`
 }
 
 /**
  * The asks a phone has to go to the Projects tab to reach: every open project's but the board's own, whose
  * are in its Queue already. None on All projects, whose Queue holds every project's. The Projects tab's
- * badge, counted with the rows' `asks`, so it is the sum of the accent numbers on every other project's row.
+ * badge, counted with the rows' `asks`, so it is the sum of the badges on every other project's row.
  */
 export function asksElsewhere(projects: readonly ProjectCard[] | undefined, counts: Record<string, ProjectRailCounts> | undefined, scope: PhoneScope | null): number {
   if (!projects || !counts || scope === null || scope === CONSOLE_SCOPE) return 0
@@ -331,7 +337,11 @@ export function AllProjectsFolder({ projects, counts, size }: {
   )
 }
 
-/** The scope the board in view shows. After the row's counts, at the row's right edge. */
+/**
+ * The scope the board in view shows, at the row's right edge IN PLACE OF its badge (maintainer 2026-12-01: the
+ * check and the badge side by side read as two marks fighting for one slot). That board's asks are in its own
+ * Queue tab, which is why the Projects tab's badge leaves them out too (asksElsewhere).
+ */
 function CurrentCheck() {
   return (
     <span data-mobile-project-current aria-hidden className="-mr-0.5 flex shrink-0 text-fg">
@@ -365,12 +375,12 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
         className="flex min-h-[62px] select-none items-center gap-3 [-webkit-touch-callout:none] border-b border-border/70 px-[18px] py-2 active:bg-hover"
       >
         <AllProjectsFolder projects={projects} counts={counts} size={ROW_ICON} />
-        {/* One line of text, so the numbers share the name's BASELINE. Centred as two boxes, the way a
-            project's row centres its numbers on a name and a path, they rode 1.75px above it (measured
-            2026-11-19, 393px wide: 91.75 against 93.5). */}
-        <span className="flex min-w-0 flex-1 items-baseline gap-3">
+        {/* The badge is a box now, not a bare number, so it centers on the row the way a project's row
+            centers it on a name and a path. (A bare number was put on the name's baseline instead: centered
+            as a box, its digits rode 1.75px above the name, measured 2026-11-19.) */}
+        <span className="flex min-w-0 flex-1 items-center gap-3">
           <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium leading-[20px] text-fg">{CONSOLE_LABEL}</span>
-          <RowAsks asks={asks} />
+          {current ? null : <RowAsks asks={asks} />}
         </span>
         {current ? <CurrentCheck /> : null}
       </Link>
