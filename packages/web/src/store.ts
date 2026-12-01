@@ -12,6 +12,7 @@ import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { innerPath, isConsolePath, projectHref, projectSlug } from "./lib/base-path.ts"
 import { isMobileViewport } from "./lib/mobile.ts"
 import { bareSlug, splitThreadKey } from "./lib/threadKey.ts"
+import { registerThreadHandleSource, resolveThreadHandle } from "./lib/threadHandle.ts"
 import { setGithubRepo } from "./lib/githubAutolink.ts"
 import { resetGithubCards } from "./lib/githubHovercards.ts"
 import { setLocalPathBase } from "./lib/localPathBase.ts"
@@ -357,7 +358,8 @@ export function setBoardPendingCheck(check: (project?: string) => boolean): void
 // desktop board, a drawer elsewhere. `routed` so a cold page paints the sheet already open instead of
 // animating a phantom backdrop in.
 export function resolveRoutedThread(): void {
-  const routed = store.routeThreadSlug
+  // A parked address names its thread by number (lib/threadHandle.ts), which only the board can place.
+  const routed = store.routeThreadSlug && resolveThreadHandle(store.routeThreadSlug)
   if (!routed || !store.board) return
   // On the Console, a key waits for its project's first keyframe, and a bare slug for every project's —
   // it could belong to any of them. It stays parked, and the board's next change asks again (App.tsx).
@@ -379,7 +381,7 @@ export function resolveRoutedThread(): void {
   if (route.kind === "missing") {
     // Already at that page's address, the pane draws it (ThreadPane's MissingThread): sent there again,
     // the page would load itself forever.
-    if (paneEnabled() && !isConsolePath() && parseStandaloneThreadPath(innerPath()) === slug) {
+    if (paneEnabled() && !isConsolePath() && resolveThreadHandle(parseStandaloneThreadPath(innerPath()) ?? "") === slug) {
       showInPane(slug)
       return
     }
@@ -775,6 +777,9 @@ export function threadSnapshotBySlug(slug: string | null | undefined): ThreadVie
   const at = slugIndex(threads).get(slug!)
   return at === undefined ? undefined : threads[at]
 }
+
+// The address bar names threads by number (lib/threadHandle.ts), looked up on the live board.
+registerThreadHandleSource({ bySlug: (id) => threadSnapshotBySlug(id), all: () => boardThreadsNow() })
 
 export function threadBySlug(board: BoardSnapshot | null, slug: string | null): ThreadView | undefined {
   if (!board || !slug) return undefined

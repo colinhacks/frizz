@@ -27,6 +27,9 @@ export interface SessionRow {
   unread: number // 0 | 1
   exited: number // 0 | 1
   archived: number // 0 | 1 — user hid the row from the nav; any respawn/resume un-archives
+  // The thread's number within its project (ensureThreadNumbers): assigned on insert, never changed.
+  // Optional because test row literals and pre-migration Picks omit it.
+  number?: number | null
   // ISO8601 — when the agent last came to REST. Written on the live in-flight→idle edge and, for a
   // turn that ended while frizz was not watching, off the prime that folds it (tailer.onPrimedAtRest).
   // It does NOT drive nav order (this line said so until 2026-09-05): the board sorts on telemetry
@@ -1652,6 +1655,62 @@ export function ensureStorageSchema(db: Database): void {
       // duplicate column — the file already has it
     }
   }
+  ensureThreadNumbers(db)
+}
+
+/**
+ * THE THREAD'S NUMBER (2026-12-01): a short, stable handle per project — `#1`, `#2`, … in spawn order —
+ * for the address bar. The slug stays the thread's key everywhere else; it is minted once from the
+ * prompt's opening words and never follows a rename, so it made a poor URL (a frozen, often truncated
+ * fragment of the prompt). The web client writes `<number>-<current title>` and reads the number back
+ * (packages/web/src/lib/threadHandle.ts).
+ *
+ * Assigned by a TRIGGER, not by the insert statements, so every writer of a session row — the two
+ * upserts below, an import, a seed script's `INSERT OR REPLACE` — numbers it the same way. An upsert
+ * that UPDATES an existing row fires no INSERT trigger, so a re-dispatch over a slug keeps its number.
+ *
+ * A number is never handed out twice, even after its thread is deleted: an address someone kept must not
+ * open a different thread. `session_number_seq` is each project's last number; the trigger takes the
+ * greater of it and the highest number on a row (a row written with its own number) and adds one.
+ */
+function ensureThreadNumbers(db: Database): void {
+  try {
+    db.exec("ALTER TABLE session ADD COLUMN number INTEGER")
+  } catch {
+    // duplicate column — the file already has it
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS session_number_idx ON session(project_id, number);
+    CREATE TABLE IF NOT EXISTS session_number_seq (
+      project_id TEXT PRIMARY KEY,
+      last       INTEGER NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS session_number_assign AFTER INSERT ON session
+    WHEN NEW.number IS NULL
+    BEGIN
+      INSERT OR IGNORE INTO session_number_seq (project_id, last) VALUES (NEW.project_id, 0);
+      UPDATE session_number_seq
+        SET last = MAX(last, (SELECT COALESCE(MAX(number), 0) FROM session WHERE project_id = NEW.project_id)) + 1
+        WHERE project_id = NEW.project_id;
+      UPDATE session
+        SET number = (SELECT last FROM session_number_seq WHERE project_id = NEW.project_id)
+        WHERE project_id = NEW.project_id AND slug = NEW.slug;
+    END;
+  `)
+  // Rows written before the column existed: numbered in spawn order, after any the project already has.
+  const unnumbered = db.prepare("SELECT project_id, slug FROM session WHERE number IS NULL ORDER BY project_id, spawned_at, rowid")
+    .all() as { project_id: string; slug: string }[]
+  if (unnumbered.length === 0) return
+  const highest = db.prepare("SELECT COALESCE(MAX(number), 0) AS n FROM session WHERE project_id = ?")
+  const assign = db.prepare("UPDATE session SET number = ? WHERE project_id = ? AND slug = ?")
+  db.transaction(() => {
+    const next = new Map<string, number>()
+    for (const row of unnumbered) {
+      const n = next.get(row.project_id) ?? (highest.get(row.project_id) as { n: number }).n + 1
+      assign.run(n, row.project_id, row.slug)
+      next.set(row.project_id, n + 1)
+    }
+  })()
 }
 
 /**

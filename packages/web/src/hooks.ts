@@ -6,6 +6,7 @@ import { boardThreadsNow, store, threadBySlug, threadSnapshotBySlug } from "./st
 import { queued } from "./groups.ts"
 import { partitionBoard } from "./lib/boardPartition.ts"
 import { childThreadsOf } from "./lib/childThreads.ts"
+import { resolveThreadHandle, threadHandle } from "./lib/threadHandle.ts"
 import { holdsCardHere, useConsoleGroup } from "./lib/consoleBoard.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
@@ -179,6 +180,16 @@ export function useBoardIsEmpty(): boolean {
 /** One thread, as a plain snapshot. Re-renders when THAT thread changes, and only then. */
 export function useThreadSnapshot(slug: string | null | undefined): ThreadView | undefined {
   return useSyncExternalStore(onStoreChange, () => threadSnapshotBySlug(slug))
+}
+
+/** The slug an address-bar token names (lib/threadHandle.ts), re-read as the board can place it. */
+export function useAddressedThread(token: string): string {
+  return useSyncExternalStore(onStoreChange, () => resolveThreadHandle(token))
+}
+
+/** The address-bar name of `slug`, following its number and its current title. */
+export function useThreadHandle(slug: string): string {
+  return useSyncExternalStore(onStoreChange, () => threadHandle(slug))
 }
 
 /** One thread's to-do list for the human, read alone: a card listing steps re-renders when the list moves,

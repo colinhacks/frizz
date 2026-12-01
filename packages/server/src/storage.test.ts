@@ -1610,3 +1610,49 @@ test("running_since: set and cleared by slug, and kept across a restart", () => 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("each thread takes its project's next number, keeps it across a re-dispatch, and never hands one out twice", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "frizz-storage-")), "ui.db")
+  const a = createStorage(path, "a")
+  const b = createStorage(path, "b")
+  try {
+    a.upsertSession(row({ slug: "one", thread_name: "frizz-one" }))
+    a.upsertSession(row({ slug: "two", thread_name: "frizz-two", session_id: "sid-2" }))
+    b.upsertSession(row({ slug: "elsewhere", thread_name: "frizz-elsewhere" }))
+    assert.equal(a.getSession("one")!.number, 1)
+    assert.equal(a.getSession("two")!.number, 2)
+    assert.equal(b.getSession("elsewhere")!.number, 1) // numbered within its own project
+    // A re-dispatch over the slug is an UPDATE of the row, so its number stands.
+    a.upsertSession({ ...a.getSession("one")!, session_id: "sid-3" })
+    assert.equal(a.getSession("one")!.number, 1)
+    assert.equal(a.insertSessionIfAbsent(row({ slug: "one", thread_name: "frizz-one" })), false)
+    assert.equal(a.getSession("one")!.number, 1)
+    // The newest thread deleted: its number is not handed to the next one, whose address would then
+    // open a thread the old link never meant.
+    a.forgetSession("two")
+    assert.equal(a.insertSessionIfAbsent(row({ slug: "three", thread_name: "frizz-three", session_id: "sid-4" })), true)
+    assert.equal(a.getSession("three")!.number, 3)
+  } finally {
+    a.close()
+    b.close()
+  }
+})
+
+test("threads written before numbers existed are numbered in spawn order on the next open", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "frizz-storage-")), "ui.db")
+  const db = new Database(path)
+  db.exec(STORAGE_SCHEMA)
+  const insert = db.prepare("INSERT INTO session (project_id, slug, session_id, thread_name, spawned_at) VALUES (?, ?, ?, ?, ?)")
+  insert.run("p", "later", "s1", "frizz-later", "2026-07-02T00:00:00.000Z")
+  insert.run("p", "earlier", "s2", "frizz-earlier", "2026-07-01T00:00:00.000Z")
+  db.close()
+  const s = createStorage(path, "p")
+  try {
+    assert.equal(s.getSession("earlier")!.number, 1)
+    assert.equal(s.getSession("later")!.number, 2)
+    s.upsertSession(row({ slug: "new", thread_name: "frizz-new", session_id: "s3" }))
+    assert.equal(s.getSession("new")!.number, 3)
+  } finally {
+    s.close()
+  }
+})

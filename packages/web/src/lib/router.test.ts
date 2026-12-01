@@ -576,3 +576,60 @@ test("appPushedCurrentEntry: only an entry the router pushed above the document'
   assert.equal(appPushedCurrentEntry(null), false)
   assert.equal(appPushedCurrentEntry("not-an-object"), false)
 })
+
+// The address names a thread by its number and current title (lib/threadHandle.ts), not by the slug
+// minted from the prompt's opening words. An old slug link is put on that shape without a history
+// entry, an address minted under an older title still opens the thread, and a rename moves the address.
+test("the address names a thread by number and current title, and an old slug link takes that shape", async () => {
+  resetStore()
+  const globals = globalThis as typeof globalThis & { location?: Location }
+  const previous = globals.location
+  const writes: Array<{ path: string; replace: boolean }> = []
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const numbered = (id: string, number: number, title: string) =>
+    ({ id, number, title, titleLocked: true, spawnedAt: "2026-12-01T00:00:00.000Z", needsYou: false }) as unknown as ThreadView
+  globals.location = at("/project/fray?thread=i-d-like-to-improve-the-add")
+  const stop = startRouter((path, { replace }) => {
+    writes.push({ path, replace })
+    globals.location = at(path)
+  })
+  const restore = mountPage()
+  try {
+    store.board = { projectSlug: "fray", threads: [numbered("i-d-like-to-improve-the-add", 142, "Improve the add flow"), numbered("other", 7, "Other work")] } as unknown as BoardSnapshot
+    resolveRoutedThread()
+    await settle()
+    assert.deepEqual(writes, [{ path: "/project/fray?thread=142-improve-the-add-flow", replace: true }])
+    // A rename moves the address, and is no new entry.
+    writes.length = 0
+    store.board!.threads[0].title = "Thread numbers in the address bar"
+    await settle()
+    assert.deepEqual(writes, [{ path: "/project/fray?thread=142-thread-numbers-in-the-address-bar", replace: true }])
+    // An address minted under an older title still names the thread: arriving on it is no opening.
+    assert.equal(boardThreadHref("other"), "/project/fray?thread=7-other-work")
+    writes.length = 0
+    pushDrawer("thread", "other")
+    await settle()
+    assert.deepEqual(writes, [{ path: "/project/fray?thread=7-other-work", replace: false }])
+  } finally {
+    stop()
+    restore()
+    globals.location = previous
+    resetStore()
+  }
+})
+
+test("a cold link by number parks until the board can place it, then opens that thread", () => {
+  resetStore()
+  const restore = mountPage({ phone: true })
+  try {
+    primeRoute("/project/fray", "?thread=142-an-older-title")
+    assert.equal(store.routeThreadSlug, "142-an-older-title")
+    store.board = { projectSlug: "fray", threads: [{ id: "i-d-like-to-improve-the-add", number: 142, title: "Improve", needsYou: false }] } as unknown as BoardSnapshot
+    resolveRoutedThread()
+    assert.equal(store.routeThreadSlug, null)
+    assert.deepEqual(store.drawers.map((d) => [d.kind, d.slug]), [["thread", "i-d-like-to-improve-the-add"]])
+  } finally {
+    restore()
+    resetStore()
+  }
+})

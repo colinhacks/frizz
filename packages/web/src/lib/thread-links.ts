@@ -1,6 +1,7 @@
 import { openThread, store, topThreadSlug } from "../store.ts"
 import { innerPath, isConsolePath, projectSlug } from "./base-path.ts"
 import { keyProject, threadKey } from "./threadKey.ts"
+import { resolveThreadHandle } from "./threadHandle.ts"
 
 // A worker can emit a markdown link to another frizz thread — `[label](/thread/<slug>)` — e.g. after
 // spawning one via the frizzctl spawn-thread command. `/thread/<slug>` is a RESERVED SPA route
@@ -38,7 +39,8 @@ export function installThreadLinkInterceptor(): () => void {
     if (linked && linked !== projectSlug() && !onConsole) return
     const match = THREAD_HREF.exec(innerPath(href))
     if (!match) return
-    let target = match[1]
+    // The link may name the thread by number, as a copied address does (lib/threadHandle.ts).
+    let target = resolveThreadHandle(match[1])
     const keyed = keyProject(target) !== undefined
     if (keyed && !onConsole) return // a key is the Console's name; no project page has it
     if (keyed) {
@@ -47,7 +49,7 @@ export function installThreadLinkInterceptor(): () => void {
       // A worker's `/thread/<slug>` names a thread of ITS project: the thread the link is drawn in.
       const from = linked ?? keyProject(anchor.closest("[data-thread-surface]")?.getAttribute("data-thread-surface") ?? topThreadSlug() ?? "")
       if (from) {
-        const key = threadKey(from, target)
+        const key = resolveThreadHandle(threadKey(from, target))
         if (!store.board?.threads.some((t) => t.id === key)) return // not on the Console — let the browser go
         target = key
       }

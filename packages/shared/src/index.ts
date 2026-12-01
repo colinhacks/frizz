@@ -4609,6 +4609,9 @@ export type LiveTool = z.infer<typeof LiveTool>
 
 export const ThreadView = z.object({
   id: ThreadSlug, // slug; filename is <slug>.md
+  // The thread's number within its project, the handle the address bar names it by
+  // (web lib/threadHandle.ts). Absent on a legacy file thread and from a server that predates it.
+  number: z.number().int().positive().optional(),
   title: z.string(),
   status: FrizzStatus,
   statusText: z.string().optional(),

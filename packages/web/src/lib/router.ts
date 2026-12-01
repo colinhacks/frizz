@@ -2,6 +2,7 @@ import { subscribe } from "valtio"
 import { store, topThreadSlug, closeDrawersById, closeLayersDisplacedBy, paneEnabled } from "../store.ts"
 import { basePath, innerPath, outerPath, projectHref } from "./base-path.ts"
 import { parseStandaloneThreadPath, threadPageIsStandalone } from "./standaloneThreadRoute.ts"
+import { resolveThreadHandle, threadHandle } from "./threadHandle.ts"
 import { ARTIFACTS_PARAM, artifactsParam, paneProto, type PaneArtifacts } from "./threadPane.ts"
 
 // URL ⇄ state sync, SPA-style. A board's URL is its VIEW in the path — `/` (the board) or
@@ -57,7 +58,7 @@ function withPaneParams(search: string, slug: string | null, artifacts: PaneArti
   if (artifacts !== null) params.delete(ARTIFACTS_PARAM)
   const rest = params.toString()
   const parts = [
-    ...(slug ? [`${THREAD_PARAM}=${encodeURIComponent(slug)}`] : []),
+    ...(slug ? [`${THREAD_PARAM}=${encodeURIComponent(threadHandle(slug))}`] : []),
     ...(artifacts && artifacts !== "default" ? [`${ARTIFACTS_PARAM}=${artifacts}`] : []),
     ...(rest ? [rest] : []),
   ]
@@ -66,7 +67,8 @@ function withPaneParams(search: string, slug: string | null, artifacts: PaneArti
 
 /** The thread an address names, by its path (full screen) or its query (beside the sidebar), or null. */
 function addressedThread(pathname: string, search: string): string | null {
-  return parseStandaloneThreadPath(innerPath(pathname)) ?? threadParam(search)
+  const named = parseStandaloneThreadPath(innerPath(pathname)) ?? threadParam(search)
+  return named === null ? null : resolveThreadHandle(named)
 }
 
 /** The board view the store is showing, as an inner path. */
@@ -125,7 +127,7 @@ export function boardThreadHref(slug: string, project?: string): string {
  * `/console/thread/<key>` on the Console.
  */
 function paneThreadPath(slug: string): string {
-  const inner = `/thread/${encodeURIComponent(slug)}`
+  const inner = `/thread/${encodeURIComponent(threadHandle(slug))}`
   const boardSlug = store.board?.projectSlug
   if (basePath() === "" && boardSlug) return `${projectHref(boardSlug)}${inner}`
   return outerPath(inner)
@@ -139,7 +141,10 @@ export function applyPath(path: string, search = ""): void {
   store.view = statusName === null ? "todos" : `status:${statusName}`
   // A thread's own path is that thread full screen; the query names one beside the sidebar.
   const fullScreen = parseStandaloneThreadPath(path)
-  const slug = fullScreen ?? threadParam(search)
+  // The address names a thread by its number (lib/threadHandle.ts). Before the board lands that cannot be
+  // placed yet, and the token is parked as it stands for resolveRoutedThread to place.
+  const named = fullScreen ?? threadParam(search)
+  const slug = named === null ? null : resolveThreadHandle(named)
   // The address says how the pane lays its thread out, whenever it names one (lib/threadPane.ts). With no
   // thread there is nothing to lay out, and the choices ride along to the next thread opened.
   if (slug !== null) {

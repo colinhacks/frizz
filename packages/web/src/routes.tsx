@@ -14,6 +14,8 @@ import { applyPath, registerNavigate, threadParam } from "./lib/router.ts"
 import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
+import { useAddressedThread, useThreadHandle } from "./hooks.ts"
+import { standaloneThreadHref } from "./lib/standaloneThreadRoute.ts"
 import { useProjectRailOnPage, useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
@@ -335,8 +337,19 @@ function useRegisterNavigate(): void {
  * draws no project rail here (lib/projectRail.ts `routeShowsRail`).
  */
 function ThreadPageRoute() {
-  const { thread, slug } = useParams()
+  const { thread: token, slug } = useParams()
   const ready = useProjectBinding(slug)
+  // The path names the thread by number and title (lib/threadHandle.ts); everything below takes its slug.
+  const thread = useAddressedThread(token!)
+  const handle = useThreadHandle(thread)
+  const navigate = useNavigate()
+  // The board's store→URL sync does not write this page's address (lib/router.ts startRouter), so the page
+  // puts its own on the current shape: an old slug link, or a title that has moved since the link was made.
+  useEffect(() => {
+    if (ready && handle !== thread && handle !== token) {
+      navigate(`${standaloneThreadHref(thread)}${location.search}`, { replace: true })
+    }
+  }, [ready, handle, thread, token, navigate])
   // Any drawer stack left by the page we came from is cleared HERE, on this route's first render —
   // deliberately NOT in the fullscreen door's click handler, and deliberately not in an effect. The
   // door's navigation runs inside a view transition, which snapshots the OLD page two renders after

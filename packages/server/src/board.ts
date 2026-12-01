@@ -2346,6 +2346,7 @@ function sessionThreadView(
   })
   return {
     id: row.slug,
+    ...(row.number != null ? { number: row.number } : {}),
     ...title,
     status: "active", // synthesized: the field is required but UNUSED for session rows (see note above)
     hasPlan: false,

@@ -1,6 +1,7 @@
 import { innerPath, isConsolePath, outerPath, projectHref } from "./base-path.ts"
 import { isMobileViewport } from "./mobile.ts"
 import { splitThreadKey } from "./threadKey.ts"
+import { resolveThreadHandle, threadHandle } from "./threadHandle.ts"
 
 /**
  * The href for a thread's FULL-SCREEN page — an OUTER path, because it goes straight into an `<a href>`
@@ -21,10 +22,12 @@ import { splitThreadKey } from "./threadKey.ts"
  */
 export function standaloneThreadHref(slug: string, pathname?: string): string {
   // A Console thread is named by its key; its full page is its own project's, where the slug is real.
-  const parts = splitThreadKey(slug)
+  // The address names the thread by number and current title, not by slug (lib/threadHandle.ts).
+  const handle = threadHandle(slug)
+  const parts = splitThreadKey(handle)
   if (parts) return `${projectHref(parts.project)}/thread/${encodeURIComponent(parts.slug)}`
-  if (isConsolePath(pathname)) return `/thread/${encodeURIComponent(slug)}`
-  return outerPath(`/thread/${encodeURIComponent(slug)}`, pathname)
+  if (isConsolePath(pathname)) return `/thread/${encodeURIComponent(handle)}`
+  return outerPath(`/thread/${encodeURIComponent(handle)}`, pathname)
 }
 
 /**
@@ -56,7 +59,8 @@ export function threadPageIsStandalone(pathname?: string): boolean {
 
 /** The thread whose full-screen page this is, or null anywhere else (a board, the Console, a desktop). */
 export function standaloneThreadSlug(pathname?: string): string | null {
-  return threadPageIsStandalone(pathname) ? parseStandaloneThreadPath(innerPath(pathname)) : null
+  const named = threadPageIsStandalone(pathname) ? parseStandaloneThreadPath(innerPath(pathname)) : null
+  return named === null ? null : resolveThreadHandle(named)
 }
 
 /**
