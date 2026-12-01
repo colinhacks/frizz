@@ -38,10 +38,10 @@ export function PinnedEmpty() {
             data-pinned-demo-held={i === HELD_ROW || undefined}
             className={`relative flex h-11 items-center gap-2.5 px-3 ${i > 0 ? "border-t border-border/70" : ""}`}
           >
-            <span className="mx-[3px] size-1.5 shrink-0 rounded-full bg-muted-20" />
+            <span className="mx-[3px] size-1.5 shrink-0 rounded-full pinned-demo-ghost" />
             <span className="flex flex-1 flex-col gap-1.5">
-              <span data-pinned-demo-title className="block h-[7px] rounded-full bg-muted-20" style={{ width: `${title}%` }} />
-              <span className="block h-1.5 rounded-full bg-muted-15" style={{ width: `${line}%` }} />
+              <span data-pinned-demo-title className="block h-[7px] rounded-full pinned-demo-ghost" style={{ width: `${title}%` }} />
+              <span className="block h-1.5 rounded-full pinned-demo-ghost-faint" style={{ width: `${line}%` }} />
             </span>
             {i === HELD_ROW ? (
               <>

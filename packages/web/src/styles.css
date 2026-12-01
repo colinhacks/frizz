@@ -875,6 +875,11 @@ a[href] {
    animation fills `both`, so the card rests on its last frame, the pin in place and the row's title inked
    like a real one, until the tab is opened again and mounts it fresh. Reduced motion draws that last frame
    at once and fades the words in. */
+/* The placeholder rows' ink: the muted ink thinned in place, NOT the `muted-20`/`muted-15` tokens, which
+   light mode makes opaque grays (theme.css: its secondary ink is opaque for contrast) and which drew the
+   ghost bars darker than the pinned row's inked title there. */
+.pinned-demo-ghost { background: color-mix(in oklab, var(--color-muted) 24%, transparent); }
+.pinned-demo-ghost-faint { background: color-mix(in oklab, var(--color-muted) 15%, transparent); }
 [data-pinned-empty] .pinned-demo,
 [data-pinned-empty-words] {
   animation: pinned-empty-focus 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -904,7 +909,7 @@ a[href] {
   70%, 100% { background: transparent; }
 }
 @keyframes pinned-demo-title {
-  0%, 44% { background: var(--color-muted-20); }
+  0%, 44% { background: color-mix(in oklab, var(--color-muted) 24%, transparent); }
   60%, 100% { background: color-mix(in oklab, var(--color-fg) 55%, transparent); }
 }
 @keyframes pinned-demo-pin {
