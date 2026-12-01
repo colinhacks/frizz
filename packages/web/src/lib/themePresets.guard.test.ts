@@ -1,0 +1,144 @@
+// WHAT EVERY PALETTE PRESET MUST KEEP (lib/themePreset.ts, lib/themePresets/*.ts).
+//
+// A preset may change the room, never the signs on the wall. Two things are held, per preset and per
+// appearance, and the default palette is put through the same checks first, so the floors are known to
+// be ones today's app already meets rather than numbers picked in the air:
+//
+// READABILITY (WCAG 2 contrast ratio, sRGB relative luminance):
+//   - fg on every surface it sits on (bg, panel, panel-2, elevated) >= 7    (AAA body text)
+//   - muted on the same surfaces                                    >= 4.5  (AA body text)
+//   - faint on bg and panel                                         >= 3    (AA large text and UI marks;
+//     the default's dark faint is 3.25 on bg, 3.07 on panel)
+//   - accent on bg and panel >= 4.5 (it is link and label ink, not only a fill), the text on the accent
+//     fill >= 4.5, the user bubble's text on the bubble >= 7
+//   - each status mark (live, shell, watch, danger, attention) on bg >= 3   (WCAG 1.4.11, non-text)
+//
+// THE ACCENT KEEPS ITS MEANING. It marks a running sub-agent's live dot beside the shell's blue and the
+// watcher's violet, and "awaiting you" beside danger's red (styles.css § .frizz-live-dot). Distance is
+// OKLab Euclidean distance (ΔEok), where ~0.02 is a just-noticeable difference:
+//   - from live, shell, watch and danger: >= 0.10, five JNDs. The default sits at 0.109 at its closest
+//     (light's blue accent against the shell blue #0969da, the same hue told apart by chroma).
+//   - from every other status ink (attention, blocked, success, planning, planned, active-status,
+//     dismissed, permission-edit, permission-plan): >= 0.04, "not the same color". The default's
+//     closest is dark's gold against the attention ochre, 0.056, a pairing styles.css tuned on purpose.
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { readdirSync, readFileSync } from "node:fs"
+import { THEME_PRESETS } from "./themePreset.ts"
+import type { CompiledThemePreset, ThemeMode } from "./themePresets/define.ts"
+
+const css = readFileSync(new URL("../theme.css", import.meta.url), "utf8")
+const declarations = (block: string) => Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value!.trim()]))
+const DEFAULT: Record<ThemeMode, Record<string, string>> = {
+  dark: declarations(css.split(':root, :root[data-theme="dark"] {')[1]!.split("}")[0]!),
+  light: declarations(css.split(':root[data-theme="light"] {')[1]!.split("}")[0]!),
+}
+
+const PRESET_DIR = new URL("./themePresets/", import.meta.url)
+const presets: CompiledThemePreset[] = await Promise.all(
+  readdirSync(PRESET_DIR).filter((f) => f.endsWith(".ts") && f !== "define.ts").map(async (f) => (await import(new URL(f, PRESET_DIR).href)).default as CompiledThemePreset),
+)
+
+// ---- color math (sRGB hex only: every value a preset sets for these tokens is one) ----
+const rgb = (hex: string) => {
+  assert.match(hex, /^#[0-9a-f]{6}$/i, `${hex} is not a #rrggbb hex`)
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]
+}
+const linear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+const luminance = (hex: string) => { const [r, g, b] = rgb(hex).map(linear) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+const contrast = (a: string, b: string) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]; return (hi + 0.05) / (lo + 0.05) }
+const oklab = (hex: string) => {
+  const [r, g, b] = rgb(hex).map(linear) as [number, number, number]
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
+}
+const deltaE = (a: string, b: string) => { const [p, q] = [oklab(a), oklab(b)]; return Math.hypot(p[0]! - q[0]!, p[1]! - q[1]!, p[2]! - q[2]!) }
+
+const SURFACES = ["bg", "panel", "panel-2", "elevated"]
+const NAMED = ["live", "shell", "watch", "danger"]
+const OTHER_STATUS = ["attention", "blocked", "success", "planning", "planned", "active-status", "dismissed", "permission-edit", "permission-plan"]
+
+/** Every floor in the header, as a list of the ones a palette misses. `vars` are its resolved hexes. */
+function violations(vars: Record<string, string>): string[] {
+  const v = (name: string) => vars[`--frizz-${name}`]!
+  const out: string[] = []
+  const floor = (what: string, ratio: number, min: number) => { if (!(ratio >= min)) out.push(`${what}: ${ratio.toFixed(2)} < ${min}`) }
+  for (const s of SURFACES) {
+    floor(`fg on ${s}`, contrast(v("fg"), v(s)), 7)
+    floor(`muted on ${s}`, contrast(v("muted"), v(s)), 4.5)
+  }
+  for (const s of ["bg", "panel"]) {
+    floor(`faint on ${s}`, contrast(v("faint"), v(s)), 3)
+    floor(`accent on ${s}`, contrast(v("accent"), v(s)), 4.5)
+  }
+  floor("on-accent on accent-fill", contrast(v("on-accent"), v("accent-fill")), 4.5)
+  floor("user-bubble-fg on user-bubble", contrast(v("user-bubble-fg"), v("user-bubble")), 7)
+  for (const mark of [...NAMED, "attention"]) floor(`${mark} on bg`, contrast(v(mark), v("bg")), 3)
+  for (const mark of NAMED) floor(`accent vs ${mark} (ΔEok)`, deltaE(v("accent"), v(mark)), 0.1)
+  for (const mark of OTHER_STATUS) floor(`accent vs ${mark} (ΔEok)`, deltaE(v("accent"), v(mark)), 0.04)
+  return out
+}
+
+/** A preset's variables over the default's, the way the cascade resolves them: the status inks a
+ *  preset leaves alone are measured against its canvas, not the default's. */
+const resolved = (mode: ThemeMode, overrides: Record<string, string>) => ({ ...DEFAULT[mode], ...overrides })
+
+test("the default palette meets every floor, so the floors are today's app and not a wish", () => {
+  for (const mode of ["dark", "light"] as const) assert.deepEqual(violations(DEFAULT[mode]), [], mode)
+})
+
+test("every preset meets every floor in both appearances", () => {
+  assert.ok(presets.length >= 3, `found ${presets.length} preset modules`)
+  for (const preset of presets) for (const mode of ["dark", "light"] as const) {
+    assert.deepEqual(violations(resolved(mode, preset.vars[mode])), [], `${preset.id} ${mode}`)
+  }
+})
+
+test("the floors catch a preset that breaks them (negative control)", () => {
+  const broken = { ...DEFAULT.dark, "--frizz-accent": "#4a9eff", "--frizz-muted": "#3a3d44" }
+  const found = violations(broken)
+  assert.ok(found.some((v) => v.startsWith("accent vs shell")), found.join("\n"))
+  assert.ok(found.some((v) => v.startsWith("muted on bg")), found.join("\n"))
+  const nearDanger = { ...DEFAULT.light, "--frizz-accent": "#b02a33" }
+  assert.ok(violations(nearDanger).some((v) => v.startsWith("accent vs danger")))
+})
+
+test("a preset overrides only the palette's own variables, and never a status, code or GitHub ink", () => {
+  const known = new Set([...Object.keys(DEFAULT.dark), ...Object.keys(DEFAULT.light)])
+  const meaning = /^--(frizz-(live|shell|watch|idle|danger|attention|success|planning|planned|active-status|blocked|dismissed|permission|callout|comment|brand)|code-|gh-|viz-)/
+  for (const preset of presets) for (const mode of ["dark", "light"] as const) for (const name of Object.keys(preset.vars[mode])) {
+    assert.ok(known.has(name), `${preset.id} ${mode} sets ${name}, which theme.css does not define`)
+    assert.doesNotMatch(name, meaning, `${preset.id} ${mode} recolors ${name}, a color that carries meaning`)
+  }
+})
+
+test("each preset's stylesheet outranks theme.css and paints index.html's canvas", () => {
+  for (const preset of presets) {
+    assert.match(preset.css, /^html:root\[data-theme="dark"\]\{color-scheme:dark;/)
+    assert.match(preset.css, /\nhtml:root\[data-theme="light"\]\{color-scheme:light;/)
+    assert.match(preset.css, /html:root\[data-theme\] body\{background:var\(--frizz-bg\)\}/)
+    assert.equal(preset.canvas.dark, preset.vars.dark["--frizz-bg"])
+    assert.equal(preset.canvas.light, preset.vars.light["--frizz-bg"])
+    assert.doesNotMatch(preset.css, /[<]/, "the stylesheet is replayed as text into a <style>")
+  }
+})
+
+test("the catalog in the entry names every preset module, and its swatches are the module's colors", () => {
+  const catalog = new Map<string, (typeof THEME_PRESETS)[number]>(THEME_PRESETS.map((p) => [p.id, p]))
+  assert.deepEqual([...catalog.keys()].filter((id) => id !== "default").sort(), presets.map((p) => p.id).sort())
+  const runtime = readFileSync(new URL("./themePresetRuntime.ts", import.meta.url), "utf8")
+  for (const preset of presets) {
+    assert.match(runtime, new RegExp(`import\\("\\./themePresets/${preset.id}\\.ts"\\)`), `${preset.id} is loaded with import()`)
+    const swatch = catalog.get(preset.id)!.swatch
+    for (const mode of ["dark", "light"] as const) {
+      const v = preset.vars[mode]
+      assert.deepEqual([...swatch[mode]], [v["--frizz-bg"], v["--frizz-fg"], v["--frizz-accent"]], `${preset.id} ${mode} swatch`)
+    }
+  }
+  const d = catalog.get("default")!.swatch
+  for (const mode of ["dark", "light"] as const) {
+    assert.deepEqual([...d[mode]], [DEFAULT[mode]["--frizz-bg"], DEFAULT[mode]["--frizz-fg"], DEFAULT[mode]["--frizz-accent"]], `default ${mode} swatch`)
+  }
+})
