@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ExternalLink, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { useBoard } from "../hooks.ts"
@@ -7,6 +7,8 @@ import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
 import { DELETE_THREADS_LABEL, REMOVE_SUMMARY, deleteThreadsHint, removeLabel, useMayChangeProjects, useProjectActions, useRemoveProject, type ProjectActions } from "./ProjectActions.tsx"
 import { Switch } from "./ui/Switch.tsx"
+
+type RemoveProject = ReturnType<typeof useRemoveProject>
 import { ProjectSquare } from "./ProjectRail.tsx"
 
 // THE PHONE'S PROJECT SHEET — a project's icon, its name, and removing it (ProjectActions.tsx), the items
@@ -69,18 +71,42 @@ export function useProjectSheet(home: string | undefined): { open: ((project: Pr
 
 function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectCard; home: string | undefined; shown: boolean; onClose: () => void }) {
   const actions = useProjectActions(project, home)
+  // THE REMOVAL LIVES HERE, NOT IN THE SHEET, because it can outlast the sheet: a phone's Back closes the
+  // sheet through its own history entry (lib/backDismiss), whatever the sheet would rather, so a removal
+  // still in flight can land after it has gone. The host is still mounted then, and the page still has to
+  // leave the project just removed. With the sheet up, it closes first and the page leaves after the pop.
+  const closeSheet = useRef<((then: () => void) => void) | null>(null)
+  const registerClose = useCallback((close: ((then: () => void) => void) | null) => {
+    closeSheet.current = close
+  }, [])
+  const removal = useRemoveProject(project, () => {
+    const leave = () => actions?.afterRemove()
+    if (shown && closeSheet.current) closeSheet.current(leave)
+    else leave()
+  })
   if (!actions) return null
   return (
     <>
-      {shown ? <ProjectSheet project={project} home={home} actions={actions} onClose={onClose} /> : null}
+      {shown ? <ProjectSheet project={project} home={home} actions={actions} removal={removal} registerClose={registerClose} onClose={onClose} /> : null}
       {actions.host}
     </>
   )
 }
 
-function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCard; home: string | undefined; actions: ProjectActions; onClose: () => void }) {
+function ProjectSheet({ project, home, actions, removal, registerClose, onClose }: {
+  project: ProjectCard
+  home: string | undefined
+  actions: ProjectActions
+  removal: RemoveProject
+  registerClose: (close: ((then: () => void) => void) | null) => void
+  onClose: () => void
+}) {
   // Its own history entry, so a phone's Back closes the sheet before it leaves the page (lib/backDismiss).
   const dismiss = useBackDismiss(onClose)
+  useEffect(() => {
+    registerClose(dismiss)
+    return () => registerClose(null)
+  }, [dismiss, registerClose])
   // The way out to the repository, the desktop dropdown's other row (ProjectCrumb), on every project's
   // sheet: the card names its github.com repo (ProjectCard.githubRepo), host-strict as the desktop's.
   // A card names it only once the server has opened the project, and the list this card came from may be
@@ -90,8 +116,6 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
   const board = useBoard()
   const githubRepo = project.githubRepo ?? (board?.projectSlug === project.slug ? board.githubRepo : undefined) ?? null
   const [confirmingRemove, setConfirmingRemove] = useState(false)
-  // Closed once the server has removed it, and only then does the page leave a project that is gone.
-  const removal = useRemoveProject(project, () => dismiss(actions.afterRemove))
   return (
     <MobileBottomSheet
       title={confirmingRemove ? `Remove ${project.name}?` : `${project.name} actions`}
@@ -112,9 +136,9 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
       </div>
       {confirmingRemove ? <RemoveConfirmation
           removal={removal}
-          // The next confirmation starts where every one does: with the threads kept.
+          // The next confirmation starts where every one does: the threads kept, and no earlier error.
           onCancel={() => {
-            removal.setDeleteThreads(false)
+            removal.reset()
             setConfirmingRemove(false)
           }}
         /> : (
@@ -184,7 +208,7 @@ function ProjectSheet({ project, home, actions, onClose }: { project: ProjectCar
  * The sheet's second page: what removing does, the option to delete the threads with it, and the act. The
  * project's own header stays above it, so the path the summary refers to is on screen without repeating it.
  */
-function RemoveConfirmation({ removal, onCancel }: { removal: ReturnType<typeof useRemoveProject>; onCancel: () => void }) {
+function RemoveConfirmation({ removal, onCancel }: { removal: RemoveProject; onCancel: () => void }) {
   return (
     <div data-mobile-project-remove-confirm="" className="border-t border-border/70 px-[18px] pt-3">
       <p className="m-0 text-[14px] leading-[20px] text-muted">{REMOVE_SUMMARY}</p>

@@ -352,7 +352,18 @@ export function useRemoveProject(project: ProjectCard, onRemoved?: () => void) {
     },
   })
   const error = mutation.error instanceof Error ? mutation.error.message : mutation.error ? String(mutation.error) : null
-  return { deleteThreads, setDeleteThreads, remove: () => mutation.mutate(), pending: mutation.isPending, error }
+  return {
+    deleteThreads,
+    setDeleteThreads,
+    remove: () => mutation.mutate(),
+    pending: mutation.isPending,
+    error,
+    /** Back to where a confirmation starts: the threads kept, and no error from an earlier try. */
+    reset: () => {
+      setDeleteThreads(false)
+      mutation.reset()
+    },
+  }
 }
 
 /** The desktop's confirmation: the rail's and the dropdown's "Remove project…". */
