@@ -437,8 +437,10 @@
   --frizz-muted-90: #595959;
   --frizz-muted-95: #595959;
   /* Light flattens the muted steps for contrast, so the version gets its own ink: the lightest gray that
-     still clears WCAG AA on the white menu surface (#767676 on #fff is 4.54:1). */
-  --frizz-edition: #767676;
+     still clears WCAG AA on the page's own #f7f7f7, where the prompt box's model chip draws it beside
+     the model's name (4.56:1; 4.88:1 on the white menu). #767676 was tuned to the menu alone and read
+     4.24:1 on the chip. */
+  --frizz-edition: #717171;
   --frizz-danger-faint: #a40e26;
   --frizz-danger-soft: #a40e26;
   --frizz-danger: #b6232d;
@@ -616,7 +618,7 @@
     --frizz-muted-85: #595959;
     --frizz-muted-90: #595959;
     --frizz-muted-95: #595959;
-    --frizz-edition: #767676;
+    --frizz-edition: #717171;
     --frizz-danger-faint: #a40e26;
     --frizz-danger-soft: #a40e26;
     --frizz-danger: #b6232d;

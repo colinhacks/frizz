@@ -39,8 +39,13 @@ function coveredPoints(selector: string) {
   return { covered: by.length, by: [...new Set(by)] }
 }
 
-test("nothing paints over the update popover or its failure card", { skip: !url, timeout: 180_000 }, async () => {
+// Both places the control stands: at the project rail's foot (the rail is on by default since 2026-11-30),
+// where the panels open to its right, and in the status row with the rail turned off.
+test("nothing paints over the update popover or its failure card, at the rail's foot or in the status row", { skip: !url, timeout: 360_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${url!.replace(/\/$/, "")}/`)
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
   const browser = await launchHeadless({ protocolTimeout: 60_000 })
   try {
     const page = await browser.newPage()
@@ -64,7 +69,7 @@ test("nothing paints over the update popover or its failure card", { skip: !url,
     })
     await page.setViewport({ width: 1440, height: 900 })
     const origin = new URL(url!).origin
-    const button = '[data-status-row] button[aria-label="Update Frizz"]'
+    let button = ""
 
     const popoverOver = async (where: string) => {
       await page.mouse.move(1300, 850)
@@ -84,30 +89,39 @@ test("nothing paints over the update popover or its failure card", { skip: !url,
     // open beside the sidebar, over a status list, the one board view with no pane.
     await page.evaluateOnNewDocument(() => localStorage.removeItem("frizz.threadPanePrototype.v1"))
     const board = url!.replace(/\/$/, "")
-    await page.goto(`${origin}/console`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-console-sidebar]")
-    await page.waitForSelector("[data-sidebar-item]")
-    await popoverOver("the Console")
-    await page.goto(url!, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-sidebar-item]")
-    await popoverOver("a project board")
-    await page.goto(`${board}?thread=queued-0`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-pane-thread] [data-thread-header]")
-    await popoverOver("a thread in the pane")
-    await page.goto(`${board}/status/active?thread=snoozed-0`, { waitUntil: "networkidle2" })
-    await page.waitForSelector(".frizz-sheet-panel")
-    await popoverOver("a thread drawer")
+    for (const rail of [true, false]) {
+      await api.mutate("settingsSet", { ...settings, projectRail: rail })
+      failed = false
+      button = rail ? '[data-restart-frizz="rail"] button[aria-label="Update Frizz"]' : '[data-status-row] button[aria-label="Update Frizz"]'
+      const placement = rail ? "at the rail's foot" : "in the status row"
+      await page.goto(`${origin}/console`, { waitUntil: "networkidle2" })
+      await page.waitForSelector("[data-console-sidebar]")
+      await page.waitForSelector("[data-sidebar-item]")
+      await popoverOver(`the Console, ${placement}`)
+      await page.goto(url!, { waitUntil: "networkidle2" })
+      await page.waitForSelector("[data-sidebar-item]")
+      await popoverOver(`a project board, ${placement}`)
+      await page.goto(`${board}?thread=queued-0`, { waitUntil: "networkidle2" })
+      await page.waitForSelector("[data-pane-thread] [data-thread-header]")
+      await popoverOver(`a thread in the pane, ${placement}`)
+      await page.goto(`${board}/status/active?thread=snoozed-0`, { waitUntil: "networkidle2" })
+      await page.waitForSelector(".frizz-sheet-panel")
+      await popoverOver(`a thread drawer, ${placement}`)
 
-    // The failure card stays up after the "failed" poll, hanging off the same anchor.
-    await page.goto(`${origin}/console`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-sidebar-item]")
-    await page.click(button)
-    await page.waitForSelector('[role="alert"]', { visible: true, timeout: 30_000 })
-    await page.mouse.move(1300, 850)
-    assert.deepEqual(await page.evaluate(coveredPoints, '[role="alert"]'), { covered: 0, by: [] }, "the failure card is on top")
+      // The failure card stays up after the "failed" poll, hanging off the same anchor.
+      await page.goto(`${origin}/console`, { waitUntil: "networkidle2" })
+      await page.waitForSelector("[data-sidebar-item]")
+      await page.click(button)
+      await page.waitForSelector('[role="alert"]', { visible: true, timeout: 30_000 })
+      await page.mouse.move(1300, 850)
+      assert.deepEqual(await page.evaluate(coveredPoints, '[role="alert"]'), { covered: 0, by: [] }, `the failure card is on top, ${placement}`)
+      // The tab remembers the click across loads (RestartFrizzButton.tsx), and the next placement starts clean.
+      await page.evaluate(() => sessionStorage.clear())
+    }
 
     assert.deepEqual(errors, [])
   } finally {
+    await api.mutate("settingsSet", settings)
     await browser.close()
   }
 })

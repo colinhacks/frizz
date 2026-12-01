@@ -25,7 +25,7 @@ const baseUrl = process.env.FRIZZ_FIRST_PAINT_E2E_URL
 // reserved column and workpane that draw nothing — the old queue's geometry, which the pane does not
 // share, so their place says nothing about what the eye sees.
 //
-// The CONTROL clears the mirrors: the same sampler must then SEE the rail arrive late and the
+// The CONTROL clears the board mirror and sets the rail's to hidden: the same sampler must then SEE the rail arrive late and the
 // pane's columns move, or the assertions above were passing on a sampler that could not observe a shift.
 type Sample = { t: number; font: string | undefined; mounted: boolean; rail: boolean; pane: boolean; sidebarLeft: number | null; workpaneLeft: number | null }
 
@@ -99,10 +99,11 @@ test("a reload paints the font, the project rail and the pane's columns in their
     // …and before it: the loader's frames stand beside it too.
     assert.ok(warm.filter((s) => s.mounted).every((s) => s.rail), `the rail is on every frame React drew: ${JSON.stringify(warm)}`)
 
-    // Old Mono settings and cache must not change the font. Clearing the rail/board mirrors
-    // remains the negative control: the sampler must see the rail arrive and the pane's columns move.
+    // Old Mono settings and cache must not change the font. Clearing the board mirror, and a rail mirror
+    // that says hidden, remain the negative control: the sampler must see the rail arrive and the pane's
+    // columns move. (An absent rail mirror reads as shown, the server default since 2026-11-30.)
     await set({ font: "mono", projectRail: true })
-    await page.evaluate(() => { localStorage.clear(); localStorage.setItem("frizz-font", "mono") })
+    await page.evaluate(() => { localStorage.clear(); localStorage.setItem("frizz-font", "mono"); localStorage.setItem("frizz-project-rail", "hidden") })
     const control = await load()
     const controlPainted = control.filter((s) => s.pane)
     assert.deepEqual(new Set(control.map((s) => s.font)), new Set(["sans"]), `obsolete Mono settings cannot change the font: ${JSON.stringify(control)}`)

@@ -5503,6 +5503,11 @@ export const BoardSnapshot = z.object({
   // Optional so a pre-restart server keeps working; absent means "fall back to `/`", i.e. the old
   // behaviour. Registry-derived, so it is the same slug every other surface links to.
   projectSlug: z.string().optional(),
+  // This project's registry id, which no rename changes — the slug and the folder both can. A page
+  // whose address stops answering looks the project up by it to find where it went (web
+  // api/project-address.ts). Optional so a pre-restart server keeps working; absent means the page
+  // looks itself up by slug, and a renamed project reads as gone.
+  projectId: z.string().optional(),
   // The server's home directory — the expansion of a `~` a worker wrote in prose. Agents reference
   // files that way constantly (`~/.claude/CLAUDE.md`), and the browser has no way to derive it, so a
   // `~`-anchored Markdown link had no absolute path to become and stayed a same-origin anchor that
@@ -5667,12 +5672,13 @@ export const Settings = z.object({
   effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra", "ultracode"]).optional(),
   notifications: z.boolean(),
   /**
-   * The permanent column of project icons. OFF by default, on purpose.
+   * The permanent column of project icons, with Settings and reload at its foot. ON by default since
+   * 2026-11-30 (maintainer: "let's make it so that the project sidebar is visible by default"), once
+   * the rail had taken the gear and the reload button off the status row.
    *
-   * A rail of every project on the machine is a standing invitation to leave the thread you are in —
-   * "just too tempting" (maintainer 2026-08-06). Frizz's home is one board; the grid is a page you go
-   * to, not furniture you sit beside. Hidden, the way back is a breadcrumb in the status bar, which
-   * costs a click exactly when you meant to switch and nothing when you did not.
+   * It was off from 2026-08-06 to then, as a standing invitation to leave the thread you are in ("just
+   * too tempting"). Turned off, the status row keeps the way back: the house, the project switcher,
+   * reload and the gear (lib/projectRail.ts useProjectRailShowing).
    *
    * Machine-level: which chrome you want is a property of the person, not the repo.
    */

@@ -435,14 +435,14 @@ const RETRY_CONTRACT: { name: string; over: Partial<ThreadView>; kind: string; r
   // ── KILLED BY A USAGE LIMIT frizz will auto-resume: the rail's OTHER yellow mark, with Retry ──
   // Snoozed until 2026-08-31 (maintainer: killed threads "showed up and fucking snoozed … they should
   // have shown up in the queue, as threads that had failed in some way"); the server now queues them.
-  { name: "killed by a session limit (auto-resume) — yellow hourglass, retry", over: { needsYou: true, runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "limit", retry: true },
+  { name: "killed by a session limit (auto-resume) — yellow [!], retry", over: { needsYou: true, runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "limit", retry: true },
   { name: "killed by a weekly limit (auto-resume) — same one-click continue", over: { needsYou: true, runtime: "exited", limitPause: { backend: "codex", window: "weekly", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "limit", retry: true },
   // The mark must not hinge on needsYou arriving: a stale snapshot still reads as a limit kill.
   { name: "killed by a limit, needsYou not yet set — still the limit mark", over: { runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "limit", retry: true },
   // The OPERATOR's own snooze outranks the kill: they parked it, so it parks (and Retry stands down).
   { name: "limit-killed but user-snoozed — the human's park wins", over: { runtime: "exited", snoozedUntil: "2999-01-01T00:00:00.000Z", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "snoozed", retry: false },
   // A limit pause frizz will NOT auto-resume (an unknown phrasing, an aged-out fault) is STILL a limit
-  // kill: same yellow hourglass, same Retry — there the Retry is the only way back, not a shortcut.
+  // kill: same yellow [!], same Retry — there the Retry is the only way back, not a shortcut.
   { name: "limit pause without auto-resume — still the limit mark, retry is the way back", over: { needsYou: true, runtime: "exited", limitPause: { backend: "claude", window: "unknown", at: "2026-07-23T00:00:00.000Z", autoResume: false } }, kind: "limit", retry: true },
   // A FOREIGN read-only session is nothing frizz can restart, so it takes neither yellow mark.
   { name: "foreign killed on a limit — read-only, no retry", over: { foreign: true, runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "rest", retry: false },
@@ -461,7 +461,7 @@ test("every surface shares the ONE offersRetry derivation — the retry verb is 
   // The load-bearing invariant is that the sidebar row, queue card, and drawer header ALL read
   // offersRetry, so no two can disagree about a thread (the drift bug, maintainer 2026-07-23, twice).
   // Since 2026-08-31 the pairing is also the maintainer's rail invariant: retry ⇔ YELLOW — the stalled
-  // [!] and the limit kill's yellow hourglass are exactly the rows that carry the hover Retry, and a
+  // [!] on a stall and on a limit kill marks exactly the rows that carry the hover Retry, and a
   // snoozed/timer park never does.
   for (const { name, over } of RETRY_CONTRACT) {
     const t = thread({ kind: "session", ...over })

@@ -154,7 +154,7 @@ export function SettingsDrawer({ offerUpdate = false }: {
         }`}
       >
         <SheetHeader title="Settings" actions={<SaveStatus state={saveState} />} onClose={close} />
-        <div className="flex-1 overflow-y-auto px-5 pb-8">{body}</div>
+        <div data-scroll-view="one" className="flex-1 overflow-y-auto px-5 pb-8">{body}</div>
       </div>
     </ModalSurface>
   )
@@ -203,7 +203,7 @@ function PhoneSettingsSheet({ shown, onClose, saveState, children }: { shown: bo
             Done
           </button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">{children}</div>
+        <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">{children}</div>
       </div>
     </ModalSurface>
   )

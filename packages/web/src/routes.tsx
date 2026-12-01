@@ -10,7 +10,7 @@ import { ProjectRail, RAIL_INSET_CLASS } from "./components/ProjectRail.tsx"
 import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
-import { applyPath, registerNavigate, threadParam } from "./lib/router.ts"
+import { applyPath, isGridAddress, registerNavigate, threadParam } from "./lib/router.ts"
 import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
@@ -64,9 +64,8 @@ function RootLayout() {
   return (
     <TooltipProvider>
       {/* Outside the <Outlet/> on purpose: this is the element that must survive the navigation.
-          OPT-IN: a permanent column of every project is a standing invitation to leave the thread
-          you are in, so it is off unless asked for. Hidden, the way back is the status bar's home
-          crumb (StatusRow's home button), which costs a click exactly when you meant to switch. */}
+          On by default since 2026-11-30 (it was opt-in before). Turned off, the way back is the
+          status bar's home crumb (StatusRow's home button). */}
       {railOn ? (
         <div className={railVisible ? "contents" : "hidden"}>
           <ProjectRail />
@@ -188,8 +187,8 @@ function BoardShell() {
  * a component's hooks between renders.
  */
 function RootRoute() {
-  const { search } = useLocation()
-  return threadParam(search) === null ? <GridRoute /> : <BoardRoute />
+  const { pathname, search } = useLocation()
+  return isGridAddress(pathname, search) ? <GridRoute /> : <BoardRoute />
 }
 
 /**
@@ -251,6 +250,12 @@ function PhoneHome() {
 function GridPage({ chose }: { chose: boolean }) {
   const navigate = useNavigate()
   useEffect(() => leaveConsole(), [])
+  // The title a cold load of the grid has (index.html). Reached in place, the tab kept naming the board it
+  // came from, which after a delete elsewhere (api/project-address.ts) is a project that no longer exists.
+  // App names its board again when it mounts.
+  useEffect(() => {
+    document.title = "Frizz"
+  }, [])
   useEffect(() => {
     if (!chose) return
     setHomeView("projects")

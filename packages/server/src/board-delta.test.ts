@@ -156,6 +156,7 @@ test("round-trip: a change to ANY board-level field reaches a page through a del
     projectLabel: ["o/p", "o/q"],
     githubRepo: ["o/p", "o/q"],
     projectSlug: ["p", "renamed"],
+    projectId: ["id-1", "id-2"],
     homeDir: ["/Users/a", "/Users/b"],
     errors: [[], ["boom"]],
     warnings: [[], ["careful"]],
