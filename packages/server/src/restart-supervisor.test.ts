@@ -283,9 +283,9 @@ test("status reports a development build only when the launcher says so", async 
   }
 })
 
-// Only the registry launcher can name versions, so the fields ride the same launcher-only contract as
-// `updateAvailable`: absent for frizz-dev and legacy supervisors, and `updateVersion` absent until the
-// registry probe has actually observed something newer.
+// Only a launcher that can name versions sends them, so the fields ride the same launcher-only contract
+// as `updateAvailable`: absent for legacy supervisors, and `updateVersion` absent until the launcher has
+// actually observed something newer.
 test("status names the running and newer versions only when the launcher supplies them", async () => {
   const current = await child("versioned")
   const port = await freePort()
@@ -322,7 +322,7 @@ test("status names the running and newer versions only when the launcher supplie
     running = "0.4.3"
     assert.match((await get(port, SUPERVISOR_STATUS_PATH)).body, /"version":"0\.4\.3"/, "a child-only commit can update the running version without replacing the listener")
     const versionless = (await get(barePort, SUPERVISOR_STATUS_PATH)).body
-    assert.doesNotMatch(versionless, /"version"|"launcherVersion"|"updateVersion"|"launcherUpdate"/, "frizz-dev/legacy stays byte-identical")
+    assert.doesNotMatch(versionless, /"version"|"launcherVersion"|"updateVersion"|"launcherUpdate"/, "a legacy supervisor stays byte-identical")
   } finally {
     await proxy.close().catch(() => undefined)
     await bare.close().catch(() => undefined)
