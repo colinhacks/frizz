@@ -178,7 +178,12 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   let idleTimer: NodeJS.Timeout | undefined
   let strikes = 0
 
-  const write = (sock: net.Socket, frame: unknown) => sock.write(JSON.stringify(frame) + "\n")
+  // A reply to the attached runtime waits behind the events it is still owed, as it did when every frame
+  // went straight into its socket; a reply to a runtime since replaced goes to that one.
+  const write = (sock: net.Socket, frame: unknown) => {
+    if (sock === relay.attached()) relay.sendIfAttached(JSON.stringify(frame))
+    else sock.write(JSON.stringify(frame) + "\n")
+  }
   const emitEvent = (event: ClaudeQueryEvent) => { relay.send(JSON.stringify({ t: "event", event })) }
 
   const writeDiagnostic = config.diagnosticLogPath

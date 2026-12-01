@@ -72,36 +72,58 @@ interface Queued {
 
 export function createRelay(options: RelayOptions): Relay {
   let client: Socket | null = null
+  // What waits is `queue[head..]`. Lines leave from the front by moving `head`, never by `shift()`, which
+  // copies the whole array once it passes about 16k entries: draining 160k lines that way took 45s, and
+  // trimming a Claude queue of 100k back to its caps blocked the daemon for 44s (2026-11-30).
   let queue: Queued[] = []
+  let head = 0
   let queuedBytes = 0
   let dropped = 0
 
   const size = (line: string): number => Buffer.byteLength(line) + 1
+  const waiting = (): number => queue.length - head
   /** Hand a line to the attached socket if it has room. False leaves the line with the caller. */
   const write = (line: string): boolean => {
     if (!client?.writable || client.writableNeedDrain) return false
     try { client.write(`${line}\n`); return true } catch { return false }
   }
-  /** Move queued lines into the socket, in order, for as long as it has room. */
+  /** Drop the slots `head` has passed, once they are most of the array. */
+  const compact = (): void => {
+    if (head === queue.length) { queue = []; head = 0 } else if (head > 1_024 && head * 2 > queue.length) { queue = queue.slice(head); head = 0 }
+  }
+  /** Move queued lines into the socket, in order, for as long as it has room: corked, so they go out in
+   *  one write rather than one each. */
   const pump = (): void => {
-    while (queue.length && write(queue[0].line)) queuedBytes -= size(queue.shift()!.line)
+    const sock = client
+    if (!waiting() || !sock?.writable) return
+    sock.cork()
+    try {
+      while (head < queue.length && write(queue[head].line)) queuedBytes -= size(queue[head++].line)
+    } finally {
+      sock.uncork()
+    }
+    compact()
   }
   const enqueue = (line: string, live: boolean): void => {
     queue.push({ line, live })
     queuedBytes += size(line)
   }
-  const overCap = (): boolean => queue.length > options.maxLines || queuedBytes > options.maxBytes
+  const overCap = (): boolean => waiting() > options.maxLines || queuedBytes > options.maxBytes
   /** Hold the queue to its caps, giving up lines the way this daemon chose. */
   const trim = (): void => {
     while (overCap()) {
-      queuedBytes -= size((options.evict === "newest" ? queue.pop() : queue.shift())!.line)
+      queuedBytes -= size(options.evict === "newest" ? queue.pop()!.line : queue[head++].line)
       dropped++
     }
+    compact()
   }
   /** What the attached runtime was the only one owed goes with it. */
   const forgetLive = (): void => {
-    if (!queue.some((entry) => entry.live)) return
-    queue = queue.filter((entry) => !entry.live)
+    let any = false
+    for (let i = head; i < queue.length && !any; i++) any = queue[i].live
+    if (!any) return
+    queue = queue.slice(head).filter((entry) => !entry.live)
+    head = 0
     queuedBytes = queue.reduce((bytes, entry) => bytes + size(entry.line), 0)
   }
   const release = (): void => {
@@ -114,13 +136,13 @@ export function createRelay(options: RelayOptions): Relay {
   return {
     attached: () => client,
     send(line) {
-      if (!queue.length && write(line)) return "delivered"
+      if (!waiting() && write(line)) return "delivered"
       if (client) {
         enqueue(line, false)
         return "queued"
       }
       const bytes = size(line)
-      if (options.evict === "newest" ? queue.length >= options.maxLines || queuedBytes + bytes > options.maxBytes : bytes > options.maxBytes) {
+      if (options.evict === "newest" ? waiting() >= options.maxLines || queuedBytes + bytes > options.maxBytes : bytes > options.maxBytes) {
         dropped++
         return "dropped"
       }
@@ -130,7 +152,7 @@ export function createRelay(options: RelayOptions): Relay {
     },
     sendIfAttached(line) {
       if (!client?.writable) return false
-      if (!queue.length && write(line)) return true
+      if (!waiting() && write(line)) return true
       enqueue(line, true)
       return true
     },
@@ -138,7 +160,7 @@ export function createRelay(options: RelayOptions): Relay {
     attach(sock, before, after) {
       client = sock
       forgetLive()
-      const flushed = queue.map((entry) => entry.line)
+      const flushed = queue.slice(head).map((entry) => entry.line)
       dropped = 0
       try { for (const line of before) sock.write(`${line}\n`) } catch {}
       for (const line of after?.(flushed) ?? []) enqueue(line, false)
