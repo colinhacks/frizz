@@ -509,6 +509,9 @@ async function runSupervisor(
     : {
         // --dev is intentionally the only route that can boot source plus Vite/HMR.
         watch: true,
+        // A launcher-source edit reloads this launcher in place, as an internal launch like an
+        // update's (durableReexecArgs), never with the command line it was started with.
+        reloadArgv: [process.execPath, ...durableReexecArgs({ entry: process.argv[1], port, dev: true })],
       };
   // Persisted beside the project's other state so a restart does not sign every device out.
   // Always, not only when public: the origin can be switched on later (press R), and a phone signed

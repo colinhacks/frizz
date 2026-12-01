@@ -150,25 +150,29 @@ export const LAUNCH_HARD_TIMEOUT_MS = BOOT_HARD_TIMEOUT_MS;
 export const FIRST_ARTIFACT_LAUNCH_LOCK_TIMEOUT_MS = 120_000;
 
 /**
- * The argv the durable launcher re-execs itself with on Update & Restart.
+ * The argv the durable launcher re-execs itself with: on Update & Restart, and on `--dev`'s reload
+ * after a launcher-source edit.
  *
- * Update & Restart replaces this launcher in place with the newly promoted artifact, and it rebuilds
- * the command line from scratch — so anything not named here is SILENTLY LOST across an update. That
- * bit a live board: it was launched with `up`, an update re-execed it as a plain `--port` launch, and
- * the board came back with its origin gate disarmed and no tunnel. The public hostname answered
- * "Forbidden", then "Cloudflare error 1033" once cloudflared went too, and nothing in the readout said
- * why — the successor genuinely did not know it was ever meant to be public.
+ * Both replace this launcher in place, as an internal launch, and the command line is rebuilt from
+ * scratch — so anything not named here is SILENTLY LOST across a re-exec. That bit a live board: it was
+ * launched with `up`, an update re-execed it as a plain `--port` launch, and the board came back with
+ * its origin gate disarmed and no tunnel. The public hostname answered "Forbidden", then "Cloudflare
+ * error 1033" once cloudflared went too, and nothing in the readout said why — the successor genuinely
+ * did not know it was ever meant to be public. `--dev` reused its own argv instead until 2026-12-01,
+ * and an interactive `frizz-dev --dev` has no `--port`, which every internal launch requires: its first
+ * launcher-source edit exited the board.
  *
- * How the board is reached travels in the saved setup (`cloud.json` in the data root), which the successor
- * reads for itself — so nothing about it needs to survive in argv any more.
+ * How the board is reached travels in the saved setup (`cloud.json` in the data root), a sandbox in
+ * FRIZZ_SANDBOX_OWNER and `--debug` in FRIZZ_DEBUG, which the successor reads for itself.
  */
-export function durableReexecArgs(options: { entry: string; port: number }): string[] {
+export function durableReexecArgs(options: { entry: string; port: number; dev?: boolean }): string[] {
   // No workspace argument: an internal launch reads its pinned project out of the environment
   // (`projectLaunchTargetFromEnvironment`), and never consults a path at all.
   return [
     options.entry,
     "--port",
     String(options.port),
+    ...(options.dev ? ["--dev"] : []),
   ];
 }
 
