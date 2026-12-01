@@ -4,7 +4,7 @@ import test from "node:test"
 // A PHONE HELD SIDEWAYS GETS THE PHONE SHELL (lib/mobile.ts). It is 844 to 956px wide there, so until
 // 2026-11-19 the width-only breakpoint handed it the desktop: a rail, a sidebar with room for two queue
 // rows under its prompt box, and a pane of mouse-sized controls, in 393px of height. Three things had to
-// agree for the fix and each is asserted below: the shell (MOBILE_QUERY), the classes (`phone:`, which
+// agree for the fix and each is asserted below: the shell (PHONE_QUERY), the classes (`phone:`, which
 // hides the rail and drops its inset), and the drawer's narrow rule (ui/Sheet), which makes the
 // full-screen thread a modal.
 //

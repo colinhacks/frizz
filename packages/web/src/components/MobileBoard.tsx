@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
-import { useParams } from "react-router"
+import { useLocation, useParams } from "react-router"
 import { type UseQueryResult } from "@tanstack/react-query"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ProjectRailCounts, type ThreadView } from "@frizz/shared"
@@ -19,11 +19,13 @@ import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
+import { phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
-import { projectIdentity, sessionIndicatorFor } from "./Sidebar.tsx"
+import { sessionIndicatorFor } from "./Sidebar.tsx"
+import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
-import { showsUpdateBadge } from "./RestartFrizzButton.tsx"
+import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
@@ -31,8 +33,10 @@ import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
+import { canUpdateRestart } from "../api/restart.ts"
 import { settleCompletion } from "../lib/completionPins.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
+import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { Z_CHROME } from "../lib/layers.ts"
 import { CONSOLE_LABEL, isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -107,10 +111,13 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 
 type Tab = "queue" | "working" | "pinned" | "projects"
 
-// THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT. A thread's full-screen page replaces the board, and Back from
-// it mounts a new one: without this it came back on the Queue whatever tab it had left. Per scope, so
-// picking another project in the Projects tab opens that project's Queue, and a reload opens the Queue.
-let keptTab: { scope: PhoneScope; tab: Tab } | null = null
+// THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT, AND A RELOAD. A thread's full-screen page replaces the board,
+// and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. Kept
+// per scope, so picking another project in the Projects tab opens that project's Queue, and per history
+// entry, so Back from the board the Projects tab opened comes back on the Projects tab it was picked from.
+// In sessionStorage, so a reload on a thread opened from the Working tab still has Working under it
+// (lib/phoneTabMemory.ts).
+const tabMemory = phoneTabMemory<Tab>(["queue", "working", "pinned", "projects"])
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
@@ -510,10 +517,10 @@ export function MobileBoard() {
   const board = useBoard()
   const snap = useSnapshot(store)
   const now = useNowMs()
-  // The desktop badge rule exactly (`isBadgeRelease`): a new release line lights the gear, a patch
-  // does not — frizz-server ships those most days, and a dot that is always on says nothing. A frizz-dev
-  // build names no version and never lights it. The update itself, patch or not, is in Settings.
-  const updateBadge = showsUpdateBadge(useSupervisorStatus().data ?? null)
+  // Any update the launcher names lights the gear, a patch included, as it lights the Settings row the
+  // gear opens: the gear is the phone's only sign of an update (updateNews has the rule and its history).
+  const supervisor = useSupervisorStatus().data ?? null
+  const updateBadge = updateNews({ update: canUpdateRestart(supervisor), version: supervisor?.version, updateVersion: supervisor?.updateVersion }) !== "none"
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
@@ -525,10 +532,9 @@ export function MobileBoard() {
   useEffect(() => {
     if (scope) rememberPhoneScope(scope)
   }, [scope])
-  const [tab, setTabState] = useState<Tab>(() => (keptTab && keptTab.scope === scope ? keptTab.tab : "queue"))
-  useEffect(() => {
-    if (scope) keptTab = { scope, tab }
-  }, [scope, tab])
+  const { key: entryKey } = useLocation()
+  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, scope) ?? "queue")
+  useEffect(() => tabMemory.remember(entryKey, scope, tab), [scope, tab, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
@@ -565,12 +571,12 @@ export function MobileBoard() {
   // `/status/archived` is the Working tab's Done row: every Done thread, drawn as a phone list. Any
   // other status is a desktop list the phone has no tab for, drawn as the workpane draws it.
   const allDone = statusView === "archived"
-  // All done threads is the Working tab's page, however it was reached: a reload, a deep link and Forward
+  // The Done list is the Working tab's page, however it was reached: a reload, a deep link and Forward
   // arrive with another tab selected, and its ← must land on the tab the bar shows lit.
   useEffect(() => {
     if (allDone) setTabState("working")
   }, [allDone])
-  // Leaving All done threads pops the entry that opened it, as a thread's ← does (appPushedCurrentEntry: a
+  // Leaving the Done list pops the entry that opened it, as a thread's ← does (appPushedCurrentEntry: a
   // reload or Forward on it still counts), rather than writing a second board entry over it, which would
   // leave Back doing nothing once. Only this board opens it, so what is under it is this board.
   const leaveStatus = () => {
@@ -579,11 +585,15 @@ export function MobileBoard() {
   }
   const openAllDone = () => spaNavigate(queueDestination("/status/archived"))
   const selectTab = (next: Tab) => {
-    if (statusView) leaveStatus()
     setOpenSwipe(null)
     setTabState(next)
-    // A tab is a different list: it starts at its top, and so does a tab picked again.
-    window.scrollTo({ top: 0, left: 0, behavior: "auto" })
+    // A tab is a different list: it starts at its top, and so does a tab picked again. Leaving a status
+    // list, the tab lands once the Back arrives (lib/pageViewScroll): scrolling here first would land while
+    // the status list is still on screen, which would keep that 0 as its own place for a Forward.
+    if (statusView) {
+      landNextViewAtTop()
+      leaveStatus()
+    } else window.scrollTo({ top: 0, left: 0, behavior: "auto" })
   }
 
   const workingRows = useMemo(() => [...lists.running, ...lists.snoozed], [lists.running, lists.snoozed])
@@ -606,15 +616,13 @@ export function MobileBoard() {
     committedRowsRef.current = { rows, key: listKey }
     if (pin) restoreReaderPin(pin)
   }, [rows, listKey])
+  // Every list shares the window's offset, so each keeps its own: the Done list opens at its top, and Back
+  // from it puts the Working tab where the reader left it (lib/pageViewScroll). Per board, too: another
+  // project's list is a different list.
+  usePageViewScroll(`${scope ?? ""}|${listKey}`)
 
-  const identity = projectIdentity(board)
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
-  // The Console's name comes from the path, not its board: the merged board waits for every project's first
-  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came.
-  const boardTitle = onConsole
-    ? CONSOLE_LABEL
-    : identity.state === "verified" ? identity.label : identity.state === "local" ? identity.name : "Frizz"
   // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
   // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
   // from the first paint and its squares fill in when the registry answers; a project's square waits for
@@ -625,6 +633,13 @@ export function MobileBoard() {
     : scopeProject
       ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
       : null
+  // The Console's name comes from the path, not its board: the merged board waits for every project's first
+  // answer (api/consoleFeed.ts), and the header read "Frizz" until it came. A project's is its own name
+  // (lib/projectName.ts), the one its row on the Projects tab, the new-thread page's title and the desktop
+  // crumb wear. It was the origin's owner/repo, which names the repository rather than the project, so the
+  // header disagreed with the row just tapped and never followed a rename. The repository is a row in the
+  // project's sheet, behind this title (MobileProjectActionsSheet).
+  const boardTitle = onConsole ? CONSOLE_LABEL : (projectDisplayName(scopeProject, board) ?? "Frizz")
   // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
   // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
   // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
@@ -764,12 +779,12 @@ export function MobileBoard() {
                 >
                   {/* MARKS ON THE CAP BAND BY THE BROWSER'S OWN ARITHMETIC, not a fitted pixel. `self-baseline`
                       puts a 15px glyph's box bottom on its label's baseline, and `7.5px − 0.5cap` moves the
-                      box's centre onto the cap band's in whatever face renders (the derivation is
+                      box's center onto the cap band's in whatever face renders (the derivation is
                       mobile-mockup-kit's CAP_ALIGN), so neither tracks where the row lands as the text snaps
-                      to whole pixels. A fixed 1px drop on a box-centred check read 0.5–1.5px low as the row
+                      to whole pixels. A fixed 1px drop on a box-centered check read 0.5–1.5px low as the row
                       moved (sans, 15px, dsf 3, 2026-11-30); this reads within 0.06px at every position.
                       The check adds 0.31px more: lucide's path spans y 6–17 of 24, so its ink sits half a
-                      unit above its box's centre (the chevron's 6–18 is centred). 1.5px either side fills
+                      unit above its box's center (the chevron's 6–18 is centered). 1.5px either side fills
                       the rows' 18px mark column, so "Done" starts on the titles' 46px line. */}
                   <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[15px]">
                     <Check size={15} strokeWidth={2.2} className="mx-[1.5px] shrink-0 self-baseline translate-y-[calc(7.81px_-_0.5cap)] text-muted-70" />

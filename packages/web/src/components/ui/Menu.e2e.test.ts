@@ -7,7 +7,7 @@ import test from "node:test"
 // the snooze menu in its header; _DRAWER_SLUG is a SNOOZED thread, opened as a modal thread drawer over a
 // status list. A desktop board opens EVERY thread in its pane and never a drawer (store.paneEnabled,
 // since 2026-11-09), so the drawer comes from the one board view that has no pane: a status list,
-// `/status/<status>?thread=<slug>`. At 800px and below that drawer is modal (useNarrowDrawer).
+// `/status/<status>?thread=<slug>`. Below 800px that drawer is modal (useNarrowDrawer).
 //
 // Recipe. The URL is the stack's project board (its json line's "url"), not the bare origin, which is
 // the project grid and has no board. seed-overlay-e2e.mjs seeds the snoozed drawer thread; the queued

@@ -10,9 +10,9 @@ import { launchHeadless } from "./lib/headless-browser.mjs"
 import { createRpcClient } from "./lib/rpc-client.mjs"
 import { seedLightModeFixture } from "./lib/light-mode-fixture.mjs"
 import { RestartSupervisorProxy } from "../packages/server/src/restart-supervisor.ts"
-import { checkThemePreferences, checkRichRendererState, checkIframeFirstPaint } from "./lib/light-mode-browser-checks.mjs"
+import { openPage, checkThemePreferences, checkRichRendererState, checkIframeFirstPaint } from "./lib/light-mode-browser-checks.mjs"
 import { measureTextContrast, measureAppearanceInk } from "./lib/light-mode-contrast.mjs"
-import { checkSurfaceStates } from "./lib/light-mode-surfaces.mjs"
+import { checkSurfaceStates, crop8x } from "./lib/light-mode-surfaces.mjs"
 
 const source = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const baseline = process.argv.includes("--baseline")
@@ -64,7 +64,7 @@ try {
   await api.mutate("settingsSet", { ...settings, projectRail: true })
   browser = await launchHeadless({ protocolTimeout: 120_000 })
   console.log("BROWSER", browser.process().pid)
-  page = await browser.newPage()
+  page = await openPage(browser)
   page.on("pageerror", error => errors.push(String(error)))
   page.on("console", message => { if (message.type() === "error") errors.push(`${message.text()} ${message.location().url ?? ""}`) })
   await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 1 })
@@ -119,9 +119,7 @@ try {
         const ink = await promisify(execFile)("nub", [join(source, "scripts/ink-gaps.mjs"), stack.url, 'button[aria-label="Appearance"] > span,button[aria-label="Appearance"] > svg', `--browser=${browser.wsEndpoint()}`, "--dsf=8", "--w=1440", "--h=1000", "--wait=300", `--before=${before}`], { cwd: source, encoding: "utf8" })
         writeFileSync(join(out, `${palette}-${font}-ink.txt`), ink.stdout)
         await page.bringToFront()
-        await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 8 })
-        await (await page.$('button[aria-label="Appearance"]')).screenshot({ path: join(out, `${palette}-${font}-appearance-crop.png`) })
-        await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 1 })
+        await crop8x(page, await page.$('button[aria-label="Appearance"]'), join(out, `${palette}-${font}-appearance-crop.png`))
       }
       await closeSettings()
       await page.goto(`${stack.url}/thread/theme-rich`, { waitUntil: "networkidle2" })
@@ -154,7 +152,9 @@ try {
   for (const [key, ink] of Object.entries(result).filter(([key]) => key.startsWith('light-') && key.endsWith('-ink'))) {
     assert.deepEqual(ink, result[key.replace(/^light-/, 'dark-')], 'Theme changes preserve upstream title alignment and spacing')
   }
-  assert.deepEqual(errors, result.expectedConsoleErrors ?? [], "Only the deliberately exercised rename refusal may emit console errors")
+  // The `/` menu re-asks after a refusal, so the skills refusal can be logged more than once per pass.
+  const expected = new Set(result.expectedConsoleErrors ?? [])
+  assert.deepEqual(errors.filter(error => !expected.has(error)), [], "Only the deliberately exercised rename and skills refusals may emit console errors")
   check("No unexpected console or page errors")
 } catch (error) {
   if (page) await page.screenshot({ path: join(out, "failure.png") }).catch(() => {})

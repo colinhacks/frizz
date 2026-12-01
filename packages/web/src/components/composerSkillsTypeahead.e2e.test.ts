@@ -56,10 +56,16 @@ const boxValue = (): Promise<string> => page!.$eval(BOX, (el) => (el as HTMLText
 // ("/frizz:gh heck the PRc"). Measured at roughly one run in four, on this file's own base. So wait for
 // the caret the product actually reaches rather than racing it — this asserts the post-accept state, it
 // does not paper over it.
-const waitForCaretAtEnd = (): Promise<unknown> => page!.waitForFunction((sel) => {
-  const el = document.querySelector(sel) as HTMLTextAreaElement | null
-  return Boolean(el) && el!.selectionStart === el!.value.length && el!.selectionEnd === el!.value.length
-}, {}, BOX)
+// The accept places the caret in a frame (`accept` in SlashTypeahead.tsx), but setting the value has already
+// left it at the end, so the check alone passes before that frame runs and the next typed character lands
+// ahead of it: one run in five typed "/frizz:gh heck the PRc" on 2026-11-30. Wait the frame out first.
+const waitForCaretAtEnd = async (): Promise<unknown> => {
+  await page!.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  return page!.waitForFunction((sel) => {
+    const el = document.querySelector(sel) as HTMLTextAreaElement | null
+    return Boolean(el) && el!.selectionStart === el!.value.length && el!.selectionEnd === el!.value.length
+  }, {}, BOX)
+}
 // Each row's SOURCE cell, as the operator reads it: the visible label, and the cell's own box so the
 // column's uniformity can be asserted rather than eyeballed. The invisible sizers under the label are
 // excluded by `:not([aria-hidden])` — they exist only to reserve the width.
@@ -228,6 +234,28 @@ test("ArrowDown+Enter completes the highlighted skill instead of sending, and th
   await pressSendChord()
   assert.deepEqual((await hooks()).submitted, ["/frizz:gh check the PR"], "⌘-Enter with the menu closed sends as always")
   assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+})
+
+// On a touch screen Return is the newline (lib/composerKeyboard.ts), and the open menu still has it first.
+test("a touch screen's Return accepts the open menu's row, then makes a line", {
+  skip: !baseUrl,
+  timeout: 150_000,
+}, async () => {
+  try {
+    await page!.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+    await open()
+    await page!.type(BOX, "/head")
+    await page!.waitForSelector(MENU)
+    await page!.keyboard.press("Enter")
+    assert.equal(await boxValue(), "/headless-browser ")
+    await waitForCaretAtEnd()
+    await page!.keyboard.press("Enter")
+    assert.equal(await boxValue(), "/headless-browser \n")
+    assert.deepEqual((await hooks()).submitted, [])
+    assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+  } finally {
+    await page!.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 })
+  }
 })
 
 test("⌘-Enter overrides the open menu and sends the draft as typed", {

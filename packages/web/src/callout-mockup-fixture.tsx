@@ -189,6 +189,9 @@ function ExcerptFrame({ shape }: { shape: string }) {
   )
 }
 
+// This gallery's frames, strip and sections wrap at their own widths, sized to their tiles, not at a
+// band of the app's layout ladder (lib/breakpoints.ts); breakpoints.guard.test.ts lists them in
+// GALLERY_WRAPS.
 function CardFrame({ shape }: { shape: string }) {
   return (
     <div className="w-[400px] shrink-0 max-[1000px]:w-full">

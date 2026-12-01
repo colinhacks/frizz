@@ -10,7 +10,7 @@
 // Boot a stack with a tenant, then pass each project as <id>=<dir> from its json line:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<repo a> --also-project=<repo b> > stack.log 2>&1
 //   nub scripts/seed-console-bands.mjs --home=<home> --project=<launcher.id>=<launcher.dir> \
-//     --project=<tenants[0].id>=<tenants[0].dir> [--done=14,9]
+//     --project=<tenants[0].id>=<tenants[0].dir> [--done=14,9] [--snoozed=2]
 // It prints the pid of the one stand-in daemon every row points at; kill it with the stack.
 import { spawn, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -26,8 +26,9 @@ const projects = args.filter((a) => a.startsWith("--project=")).map((a) => {
   return { id, dir }
 })
 const doneCounts = (opt("done") ?? "14,9").split(",").map(Number)
+const snoozedCounts = (opt("snoozed") ?? "2").split(",").map(Number)
 if (!home || projects.length === 0 || projects.some((p) => !p.id || !p.dir)) {
-  console.error("usage: nub scripts/seed-console-bands.mjs --home=<home> --project=<id>=<dir> [--project=…] [--done=14,9]")
+  console.error("usage: nub scripts/seed-console-bands.mjs --home=<home> --project=<id>=<dir> [--project=…] [--done=14,9] [--snoozed=2]")
   process.exit(1)
 }
 
@@ -79,7 +80,7 @@ const DONE = [
 
 projects.forEach((project, p) => {
   const queued = QUEUED.slice(0, p === 0 ? 2 : 1)
-  const snoozed = SNOOZED.slice(p === 0 ? 0 : 2, p === 0 ? 2 : 4)
+  const snoozed = Array.from({ length: snoozedCounts[p] ?? snoozedCounts.at(-1) }, (_, i) => SNOOZED[(i + p * 2) % SNOOZED.length])
   const done = doneCounts[p] ?? doneCounts.at(-1)
   queued.forEach((title, i) => seed(project, { slug: `queued-${i}`, title, closing: "Done with the first pass; over to you.", minute: 300 + p * 7 + i }))
   snoozed.forEach((title, i) => seed(project, { slug: `snoozed-${i}`, title, closing: "Parked until later.", minute: 200 + p * 5 + i, snoozedUntil: LATER }))

@@ -28,6 +28,8 @@ const SCHEDULED: { site: string; times: number; why: string }[] = [
   { site: "secondFrame = requestAnimationFrame(holdStill)", times: 1, why: "the head trim's restore" },
   { site: "requestAnimationFrame(inspect)", times: 2, why: "reads where the reader is and runs tail-follow, which yields to a claim" },
   { site: "timer = window.setTimeout(check, 16)", times: 2, why: "\"Jump to latest\"'s hold against momentum, timed rather than framed; its claim's end clears it" },
+  { site: "premeasureFrameRef.current = requestAnimationFrame(premeasureStep)", times: 1, why: "an iPhone measuring the rows above a resting reader: it mounts rows, writes nothing, and waits while a claim holds" },
+  { site: "window.setTimeout(() => schedulePremeasureRef.current(), ", times: 2, why: "the same, asking again once a hold or a finger has let go" },
 ]
 
 test("every frame loop in the transcript goes through a claim on its scroller, or is listed with its reason", () => {

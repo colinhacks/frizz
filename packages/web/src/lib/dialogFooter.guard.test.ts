@@ -10,8 +10,9 @@ import ts from "typescript"
 //
 // The scan reads the syntax tree of every file that imports ui/Dialog, and refuses the word as a label
 // anywhere in it: a footer built above the JSX, or a label picked by a ternary, is the same button. It cannot
-// see a button a footer takes from ANOTHER file. A surface without that × (sign-in, add project, the phone's
-// answer sheet) does not import ui/Dialog, so it is outside the rule.
+// see a button a footer takes from ANOTHER file. A surface without that × (sign-in, the phone's answer
+// sheet) does not import ui/Dialog, so it is outside the rule. Add a project was one until 2026-11-30, when a
+// phone began to open it: it is a ui/Dialog now, with its ×.
 
 const src = fileURLToPath(new URL("../", import.meta.url))
 const parse = (file: string, text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -42,7 +43,7 @@ test("no ui/Dialog carries a Cancel", () => {
   // The scan is only worth its answer while it finds the dialogs: an import it stopped recognising would
   // empty the list and pass.
   const names = dialogs.map((tree) => tree.fileName)
-  for (const known of ["components/ThreadLifecycle.tsx", "components/PhoneDoneButton.tsx", "components/ProjectActions.tsx", "components/SnoozeMenu.tsx", "components/SignOutThisDeviceRow.tsx"]) {
+  for (const known of ["components/ThreadLifecycle.tsx", "components/PhoneDoneButton.tsx", "components/ProjectActions.tsx", "components/SnoozeMenu.tsx", "components/SignOutThisDeviceRow.tsx", "components/AddProjectDialog.tsx"]) {
     assert.ok(names.includes(known), `${known} is a dialog the scan must read (it read ${names.join(", ")})`)
   }
   assert.deepEqual(dialogs.flatMap(cancelLabels), [], "the header's × is the Cancel: drop the button, and name any other answer by what it does")

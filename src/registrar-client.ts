@@ -54,7 +54,7 @@ export interface ClaimResult {
 const ADVICE: Record<string, string> = {
   "name-taken": "that name is already taken — try another",
   "github-required": "claiming a custom name needs a GitHub sign-in — sign in to GitHub in the board's Settings, then try again",
-  "github-rejected": "GitHub did not recognise that sign-in — try again",
+  "github-rejected": "GitHub did not recognize that sign-in — try again",
   "github-token-foreign": "a name is claimed with Frizz's own GitHub sign-in, and this was another kind of GitHub token — sign in to GitHub in the board's Settings, then try again",
   // What a registrar older than 2026-11-07 answers for Frizz's sign-in, which it does not take yet.
   "github-token-scoped": "this registrar does not take Frizz's GitHub sign-in yet — try again once frizz.sh is updated",

@@ -117,6 +117,7 @@ function CrumbMenu({
       </RadixDropdown.Trigger>
       <RadixDropdown.Portal>
         <RadixDropdown.Content
+          data-scroll-view="one"
           align="start"
           side="bottom"
           sideOffset={6}

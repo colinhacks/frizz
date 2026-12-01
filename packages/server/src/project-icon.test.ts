@@ -265,7 +265,7 @@ test("...and the reason says why it lost", (t) => {
   const root = project(t, "bun", {
     "public/icon.svg": glyph(24),
   })
-  assert.match(detectProjectIcon(root)?.reason ?? "", /no colour of its own/u)
+  assert.match(detectProjectIcon(root)?.reason ?? "", /no color of its own/u)
 })
 
 test("a colourless glyph is still better than nothing when it is all there is", (t) => {

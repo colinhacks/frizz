@@ -74,6 +74,7 @@ export function RegisteredAnswerSheet({ questions, startAt, onClose }: {
       title={step ? `Question ${index + 1} of ${steps.length}` : "Review your answers"}
       onRequestClose={() => dismiss()}
       dataAttr="data-answer-sheet"
+      scrollKey={step ? step.key : "review"}
       footer={
         step ? (
           <StepFooter a={a} step={step} first={index === 0} writing={writing} onBack={() => go(steps[index - 1]?.key ?? step.key)} onNext={() => go(stepAfter(steps, step.key))} />
@@ -245,6 +246,7 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
     // Under option rows it needs its own air; straight under the question, the question's 12px is it.
     <div className={`px-[18px] ${(step.spec.options ?? []).length === 0 ? "" : "pt-3"}`}>
       <textarea
+        data-scroll-view="one"
         ref={ref}
         data-answer-text
         data-1p-ignore

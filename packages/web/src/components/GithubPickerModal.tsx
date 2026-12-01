@@ -198,9 +198,9 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
   const profileError = profile
     ? dispatchProfileError(profile, codexList, acpList, antigravity.installed)
     : loadError
-      ? "Could not load the model catalogue — reopen once it loads"
+      ? "Could not load the model catalog — reopen once it loads"
       : undefined
-  const dispatchBlocked = profileError ?? (savingSettings ? "Saving settings…" : profile ? undefined : "Loading the model catalogue…")
+  const dispatchBlocked = profileError ?? (savingSettings ? "Saving settings…" : profile ? undefined : "Loading the model catalog…")
 
   function startDispatch() {
     if (!profile || dispatchBlocked) {
@@ -304,6 +304,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
         {/* List. `relative` holds the empty and error states, which fill it rather than size it. */}
         <div
           ref={listRef}
+          data-scroll-view={`${kind}:${sort}`}
           className={`relative min-h-[240px] flex-1 overflow-y-auto rounded-lg border border-border/70 bg-bg/40 transition-opacity ${
             list.isPlaceholderData ? "opacity-40" : ""
           }`}

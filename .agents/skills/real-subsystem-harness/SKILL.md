@@ -53,7 +53,7 @@ exited, the thread went idle), not only the positive one, and log what you are w
 **Never read an exit code through a pipe.** `cmd | head` then `echo $?` gives head's status. Redirect,
 capture on its own line, then inspect: `cmd > /tmp/out.log 2>&1; echo "EXIT=$?"`. Two related traps:
 `| head -N` can SIGPIPE-kill the producer mid-run, and a background task's completion notification
-reports the PIPELINE's exit — so a failing run can arrive labelled "exit code 0".
+reports the PIPELINE's exit — so a failing run can arrive labeled "exit code 0".
 
 **Clean up by exact PID.** Anything you spawn that outlives the harness — a detached daemon above all —
 is yours to kill, by the exact pid you started, never a broad `pkill -f`. Other agents share this machine.

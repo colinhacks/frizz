@@ -4,7 +4,7 @@ import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import { AlertTriangle, ArrowDown, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
-import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, stepsReportOf } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
 import { useBackgroundShellLines, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
@@ -100,7 +100,7 @@ import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STA
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { agentCompletionCall, subAgentCompletionOutcome } from "../lib/subAgentCompletion.ts"
 import { agentReading } from "../lib/agentReading.ts"
-import { awaitingDefersToQuestions, awaitingProseBlock, awaitingStatesNothing } from "../lib/awaitingPresentation.ts"
+import { awaitingBareWithoutThread, awaitingDefersToQuestions, awaitingProseBlock, awaitingStatesNothing } from "../lib/awaitingPresentation.ts"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ThreadLinks } from "./ThreadLinks.tsx"
 import { TRANSCRIPT_META_LABEL_CLASS, transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
@@ -134,6 +134,7 @@ import {
   transcriptLandingEpoch,
 } from "../lib/transcriptScrollMemory.ts"
 import { fetchEarlierPage } from "../lib/loadEarlier.ts"
+import { isIOSWebKit } from "../lib/iosWebKit.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, nextTailFollow, TAIL_FOLLOW_PX, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
@@ -396,6 +397,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           simply never given the same treatment. */}
       <div className="relative min-h-0 flex-1 flex flex-col">
       <div
+        data-scroll-view="one"
         ref={transcriptRef}
         data-drawer-transcript-scroll
         data-virtualized-transcript-scroll
@@ -571,6 +573,12 @@ const JUMP_MOMENTUM_MAX_MS = 2000
 
 // The air the virtualized transcript keeps above its first row and under its last.
 const TRANSCRIPT_PAD_PX = 20
+
+// How many never-measured rows above the reader an iPhone mounts at once to measure while the reader rests
+// (THE ROWS ABOVE, MEASURED BEFORE THE READER REACHES THEM). The next batch waits out the library's 150ms
+// quiet after the correction this one writes, so a batch is about a sixth of a second: eight rows there
+// measure a 60-message window in about 1.3s.
+const PREMEASURE_ROWS_PER_BATCH = 8
 
 // Opt-in drift diagnostic: `localStorage["frizz.debugScroll"] = "1"`, then reload.
 //
@@ -1237,6 +1245,8 @@ function VirtualizedThreadTranscript({
   // restore alone, so a reply sent inside a thread's 900ms opening hold was put back on the landing, 1,012px
   // above it (colinhacks/frizz#90). The head trim's restore is the one writer that claims nothing (see there).
   const claimRef = useRef<ScrollClaim | null>(null)
+  // The rows mounted this frame only to be measured (THE ROWS ABOVE, MEASURED BEFORE THE READER REACHES THEM).
+  const premeasureRef = useRef<string[]>([])
   const claimScroller = useCallback((spec: ScrollClaimSpec): ScrollClaim => {
     let pending = 0
     const claim: ScrollClaim = {
@@ -1319,7 +1329,11 @@ function VirtualizedThreadTranscript({
     // A live trim can take the anchored row in that same commit, so the first row under it that is left,
     // which the head-trim restore anchors on instead, is the one kept.
     rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range)
+      let indexes = defaultRangeExtractor(range)
+      if (premeasureRef.current.length > 0) {
+        const measuring = premeasureRef.current.map((key) => rows.findIndex((row) => row.key === key)).filter((index) => index >= 0)
+        indexes = [...new Set([...measuring, ...indexes])].sort((a, b) => a - b)
+      }
       const pending = claimRef.current?.prepend
       let anchor = -1
       for (const key of pending ? [pending.rowKey, ...pending.under.map((place) => place.rowKey)] : []) {
@@ -1372,9 +1386,18 @@ function VirtualizedThreadTranscript({
     // got to — and leave real destinations (`scrollToEnd`, `scrollToIndex`) absolute. `adjustments` is
     // set only on the correction path, and is a per-call delta: virtual-core folds it into its cached
     // offset and resets it to 0 immediately after each call, so it never accumulates across calls.
+    //
+    // AND A CORRECTION NEVER RUNS INTO A BOX ONE RENDER BEHIND. The library also measures a row the moment
+    // React attaches it, before this commit's measuring pass (THE STALE FRAME) can grow the content box to
+    // fit, so a correction for a row above that grew was cut off at the old bottom. A reader on the tail of
+    // a thread whose rows above an iPhone measures while they rest (THE ROWS ABOVE, MEASURED BEFORE THE
+    // READER REACHES THEM) was left 757px above it, under "Jump to latest". So the box takes the height
+    // the sizes now add up to first, as the measuring pass does.
     scrollToFn: (offset, { adjustments, behavior }, instance) => {
       const element = instance.scrollElement
       if (!element) return
+      const content = contentRef.current
+      if (adjustments !== undefined && content && content.offsetHeight < instance.getTotalSize()) content.style.height = `${instance.getTotalSize()}px`
       element.scrollTo({ top: adjustments === undefined ? offset : element.scrollTop + adjustments, behavior })
     },
   })
@@ -1557,6 +1580,107 @@ function VirtualizedThreadTranscript({
   // The rows as the newest commit has them: the opening landing outlives the render it began in.
   const rowsRef = useRef(rows)
   useLayoutEffect(() => { rowsRef.current = rows })
+
+  // THE ROWS ABOVE, MEASURED BEFORE THE READER REACHES THEM — on an iPhone or iPad (lib/iosWebKit).
+  //
+  // A row above the reader that has never been measured mounts at its estimate and corrects to its real
+  // height, 300-750px against 108 here (THE SWALLOWED WHEEL NOTCH, above). Everywhere else the virtualizer
+  // moves the scroll by the difference in the frame that measures the row, and nothing on screen moves.
+  // Safari on iOS runs a flick's glide itself and drops a scroll position the page writes during it, so
+  // there the library saves each correction up and applies the sum 150ms after the scroll ends. The reader
+  // saw both halves: the content lurched by each row's difference while it glided, then jumped back by all
+  // of them at once after it stopped — 1,070px in iOS 27 Safari, one flick up the scroll-back fixture, and
+  // 1,712px headless on the library's iOS path (2026-11-30).
+  //
+  // So on iOS the rows above the reader are measured while nothing scrolls, a few a frame, mounted out of
+  // sight above the pane, where the correction lands in the frame that measures them (the measuring pass,
+  // THE STALE FRAME, below). A flick then glides past rows of known height. And a correction that comes
+  // due while the reader's finger, or the glide it left, is moving the scroll — a row they reached before
+  // it was measured, a page that landed mid-flick — is dropped rather than saved: the content has already
+  // moved under them by then, and moving it back once they stop is the jump. A correction during a scroll
+  // the page made itself (a correction just before it, the tail follow) is still the library's to save up:
+  // Safari keeps those writes, and dropping them too lost 757px at the tail of a thread that had just opened,
+  // which left the reader under "Jump to latest". Android and the desktop correct in the frame and need
+  // neither, so neither runs there.
+  const iosTouchRef = useRef({ finger: false, liftedAt: -Infinity, lastScrollAt: -Infinity })
+  // The reader's finger is moving the scroll, or the glide it left is: a finger on the screen, or a lift
+  // under 150ms ago with every scroll since then under 150ms after the one before (the library's own quiet
+  // period for a scroll's end, isScrollingResetDelay).
+  const readerTouchScrolling = useCallback(() => {
+    const touch = iosTouchRef.current
+    if (touch.finger) return true
+    if (performance.now() - Math.max(touch.liftedAt, touch.lastScrollAt) < 150) return true
+    touch.liftedAt = -Infinity
+    return false
+  }, [])
+  // The library's own test for saving a correction up (virtual-core's `applyScrollAdjustment`): any scroll in
+  // flight, the page's own included, a finger down, or one lifted under 150ms ago.
+  const iosHoldsCorrections = useCallback(
+    () => isIOSWebKit() && (virtualizer.isScrolling || readerTouchScrolling()),
+    [readerTouchScrolling, virtualizer],
+  )
+  // The library's default (a row above the reader, measured for the first time or while not scrolling
+  // back), except while the reader's touch moves the scroll on iOS.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
+    item.start < (instance.scrollOffset ?? 0)
+    && (!instance.itemSizeCache.has(item.key) || instance.scrollDirection !== "backward")
+    && !(isIOSWebKit() && readerTouchScrolling())
+  // Mounted once to be measured already, for a row whose estimate was exact and so never entered the cache.
+  const premeasuredRef = useRef(new Set<string>())
+  const premeasureFrameRef = useRef(0)
+  const [, setPremeasureStep] = useState(0)
+  const premeasureStep = useCallback(() => {
+    premeasureFrameRef.current = 0
+    if (!aliveRef.current) return
+    const next: string[] = []
+    if (!iosHoldsCorrections()) {
+      // A hold has the scroller (the opening landing, an earlier page, Jump to latest): it ends without
+      // a commit, so look again shortly rather than waiting for the reader's next move.
+      if (claimRef.current) {
+        window.setTimeout(() => schedulePremeasureRef.current(), 200)
+      } else {
+        const rows = rowsRef.current
+        for (let index = (virtualizer.getVirtualItems()[0]?.index ?? 0) - 1; index >= 0 && next.length < PREMEASURE_ROWS_PER_BATCH; index--) {
+          const key = rows[index]?.key
+          if (key && !virtualizer.itemSizeCache.has(key) && !premeasuredRef.current.has(key)) next.push(key)
+        }
+      }
+    }
+    if (next.length === 0 && premeasureRef.current.length === 0) return
+    for (const key of next) premeasuredRef.current.add(key)
+    premeasureRef.current = next
+    setPremeasureStep((step) => step + 1)
+  }, [iosHoldsCorrections, virtualizer])
+  const schedulePremeasureRef = useRef(() => {})
+  schedulePremeasureRef.current = () => {
+    if (!isIOSWebKit() || premeasureFrameRef.current) return
+    premeasureFrameRef.current = requestAnimationFrame(premeasureStep)
+  }
+  // After every commit: the reader may have just come to rest (the library re-renders when a scroll ends).
+  useEffect(() => schedulePremeasureRef.current())
+  useEffect(() => () => cancelAnimationFrame(premeasureFrameRef.current), [])
+  useEffect(() => {
+    const scroller = transcriptRef.current
+    if (!scroller || !isIOSWebKit()) return
+    // The same events the library listens to for this, on the same scroller: a touchcancel ends nothing.
+    const down = () => { iosTouchRef.current.finger = true }
+    // A tap scrolls nothing, so nothing re-renders once the finger has been up long enough: ask then.
+    const lift = () => {
+      iosTouchRef.current = { finger: false, liftedAt: performance.now(), lastScrollAt: -Infinity }
+      window.setTimeout(() => schedulePremeasureRef.current(), 160)
+    }
+    const glide = () => {
+      if (readerTouchScrolling()) iosTouchRef.current.lastScrollAt = performance.now()
+    }
+    scroller.addEventListener("touchstart", down, { passive: true })
+    scroller.addEventListener("touchend", lift, { passive: true })
+    scroller.addEventListener("scroll", glide, { passive: true })
+    return () => {
+      scroller.removeEventListener("touchstart", down)
+      scroller.removeEventListener("touchend", lift)
+      scroller.removeEventListener("scroll", glide)
+    }
+  }, [readerTouchScrolling, transcriptRef])
 
   useLayoutEffect(() => {
     if (!transcriptKey || rows.length === 0 || initialTranscriptKeyRef.current === transcriptKey) return
@@ -2628,7 +2752,7 @@ function settledFenceDraws(hints: readonly AwaitingHint[]): boolean {
 // park draws only its prose (renderText).
 function signOffFenceDraws(m: ChatMessage, fence: { hints: readonly AwaitingHint[]; body: string }): boolean {
   if (!m.keptSignOff) return false
-  return (m.keptSignOff === "newest" && !(awaitingDefersToQuestions(fence.hints) || quietPark(fence.hints) || awaitingStatesNothing(fence))) || awaitingProseBlock(fence.body) !== null
+  return (m.keptSignOff === "newest" && !(awaitingDefersToQuestions(fence.hints) || quietPark(fence.hints) || awaitingBareWithoutThread(fence))) || awaitingProseBlock(fence.body) !== null
 }
 // A `status: working` or `watching` fence: the server keeps such a rest in view only for the words it carries
 // (server sign-offs.ts), and its wait was never the human's to read, so a kept one draws its prose alone.
@@ -3121,8 +3245,9 @@ function useForegroundRunning(status: ToolStatus | undefined, backgroundState: T
     if (!pending || running) return
     const started = startedAt ? Date.parse(startedAt) : Number.NaN
     if (!Number.isFinite(started)) return
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(FOREGROUND_MARK_AFTER_MS - (Date.now() - started), 0))
-    return () => clearTimeout(timer)
+    // `runAt`, not a bare timer: one that woke a millisecond early stored a `now` just short of the mark,
+    // `running` stayed false, the deps did not change, and the mark never lit for that command.
+    return runAt(started + FOREGROUND_MARK_AFTER_MS, () => setNow(Date.now()))
   }, [pending, running, startedAt])
   return running
 }
@@ -3957,7 +4082,8 @@ function SentContextBody({ body, items }: { body: string; items: SentContextItem
         )
       })}
       {openItem && (
-        <span className="mt-2 block cursor-auto rounded-md border border-bg/20 bg-bg/[0.06] px-2 py-1.5" onClick={(e) => e.stopPropagation()}>
+        // Keyed by the item, quote box and all: another chip's quote opens at its top.
+        <span key={openItem.token} className="mt-2 block cursor-auto rounded-md border border-bg/20 bg-bg/[0.06] px-2 py-1.5" onClick={(e) => e.stopPropagation()}>
           <span className="block truncate font-mono-keep text-[11px] text-user-bubble-fg/60">{openItem.display}{openItem.startLine !== undefined ? ` · ${openItem.startLine === openItem.endLine ? `line ${openItem.startLine}` : `lines ${openItem.startLine}-${openItem.endLine}`}` : ""}</span>
           <span className="mt-1 block max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono-keep text-[11.5px] leading-4 text-user-bubble-fg/80">{openItem.text}</span>
         </span>
@@ -4519,8 +4645,10 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
         // newest. Its wait is over, though, so it draws its prose and no card (`"earlier"`): one rest, one
         // awaiting card. A fence that names questions keeps only its prose, which is all it draws when it
         // is live, and so does a quiet park, kept since 2026-11-17 for its words alone (server sign-offs.ts).
+        // So does a fence whose card would have nothing to say without its thread: no prose, title, steps or
+        // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30).
         if (fseg.fenceKind === "awaiting" && staleAwaiting && !m.fenceRefused && !restingCardShown && m.keptSignOff) {
-          if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingStatesNothing(fseg)) {
+          if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingBareWithoutThread(fseg)) {
             const prose = awaitingProseBlock(fseg.body)
             if (prose) push(<ProseHtml key={`${keyBase}-f${fi}`} md={prose} />)
           } else push(<AwaitingBackgroundCard key={`${keyBase}-f${fi}`} fence={{ body: fseg.body, hints: fseg.hints }} />)

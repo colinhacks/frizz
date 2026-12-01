@@ -130,14 +130,14 @@ export interface RestartSupervisorProxyOptions {
    * production Frizz still advertised "Update Frizz" and reinstalled its own version on click.
    *
    * Must be a CHEAP cached read: this runs on every status poll, so it may never touch the network.
-   * Omitting it means "assume available", which keeps frizz-dev (where an update rebuilds from source
-   * and is always meaningful) behaving exactly as before.
+   * Omitting it means "assume available". frizz-dev supplies it from src/source-update.ts, which
+   * compares the checkout with the running build off the status path.
    */
   updateAvailable?: () => boolean
   /**
    * The version of the RUNNING application server. A child-only update changes this while its
-   * launcher remains alive, so stable launchers supply a getter. Omitted by frizz-dev and legacy
-   * supervisors, preserving their versionless status payload and UI.
+   * launcher remains alive, so stable launchers supply a getter, and frizz-dev one naming its build by
+   * commit. Omitted by legacy supervisors, preserving their versionless status payload and UI.
    */
   version?: string | (() => string | undefined)
   /**
@@ -640,11 +640,11 @@ export class RestartSupervisorProxy {
       // Never infer this from the generic protocol: legacy/static supervisors can recover a child
       // but cannot build and promote the canonical Frizz artifact.
       updateRestart: typeof this.options.updateRestart === "function",
-      // Sent ONLY when the launcher can actually answer it, so an older client — and frizz-dev, which
-      // has no notion of "already current" — keeps today's behaviour on its absence.
+      // Sent ONLY when the launcher can actually answer it, so a launcher that cannot tell keeps
+      // today's behaviour on its absence.
       ...(this.options.updateAvailable ? { updateAvailable: this.options.updateAvailable() === true } : {}),
-      // The active SERVER version changes on a child-only update. Its absence keeps frizz-dev and
-      // old monolithic supervisors' status payload and versionless UI exactly as they were.
+      // The active SERVER version changes on a child-only update. Its absence keeps old monolithic
+      // supervisors' status payload and versionless UI exactly as they were.
       ...(version ? { version } : {}),
       ...(this.options.launcherVersion ? { launcherVersion: this.options.launcherVersion } : {}),
       ...(updateVersion ? { updateVersion } : {}),
@@ -663,12 +663,11 @@ export class RestartSupervisorProxy {
     this.transition = transition
     this.state = "restarting"
     this.message = undefined
-    // Yield one turn before running the action. The durable update's artifact build is SYNCHRONOUS
-    // (execFileSync through the whole typecheck + web build + bundle), so invoking it inline would
-    // block this event loop for tens of seconds — and the 202 ack the caller writes right after
-    // this returns would not reach the browser until the build was already over, leaving the client
-    // unable to arm its reload before the supervisor re-execs. The state flip above is synchronous,
-    // so no status read can observe "ready" in the gap.
+    // Yield one turn before running the action. The durable update's artifact build was SYNCHRONOUS
+    // (execFileSync through the whole typecheck + web build + bundle) until 2026-11-30, and its
+    // snapshot capture still is, so invoking it inline would hold this event loop before the 202 ack
+    // the caller writes right after this returns. The state flip above is synchronous, so no status
+    // read can observe "ready" in the gap.
     const work = (async () => {
       await new Promise<void>((resume) => setImmediate(resume))
       return action()
