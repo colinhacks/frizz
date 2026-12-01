@@ -1,3 +1,4 @@
+import { contextDisplayPath } from "./composerContext.ts"
 import { joinComposerValue, splitComposerValue } from "./imagePaths.ts"
 
 // INLINE COMMENTS ON THE TRANSCRIPT. Select a passage of something the agent said, leave a comment on
@@ -19,18 +20,54 @@ import { joinComposerValue, splitComposerValue } from "./imagePaths.ts"
 // rides along with the offsets, so an anchor that no longer lands on its words (the message re-rendered
 // differently, a card above it in the same message changed its text) is found again by its words, and
 // a passage that is gone altogether still goes out with its quote.
+//
+// A COMMENT ON THE LINES OF AN EDIT is the same record with a `diff` beside it (maintainer 2026-12-01: click
+// a line number in an Edit card, shift-click for a range, or select code and press ⌘I). `start`/`end` are
+// then ROW indexes into that edit's rows as the card draws them (DiffBlock), `quote` is the location the
+// send names (`Your edit to <path>, lines 41-43`), and `diff` holds the rows themselves with the file's
+// line numbers. A superset rather than a second kind, on purpose: an older tab with this thread open reads
+// the list with an `isComment` that knows nothing of `diff`, and it keeps whatever passes its checks
+// through its read-modify-write, sending the location as a quote, where a record it did not recognize
+// would have been dropped on its next write.
 
 export interface TranscriptComment {
   id: string
   /** The `sourceId` of the agent message the passage is in (its `data-frizz-msg`). */
   sourceId: string
-  /** Offsets into that message's prose text (`messageProseText`), end exclusive. */
+  /** Offsets into that message's prose text (`messageProseText`), end exclusive. For a comment on an
+   *  edit's lines, the rows (`data-diff-row`), end exclusive. */
   start: number
   end: number
-  /** The passage, whitespace collapsed to single spaces: what the send quotes. */
+  /** The passage, whitespace collapsed to single spaces: what the send quotes. For a comment on an
+   *  edit's lines, its location (`diffLocationLabel`). */
   quote: string
   /** The human's words about it. */
   text: string
+  /** Set for a comment on the lines of an Edit card's diff. */
+  diff?: DiffAnchor
+}
+
+export type DiffSign = "+" | "-" | " "
+
+/** One row of an edit, as a comment quotes it: the file's numbers where the edit knew where it was. */
+export interface DiffCommentLine {
+  sign: DiffSign
+  text: string
+  oldLine?: number
+  newLine?: number
+}
+
+export interface DiffAnchor {
+  /** The edit the rows are in (`diffEditKey`), stamped on its group in the card as `data-diff-edit`. */
+  editKey: string
+  /** The file, as the edit names it. */
+  file: string
+  /** The commented rows, in order. */
+  lines: DiffCommentLine[]
+  /** The edit's place among its message's edits, and how many characters of the message's prose come
+   *  before it: where the comment goes among the others on that message (`inTranscriptOrder`). */
+  order?: number
+  at?: number
 }
 
 /** Collapse a passage's whitespace the way its quote is stored, so a quote matches the page it came from. */
@@ -47,7 +84,19 @@ function isComment(value: unknown): value is TranscriptComment {
   const c = value as Record<string, unknown>
   return (
     typeof c.id === "string" && typeof c.sourceId === "string" && typeof c.quote === "string" && typeof c.text === "string" &&
-    Number.isInteger(c.start) && Number.isInteger(c.end) && (c.start as number) >= 0 && (c.end as number) > (c.start as number)
+    Number.isInteger(c.start) && Number.isInteger(c.end) && (c.start as number) >= 0 && (c.end as number) > (c.start as number) &&
+    (c.diff === undefined || isDiffAnchor(c.diff, (c.end as number) - (c.start as number)))
+  )
+}
+
+const optionalLine = (n: unknown) => n === undefined || (Number.isInteger(n) && (n as number) > 0)
+function isDiffAnchor(value: unknown, rows: number): value is DiffAnchor {
+  if (!value || typeof value !== "object") return false
+  const d = value as Record<string, unknown>
+  return (
+    typeof d.editKey === "string" && typeof d.file === "string" && Array.isArray(d.lines) && d.lines.length === rows &&
+    d.lines.every((l) => l && typeof l === "object" && (l.sign === "+" || l.sign === "-" || l.sign === " ") && typeof l.text === "string" && optionalLine(l.oldLine) && optionalLine(l.newLine)) &&
+    (d.order === undefined || Number.isInteger(d.order)) && (d.at === undefined || Number.isInteger(d.at))
   )
 }
 
@@ -77,8 +126,25 @@ export function inTranscriptOrder(comments: readonly TranscriptComment[], messag
   })
   return comments
     .map((comment, written) => ({ comment, written, at: position.get(comment.sourceId) ?? Number.POSITIVE_INFINITY }))
-    .sort((a, b) => a.at - b.at || (a.at === Number.POSITIVE_INFINITY ? a.written - b.written : a.comment.start - b.comment.start || a.written - b.written))
+    .sort((a, b) => a.at - b.at || (a.at === Number.POSITIVE_INFINITY ? a.written - b.written : withinMessage(a.comment, b.comment) || a.written - b.written))
     .map(({ comment }) => comment)
+}
+
+/**
+ * Two comments on one message, in the order the page draws them. A passage is at its prose offset. An
+ * edit's lines are where the edit is: after the prose that comes before it (`at`, read off the page when
+ * the comment was written), so ahead of a passage that starts right after it, then by the edit's place
+ * among the message's edits and the row. Where that was not read, an edit's lines go after the prose.
+ */
+function withinMessage(a: TranscriptComment, b: TranscriptComment): number {
+  const key = (c: TranscriptComment): [number, number, number, number] =>
+    c.diff ? [c.diff.at ?? Number.POSITIVE_INFINITY, 0, c.diff.order ?? 0, c.start] : [c.start, 1, 0, 0]
+  const x = key(a)
+  const y = key(b)
+  for (let i = 0; i < x.length; i++) {
+    if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1
+  }
+  return 0
 }
 
 // ── the wire: what the worker reads ─────────────────────────────────────────────────────────────────────
@@ -86,8 +152,16 @@ export function inTranscriptOrder(comments: readonly TranscriptComment[], messag
 // note, then a header naming the count, then one block per comment — the passage as a blockquote (the
 // quotation shape ⌘I's selected context already sends, lib/composerContext.ts), a blank line, and the
 // comment. The transcript reads it back (`parseSentComments`) and draws it as quotes and comments.
+//
+// A comment on an edit's lines is a block of the same shape with the lines between the two: its location
+// as the quote, ending in a colon (`> Your edit to src/a.ts, lines 41-43 (old 41-42):`), a blank line, the
+// rows in a `diff` fence, a blank line, then the comment. The header stays word for word, so no message
+// ever sent reads differently; a fence rather than more blockquote, because the `+`/`-` signs and the
+// indentation are the point, and a fenced diff is what the worker itself writes.
 
 const HEADER_RE = /^Comments on your earlier messages \((\d+)\), each under the passage it is about:$/
+/** The quote line of a comment on an edit's lines, as `diffLocationLabel` writes it plus the colon. */
+const DIFF_LOCATION_RE = /^Your edit to .+:$/
 
 export function commentsHeader(n: number): string {
   return `Comments on your earlier messages (${n}), each under the passage it is about:`
@@ -97,10 +171,43 @@ function quoted(passage: string): string {
   return normalizePassage(passage) ? `> ${normalizePassage(passage)}` : ">"
 }
 
+/**
+ * Where an edit's commented rows are, as the send names it: `Your edit to <path>, lines 41-43` over rows
+ * that add or keep lines, `…, lines 41-43 (old 41-42)` where they also remove some, `…, old lines 41-42`
+ * where they only remove, `line`/`old line` for one. With no file numbers (an edit whose record did not
+ * say where it was), the path alone: the card's own numbers count from the edit's first line, and sent as
+ * file lines they would point at the wrong ones.
+ */
+export function diffLocationLabel(path: string, lines: readonly DiffCommentLine[]): string {
+  const at = `Your edit to ${path}`
+  const olds = lines.filter((l) => l.sign !== "+").map((l) => l.oldLine)
+  const news = lines.filter((l) => l.sign !== "-").map((l) => l.newLine)
+  if ([...olds, ...news].some((n) => n === undefined) || (!olds.length && !news.length)) return at
+  const span = (word: string, ns: number[]) => (ns[0] === ns[ns.length - 1] ? `${word} ${ns[0]}` : `${word}s ${ns[0]}-${ns[ns.length - 1]}`)
+  const removes = lines.some((l) => l.sign === "-")
+  if (!news.length) return `${at}, old ${span("line", olds as number[])}`
+  if (!removes) return `${at}, ${span("line", news as number[])}`
+  const old = olds as number[]
+  return `${at}, ${span("line", news as number[])} (old ${old[0] === old[old.length - 1] ? old[0] : `${old[0]}-${old[old.length - 1]}`})`
+}
+
+/**
+ * The rows as a `diff` fence, one backtick longer than the longest run of them in the rows: a context row
+ * of ```` is a valid closing fence, and would end the block where it stands.
+ */
+export function diffFence(lines: readonly Pick<DiffCommentLine, "sign" | "text">[]): string {
+  const body = lines.map((l) => `${l.sign}${l.text}`)
+  const longest = body.reduce((n, line) => Math.max(n, ...(line.match(/`+/g) ?? []).map((run) => run.length)), 0)
+  const ticks = "`".repeat(Math.max(3, longest + 1))
+  return [`${ticks}diff`, ...body, ticks].join("\n")
+}
+
 /** The comments as the worker reads them, or "" with none. */
-export function commentsWireText(comments: readonly Pick<TranscriptComment, "quote" | "text">[]): string {
+export function commentsWireText(comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff">[]): string {
   if (!comments.length) return ""
-  const blocks = comments.map((c) => `${quoted(c.quote)}\n\n${c.text.trim()}`)
+  const blocks = comments.map((c) => (c.diff
+    ? `> ${normalizePassage(c.quote)}:\n\n${diffFence(c.diff.lines)}\n\n${c.text.trim()}`
+    : `${quoted(c.quote)}\n\n${c.text.trim()}`))
   return `${commentsHeader(comments.length)}\n\n${blocks.join("\n\n")}`
 }
 
@@ -109,7 +216,7 @@ export function commentsWireText(comments: readonly Pick<TranscriptComment, "quo
  * lines, which other surfaces find by their trailing position (lib/imagePaths.ts). With no comments the
  * value comes back as it was; with no words, the comments are the whole message.
  */
-export function buildMessageWithComments(value: string, comments: readonly Pick<TranscriptComment, "quote" | "text">[]): string {
+export function buildMessageWithComments(value: string, comments: readonly Pick<TranscriptComment, "quote" | "text" | "diff">[]): string {
   const wire = commentsWireText(comments)
   if (!wire) return value
   const { prose, attachments } = splitComposerValue(value)
@@ -118,8 +225,11 @@ export function buildMessageWithComments(value: string, comments: readonly Pick<
 }
 
 export interface SentComment {
+  /** The passage, or for a comment on an edit's lines its location (without the wire's colon). */
   quote: string
   text: string
+  /** The rows of an edit the comment is on, as the fence carried them. */
+  lines?: Pick<DiffCommentLine, "sign" | "text">[]
 }
 
 /**
@@ -154,9 +264,23 @@ export function parseSentComments(text: string): { note: string; items: SentComm
     const quote: string[] = []
     for (; i < blockLines.length && blockLines[i].startsWith(">"); i++) quote.push(blockLines[i].replace(/^> ?/, ""))
     if (blockLines[i] !== "") return null
+    // A comment on an edit's lines: its location, then the rows in a fence. No row opens with `>` or is
+    // empty (each starts with its sign), so the split above never cuts one.
+    const location = quote.join(" ").trim()
+    const fence = DIFF_LOCATION_RE.test(location) ? /^(`{3,})diff$/.exec(blockLines[i + 1] ?? "") : null
+    if (fence) {
+      const close = blockLines.indexOf(fence[1], i + 2)
+      if (close < 0 || blockLines[close + 1] !== "") return null
+      const rows = blockLines.slice(i + 2, close)
+      if (!rows.every((row) => row[0] === "+" || row[0] === "-" || row[0] === " ")) return null
+      const comment = blockLines.slice(close + 2).join("\n").trim()
+      if (!comment) return null
+      items.push({ quote: location.slice(0, -1), text: comment, lines: rows.map((row) => ({ sign: row[0] as DiffSign, text: row.slice(1) })) })
+      continue
+    }
     const comment = blockLines.slice(i + 1).join("\n").trim()
     if (!comment) return null
-    items.push({ quote: quote.join(" ").trim(), text: comment })
+    items.push({ quote: location, text: comment })
   }
   if (items.length !== count) return null
   return { note, items }
@@ -275,4 +399,130 @@ export function resolveComment(message: Element, comment: Pick<TranscriptComment
     offsets = findPassage(text, comment.quote, comment.start)
   }
   return offsets ? offsetsToRange(message, offsets[0], offsets[1]) : null
+}
+
+// ── anchors on an edit's lines ──────────────────────────────────────────────────────────────────────────
+// The Edit card (DiffBlock) stamps what an anchor needs on the rows it draws, so a comment is read off the
+// page the same way whether a line number was clicked or code was selected: each edit's group carries
+// `data-diff-edit` (its key) and `data-diff-file`, and each row `data-diff-row` (its index in the edit),
+// `data-diff-sign` and, where the edit knew where it was in the file, `data-old-line`/`data-new-line`.
+
+export const DIFF_EDIT_ATTR = "data-diff-edit"
+export const DIFF_ROW_ATTR = "data-diff-row"
+const DIFF_CODE = ".frizz-diff-code"
+
+/**
+ * An edit's key: a short FNV-1a hash of its file and both sides, with its place among the identical
+ * edits of one message after the first (`.1`, `.2`). A transcript tool call has no id of its own to key on,
+ * and the hash is stable across a reload, a re-render and every surface that draws the message.
+ */
+export function diffEditKey(edit: { file: string; old: string; new: string }, occurrence = 0): string {
+  const text = `${edit.file}\0${edit.old}\0${edit.new}`
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `${(hash >>> 0).toString(36)}${occurrence ? `.${occurrence}` : ""}`
+}
+
+/** Every edit of one message, in its order, with its key and its place: what the message's cards key on. */
+export function messageEditKeys<E extends { file: string; old: string; new: string }>(edits: readonly E[]): Map<E, { key: string; order: number }> {
+  const out = new Map<E, { key: string; order: number }>()
+  const seen = new Map<string, number>()
+  edits.forEach((edit, order) => {
+    const base = diffEditKey(edit)
+    const occurrence = seen.get(base) ?? 0
+    seen.set(base, occurrence + 1)
+    out.set(edit, { key: diffEditKey(edit, occurrence), order })
+  })
+  return out
+}
+
+function diffRows(group: Element): HTMLElement[] {
+  return [...group.querySelectorAll<HTMLElement>(`[${DIFF_ROW_ATTR}]`)]
+}
+
+const lineNumber = (value: string | null) => (value && /^\d+$/.test(value) ? Number(value) : undefined)
+
+/** The rows `start` to `end` (end exclusive) of an edit's group, as a comment quotes them. */
+export function readDiffRows(group: Element, start: number, end: number): DiffCommentLine[] {
+  return diffRows(group).slice(start, end).map((row) => {
+    const sign = row.getAttribute("data-diff-sign")
+    const line: DiffCommentLine = { sign: sign === "+" || sign === "-" ? sign : " ", text: row.querySelector(DIFF_CODE)?.textContent ?? "" }
+    const oldLine = lineNumber(row.getAttribute("data-old-line"))
+    const newLine = lineNumber(row.getAttribute("data-new-line"))
+    if (oldLine !== undefined) line.oldLine = oldLine
+    if (newLine !== undefined) line.newLine = newLine
+    return line
+  })
+}
+
+/**
+ * The Range over rows `start` to `end` of an edit's group: from the start of the first row, so its first
+ * box is that row's number and the card can stand on its line, to the end of the last. Null when the
+ * group no longer draws them.
+ */
+export function diffRowsRange(group: Element, start: number, end: number): Range | null {
+  const rows = diffRows(group)
+  if (start < 0 || end > rows.length || end <= start) return null
+  const range = group.ownerDocument.createRange()
+  range.setStart(rows[start], 0)
+  range.setEndAfter(rows[end - 1])
+  return range
+}
+
+/** Whether a Range takes any of an element's text that is not whitespace. */
+function takesInk(range: Range, element: Element): boolean {
+  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (!range.intersectsNode(node)) continue
+    const from = node === range.startContainer ? range.startOffset : 0
+    const to = node === range.endContainer ? range.endOffset : node.data.length
+    if (/\S/.test(node.data.slice(from, to))) return true
+  }
+  return false
+}
+
+/**
+ * The rows a selection inside one edit's group covers: from the first whose code it takes a character of
+ * to the last, so a drag that ends at the very start of the next row, or a triple-click, does not reach
+ * into it. Null when it takes no code at all.
+ */
+export function rangeToDiffRows(group: Element, range: Range): [number, number] | null {
+  let first = -1
+  let last = -1
+  diffRows(group).forEach((row, i) => {
+    const code = row.querySelector(DIFF_CODE)
+    if (!code || !takesInk(range, code)) return
+    if (first < 0) first = i
+    last = i
+  })
+  return first < 0 ? null : [first, last + 1]
+}
+
+/** How many characters of a message's prose come before an element in it (`DiffAnchor.at`). */
+export function proseBefore(message: Element, element: Element): number {
+  let n = 0
+  for (const t of commentTextNodes(message)) {
+    if (element.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING) n += t.data.length
+  }
+  return n
+}
+
+export function diffGroupIn(message: Element, editKey: string): Element | null {
+  return message.querySelector(`[${DIFF_EDIT_ATTR}="${CSS.escape(editKey)}"]`)
+}
+
+/** A new comment on rows `start` to `end` of an edit's group in a message, as the card writes it. */
+export function diffSelection(message: Element, group: Element, start: number, end: number, projectDir?: string | null): Omit<TranscriptComment, "id" | "text"> | null {
+  const sourceId = message.getAttribute("data-frizz-msg")
+  const editKey = group.getAttribute(DIFF_EDIT_ATTR)
+  const file = group.getAttribute("data-diff-file")
+  const lines = readDiffRows(group, start, end)
+  if (!sourceId || !editKey || !file || lines.length !== end - start || !lines.length) return null
+  const order = lineNumber(group.getAttribute("data-diff-order"))
+  const diff: DiffAnchor = { editKey, file, lines, at: proseBefore(message, group) }
+  if (order !== undefined) diff.order = order
+  return { sourceId, start, end, quote: diffLocationLabel(contextDisplayPath(file, projectDir), lines), diff }
 }
