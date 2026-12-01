@@ -2196,19 +2196,30 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // limitRecovered, whose headroom trigger would otherwise see the NEW account's room and resume
       // the thread under a "has reset" line that is not true. A fault AFTER the switch on the wall it left
       // is answered too: that process was still signed in as the old account when it hit the wall.
-      const answering = deps.accountHandover?.switchedSince(c.backend, c.fault)
+      //
+      // Only a thread Frizz may restart can move: the switch reaches a fresh process and nothing else, the
+      // same fail-closed reading modelFallbackFor makes. Such a thread neither asks nor is answered.
+      const movable = deps.accountHandover !== undefined && !mayHaveLiveBackgroundWork(deps.tailer.get(c.slug))
+      const answering = movable ? deps.accountHandover?.switchedSince(c.backend, c.fault) : undefined
       const switched = answering && resumedBySwitch.get(c.slug) !== answering.atMs ? answering : undefined
-      // The awaited live request may have STARTED after this tick's original clock sample. Compare
-      // its freshness against the current clock, or valid post-tick evidence reads as future data.
-      const recovered = !switched && limitRecovered(c, quota, now()) === true
-      // Still walled off: ask the helper for another account before stepping a capped model down. A
-      // handover keeps the thread on the model it chose, and the helper is the one that knows whether any
-      // account still has it. While that answer is coming, hold this thread; the next tick reads it.
-      if (!switched && !recovered && deps.accountHandover?.requestHandover(c.backend, c.fault)) continue
       // A model-scoped cap the thread can simply step down from needs no recovery at all — the account
       // is not out of capacity, this model is. Everything else waits for its window.
-      const fallback = switched || recovered ? undefined : modelFallbackFor(c)
-      if (!switched && !fallback && !recovered) continue
+      const fallback = switched ? undefined : modelFallbackFor(c)
+      if (!switched) {
+        // Still walled off: ask the helper for another account. For a capped model that comes BEFORE the
+        // step-down, since a handover keeps the thread on the model it chose; while the answer is coming
+        // the thread is held and the next tick reads it. With no helper configured nothing is asked, and
+        // both paths are exactly what they were without one.
+        if (fallback) {
+          if (movable && deps.accountHandover?.requestHandover(c.backend, c.fault)) continue
+        } else if (limitRecovered(c, quota, now()) !== true) {
+          // (limitRecovered compares against the current clock: the awaited live request may have
+          // STARTED after this tick's original clock sample, and valid post-tick evidence must not read
+          // as future data.)
+          if (movable) deps.accountHandover?.requestHandover(c.backend, c.fault)
+          continue
+        }
+      }
       // Persist the new pair BEFORE the wake is enqueued: the delivery forks `claude` from this row, so
       // a wake that raced ahead of the write would restart the thread on the model that just capped.
       if (fallback) deps.storage.setProfile(c.slug, fallback.model, fallback.effort)

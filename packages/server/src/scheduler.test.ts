@@ -2359,6 +2359,58 @@ test("account helper: a Codex switch is delivered without the capacity recheck, 
   h.storage.close()
 })
 
+test("account helper: with no reset clock, a thread still on the old account that walls just after the switch is answered by it", async () => {
+  // Pullfrog on colinhacks/frizz#156: y was mid-turn when the helper moved, so its process still holds the
+  // old account's token and hits that wall AFTER the switch. Read by time alone, that is a wall on the new
+  // account, and asking again would move the operator off an account with room.
+  const h = limitHarness()
+  h.storage.upsertSession(row("x"))
+  h.storage.upsertSession(row("y"))
+  h.tele.set("x", limitTele(weeklyFault(iso(h.clock.ms - 1000))))
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["x"])
+  h.clock.ms += 30_000
+  h.tele.set("y", limitTele(weeklyFault(iso(h.clock.ms))))
+  await s.tick()
+  await helper.idle()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["x", "y"])
+  assert.match(h.resumes[1].message, /still closed on that account — Frizz switched to another account/)
+  assert.equal(asked.length, 1, "the straggler asked for nothing")
+  h.storage.close()
+})
+
+test("account helper: a thread Frizz may not restart neither asks nor moves", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("bg"))
+  h.tele.set("bg", { ...limitTele(weeklyFault(iso(h.clock.ms - 1000))), bgShells: [{ state: "running" } as never] })
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.equal(asked.length, 0, "a switch reaches only a fresh process, and this one keeps running")
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})
+
+test("account helper: with none configured, a capped model steps down on the first tick, as it does without a helper", async () => {
+  const h = limitHarness()
+  const faultAt = "2026-08-31T17:31:18.427Z"
+  h.clock.ms = Date.parse(faultAt) + 1000
+  cappedRow(h, "m", { model: "fable", effort: "high" })
+  h.tele.set("m", limitTele({ window: "model", at: faultAt, model: "Fable 5" }))
+  const helper = createAccountHelper({ readConfig: () => undefined, now: () => h.clock.ms, log: () => {} })
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /restarted this thread on Opus/)
+  h.storage.close()
+})
+
 test("limit: a limit wake and a timer wake for the same session get distinct deliveries", async () => {
   // Both sources share one outbox. If their identities could collide, arming one would silently
   // swallow the other's wake for that session.

@@ -81,6 +81,38 @@ test("a helper that never answers is killed at its deadline", async () => {
   }
 })
 
+test("the helper runs without Frizz's own variables, and a run it ends takes what it started with it", { skip: process.platform === "win32" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-account-helper-tree-"))
+  const script = join(dir, "tree.cjs")
+  const pidPath = join(dir, "grandchild.pid")
+  writeFileSync(script, `
+const { spawn } = require("node:child_process")
+const fs = require("node:fs")
+const grandchild = spawn("sleep", ["30"], { stdio: "ignore" })
+fs.writeFileSync(${JSON.stringify(pidPath)}, JSON.stringify({ pid: grandchild.pid, frizz: Object.keys(process.env).filter((k) => k.startsWith("FRIZZ_")) }))
+// Past the output cap, which the runner answers with the same group kill as its deadline. An event, not
+// a clock, so a loaded machine cannot race it.
+process.stdout.write("x".repeat(1024 * 1024 + 1))
+setTimeout(() => {}, 60_000)
+`)
+  process.env.FRIZZ_ACCOUNT_HELPER_PROBE = "server-only"
+  try {
+    await assert.rejects(runHelperCommand([process.execPath, script], { op: "describe" }, 60_000), /more than 1MB/)
+    const seen = JSON.parse(readFileSync(pidPath, "utf8")) as { pid: number; frizz: string[] }
+    assert.deepEqual(seen.frizz, [], "no FRIZZ_ control-plane variable reaches the helper")
+    const until = Date.now() + 3_000
+    let alive = true
+    while (alive && Date.now() < until) {
+      try { process.kill(seen.pid, 0) } catch { alive = false }
+      if (alive) await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.equal(alive, false, "the helper's own child went with it")
+  } finally {
+    delete process.env.FRIZZ_ACCOUNT_HELPER_PROBE
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("the account list carries the helper's name and is held for a minute, then refreshed behind the held answer", async () => {
   const f = fixture({ describe: DESCRIBE, "accounts:claude": ACCOUNTS })
   let clock = AFTER_FAULT
@@ -138,7 +170,8 @@ test("a handover is asked once in the background, and the switch answers every f
     assert.equal(helper.switchedSince("claude", later(5_000))?.active.id, "b", "a process still on the old account hits its wall just after the switch")
     assert.equal(helper.switchedSince("claude", later(5_000, { window: "session" })), undefined, "another window is another wall")
     assert.equal(helper.switchedSince("claude", later(5_000, { model: "Fable 5" })), undefined, "a model's cap is another wall")
-    assert.equal(helper.switchedSince("claude", later(10 * 60_000)), undefined, "with no reset clock, a wall long after the switch is on the new account")
+    assert.equal(helper.switchedSince("claude", later(9 * 60_000))?.active.id, "b", "a tool call that ran for minutes kept the old account until its next request")
+    assert.equal(helper.switchedSince("claude", later(15 * 60_000)), undefined, "with no reset clock, a wall long after the switch is on the new account")
   } finally {
     f.done()
   }

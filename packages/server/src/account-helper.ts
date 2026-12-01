@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { z } from "zod"
 import { AccountList, HelperAccount } from "@frizz/shared"
 import { readMachineConfig } from "./machine-config.ts"
+import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
 import type { LimitFault } from "./backend/types.ts"
 import { log as frizzLog } from "./logging.ts"
 
@@ -79,11 +80,27 @@ const OUTPUT_CAP_BYTES = 1024 * 1024
 export type RunHelper = (command: string[], request: Record<string, unknown>, timeoutMs: number) => Promise<unknown>
 
 /** One run of the helper: the request on stdin, the answer parsed from stdout. Rejects on a non-zero
- *  exit, a deadline, output over 1MB or output that is not JSON. Never passes a shell. */
+ *  exit, a deadline, output over 1MB or output that is not JSON. Never passes a shell.
+ *
+ *  The helper gets what a worker gets (inheritWorkerEnvironment): the operator's environment without
+ *  Frizz's own `FRIZZ_` control-plane variables. On POSIX it leads its own process group, so the
+ *  deadline ends whatever it started too (a `curl` per account, say), not just the helper itself. */
 export const runHelperCommand: RunHelper = (command, request, timeoutMs) =>
   new Promise((resolve, reject) => {
     const [bin, ...args] = command
-    const child = spawn(bin!, args, { stdio: ["pipe", "pipe", "pipe"] })
+    const group = process.platform !== "win32"
+    const child = spawn(bin!, args, { stdio: ["pipe", "pipe", "pipe"], env: inheritWorkerEnvironment(), detached: group, windowsHide: true })
+    const kill = () => {
+      if (group && child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL")
+          return
+        } catch {
+          // ESRCH: the group is already gone. Fall through for the helper itself.
+        }
+      }
+      child.kill("SIGKILL")
+    }
     let out = ""
     let err = ""
     let settled = false
@@ -94,7 +111,7 @@ export const runHelperCommand: RunHelper = (command, request, timeoutMs) =>
       fn()
     }
     const timer = setTimeout(() => {
-      child.kill("SIGKILL")
+      kill()
       finish(() => reject(new Error(`timed out after ${timeoutMs}ms`)))
     }, timeoutMs)
     child.stdout.setEncoding("utf8")
@@ -102,7 +119,7 @@ export const runHelperCommand: RunHelper = (command, request, timeoutMs) =>
     child.stdout.on("data", (chunk: string) => {
       out += chunk
       if (out.length > OUTPUT_CAP_BYTES) {
-        child.kill("SIGKILL")
+        kill()
         finish(() => reject(new Error("answered with more than 1MB")))
       }
     })
@@ -150,7 +167,10 @@ function resetOf(fault: FaultWall): string | undefined {
   const c = fault.resetClock
   return c ? `${c.hour}:${c.minute}:${c.timeZone}` : undefined
 }
-const SWITCH_GRACE_MS = 2 * 60_000
+// Ten minutes, not two: a process signed in as the old account hits its wall on its NEXT request, which
+// waits for the tool call in flight, and a test suite or a build runs for minutes. A wrong answer costs one
+// resume, since the scheduler lets each thread take a switch once.
+const SWITCH_GRACE_MS = 10 * 60_000
 
 export interface AccountHelper {
   /** The helper's accounts for this provider, or undefined when there are none to show. Never throws. */
