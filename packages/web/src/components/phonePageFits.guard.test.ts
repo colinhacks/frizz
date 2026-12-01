@@ -16,7 +16,7 @@ import test from "node:test"
 const read = (file: string) => readFileSync(new URL(`./${file}`, import.meta.url), "utf8")
 /** Every file that draws a phone list page, read unconditionally: a file renamed away fails the read rather
  *  than dropping out of the scan. */
-const PHONE_FILES = ["MobileBoard.tsx", "MobileProjectRows.tsx"]
+const PHONE_FILES = ["MobileBoard.tsx", "MobileProjectRows.tsx", "PinnedEmpty.tsx"]
 /** A source's code, with its comments blanked so a comment that names a unit does not count. */
 const code = (source: string) =>
   source.replace(/\{\/\*[^]*?\*\/\}/g, "").replace(/\/\*[^]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/ .*$/gm, "")
@@ -71,4 +71,5 @@ test("the stage is fixed between the header and the bar", () => {
   assert.match(body, /bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)`/, "it ends over the bar")
   // Every empty state the board draws goes through it.
   assert.match(board, /function EmptyBand\([^]*?<EmptyStage>/, "EmptyBand draws on the stage")
+  assert.match(board, /<EmptyStage><PinnedEmpty /, "the empty Pinned tab draws on the stage")
 })
