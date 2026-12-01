@@ -22,6 +22,7 @@ import { basename } from "../lib/paths.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { useFileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { BELOW_LINE, useSlashTypeahead } from "./SlashTypeahead.tsx"
+import { useKeptSelection } from "../lib/composerSelection.ts"
 
 /** Box px between an inline lead's right edge and the first letter after it (Composer's `lead`). */
 const LEAD_GAP = 6
@@ -159,6 +160,7 @@ export function Composer({
   phone,
   onUploadingChange,
   fileDrop,
+  selectionKey,
 }: {
   value: string
   onChange: (v: string) => void
@@ -226,6 +228,10 @@ export function Composer({
   // of its own there: it draws its drop hint while `over` and registers its intake on `intake`. Absent
   // (a box that is not a thread's: the dispatch form, a sub-agent's steer), the box itself is the zone.
   fileDrop?: SurfaceFileDrop
+  // KEEP THE CARET WITH THE DRAFT (lib/composerSelection.ts): the box leaves its selection under this key
+  // when it blurs or unmounts, and a box mounting over a kept draft takes it back, else the caret goes to
+  // the end, scrolled into view. The New thread box passes its draft key; omitted, the browser decides.
+  selectionKey?: string
 }) {
   // ONE LINE OF TEXT, by default. Over a footer row that is 10px above the line, the 21px line and 8px below
   // it, so the line and the row stand apart by about what stands above the line (lib/iconRhythm.ts, the prompt
@@ -377,6 +383,8 @@ export function Composer({
     const el = taRef.current
     if (el) snapHeight(el, maxHeight)
   }, [value, maxHeight, footerPresent, leadIndent, layoutVariant])
+  // After the height above, so the caret's line is measured in the box's own height.
+  const keptSelection = useKeptSelection(taRef, selectionKey)
 
   // The rechecks, set up once rather than per keystroke. A first layout pass can precede font
   // settlement or a narrow drawer's final width, leaving scrollHeight stale and the last wrapped line
@@ -730,8 +738,15 @@ export function Composer({
           }}
           onKeyDown={onKeyDown}
           onSelect={(e) => slash.noteCaret(e.currentTarget)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onFocus={(e) => {
+            setFocused(true)
+            keptSelection?.onFocus(e.currentTarget)
+          }}
+          onBlur={(e) => {
+            setFocused(false)
+            keptSelection?.onBlur(e.currentTarget)
+          }}
+          onPointerDown={keptSelection?.onPointerDown}
           onPaste={(e) => {
             const files = [...e.clipboardData.items].filter((i) => i.kind === "file").map((i) => i.getAsFile()!).filter(Boolean)
             if (files.length) {
@@ -939,8 +954,15 @@ export function Composer({
           }}
           onKeyDown={onKeyDown}
           onSelect={(e) => slash.noteCaret(e.currentTarget)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onFocus={(e) => {
+            setFocused(true)
+            keptSelection?.onFocus(e.currentTarget)
+          }}
+          onBlur={(e) => {
+            setFocused(false)
+            keptSelection?.onBlur(e.currentTarget)
+          }}
+          onPointerDown={keptSelection?.onPointerDown}
           onPaste={(e) => {
             // Any file item claims the whole paste (preventDefault) — deliberately. An image paste
             // usually carries a junk text/html or filename text/plain fallback that must NOT be
