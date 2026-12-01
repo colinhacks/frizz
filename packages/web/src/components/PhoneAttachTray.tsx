@@ -144,6 +144,7 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
       }}
       id={id}
       data-attach-tray
+      data-scroll-view="one"
       role="group"
       aria-label="Attach"
       // Focused when it opens: that is what takes the focus off the prompt and puts the keyboard away, and it
