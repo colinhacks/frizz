@@ -791,40 +791,6 @@ test("artifact creation checks the snapshot's own worker-plugin closure first, a
   rmSync(root, { recursive: true, force: true });
 });
 
-/**
- * The typecheck's .tsbuildinfo goes from one build's snapshot into the next one's, dated 1970: with a
- * newer date `tsc -b` would skip a project without reading inputs the build-info never saw.
- */
-test("a build hands its typecheck state to the next build's snapshot, dated so tsc rereads every input", async () => {
-  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-typecheck-state-"));
-  const source = resolve(import.meta.dirname, "..");
-  const buildInfo = join("packages", "server", "tsconfig.tsbuildinfo");
-  const seen: Array<{ content?: string; mtimeMs?: number }> = [];
-  const build = (write: string) =>
-    assert.rejects(
-      () =>
-        buildFrizzArtifact(source, root, {
-          runCommand: async (args, snapshotSource) => {
-            if (args[1] === "typecheck:artifact") {
-              const file = join(snapshotSource, buildInfo);
-              seen.push(existsSync(file) ? { content: readFileSync(file, "utf8"), mtimeMs: statSync(file).mtimeMs } : {});
-              writeFileSync(file, write);
-            }
-            if (args[1] === "--filter") throw new Error("stop after the typecheck");
-          },
-        }),
-      /stop after the typecheck/
-    );
-  try {
-    await build("first");
-    await build("second");
-    assert.deepEqual(seen, [{}, { content: "first", mtimeMs: 0 }]);
-    assert.equal(readFileSync(join(root, "typecheck-state", buildInfo), "utf8"), "second");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 // The build has been asynchronous since 2026-11-30, so a second one can start in the same process while
 // the first still runs, and the snapshot reaper read "made by this process" as "left over".
 test("a second build in the same process leaves the first build's snapshot in place", async () => {
@@ -903,6 +869,46 @@ test("every script that calls an async export of the artifact module awaits it",
 test("the artifact's typecheck is the workspace's, less the web package's test files", () => {
   const { scripts } = JSON.parse(readFileSync(resolve(import.meta.dirname, "..", "package.json"), "utf8"));
   assert.equal(scripts.typecheck, `${scripts["typecheck:artifact"]} packages/web/tsconfig.test.json`);
+});
+
+// ONE COMPILER TYPE-CHECKS, AND NAMES ITSELF (2026-12-01). The root installs TypeScript twice: 7 as
+// `typescript7`, which checks, and 5.x as `typescript`, whose JS API two guard tests import. Both ship a
+// `tsc` bin, and which one `node_modules/.bin/tsc` is depends on the installer: 7 under pnpm, 5.9 under
+// nub. So no script runs a bare `tsc`, or 5.x's, and a check run by hand reads the same as CI's.
+test("every script that type-checks runs the root's TypeScript 7 by path", () => {
+  const root = resolve(import.meta.dirname, "..");
+  const manifests = ["package.json", ...readdirSync(join(root, "packages")).map((name) => join("packages", name, "package.json"))];
+  const checks: string[] = [];
+  const offenders: string[] = [];
+  for (const manifest of manifests) {
+    if (!existsSync(join(root, manifest))) continue;
+    const { scripts = {} } = JSON.parse(readFileSync(join(root, manifest), "utf8")) as { scripts?: Record<string, string> };
+    for (const [name, script] of Object.entries(scripts)) {
+      if (!/\btsc\b/.test(script)) continue;
+      checks.push(`${manifest} ${name}`);
+      const compiler = /^node (?:\.\.\/)*node_modules\/typescript7\/bin\/tsc /;
+      if (!compiler.test(script) || /\btsc\b/.test(script.replace(compiler, ""))) offenders.push(`${manifest} ${name}: ${script}`);
+    }
+  }
+  assert.ok(checks.includes("package.json typecheck"), "the scan finds the root's typecheck");
+  assert.deepEqual(offenders, []);
+});
+
+// Every check is cold. tsconfig.base.json says why: TypeScript 7.0.2's incremental builder kept a type
+// error and then a phantom one across edits to a global declaration (microsoft/typescript-go#4664).
+test("no tsconfig in the workspace turns on the incremental builder", () => {
+  const root = resolve(import.meta.dirname, "..");
+  const configs = [
+    ...readdirSync(root).filter((name) => /^tsconfig.*\.json$/.test(name)),
+    ...readdirSync(join(root, "packages")).flatMap((name) =>
+      existsSync(join(root, "packages", name)) && statSync(join(root, "packages", name)).isDirectory()
+        ? readdirSync(join(root, "packages", name)).filter((file) => /^tsconfig.*\.json$/.test(file)).map((file) => join("packages", name, file))
+        : []
+    ),
+  ];
+  assert.ok(configs.includes("tsconfig.base.json"), "the scan finds the base config");
+  const offenders = configs.filter((config) => /"(?:incremental|composite)"\s*:\s*true/.test(readFileSync(join(root, config), "utf8")));
+  assert.deepEqual(offenders, []);
 });
 
 async function availableLoopbackPort(): Promise<number> {
