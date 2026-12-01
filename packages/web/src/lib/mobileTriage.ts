@@ -187,7 +187,7 @@ export async function markDoneAndAdvance(thread: ThreadView, opts: { terminateLi
  * A turn still running, or one cut off, is a decision with a dialog behind it, which a list cannot hold:
  * the row goes back and a toast hands the decision to the thread.
  */
-export async function markDoneFromList(thread: ThreadView): Promise<void> {
+export async function markDoneFromList(thread: ThreadView): Promise<boolean> {
   markArchived(thread.id) // the same optimism the desktop's check runs on, so the row leaves the Queue at once
   try {
     const result = await rpc.completeThread({ slug: thread.id, sessionId: thread.sessionId ?? "", terminateLive: false })
@@ -196,12 +196,14 @@ export async function markDoneFromList(thread: ThreadView): Promise<void> {
       showToast(result.hold?.cutOff
         ? "Cut off mid-turn — open the thread to retry it, or to mark it done anyway"
         : "Still running — open the thread to finish it", { link: { label: "Open", slug: thread.id } })
-      return
+      return false
     }
     settleCompletion("Marked as done", thread) // keeps a pin, with "Unpin" on offer (lib/completionPins.ts)
+    return true
   } catch (error) {
     clearArchived(thread.id)
     showToast(error instanceof Error ? error.message.slice(0, 100) : "Could not mark as done")
+    return false
   }
 }
 
