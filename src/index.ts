@@ -51,6 +51,7 @@ import {
   helpText,
   liveWorkspaceOwner,
   durableReexecArgs,
+  adoptSandbox,
   cleanupSandbox,
   parseCliArgs,
   prepareSandbox,
@@ -151,7 +152,8 @@ if (argv.includes("--prod"))
 
 // Before ANYTHING reads the home directory: the sandbox swaps $HOME for a throwaway, so every piece
 // of state after this line — registry, lock, logs, session key, cloud.json — is a disposable copy.
-const sandbox = options.sandbox ? prepareSandbox() : null;
+// A re-exec of this same launcher keeps the sandbox it already made, whatever its argv says (adoptSandbox).
+const sandbox = adoptSandbox() ?? (options.sandbox ? prepareSandbox() : null);
 if (sandbox) process.on("exit", () => cleanupSandbox(sandbox.home));
 
 const internalLaunch =
@@ -397,6 +399,7 @@ async function runSupervisor(
             // block the update — see promoteCurrentSourceArtifact.
             const build = UPDATE_BUILD_STEPS.map((step) => ({ ...step, state: "todo" as const }));
             preparing = { startedAt: Date.now(), installed: true, runtimes: {}, build };
+            const stepStarts = new Map<ArtifactBuildStep, number>();
             try {
               const { previous } = await promoteCurrentSourceArtifact(
                 workspace.stateDir,
@@ -407,8 +410,18 @@ async function runSupervisor(
                   onStep: (key, state) => {
                     const step = build.find((candidate) => candidate.key === key);
                     if (!step) return;
-                    if (state === "live") Object.assign(step, { state, startedAt: Date.now() });
-                    else Object.assign(step, { state, endedAt: Date.now() });
+                    const now = Date.now();
+                    if (state === "live") {
+                      Object.assign(step, { state, startedAt: now });
+                      stepStarts.set(key, now);
+                      return;
+                    }
+                    Object.assign(step, { state, endedAt: now });
+                    // Each step's time in the log (2026-12-01, #128): an update whose build took 16s on a
+                    // change that replays in 4s left nothing behind to say which step was slow.
+                    const startedAt = stepStarts.get(key);
+                    if (startedAt !== undefined)
+                      logger.info("artifact", `${step.label}: ${state} in ${((now - startedAt) / 1000).toFixed(1)}s`);
                   },
                 }
               );

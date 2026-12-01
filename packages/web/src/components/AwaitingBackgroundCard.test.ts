@@ -192,6 +192,10 @@ test("a card with no thread is still the card: its heading, no rows, no verb", (
   const empty = renderToStaticMarkup(createElement(AwaitingBackgroundCard, { fence: { body: "", hints: [] } })).replace(/<[^>]+>/g, "")
   assert.match(empty, /Awaiting/)
   assert.match(empty, /Waiting for an external update\./)
+  // …nor does one whose watched ref says what it waited on (2026-11-30).
+  const reffed = renderToStaticMarkup(createElement(AwaitingBackgroundCard, { fence: { body: "", hints: [{ kind: "pr", value: "acme/sdk#412" }] } })).replace(/<[^>]+>/g, "")
+  assert.match(reffed, /acme\/sdk#412/)
+  assert.doesNotMatch(reffed, /Waiting for an external update/)
   // …but a card with ROWS says nothing of the kind — the rows are what it has to say.
   const rowed = render({ ...thread([agent("running")], []) } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"])
   assert.doesNotMatch(rowed, /Waiting for an external update/)

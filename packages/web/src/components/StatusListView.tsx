@@ -28,7 +28,8 @@ export function StatusListView({ status }: { status: string }) {
         <span className="font-medium">{STATUS_LABEL[status] ?? status}</span>
         <span className="text-[11px] text-muted tabular-nums">{threads.length}</span>
       </header>
-      <div className="flex-1 min-h-0 overflow-y-auto py-1.5">
+      {/* Keyed on the status: Back and Forward move between status lists without remounting this view. */}
+      <div key={status} className="flex-1 min-h-0 overflow-y-auto py-1.5">
         {threads.length === 0 && <p className="px-4 py-6 text-sm text-muted">No threads.</p>}
         {threads.map((t) => (
           <button

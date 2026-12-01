@@ -9,7 +9,7 @@ import test from "node:test"
 // that project in a new tab, and that must not move the pick: the two sit on one line, and a pick nobody meant sends the next thread to
 // the wrong project.
 //
-// Real server, two projects (nothing is dispatched):
+// Real server, two projects and the built-in Home (nothing is dispatched):
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<throwaway repo> --also-project=<another>
 //   FRIZZ_CONSOLE_PROJECT_CHIP_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
 const baseUrl = process.env.FRIZZ_CONSOLE_PROJECT_CHIP_E2E_URL
@@ -23,6 +23,11 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
   // The Console lists the projects the server has opened, and a server opens one on its first read.
   const projects = (await createRpcClient(`${baseUrl}/`).query("projectsList")) as { id: string }[]
   await Promise.all(projects.map((project) => createRpcClient(`${baseUrl}/`, project.id).query("board")))
+  // The row's house, which the first reading below expects at the row's head, stands there only while the
+  // project rail is off, and the rail is on by default since 2026-11-30.
+  const api = createRpcClient(`${baseUrl}/`)
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  await api.mutate("settingsSet", { ...settings, projectRail: false })
   const browser = await launchHeadless()
   const errors: string[] = []
   try {
@@ -53,7 +58,8 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
         onFirstLine: c.top >= lineTop - 1 && c.bottom <= lineBottom + 1,
         onTextEdge: Math.abs(c.left - textLeft) < 0.5,
         indentClearsChip: Math.abs(textLeft + parseFloat(style.textIndent) - (Math.ceil(c.width) + 6 + c.left)) < 0.5,
-        chevrons: button.querySelectorAll("svg").length,
+        // The chevron by name: the chip's square is an svg too when the picked project is Home.
+        chevrons: button.querySelectorAll("svg.lucide-chevron-down").length,
         height: box.getBoundingClientRect().height,
       }
     }, CHIP)
@@ -69,7 +75,8 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
 
     await openMenu()
     const slugs = await page.$$eval("[data-console-project-option]", (rows) => rows.map((r) => r.getAttribute("data-console-project-option")!))
-    assert.equal(slugs.length, 2)
+    // Every open project, the built-in Home among them, which a fresh server registers.
+    assert.equal(slugs.length, projects.length)
     const other = slugs.find((slug) => slug !== start)!
     const link = `a[data-console-project-open="${other}"]`
     assert.deepEqual(await page.$eval(link, (a) => ({ href: a.getAttribute("href"), target: a.getAttribute("target"), label: a.getAttribute("aria-label") })), {
@@ -90,7 +97,8 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
       const border = parseFloat(getComputedStyle(menu).borderLeftWidth)
       return {
         checked: rows.filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.getAttribute("data-console-project-option")),
-        marks: rows.reduce((n, r) => n + r.querySelectorAll("svg").length, 0),
+        // Marks beside the square, not in it: Home's square draws its glyph as an svg.
+        marks: rows.reduce((n, r) => n + [...r.querySelectorAll("svg")].filter((svg) => !svg.closest("[data-home-project-icon]")).length, 0),
         evenSides: rows.every((r) => Math.abs(r.getBoundingClientRect().left - m.left - border - (rail.left - r.getBoundingClientRect().right)) < 0.5),
         squaresUnderChip: rows.every((r) => Math.abs(r.firstElementChild!.getBoundingClientRect().left - chipSquare.left) < 0.5),
         railFullHeight: Math.abs(rail.top - m.top - border) < 0.5 && Math.abs(m.bottom - border - rail.bottom) < 0.5,
@@ -153,6 +161,7 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
 
     assert.deepEqual(errors, [])
   } finally {
+    await api.mutate("settingsSet", settings)
     await browser.close()
   }
 })
@@ -197,11 +206,13 @@ test("the phone's new-thread title opens a project list that never takes the pro
     // EVERY CONTROL ON THE PAGE, not only the title: each cancels the mousedown that would move focus to it, so
     // one added later cannot take the keyboard down either. Close is the exception, since it takes the page
     // down, keyboard and all. (The model chip keeps the caret on the press, then closes the keyboard itself
-    // before its sheet slides up: MobileModelSheet.tsx.)
+    // before its sheet slides up: MobileModelSheet.tsx.) A disabled button takes no focus but cancels nothing
+    // either, so it is left out, and the check waits for the model chip to finish loading so it covers that too.
     const takingFocus = (selector: string) => page.$$eval(selector, (els) => els
       .filter((el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })))
       .map((el) => el.getAttribute("aria-label") ?? el.textContent))
-    const CONTROLS = "[data-phone-new-thread] header button:not([data-phone-new-thread-close]):not(:disabled), [data-phone-tool-row] button"
+    await page.waitForSelector('[data-phone-tool-row] button[aria-label="Model and effort"]:not(:disabled)', { timeout: 15_000 })
+    const CONTROLS = "[data-phone-new-thread] header button:not([data-phone-new-thread-close]):not(:disabled), [data-phone-tool-row] button:not(:disabled)"
     assert.ok((await page.$$(CONTROLS)).length >= 3)
     assert.deepEqual(await takingFocus(CONTROLS), [])
 

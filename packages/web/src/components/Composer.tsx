@@ -24,6 +24,7 @@ import { attachTrayDrawn, attachTrayHeight, keyboardHeightFrom, keyboardSlot, la
 import { PhoneAttachTray, type AttachTrayRow } from "./PhoneAttachTray.tsx"
 import { useFileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { BELOW_LINE, useSlashTypeahead } from "./SlashTypeahead.tsx"
+import { useKeptSelection } from "../lib/composerSelection.ts"
 
 /** Box px between an inline lead's right edge and the first letter after it (Composer's `lead`). */
 const LEAD_GAP = 6
@@ -179,6 +180,7 @@ export function Composer({
   phone,
   onUploadingChange,
   fileDrop,
+  draftKey,
 }: {
   value: string
   onChange: (v: string) => void
@@ -246,6 +248,10 @@ export function Composer({
   // of its own there: it draws its drop hint while `over` and registers its intake on `intake`. Absent
   // (a box that is not a thread's: the dispatch form, a sub-agent's steer), the box itself is the zone.
   fileDrop?: SurfaceFileDrop
+  // KEEP THE CARET WITH THE DRAFT (lib/composerSelection.ts): the key `value` is kept under (lib/drafts.ts).
+  // The box keeps its selection under it too, and a box mounting over a kept draft takes it back, scrolled
+  // into view. Every box whose draft outlives it passes one; without one the caret still opens at the end.
+  draftKey?: string
 }) {
   // ONE LINE OF TEXT, by default. Over a footer row that is 10px above the line, the 21px line and 8px below
   // it, so the line and the row stand apart by about what stands above the line (lib/iconRhythm.ts, the prompt
@@ -408,6 +414,8 @@ export function Composer({
     const el = taRef.current
     if (el) snapHeight(el, maxHeight)
   }, [value, maxHeight, footerPresent, leadIndent, layoutVariant])
+  // After the height above, so the caret's line is measured in the box's own height.
+  const keptSelection = useKeptSelection(taRef, draftKey)
 
   // The rechecks, set up once rather than per keystroke. A first layout pass can precede font
   // settlement or a narrow drawer's final width, leaving scrollHeight stale and the last wrapped line
@@ -856,13 +864,21 @@ export function Composer({
             setProse(e.target.value)
           }}
           onKeyDown={onKeyDown}
-          onSelect={(e) => slash.noteCaret(e.currentTarget)}
-          onFocus={() => {
+          onSelect={(e) => {
+            slash.noteCaret(e.currentTarget)
+            keptSelection.onSelect(e.currentTarget)
+          }}
+          onFocus={(e) => {
             setFocused(true)
+            keptSelection.onFocus(e.currentTarget)
             // Back to typing: the tray holds the slot until the keyboard has filled it (lib/attachTray.ts).
             if (trayStateRef.current === "open") setTray("yielding")
           }}
-          onBlur={() => setFocused(false)}
+          onBlur={(e) => {
+            setFocused(false)
+            keptSelection.onBlur(e.currentTarget)
+          }}
+          onPointerDown={keptSelection.onPointerDown}
           onPaste={(e) => {
             const files = [...e.clipboardData.items].filter((i) => i.kind === "file").map((i) => i.getAsFile()!).filter(Boolean)
             if (files.length) {
@@ -922,7 +938,7 @@ export function Composer({
         <div ref={phoneRootRef} data-phone-composer="page" className={`flex min-h-0 flex-1 flex-col ${slot > 0 ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
           {/* `overscroll-contain`: a long prompt's scroll stops at its end rather than panning the page
               under the keyboard (lib/touchPanGuard). */}
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scrollbar-none">
+          <div data-scroll-view="one" className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scrollbar-none">
             {/* The menu's anchor is the LINE the `/` is on, not this page-tall column: anchored on the
                 column it had no room below and opened above the page's top edge, over the header. An
                 invisible copy of the prose up to the `/`, laid out exactly as the textarea's, says where
@@ -1089,9 +1105,19 @@ export function Composer({
             setProse(e.target.value)
           }}
           onKeyDown={onKeyDown}
-          onSelect={(e) => slash.noteCaret(e.currentTarget)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onSelect={(e) => {
+            slash.noteCaret(e.currentTarget)
+            keptSelection.onSelect(e.currentTarget)
+          }}
+          onFocus={(e) => {
+            setFocused(true)
+            keptSelection.onFocus(e.currentTarget)
+          }}
+          onBlur={(e) => {
+            setFocused(false)
+            keptSelection.onBlur(e.currentTarget)
+          }}
+          onPointerDown={keptSelection.onPointerDown}
           onPaste={(e) => {
             // Any file item claims the whole paste (preventDefault) — deliberately. An image paste
             // usually carries a junk text/html or filename text/plain fallback that must NOT be

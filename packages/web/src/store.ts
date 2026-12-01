@@ -53,6 +53,10 @@ export const store = proxy({
   // record is cleared by PageFrame's poll effect once an answer requested after that ack observes it
   // (nextControlPlane in api/restart.ts), or by the button when the POST is rejected.
   controlPlaneRestartAttempt: null as RestartAttempt | null,
+  // The build this page was served by: the first identity any supervisor answer named (api/restart.ts
+  // frizzBuildIdentity). PageFrame reloads on a "ready" naming another, and the update control reads the
+  // same comparison to say "Updating…" until that reload lands (updateInFlight). Cleared by the reload.
+  servedBuild: null as string | null,
   showSettings: false,
   showPalette: false,
   // The "?" sheet of keyboard shortcuts (components/ShortcutSheet.tsx, lib/shortcuts.ts).
@@ -629,17 +633,23 @@ export function setBoard(board: BoardSnapshot): boolean {
 /**
  * THIS PAGE'S PROJECT, RENAMED: the address follows it.
  *
- * The board this page holds (`held`, stamped with this address's slug), then the same project — the same
- * folder — under another slug (`next`, a keyframe or a delta's meta), is that project renamed in place:
+ * The board this page holds (`held`, stamped with this address's slug), then the same project under
+ * another slug (`next`, a keyframe or a delta's meta), is that project renamed in place:
  * the server rebuilds its board with the new slug (router projectRename), and the old address answers
  * 404. Left there, every other tab and phone on the board kept drawing it over an API that no longer
  * answered, so the next thing sent from one failed. The address moves to the new slug instead, and the
- * binding rebinds there (routes.tsx useProjectBinding). The folder is the payload's own evidence, as the
- * slug is for the refusal: a board from the project just left names another folder, and still goes nowhere.
+ * binding rebinds there (routes.tsx useProjectBinding). The project's id is the payload's own evidence, as
+ * the slug is for the refusal: a board from the project just left names another id, and still goes
+ * nowhere. A board from a server too old to send the id is matched by its folder instead. (A rename that
+ * reaches this page no other way, its socket closed with the folder or never open to hear it, is found by
+ * api/project-address.ts.)
  */
-function followRename(held: Pick<BoardSnapshot, "projectSlug" | "projectDir">, next: Pick<BoardSnapshot, "projectSlug" | "projectDir">): void {
+type ProjectIdentity = Pick<BoardSnapshot, "projectSlug" | "projectDir" | "projectId">
+function followRename(held: ProjectIdentity, next: ProjectIdentity): void {
   const here = projectSlug()
-  if (!here || !next.projectSlug || next.projectSlug === here || held.projectSlug !== here || held.projectDir !== next.projectDir) return
+  if (!here || !next.projectSlug || next.projectSlug === here || held.projectSlug !== here) return
+  const same = held.projectId && next.projectId ? held.projectId === next.projectId : held.projectDir === next.projectDir
+  if (!same) return
   const path = `${projectHref(next.projectSlug)}${location.pathname.slice(projectHref(here).length)}`
   // In place, as the rail switches projects: a document load here raced the renaming tab's own move.
   spaNavigate(`${path}${location.search}${location.hash}`, { replace: true })
