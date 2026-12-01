@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { readerPinIndex, readingTopUnder } from "./readerPin.ts"
+import { allInView, readerPinIndex, readingTopUnder } from "./readerPin.ts"
 
 // The two readings the hold rests on: WHEN the list changed in a way that can move the reader, and
 // WHICH item the reader is in. The browser half — that putting the item back holds the page, with and
@@ -36,4 +36,16 @@ test("a section header stuck under the board header moves the top of what the re
   const rows = [57, 122].map((top) => ({ top, bottom: top + 65 }))
   assert.equal(readerPinIndex(rows, 57, 844), 0)
   assert.equal(readerPinIndex(rows, readingTopUnder(57, [{ top: 57, bottom: 90 }]), 844), 1)
+})
+
+test("a list that is all on screen has nothing to hold", () => {
+  // Three 65px phone rows under the 57px header, a bar at 844: all in view.
+  const three = [57, 122, 187].map((top) => ({ top, bottom: top + 65 }))
+  assert.equal(allInView(three, 57, 844), true)
+  // The same rows 40px down the page, the first half under the header: not all in view.
+  assert.equal(allInView(three.map(({ top, bottom }) => ({ top: top - 40, bottom: bottom - 40 })), 57, 844), false)
+  // A list running under the bottom bar is not all in view either.
+  assert.equal(allInView([...three, { top: 800, bottom: 865 }], 57, 844), false)
+  // Sub-pixel rounding at either edge is still in view.
+  assert.equal(allInView([{ top: 56.7, bottom: 844.3 }], 57, 844), true)
 })

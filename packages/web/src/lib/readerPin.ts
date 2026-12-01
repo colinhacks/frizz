@@ -25,6 +25,12 @@
 // it pins the reader as it locks and lands wherever that item has gone as it unlocks (App.tsx). Where
 // native anchoring did work, it finds its anchor already in place and adjusts nothing, so the two never
 // add up.
+//
+// A LIST THAT IS ALL ON SCREEN HOLDS NOTHING (2026-12-01). Every row of it is in view, so a row arriving
+// above the reader moves nothing they could lose, and holding them means scrolling a page whose rows do
+// not fill it. iOS Safari leaves such a page a scroll range of its own, about 40px on an iPhone, short
+// of the 65px a phone row needs. A short Queue that a new ask arrived on was left 40px down, with its top
+// row half under the header, and stayed that way (iPhone, three rows, nobody touching the screen).
 
 import { isPageScrollLocked, shiftLockedPage } from "./pageScrollLock.ts"
 
@@ -56,6 +62,11 @@ export function readerPinIndex(spans: readonly Span[], readingTop: number, viewp
   return best
 }
 
+/** Whether every item is wholly on screen between `readingTop` and `viewportBottom` (see the header). */
+export function allInView(spans: readonly Span[], readingTop: number, viewportBottom: number): boolean {
+  return spans.every((span) => span.top >= readingTop - EPSILON && span.bottom <= viewportBottom + EPSILON)
+}
+
 /**
  * The top of what the reader can see: the fixed header's bottom, or lower when a sticky section header
  * (the phone's Working tab, MobileBoard WorkingSection) is stuck under it, or is being pushed off by the
@@ -76,7 +87,7 @@ const ITEMS: readonly { attr: string; select: string }[] = [
 
 /**
  * The item the reader is in on this page, and where its top sits now — or null when no row is on
- * screen. The phone's fixed header (and a section header stuck under it) covers the top of its list and its
+ * screen, or when every row is (see the header). The phone's fixed header (and a section header stuck under it) covers the top of its list and its
  * bottom bar the bottom, so what the reader sees is the band between them.
  */
 export function captureReaderPin(): ReaderPin | null {
@@ -89,6 +100,7 @@ export function captureReaderPin(): ReaderPin | null {
   for (const { attr, select } of ITEMS) {
     const items = [...document.querySelectorAll<HTMLElement>(select)].map((el) => ({ el, rect: el.getBoundingClientRect() }))
     if (items.length === 0) continue
+    if (allInView(items.map(({ rect }) => rect), readingTop, readingBottom)) return null
     const i = readerPinIndex(items.map(({ rect }) => rect), readingTop, readingBottom)
     if (i < 0) return null
     return { selector: `[${attr}="${CSS.escape(items[i].el.getAttribute(attr) ?? "")}"]`, top: items[i].rect.top }
