@@ -63,6 +63,10 @@ function maybeShowSignInHint() {
   showToast("Frizz isn't signed in to GitHub, so PR and issue watchers are off.", { duration: 6000, action: { label: "Sign in", run: openGithubPicker } })
 }
 
+/** The page frame on a phone: no `min-h-screen`. A phone page is as tall as what is in it (MobileBoard
+ *  EmptyStage), and iOS 26 Safari's `100vh` would give a list that fits a scroll range of its own. */
+export const PHONE_FRAME = "relative bg-bg text-fg text-sm"
+
 export function App() {
   const snap = useSnapshot(store)
   // THE CONSOLE is this same board shell over every project's threads (routes.tsx ConsoleRoute): its own
@@ -272,7 +276,7 @@ export function App() {
     // tab does on EVERY page, so they are components/PageFrame.tsx's and the full-screen thread page
     // stands in the same one. They were this file's alone until 2026-10-13, and that page had neither.
     <PageFrame
-      className="relative min-h-screen bg-bg text-fg text-sm"
+      className={isMobile ? PHONE_FRAME : "relative min-h-screen bg-bg text-fg text-sm"}
     >
       {/* NO FIXED CHROME IN EITHER TOP CORNER. Identity, settings, reload and both quota chips used to
           be a bar pinned to the upper-left, a screen's width from the column they describe; they are
