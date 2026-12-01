@@ -7,7 +7,7 @@ import type { CSSProperties } from "react"
 // cut-out that makes it read as sitting ON something, stays with its caller; the face is drawn here.
 //
 // The phone tab bar's badge (MobileBoard BarTab) is not one of these: a tab counts rows in a neutral fill as
-// often as asks in the accent, and colinhacks/frizz#127 is rebuilding it as a counter that rolls its digits.
+// often as asks in the accent, and since colinhacks/frizz#127 it is a counter that rolls its digits.
 
 /** Each size's pill height and digit size, in CSS px. */
 const SIZES = {
