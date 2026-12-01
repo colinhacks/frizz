@@ -605,12 +605,15 @@ export function MobileBoard() {
   const workingRows = useMemo(() => [...lists.running, ...lists.snoozed], [lists.running, lists.snoozed])
   const rows = allDone ? lists.done : tab === "queue" ? lists.queue : tab === "working" ? workingRows : tab === "pinned" ? lists.pinned : null
   // Whether the Pinned tab drew rows last render: an empty shelf mounted right after them emptied while the
-  // reader watched, which is the one later reason for its entrance to play (PinnedEmpty).
+  // reader watched, which is the one later reason for its entrance to play (PinnedEmpty). Rows drawn on the
+  // tab also spend the page's landing entrance: the arrival happened over them, so a shelf emptied later from
+  // another tab is a return, not an arrival.
   const onPinned = tab === "pinned" && !statusView
   const pinnedHadRows = useRef(false)
   const pinnedEmptiedHere = onPinned && pinnedHadRows.current
   useEffect(() => {
     pinnedHadRows.current = onPinned && lists.pinned.length > 0
+    if (pinnedHadRows.current) forgoPinnedEntrance()
   })
 
   // A ROW ARRIVING, MOVING OR CHANGING HEIGHT ABOVE THE READER NEVER MOVES THEM (lib/readerPin). A thread
