@@ -39,6 +39,11 @@ test("with the keyboard up, the phone's new-thread page cancels a drag that can 
     await page.goto(`${baseUrl}/dispatch-composer-profile-fixture.html?phone`, { waitUntil: "networkidle0" })
     const prompt = "[data-phone-new-thread] textarea"
     await page.waitForSelector(prompt)
+    // The page slides up as it opens (lib/sheetMotion.tsx): every drag below is on a page at rest.
+    await page.waitForFunction(() => {
+      const dialog = document.querySelector("[data-sheet-phase]:has([data-phone-new-thread])")
+      return dialog?.getAttribute("data-sheet-phase") === "open" && dialog.getAnimations().length === 0
+    })
     const keyboard = async (up: boolean) => {
       await page.evaluate((up) => {
         (window as unknown as { keyboard: boolean }).keyboard = up

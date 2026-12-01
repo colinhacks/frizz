@@ -1,4 +1,5 @@
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, forwardRef } from "react"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -538,7 +539,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         />
         </TranscriptOverlayContext.Provider>
       </div>
-      {phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}
+      <SheetPresence>{phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}</SheetPresence>
     </div>
     </PhoneQuestionsContext.Provider>
     </ThreadSurface>
@@ -4985,9 +4986,11 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   return (
     <div data-frizz-msg={m.sourceId} data-commentable="" className="flex flex-col text-[13px] min-w-0">
       {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
-      {answerSheetOpen && answering && askBlocks.length > 0 ? (
-        <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
-      ) : null}
+      <SheetPresence>
+        {answerSheetOpen && answering && askBlocks.length > 0 ? (
+          <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
+        ) : null}
+      </SheetPresence>
     </div>
   )
 }

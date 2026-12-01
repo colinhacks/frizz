@@ -22,6 +22,7 @@ import { FirstTaskView } from "./components/FirstTaskView.tsx"
 import { PaneLayout } from "./components/ThreadPane.tsx"
 import { setPaneFolded } from "./lib/threadPane.ts"
 import { NewThreadDialog } from "./components/NewThreadModal.tsx"
+import { SheetPresence } from "./lib/sheetMotion.tsx"
 import { GithubPickerModal } from "./components/GithubPickerModal.tsx"
 import { useGithubStatus } from "./components/GithubTrigger.tsx"
 import { SettingsDrawer } from "./components/SettingsDrawer.tsx"
@@ -372,7 +373,8 @@ export function App() {
           standalone `/thread/<slug>` page can mount the identical thing. See DrawerStack.tsx. */}
       <DrawerStack onEscapeAtRest={() => { if (store.paneSlug) setPaneFolded(false) }} />
       {snap.showSettings && <SettingsDrawer offerUpdate />}
-      {snap.showNewThread && <NewThreadDialog onClose={() => { store.showNewThread = false }} />}
+      {/* Held while a phone's page slides away (lib/sheetMotion.tsx). */}
+      <SheetPresence>{snap.showNewThread && <NewThreadDialog onClose={() => { store.showNewThread = false }} />}</SheetPresence>
       {snap.showGithubPicker && <GithubPickerModal onClose={closeGithubPicker} />}
       <CommandPalette />
       <ShortcutSheet />

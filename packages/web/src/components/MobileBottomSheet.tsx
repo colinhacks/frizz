@@ -1,7 +1,8 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
+import { useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 
 // THE PHONE'S BOTTOM SHEET, on Radix Dialog rather than a hand-rolled fixed div, for one reason that
@@ -13,7 +14,8 @@ import { Z_MODAL } from "../lib/layers.ts"
 //
 // Chrome follows the two phone sheets already in the app (MobileBoard's ⋯, MobileAnswerSheet): 14px top
 // radius, the 36×5 grab bar, `bg-panel`, the strong top rule, the upward shadow, `bg-scrim-50`. It slides
-// up and fades its scrim in, as they do; it leaves at once, as they do.
+// up and fades its scrim in, and slides back down when its owner closes it inside <SheetPresence>; a
+// swipe down closes it too (lib/sheetMotion.tsx).
 //
 // `onRequestClose` is every dismissal the sheet itself sees — a scrim tap and Escape. It does not close
 // anything by itself: the caller decides (the ⋯ sheet routes it through the browser history, so that
@@ -42,26 +44,31 @@ export function MobileBottomSheet({
   dataAttr?: string
   scrollKey: string
 }) {
-  const [shown, setShown] = useState(false)
-  const contentRef = useRef<HTMLDivElement>(null)
+  const { phase, onTransitionEnd } = useSheetPhase()
+  // Elements as state, for the swipe's listeners: Radix's portal mounts them a commit after this.
+  const [content, setContent] = useState<HTMLDivElement | null>(null)
+  const [scrim, setScrim] = useState<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const setContentEl = useCallback((el: HTMLDivElement | null) => {
+    contentRef.current = el
+    setContent(el)
+  }, [])
+  const requestCloseRef = useRef(onRequestClose)
+  requestCloseRef.current = onRequestClose
+  useSheetDrag(content, scrim, () => requestCloseRef.current())
   const scrollerRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (scrollerRef.current) scrollerRef.current.scrollTop = 0
   }, [scrollKey])
-  // Slide up on the next frame — mounting already-open would skip the transition and read as a jump cut.
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setShown(true))
-    return () => cancelAnimationFrame(raf)
-  }, [])
   const dataProps = dataAttr ? { [dataAttr]: "" } : {}
   return (
     <RadixDialog.Root open onOpenChange={(open) => { if (!open) onRequestClose() }}>
       <RadixDialog.Portal>
-        <RadixDialog.Overlay
-          className={`fixed inset-0 ${Z_MODAL} bg-scrim-50 transition-opacity duration-200 motion-reduce:transition-none ${shown ? "opacity-100" : "opacity-0"}`}
-        />
+        <RadixDialog.Overlay ref={setScrim} data-sheet-phase={phase} className={`phone-sheet-scrim fixed inset-0 ${Z_MODAL} bg-scrim-50`} />
         <RadixDialog.Content
-          ref={contentRef}
+          ref={setContentEl}
+          data-sheet-phase={phase}
+          onTransitionEnd={onTransitionEnd}
           {...dataProps}
           aria-describedby={undefined}
           // Focus the sheet itself, not its first row: a row wearing focus on open reads as selected.
@@ -71,9 +78,7 @@ export function MobileBottomSheet({
           }}
           // Close THIS layer and stop there: the thread under it must not also unwind on one keystroke.
           onEscapeKeyDown={handleDialogEscape}
-          className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] pb-[calc(var(--sheet-gap)+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
-            shown ? "translate-y-0" : "translate-y-full"
-          } ${className}`}
+          className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] pb-[calc(var(--sheet-gap)+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none phone-sheet ${className}`}
         >
           <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
           <div aria-hidden className="mx-auto mt-[6px] mb-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />

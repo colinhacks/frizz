@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { ExternalLink, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { useBoard } from "../hooks.ts"
@@ -88,7 +89,7 @@ function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectC
   if (!actions) return null
   return (
     <>
-      {shown ? <ProjectSheet project={project} home={home} actions={actions} removal={removal} registerClose={registerClose} onClose={onClose} /> : null}
+      <SheetPresence>{shown ? <ProjectSheet project={project} home={home} actions={actions} removal={removal} registerClose={registerClose} onClose={onClose} /> : null}</SheetPresence>
       {actions.host}
     </>
   )
