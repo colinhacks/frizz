@@ -101,8 +101,6 @@ function light(p: PresetPalette): Record<string, string> {
     "--focus-ink-60": p.accent,
     "--focus-accent-40": p.accent,
     "--focus-accent-60": p.accent,
-    "--terminal-selection": `color-mix(in srgb, ${p.accent} 18%, transparent)`,
-    "--terminal-cursor-accent": p.bg,
   }
   for (let step = 5; step <= 95; step += 5) vars[`--frizz-muted-${step}`] = step <= 75 ? p.faint : p.muted
   return vars
