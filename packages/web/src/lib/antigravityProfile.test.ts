@@ -4,7 +4,7 @@ import type { AntigravityModels, DispatchPreferences } from "@frizz/shared"
 import { abbreviateGeminiModelLabel, antigravityProfileGroup, antigravitySelection, isAntigravityNativeModel } from "./antigravityProfile.ts"
 import { applyDispatchPreferenceUpdate, dispatchProfileGroups, dispatchProfileUpdate, dispatchProfileValue, resolveDispatchPreferences } from "./dispatchPreferences.ts"
 import { dispatchProfileError } from "./githubDispatch.ts"
-import { backendForModel } from "./options.ts"
+import { backendForModel, effortLabel } from "./options.ts"
 import {
   moveProfileGridSelection,
   profileGridActiveKey,
@@ -145,14 +145,14 @@ test("regular Gemini models sit in the effort grid while Orchestrator and third-
 
 test("native Gemini models read directly in the trigger with dim edition; fallback models keep the Antigravity prefix", () => {
   const group = antigravityProfileGroup({ models: ultra })
-  assert.deepEqual(profileGridDisplayParts([group], { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "high" }), { name: "Neon", edition: "4", effort: "high" })
-  assert.equal(profileGridDisplayLabel([group], { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "high" }), "Neon 4 › high")
+  assert.deepEqual(profileGridDisplayParts([group], { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "high" }), { name: "Neon", edition: "4", effort: "High" })
+  assert.equal(profileGridDisplayLabel([group], { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "high" }), "Neon 4 › High")
   assert.deepEqual(profileGridDisplayParts([group], { provider: "antigravity", model: "antigravity:", effort: "" }), { name: "Neon", edition: "4" })
   assert.equal(profileGridDisplayLabel([group], { provider: "antigravity", model: "antigravity:", effort: "" }), "Neon 4")
   // Orchestrator and third-party models keep "Antigravity" + dim model name so Antigravity's Claude is
   // never confused with Claude Code.
   assert.deepEqual(profileGridDisplayParts([group], { provider: "antigravity", model: "antigravity:gemini-pro-orchestrator-neon", effort: "" }), { name: "Antigravity", edition: "Orchestrator (Neon)" })
-  assert.equal(profileGridDisplayLabel([group], { provider: "antigravity", model: "antigravity:claude-opus-5-5", effort: "medium" }), "Antigravity Claude Opus 5.5 › medium")
+  assert.equal(profileGridDisplayLabel([group], { provider: "antigravity", model: "antigravity:claude-opus-5-5", effort: "medium" }), "Antigravity Claude Opus 5.5 › Medium")
   // Before the list arrives, bare antigravity: reads as Antigravity alone.
   assert.deepEqual(profileGridDisplayParts([antigravityProfileGroup({ loading: true, saved: { model: "antigravity:", effort: "" } })], { provider: "antigravity", model: "antigravity:", effort: "" }), { name: "Antigravity" })
 })
@@ -167,7 +167,7 @@ test("a saved profile the list does not have still reads as itself", () => {
   // Before the list arrives nothing is known either way, so no verdict.
   const early = antigravityProfileGroup({ loading: true, saved: { model: "antigravity:gemini-4-neon", effort: "xhigh" } })
   assert.equal(early.options.at(-1)!.label, "gemini-4-neon")
-  assert.equal(profileGridDisplayLabel([early], { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "xhigh" }), "gemini-4-neon › xhigh")
+  assert.equal(profileGridDisplayLabel([early], { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "xhigh" }), `gemini-4-neon › ${effortLabel("xhigh")}`)
   // While loading on another provider, no placeholder "Configured model" row clutters the spinner.
   const loadingOther = antigravityProfileGroup({ loading: true })
   assert.deepEqual(loadingOther.options, [])

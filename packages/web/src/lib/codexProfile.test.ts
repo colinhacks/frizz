@@ -53,7 +53,7 @@ test("codexProfileGroupFromModels keeps the latest version of each line in the g
   )
   assert.equal(
     profileGridDisplayLabel([group], { provider: "codex", model: "gpt-6-astra", effort: "high" }),
-    "GPT-6 Astra › high",
+    "GPT-6 Astra › High",
   )
 })
 
@@ -67,6 +67,19 @@ test("a catalogue with no superseded lines has no Other models row", () => {
   assert.deepEqual(group.options.map((o) => o.model), ["gpt-6.2-sol", "gpt-6.2-astra", "custom-model"])
   assert.equal(group.moreOptions, undefined)
   assert.equal(group.moreLabel, undefined)
+})
+
+test("one superseded version stays in the grid; two or more fold under Other models", () => {
+  const model = (slug: string): CodexModel => ({ slug, displayName: slug, defaultEffort: "medium", efforts: ["low", "medium", "high"] })
+  // The account that reported it: three models, one of them superseded (GPT-5.6 Luna). All three are listed.
+  const one = codexProfileGroupFromModels({ models: [model("gpt-6-luna"), model("gpt-5.6-terra"), model("gpt-5.6-luna")] })
+  assert.deepEqual(one.options.map((o) => o.model), ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"])
+  assert.equal(one.moreOptions, undefined)
+  assert.equal(one.moreLabel, undefined)
+  // Two superseded versions fold, however short the list.
+  const two = codexProfileGroupFromModels({ models: [model("gpt-6-luna"), model("gpt-5.6-luna"), model("gpt-5.5-luna")] })
+  assert.deepEqual(two.options.map((o) => o.model), ["gpt-6-luna"])
+  assert.deepEqual(two.moreOptions?.map((o) => o.model), ["gpt-5.6-luna", "gpt-5.5-luna"])
 })
 
 test("partitionCodexOptions preserves unversioned slugs in primary", () => {

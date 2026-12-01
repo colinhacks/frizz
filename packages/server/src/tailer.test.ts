@@ -3585,6 +3585,23 @@ test("tailer: a REGISTERED session_id's file is never foreign (registered rows w
   assert.deepEqual(t.foreignIds(), ["foreign-2"], "the registered session_id is excluded; only the unregistered file is foreign")
 })
 
+// A transcript Frizz dispatched names its own scratch directory in its first message, so it is Frizz's
+// with or without a row: deleting a project with its threads purges the rows and keeps the transcripts,
+// and every finished one came back as a "terminal" row when the folder was added again.
+test("tailer: a Frizz-dispatched transcript with no row is never foreign, and only its OWN scratch path counts", () => {
+  const h = harness()
+  h.clock.ms = FCLOCK
+  const { t } = foreignTailer(h)
+  const opening = (scratchId: string) => JSON.stringify({ type: "user", timestamp: "2026-07-01T11:00:00.000Z", message: { role: "user", content: [{ type: "text", text: `Your scratch directory is \`.frizz/threads/${scratchId}/\` — yours to use.` }] } })
+  const OWN = "0e28a367-6554-4590-b1e9-0eebb76086c8"
+  const TERMINAL = "11111111-2222-4333-8444-555555555555"
+  foreignFile(h.logDir, OWN, [opening(OWN), DONE], FRESH_MTIME)
+  // A terminal session that merely quotes some OTHER thread's scratch path is still the operator's own.
+  foreignFile(h.logDir, TERMINAL, [opening(OWN), DONE], FRESH_MTIME)
+  t.tick()
+  assert.deepEqual(t.foreignIds(), [TERMINAL])
+})
+
 // `firstUserText` is what NAMES an external session whose harness never named it, so it has to be the
 // turn the conversation opened on and it has to survive every later turn. `lastUserText` tracks the
 // newest turn for wake confirmation; if this drifted with it, a row's name would change every time the

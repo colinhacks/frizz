@@ -287,6 +287,10 @@
   --frizz-dismissed: #f07687; /* L 0.712 C 0.15 H 13 */
   --frizz-permission-edit: #a497ea; /* L 0.72 C 0.12 H 290 */
   --frizz-permission-plan: #44cee7; /* L 0.789 C 0.12 H 212 */
+  /* The phone's empty-queue aurora (QueueAurora.tsx), back ribbon to front. Dark adds them as light. */
+  --frizz-aurora-1: #3ddc97;
+  --frizz-aurora-2: #36b6c9;
+  --frizz-aurora-3: #8a6cf0;
   --frizz-danger-soft-80: color-mix(in oklab, var(--frizz-danger-soft) 80%, transparent);
   --frizz-danger-70: color-mix(in oklab, var(--frizz-danger) 70%, transparent);
   --frizz-danger-80: color-mix(in oklab, var(--frizz-danger) 80%, transparent);
@@ -469,6 +473,10 @@
   --frizz-dismissed: #cf222e;
   --frizz-permission-edit: #8250df;
   --frizz-permission-plan: #007782;
+  /* The aurora lays these over the page as mist, a shade deeper than dark's: added light vanishes on white. */
+  --frizz-aurora-1: #22a87a;
+  --frizz-aurora-2: #2c88be;
+  --frizz-aurora-3: #7a5ce0;
   --frizz-danger-soft-80: #a40e26;
   --frizz-danger-70: #b6232d;
   --frizz-danger-80: #b6232d;
@@ -647,6 +655,9 @@
     --frizz-dismissed: #cf222e;
     --frizz-permission-edit: #8250df;
     --frizz-permission-plan: #007782;
+    --frizz-aurora-1: #22a87a;
+    --frizz-aurora-2: #2c88be;
+    --frizz-aurora-3: #7a5ce0;
     --frizz-danger-soft-80: #a40e26;
     --frizz-danger-70: #b6232d;
     --frizz-danger-80: #b6232d;

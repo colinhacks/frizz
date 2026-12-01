@@ -217,6 +217,22 @@ test("the rail's Add a project, told there is no picker, opens the folder browse
       await page.keyboard.press("Escape")
       await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, { timeout: 5_000 })
     }
+    // Closed and opened again, it starts afresh: what was typed is gone, and the field is focused for the next
+    // search (2026-12-02).
+    const reopen = async () => {
+      await page.click(add)
+      await page.waitForSelector('[role="dialog"] input', { visible: true, timeout: 5_000 })
+    }
+    await reopen()
+    await page.type('[role="dialog"] input', "zzq")
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, { timeout: 5_000 })
+    await reopen()
+    assert.deepEqual(await page.$eval('[role="dialog"] input', (input) => {
+      const field = input as HTMLInputElement
+      return { value: field.value, focused: document.activeElement === field, caret: [field.selectionStart, field.selectionEnd] }
+    }), { value: "", focused: true, caret: [0, 0] }, "a close throws the search away")
+    await page.keyboard.press("Escape")
     assert.ok(asked.includes("projectPick"), "the click asked for the picker, and the page answered it")
     assert.deepEqual(errors, [], "no page errors")
   } finally {

@@ -21,7 +21,7 @@ import { dirname, join } from "node:path"
 // Only the file HEAD is read: the scratchpad sentinel appears in the FIRST user message (the very top of
 // the transcript), so the opening chunk is sufficient and bounds the per-file cost — critical since a
 // live transcript can be tens of MB.
-const HEAD_BYTES = 128 * 1024
+export const HEAD_BYTES = 128 * 1024
 // Never consider a transcript older than this — discovery is for a LIVE thread whose file drifted, and
 // scanning ancient logs only invites a false match. Generous vs. a real session's activity cadence.
 const DISCOVER_FRESH_MS = 24 * 60 * 60_000
@@ -46,8 +46,17 @@ export function sentinelFor(sessionId: string): string {
   return `threads/${sessionId}/`
 }
 
+// Whether a transcript is one Frizz dispatched, read from the transcript itself: its head names the
+// thread's own scratch directory (the sentinel above), which a session started anywhere else cannot,
+// since its id does not exist until it starts. The tailer's FOREIGN scan asks this so a Frizz thread
+// whose row is gone (a project deleted with its threads, then added again; a reset database) is not
+// taken for the operator's own terminal and brought back as a read-only row.
+export function headNamesOwnScratch(head: string, sessionId: string): boolean {
+  return head.includes(sentinelFor(sessionId))
+}
+
 // Read up to HEAD_BYTES from the top of a file as UTF-8. Any error → "" (caller treats as no-match).
-function readHead(path: string): string {
+export function readHead(path: string): string {
   let fd: number | undefined
   try {
     fd = openSync(path, "r")

@@ -5,7 +5,7 @@ import {
   type DispatchProfileSnapshot,
   type GithubBatchInput,
 } from "@frizz/shared"
-import { CLAUDE_MODELS, claudeEfforts } from "./options.ts"
+import { CLAUDE_MODELS, claudeEfforts, effortLabel } from "./options.ts"
 
 // Validate the picker's live model/effort pair immediately before the final mutation. A Codex cache
 // refresh can invalidate a model or effort while the picker is open; that must stop visibly (the
@@ -41,7 +41,7 @@ export function dispatchProfileError(
     // Per-model, so picking ultracode and then switching to a model that cannot honour it stops here
     // rather than dispatching a level that would be silently ignored.
     if (!claudeEfforts(profile.model).includes(profile.effort)) {
-      return `Reasoning level ${profile.effort} is not available for ${profile.model}`
+      return `Reasoning level ${effortLabel(profile.effort)} is not available for ${profile.model}`
     }
     return undefined
   }
@@ -49,7 +49,7 @@ export function dispatchProfileError(
   const model = codexModels.find((candidate) => candidate.slug === profile.model)
   if (!model) return `Codex model ${profile.model} is no longer available`
   if (!model.efforts.includes(profile.effort)) {
-    return `Reasoning level ${profile.effort} is not available for ${profile.model}`
+    return `Reasoning level ${effortLabel(profile.effort)} is not available for ${profile.model}`
   }
   return undefined
 }
