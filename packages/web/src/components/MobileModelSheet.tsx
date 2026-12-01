@@ -4,7 +4,6 @@ import { Check, ChevronDown, Loader2 } from "lucide-react"
 import {
   profileGridAllOptions,
   profileGridDisplayParts,
-  profileGridEffortLabel,
   profileGridListedMoreOptions,
   profileGridListedOptions,
   profileGridResolveSelection,
@@ -16,6 +15,7 @@ import {
   type ProfileGridOption,
   type ProfileGridSelection,
 } from "../lib/profileGrid.ts"
+import { effortLabel } from "../lib/options.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
@@ -373,7 +373,7 @@ export function MobileModelSheet({
                         on ? "border-fg bg-fg font-semibold text-bg" : "border-border-strong text-muted active:bg-hover"
                       }`}
                     >
-                      <span className="truncate">{profileGridEffortLabel(effort)}</span>
+                      <span className="truncate">{effortLabel(effort)}</span>
                     </button>
                   )
                 })}
@@ -425,7 +425,7 @@ function GroupMarks({ group }: { group: ProfileGridGroup }) {
 }
 
 /**
- * The phone's model chip ("Opus 5.5 · high ⌄") and the sheet behind it. Takes the grid selector's own
+ * The phone's model chip ("Opus 5.5 · High ⌄") and the sheet behind it. Takes the grid selector's own
  * props, so every surface that renders a ProfileGridSelector gets the phone picker from the same call.
  */
 export function PhoneProfileSelector({

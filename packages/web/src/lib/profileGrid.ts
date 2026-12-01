@@ -1,3 +1,4 @@
+import { effortLabel } from "./options.ts"
 import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "./promptControlTypography.ts"
 
 export interface ProfileGridOption {
@@ -91,15 +92,6 @@ export const PROFILE_GRID_CELL_CLASS = `profile-grid-cell relative flex h-6 curs
 // as wide as its label plus the cell's padding.
 export function profileGridTemplateColumns(columnCount: number): string {
   return `minmax(6rem, 7rem) repeat(${Math.max(0, columnCount)}, auto)`
-}
-
-// The product's own word for an effort level, as the picker's cells print it: "X-high" for xhigh, the
-// rest capitalised ("Low", "Ultracode"). Shared by the desktop grid and the phone's model sheet.
-export function profileGridEffortLabel(effort: string): string {
-  // "" is a model's own default level, which is what an OpenCode model runs on until a level is picked.
-  if (effort === "") return "Default"
-  if (effort === "xhigh") return "X-high"
-  return effort.charAt(0).toUpperCase() + effort.slice(1)
 }
 
 export type ProfileGridMoveKey = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Home" | "End"
@@ -268,6 +260,7 @@ export function profileGridMorePickEffort(
 export interface ProfileGridDisplayParts {
   name: string
   edition?: string
+  /** The effort as a person reads it ("High", "Xhigh"; effortLabel), never the stored value. */
   effort?: string
 }
 
@@ -287,19 +280,20 @@ export function profileGridDisplayParts(
   if (!selection?.model && !selection?.effort) return { name: placeholder }
   const option = groups.flatMap((group) => profileGridAllOptions(group)).find((candidate) => candidate.model === selection.model)
   if (!modelLabel && option?.triggerEdition) {
-    return { name: option.triggerLabel ?? option.label, edition: option.triggerEdition, ...(selection.effort ? { effort: selection.effort } : {}) }
+    return { name: option.triggerLabel ?? option.label, edition: option.triggerEdition, ...(selection.effort ? { effort: effortLabel(selection.effort) } : {}) }
   }
   const label = modelLabel ?? option?.triggerLabel ?? option?.label ?? selection.model ?? "Model unknown"
   const edition = modelLabel ? TRAILING_EDITION.exec(modelLabel)?.[1] : option?.edition
   const split = edition !== undefined && label.endsWith(` ${edition}`)
   // A Claude thread records its resolved model in the provider transcript but never the launch effort,
   // so a thread dispatched without an explicit effort (or an older/foreign session) has a known model
-  // and an unknown effort. Show the model alone in that case: a concrete effort is displayed verbatim
-  // when present, and no effort is ever inferred — but the profile never reads as a "legacy" state.
+  // and an unknown effort. Show the model alone in that case: a concrete effort is displayed (by its
+  // label, effortLabel) when present, and no effort is ever inferred — but the profile never reads as a
+  // "legacy" state.
   return {
     name: split ? label.slice(0, -(edition.length + 1)) : label,
     ...(split ? { edition } : {}),
-    ...(selection.effort ? { effort: selection.effort } : {}),
+    ...(selection.effort ? { effort: effortLabel(selection.effort) } : {}),
   }
 }
 

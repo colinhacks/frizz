@@ -18,6 +18,7 @@ import {
 import type { CodexHostDirective, CodexHostDirectiveValue } from "../lib/codexHostDirectives.ts"
 import { BLOCK_RADIUS } from "./TranscriptCard.tsx"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
+import { getThemePresetSnapshot, subscribeThemePreset } from "../lib/themePreset.ts"
 import { createMermaidRenderQueue } from "../lib/mermaidRenderQueue.ts"
 import { lazyModule } from "../lib/lazyModule.ts"
 
@@ -198,6 +199,8 @@ const mermaidRenderer = createMermaidRenderQueue(
 export function MermaidDiagram({ source }: { source: string }) {
   const reactId = useId()
   const { resolved } = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
+  // The palette preset recolors the variables mermaidColors() reads, so a new one redraws the diagram too.
+  const { applied: palette } = useSyncExternalStore(subscribeThemePreset, getThemePresetSnapshot, getThemePresetSnapshot)
   const [state, setState] = useState<{ html?: string; error?: string }>({})
   const generation = useRef(0)
   // Declared above the early returns (hook order) — a rendered diagram is a large SVG, and rebuilding
@@ -220,7 +223,7 @@ export function MermaidDiagram({ source }: { source: string }) {
         setState({ error: message.slice(0, 240) })
       })
     return () => { live = false }
-  }, [reactId, resolved, source])
+  }, [reactId, resolved, palette, source])
 
   if (state.error) {
     return (

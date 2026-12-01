@@ -18,6 +18,7 @@ import {
   type ProfileGridGroup,
 } from "./profileGrid.ts"
 import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "./promptControlTypography.ts"
+import { effortLabel } from "./options.ts"
 
 const groups: ProfileGridGroup[] = [
   {
@@ -57,18 +58,18 @@ test("profile grid resolves a radio value only to a complete supported pair", ()
 test("profile grid represents recovered, effort-unknown, retired, and pending labels honestly", () => {
   const current = { provider: "claude", model: "sonnet", effort: "high" }
   assert.equal(profileGridSelectionKnown(groups, current), true)
-  assert.equal(profileGridDisplayLabel(groups, current), "Sonnet › high")
+  assert.equal(profileGridDisplayLabel(groups, current), "Sonnet › High")
   assert.equal(profileGridSelectionKnown(groups, { provider: "claude", model: "retired", effort: "max" }), false)
-  assert.equal(profileGridDisplayLabel(groups, { model: "retired", effort: "max" }), "retired › max")
+  assert.equal(profileGridDisplayLabel(groups, { model: "retired", effort: "max" }), "retired › Max")
   assert.equal(
     profileGridDisplayLabel(groups, { model: "sonnet" }),
     "Sonnet",
     "a provider-observed model without a launch effort shows the model alone — never a 'Legacy profile' label",
   )
   assert.equal(profileGridDisplayLabel(groups, undefined, "Profile loading…"), "Profile loading…")
-  assert.equal(profileGridDisplayLabel(groups, { model: "gpt-5.6-sol", effort: "ultra" }, "Pending profile"), "GPT-5.6 Sol › ultra")
+  assert.equal(profileGridDisplayLabel(groups, { model: "gpt-5.6-sol", effort: "ultra" }, "Pending profile"), "GPT-5.6 Sol › Ultra")
   // A running thread names the edition its worker RUNS, not the one the row resolves to now.
-  assert.equal(profileGridDisplayLabel(groups, current, undefined, "Sonnet 4.6"), "Sonnet 4.6 › high")
+  assert.equal(profileGridDisplayLabel(groups, current, undefined, "Sonnet 4.6"), "Sonnet 4.6 › High")
 })
 
 test("profile grid keyboard movement follows rows and supported effort columns", () => {
@@ -184,13 +185,18 @@ test("profile grid movement treats the shared ceiling as one column", () => {
 test("the trigger splits the version off the model so it can be set in the edition ink", () => {
   const claude = [{ id: "claude", label: "Claude Code", options: [{ model: "opus", label: "Opus 5.5", edition: "5.5", efforts: ["high"] }] }]
   // The dispatch composer: the row's own edition.
-  assert.deepEqual(profileGridDisplayParts(claude, { model: "opus", effort: "high" }), { name: "Opus", edition: "5.5", effort: "high" })
+  assert.deepEqual(profileGridDisplayParts(claude, { model: "opus", effort: "high" }), { name: "Opus", edition: "5.5", effort: "High" })
   // A running thread: the edition its worker RUNS, read off the running label.
-  assert.deepEqual(profileGridDisplayParts(claude, { model: "opus", effort: "high" }, undefined, "Opus 5"), { name: "Opus", edition: "5", effort: "high" })
+  assert.deepEqual(profileGridDisplayParts(claude, { model: "opus", effort: "high" }, undefined, "Opus 5"), { name: "Opus", edition: "5", effort: "High" })
   // No edition (a codex row, the degraded family word) renders whole, never a guessed split.
-  assert.deepEqual(profileGridDisplayParts(groups, { model: "gpt-5.6-sol", effort: "ultra" }), { name: "GPT-5.6 Sol", effort: "ultra" })
+  assert.deepEqual(profileGridDisplayParts(groups, { model: "gpt-5.6-sol", effort: "ultra" }), { name: "GPT-5.6 Sol", effort: "Ultra" })
   assert.deepEqual(profileGridDisplayParts(claude, undefined, "Profile loading…"), { name: "Profile loading…" })
-  assert.equal(profileGridDisplayLabel(claude, { model: "opus", effort: "high" }, undefined, "Opus 5"), "Opus 5 › high")
+  assert.equal(profileGridDisplayLabel(claude, { model: "opus", effort: "high" }, undefined, "Opus 5"), "Opus 5 › High")
+
+  // The model chip prints the effort's LABEL (effortLabel), never the stored value "xhigh".
+  const xhigh = [{ id: "claude", label: "Claude Code", options: [{ model: "opus", label: "Opus 5.5", edition: "5.5", efforts: ["high", "xhigh"] }] }]
+  assert.deepEqual(profileGridDisplayParts(xhigh, { model: "opus", effort: "xhigh" }), { name: "Opus", edition: "5.5", effort: effortLabel("xhigh") })
+  assert.equal(profileGridDisplayLabel(xhigh, { model: "opus", effort: "xhigh" }), `Opus 5.5 › ${effortLabel("xhigh")}`)
 })
 
 test("a list is sectioned by provider in order of first appearance, and headed only when it spans several", () => {

@@ -22,6 +22,7 @@ import { GithubAccountField } from "./GithubAccountField.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
 import { SettingsField } from "./SettingsField.tsx"
+import { PalettePicker } from "./PalettePicker.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 
@@ -152,6 +153,9 @@ export function SettingsDrawer({ offerUpdate = false }: {
           {/* Browser appearance remains usable even while server settings are unavailable. */}
           <SettingsField label="Appearance" help={SETTINGS_HELP.appearance}>
             <AppearanceControl />
+          </SettingsField>
+          <SettingsField label="Palette" help={SETTINGS_HELP.palette}>
+            <PalettePicker />
           </SettingsField>
           {/* Client-only too (localStorage prefs proxy), so it does not wait for the draft either. Not in the
               phone's settings below: a phone's thread is narrower than the narrowest choice. */}
@@ -412,6 +416,11 @@ function MobileSettingsPage({
             <span className="min-w-0 flex-1 truncate">Theme</span>
             <MobileThemeSegments />
           </div>
+          {/* Its own block, not a row: four tiles need the page's width, so the label sits above them. */}
+          <div data-mobile-setting="palette" className="flex flex-col gap-2.5 border-b border-border/70 px-[18px] pb-3.5 pt-3 text-[15.5px] text-fg">
+            <span>Palette</span>
+            <PalettePicker touch />
+          </div>
           {/* This browser's own preference (lib/codeWrap.ts), and the phone is where it bites: at 393px a
               line of code holds about 36 characters, so most lines wrap, and until 2026-11-19 only the
               desktop drawer could turn that off. */}
@@ -525,6 +534,8 @@ export function MobileUpdateRow() {
           data-mobile-update-row
           disabled={control.busy || control.current || preparing !== undefined}
           aria-busy={control.busy || preparing !== undefined || undefined}
+          // As on the desktop button (RestartActionButton): the download ahead of the restart, told apart from the click in flight.
+          data-preparing={preparing ? "" : undefined}
           onClick={() => void control.run()}
           // Muted, not faded, when inert: opacity would fade the row's rule with its words.
           className={`${MOBILE_ROW} w-full text-left active:bg-hover disabled:text-muted`}
