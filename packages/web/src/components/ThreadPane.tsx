@@ -211,13 +211,13 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
         {/* A thread URL still settling draws its column already, loader and all (App.tsx lays the pane out
             before the board on such a landing): the board's arrival then puts the same slug in the pane, so
             the column is not remounted and its loader stays where it stood. */}
-        {shownSlug ? <PaneThread key={shownSlug} slug={shownSlug} folded={folded} wide={wide} threadPx={threadPx} /> : <PaneEmpty queue={queue} />}
+        {shownSlug ? <PaneThread key={shownSlug} slug={shownSlug} parked={slug === null} folded={folded} wide={wide} threadPx={threadPx} /> : <PaneEmpty queue={queue} />}
       </main>
     </div>
   )
 }
 
-function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: boolean; wide: boolean; threadPx: number }) {
+function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; parked: boolean; folded: boolean; wide: boolean; threadPx: number }) {
   const snap = useSnapshot(store)
   const { artifacts } = useSnapshot(paneProto)
   const split = usePaneSplit()
@@ -225,7 +225,12 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
   const thread = useThreadSnapshot(slug)
   // The row the snapshot already read, not a walk of the tracked board, which would make every board
   // delta pay to wrap the threads array (trackedThreadLookup.guard.test.ts); as ThreadSheet does.
-  const route = resolveThreadRoute(board, slug, () => thread)
+  const resolved = resolveThreadRoute(board, slug, () => thread)
+  // A slug still parked is not the pane's to call missing: store.resolveRoutedThread decides that, and keeps a
+  // Console key parked until its project's first keyframe (a merged board can be published on its deadline
+  // before then). Until it settles the column keeps its loader, and MissingThread, which starts relocating
+  // the page, never mounts for the frame before resolveRoutedThread's own navigation.
+  const route = parked && resolved.kind === "missing" ? ({ kind: "loading" } as const) : resolved
   const queryClient = useQueryClient()
   const threeColumns = wide && !folded
   // The rail has room beside the thread full screen (from the split width up, as on /full) and in the three
