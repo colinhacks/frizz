@@ -303,7 +303,9 @@ JavaScript and TypeScript files with `nub <file>`, package scripts with `nub run
 CLIs with `nubx <tool>`, tests with `nub run test` (one file: `nub run test <file>`), and installs
 with `nub install`. A bare `nub --test` runs whatever node's default patterns match instead of the
 suite's globs, and skips the suite's completeness guard. Nub transpiles TypeScript but does not
-typecheck it, so keep `tsc --noEmit` and project typecheck gates separate.
+typecheck it, so type-check with `nub run typecheck`, which runs TypeScript 7 (the root's
+`typescript7`) by path, cold every time. The root's `typescript` stays on 5.x only for the guard tests
+that import its JS API, so never run a bare `tsc`: the root's is 7 under pnpm and 5.9 under nub.
 
 # Agent completion invariant
 
