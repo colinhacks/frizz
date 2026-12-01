@@ -11,10 +11,21 @@ import { useEffect } from "react"
 //
 // So a single-finger drag that starts in an edge strip and moves inward, more across than down, is taken
 // out of the page's hands for its whole length: a window capture listener stops its touchmoves before any
-// document listener, the lock's included, sees them. Nothing on the page acts on an edge drag (the phone
-// board's row swipes run on pointer events, which this leaves alone), and the history the swipe pops is
-// what closes the thread (lib/router, lib/backDismiss), the same as the header's ←. A drag that starts in
-// the strip but heads up or down, or outward, is left to the page, which scrolls or locks it as before.
+// document listener, the lock's included, sees them. The history the swipe pops is what closes the thread
+// (lib/router, lib/backDismiss), the same as the header's ←. A drag that starts in the strip but heads up
+// or down, or outward, is left to the page, which scrolls or locks it as before.
+//
+// Every touchmove listener misses that drag, not only the lock's. Pointer events still arrive. Two
+// listeners are affected, and both can live without it: the transcript's `markTouchIntent`
+// (ChatView), which its touchstart already marks, and the keyboard pan guard (lib/touchPanGuard). Without
+// the guard, an edge drag with the keyboard up can pan the page, but only where Safari has no history to
+// swipe back to.
+//
+// AN ELEMENT THAT CLAIMS SIDEWAYS DRAGS KEEPS THEM. A drag that starts on an element whose `touch-action`
+// allows no horizontal pan (the lightbox's stage is `none`, and pages through pictures on pointer
+// events) said up front that every such drag is its own, and the lock's cancel is what kept Safari's
+// swipe off it. Passing that drag through made a swipe to the previous picture from the left strip
+// go Back and close the viewer instead, so it stays the page's.
 
 /** How far in from either edge a drag still counts as the browser's swipe: Safari starts it within about 20pt. */
 export const EDGE_PX = 24
@@ -27,13 +38,26 @@ export function isEdgeSwipe(x: number, width: number, dx: number, dy: number): b
   return false
 }
 
+/** Whether a computed `touch-action` keeps horizontal panning from the browser, claiming sideways drags for the element. Pure. */
+export function claimsSidewaysDrag(touchAction: string): boolean {
+  if (touchAction === "auto" || touchAction === "manipulation" || touchAction === "") return false
+  return !/\bpan-(x|left|right)\b/.test(touchAction)
+}
+
+function insideSidewaysClaim(target: EventTarget | null): boolean {
+  for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+    if (claimsSidewaysDrag(getComputedStyle(el).touchAction)) return true
+  }
+  return false
+}
+
 /** Mounted once, by PageHosts. */
 export function useEdgeSwipePassThrough(): void {
   useEffect(() => {
     let drag: { x: number; y: number; swipe: boolean | null } | null = null
     const onStart = (event: TouchEvent) => {
       const touch = event.touches.length === 1 ? event.touches[0] : undefined
-      drag = touch && (touch.clientX <= EDGE_PX || touch.clientX >= window.innerWidth - EDGE_PX)
+      drag = touch && (touch.clientX <= EDGE_PX || touch.clientX >= window.innerWidth - EDGE_PX) && !insideSidewaysClaim(event.target)
         ? { x: touch.clientX, y: touch.clientY, swipe: null }
         : null
     }
