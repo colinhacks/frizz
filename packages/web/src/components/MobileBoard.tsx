@@ -11,7 +11,7 @@ import { prefs } from "../lib/prefs.ts"
 import { sectionThreads, sessionIndicatorKind } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
-import { clearArchived, markArchived, useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
+import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
@@ -34,7 +34,7 @@ import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { canUpdateRestart } from "../api/restart.ts"
-import { settleCompletion } from "../lib/completionPins.ts"
+import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { Z_CHROME } from "../lib/layers.ts"
@@ -308,30 +308,9 @@ function MobileThreadRow({
             showToast(error instanceof Error ? error.message.slice(0, 100) : "Snooze failed")
           }
         }}
-        onDone={async () => {
-          // `completeThread`, NOT `markComplete`. The latter is the LEGACY `.frizz` doc path — it shells
-          // out to a thread-file update and 500s on a session thread that has no `.md` behind it, which
-          // is exactly what this swipe did on its first outing (verified: the wire call went out, came
-          // back 500, and the row stayed in the queue while the desktop's own button on the same thread
-          // succeeded). The desktop's check uses the session-first mutation; so does this now.
-          markArchived(t.id) // the same optimism the desktop's check runs on, so the row leaves the Queue at once
-          try {
-            const result = await rpc.completeThread({ slug: t.id, sessionId: t.sessionId ?? "", terminateLive: false })
-            if (result.needsConfirmation) {
-              // A turn is still executing, so finishing it is a decision with a dialog behind it. A
-              // swipe is not the place to answer that question — hand it back rather than guessing.
-              clearArchived(t.id)
-              showToast(result.hold?.cutOff
-                ? "Cut off mid-turn — open the thread to retry it, or to mark it done anyway"
-                : "Still running — open the thread to finish it")
-              return
-            }
-            settleCompletion("Marked as done", t) // keeps a pin, with "Unpin" on offer (lib/completionPins.ts)
-          } catch (error) {
-            clearArchived(t.id)
-            showToast(error instanceof Error ? error.message.slice(0, 100) : "Could not mark as done")
-          }
-        }}
+        // `completeThread`, NOT `markComplete` (the legacy doc path, which 500s on a session thread): the
+        // shared list completion, which the command palette's Done uses too (lib/mobileTriage.ts).
+        onDone={() => void markDoneFromList(t)}
       >
       <button
         data-mobile-thread-row={t.id}

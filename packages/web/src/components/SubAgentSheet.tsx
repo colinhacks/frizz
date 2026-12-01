@@ -193,7 +193,7 @@ export function SubAgentSheet({
   }
 
   const lifecycle = q.data?.stoppable
-    ? <DrawerStopCheck data-stop-subagent="" label="Stop sub-agent" stopping={stopping} onStop={stop} />
+    ? <DrawerStopCheck data-stop-subagent="" label="Stop sub-agent and everything it started" stopping={stopping} onStop={stop} />
     : q.data?.outcome
       ? <SubAgentOutcome outcome={q.data.outcome} startedAt={q.data.startedAt ?? startedAt} finishedAt={q.data.finishedAt} />
       : null

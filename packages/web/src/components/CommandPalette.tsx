@@ -13,6 +13,7 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 import { KeyHint } from "./Tooltip.tsx"
 import { projectHref, projectSlug } from "../lib/base-path.ts"
 import { railOrder } from "../lib/projectRail.ts"
+import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
@@ -126,10 +127,12 @@ export function CommandPalette() {
                   Open thread details
                 </Item>
                 <Item
-                  value={`mark complete done ${displayTitle(selected)}`}
-                  onSelect={() => run(() => rpc.markComplete({ slug: selected.id }).catch(() => {}))}
+                  value={`mark as done complete ${displayTitle(selected)}`}
+                  // The list completion the phone's swipe uses (lib/mobileTriage.ts): the legacy
+                  // `markComplete` this called did nothing on a session thread, and said nothing.
+                  onSelect={() => run(() => void markDoneFromList(selected))}
                 >
-                  Mark “{displayTitle(selected)}” complete
+                  Mark “{displayTitle(selected)}” as done
                 </Item>
                 <Item
                   value={`mark read ${displayTitle(selected)}`}
