@@ -46,6 +46,9 @@ test("every frame loop in the transcript goes through a claim on its scroller, o
 // claim. The full-screen hand-off and the tail opening started one until 2026-11-30.
 const LIBRARY_SCROLLS: { call: string; times: number; why: string }[] = [
   { call: "virtualizer.scrollToEnd(", times: 1, why: "\"Jump to latest\", as colinhacks/frizz#90 shipped it; its hold and tail-follow own the reader meanwhile (see there)" },
+  // A fixed offset, not a row: the loop writes it again only once the scroller is within 1px of it, then
+  // stops. And it is the one call that drops the corrections an iPhone saved up during a scroll.
+  { call: "virtualizer.scrollToOffset(", times: 3, why: "the phone header's jump to the top, and its hold against momentum (see jumpToTop)" },
 ]
 
 test("the transcript starts the virtualizer's own scroll loop only where it is listed", () => {
