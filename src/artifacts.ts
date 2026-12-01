@@ -1,6 +1,6 @@
 // Immutable web artifacts are deliberately tooling-owned. The stable control plane never watches
 // the Frizz checkout; ordinary stopped-then-fresh launches select or build and promote one digest.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   constants as fsConstants,
@@ -16,6 +16,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
   type Stats,
 } from "node:fs";
@@ -118,18 +119,29 @@ export interface StableArtifactPointer {
   updatedAt: string;
 }
 
+/**
+ * The steps of an artifact build, for a caller that draws them as a checklist (frizz-dev's update
+ * button). `typecheck`, `web` and `runtime` run at the same time; the others run alone.
+ */
+export type ArtifactBuildStep = "capture" | "typecheck" | "web" | "runtime" | "finalize";
+export type ArtifactBuildStepState = "live" | "done" | "failed";
+
 export interface EnsureStableArtifactOptions {
   /** Injectable for the launcher regression tests; production uses buildFrizzArtifact. */
-  build?: (sourceDir: string, root: string) => FrizzArtifact;
+  build?: (sourceDir: string, root: string) => FrizzArtifact | Promise<FrizzArtifact>;
   /** Human-facing lifecycle updates; callers retain control of rendering. */
   onProgress?: (message: string) => void;
+  /** Each build step as it starts and settles. Not called when an existing artifact is reused. */
+  onStep?: (step: ArtifactBuildStep, state: ArtifactBuildStepState) => void;
 }
 
 export interface BuildFrizzArtifactOptions {
   /** Human-facing lifecycle updates; successful build-tool output stays deliberately quiet. */
   onProgress?: (message: string) => void;
+  /** Each build step as it starts and settles. */
+  onStep?: (step: ArtifactBuildStep, state: ArtifactBuildStepState) => void;
   /** Injectable command boundary for artifact-order regression tests. */
-  runCommand?: (args: string[], source: string) => void;
+  runCommand?: (args: string[], source: string) => void | Promise<void>;
 }
 
 /**
@@ -537,6 +549,13 @@ function pidIsAlive(pid: number): boolean {
   }
 }
 
+/**
+ * The snapshots a build in THIS process is still working in. The build has been asynchronous since
+ * 2026-11-30, so one of this process's own snapshots is no longer necessarily a leftover: a second
+ * build starting while the first runs would otherwise delete the tree its type-check is reading.
+ */
+const liveSourceSnapshots = new Set<string>();
+
 /** Remove only snapshots whose creating process is gone (or impossibly old). */
 function reapInterruptedSourceSnapshots(root: string): void {
   const now = Date.now();
@@ -544,6 +563,7 @@ function reapInterruptedSourceSnapshots(root: string): void {
     const match = /^\.source-snapshot-(\d+)-[a-f0-9-]+$/.exec(name);
     if (!match) continue;
     const path = join(root, name);
+    if (liveSourceSnapshots.has(path)) continue;
     const pid = Number(match[1]);
     let expired = false;
     try {
@@ -814,22 +834,130 @@ function commandFailureOutput(error: unknown): string {
     .slice(-4_000);
 }
 
-function runArtifactCommand(args: string[], source: string): void {
-  try {
-    // Nub owns the build execution so both Vite/Rolldown and esbuild run through the same Node 26
-    // loader contract as the source launcher. Successful tool chatter stays hidden behind the
-    // launcher progress UI, while failures retain their useful trailing output.
-    execFileSync("nub", ["--cwd", source, ...args], {
+// ASYNCHRONOUS, NOT execFileSync (2026-11-30). frizz-dev's Update & Restart builds inside the
+// supervisor process, and that process is also the proxy every page, socket and status poll goes
+// through. A synchronous build held its event loop for the whole build (23s and 28s in two updates,
+// measured from the launcher log), so the board could not load a thing and could not say what the
+// update was doing. That is why it had to sit behind a blocking overlay.
+//
+// The same change means a stop can now arrive MID-BUILD and exit the process, where execFileSync
+// made the stop wait for the build. Nothing else would end the build's commands then: each is its
+// own process, and a stop sent to the launcher alone (rather than a terminal's ctrl-c to its whole
+// group) would leave them running into a snapshot nobody will read. So the process takes them down
+// as it exits. nub passes the SIGTERM on to the program it runs (checked on nub 0.10.0).
+const liveArtifactCommands = new Set<ChildProcess>();
+let artifactCommandsReaped = false;
+
+function runArtifactCommand(args: string[], source: string): Promise<void> {
+  // Nub owns the build execution so both Vite/Rolldown and esbuild run through the same Node 26
+  // loader contract as the source launcher. Successful tool chatter stays hidden behind the
+  // launcher progress UI, while failures retain their useful trailing output.
+  const failed = (detail: string) =>
+    new Error(`Command failed: nub ${args.join(" ")} from ${source}${detail ? `\n${detail}` : ""}`);
+  if (!artifactCommandsReaped) {
+    artifactCommandsReaped = true;
+    process.once("exit", () => {
+      for (const child of liveArtifactCommands) child.kill("SIGTERM");
+    });
+  }
+  return new Promise((resolveRun, reject) => {
+    const child = spawn("nub", ["--cwd", source, ...args], {
       cwd: source,
       stdio: ["ignore", "pipe", "pipe"],
     });
-  } catch (error) {
-    const detail = commandFailureOutput(error);
-    throw new Error(
-      `Command failed: nub ${args.join(" ")} from ${source}${
-        detail ? `\n${detail}` : ""
-      }`
-    );
+    liveArtifactCommands.add(child);
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    child.once("error", (error) => {
+      liveArtifactCommands.delete(child);
+      reject(failed(error.message));
+    });
+    child.once("close", (code, signal) => {
+      liveArtifactCommands.delete(child);
+      if (code === 0) return resolveRun();
+      const output = commandFailureOutput({ stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) });
+      reject(failed(output || (signal ? `stopped by ${signal}` : `exited with code ${code}`)));
+    });
+  });
+}
+
+// THE TYPE-CHECK'S STATE IS CARRIED FROM ONE BUILD TO THE NEXT (2026-11-30). A snapshot copies no
+// .tsbuildinfo, so every build type-checked the whole workspace cold: 18-27s, nearly all of an
+// update. The files go here after each type-check and into the next snapshot before it. Only a
+// previous SNAPSHOT's files work. A snapshot's node_modules point back into the checkout, so the
+// library paths a build-info records are relative to where the snapshot sits, and every snapshot
+// sits one level under the same root. The checkout's own .tsbuildinfo records different paths, and
+// tsc threw it away and checked everything again (22.1s against 19.2s cold, measured).
+//
+// EACH RESTORED FILE IS DATED 1970, and the build depends on it. `tsc -b` skips a project whose
+// build-info is newer than every input and than its tsconfig, without reading them. The snapshot's
+// files carry the time they were cloned, not the checkout's (APFS stamps a clone), and a build-info
+// copied in afterwards would be newer than all of them whatever they hold: every project would be
+// skipped, and a planted type error passed that way in 0.36s. Dated 1970, the build-info is older
+// than the tsconfig, so tsc always runs the incremental builder, which versions every source file by
+// a hash of its text and re-checks each one whose hash differs from the one recorded, with whatever
+// depends on it (TypeScript 5.9.3 `_tsc.js`: checkConfigFileUpToDateStatus,
+// setGetSourceFileAsHashVersioned, and the version comparison in createBuilderProgramState).
+// Measured in real snapshots: no change 2.3-5.5s, a packages/server edit 4.0s, a packages/shared
+// edit about as slow as a cold check (18-28s), since every project's program holds shared. A warm
+// build caught every error a cold one did, through edits to packages/shared, a .d.ts and a tsconfig,
+// deleted and renamed files, a branch rewound 40 commits, a type-check killed mid-run, and state
+// another checkout left (2026-11-30).
+const TYPECHECK_STATE_DIR = "typecheck-state";
+
+/** The workspace's .tsbuildinfo files under `dir`, relative to it: the root's, and each package's. */
+function typecheckStateFiles(dir: string): string[] {
+  const files: string[] = [];
+  const collect = (relativeDir: string) => {
+    let names: string[];
+    try {
+      names = readdirSync(join(dir, relativeDir));
+    } catch {
+      return;
+    }
+    for (const name of names) if (name.endsWith(".tsbuildinfo")) files.push(join(relativeDir, name));
+  };
+  collect("");
+  let packages: string[] = [];
+  try {
+    packages = readdirSync(join(dir, "packages"));
+  } catch {
+    // No packages directory: the root's file is all there is.
+  }
+  for (const name of packages) collect(join("packages", name));
+  return files;
+}
+
+/** Best effort: a build that finds nothing to restore type-checks cold, as it always did. */
+function restoreTypecheckState(root: string, source: string): void {
+  const state = join(root, TYPECHECK_STATE_DIR);
+  for (const file of typecheckStateFiles(state)) {
+    const target = join(source, file);
+    if (!existsSync(dirname(target))) continue;
+    try {
+      copyFileSync(join(state, file), target);
+      utimesSync(target, 0, 0);
+    } catch {
+      rmSync(target, { force: true });
+    }
+  }
+}
+
+/** Best effort, and each file replaced atomically, since two launchers can build at once. */
+function saveTypecheckState(root: string, source: string): void {
+  const state = join(root, TYPECHECK_STATE_DIR);
+  for (const file of typecheckStateFiles(source)) {
+    const target = join(state, file);
+    const staging = `${target}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      copyFileSync(join(source, file), staging);
+      renameSync(staging, target);
+    } catch {
+      rmSync(staging, { force: true });
+    }
   }
 }
 
@@ -1045,56 +1173,106 @@ export function publishFrizzArtifactStaging(
   return readFrizzArtifact(digest, root, { workerPluginClosure: false });
 }
 
-export function buildFrizzArtifact(
+export async function buildFrizzArtifact(
   sourceDir: string,
   root = defaultArtifactRoot(),
   options: BuildFrizzArtifactOptions = {}
-): FrizzArtifact {
+): Promise<FrizzArtifact> {
+  const step = options.onStep ?? (() => {});
   options.onProgress?.("Capturing current Frizz source");
-  const snapshot = captureFrizzSourceSnapshot(sourceDir, root);
+  step("capture", "live");
+  let snapshot: FrizzSourceSnapshot;
+  try {
+    snapshot = captureFrizzSourceSnapshot(sourceDir, root);
+  } catch (error) {
+    step("capture", "failed");
+    throw error;
+  }
+  liveSourceSnapshots.add(snapshot.dir);
   const source = snapshot.sourceDir;
   const workerPlugin = workerPluginSourceDir(source);
   const workerPluginBoardClosure = workerPluginBoardClosureSourceDir(source);
   const staging = join(root, `.staging-${process.pid}-${randomUUID()}`);
   const runCommand = options.runCommand ?? runArtifactCommand;
+  let finalizing = false;
+  /** One step, reported as it starts and as it settles. */
+  const run = async <T>(key: ArtifactBuildStep, work: () => T | Promise<T>): Promise<T> => {
+    step(key, "live");
+    try {
+      const result = await work();
+      step(key, "done");
+      return result;
+    } catch (error) {
+      step(key, "failed");
+      throw error;
+    }
+  };
   try {
     // First, and out of the SNAPSHOT: the worker-plugin closure is the snapshot's own opinion about
     // what its worker needs, so only the snapshot can hold both halves of the question at once. It runs
     // before the slow steps so a renamed hook costs a second rather than a web build.
     options.onProgress?.("Checking the captured worker-plugin closure");
-    runCommand([WORKER_PLUGIN_CLOSURE_SCRIPT, source], source);
+    try {
+      await runCommand([WORKER_PLUGIN_CLOSURE_SCRIPT, source], source);
+    } catch (error) {
+      step("capture", "failed");
+      throw error;
+    }
+    step("capture", "done");
     // Vite/Rolldown transpiles TypeScript but does not typecheck it. Validate the coherent captured
     // snapshot — not the mutable checkout before capture — so an intermediate edit with a missing
     // import can never become a valid immutable artifact and fail later as a browser global.
     // `typecheck:artifact` is `typecheck` less the web package's test files. None of them is in an
-    // artifact, a cold check of them adds 8s to every build (a snapshot carries no .tsbuildinfo), and
-    // a test another agent is halfway through editing should not refuse a restart. `typecheck` is
-    // the gate that covers them, before a change lands.
+    // artifact, a cold check of them adds 8s to every build, and a test another agent is halfway
+    // through editing should not refuse a restart. `typecheck` is the gate that covers them, before a
+    // change lands.
+    //
+    // The two bundles run AT THE SAME TIME as the type-check (2026-11-30), not after it: none of them
+    // reads what another writes, and the type-check was 21-27s of a 23-28s update. Waiting for all
+    // three before going on keeps the guarantee above. A failed type-check fails the build, and
+    // nothing reaches the artifact root until every step has passed. allSettled rather than all, so
+    // a failure never removes the staging directory under a bundler still writing into it.
+    mkdirSync(join(staging, "runtime", "src"), { recursive: true, mode: 0o700 });
+    restoreTypecheckState(root, source);
     options.onProgress?.("Type-checking captured Frizz source");
-    runCommand(["run", "typecheck:artifact"], source);
     options.onProgress?.("Building immutable artifact: web UI");
-    runCommand(["run", "--filter", "@frizz/web", "build"], source);
-    const webSource = join(source, "packages", "web", "dist");
-    if (!existsSync(webSource))
-      throw new Error("Frizz web build did not produce packages/web/dist");
-    mkdirSync(staging, { mode: 0o700 });
     // esbuild absorbs Frizz's CLI, server and workspace code into one Node 26 ESM entry. Only the
     // native loaders stay external; their complete host-specific closure lives in an immutable cell
     // below, never in the mutable source checkout or an enormous deploy tree. The detached daemons
     // are the one exception: frizz spawns them as their own node processes, so each is bundled as a
     // real file beside index.js and asserted below.
     options.onProgress?.("Building immutable artifact: bundled runtime");
-    mkdirSync(join(staging, "runtime", "src"), { recursive: true, mode: 0o700 });
-    runCommand(
-      [
-        "scripts/build-runtime.mjs",
-        join(staging, "runtime", "src", "index.js"),
-        ...DETACHED_DAEMON_ENTRIES,
-      ],
-      source
-    );
+    const settled = await Promise.allSettled([
+      run("typecheck", async () => {
+        try {
+          await runCommand(["run", "typecheck:artifact"], source);
+        } finally {
+          // A failed check's build-info is worth keeping too: it records which files had errors.
+          saveTypecheckState(root, source);
+        }
+      }),
+      run("web", () => runCommand(["run", "--filter", "@frizz/web", "build"], source)),
+      run("runtime", () =>
+        runCommand(
+          [
+            "scripts/build-runtime.mjs",
+            join(staging, "runtime", "src", "index.js"),
+            ...DETACHED_DAEMON_ENTRIES,
+          ],
+          source
+        )
+      ),
+    ]);
+    // The type-check's failure first: it names the cause when a bad import also breaks a bundle.
+    const failure = settled.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+    const webSource = join(source, "packages", "web", "dist");
+    if (!existsSync(webSource))
+      throw new Error("Frizz web build did not produce packages/web/dist");
     assertDetachedDaemonClosure(join(staging, "runtime", "src"));
     options.onProgress?.("Finalizing immutable artifact");
+    finalizing = true;
+    step("finalize", "live");
     const cell = ensureFrizzDependencyCell(source, root);
     symlinkSync(relative(join(staging, "runtime"), cell.modulesDir), join(staging, "runtime", "node_modules"), "dir");
     // dispatch.ts resolves four parents above the deployed server module, which lands at this
@@ -1110,7 +1288,7 @@ export function buildFrizzArtifact(
     });
     // Again, and on the tree that actually ships: the two cpSyncs above are what the closure describes,
     // and the snapshot's own list is the only one entitled to say whether they landed whole.
-    runCommand([WORKER_PLUGIN_CLOSURE_SCRIPT, join(staging, "runtime")], source);
+    await runCommand([WORKER_PLUGIN_CLOSURE_SCRIPT, join(staging, "runtime")], source);
     cpSync(webSource, join(staging, "web"), {
       recursive: true,
       preserveTimestamps: true,
@@ -1132,7 +1310,9 @@ export function buildFrizzArtifact(
       // Same digest means same source, so this is our own artifact under another builder's hand — and
       // the closure question belongs to that source either way. Same reason as the publish read-back.
       rmSync(staging, { recursive: true, force: true });
-      return readFrizzArtifact(digest, root, { workerPluginClosure: false });
+      const existing = readFrizzArtifact(digest, root, { workerPluginClosure: false });
+      step("finalize", "done");
+      return existing;
     }
     const manifest: FrizzArtifactManifest = {
       version: 2,
@@ -1152,11 +1332,15 @@ export function buildFrizzArtifact(
       `${JSON.stringify(manifest, null, 2)}\n`,
       { mode: 0o400 }
     );
-    return publishFrizzArtifactStaging(staging, digest, root);
+    const artifact = publishFrizzArtifactStaging(staging, digest, root);
+    step("finalize", "done");
+    return artifact;
   } catch (error) {
+    if (finalizing) step("finalize", "failed");
     rmSync(staging, { recursive: true, force: true });
     throw error;
   } finally {
+    liveSourceSnapshots.delete(snapshot.dir);
     rmSync(snapshot.dir, { recursive: true, force: true });
   }
 }
@@ -1387,12 +1571,12 @@ export function artifactMatchesCurrentSource(
  * only a verified artifact made from the checkout's current source closure. It reuses a global
  * candidate when possible, otherwise builds and atomically promotes a complete candidate.
  */
-export function ensureStableFrizzArtifact(
+export async function ensureStableFrizzArtifact(
   stateDir: string,
   sourceDir: string,
   root = defaultArtifactRoot(),
   options: EnsureStableArtifactOptions = {}
-): FrizzArtifact {
+): Promise<FrizzArtifact> {
   options.onProgress?.("Checking current workspace artifact");
   const source = currentSourceArtifactIdentity(sourceDir);
   const selected = readStableArtifact(stateDir, root);
@@ -1411,11 +1595,11 @@ export function ensureStableFrizzArtifact(
         options.onProgress?.("Reusing cached immutable artifact");
         return reusable;
       })()
-    : (() => {
+    : await (() => {
         options.onProgress?.("No matching artifact found; building immutable artifact");
         return options.build
           ? options.build(sourceDir, root)
-          : buildFrizzArtifact(sourceDir, root, { onProgress: options.onProgress });
+          : buildFrizzArtifact(sourceDir, root, { onProgress: options.onProgress, onStep: options.onStep });
       })();
   options.onProgress?.("Promoting verified immutable artifact");
   promoteFrizzArtifact(stateDir, artifact.digest, root);
@@ -1432,17 +1616,17 @@ export function ensureStableFrizzArtifact(
  * happily, and refusing to update THEN disables the one control that moves the instance past it.
  * promoteFrizzArtifact takes the same position on a broken previous pointer.
  */
-export function promoteCurrentSourceArtifact(
+export async function promoteCurrentSourceArtifact(
   stateDir: string,
   sourceDir: string,
   root = defaultArtifactRoot(),
   options: EnsureStableArtifactOptions = {}
-): { candidate: FrizzArtifact; previous: FrizzArtifact | undefined } {
+): Promise<{ candidate: FrizzArtifact; previous: FrizzArtifact | undefined }> {
   const previous = readStableArtifact(stateDir, root) ?? undefined;
   options.onProgress?.("Building immutable artifact from current source");
-  const candidate = options.build
+  const candidate = await (options.build
     ? options.build(sourceDir, root)
-    : buildFrizzArtifact(sourceDir, root, { onProgress: options.onProgress });
+    : buildFrizzArtifact(sourceDir, root, { onProgress: options.onProgress, onStep: options.onStep }));
   options.onProgress?.("Promoting verified immutable artifact");
   promoteFrizzArtifact(stateDir, candidate.digest, root);
   return { candidate, previous };
