@@ -3,7 +3,7 @@ import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlertTriangle, ArrowDown, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -42,7 +42,7 @@ import { AnswersCard } from "./AnswersCard.tsx"
 import { StepsReportCard } from "./AwaitingSteps.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
 import { usePromptBoxSends } from "../lib/sendScope.tsx"
-import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, type SurfaceExit } from "../lib/threadContexts.ts"
+import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, TranscriptOverlayContext, type SurfaceExit } from "../lib/threadContexts.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
 import { ThreadSurface, useThreadMessages, useThreadSurface, useThreadTranscript, type ThreadTranscript } from "./ThreadSurface.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
@@ -57,6 +57,10 @@ import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
 import { pressSendNow, sendNowStep, useDeliverQueuedNowSupported, useSendNowPending, useThreadCanSteer } from "../lib/deliverQueuedNow.ts"
+import { isTouchPrimary, useTouchPrimary } from "../lib/touch.ts"
+import { QueuedMessageSheet } from "./QueuedMessageSheet.tsx"
+import { PresenceFrame } from "./ui/PresenceFrame.tsx"
+import { usePresence } from "../lib/presence.ts"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
@@ -491,11 +495,12 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
       </div>
       {/* Floating-affordance layer, pinned to the bottom-right of the scroll VIEWPORT. It is a
           sibling of the scroller, so nothing here moves when the transcript scrolls; the layer
-          itself is click-through and only its children take pointer events. */}
+          itself is click-through and only its children take pointer events. A column, so the phone's
+          Comment bar (TranscriptOverlayContext) runs the width under "Jump to latest" when both show. */}
       <div
         ref={setJumpOverlay}
         data-transcript-overlay
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-end p-4 [&>*]:pointer-events-auto"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-end gap-2 p-4 [&>*]:pointer-events-auto"
       />
       </div>
       {/* This entire footer is deliberately non-scrolling: transcript history alone overflows. */}
@@ -508,6 +513,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           sit under this and carried it, until the footer went on 2026-10-05. Not on a phone: its bar
           (Composer's phone layout) pads itself for the inset and the keyboard together. */}
       <div data-thread-chat-footer className={`z-10 shrink-0 border-t border-border/60 bg-panel ${phone ? "" : "pb-[env(safe-area-inset-bottom)]"}`}>
+        <TranscriptOverlayContext.Provider value={jumpOverlay}>
         <ThreadActionBar
           slug={slug}
           // THE LIVE OPS AS ONE LINE OF COUNTS over the prompt box, their rows one hover away
@@ -530,6 +536,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           // (and its rail's Goal) under the desktop header — which /full keeps at every width.
           phoneChrome={phone}
         />
+        </TranscriptOverlayContext.Provider>
       </div>
       {phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}
     </div>
@@ -2599,29 +2606,40 @@ function VirtualizedThreadTranscript({
 // recomputing a content-space `top` every render — which meant it drifted with the content on every
 // scroll and snapped back a frame later.)
 function JumpToLatest({ overlay, hidden, onJump, onWheel }: { overlay: HTMLElement | null; hidden: boolean; onJump: () => void; onWheel: (event: WheelEvent) => void }) {
-  // Not React's `onWheel`, which listens passively: the pill's must keep the wheel from the page.
+  // Not React's `onWheel`, which listens passively: the button's must keep the wheel from the page.
   const wheelTarget = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return
     button.addEventListener("wheel", onWheel, { passive: false })
     return () => button.removeEventListener("wheel", onWheel)
   }, [onWheel])
-  if (!overlay || hidden) return null
-  return createPortal(
-    <button
-      ref={wheelTarget}
-      type="button"
-      data-jump-to-latest
-      onClick={onJump}
-      // A finger's size on a touch screen: 36px tall at 13px where the desktop pill is 31 at 11 (measured
-      // 2026-11-19 at 393px: a 44x28 hit, floating over text the reader is trying to scroll past).
-      className="flex items-center gap-1.5 rounded-full border border-border-strong bg-elevated px-3 py-1.5 text-[11px] font-medium text-fg shadow-lg shadow-shadow-ink/30 hover:bg-panel-2 pointer-coarse:min-h-9 pointer-coarse:px-3.5 pointer-coarse:text-[13px] pointer-coarse:active:bg-panel-2"
-    >
-      {/* Lifted half a pixel at the touch size: centred as a box the 14px arrow's ink read 0.5px below
-          the 13px label's cap band (ink-align, 2026-11-19). */}
-      <ArrowDown size={12} className="pointer-coarse:size-[14px] pointer-coarse:-translate-y-[0.5px]" />
-      Jump to latest
-    </button>,
-    overlay,
+  // It rises in and sinks out (ui/PresenceFrame) rather than popping, and stays drawn while it leaves.
+  // `data-jump-to-latest` marks it only while it is showing, so "is it there?" — which every tail-follow
+  // check and e2e asks — reads false the moment the reader reaches the tail, not when the fade ends.
+  const presence = usePresence(hidden ? [] : ["jump"], (key) => key)
+  if (!overlay) return null
+  return (
+    <>
+      {presence.entries.map(({ key, phase }) => createPortal(
+        <PresenceFrame key={key} phase={phase} onSettled={() => presence.settle(key)}>
+          <button
+            ref={wheelTarget}
+            type="button"
+            {...(phase === "leaving" ? {} : { "data-jump-to-latest": "" })}
+            onClick={onJump}
+            // A finger's size on a touch screen: 36px tall at 13px where the desktop pill is 31 at 11 (measured
+            // 2026-11-19 at 393px: a 44x28 hit, floating over text the reader is trying to scroll past).
+            className="flex items-center gap-1.5 rounded-full border border-border-strong bg-elevated px-3 py-1.5 text-[11px] font-medium text-fg shadow-lg shadow-shadow-ink/30 hover:bg-panel-2 pointer-coarse:min-h-9 pointer-coarse:px-3.5 pointer-coarse:text-[13px] pointer-coarse:active:bg-panel-2"
+          >
+            {/* Lifted half a pixel at the touch size: centred as a box the 14px arrow's ink read 0.5px below
+                the 13px label's cap band (ink-align, 2026-11-19). */}
+            <ArrowDown size={12} className="pointer-coarse:size-[14px] pointer-coarse:-translate-y-[0.5px]" />
+            Jump to latest
+          </button>
+        </PresenceFrame>,
+        overlay,
+        key,
+      ))}
+    </>
   )
 }
 
@@ -4335,6 +4353,10 @@ function FailedSendRow({ deliveryId, text, rawText, error }: { deliveryId: strin
 // ("the transition time needs to be much faster" than the 150ms default). The cap is `.send-now-key`
 // (styles.css).
 //
+// A TOUCH SCREEN HAS NO ⌘⏎ AND NO CURSOR (2026-12-01). There the cap gives way to the ↑ the line wore
+// before it, and the line becomes a 36px outline pill whose hit halo reaches 44px, under `pointer-coarse`,
+// the query every touch size in the app is under (lib/touch.ts). The words and the place are the same.
+//
 // It carries its own leading spacer and draws nothing when there is nothing it can do, so a surface
 // mounts it under its queued tail unconditionally.
 export function QueuedSendNow() {
@@ -4343,6 +4365,7 @@ export function QueuedSendNow() {
   const interruptible = useDeliverQueuedNowSupported(slug)
   const steerable = useThreadCanSteer(slug)
   const pending = useSendNowPending(slug)
+  const touch = useTouchPrimary()
   if (!slug || !run) return null
   const step = sendNowStep(run, interruptible, steerable)
   if (!step) {
@@ -4369,22 +4392,27 @@ export function QueuedSendNow() {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => pressSendNow(slug, run)}
           disabled={pending}
-          aria-keyshortcuts="Meta+Enter Control+Enter"
+          aria-keyshortcuts={touch ? undefined : "Meta+Enter Control+Enter"}
           title={`${step === "release"
             ? releaseTitle
-            : "Send now — the worker reads the queue immediately, and a command it is running carries on in the background"} (⌘⏎)`}
+            : "Send now — the worker reads the queue immediately, and a command it is running carries on in the background"}${touch ? "" : " (⌘⏎)"}`}
           // THE HAND REACHES PAST THE INK. The button's box is its ink edge to edge — the keycap's left
           // border to the end of "now", on a 16px line of 11.5px words — so a pointer a hair off either
           // end read as the plain arrow (maintainer 2026-10-20: "Send now isn't cursor-pointer"). The
           // `before:` box is an invisible hit halo, 8px either side and 4px above and below (the run's
           // 6px pitch still separates it from the last bubble), and as a positioned pseudo-element it
           // moves nothing. The pointer is declared here as well as by the global button rule.
-          className="relative flex cursor-pointer items-baseline outline-none transition-colors duration-50 before:absolute before:-inset-x-2 before:-inset-y-1 before:content-[''] hover:text-fg focus-visible:text-fg disabled:cursor-default disabled:opacity-50"
+          className="relative flex cursor-pointer items-baseline outline-none transition-colors duration-50 before:absolute before:-inset-x-2 before:-inset-y-1 before:content-[''] hover:text-fg focus-visible:text-fg disabled:cursor-default disabled:opacity-50 pointer-coarse:h-9 pointer-coarse:items-center pointer-coarse:rounded-full pointer-coarse:border pointer-coarse:border-border-strong pointer-coarse:bg-panel pointer-coarse:px-3.5 pointer-coarse:text-[14px] pointer-coarse:font-medium pointer-coarse:leading-none pointer-coarse:text-fg pointer-coarse:before:-inset-x-0.5 pointer-coarse:active:bg-panel-2"
         >
           {pending ? (
             // The spinner takes the cap's place while the press is in flight, at the arrow's old 1em size
             // and cap-band lift, and the words keep their place.
-            <Loader2 aria-hidden className="mr-1 size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] animate-spin" strokeWidth={2.4} />
+            <Loader2 aria-hidden className="mr-1 size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] animate-spin pointer-coarse:-ml-0.5 pointer-coarse:mr-1 pointer-coarse:translate-y-0 pointer-coarse:self-center" strokeWidth={2.4} />
+          ) : touch ? (
+            // Inside the pill's own 14px padding the arrow's ink stood 17.3px from the left border and the
+            // words' 14.4px from the right, 9.2px apart (ink-gaps --touch, dsf 4): 2px in, 2px closer. Its
+            // ink sat 0.44px below the words' cap band (ink-align, sans, dark and light, 2026-12-01).
+            <ArrowUp aria-hidden className="-ml-0.5 mr-1 size-[1.07em] shrink-0 -translate-y-[0.5px]" strokeWidth={2.2} />
           ) : (
             // An INLINE <kbd> in a plain wrapper: a flex item is blockified, and a block ignores the
             // vertical-align that sets the cap on the words' cap band.
@@ -4392,7 +4420,7 @@ export function QueuedSendNow() {
               <kbd className="send-now-key">⌘⏎</kbd>
             </span>
           )}
-          <span className="underline decoration-border underline-offset-2">Send now</span>
+          <span className="underline decoration-border underline-offset-2 pointer-coarse:no-underline">Send now</span>
         </button>
       </div>
     </>
@@ -4446,6 +4474,11 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
   // A HELD message (sent to the queue) is Frizz's alone to hand back, on every backend: no provider
   // has it.
   const unqueueable = Boolean(queued && deliveryId && unqueueSlug && (unqueueSupported || held))
+  // On a touch screen the tap asks first (QueuedMessageSheet): a finger has no hover lift to warn that it
+  // takes the message back.
+  const [actionsOpen, setActionsOpen] = useState(false)
+  const bubbleRef = useRef<HTMLDivElement>(null)
+  const takeBack = (from: HTMLElement | null) => unqueue({ deliveryId: deliveryId!, text, rawText: rawText ?? text, from })
   // The other half of what can be done to a message that hasn't been read yet — stop waiting for it —
   // is the queue's, not this bubble's: one Send now under the whole run (QueuedSendNow).
   // The composer parks attached files in the draft as TRAILING standalone absolute-path lines
@@ -4480,13 +4513,17 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
             "data-unqueue": deliveryId,
             "aria-label": "Unqueue this message and put it back in the prompt box",
             title: unqueuePending ? "Taking it back…" : undefined,
-            onClick: (e: ReactMouseEvent<HTMLDivElement>) => unqueue({ deliveryId: deliveryId!, text, rawText: rawText ?? text, from: e.currentTarget }),
+            onClick: (e: ReactMouseEvent<HTMLDivElement>) => {
+              if (isTouchPrimary()) setActionsOpen(true)
+              else takeBack(e.currentTarget)
+            },
             onKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => {
               if (e.key !== "Enter" && e.key !== " ") return
               e.preventDefault()
-              unqueue({ deliveryId: deliveryId!, text, rawText: rawText ?? text, from: e.currentTarget })
+              takeBack(e.currentTarget)
             },
           } : {})}
+          ref={bubbleRef}
           // A retractable bubble LIFTS to FULL opacity under the pointer — so the one message in the
           // transcript that is still yours to change says so on hover instead of needing a permanent
           // control that would clutter every send. Opacity alone carries it, because opacity is already
@@ -4543,6 +4580,12 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
           row below it, the same layout shift that got the old permanent "queued" tag deleted. */}
       {unqueueable && unqueuePending && (
         <div aria-hidden className="h-0 overflow-visible text-[11px] text-muted">Taking it back…</div>
+      )}
+      {/* Gated on `unqueueable` too: a message that stops being take-back-able while its sheet is up takes the
+          sheet with it, rather than leaving an action that can only fail. (Delivery itself remounts the
+          bubble out of the queued group, which closes the sheet anyway.) */}
+      {actionsOpen && unqueueable && unqueueSlug && (
+        <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
       )}
     </div>
   )

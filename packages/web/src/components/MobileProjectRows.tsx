@@ -177,7 +177,7 @@ function usePaneSwap(pane: Pane): { current: Pane; leaving: Pane | null; arrivin
 
 /**
  * One project's row. A long-press opens the project's sheet (MobileProjectActionsSheet): its icon, its
- * name, deleting it — what the desktop keeps in the project's dropdown.
+ * name, removing it — what the desktop keeps in the project's dropdown.
  */
 function ProjectRow({ project, home, counts, current, onClick, onLongPress }: {
   project: ProjectCard

@@ -1023,6 +1023,10 @@ test("scanForeignRollouts: this project's own human-started rollouts, and nothin
   write(OTHER_PROJECT, { cwd: "/work/other", thread_source: "user" })
   write(STALE, { cwd: "/work/app", thread_source: "user" }, 48 * 3600_000)
   write(DISPATCHED, { cwd: "/work/app", thread_source: "user" })
+  // Frizz's own app-server wrote this one, and its row is gone (a project deleted with its threads, then
+  // added again): `exclude` no longer names it, and it must still not come back as a terminal's.
+  const ORPHANED = "77777777-7777-4777-8777-777777777777"
+  write(ORPHANED, { cwd: "/work/app", thread_source: "user", originator: "frizz" })
 
   try {
     const found = scanForeignRollouts({
