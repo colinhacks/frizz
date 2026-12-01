@@ -19,6 +19,7 @@ import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
+import { phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { projectDisplayName } from "../lib/projectName.ts"
@@ -110,14 +111,13 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 
 type Tab = "queue" | "working" | "pinned" | "projects"
 
-// THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT. A thread's full-screen page replaces the board, and Back from
-// it mounts a new one: without this it came back on the Queue whatever tab it had left. Per scope, so
-// picking another project in the Projects tab opens that project's Queue, and a reload opens the Queue.
-let keptTab: { scope: PhoneScope; tab: Tab } | null = null
-// And by history entry (react-router's location key), which Back returns: Back from the board the Projects
-// tab opened comes back on the Projects tab it was picked from, where the one kept tab above, already the
-// new project's, gave the Queue.
-const tabByEntry = new Map<string, Tab>()
+// THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT, AND A RELOAD. A thread's full-screen page replaces the board,
+// and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. Kept
+// per scope, so picking another project in the Projects tab opens that project's Queue, and per history
+// entry, so Back from the board the Projects tab opened comes back on the Projects tab it was picked from.
+// In sessionStorage, so a reload on a thread opened from the Working tab still has Working under it
+// (lib/phoneTabMemory.ts).
+const tabMemory = phoneTabMemory<Tab>(["queue", "working", "pinned", "projects"])
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
@@ -533,13 +533,8 @@ export function MobileBoard() {
     if (scope) rememberPhoneScope(scope)
   }, [scope])
   const { key: entryKey } = useLocation()
-  const [tab, setTabState] = useState<Tab>(() => tabByEntry.get(entryKey) ?? (keptTab && keptTab.scope === scope ? keptTab.tab : "queue"))
-  useEffect(() => {
-    if (scope) keptTab = { scope, tab }
-    tabByEntry.delete(entryKey)
-    tabByEntry.set(entryKey, tab)
-    if (tabByEntry.size > 100) tabByEntry.delete(tabByEntry.keys().next().value as string)
-  }, [scope, tab, entryKey])
+  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, scope) ?? "queue")
+  useEffect(() => tabMemory.remember(entryKey, scope, tab), [scope, tab, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
