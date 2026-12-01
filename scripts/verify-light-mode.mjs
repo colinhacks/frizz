@@ -116,10 +116,10 @@ try {
         check(`${palette} ${font} Appearance ink alignment`, await measureAppearanceInk(page))
         result[`${palette}-${font}-settings-contrast`] = await measureTextContrast(page)
         const before = `(async () => { document.documentElement.dataset.font = ${JSON.stringify(font)}; (await import('/src/lib/theme.ts')).setThemePreference(${JSON.stringify(palette)}); (await import('/src/store.ts')).store.showSettings = true; await new Promise(r => setTimeout(r, 600)); })()`
-        const ink = await promisify(execFile)("nub", [join(source, "scripts/ink-gaps.mjs"), stack.url, 'button[aria-label="Appearance"] > span,button[aria-label="Appearance"] > svg', `--browser=${browser.wsEndpoint()}`, "--dsf=8", "--w=1440", "--h=1000", "--wait=300", `--before=${before}`], { cwd: source, encoding: "utf8" })
+        const ink = await promisify(execFile)("nub", [join(source, "scripts/ink-gaps.mjs"), stack.url, 'button[aria-label="Thread width"] > span,button[aria-label="Thread width"] > svg', `--browser=${browser.wsEndpoint()}`, "--dsf=8", "--w=1440", "--h=1000", "--wait=300", `--before=${before}`], { cwd: source, encoding: "utf8" })
         writeFileSync(join(out, `${palette}-${font}-ink.txt`), ink.stdout)
         await page.bringToFront()
-        await crop8x(page, await page.$('button[aria-label="Appearance"]'), join(out, `${palette}-${font}-appearance-crop.png`))
+        await crop8x(page, await page.$('button[aria-label="Thread width"]'), join(out, `${palette}-${font}-appearance-crop.png`))
       }
       await closeSettings()
       await page.goto(`${stack.url}/thread/theme-rich`, { waitUntil: "networkidle2" })

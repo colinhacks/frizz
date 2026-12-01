@@ -1,6 +1,5 @@
-// The one-line explanations behind every settings "?" — shared by the Settings drawer and by the
-// popovers that carry a setting into the place it applies (the model picker's agent settings). One
-// table, so a setting reads the same wherever it is surfaced.
+// The explanations behind the "?" on the settings that live where they apply: the model picker's agent
+// settings. One table, so a setting reads the same wherever it is surfaced.
 export const SETTINGS_HELP = {
   permissionMode: "The permission mode new Claude Code threads in this project launch with. Auto: Claude Code's classifier reviews each action and refuses the ones it judges dangerous, and the worker carries on without them. What it will not decide becomes an approval card in the thread, denied after 5m if nobody answers. A classifier makes mistakes in both directions, so it is not a sandbox. Bypass launches the worker with --dangerously-skip-permissions: nothing waits on you and nothing is checked, and it is the only mode where a thread can have the server run a monitor for it. Takes effect on the next thread you dispatch; to change a thread that already exists, use the picker beside its model in the prompt box. New Codex threads start with full access and are unaffected, because Codex's sandbox has no network and would cut a worker off from Frizz.",
   promptCacheTtl: "Which prompt-cache tier a new Claude thread writes to. A 1-hour entry costs twice the input price to write, a 5-minute entry 1.25 times; the hour only pays off when the thread's cache actually survives that long. Measured 2026-09-03: cache writes were half of a day's spend and the entries were lost every 15 to 30 minutes regardless, so 5 minutes was the cheaper tier. Automatic leaves the choice to Claude Code, which picks 1 hour on a subscription. Takes effect on the next thread you dispatch and on a thread that resumes after its worker exited.",
@@ -9,14 +8,22 @@ export const SETTINGS_HELP = {
   // their example and in WHEN, because Codex's prefix wraps a shared process, not one worker.
   launchPrefixClaude: "A command each new Claude Code worker starts through, to bring your own secret injector, token proxy or sandbox. With op run --env-file .env -- here, a worker starts as op run --env-file .env -- claude, followed by Claude Code's own arguments. The command receives the worker's environment and must run the command that follows it, passing stdin and stdout through, and stay running until that command exits (exec does both). It is split into words the way a shell would split it, but not run in one: for variables or pipes, wrap it as sh -c '…' sh. Takes effect on the next thread you dispatch and on a thread that resumes after its worker exited; a running worker keeps how it was started. With a prefix set, Frizz dispatches even when it finds no Claude sign-in on this machine, since the prefix may supply the credentials.",
   launchPrefixCodex: "A command this project's Codex app-server, which its Codex threads share, starts through, to bring your own secret injector, token proxy or sandbox. With op run --env-file .env -- here, it starts as op run --env-file .env -- codex app-server, followed by its own arguments. The command receives the app-server's environment and must run the command that follows it, passing stdin and stdout through, and stay running until that command exits (exec does both). It is split into words the way a shell would split it, but not run in one: for variables or pipes, wrap it as sh -c '…' sh. After a change, Frizz restarts the app-server as soon as no Codex turn is running. With a prefix set, Frizz dispatches even when it finds no Codex sign-in on this machine, since the prefix may supply the credentials.",
-  appearance: "Applies to this browser across all projects. System follows the device appearance.",
-  palette: "Recolors the app's surfaces and text, in both light and dark. Default is the standard palette; the others load only when you choose one. Applies to this browser across all projects.",
-  threadWidth: "The most a thread grows to when the window has room for it: Standard is 720px, about 100 characters of text a line; Wide is 840px, about 120; Widest is 960px, about 130. A narrower window still fits the thread to it, and any room past the thread stays at the far left and right. Applies immediately in this browser.",
-  localFileOpener: "Chooses how vetted local artifact links open. Markdown files open in Frizz's own reader, whose Open button follows this setting until another app is picked from its menu, HTML pages always open in a new tab of this browser, and pictures open in Frizz's own viewer.",
-  wrapCode: "Wraps a long line of code onto the next line, in code blocks and in Edit diffs, so nothing is hidden off the right edge. Turn it off to keep every line on one line and scroll the block sideways instead. Applies immediately in this browser.",
-  dictation: "Shows a microphone in the prompt box that transcribes speech on this device, in the browsers that can (Chrome and Edge on a desktop). Turn it off if you dictate with another tool. Applies immediately in this browser.",
-  notifications: "Shows a desktop notification when work needs attention while this window is hidden.",
-  projectRail: "Shows every project on this machine in a column down the left edge, with a count of what needs you on each, and Settings and reload at its foot. Turn it off to keep the projects page, the project switcher, Settings and reload in the status bar above the prompt box instead. The column hides in a window narrower than 800px and on a phone.",
-  github: "Frizz's own GitHub sign-in, which the PR and issue watchers, the GitHub cards and the issue picker read with, for every project on this machine. It can read code, issues, pull requests and checks, and the only thing it can do beyond reading is comment on a commit, which GitHub allows with code access. Agents read with it too, unless the gh CLI has a sign-in of its own. It is separate from that sign-in, which Frizz never uses. Renews itself, and works while the screen is locked.",
-  childThreads: "An experiment. Lets a worker start a child thread, on Claude Code or Codex, that reports to the thread that started it instead of to you. A child can wait on its own pull request and come back to its parent when it is done, and it sits under its parent instead of in your queue. It still asks you directly for a permission approval or a secret. Takes effect on the next thread you dispatch and on a thread that resumes after its worker exited.",
+} as const
+
+// The line under each row of the Settings drawer and the phone's Settings sheet (SettingsParts.tsx). One
+// clause, said where the setting is: these replaced the "?" tooltips the drawer carried until 2026-12-01,
+// which a phone could not open, so its page explained nothing.
+export const SETTINGS_DESCRIPTION = {
+  github: "Read-only. The PR and issue watchers, the GitHub cards and the issue picker use it",
+  githubSignedOut: "Signed out, so the PR and issue watchers are off",
+  palette: "Recolors surfaces and text, in light and dark",
+  threadWidth: "How wide a thread grows when the window has room",
+  projectRail: "A column of every project down the left edge",
+  wrapCode: "Long lines wrap instead of scrolling sideways",
+  queueOrder: "Which waiting thread comes up first",
+  snoozeLength: "How long a swipe snoozes a thread",
+  dictation: "A microphone in the prompt box that transcribes on this device, in Chrome and Edge",
+  notifications: "When work needs you while this window is hidden",
+  localFileOpener: "Where a local file opens. Markdown still opens in Frizz's reader",
+  childThreads: "Workers can start threads that report back to them instead of to you",
 } as const
