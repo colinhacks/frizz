@@ -2243,6 +2243,36 @@ test("account helper: one switch frees every thread that hit the wall before it"
   h.storage.close()
 })
 
+test("account helper: a thread that hits the old account's wall AFTER the switch resumes on it, and asks for nothing", async () => {
+  const h = limitHarness()
+  const wall = { window: "weekly" as const, resetClock: { hour: 16, minute: 0, timeZone: LA } }
+  h.storage.upsertSession(row("x"))
+  h.storage.upsertSession(row("y"))
+  h.tele.set("x", limitTele({ ...wall, at: iso(h.clock.ms - 1000) }))
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["x"])
+  // y's process was mid-request on the old account, so it hits that account's wall after the switch.
+  h.clock.ms += 30_000
+  h.tele.set("y", limitTele({ ...wall, at: iso(h.clock.ms - 1000) }))
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["x", "y"])
+  assert.match(h.resumes[1].message, /Frizz switched to another account/)
+  assert.equal(asked.length, 1, "the switch already answered that wall")
+  // x was resumed on the new account, so a fault of x's on the same clock is that account's own wall.
+  h.clock.ms += 30_000
+  h.tele.set("x", limitTele({ ...wall, at: iso(h.clock.ms - 1000) }))
+  await s.tick()
+  await helper.idle()
+  assert.equal(asked.length, 2, "a thread takes a switch once")
+  h.storage.close()
+})
+
 test("account helper: a capped model hands over BEFORE stepping down, and keeps the thread's model", async () => {
   const h = limitHarness()
   const faultAt = "2026-08-31T17:31:18.427Z"

@@ -82,6 +82,7 @@ const quota =
               { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", windows: windows(60, 100) },
               { id: "b", label: "work@example.com", state: "ok", windows: windows(17, 38) },
               { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(4, 71) },
+              { id: "e", label: "new@example.com", state: "ok", windows: windows(0, 12).slice(1) },
               { id: "d", label: "old@example.com", state: "needs-login", detail: "refresh token rejected", windows: [] },
             ],
           },

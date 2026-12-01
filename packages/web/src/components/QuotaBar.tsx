@@ -396,7 +396,9 @@ function HelperAccountList({ list, reading }: { list: AccountList; reading: Quot
       <ul className="flex flex-col gap-1">
         {list.accounts.map((account) => {
           const active = account.id === list.active
-          const window = account.windows.find((w) => w.key === reading.key) ?? account.windows[0]
+          // Only the window named in the heading: an account that does not report it shows a dash, never
+          // another window's percent under this window's name.
+          const window = account.windows.find((w) => w.key === reading.key)
           const left = window ? clampPct(100 - window.usedPercent) : undefined
           return (
             <li
@@ -413,7 +415,7 @@ function HelperAccountList({ list, reading }: { list: AccountList; reading: Quot
               </span>
               <span className="shrink-0 tabular-nums">
                 {account.state === "ok"
-                  ? left !== undefined && <span className={toneText(left)}>{left}% left</span>
+                  ? left !== undefined ? <span className={toneText(left)}>{left}% left</span> : <span className="text-muted-55" title={`No ${reading.label} reading for this account`}>—</span>
                   : <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted-55"}>{ACCOUNT_STATE_WORDS[account.state]}</span>}
               </span>
             </li>

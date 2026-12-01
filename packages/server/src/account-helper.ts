@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process"
-import { homedir } from "node:os"
 import { z } from "zod"
-import { AccountList, HelperAccount, type LimitWindow } from "@frizz/shared"
+import { AccountList, HelperAccount } from "@frizz/shared"
 import { readMachineConfig } from "./machine-config.ts"
+import type { LimitFault } from "./backend/types.ts"
 import { log as frizzLog } from "./logging.ts"
 
 // THE ACCOUNT HELPER — how Frizz works with an operator's own account manager without knowing which one.
@@ -128,24 +128,54 @@ export const runHelperCommand: RunHelper = (command, request, timeoutMs) =>
 export interface AccountSwitch {
   atMs: number
   active: { id: string; label: string }
+  /** The wall this switch answered: its window and model, and the reset clock when the provider named one. */
+  wall: string
+  reset?: string
 }
+
+type FaultWall = Pick<LimitFault, "window" | "at" | "resetClock" | "model">
+export type HandoverFault = FaultWall
+
+// WHICH ACCOUNT A FAULT CAME FROM. Frizz cannot see it, and a process signed in before a switch can hit
+// the old account's wall after it: a request already in flight, or a Codex turn that keeps its app-server
+// until it goes idle. Asking again for that fault would move the helper off an account with room. So a
+// switch answers a later fault on the WALL it left: the same window and model, and the same reset clock
+// the provider named. Two accounts rarely reset at the same minute, and when they do the scheduler lets
+// each thread take one switch once, so a coincidence costs one resume. A fault with no reset clock falls
+// back to a short grace after the switch.
+function wallOf(fault: FaultWall): string {
+  return `${fault.window}:${fault.model ?? ""}`
+}
+function resetOf(fault: FaultWall): string | undefined {
+  const c = fault.resetClock
+  return c ? `${c.hour}:${c.minute}:${c.timeZone}` : undefined
+}
+const SWITCH_GRACE_MS = 2 * 60_000
 
 export interface AccountHelper {
   /** The helper's accounts for this provider, or undefined when there are none to show. Never throws. */
   accounts(provider: HelperProvider): Promise<AccountList | undefined>
-  /** The switch made AFTER `faultAt`, if one was: the wall that thread hit was on the account it left. */
-  switchedSince(provider: HelperProvider, faultAt: string): AccountSwitch | undefined
+  /**
+   * The switch that answers this fault, if one does: a switch made after the fault, or one that answered
+   * the same wall. A thread whose process was still signed in as the old account can hit that account's
+   * wall after the switch, and asking again would move the helper off an account that has room.
+   */
+  switchedSince(provider: HelperProvider, fault: FaultWall): AccountSwitch | undefined
   /**
    * Ask the helper to hand over, in the background, so a slow helper never holds a scheduler tick; a
    * later `switchedSince` reads the outcome. True while that answer is still coming (this call started it,
    * or another did); false when nothing is asked: no helper, a recent refusal, or the hourly bound.
    */
-  requestHandover(provider: HelperProvider, fault: { window: LimitWindow; at: string; model?: string }): boolean
+  requestHandover(provider: HelperProvider, fault: HandoverFault): boolean
   /** Settles once any background handover has finished. Tests and the end-to-end harness wait on it. */
   idle(): Promise<void>
 }
 
 export interface AccountHelperDeps {
+  /** The server's own home, whose machine config names the helper. Never defaulted to homedir(): a
+   *  sandboxed server must not run the operator's real helper (machine-config.ts says why). */
+  home?: string
+  /** Replaces the machine-config read. With neither this nor `home`, there is no helper. */
   readConfig?: () => AccountHelperConfig | undefined
   run?: RunHelper
   now?: () => number
@@ -155,7 +185,9 @@ export interface AccountHelperDeps {
 }
 
 export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper {
-  const readConfig = deps.readConfig ?? (() => readMachineConfig(homedir(), ACCOUNT_HELPER_CONFIG_KEY, AccountHelperConfig))
+  const home = deps.home
+  const readConfig = deps.readConfig
+    ?? (home === undefined ? () => undefined : () => readMachineConfig(home, ACCOUNT_HELPER_CONFIG_KEY, AccountHelperConfig))
   const run = deps.run ?? runHelperCommand
   const now = deps.now ?? Date.now
   const log = deps.log ?? ((message: string) => frizzLog.info("account-helper", message))
@@ -237,13 +269,18 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     return current ? current.value : next
   }
 
-  function switchedSince(provider: HelperProvider, faultAt: string): AccountSwitch | undefined {
-    const faultAtMs = Date.parse(faultAt)
+  function switchedSince(provider: HelperProvider, fault: FaultWall): AccountSwitch | undefined {
+    const faultAtMs = Date.parse(fault.at)
     const last = switches.get(provider)
-    return last && Number.isFinite(faultAtMs) && last.atMs > faultAtMs ? last : undefined
+    if (!last || !Number.isFinite(faultAtMs)) return undefined
+    if (last.atMs > faultAtMs) return last
+    if (wallOf(fault) !== last.wall) return undefined
+    const reset = resetOf(fault)
+    if (reset !== undefined && last.reset !== undefined) return reset === last.reset ? last : undefined
+    return faultAtMs - last.atMs <= SWITCH_GRACE_MS ? last : undefined
   }
 
-  function requestHandover(provider: HelperProvider, fault: { window: LimitWindow; at: string; model?: string }): boolean {
+  function requestHandover(provider: HelperProvider, fault: HandoverFault): boolean {
     if (!Number.isFinite(Date.parse(fault.at))) return false
     if (inflight.has(provider)) return true
     const t = now()
@@ -273,7 +310,8 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
         refused.set(provider, now())
         return
       }
-      const change: AccountSwitch = { atMs: now(), active: parsed.data.active }
+      const reset = resetOf(fault)
+      const change: AccountSwitch = { atMs: now(), active: parsed.data.active, wall: wallOf(fault), ...(reset ? { reset } : {}) }
       switches.set(provider, change)
       switchTimes.set(provider, [...(switchTimes.get(provider) ?? []), change.atMs])
       refused.delete(provider)
@@ -306,17 +344,28 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-let shared: AccountHelper | undefined
-const switchListeners = new Set<(provider: HelperProvider, change: AccountSwitch) => void>()
+// One helper per home: the server has one, and a test process that builds contexts on several sandbox
+// homes gets one for each, reading that home's machine config.
+const shared = new Map<string, AccountHelper>()
+const switchListeners = new Map<string, Set<(provider: HelperProvider, change: AccountSwitch) => void>>()
 
 /** The server's one helper, shared by the quota reader and every project's scheduler. */
-export function accountHelper(): AccountHelper {
-  shared ??= createAccountHelper({ onSwitch: (provider, change) => { for (const listener of switchListeners) listener(provider, change) } })
-  return shared
+export function accountHelper(home: string): AccountHelper {
+  let helper = shared.get(home)
+  if (!helper) {
+    helper = createAccountHelper({
+      home,
+      onSwitch: (provider, change) => { for (const listener of switchListeners.get(home) ?? []) listener(provider, change) },
+    })
+    shared.set(home, helper)
+  }
+  return helper
 }
 
-/** Hear about each switch the shared helper makes. Returns the unsubscribe. */
-export function onAccountSwitch(listener: (provider: HelperProvider, change: AccountSwitch) => void): () => void {
-  switchListeners.add(listener)
-  return () => switchListeners.delete(listener)
+/** Hear about each switch the shared helper for this home makes. Returns the unsubscribe. */
+export function onAccountSwitch(home: string, listener: (provider: HelperProvider, change: AccountSwitch) => void): () => void {
+  let listeners = switchListeners.get(home)
+  if (!listeners) switchListeners.set(home, listeners = new Set())
+  listeners.add(listener)
+  return () => listeners.delete(listener)
 }

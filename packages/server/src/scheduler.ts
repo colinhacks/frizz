@@ -1468,7 +1468,7 @@ export interface SchedulerDeps {
   // account it made after a fault, and the background request for one. Absent in tests that do not
   // exercise it, and on a machine with no helper, where every limit waits out its window as before.
   accountHandover?: {
-    switchedSince(backend: "claude" | "codex", faultAt: string): { atMs: number } | undefined
+    switchedSince(backend: "claude" | "codex", fault: LimitFault): { atMs: number } | undefined
     requestHandover(backend: "claude" | "codex", fault: LimitFault): boolean
   }
   codexTurnLiveness?: (slug: string, sessionId: string) => { bridgeTurn: boolean; providerError?: ProviderError } | undefined
@@ -2166,6 +2166,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
   }
 
+  // Each thread a switch resumed, keyed to that switch. A switch answers a later fault on the wall it
+  // left, but only once per thread: a thread it already resumed is on the new account, so a second fault
+  // there is that account's own wall (two accounts that reset at the same minute), and asks again.
+  const resumedBySwitch = new Map<string, number>()
+
   async function evalLimits(nowMs: number): Promise<void> {
     const candidates = limitCandidates(nowMs)
     if (candidates.length === 0) return
@@ -2189,8 +2194,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // the wall belonged to the account the helper left, and the resume forks a fresh process
       // (needsFreshProcessForLimit), which signs in as whichever account is active now. Read before
       // limitRecovered, whose headroom trigger would otherwise see the NEW account's room and resume
-      // the thread under a "has reset" line that is not true.
-      const switched = deps.accountHandover?.switchedSince(c.backend, c.fault.at)
+      // the thread under a "has reset" line that is not true. A fault AFTER the switch on the wall it left
+      // is answered too: that process was still signed in as the old account when it hit the wall.
+      const answering = deps.accountHandover?.switchedSince(c.backend, c.fault)
+      const switched = answering && resumedBySwitch.get(c.slug) !== answering.atMs ? answering : undefined
       // The awaited live request may have STARTED after this tick's original clock sample. Compare
       // its freshness against the current clock, or valid post-tick evidence reads as future data.
       const recovered = !switched && limitRecovered(c, quota, now()) === true
@@ -2205,6 +2212,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // Persist the new pair BEFORE the wake is enqueued: the delivery forks `claude` from this row, so
       // a wake that raced ahead of the write would restart the thread on the model that just capped.
       if (fallback) deps.storage.setProfile(c.slug, fallback.model, fallback.effort)
+      if (switched) resumedBySwitch.set(c.slug, switched.atMs)
       const item = outbox.enqueue({
         id: deliveryId,
         slug: c.slug,

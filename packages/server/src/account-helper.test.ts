@@ -125,17 +125,36 @@ test("a handover is asked once in the background, and the switch answers every f
   const heard: string[] = []
   try {
     const helper = createAccountHelper({ readConfig: () => f.config, now: () => clock, log: () => {}, onSwitch: (p, c) => heard.push(`${p}:${c.active.id}`) })
-    assert.equal(helper.switchedSince("claude", FAULT.at), undefined)
+    assert.equal(helper.switchedSince("claude", FAULT), undefined)
     assert.equal(helper.requestHandover("claude", FAULT), true, "the request is under way")
     assert.equal(helper.requestHandover("claude", { ...FAULT, at: "2026-12-02T10:00:00.500Z" }), true, "a second thread's fault joins the same request")
     await helper.idle()
     const asked = f.requests().filter((r) => r.op === "handover")
     assert.deepEqual(asked, [{ op: "handover", provider: "claude", protocol: 1, reason: { kind: "limit", window: "weekly", at: FAULT.at } }])
     assert.deepEqual(heard, ["claude:b"])
-    assert.equal(helper.switchedSince("claude", FAULT.at)?.active.id, "b")
-    assert.equal(helper.switchedSince("codex", FAULT.at), undefined, "a switch belongs to its own provider")
-    clock += 5_000
-    assert.equal(helper.switchedSince("claude", new Date(clock).toISOString()), undefined, "a wall hit after the switch is on the new account")
+    assert.equal(helper.switchedSince("claude", FAULT)?.active.id, "b")
+    assert.equal(helper.switchedSince("codex", FAULT), undefined, "a switch belongs to its own provider")
+    const later = (ms: number, extra: object = {}) => ({ ...FAULT, at: new Date(clock + ms).toISOString(), ...extra })
+    assert.equal(helper.switchedSince("claude", later(5_000))?.active.id, "b", "a process still on the old account hits its wall just after the switch")
+    assert.equal(helper.switchedSince("claude", later(5_000, { window: "session" })), undefined, "another window is another wall")
+    assert.equal(helper.switchedSince("claude", later(5_000, { model: "Fable 5" })), undefined, "a model's cap is another wall")
+    assert.equal(helper.switchedSince("claude", later(10 * 60_000)), undefined, "with no reset clock, a wall long after the switch is on the new account")
+  } finally {
+    f.done()
+  }
+})
+
+test("a fault after the switch on the wall it left is answered by it, at any distance", async () => {
+  const f = fixture({ describe: DESCRIBE, "handover:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } } })
+  const clock = AFTER_FAULT
+  const resetClock = { hour: 16, minute: 0, timeZone: "America/Los_Angeles" }
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => clock, log: () => {} })
+    helper.requestHandover("claude", { ...FAULT, resetClock })
+    await helper.idle()
+    const later = (ms: number, clockAt = resetClock) => ({ ...FAULT, resetClock: clockAt, at: new Date(clock + ms).toISOString() })
+    assert.equal(helper.switchedSince("claude", later(20 * 60_000))?.active.id, "b", "a Codex turn kept the old account's app-server for twenty minutes")
+    assert.equal(helper.switchedSince("claude", later(5_000, { ...resetClock, hour: 9 })), undefined, "another reset clock is the new account's own wall")
   } finally {
     f.done()
   }
@@ -150,7 +169,7 @@ test("a refusal holds off asking for five minutes, and the switches per hour are
     assert.equal(helper.requestHandover("claude", FAULT), true)
     await helper.idle()
     assert.ok(lines.some((m) => m.includes("no account can take over (b@example.com: needs login)")), lines.join("\n"))
-    assert.equal(helper.switchedSince("claude", FAULT.at), undefined)
+    assert.equal(helper.switchedSince("claude", FAULT), undefined)
     clock += 60_000
     assert.equal(helper.requestHandover("claude", FAULT), false, "inside the cooldown nothing is asked")
     clock += 5 * 60_000
@@ -172,7 +191,7 @@ test("a helper that fails at a handover is a refusal, not a switch", async () =>
     const helper = createAccountHelper({ readConfig: () => f.config, now: () => AFTER_FAULT, log: () => {} })
     helper.requestHandover("claude", FAULT)
     await helper.idle()
-    assert.equal(helper.switchedSince("claude", FAULT.at), undefined)
+    assert.equal(helper.switchedSince("claude", FAULT), undefined)
     assert.equal(helper.requestHandover("claude", FAULT), false)
   } finally {
     f.done()

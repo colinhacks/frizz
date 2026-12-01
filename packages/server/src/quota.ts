@@ -2,7 +2,7 @@ import type { QuotaSnapshot, ProviderQuota } from "@frizz/shared"
 import { readCodexQuota } from "./backend/codex-quota.ts"
 import { readClaudeQuota } from "./backend/claude-quota.ts"
 import { log as frizzLog } from "./logging.ts"
-import { accountHelper, type AccountHelper } from "./account-helper.ts"
+import type { AccountHelper } from "./account-helper.ts"
 
 // The polled provider-quota snapshot the sidebar status bar renders. Codex comes from the app-server's
 // live `account/rateLimits/read` (the rollout JSONL frizz tails is only its offline fallback, since a
@@ -77,7 +77,8 @@ const ACCOUNTS_WAIT_MS = 5_000
 
 /** Each provider's quota with the account helper's accounts beside it, when one is configured. Only the RPC
  *  asks for this: the scheduler reads quota every tick and has no use for them. */
-export async function withHelperAccounts(snapshot: QuotaSnapshot, helper: AccountHelper = accountHelper()): Promise<QuotaSnapshot> {
+export async function withHelperAccounts(snapshot: QuotaSnapshot, helper: AccountHelper | undefined): Promise<QuotaSnapshot> {
+  if (!helper) return snapshot
   const wait = <T>(work: Promise<T>) => Promise.race([work, new Promise<undefined>((resolve) => { setTimeout(resolve, ACCOUNTS_WAIT_MS) })])
   const [claude, codex] = await Promise.all([wait(helper.accounts("claude")), wait(helper.accounts("codex"))])
   return {
