@@ -400,7 +400,7 @@ function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
  *
  * A phone reaches it only when a bare `/` has no board to forward to (lib/phoneScope.ts), or through an
  * address that says it was asked for: PROJECTS_HREF, the launcher's `?add=`, the server's `?unknown=`.
- * A long-press on a row opens the project's sheet: its icon, its name, deleting it
+ * A long-press on a row opens the project's sheet: its icon, its name, removing it
  * (MobileProjectActionsSheet.tsx). Adding is the list's first row (MobileProjectRows MobileAddProjectRow),
  * which an empty machine shows alone; it was desktop-only until 2026-11-30, while adding meant a native
  * picker on the computer running Frizz.
