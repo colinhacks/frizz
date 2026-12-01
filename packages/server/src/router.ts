@@ -268,7 +268,7 @@ import { codexSandbox } from "./backend/codex.ts"
 import { liveBrokerRecords } from "./backend/claude-broker-host.ts"
 import { hibernationVerdict } from "./thread-hibernation.ts"
 import type { CodexSandboxMode } from "./backend/codex-app-server.ts"
-import { readQuota } from "./quota.ts"
+import { readQuota, withHelperAccounts } from "./quota.ts"
 import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
 import { threadProfileOptions, validateThreadProfile } from "./backend/thread-profiles.ts"
@@ -5865,7 +5865,7 @@ export function createRouter(ctx: AppContext) {
     quota: query({
       input: z.object({ force: z.union([z.boolean(), z.enum(["claude", "codex"])]).optional() }).strict().optional(),
       output: QuotaSnapshot,
-      handler: async ({ input }) => readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }),
+      handler: async ({ input }) => withHelperAccounts(await readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force })),
     }),
 
     // Per-provider LOCAL credential presence for the new-thread dispatch gate. Distinct from `quota`

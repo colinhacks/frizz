@@ -1,0 +1,180 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+import { createAccountHelper, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
+
+// A REAL helper process: a node script that answers from a JSON file the test writes, and appends every
+// request it was sent to a log. The runner is the seam the operator's own tool plugs into, so it is
+// exercised through a real spawn rather than a stub.
+const HELPER = `
+const fs = require("node:fs")
+const [answersPath, logPath] = process.argv.slice(2)
+let input = ""
+process.stdin.setEncoding("utf8")
+process.stdin.on("data", (c) => { input += c })
+process.stdin.on("end", () => {
+  const request = JSON.parse(input)
+  fs.appendFileSync(logPath, JSON.stringify(request) + "\\n")
+  const answers = JSON.parse(fs.readFileSync(answersPath, "utf8"))
+  const key = request.op === "accounts" || request.op === "handover" ? request.op + ":" + request.provider : request.op
+  const answer = answers[key]
+  if (answer === "hang") return setTimeout(() => {}, 60_000)
+  if (answer === "fail") { process.stderr.write("broken helper\\n"); process.exit(3) }
+  if (answer === "garbage") return process.stdout.write("not json")
+  process.stdout.write(JSON.stringify(answer))
+})
+`
+
+const DESCRIBE = { protocol: 1, name: "accounts-helper", providers: ["claude", "codex"], ops: ["accounts", "handover"] }
+const ACCOUNTS = {
+  active: "a",
+  accounts: [
+    { id: "a", label: "a@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 96 }] },
+    { id: "b", label: "b@example.com", state: "needs-login", detail: "refresh token rejected", windows: [] },
+  ],
+}
+
+function fixture(answers: Record<string, unknown>) {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-account-helper-"))
+  const script = join(dir, "helper.cjs")
+  const answersPath = join(dir, "answers.json")
+  const logPath = join(dir, "requests.log")
+  writeFileSync(script, HELPER)
+  writeFileSync(logPath, "")
+  const set = (next: Record<string, unknown>) => writeFileSync(answersPath, JSON.stringify(next))
+  set(answers)
+  const config: AccountHelperConfig = { command: [process.execPath, script, answersPath, logPath], timeoutMs: 5_000 }
+  return {
+    config,
+    set,
+    requests: () => readFileSync(logPath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>),
+    done: () => rmSync(dir, { recursive: true, force: true }),
+  }
+}
+
+const FAULT = { window: "weekly" as const, at: "2026-12-02T10:00:00.000Z" }
+const AFTER_FAULT = Date.parse(FAULT.at) + 1_000
+
+test("the runner sends one JSON request and reads one JSON answer, and refuses what is not one", async () => {
+  const f = fixture({ describe: DESCRIBE, "accounts:claude": "fail", "accounts:codex": "garbage" })
+  try {
+    assert.deepEqual(await runHelperCommand(f.config.command, { op: "describe", protocol: 1 }, 5_000), DESCRIBE)
+    assert.deepEqual(f.requests(), [{ op: "describe", protocol: 1 }])
+    await assert.rejects(runHelperCommand(f.config.command, { op: "accounts", provider: "claude" }, 5_000), /exited 3: broken helper/)
+    await assert.rejects(runHelperCommand(f.config.command, { op: "accounts", provider: "codex" }, 5_000), /other than JSON/)
+    await assert.rejects(runHelperCommand(["/nonexistent/helper"], { op: "describe" }, 5_000), /ENOENT/)
+  } finally {
+    f.done()
+  }
+})
+
+test("a helper that never answers is killed at its deadline", async () => {
+  const f = fixture({ describe: "hang" })
+  try {
+    const started = Date.now()
+    await assert.rejects(runHelperCommand(f.config.command, { op: "describe" }, 300), /timed out after 300ms/)
+    assert.ok(Date.now() - started < 3_000, "the deadline, not the helper, ends the run")
+  } finally {
+    f.done()
+  }
+})
+
+test("the account list carries the helper's name and is held for a minute, then refreshed behind the held answer", async () => {
+  const f = fixture({ describe: DESCRIBE, "accounts:claude": ACCOUNTS })
+  let clock = AFTER_FAULT
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => clock, log: () => {} })
+    const list = await helper.accounts("claude")
+    assert.equal(list?.helper, "accounts-helper")
+    assert.equal(list?.active, "a")
+    assert.deepEqual(list?.accounts.map((a) => [a.id, a.state]), [["a", "ok"], ["b", "needs-login"]])
+    await helper.accounts("claude")
+    assert.equal(f.requests().filter((r) => r.op === "accounts").length, 1, "a second read inside the minute asks nothing")
+
+    f.set({ describe: DESCRIBE, "accounts:claude": { ...ACCOUNTS, active: "b" } })
+    clock += 61_000
+    assert.equal((await helper.accounts("claude"))?.active, "a", "past the minute, the held answer is shown while the refresh runs")
+    // The refresh is one helper run; wait for its answer to land rather than for a guessed duration.
+    const until = Date.now() + 5_000
+    while ((await helper.accounts("claude"))?.active !== "b" && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal((await helper.accounts("claude"))?.active, "b", "and the refreshed one after it lands")
+    assert.equal(f.requests().filter((r) => r.op === "accounts").length, 2, "exactly one refresh")
+  } finally {
+    f.done()
+  }
+})
+
+test("no config, a helper that does not serve the provider, or a wrong-shaped answer shows no account list", async () => {
+  const f = fixture({ describe: { ...DESCRIBE, providers: ["claude"] }, "accounts:claude": { accounts: "nope" } })
+  try {
+    assert.equal(await createAccountHelper({ readConfig: () => undefined, log: () => {} }).accounts("claude"), undefined)
+    const helper = createAccountHelper({ readConfig: () => f.config, log: () => {} })
+    assert.equal(await helper.accounts("codex"), undefined, "codex is not one of its providers")
+    assert.equal(await helper.accounts("claude"), undefined, "an answer outside the protocol is dropped, not drawn")
+    assert.equal(f.requests().filter((r) => r.provider === "codex").length, 0, "nothing is asked of a provider it does not serve")
+  } finally {
+    f.done()
+  }
+})
+
+test("a handover is asked once in the background, and the switch answers every fault from before it", async () => {
+  const f = fixture({ describe: DESCRIBE, "handover:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } } })
+  let clock = AFTER_FAULT
+  const heard: string[] = []
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => clock, log: () => {}, onSwitch: (p, c) => heard.push(`${p}:${c.active.id}`) })
+    assert.equal(helper.switchedSince("claude", FAULT.at), undefined)
+    assert.equal(helper.requestHandover("claude", FAULT), true, "the request is under way")
+    assert.equal(helper.requestHandover("claude", { ...FAULT, at: "2026-12-02T10:00:00.500Z" }), true, "a second thread's fault joins the same request")
+    await helper.idle()
+    const asked = f.requests().filter((r) => r.op === "handover")
+    assert.deepEqual(asked, [{ op: "handover", provider: "claude", protocol: 1, reason: { kind: "limit", window: "weekly", at: FAULT.at } }])
+    assert.deepEqual(heard, ["claude:b"])
+    assert.equal(helper.switchedSince("claude", FAULT.at)?.active.id, "b")
+    assert.equal(helper.switchedSince("codex", FAULT.at), undefined, "a switch belongs to its own provider")
+    clock += 5_000
+    assert.equal(helper.switchedSince("claude", new Date(clock).toISOString()), undefined, "a wall hit after the switch is on the new account")
+  } finally {
+    f.done()
+  }
+})
+
+test("a refusal holds off asking for five minutes, and the switches per hour are bounded", async () => {
+  const f = fixture({ describe: DESCRIBE, "handover:claude": { outcome: "none", refusals: [{ id: "b", label: "b@example.com", reason: "needs login" }] } })
+  let clock = AFTER_FAULT
+  const lines: string[] = []
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => clock, log: (m) => lines.push(m) })
+    assert.equal(helper.requestHandover("claude", FAULT), true)
+    await helper.idle()
+    assert.ok(lines.some((m) => m.includes("no account can take over (b@example.com: needs login)")), lines.join("\n"))
+    assert.equal(helper.switchedSince("claude", FAULT.at), undefined)
+    clock += 60_000
+    assert.equal(helper.requestHandover("claude", FAULT), false, "inside the cooldown nothing is asked")
+    clock += 5 * 60_000
+    f.set({ describe: DESCRIBE, "handover:claude": { outcome: "switched", active: { id: "b", label: "b" } } })
+    for (let i = 0; i < 6; i++) {
+      helper.requestHandover("claude", { ...FAULT, at: new Date(clock - 1).toISOString() })
+      await helper.idle()
+      clock += 60_000
+    }
+    assert.equal(f.requests().filter((r) => r.op === "handover").length, 1 + 4, "four switches an hour, then threads wait out their windows")
+  } finally {
+    f.done()
+  }
+})
+
+test("a helper that fails at a handover is a refusal, not a switch", async () => {
+  const f = fixture({ describe: DESCRIBE, "handover:claude": "fail" })
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => AFTER_FAULT, log: () => {} })
+    helper.requestHandover("claude", FAULT)
+    await helper.idle()
+    assert.equal(helper.switchedSince("claude", FAULT.at), undefined)
+    assert.equal(helper.requestHandover("claude", FAULT), false)
+  } finally {
+    f.done()
+  }
+})

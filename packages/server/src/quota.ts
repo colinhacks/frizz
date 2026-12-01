@@ -2,6 +2,7 @@ import type { QuotaSnapshot, ProviderQuota } from "@frizz/shared"
 import { readCodexQuota } from "./backend/codex-quota.ts"
 import { readClaudeQuota } from "./backend/claude-quota.ts"
 import { log as frizzLog } from "./logging.ts"
+import { accountHelper, type AccountHelper } from "./account-helper.ts"
 
 // The polled provider-quota snapshot the sidebar status bar renders. Codex comes from the app-server's
 // live `account/rateLimits/read` (the rollout JSONL frizz tails is only its offline fallback, since a
@@ -70,6 +71,21 @@ async function fixture(name: string): Promise<QuotaSnapshot | undefined> {
 // skips its freshness window: a recheck of Codex must not spend Claude's rate-limited endpoint budget,
 // and a recheck of Claude must not start a `codex app-server`. A bare `true` is Claude's, which is all
 // it meant before Codex's reader had a window worth skipping.
+// How long the quota RPC waits on the account helper's list before answering without it. The list is held
+// for a minute and refreshed behind the answer after that, so only a cold first read can wait this long.
+const ACCOUNTS_WAIT_MS = 5_000
+
+/** Each provider's quota with the account helper's accounts beside it, when one is configured. Only the RPC
+ *  asks for this: the scheduler reads quota every tick and has no use for them. */
+export async function withHelperAccounts(snapshot: QuotaSnapshot, helper: AccountHelper = accountHelper()): Promise<QuotaSnapshot> {
+  const wait = <T>(work: Promise<T>) => Promise.race([work, new Promise<undefined>((resolve) => { setTimeout(resolve, ACCOUNTS_WAIT_MS) })])
+  const [claude, codex] = await Promise.all([wait(helper.accounts("claude")), wait(helper.accounts("codex"))])
+  return {
+    claude: claude ? { ...snapshot.claude, helperAccounts: claude } : snapshot.claude,
+    codex: codex ? { ...snapshot.codex, helperAccounts: codex } : snapshot.codex,
+  }
+}
+
 export async function readQuota(opts: { claudeBin?: string; codexBin?: string; force?: boolean | "claude" | "codex" } = {}): Promise<QuotaSnapshot> {
   // The fixture seam is a DEV/QA affordance only — never honor it in a production build, so an env var
   // leaking into a real deploy can't silently paint fabricated quota numbers.

@@ -25,6 +25,8 @@ import "./styles.css"
 //                       for Opus and ignores it for Sonnet
 //   ?state=signedout  — Codex signed out, which renders NO gauge while a Codex model is selected
 //   ?state=longemail  — an account address past the popover's width, to check the truncation
+//   ?state=accounts       — an account helper's accounts under Claude's windows: the one in use, a spent one,
+//                       one that needs a sign-in, and an address long enough to truncate
 //   ?identity=loading|unavailable|gitlab|local|console
 //                                  — gitlab: an owner/repo label with NO githubRepo (a non-GitHub
 //                                    origin), whose crumb menu offers no GitHub link.
@@ -68,6 +70,23 @@ const quota =
     ? {
         claude: { status: "ok", planType: "max", windows: windows(82, 64) },
         codex: { status: "ok", planType: "pro", windows: windows(95, 71) },
+      }
+    : state === "accounts"
+    ? {
+        claude: {
+          status: "ok", planType: "max", windows: windows(17, 38),
+          helperAccounts: {
+            helper: "accounts-helper",
+            active: "b",
+            accounts: [
+              { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", windows: windows(60, 100) },
+              { id: "b", label: "work@example.com", state: "ok", windows: windows(17, 38) },
+              { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(4, 71) },
+              { id: "d", label: "old@example.com", state: "needs-login", detail: "refresh token rejected", windows: [] },
+            ],
+          },
+        },
+        codex: { status: "ok", planType: "pro", windows: windows(41, 29) },
       }
     : state === "weeklywall"
       ? {
