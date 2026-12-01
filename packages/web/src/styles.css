@@ -943,7 +943,8 @@ a[href] {
 [data-working-entrance] [data-working-empty-words] { animation-delay: 0.06s; }
 [data-working-entrance] [data-working-empty-words] + [data-working-empty-words] { animation-delay: 0.12s; }
 [data-working-entrance] [data-working-demo-spinner] {
-  animation: working-demo-turn 1s linear infinite, working-demo-spinner 2.4s ease 0.45s both;
+  /* Two turns, not infinite: the spinner is gone by 1.84s (58% of 2.4s, from 0.45s), and a turn left running would tick on an invisible element for as long as the tab stays open. */
+  animation: working-demo-turn 1s linear 2, working-demo-spinner 2.4s ease 0.45s both;
 }
 [data-working-entrance] [data-working-demo-check] { animation: working-demo-check 2.4s cubic-bezier(0.34, 1.56, 0.64, 1) 0.45s both; }
 [data-working-entrance] [data-working-demo-title] { animation: working-demo-title 2.4s ease 0.45s both; }
