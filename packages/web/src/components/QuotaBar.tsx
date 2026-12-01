@@ -1,19 +1,22 @@
-import { Fragment, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2 } from "lucide-react"
-import { antigravityModelId, type AccountBackend, type AccountList, type AuthSnapshot, type HelperAccount, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
+import { CircleDollarSign } from "lucide-react"
+import { antigravityModelId, type AccountBackend, type AuthSnapshot, type ProviderAuth, type ProviderQuota } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
-import { ProviderMark } from "./ProviderMark.tsx"
+import { UsageCard, dollars } from "./UsageCard.tsx"
 import type { MarkPanel } from "./AgentMarks.tsx"
 import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 import { PROVIDER_LABEL } from "../lib/signIn.ts"
 import { CLAUDE_MODELS } from "../lib/options.ts"
 import { GAUGE_GLYPH, GAUGE_MARK, PHONE_GAUGE_MARK, PHONE_GAUGE_SIZE } from "../lib/iconRhythm.ts"
 import { GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, modelFamily, remainingPercent, windowsMetering } from "../lib/quotaGauge.ts"
+import { useGlide } from "../lib/glide.ts"
+import { antigravityQuery, authQuery, deadline, keepAntigravity, keepOpencode, keepQuota, opencodeQuery, quotaQuery } from "../lib/usage.ts"
 
 // THE FUEL GAUGE — the quota readout beside the prompt box's model chip (AgentMarks.tsx): ONE gauge for the
 // model that box has selected, its needle and lit arc standing at the quota that model has left. Pointing
-// at it opens the full per-window breakdown at once; clicking it rechecks.
+// at it opens the usage card (UsageCard.tsx, the same card the phone's Settings draws) at once, led by this
+// box's provider; clicking it rechecks.
 //
 // It was two chips until 2026-10-26, a provider mark and a 9px percentage for each of Claude and Codex
 // side by side, whichever model you were about to use (maintainer: "the usage should look like a fuel
@@ -21,8 +24,12 @@ import { GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, mod
 // that's currently selected in the prompt box"). Which window it reads — the 5h one, until a longer cap
 // binding the model runs low — and why, is lib/quotaGauge.ts gaugeWindow.
 //
-// The gauge renders ONLY when it has a reading to show (see hasReading): the first fetch, a signed-out
-// account, an unreachable usage endpoint and an ACP agent — which reports no quota at all — draw nothing.
+// The gauge renders ONLY when it has a reading to show (see hasReading): a signed-out account, an
+// unreachable usage endpoint and an ACP agent — which reports no quota at all — draw nothing. The first
+// fetch no longer does: every reading starts from the one the device kept (lib/usage.ts).
+//
+// OPENCODE reports no limits, so a box on OpenCode has no dial. It wears a spend mark instead (2026-12-01),
+// whose panel leads with what OpenCode spent today (rpc.opencodeUsage).
 //
 // ANTIGRAVITY's reading is its own query (rpc.antigravityQuota), made only by a gauge standing on an
 // Antigravity model: answering it runs `agy`, which a box on Claude or Codex has no reason to start. It
@@ -48,26 +55,15 @@ import { GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, mod
 // one-provider account on the fast cadence for good. CLICKING the gauge forces a fresh read of that
 // provider's quota, and of auth — the click is the recheck. Hovering it does not: see QuotaGauge.
 
-// Every quota/auth request carries an abort deadline. Without one, a single response the server never
-// finishes (a dev-server restart severing an in-flight request) leaves the fetch pending FOREVER:
-// react-query stays "fetching" and never retries, the recheck latch never clears, and the readout
-// freezes with a dead click target — the exact reported failure. The deadline turns that into an
-// ordinary error the next poll recovers from, while `data` keeps the last good reading.
-const POLL_TIMEOUT_MS = 30_000
-// A forced recheck legitimately runs Claude Code's `/usage` CLI behind a cross-process lock (~27s
-// worst case), so it gets a longer leash.
-const RECHECK_TIMEOUT_MS = 45_000
-// How long the breakdown survives the pointer leaving the gauge: long enough to cross the panel's 6px
-// offset into it (the account address in it is selectable) and back, the same grace ContextMeter's
-// hover panel gives.
+// How long the panel survives the pointer leaving the gauge: long enough to cross the panel's 6px offset
+// into it (the account address in it is selectable) and back, the same grace ContextMeter's hover panel gives.
 const HOVER_CLOSE_DELAY_MS = 150
-
-function deadline(ms: number, signal?: AbortSignal): AbortSignal {
-  return signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
-}
+// A forced recheck legitimately runs Claude Code's `/usage` CLI behind a cross-process lock (~27s worst
+// case), so it gets a longer leash than a poll (lib/usage.ts POLL_TIMEOUT_MS).
+const RECHECK_TIMEOUT_MS = 45_000
 
 /**
- * Is there a percentage to show for this provider? Anything else — the first fetch, a signed-out
+ * Is there a percentage to show for this provider? Anything else — no reading yet, a signed-out
  * account, an unreachable usage endpoint — is NO DATA, and a readout with no data renders nothing at all
  * (maintainer 2026-08-19: "if there's no data available for a given agent, then it should just be
  * entirely hidden instead of showing an em dash"). An em dash occupied a readout's worth of space to
@@ -75,9 +71,8 @@ function deadline(ms: number, signal?: AbortSignal): AbortSignal {
  *
  * A signed-out provider counts as no data: a signed-out account HAS no quota.
  */
-function hasReading(quota: ProviderQuota | undefined, auth: ProviderAuth | undefined, loading: boolean): boolean {
+function hasReading(quota: ProviderQuota | undefined, auth: ProviderAuth | undefined): boolean {
   if (auth === "signed-out") return false
-  if (!quota && loading) return false
   return !!quota && quota.status === "ok" && quota.windows.length > 0
 }
 
@@ -86,23 +81,23 @@ function hasReading(quota: ProviderQuota | undefined, auth: ProviderAuth | undef
  * under the SAME query key useDispatchProfile reads and optimistically rewrites, so one fetch serves
  * both and a new selection reaches the gauge at once. An unset Claude model is the dispatch default,
  * Opus (lib/dispatchPreferences.ts); an unset Codex model needs no answer, since no Codex window is
- * scoped to a model.
+ * scoped to a model. An ACP agent reports nothing, so it has no mark.
  */
-export type GaugeBackend = AccountBackend | "antigravity"
+export type GaugeBackend = AccountBackend | "antigravity" | "opencode"
 export type GaugeModel = { backend: GaugeBackend; model: string | undefined }
 
-const GAUGE_PROVIDER_LABEL: Record<GaugeBackend, string> = { ...PROVIDER_LABEL, antigravity: "Antigravity" }
+const GAUGE_PROVIDER_LABEL: Record<GaugeBackend, string> = { ...PROVIDER_LABEL, antigravity: "Antigravity", opencode: "OpenCode" }
 
 export function useSelectedModel(): GaugeModel | undefined {
   const preferences = useQuery({ queryKey: ["dispatchPreferencesGet"], queryFn: () => rpc.dispatchPreferencesGet() })
   const data = preferences.data
-  if (!data || data.backend === "acp" || data.backend === "opencode") return undefined
+  if (!data || data.backend === "acp") return undefined
   return { backend: data.backend, model: data[data.backend]?.model ?? (data.backend === "claude" ? "opus" : undefined) }
 }
 
 /** The selected model in words for the tooltip: "Opus" for a Claude alias, the slug for a Codex model. */
 function modelWords(backend: GaugeBackend, model: string | undefined): string {
-  if (!model || backend === "antigravity") return GAUGE_PROVIDER_LABEL[backend]
+  if (!model || backend === "antigravity" || backend === "opencode") return GAUGE_PROVIDER_LABEL[backend]
   if (backend === "claude") return CLAUDE_MODELS.find((option) => option.value === model)?.label ?? model
   return model
 }
@@ -111,20 +106,22 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
   selected: GaugeModel
   side: "top" | "bottom"
   panel: MarkPanel
-  /** The phone's new-thread tool row (PhoneNewThreadFacts.tsx): a tap opens and shuts the breakdown, and never
-   *  takes the prompt's focus. See the click handler below. */
+  /** The phone's new-thread tool row (PhoneNewThreadFacts.tsx): a tap opens and shuts the usage card, which is
+   *  drawn at the phone's scale, and never takes the prompt's focus. See the click handler below. */
   phone?: boolean
 }) {
   const { backend, model } = selected
   const antigravity = backend === "antigravity"
+  const opencode = backend === "opencode"
+  const subscription = !antigravity && !opencode
   const queryClient = useQueryClient()
   const recheckInFlight = useRef<Promise<void> | null>(null)
   const [rechecking, setRechecking] = useState(false)
-  // Keep the last value through refetches so the gauge never flickers away. The query never rejects
-  // meaningfully (the server degrades each provider to "unavailable").
+  // Each starts from the device's kept reading (lib/usage.ts), so the gauge is there on the first frame
+  // rather than appearing once the first fetch lands. The query never rejects meaningfully: the server
+  // degrades each provider to "unavailable".
   const quota = useQuery({
-    queryKey: ["quota"],
-    queryFn: ({ signal }) => rpc.quota(undefined, { signal: deadline(POLL_TIMEOUT_MS, signal) }),
+    ...quotaQuery(),
     refetchInterval: (query) => {
       const d = query.state.data
       const signedIn = queryClient.getQueryData<AuthSnapshot>(["authStatus"])
@@ -136,28 +133,17 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
     },
     staleTime: 10_000,
     refetchOnWindowFocus: true,
-    enabled: !antigravity,
+    enabled: subscription,
   })
   // Antigravity's own reading. The server holds one for five minutes (its limits are weekly), so this
   // poll is a cache read on all but one call in five.
-  const antigravityQuota = useQuery({
-    queryKey: ["antigravityQuota"],
-    queryFn: ({ signal }) => rpc.antigravityQuota(undefined, { signal: deadline(POLL_TIMEOUT_MS, signal) }),
-    refetchInterval: 60_000,
-    staleTime: 30_000,
-    enabled: antigravity,
-  })
+  const antigravityQuota = useQuery({ ...antigravityQuery(), refetchInterval: 60_000, staleTime: 30_000, enabled: antigravity })
+  // OpenCode's spend today. The server holds it for a minute.
+  const opencodeUsage = useQuery({ ...opencodeQuery(), refetchInterval: 30_000, staleTime: 10_000, enabled: opencode })
   // The credential surface. Same cache key as the dispatch gate, so a sign-in from either place
-  // updates both. Polled slowly; the popover-open refetch is the responsive path.
-  const auth = useQuery({
-    queryKey: ["authStatus"],
-    queryFn: ({ signal }) => rpc.authStatus(undefined, { signal: deadline(POLL_TIMEOUT_MS, signal) }),
-    refetchInterval: 120_000,
-    staleTime: 30_000,
-    refetchOnWindowFocus: true,
-    enabled: !antigravity,
-  })
-  // The breakdown is a HOVER PANEL (maintainer 2026-10-26: "we need an immediate popover to show on the
+  // updates both. Polled slowly; the click's refetch is the responsive path.
+  const auth = useQuery({ ...authQuery(), refetchInterval: 120_000, staleTime: 30_000, refetchOnWindowFocus: true, enabled: subscription })
+  // The panel is a HOVER PANEL (maintainer 2026-10-26: "we need an immediate popover to show on the
   // usage gauge when hovered"). Until then it opened on a click alone, and the hover had only a native
   // `title`, which the browser shows after about a second and draws as a one-line system label.
   const { open, neighbourOpen, setOpen } = panel
@@ -168,14 +154,17 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
   const recheck = () => {
     if (recheckInFlight.current) return
     setRechecking(true)
-    const fresh = backend === "antigravity"
+    const fresh = antigravity
       ? rpc.antigravityQuota({ force: true }, { signal: deadline(RECHECK_TIMEOUT_MS) })
-        .then((reading) => { queryClient.setQueryData(["antigravityQuota"], reading) })
-      : Promise.all([
-        rpc.quota({ force: backend }, { signal: deadline(RECHECK_TIMEOUT_MS) })
-          .then((snapshot) => queryClient.setQueryData(["quota"], snapshot)),
-        queryClient.refetchQueries({ queryKey: ["authStatus"] }),
-      ])
+        .then((reading) => { keepAntigravity(reading); queryClient.setQueryData(["antigravityQuota"], reading) })
+      : opencode
+        ? rpc.opencodeUsage({ force: true }, { signal: deadline(RECHECK_TIMEOUT_MS) })
+          .then((reading) => { keepOpencode(reading); queryClient.setQueryData(["opencodeUsage"], reading) })
+        : Promise.all([
+          rpc.quota({ force: backend }, { signal: deadline(RECHECK_TIMEOUT_MS) })
+            .then((snapshot) => { keepQuota(snapshot); queryClient.setQueryData(["quota"], snapshot) }),
+          queryClient.refetchQueries({ queryKey: ["authStatus"] }),
+        ])
     const request = fresh.then(() => {}).catch(() => {})
       .finally(() => {
         recheckInFlight.current = null
@@ -184,14 +173,16 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
     recheckInFlight.current = request
   }
 
-  const reading = backend === "antigravity" ? antigravityQuota.data : quota.data?.[backend]
-  const accounts = !!reading?.helperAccounts?.accounts.length
-  const signedIn = backend === "antigravity" ? undefined : auth.data?.[backend]
-  if (!hasReading(reading, signedIn, antigravity ? antigravityQuota.isLoading : quota.isLoading)) return null
-  const window = backend === "antigravity"
+  // OpenCode has no window to read, so its mark is the spend glyph rather than a dial, drawn once there is a
+  // reading for its panel to show.
+  const spend = opencode ? opencodeUsage.data : undefined
+  const reading = antigravity ? antigravityQuota.data : subscription ? quota.data?.[backend] : undefined
+  const signedIn = subscription ? auth.data?.[backend] : undefined
+  if (opencode ? spend?.status !== "ok" : !hasReading(reading, signedIn)) return null
+  const window = opencode ? undefined : antigravity
     ? gaugeWindow(windowsMetering(reading!.windows, antigravityModelId(model) ?? ""), undefined)!
     : gaugeWindow(reading!.windows, modelFamily(backend, model))!
-  const remaining = remainingPercent(window)
+  const remaining = window ? remainingPercent(window) : undefined
   const words = modelWords(backend, model)
   const providerLabel = GAUGE_PROVIDER_LABEL[backend]
 
@@ -223,11 +214,13 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
           ref={button}
           type="button"
           data-quota-gauge={backend}
-          data-quota-window={window.key}
+          data-quota-window={window?.key}
           data-remaining={remaining}
-          aria-label={antigravity
-            ? `${providerLabel} quota, ${window.group ? `${window.group}, ${window.label}` : window.label}: ${remaining}% remaining`
-            : `${providerLabel} quota for ${words}: ${remaining}% remaining in the ${window.label} window`}
+          aria-label={opencode
+            ? `${providerLabel} spend today: ${dollars(spend!.cost ?? 0)}`
+            : antigravity
+              ? `${providerLabel} quota, ${window!.group ? `${window!.group}, ${window!.label}` : window!.label}: ${remaining}% remaining`
+              : `${providerLabel} quota for ${words}: ${remaining}% remaining in the ${window!.label} window`}
           aria-haspopup="dialog"
           aria-expanded={open}
           data-quiet={neighbourOpen || undefined}
@@ -244,7 +237,7 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
           onClick={() => {
             clearTimeout(closeTimer.current)
             // A phone has no hover, so its tap is the hover's LOOK, not the desktop click's recheck: it shows
-            // the reading the 30s poll already holds and spends no forced read, which would cost the usage
+            // the reading the poll already holds and spends no forced read, which would cost the usage
             // endpoint's per-token budget (or a `codex app-server`) every time someone glanced at the gauge. A
             // second tap shuts the panel, as a tap outside it does.
             if (phone) {
@@ -262,35 +255,30 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
           }}
           className={phone ? PHONE_GAUGE_MARK : GAUGE_MARK}
         >
-          <FuelGauge remaining={remaining} size={phone ? PHONE_GAUGE_SIZE : undefined} />
+          {remaining === undefined
+            ? <CircleDollarSign {...GAUGE_GLYPH} size={phone ? PHONE_GAUGE_SIZE : GAUGE_GLYPH.size} aria-hidden data-spend-mark="" />
+            : <FuelGauge remaining={remaining} identity={`${backend}:${auth.data?.emails?.[backend as AccountBackend] ?? ""}:${window!.key}`} size={phone ? PHONE_GAUGE_SIZE : undefined} />}
         </button>
       </PopoverAnchor>
       {/* Hangs from the gauge's left edge: the gauge sits at the left of the box's footer, so the panel
-          stays over the box. Which way it opens is the box's to say (AgentMarks.tsx). */}
+          stays over the box. Which way it opens is the box's to say (AgentMarks.tsx). The panel is the
+          usage card every surface shares (UsageCard.tsx), led by this box's provider. */}
       <PopoverContent
         side={side}
         align="start"
         data-quota-panel={backend}
-        aria-label={`${providerLabel} quota`}
+        aria-label="Usage"
         onMouseEnter={openNow}
         onMouseLeave={closeSoon}
         onInteractOutside={keepGaugeInteractions}
         // Hover opened it, so focus stays where the operator left it: pulling focus into the panel would
         // steal the caret from the prompt box the pointer merely passed over on its way up.
         onOpenAutoFocus={(event) => event.preventDefault()}
-        // A phone reads it at the tool row's own type rather than the desktop's 11px, which is footnote size
-        // at arm's length. An account list puts addresses beside a reading, which 15rem truncates to nothing.
-        className={phone
-          ? `${accounts ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(17.5rem,calc(100vw-1.5rem))]"} p-3.5 text-[13.5px] leading-relaxed text-fg`
-          : `${accounts ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(15rem,calc(100vw-1.5rem))]"} p-3 text-[11px] leading-relaxed text-fg`}
+        // The account helper's list puts addresses beside a reading, which needs the wider panel (#156). A
+        // phone draws the card at its own type scale (UsageCard's PHONE), which needs the room as well.
+        className={`${phone || reading?.helperAccounts?.accounts.length ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(17rem,calc(100vw-1.5rem))]"} overflow-hidden p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border`}
       >
-        <QuotaBreakdown
-          backend={backend}
-          quota={reading!}
-          email={backend === "antigravity" ? undefined : auth.data?.emails?.[backend]}
-          reading={window}
-          fetching={(antigravity ? antigravityQuota.isFetching : quota.isFetching) || rechecking}
-        />
+        <UsageCard phone={phone} lead={backend} reading={window?.key} rechecking={rechecking ? backend : undefined} />
       </PopoverContent>
     </Popover>
   )
@@ -302,9 +290,20 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
  * chip spent it — amber in the warn zone, the danger colour when nearly empty — and a healthy tank takes
  * the mark's own icon tone from the button around it, so it hovers to full fg like its neighbours.
  */
-export function FuelGauge({ remaining, size = GAUGE_GLYPH.size }: { remaining: number; size?: number }) {
+export function FuelGauge({ remaining: reading, identity, size = GAUGE_GLYPH.size }: {
+  remaining: number
+  /** The drawn box: the phone's tool row draws it at PHONE_GAUGE_SIZE. */
+  size?: number
+  /** Whose reading on which window: a change of either swings the needle at once, rather than gliding
+   *  from another reading's level (lib/glide.ts). */
+  identity: string
+}) {
+  // A fresh reading swings the needle and the lit arc on the usage card's own glide (2026-12-01), and the tone
+  // follows the gliding level, so the dial turns amber as the needle crosses into the warn zone.
+  const remaining = useGlide(reading, identity)
   const level = gaugeAngle(remaining)
-  const tone = remaining <= 8 ? "text-danger" : remaining <= HEALTHY_MIN ? "text-accent" : undefined
+  const shown = Math.round(remaining)
+  const tone = shown <= 8 ? "text-danger" : shown <= HEALTHY_MIN ? "text-accent" : undefined
   return (
     // The paperclip's scale and pen (lib/iconRhythm.ts GAUGE_GLYPH): the viewBox draws the 24-unit dial smaller
     // inside an even box.
@@ -321,224 +320,9 @@ export function FuelGauge({ remaining, size = GAUGE_GLYPH.size }: { remaining: n
       className={tone}
     >
       <path data-gauge-track="" d={gaugeArc(GAUGE.start, GAUGE.start + GAUGE.sweep)} opacity={0.42} />
-      {remaining > 0 && <path data-gauge-level="" d={gaugeArc(GAUGE.start, level)} />}
+      {remaining >= 0.5 && <path data-gauge-level="" d={gaugeArc(GAUGE.start, level)} />}
       <path data-gauge-needle="" d={gaugeNeedle(remaining)} />
       <circle data-gauge-hub="" cx={GAUGE.cx} cy={GAUGE.cy} r={GAUGE.hub} fill="currentColor" stroke="none" />
     </svg>
   )
-}
-
-// The breakdown behind the gauge: the provider's plan and account, then every window it reports, the
-// one the gauge is reading in full fg and the rest in the muted label tone.
-function QuotaBreakdown({
-  backend,
-  quota,
-  email,
-  reading,
-  fetching,
-}: {
-  backend: GaugeBackend
-  quota: ProviderQuota
-  email: string | undefined
-  reading: QuotaWindow
-  fetching: boolean
-}) {
-  return (
-    <>
-      {/* The IDENTITY block: who this provider is, which plan, and which account — one unit, held
-          together by its own tight internal leading and separated from the numbers below by mb-2.
-          Measured cap-band gaps: 10.9px inside the block vs 18.9px to the first window row, so the
-          email reads as part of the header rather than as a homeless row between two blocks. */}
-      <div className="mb-2">
-        <div className="flex items-center gap-1.5 font-medium">
-          <ProviderMark backend={backend} />
-          <span>{GAUGE_PROVIDER_LABEL[backend]}</span>
-          {quota.planType && <span className="text-muted-70">· {cap(quota.planType)} plan</span>}
-          {fetching && <Loader2 size={11} className="animate-spin text-muted-60" aria-label="Rechecking" />}
-        </div>
-        {/* WHICH account this is. Sits above the window breakdown because it is an AUTH fact, not a
-            quota one — "am I on the right account?" is asked while reading the numbers, not after.
-            Selectable and title-carrying, so a long address stays copyable past the 15rem truncation. */}
-        {email && (
-          <div data-quota-account className="truncate text-muted-70 select-text" title={email}>
-            {email}
-          </div>
-        )}
-      </div>
-      <ul className="flex flex-col gap-1">
-        {quota.windows.map((w, i) => {
-          const left = clampPct(100 - w.usedPercent)
-          const reset = resetText(w)
-          // A provider with several windows per family of models (Antigravity on a paid plan) names the
-          // family once, above its rows, and each row is then its span: "Claude and GPT, weekly" beside
-          // a percentage and a reset time does not fit the panel's 15rem.
-          const heads = w.group !== undefined && w.group !== quota.windows[i - 1]?.group
-          return (
-            <Fragment key={w.key}>
-              {/* The model menu's group heading: small capitals in the label tone, so a family's name
-                  cannot be read as one more row. It sits closer to its own rows than to the family above. */}
-              {heads && <li data-quota-group={w.group} className={`petite-caps -mb-0.5 font-medium text-muted-55${i > 0 ? " pt-1.5" : ""}`}>{w.group}</li>}
-              <li data-quota-window-row={w.key} className="flex items-center justify-between gap-3">
-                <span className={w.key === reading.key ? "text-fg" : "text-muted-80"}>{w.label}</span>
-                <span className="flex items-center gap-2 tabular-nums">
-                  <span className={toneText(left)}>{left}% left</span>
-                  {reset && <span className="text-muted-55">resets {reset}</span>}
-                </span>
-              </li>
-            </Fragment>
-          )
-        })}
-        {quota.detail && <li className="pt-1 text-muted-55">{quota.detail}</li>}
-      </ul>
-      {quota.helperAccounts && quota.helperAccounts.accounts.length > 0 && <HelperAccountList list={quota.helperAccounts} reading={reading} />}
-    </>
-  )
-}
-
-// What an account the helper cannot hand over to says instead of a percentage.
-const ACCOUNT_STATE_WORDS: Record<Exclude<HelperAccount["state"], "ok">, string> = {
-  spent: "Spent",
-  reserved: "Reserved",
-  "needs-login": "Needs sign-in",
-  error: "Unreadable",
-}
-
-// THE HELPER'S ACCOUNTS: every account the operator's account helper can sign this provider in as, each read
-// on the SAME window the gauge is reading, so the column answers "which account has the most of what I
-// am about to spend". The one in use is in full fg with its own marker; the helper's reason for an
-// account it cannot use rides the address's title, beside the full address.
-function HelperAccountList({ list, reading }: { list: AccountList; reading: QuotaWindow }) {
-  return (
-    <div data-helper-accounts={list.helper} className="mt-2 border-t border-border pt-2">
-      {/* Small capitals on the heading alone: the window's label is a duration reading, and `5h` in
-          small capitals renders "5H", off the house grammar. */}
-      <div className="mb-0.5 flex items-center justify-between gap-3 font-medium text-muted-55">
-        <span className="petite-caps">Accounts</span>
-        <span>{reading.label}</span>
-      </div>
-      <ul className="flex flex-col gap-1">
-        {list.accounts.map((account) => {
-          const active = account.id === list.active
-          // Only the window named in the heading: an account that does not report it shows a dash, never
-          // another window's percent under this window's name.
-          const window = account.windows.find((w) => w.key === reading.key)
-          const left = window ? clampPct(100 - window.usedPercent) : undefined
-          return (
-            <li
-              key={account.id}
-              data-helper-account={account.id}
-              aria-current={active || undefined}
-              className="flex items-center justify-between gap-3"
-            >
-              {/* The address truncates and the marker never does: a long address clipped "· in use" to
-                  "in u…" when they shared one truncating span (measured at 18rem, 2026-12-02). */}
-              <span className="flex min-w-0 items-baseline">
-                <span className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted-80"}`} title={account.detail ? `${account.label} — ${account.detail}` : account.label}>{account.label}</span>
-                {active && <span className="shrink-0 whitespace-pre text-muted-55"> · in use</span>}
-              </span>
-              <span className="shrink-0 tabular-nums">
-                {account.state === "ok"
-                  ? left !== undefined ? <span className={toneText(left)}>{left}% left</span> : <span className="text-muted-55" title={`No ${reading.label} reading for this account`}>—</span>
-                  : <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted-55"}>{ACCOUNT_STATE_WORDS[account.state]}</span>}
-              </span>
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
-}
-
-/**
- * THE PHONE'S QUOTA READING — every window of every provider that has one, as a labelled meter.
- *
- * A phone's thread bar carries no gauge, and a phone has no hover to open a popover, so its Settings
- * page leads with the whole breakdown instead (phone design 2026-09-30, § 6). The new-thread page has the one
- * gauge, for the model its chip selects, opened by a tap (PhoneNewThreadFacts.tsx). Settings has every window: one row per backend
- * window, a bar and a number. The number is REMAINING quota, like the desktop breakdown's — a phone
- * that read 38% where the desktop reads 62% for the same window would be two answers to one question —
- * and the bar fills with what is left. Same query keys and the same no-reading rule as the gauge, so it
- * renders nothing for a provider the gauge would hide, and one fetch serves both.
- *
- * The tone spends colour only where the gauge does, minus the amber: on a phone screen the accent is the
- * ask colour and nothing else, so a low window reads in the foreground and only a nearly empty one in
- * the danger colour.
- *
- * ANTIGRAVITY HAS NO ROW HERE. Its windows are named by the group of models each meters ("Claude and
- * GPT"), which the 108px label column cannot hold beside the provider's name, and reading them starts
- * `agy`, which opening Settings should not do on a machine that merely has it installed.
- */
-export function QuotaMeters() {
-  const quota = useQuery({
-    queryKey: ["quota"],
-    queryFn: ({ signal }) => rpc.quota(undefined, { signal: deadline(POLL_TIMEOUT_MS, signal) }),
-    refetchInterval: 30_000,
-    staleTime: 10_000,
-  })
-  const auth = useQuery({
-    queryKey: ["authStatus"],
-    queryFn: ({ signal }) => rpc.authStatus(undefined, { signal: deadline(POLL_TIMEOUT_MS, signal) }),
-    staleTime: 30_000,
-  })
-  const rows = (["claude", "codex"] as const).flatMap((backend) => {
-    const q = quota.data?.[backend]
-    if (!hasReading(q, auth.data?.[backend], quota.isLoading)) return []
-    return q!.windows.map((w) => ({ key: `${backend}-${w.key}`, label: `${PROVIDER_LABEL[backend]} · ${w.label}`, left: clampPct(100 - w.usedPercent) }))
-  })
-  if (rows.length === 0) return null
-  // The phone Settings sheet's Status card. Each window's name and what is left sit on one line with
-  // the bar under them, full width: a bar beside a fixed-width name cut "Claude · Fable wk" short.
-  return (
-    <ul data-quota-meters className="m-0 flex list-none flex-col gap-3 px-[14px] pb-3.5 pt-3">
-      {rows.map((row) => (
-        <li key={row.key} className="flex flex-col gap-1.5 text-[14px] leading-[19px]">
-          <span className="flex items-baseline justify-between gap-3">
-            <span className="min-w-0 truncate text-fg">{row.label}</span>
-            <span className={`shrink-0 tabular-nums ${row.left <= 8 ? "text-danger" : "text-muted"}`}>{row.left}% left</span>
-          </span>
-          <span className="h-1 overflow-hidden rounded-full bg-border" aria-hidden>
-            <span className={`block h-full rounded-full ${row.left <= 8 ? "bg-danger" : "bg-fg/75"}`} style={{ width: `${row.left}%` }} />
-          </span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function clampPct(n: number): number {
-  return Math.max(0, Math.min(100, Math.round(n)))
-}
-
-// Severity by REMAINING: healthy (neutral light gray — no alarm), low (amber), critical (red). Color is
-// spent only on states that want attention; a healthy quota is just information, so it reads as a calm
-// neutral light gray rather than any hue (green, in any shade, fought the muted dark palette).
-function toneText(remaining: number): string {
-  if (remaining <= 8) return "text-danger"
-  if (remaining <= HEALTHY_MIN) return "text-accent"
-  return "text-fg/70"
-}
-
-function cap(s: string): string {
-  return s ? s[0]!.toUpperCase() + s.slice(1) : s
-}
-
-// A short reset label from a unix-seconds instant: "3:40pm" if within a day, else a weekday ("Thu").
-// A reset in the PAST (stale data past its rollover) is suppressed rather than shown as a misleading
-// already-elapsed clock time.
-function resetText(w: QuotaWindow): string | null {
-  if (!w.resetsAt) return null
-  const ms = w.resetsAt * 1000
-  const d = new Date(ms)
-  if (Number.isNaN(d.getTime())) return null
-  const delta = ms - Date.now()
-  if (delta <= 0) return null
-  const withinDay = delta < 24 * 3600_000
-  if (withinDay) {
-    let h = d.getHours()
-    const m = d.getMinutes()
-    const ap = h >= 12 ? "pm" : "am"
-    h = h % 12 || 12
-    return m === 0 ? `${h}${ap}` : `${h}:${String(m).padStart(2, "0")}${ap}`
-  }
-  return d.toLocaleDateString(undefined, { weekday: "short" })
 }
