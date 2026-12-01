@@ -8,6 +8,7 @@ import { PANE_HEADER_HEIGHT_CLASS } from "../lib/paneHeaderHeight.ts"
 import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "../lib/promptControlTypography.ts"
 import { AGENT_OUTCOME_VERB } from "../lib/subAgentCompletion.ts"
 import { subAgentProfileParts, subAgentProfileText } from "../lib/subAgentProfile.ts"
+import { effortLabel } from "../lib/options.ts"
 import { coalesceToolActivityMessages, historicalToolActivityMessages, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, toolActivityLabel } from "../lib/toolActivity.ts"
 import { BackgroundOpsStrip, ChildDrillSlugContext, Message, VSpace, WorkingIndicator, withMessageSpacers, workingIndicatorGap } from "./ChatView.tsx"
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
@@ -427,7 +428,7 @@ function SubAgentProfileReadout({ subagentType, observedModel }: { subagentType?
             {parts.role && `${parts.role} · `}
             {parts.model}
             {parts.edition && <> <span className="profile-grid-edition text-edition">{parts.edition}</span></>}
-            {parts.effort && `${parts.model ? " › " : ""}${parts.effort}`}
+            {parts.effort && `${parts.model ? " › " : ""}${effortLabel(parts.effort)}`}
           </>
         ) : label}
       </span>

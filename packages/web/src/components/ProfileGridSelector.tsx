@@ -10,7 +10,6 @@ import {
   profileGridColumns,
   profileGridDisplayLabel,
   profileGridDisplayParts,
-  profileGridEffortLabel,
   profileGridListedMoreOptions,
   profileGridListedOptions,
   profileGridMorePickEffort,
@@ -27,6 +26,7 @@ import {
   type ProfileGridSelection,
   profileGridSelections,
 } from "../lib/profileGrid.ts"
+import { effortLabel } from "../lib/options.ts"
 import { dismissOpenSelect, registerOpenSelect } from "../lib/selectOverlay.ts"
 import { OPAQUE_PORTAL_SURFACE_Z, OPAQUE_SURFACE_BASE } from "../lib/overlaySurface.ts"
 import { AgentSettingsPopover } from "./AgentSettingsPopover.tsx"
@@ -34,8 +34,6 @@ import { PhoneProfileSelector } from "./MobileModelSheet.tsx"
 import { PROMPT_CONTROL_CELL, usePromptControlCell } from "./ui/PromptControlGroup.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
-
-const effortLabel = profileGridEffortLabel
 
 // The model column's label: the family word, then its version one step dimmer (maintainer 2026-09-24,
 // picking candidate A of the version mockups: "a grade-out version after the model name in the left
@@ -621,7 +619,7 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
       {levels && (
         <RadixMenu.Sub>
           <RadixMenu.SubTrigger aria-label={`${group.label} reasoning level`} title="This model's reasoning level, in its own words" className={trigger} {...chosenAttr}>
-            <span className="min-w-0 truncate">{profileGridEffortLabel(effort)}</span>
+            <span className="min-w-0 truncate">{effortLabel(effort)}</span>
             <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/65" />
           </RadixMenu.SubTrigger>
           <RadixMenu.Portal>
@@ -637,7 +635,7 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
                     }}
                     className={item}
                   >
-                    <span className="min-w-0 truncate">{profileGridEffortLabel(level)}</span>
+                    <span className="min-w-0 truncate">{effortLabel(level)}</span>
                     {indicator}
                   </RadixMenu.RadioItem>
                 ))}
@@ -736,7 +734,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
       {levels && active && (
         <RadixMenu.Sub>
           <RadixMenu.SubTrigger aria-label={`${group.label} reasoning level`} title="This model's reasoning level, in its own words" className={trigger} {...chosenAttr}>
-            <span className="min-w-0 truncate">{profileGridEffortLabel(effort)}</span>
+            <span className="min-w-0 truncate">{effortLabel(effort)}</span>
             <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/65" />
           </RadixMenu.SubTrigger>
           <RadixMenu.Portal>
@@ -752,7 +750,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
                     }}
                     className={item}
                   >
-                    <span className="min-w-0 truncate">{profileGridEffortLabel(level)}</span>
+                    <span className="min-w-0 truncate">{effortLabel(level)}</span>
                     {indicator}
                   </RadixMenu.RadioItem>
                 ))}

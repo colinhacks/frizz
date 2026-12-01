@@ -59,9 +59,9 @@ test("the trigger reads OpenCode, then the model name in the edition ink, then t
   assert.deepEqual(profileGridDisplayParts([group], { provider: "opencode", model: "opencode:", effort: "" }), { name: "OpenCode", edition: "Big Pickle" })
   assert.deepEqual(
     profileGridDisplayParts([group], { provider: "opencode", model: "opencode:openai/gpt-5.5", effort: "xhigh" }),
-    { name: "OpenCode", edition: "GPT-5.5", effort: "xhigh" },
+    { name: "OpenCode", edition: "GPT-5.5", effort: "Extra high" },
   )
-  assert.equal(profileGridDisplayLabel([group], { provider: "opencode", model: "opencode:openai/gpt-5.5", effort: "xhigh" }), "OpenCode GPT-5.5 › xhigh")
+  assert.equal(profileGridDisplayLabel([group], { provider: "opencode", model: "opencode:openai/gpt-5.5", effort: "xhigh" }), "OpenCode GPT-5.5 › Extra high")
   // Before the list arrives the model has no name yet: the trigger says OpenCode alone.
   const early = opencodeProfileGroup({ loading: true })
   assert.deepEqual(profileGridDisplayParts([early], { provider: "opencode", model: "opencode:", effort: "" }), { name: "OpenCode" })
@@ -85,7 +85,7 @@ test("a saved model the list no longer has still reads as itself", () => {
   const option = gone.options.find((entry) => entry.model === "opencode:anthropic/claude-x")
   assert.equal(option?.label, "anthropic/claude-x (unavailable)")
   assert.deepEqual(option?.efforts, ["", "max"])
-  assert.deepEqual(profileGridDisplayParts([gone], { provider: "opencode", model: "opencode:anthropic/claude-x", effort: "max" }), { name: "OpenCode", edition: "anthropic/claude-x", effort: "max" })
+  assert.deepEqual(profileGridDisplayParts([gone], { provider: "opencode", model: "opencode:anthropic/claude-x", effort: "max" }), { name: "OpenCode", edition: "anthropic/claude-x", effort: "Max" })
   // Before the list arrives nothing is known to be gone.
   const early = opencodeProfileGroup({ saved: "opencode:anthropic/claude-x", loading: true })
   assert.equal(early.options.at(-1)?.label, "anthropic/claude-x")

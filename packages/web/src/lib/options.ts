@@ -202,17 +202,26 @@ export function claudeEfforts(model: string | undefined): string[] {
   return model && ULTRACODE_MODELS.has(model) ? [...EFFORTS, ULTRACODE] : [...EFFORTS]
 }
 
-// Labels span BOTH ladders: Claude's low..max (plus ultracode) and codex's "ultra". An unlabeled effort
-// (a future codex level) falls back to a Title-cased slug in the option builders below.
-export const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "X-high", max: "Max", ultra: "Ultra", ultracode: "Ultracode" }
+// Labels span BOTH ladders: Claude's low..max (plus ultracode) and codex's "ultra". Sentence case, like
+// all the app's copy; "xhigh" reads "Extra high" (it read "X-high" until 2026-12). An unlabeled effort (a
+// future codex level, an OpenCode variant) falls back to its slug with the first letter capitalized.
+const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra", ultracode: "Ultracode" }
 
 // The full effort ordering, low→high — used to clamp a stored effort into a codex model's supported set,
 // and to order the profile grid's columns. "ultracode" sorts last to match how Claude Code's own
 // /effort lists it; it RUNS at xhigh but carries orchestration on top, so it is the ladder's ceiling.
 const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max", "ultra", "ultracode"]
 
-function effortLabel(e: string): string {
-  return EFFORT_LABEL[e] ?? e.charAt(0).toUpperCase() + e.slice(1)
+/**
+ * THE word a person reads for an effort level, on every surface: the picker's cells and selects, the
+ * model chip ("Opus 5.5 › High"), a thread's header and actions sheet, a sub-agent's profile, the
+ * pending-profile hint and the dispatch errors. The VALUE stays lowercase everywhere it is stored, sent
+ * or parsed; only what is drawn goes through here. "" is a model's own default level, which is what an
+ * OpenCode model runs on until a level is picked.
+ */
+export function effortLabel(effort: string): string {
+  if (effort === "") return "Default"
+  return EFFORT_LABEL[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1)
 }
 
 // The effort SelectOptions for a specific CLAUDE model — the mirror of codexEffortOptions below, so

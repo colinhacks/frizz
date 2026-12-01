@@ -2,7 +2,6 @@ import type { ThreadView } from "@frizz/shared"
 import { futureSnoozedUntil, lastActiveLabelAt, sessionIndicatorKind } from "../groups.ts"
 import { ageSpan } from "./activityTime.ts"
 import { formatRuntimeElapsed } from "./durationLabels.ts"
-import { EFFORT_LABEL } from "./options.ts"
 
 // THE PHONE THREAD HEADER'S SUBTITLE, as data: what the thread is doing, then how long it has been
 // doing it, then what it runs on — `Needs you · 13h · Opus 5 · high`. The state word comes FIRST
@@ -49,13 +48,6 @@ export function mobileThreadAge(t: ThreadView, state: MobileThreadState, turnSta
     return formatRuntimeElapsed(Math.max(0, nowMs - start)) || null
   }
   return ageSpan(lastActiveLabelAt(t), nowMs)
-}
-
-/** `high` → `high`, `xhigh` → `x-high`: the composer's effort names, in running-text case. */
-export function effortWord(effort: string | undefined): string | undefined {
-  const e = effort?.trim()
-  if (!e) return undefined
-  return (EFFORT_LABEL[e] ?? e).toLowerCase()
 }
 
 /** Token counts the way a phone footer can hold them: `118k`, `1M`, `1.2M`. */

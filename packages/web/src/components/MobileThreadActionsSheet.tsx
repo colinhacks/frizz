@@ -32,7 +32,7 @@ import { profileGridDisplayParts } from "../lib/profileGrid.ts"
 import { antigravityProfileGroup, antigravitySelection } from "../lib/antigravityProfile.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { useAntigravityModels } from "../hooks/useAntigravityModels.ts"
-import { contextLine, displayUrl, effortWord, isLoopbackUrl } from "../lib/mobileThread.ts"
+import { contextLine, displayUrl, isLoopbackUrl } from "../lib/mobileThread.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 import { HumanTodoList } from "./AwaitingSteps.tsx"
@@ -532,7 +532,8 @@ export function useModelEffortLabel(thread: ThreadView | undefined): string | nu
     : [{ id: thread.backend ?? "claude", label: "", options: profiles.data?.options ?? [] }]
   const parts = profileGridDisplayParts(groups, antigravity ? antigravitySelection(model, effort) : { model, effort }, "", thread.runningModelLabel)
   const name = [parts.name, parts.edition].filter(Boolean).join(" ")
-  return [name || null, effortWord(parts.effort)].filter(Boolean).join(" · ") || null
+  // `parts.effort` is already the effort's label ("High"), the word the model chip prints.
+  return [name || null, parts.effort].filter(Boolean).join(" · ") || null
 }
 
 // Rows are the mockup's `.act`: 50px tall (a 44px target with air), an 18px inset, a 19px muted icon in

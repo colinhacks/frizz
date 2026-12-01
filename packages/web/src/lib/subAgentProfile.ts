@@ -1,4 +1,5 @@
 import { parseClaudeWireId } from "@frizz/shared"
+import { effortLabel } from "./options.ts"
 
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max", "ultra", "ultracode"])
 const CLAUDE_FAMILIES = new Set(["fable", "opus", "sonnet", "haiku"])
@@ -20,6 +21,7 @@ export interface SubAgentProfileParts {
   /** "5.5" of "opus 5.5" — apart from `model` so a prompt box can set it in the edition ink, as the
    *  thread's own composer does (ProfileGridSelector's TriggerLabel). */
   edition?: string
+  /** The effort's stored value ("xhigh"); a surface draws it through effortLabel ("Extra high"). */
   effort?: string
   /** A cell no shape below recognises, shown as it came rather than guessed at. */
   verbatim?: string
@@ -78,11 +80,12 @@ export function subAgentProfileParts(subagentType?: string, observedModel?: stri
   return { ...parts, ...seen }
 }
 
-/** The parts as one line, in the prompt-box selector's separators: "explorer · opus 5.5 › high". */
+/** The parts as one line, in the prompt-box selector's separators: "explorer · opus 5.5 › High". */
 export function subAgentProfileText(parts: SubAgentProfileParts): string {
   if (parts.verbatim !== undefined) return parts.verbatim
   const model = [parts.model, parts.edition].filter(Boolean).join(" ")
-  const runtime = model && parts.effort ? `${model} › ${parts.effort}` : (model || parts.effort || "")
+  const effort = parts.effort ? effortLabel(parts.effort) : undefined
+  const runtime = model && effort ? `${model} › ${effort}` : (model || effort || "")
   return parts.role ? `${parts.role} · ${runtime}` : runtime
 }
 

@@ -11,7 +11,7 @@ import { ProfileGridSelector } from "../components/ProfileGridSelector.tsx"
 import { AgentMarks } from "../components/AgentMarks.tsx"
 import { Select } from "../components/ui/Select.tsx"
 import { PromptControlGroup } from "../components/ui/PromptControlGroup.tsx"
-import { ANTIGRAVITY_PERMISSION_OPTIONS, CLAUDE_DISPATCH_PERMISSION_OPTIONS, OPENCODE_PERMISSION_OPTIONS, claudePermValue } from "../lib/options.ts"
+import { ANTIGRAVITY_PERMISSION_OPTIONS, CLAUDE_DISPATCH_PERMISSION_OPTIONS, OPENCODE_PERMISSION_OPTIONS, claudePermValue, effortLabel } from "../lib/options.ts"
 import { threadProfileControlState } from "../lib/threadProfile.ts"
 import { opencodeProfileGroup, opencodeSelection, opencodeSlugOf } from "../lib/opencodeProfile.ts"
 import { useOpencodeModels } from "./useOpencodeModels.ts"
@@ -363,7 +363,7 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
             one should read (`antigravity:gemini-3.8-flash`). The selector shows the pending pick itself. */}
         {pendingModel && pendingEffort && backend !== "antigravity" && (
           <span className="min-w-0 truncate text-[9px] text-muted-50">
-            → {pendingModel} · {pendingEffort} pending
+            → {pendingModel} · {effortLabel(pendingEffort)} pending
           </span>
         )}
       </div>

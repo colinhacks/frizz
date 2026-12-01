@@ -27,7 +27,7 @@ test("provider switching restores each runtime's exact model and effort profile"
       { value: "low", label: "Low" },
       { value: "medium", label: "Medium" },
       { value: "high", label: "High" },
-      { value: "xhigh", label: "X-high" },
+      { value: "xhigh", label: "Extra high" },
       { value: "max", label: "Max" },
       // Sonnet is xhigh-capable, so it carries the ultracode rung (xhigh + workflow orchestration).
       { value: "ultracode", label: "Ultracode" },

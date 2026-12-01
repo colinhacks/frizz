@@ -53,7 +53,7 @@ test("codexProfileGroupFromModels keeps the latest version of each line in the g
   )
   assert.equal(
     profileGridDisplayLabel([group], { provider: "codex", model: "gpt-6-astra", effort: "high" }),
-    "GPT-6 Astra › high",
+    "GPT-6 Astra › High",
   )
 })
 
