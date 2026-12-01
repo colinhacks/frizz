@@ -22,7 +22,7 @@ import { showToast, store } from "../store.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
-import { BootSteps, bootViewFraction } from "./BootProgress.tsx"
+import { BootSteps, bootViewFraction, useTickingSteps } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
 
 // RefreshCw's arrowheads advance clockwise, matching Tailwind's clockwise animate-spin keyframes.
@@ -89,7 +89,7 @@ export const UPDATE_UNDONE = "Update undone"
 const launcherCopy = (latest: string) =>
   `The npx frizz command has a newer version, ${latest}. Stop Frizz and run npx frizz again to get it.`
 // While an update downloads ahead of its restart (FrizzSupervisorStatus.progress, kind "prepare").
-export const PREPARING_COPY = "Frizz keeps running while this downloads. The restart afterwards takes a few seconds."
+export const PREPARING_COPY = "Frizz keeps running while the update gets ready. The restart afterwards takes a few seconds."
 const undoneCopy = (rejected: string, version: string | undefined) =>
   `Frizz ${rejected} kept stopping after it was installed, so ${version ?? "the version before it"} is running again. The next version will be offered here.`
 
@@ -525,7 +525,8 @@ export function useUpdateRestart() {
   const updateAvailable = canUpdateRestart(status)
   const versions = { version: status?.version, updateVersion: status?.updateVersion }
   // An update downloading ahead of its restart, from whichever tab started it: every open tab shows it.
-  const preparing = isPreparingUpdate(status) ? status?.progress : undefined
+  // Its running step counts up on this page's clock between polls (BootProgress.tsx useTickingSteps).
+  const preparing = useTickingSteps(isPreparingUpdate(status) ? status?.progress : undefined)
 
   // A failure the SUPERVISOR reports (a build that won't compile, an artifact that won't promote)
   // never reaches the click handler's catch — the POST was accepted, and the overlay simply drops

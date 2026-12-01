@@ -34,8 +34,10 @@ import {
   promoteFrizzArtifact,
   readFrizzArtifact,
   readStableArtifact,
+  type ArtifactBuildStep,
 } from "./artifacts.ts";
 import { createSourceUpdateProbe, observeSource, type SourceUpdateProbe } from "./source-update.ts";
+import type { UpdatePrepareProgress } from "@frizz/server/dev-supervisor";
 import { assertLaunchPrerequisites, assertRequiredExecutables } from "./preflight.ts";
 import { DEFAULT_DEV_PORT, fallbackPort } from "@frizz/shared";
 import {
@@ -82,6 +84,15 @@ import {
 import { registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
 import { resolveProjectLabel } from "@frizz/server/project-identity";
+
+/** The checklist frizz-dev's update button draws while the build runs, in the order it draws it. */
+const UPDATE_BUILD_STEPS: ReadonlyArray<{ key: ArtifactBuildStep; label: string }> = [
+  { key: "capture", label: "Copying the source" },
+  { key: "typecheck", label: "Type-checking" },
+  { key: "web", label: "Building the web UI" },
+  { key: "runtime", label: "Building the server" },
+  { key: "finalize", label: "Finishing the build" },
+];
 
 function fail(error: unknown): never {
   console.error(`frizz: ${error instanceof Error ? error.message : error}`);
@@ -306,7 +317,7 @@ async function runSupervisor(
         pinnedArtifactDigest ?? process.env.FRIZZ_STABLE_ARTIFACT!,
         defaultArtifactRoot()
       )
-    : ensureStableFrizzArtifact(
+    : await ensureStableFrizzArtifact(
         workspace.stateDir,
         sourceWorkspaceDir(),
         defaultArtifactRoot()
@@ -321,6 +332,9 @@ async function runSupervisor(
   const stableOptions = selectedArtifact
     ? (() => {
         let updateRollbackArtifact: typeof selectedArtifact | undefined;
+        // What an update's build is doing while the running child keeps serving, for the board's update
+        // button (dev-supervisor.ts updateProgress). Undefined outside that build.
+        let preparing: UpdatePrepareProgress | undefined;
         let firstChildLaunch = true;
         // The build the control-plane child serves, which is what an update is measured against.
         let runningArtifact = selectedArtifact;
@@ -368,6 +382,7 @@ async function runSupervisor(
           updateAvailable: probe.updateAvailable,
           version: probe.version,
           updateVersion: probe.updateVersion,
+          updateProgress: () => preparing,
           updateRestart: async () => {
             // A tab that has not polled since the checkout last matched can still click: building the
             // same source again would only re-exec this launcher onto the build it already serves.
@@ -380,11 +395,22 @@ async function runSupervisor(
             // Build and verify before touching the healthy child. No source edit can enter this path.
             // An unverifiable current artifact leaves us without a rollback target but does not
             // block the update — see promoteCurrentSourceArtifact.
+            const build = UPDATE_BUILD_STEPS.map((step) => ({ ...step, state: "todo" as const }));
+            preparing = { startedAt: Date.now(), installed: true, runtimes: {}, build };
             try {
-              const { previous } = promoteCurrentSourceArtifact(
+              const { previous } = await promoteCurrentSourceArtifact(
                 workspace.stateDir,
                 sourceWorkspaceDir(),
-                defaultArtifactRoot()
+                defaultArtifactRoot(),
+                {
+                  onProgress: (message) => logger.info("artifact", message),
+                  onStep: (key, state) => {
+                    const step = build.find((candidate) => candidate.key === key);
+                    if (!step) return;
+                    if (state === "live") Object.assign(step, { state, startedAt: Date.now() });
+                    else Object.assign(step, { state, endedAt: Date.now() });
+                  },
+                }
               );
               updateRollbackArtifact = previous;
               return { state: "ready" as const };
@@ -393,6 +419,8 @@ async function runSupervisor(
                 state: "failed" as const,
                 message: error instanceof Error ? error.message : String(error),
               };
+            } finally {
+              preparing = undefined;
             }
           },
           rollbackUpdate: () => {
@@ -619,7 +647,7 @@ if (
 
 if (command === "build") {
   try {
-    const artifact = buildFrizzArtifact(
+    const artifact = await buildFrizzArtifact(
       sourceWorkspaceDir(),
       defaultArtifactRoot(),
       { onProgress: (message) => logger.info("artifact", message) }
@@ -1167,7 +1195,7 @@ if (options.link) {
   }
   // This preparation is local to the project. Keep it outside the machine-global port/start lock
   // so independent repositories can perform cold source/artifact work concurrently.
-  let pinnedArtifact: ReturnType<typeof ensureStableFrizzArtifact> | undefined;
+  let pinnedArtifact: Awaited<ReturnType<typeof ensureStableFrizzArtifact>> | undefined;
   let release: (() => void) | undefined;
   let portReservation: (() => void) | undefined;
   try {
@@ -1179,9 +1207,9 @@ if (options.link) {
         // after this point cannot alter its first child.
         return options.dev
           ? undefined
-          : (() => {
+          : (async () => {
               readout?.begin("artifact", "checking for a verified build");
-              const artifact = ensureStableFrizzArtifact(
+              const artifact = await ensureStableFrizzArtifact(
                 workspace.stateDir,
                 sourceWorkspaceDir(),
                 defaultArtifactRoot(),

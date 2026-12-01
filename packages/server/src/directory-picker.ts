@@ -12,7 +12,7 @@ const run = promisify(execFile)
 // prevent. Frizz needs the path: a project IS a path. So the process that already lives on the
 // machine, and already opens browsers and app windows, opens the picker too.
 //
-// A picker is not available everywhere, which is why every caller keeps a typed path as a fallback
+// A picker is not available everywhere, which is why every caller keeps the folder browser as a fallback
 // rather than treating this as the only way in.
 
 export type DirectoryPick =
