@@ -43,7 +43,7 @@ function logo(size: number, seed = 0): Buffer {
   return encodePng({ width: size, height: size, rgba })
 }
 
-function app() {
+function app(id = A) {
   const inert = new Proxy({}, { get: () => () => {} })
   const ctx = {
     bootId: "icon-route-boot",
@@ -54,7 +54,7 @@ function app() {
   } as unknown as AppContext
   const served = createApp(ctx, { port: PORT })
   return (query: string, headers: Record<string, string> = {}) =>
-    served.request(`http://127.0.0.1:${PORT}/_frizz/project-icon?id=${A}${query}`, {
+    served.request(`http://127.0.0.1:${PORT}/_frizz/project-icon?id=${id}${query}`, {
       headers: { host: `127.0.0.1:${PORT}`, "sec-fetch-site": "same-origin", ...headers },
     })
 }
@@ -152,4 +152,20 @@ test("a new icon replaces the old one's renditions rather than piling up beside 
   await get("&s=64")
   const hash = iconContentHash(logo(256, 2))
   assert.deepEqual(readdirSync(iconRenditionDir(A, home)), [`${hash}-64.v1.png`])
+})
+
+// A project with no icon answers 204, not 404: an <img> falls back to the monogram on either, but Chrome logs
+// every 4xx an image gets as a console error, so each iconless project on a page with the project rail put
+// one in devtools. An id nobody registered is still a 404.
+test("a project with no icon answers 204 with no body, and an unknown id answers 404", async (t) => {
+  const { home } = sandbox(t)
+  const get = app()
+
+  const none = await get("&s=80")
+  assert.equal(none.status, 204)
+  assert.equal((await none.arrayBuffer()).byteLength, 0)
+  assert.equal(none.headers.get("cache-control"), "private, no-cache", "an icon committed later is found on the next load")
+  assert.ok(readRegistry(home).projects.find((project) => project.id === A)?.iconScannedAt, "the request still ran the scan, so the card can say there is none")
+
+  assert.equal((await app("0d6c5b1e-8f3a-4b7e-9c2d-1a2b3c4d5e6f")("&s=80")).status, 404, "an id nobody registered")
 })

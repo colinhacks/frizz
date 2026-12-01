@@ -12,6 +12,7 @@ import {
   SUPERVISOR_RESTART_PATH,
   SUPERVISOR_UPDATE_RESTART_PATH,
   SUPERVISOR_STATUS_PATH,
+  SUPERVISOR_CHECK_UPDATE_PATH,
   SUPERVISOR_ACCESS_CODE_PATH,
   SUPERVISOR_SESSIONS_PATH,
   SUPERVISOR_SIGN_OUT_PATH,
@@ -238,6 +239,87 @@ test("update-and-restart is explicit and never falls through to an ordinary rest
   }
 })
 
+// 2026-12-02: a phone offered an update while an agent's merge sat half-done in the checkout. By the
+// click the checkout matched the running build again, the update refused, and the page drew a red
+// "Restart failed" card over a healthy Frizz. Nothing to install is answered before anything starts.
+test("an update with nothing to install is refused up front, marked current, and never started", async () => {
+  const current = await child("one")
+  const port = await freePort()
+  let updates = 0
+  let installable = false
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    updateRestart: async () => { updates++; return { state: "restarting" } },
+    alreadyCurrent: async () => installable ? undefined : "Frizz is already running this checkout (abc1234)",
+  })
+  try {
+    await proxy.listen()
+    const refused = await get(port, SUPERVISOR_UPDATE_RESTART_PATH, "POST")
+    assert.equal(refused.status, 409)
+    assert.deepEqual(JSON.parse(refused.body), { protocol: 1, state: "failed", current: true, message: "Frizz is already running this checkout (abc1234)" })
+    assert.equal(updates, 0)
+    // Nothing was attempted, so the board still reads ready rather than failed.
+    assert.equal(JSON.parse((await get(port, SUPERVISOR_STATUS_PATH)).body).state, "ready")
+
+    installable = true
+    assert.equal((await get(port, SUPERVISOR_UPDATE_RESTART_PATH, "POST")).status, 202)
+    await new Promise((resume) => setTimeout(resume, 10))
+    assert.equal(updates, 1)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
+test("a check that cannot answer lets the update go ahead", async () => {
+  const current = await child("one")
+  const port = await freePort()
+  let updates = 0
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    updateRestart: async () => { updates++; return { state: "restarting" } },
+    alreadyCurrent: async () => { throw new Error("registry unreachable") },
+  })
+  try {
+    await proxy.listen()
+    assert.equal((await get(port, SUPERVISOR_UPDATE_RESTART_PATH, "POST")).status, 202)
+    await new Promise((resume) => setTimeout(resume, 10))
+    assert.equal(updates, 1)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
+test("a check that has not answered within its limit lets the update go ahead without holding the click", async () => {
+  const current = await child("one")
+  const port = await freePort()
+  let updates = 0
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    updateRestart: async () => { updates++; return { state: "restarting" } },
+    alreadyCurrent: () => new Promise(() => undefined),
+    alreadyCurrentTimeoutMs: 50,
+  })
+  try {
+    await proxy.listen()
+    const started = Date.now()
+    assert.equal((await get(port, SUPERVISOR_UPDATE_RESTART_PATH, "POST")).status, 202)
+    assert.ok(Date.now() - started < 1_000, "the click was held past the check's limit")
+    await new Promise((resume) => setTimeout(resume, 10))
+    assert.equal(updates, 1)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
 test("status advertises Update & Restart only when the durable supervisor owns that capability", async () => {
   const current = await child("one")
   const port = await freePort()
@@ -323,6 +405,59 @@ test("status names the running and newer versions only when the launcher supplie
     assert.match((await get(port, SUPERVISOR_STATUS_PATH)).body, /"version":"0\.4\.3"/, "a child-only commit can update the running version without replacing the listener")
     const versionless = (await get(barePort, SUPERVISOR_STATUS_PATH)).body
     assert.doesNotMatch(versionless, /"version"|"launcherVersion"|"updateVersion"|"launcherUpdate"/, "a legacy supervisor stays byte-identical")
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await bare.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
+// "Check for updates": the launcher looks now, and the answer carries the fresh reading. A launcher that
+// cannot look says so with a 409 and never advertises the verb, and a failed look is the click's answer.
+test("check-update runs the launcher's check and answers with the status it produced", async () => {
+  const current = await child("checking")
+  const port = await freePort()
+  let observed: string | undefined
+  let checkedAt: number | undefined
+  let checks = 0
+  let fail: string | undefined
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    updateRestart: async () => ({ state: "ready" }),
+    updateAvailable: () => observed !== undefined,
+    version: "0.4.2",
+    updateVersion: () => observed,
+    updateCheckedAt: () => checkedAt,
+    checkForUpdate: async () => {
+      checks += 1
+      if (fail) throw new Error(fail)
+      observed = "0.4.3"
+      checkedAt = 1_800_000_000_000
+    },
+  })
+  const barePort = await freePort()
+  const bare = new RestartSupervisorProxy({ port: barePort, childPort: () => current.port, restart: async () => ({ state: "ready" }) })
+  try {
+    await proxy.listen()
+    await bare.listen()
+    const before = (await get(port, SUPERVISOR_STATUS_PATH)).body
+    assert.match(before, /"checkUpdate":true/, "a launcher that can look advertises it")
+    assert.doesNotMatch(before, /"updateCheckedAt"/, "and has not looked yet")
+    assert.equal((await get(port, SUPERVISOR_CHECK_UPDATE_PATH)).status, 405, "a GET changes nothing")
+    const checked = await get(port, SUPERVISOR_CHECK_UPDATE_PATH, "POST")
+    assert.equal(checked.status, 200)
+    assert.equal(checks, 1)
+    assert.match(checked.body, /"updateAvailable":true/)
+    assert.match(checked.body, /"updateVersion":"0\.4\.3"/)
+    assert.match(checked.body, /"updateCheckedAt":1800000000000/)
+    fail = "registry unreachable"
+    const failed = await get(port, SUPERVISOR_CHECK_UPDATE_PATH, "POST")
+    assert.equal(failed.status, 502)
+    assert.match(failed.body, /registry unreachable/)
+    assert.doesNotMatch((await get(barePort, SUPERVISOR_STATUS_PATH)).body, /"checkUpdate"|"updateCheckedAt"/, "a launcher that cannot look stays byte-identical")
+    assert.equal((await get(barePort, SUPERVISOR_CHECK_UPDATE_PATH, "POST")).status, 409)
   } finally {
     await proxy.close().catch(() => undefined)
     await bare.close().catch(() => undefined)
@@ -597,11 +732,13 @@ test("an exposed board supplies the Sec-Fetch stamp a LAN browser cannot send", 
     await exposed.listen()
     assert.equal((await proxied(port, "/_frizz/rpc/board", { host: `192.168.1.5:${port}` })).status, 200)
     assert.equal(seen.at(-1)?.["sec-fetch-site"], "same-origin", "a LAN read is vouched for")
+    assert.equal(seen.at(-1)?.["x-frizz-vouched"], "1", "and says so, so the child can ask an RPC read for the board's header")
 
     // Loopback is untouched even on an exposed board: the browser really can stamp that one, so the
     // real signal is forwarded and its absence stays meaningful.
-    await proxied(port, "/_frizz/rpc/board", { host: `127.0.0.1:${port}` })
+    await proxied(port, "/_frizz/rpc/board", { host: `127.0.0.1:${port}`, "x-frizz-vouched": "1" })
     assert.equal(seen.at(-1)?.["sec-fetch-site"], undefined, "loopback keeps the browser's own signal")
+    assert.equal(seen.at(-1)?.["x-frizz-vouched"], undefined, "and a vouch the caller wrote itself is dropped")
 
     // A stamp the caller supplied is never overwritten, in either direction.
     await proxied(port, "/_frizz/rpc/board", { host: `192.168.1.5:${port}`, "sec-fetch-site": "cross-site" })
@@ -1781,14 +1918,14 @@ test("loopback can always list and end sessions, even with no public origin decl
   }
 })
 
-test("the supervisor's own pages refuse to be framed", async () => {
+test("the supervisor's own pages refuse to be framed, or to stay in reach of a page that opened them", async () => {
   const port = await freePort()
   let childPort: number | undefined
   const proxy = new RestartSupervisorProxy({ port, publicOrigin: PUBLIC, childPort: () => childPort, restart: async () => ({ state: "ready" }) })
   try {
     await proxy.listen()
-    const framing = (answer: { headers?: IncomingHttpHeaders }) => [answer.headers?.["x-frame-options"], answer.headers?.["content-security-policy"]]
-    const refused = ["DENY", "frame-ancestors 'none'"]
+    const framing = (answer: { headers?: IncomingHttpHeaders }) => [answer.headers?.["x-frame-options"], answer.headers?.["content-security-policy"], answer.headers?.["cross-origin-opener-policy"]]
+    const refused = ["DENY", "frame-ancestors 'none'", "same-origin"]
     const stranger = await proxied(port, "/", publicVisitor)
     assert.equal(stranger.status, 401)
     assert.deepEqual(framing(stranger), refused, "the sign-in page")

@@ -79,7 +79,7 @@ Every folder you add becomes a project with its own board, all served by the one
 
 The Console, beside Projects on the home page, puts every open project's threads on one board, grouped by status or by project.
 
-The project rail keeps every project one click away, with a count of what needs you on each icon. It is off by default; switch it on under **Settings → Project sidebar**.
+The project rail keeps every project one click away, with a count of what needs you on each icon, and Settings and reload at its foot. **Settings → Project sidebar** turns it off.
 
 ### Threads
 
@@ -158,6 +158,10 @@ Give a thread a standing goal. Frizz sends it as a prompt every time the agent c
 Start every worker through a command of your own: a secret injector, a token proxy, a sandbox. Set it per project under the gear beside **Claude Code** or **Codex** in the model picker. With `op run --env-file .env --` there, a new Claude worker starts as `op run --env-file .env -- claude …`, so the variables 1Password injects are in the worker's environment and nowhere on disk.
 
 The command gets the worker's environment, and must run the command after it with stdin and stdout passed through and stay running until it exits (`exec` does both). Frizz splits the prefix into words like a shell would but never runs it in one, so for variables or pipes, write the shell in: `sh -c 'export ANTHROPIC_BASE_URL="$(my-proxy url)"; exec "$@"' sh`. Claude picks up a change on the next thread you dispatch. Codex's prefix wraps the app-server a project's Codex threads share, and Frizz restarts it once no Codex turn is running. With a prefix set, Frizz no longer refuses to dispatch when it finds no local sign-in, since the prefix may be what supplies the credentials.
+
+### Account helper
+
+If you keep multiple Claude Code or Codex accounts behind a local switcher tool, Frizz can call it to list accounts in the quota gauge and switch accounts at a usage limit — see [Account helper](docs/account-helper.md).
 
 <br/>
 

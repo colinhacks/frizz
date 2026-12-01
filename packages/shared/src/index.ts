@@ -2583,6 +2583,23 @@ export function parseLimitModelSwitchWake(text: string): { capped: string; to: s
   return m ? { capped: m[1], to: m[2] } : null
 }
 
+/** The message a worker receives when the operator's account helper moved the provider onto another
+ *  account after this thread hit a limit. Nothing reset, so it cannot borrow `limitResumeSteer`, and it
+ *  names no account: the label is the helper's to choose, often an email, and a transcript is shared. */
+export function limitAccountSwitchSteer(window: LimitWindow): string {
+  const which = window === "weekly" ? "weekly usage limit" : window === "session" ? "session usage limit" : window === "model" ? "model usage limit" : "usage limit"
+  return `⏳ The ${which} that interrupted you is still closed on that account — Frizz switched to another account. Continue exactly where you left off.`
+}
+
+const LIMIT_ACCOUNT_SWITCH = /^⏳ The (weekly usage limit|session usage limit|model usage limit|usage limit) that interrupted you is still closed on that account — Frizz switched to another account\. Continue exactly where you left off\.$/
+
+/** Which window sent the thread to another account, or `null` when this is not an account-switch wake. */
+export function parseLimitAccountSwitchWake(text: string): { window: LimitWindow } | null {
+  const m = LIMIT_ACCOUNT_SWITCH.exec(text.trim())
+  if (!m) return null
+  return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
+}
+
 const LIMIT_RESUME = /^⏳ The (weekly usage limit|session usage limit|model usage limit|usage limit) that interrupted you has reset\. Continue exactly where you left off\.$/
 
 /** Which window reset, or `null` when this is not a limit-resume wake. The chat draws one hairline from
@@ -5503,6 +5520,11 @@ export const BoardSnapshot = z.object({
   // Optional so a pre-restart server keeps working; absent means "fall back to `/`", i.e. the old
   // behaviour. Registry-derived, so it is the same slug every other surface links to.
   projectSlug: z.string().optional(),
+  // This project's registry id, which no rename changes — the slug and the folder both can. A page
+  // whose address stops answering looks the project up by it to find where it went (web
+  // api/project-address.ts). Optional so a pre-restart server keeps working; absent means the page
+  // looks itself up by slug, and a renamed project reads as gone.
+  projectId: z.string().optional(),
   // The server's home directory — the expansion of a `~` a worker wrote in prose. Agents reference
   // files that way constantly (`~/.claude/CLAUDE.md`), and the browser has no way to derive it, so a
   // `~`-anchored Markdown link had no absolute path to become and stayed a same-origin anchor that
@@ -5560,6 +5582,26 @@ export const QuotaWindow = z.object({
 })
 export type QuotaWindow = z.infer<typeof QuotaWindow>
 
+// ---- Helper accounts (the accounts an operator-configured account helper can switch between) ----
+// One account the helper can make active. `label` is whatever the helper chose to call it (an email, a
+// nickname); Frizz shows it and never parses it. `state` is the helper's verdict on whether the account
+// could take over right now.
+export const HelperAccount = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  state: z.enum(["ok", "spent", "reserved", "needs-login", "error"]),
+  detail: z.string().optional(), // why the state is what it is, in the helper's words
+  windows: z.array(QuotaWindow),
+})
+export type HelperAccount = z.infer<typeof HelperAccount>
+
+export const AccountList = z.object({
+  helper: z.string(), // the helper's own name, from its `describe` answer
+  active: z.string().optional(), // the id of the account the provider's CLI is signed in as
+  accounts: z.array(HelperAccount),
+})
+export type AccountList = z.infer<typeof AccountList>
+
 // One provider's quota. `status: "ok"` carries live windows; "unavailable" means we could not read it
 // (no recent session, endpoint unreachable, not logged in) and the UI shows a neutral dash + `detail`.
 export const ProviderQuota = z.object({
@@ -5576,8 +5618,13 @@ export const ProviderQuota = z.object({
     ordinaryUsageAllowed: z.boolean().nullable().optional(), // null is explicitly unavailable
     blocked: z.boolean().optional(), // explicit workspace/spend-control denial beats apparent headroom
   }).optional(),
+  // Every account an operator-configured ACCOUNT HELPER can sign this provider in as (account-helper.ts
+  // on the server). Absent when no helper is configured, when it does not serve this provider, or when
+  // its last answer failed: the windows above stay the signed-in account's either way.
+  helperAccounts: AccountList.optional(),
 })
 export type ProviderQuota = z.infer<typeof ProviderQuota>
+
 
 // The polled quota snapshot the sidebar status bar renders — one entry per agent backend.
 export const QuotaSnapshot = z.object({
@@ -5667,12 +5714,13 @@ export const Settings = z.object({
   effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra", "ultracode"]).optional(),
   notifications: z.boolean(),
   /**
-   * The permanent column of project icons. OFF by default, on purpose.
+   * The permanent column of project icons, with Settings and reload at its foot. ON by default since
+   * 2026-11-30 (maintainer: "let's make it so that the project sidebar is visible by default"), once
+   * the rail had taken the gear and the reload button off the status row.
    *
-   * A rail of every project on the machine is a standing invitation to leave the thread you are in —
-   * "just too tempting" (maintainer 2026-08-06). Frizz's home is one board; the grid is a page you go
-   * to, not furniture you sit beside. Hidden, the way back is a breadcrumb in the status bar, which
-   * costs a click exactly when you meant to switch and nothing when you did not.
+   * It was off from 2026-08-06 to then, as a standing invitation to leave the thread you are in ("just
+   * too tempting"). Turned off, the status row keeps the way back: the house, the project switcher,
+   * reload and the gear (lib/projectRail.ts useProjectRailShowing).
    *
    * Machine-level: which chrome you want is a property of the person, not the repo.
    */

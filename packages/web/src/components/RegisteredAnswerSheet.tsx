@@ -3,12 +3,11 @@ import { Check } from "lucide-react"
 import type { AskedOption, RegisteredQuestionView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { answerSteps, answerSummary, firstOpenStep, oneLineDescription, plainInline, stepAfter, stepAfterPick, type AnswerStep } from "../lib/answerSheet.ts"
-import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { nodeAnswered } from "../lib/registeredQuestion.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
-import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
+import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { InlineLabel, QUESTION_PROSE, RECOMMENDED_TAG_LINE } from "./PhoneQuestionCards.tsx"
 import { RegisteredAnsweringContext, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
 
@@ -246,6 +245,7 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
     // Under option rows it needs its own air; straight under the question, the question's 12px is it.
     <div className={`px-[18px] ${(step.spec.options ?? []).length === 0 ? "" : "pt-3"}`}>
       <textarea
+        data-scroll-view="one"
         ref={ref}
         data-answer-text
         data-1p-ignore
@@ -379,47 +379,12 @@ function ReviewFooter({ a, onSent }: { a: RegisteredAnswering; onSent: () => voi
 
 // ── chrome ───────────────────────────────────────────────────────────────────────────────────────
 
-const BTN = "flex h-[46px] shrink-0 items-center justify-center rounded-[12px] text-[15.5px] font-semibold outline-none"
-const QUIET = "px-[18px] text-muted active:bg-hover focus-visible:bg-hover"
-const SOLID = "bg-fg text-bg active:opacity-90"
+const BTN = SHEET_BUTTON
+const QUIET = SHEET_BUTTON_QUIET
+const SOLID = SHEET_BUTTON_SOLID
 
-/** The pinned footer. It rides the software keyboard: a spacer under the buttons, sized to the strip the
- *  keyboard covers (lib/keyboardInset), lifts them above it while a text field is focused — the sheet is
- *  pinned to the layout viewport's bottom, which the keyboard does not move. */
 function SheetFooter({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null)
-  // MEASURED ONLY WHILE ONE OF THE SHEET'S OWN FIELDS HAS FOCUS — the only time a keyboard can be up
-  // over it. Measuring from mount read the sheet mid-slide: it enters at translate-y-full, so its
-  // footer's bottom sat a whole sheet below the visible band and the "inset" came back as the sheet's
-  // own height, which padded the footer with a sheet of empty space.
-  const [typing, setTyping] = useState(false)
-  useEffect(() => {
-    let frame = 0
-    const check = () => {
-      cancelAnimationFrame(frame)
-      // focusout fires before the next element takes focus; read activeElement once it has settled.
-      frame = requestAnimationFrame(() => {
-        const el = document.activeElement
-        // An <input> too: a secret step's box is a password field.
-        setTyping((el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) && ref.current?.parentElement?.contains(el) === true)
-      })
-    }
-    check()
-    document.addEventListener("focusin", check)
-    document.addEventListener("focusout", check)
-    return () => {
-      cancelAnimationFrame(frame)
-      document.removeEventListener("focusin", check)
-      document.removeEventListener("focusout", check)
-    }
-  }, [])
-  const inset = useKeyboardInset(ref, typing)
-  return (
-    <div ref={ref} data-answer-footer className="shrink-0">
-      <div className="flex items-center gap-2.5 px-[18px] pt-3.5">{children}</div>
-      {inset > 0 && <div aria-hidden style={{ height: inset }} />}
-    </div>
-  )
+  return <SheetKeyboardFooter dataAttr="data-answer-footer">{children}</SheetKeyboardFooter>
 }
 
 /** The question as one plain line for the review row: its first paragraph, markdown marks dropped. */

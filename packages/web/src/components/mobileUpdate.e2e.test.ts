@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import type { Page } from "puppeteer"
 
 // Point at the BOARD URL of an isolated adhoc-stack, never the live instance. Only the supervisor is
 // simulated, and every POST to it is REJECTED, so no state here can update or restart a real Frizz:
@@ -21,11 +22,19 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     page.on("pageerror", (error) => errors.push(String(error)))
     let status: Record<string, unknown> | null = null
     let requests = 0
+    // What a check finds: null answers the check with a failure, as the other control POSTs are answered.
+    let checkFinds: Record<string, unknown> | null = null
     await page.setRequestInterception(true)
     page.on("request", async (request) => {
       const path = new URL(request.url()).pathname
       if (path === "/_frizz/control/status") {
         if (!status) return request.respond({ status: 404, body: "" })
+        return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready", ...status }) })
+      }
+      if (path === "/_frizz/control/check-update" && request.method() === "POST") {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        if (!checkFinds) return request.respond({ status: 502, contentType: "application/json", body: JSON.stringify({ protocol: 1, error: "Could not reach npm: offline" }) })
+        status = { ...status, ...checkFinds }
         return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready", ...status }) })
       }
       if (path.startsWith("/_frizz/control/") && request.method() === "POST") {
@@ -44,12 +53,21 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     }
     const openSettings = async () => {
       await page.click("[data-mobile-settings]")
-      await page.waitForSelector("[data-mobile-settings-page]")
-      // The page slides in from the right; measure it where it lands.
-      await page.waitForFunction(() => Math.abs(document.querySelector("[data-mobile-settings-page]")!.getBoundingClientRect().left) < 0.5)
+      await page.waitForSelector("[data-mobile-settings-page] [data-settings-sheet]")
+      // The sheet rises from the bottom; measure it where it lands.
+      await page.waitForFunction(() => {
+        const sheet = document.querySelector<HTMLElement>("[data-settings-sheet]")!
+        return sheet.style.transform === "translateY(0%)" && sheet.getAnimations().length === 0
+      })
     }
     const gearDot = async () => Boolean(await page.$("[data-mobile-settings] [data-mobile-update-notification]"))
-    const rowText = () => page.$eval("[data-mobile-update-row]", (el) => ({ text: el.textContent, disabled: (el as HTMLButtonElement).disabled, dot: Boolean(el.querySelector("[data-mobile-update-row-notification]")) }))
+    const ROW = '[data-setting="update"]'
+    // Every state of the row is one height: an update going from offered to running to failed must not
+    // move the sheet by a pixel. Each state's height is collected here and compared at the end.
+    const heights: Record<string, number> = {}
+    const measure = async (state: string) => { heights[state] = await page.$eval(ROW, (el) => el.getBoundingClientRect().height) }
+    // The name is always Frizz and the running version; the line under it is the state.
+    const rowText = () => page.$eval(ROW, (el) => ({ version: el.querySelector("[data-mobile-update-version]")?.textContent ?? null, line: el.querySelector("[data-mobile-update-reading]")!.textContent, action: el.querySelector("[data-mobile-update-action]")?.textContent ?? null, dot: Boolean(el.querySelector("[data-mobile-update-row-notification]")) }))
 
     // A new release line: the gear is dotted and says so; Settings offers the step.
     for (const width of [320, 390, 700]) {
@@ -58,9 +76,9 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
       assert.equal(await page.$eval("[data-mobile-settings]", (el) => el.getAttribute("aria-label")), "Settings, update available")
       assert.equal(await page.$("[data-mobile-more]"), null, "no ⋯ sheet on the board")
       await openSettings()
-      await page.waitForSelector("[data-mobile-update-row]")
-      assert.deepEqual(await rowText(), { text: "Update Frizz0.13.8 → 0.14.0", disabled: false, dot: true })
-      const rect = await page.$eval("[data-mobile-update-row]", (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height } })
+      await page.waitForSelector(ROW)
+      assert.deepEqual(await rowText(), { version: "0.13.8", line: "0.14.0 is available", action: "Update", dot: true })
+      const rect = await page.$eval(ROW, (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height } })
       assert.ok(rect.left >= 0 && rect.right <= width && rect.height >= 44, JSON.stringify(rect))
     }
 
@@ -69,61 +87,254 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     await page.waitForSelector("[data-mobile-settings] [data-mobile-update-notification]")
     assert.equal(await page.$eval("[data-mobile-settings]", (el) => el.getAttribute("aria-label")), "Settings, update available")
     await openSettings()
-    await page.waitForSelector("[data-mobile-update-row]")
-    assert.deepEqual(await rowText(), { text: "Update Frizz0.13.8 → 0.13.9", disabled: false, dot: true })
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { version: "0.13.8", line: "0.13.9 is available", action: "Update", dot: true })
+    await measure("offered")
 
-    // frizz-dev names no version: no dot anywhere, but the row stays live.
+    // frizz-dev names no version: no dot anywhere, but the row keeps its Update button.
     await load(390, { updateRestart: true, dev: true })
     assert.equal(await gearDot(), false)
     await openSettings()
-    await page.waitForSelector("[data-mobile-update-row]")
-    assert.deepEqual(await rowText(), { text: "Update Frizz", disabled: false, dot: false })
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { version: null, line: "A newer build is ready", action: "Update", dot: false })
+    await measure("dev")
 
-    // Up to date: a muted, inert row.
+    // Up to date, from a launcher that cannot look on request: the running version, and no button.
     await load(390, { updateRestart: true, updateAvailable: false, version: "0.14.0" })
     assert.equal(await gearDot(), false)
     await openSettings()
-    await page.waitForSelector("[data-mobile-update-row]")
-    assert.deepEqual(await rowText(), { text: "Frizz is up to date", disabled: true, dot: false })
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { version: "0.14.0", line: "Up to date", action: null, dot: false })
+    await measure("current")
+
+    // CHECK FOR UPDATES. A check that cannot reach npm says so on the line; one that finds a newer version
+    // turns the row into the offer, with no reload.
+    await load(390, { updateRestart: true, updateAvailable: false, version: "0.14.0", checkUpdate: true })
+    await openSettings()
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { version: "0.14.0", line: "Up to date", action: "Check", dot: false })
+    checkFinds = null
+    await page.click("[data-mobile-update-action]")
+    await page.waitForFunction(() => document.querySelector("[data-mobile-update-reading]")?.textContent === "Checking for updates…")
+    await measure("checking")
+    await page.waitForSelector("[data-mobile-update-check-error]")
+    assert.equal((await rowText()).line, "Could not reach npm: offline")
+    checkFinds = { updateAvailable: true, updateVersion: "0.14.1", updateCheckedAt: Date.now() }
+    await page.click("[data-mobile-update-action]")
+    await page.waitForFunction(() => document.querySelector("[data-mobile-update-reading]")?.textContent === "0.14.1 is available")
+    assert.deepEqual(await rowText(), { version: "0.14.0", line: "0.14.1 is available", action: "Update", dot: true })
+    await measure("found")
 
     // No supervisor: the gear opens Settings with no update row at all.
     await load(390, null)
     assert.equal(await gearDot(), false)
     await openSettings()
-    assert.equal(await page.$("[data-mobile-update-row]"), null)
+    assert.equal(await page.$(ROW), null)
 
     // A rejected update: the blocking overlay rises, drops, and the failure stays inline, dismissible.
     await load(390, minor)
     await openSettings()
-    await page.waitForSelector("[data-mobile-update-row]")
-    await page.click("[data-mobile-update-row]")
+    await page.waitForSelector(ROW)
+    await page.click("[data-mobile-update-action]")
     await page.waitForSelector('[role="alertdialog"]')
+    await measure("updating")
     assert.ok(await page.$("[inert]"), "updating blocks background interaction")
     await page.waitForSelector('[data-mobile-update] [role="alert"]')
     assert.equal(requests, 1)
     assert.equal(await page.$('[role="alertdialog"]'), null)
     await page.click('[data-mobile-update] button[aria-label="Dismiss"]')
     assert.equal(await page.$('[data-mobile-update] [role="alert"]'), null)
-    assert.equal((await rowText()).disabled, false, "the row is live again after a rejection")
+    assert.equal((await rowText()).action, "Update", "the row offers the update again after a rejection")
+    await measure("after a rejection")
+    assert.equal(new Set(Object.values(heights)).size, 1, `one row height in every state: ${JSON.stringify(heights)}`)
 
-    // The Projects page hosts Settings without App's update monitor, so it offers no update. A phone's
-    // bare `/` opens its last board (lib/phoneScope.ts); the page's own address shows the page.
+    // The Projects page hosts Settings without App's update monitor, so it offers no Update: the row says
+    // what is available and still checks. A phone's bare `/` opens its last board (lib/phoneScope.ts); the
+    // page's own address shows the page.
+    status = { ...minor, checkUpdate: true }
     await page.goto(new URL("/?home=projects", url!).href, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-mobile-projects-page]")
     await openSettings()
-    assert.equal(await page.$("[data-mobile-update-row]"), null)
-    assert.equal(await gearDot(), false)
+    await page.waitForSelector(ROW)
+    assert.deepEqual(await rowText(), { version: "0.13.8", line: "0.14.0 is available", action: null, dot: true })
 
-    // Desktop is unchanged: one icon button in the status row, dotted for a release line only.
+    // Desktop is unchanged: one icon button, dotted for a release line only. It stands at the rail's foot
+    // (the rail is on by default since 2026-11-30) or in the status row without one; railSettings.e2e pins
+    // which, so this reads it wherever it is.
     await load(1440, minor)
-    await page.waitForSelector('[data-status-row] button[aria-label="Update Frizz"]')
-    assert.ok(await page.$('[data-status-row] button[aria-label="Update Frizz"] .bg-accent'))
-    assert.equal(await page.$("[data-mobile-update-row]"), null)
+    await page.waitForSelector('[data-restart-frizz] button[aria-label="Update Frizz"]')
+    assert.ok(await page.$('[data-restart-frizz] button[aria-label="Update Frizz"] .bg-accent'))
+    assert.equal(await page.$(ROW), null)
     await load(1440, { ...minor, updateVersion: "0.13.9" })
     await page.waitForFunction(() => document.querySelector("#update-restart-popover") === null)
-    await page.waitForSelector('[data-status-row] button[aria-label="Update Frizz"]')
-    assert.equal(await page.$('[data-status-row] button[aria-label="Update Frizz"] .bg-accent'), null)
+    await page.waitForSelector('[data-restart-frizz] button[aria-label="Update Frizz"]')
+    assert.equal(await page.$('[data-restart-frizz] button[aria-label="Update Frizz"] .bg-accent'), null)
 
+    // Up to date on the desktop, the greyed button checks on a click, and turns into the offer it finds.
+    await load(1440, { updateRestart: true, updateAvailable: false, version: "0.14.0", checkUpdate: true })
+    await page.waitForSelector('[data-restart-frizz] button[aria-label="Check for updates"]:not([aria-disabled])')
+    checkFinds = { updateAvailable: true, updateVersion: "0.15.0" }
+    await page.click('[data-restart-frizz] button[aria-label="Check for updates"]')
+    await page.waitForSelector('[data-restart-frizz] button[aria-label="Update Frizz"] .bg-accent')
+
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// frizz-dev's update on a phone, tap to reload (2026-12-01, #128). Every state the row passes through is
+// recorded, and after the tap it reads as under way until the page reloads: never back on offer in the
+// gap between the accepted POST and the first prepare poll, and never up to date on the old page once the
+// new build answers. A second phone tab that tapped nothing does the same once the launcher or the new
+// build tells it. Each reload is held back a second and a half to give that state time to show.
+//
+// The row's STATE is read from its data-mobile-update-state, not its words, so the copy can change freely:
+// "offer" (a tap starts something), "updating" (busy), "preparing" (the launcher's download view) and
+// "current" (up to date).
+//
+// The supervisor here is simulated on one timeline both tabs share. Once the POST is accepted it stamps
+// every "ready" `preparing` until the update ends, as restart-supervisor.ts does.
+type Timeline = (since: number) => Record<string, unknown>
+const dev = { updateRestart: true, dev: true, prepareProgress: true }
+const before = { ...dev, updateAvailable: true, artifactDigest: "old", version: "aaaaaaa", updateVersion: "bbbbbbb" }
+const after = { ...dev, updateAvailable: false, artifactDigest: "new", version: "bbbbbbb" }
+const prepare = (elapsedMs: number) => ({
+  kind: "prepare",
+  title: "Building the update",
+  elapsedMs,
+  openNow: false,
+  steps: [{ key: "typecheck", label: "Type-checking", state: "live", elapsedMs }],
+})
+
+async function updatingPhones(count: number, timeline: Timeline) {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless({ protocolTimeout: 30_000 })
+  const errors: string[] = []
+  const clock = { acceptedAt: null as number | null }
+  const pages: Page[] = []
+  for (let n = 0; n < count; n++) {
+    const page = await browser.newPage()
+    page.on("pageerror", (error) => errors.push(String(error)))
+    let loaded = false
+    await page.setRequestInterception(true)
+    page.on("request", async (request) => {
+      const path = new URL(request.url()).pathname
+      if (path === "/_frizz/control/status") {
+        const status = clock.acceptedAt === null ? before : timeline(Date.now() - clock.acceptedAt)
+        return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready", ...status }) })
+      }
+      if (path === "/_frizz/control/update-restart" && request.method() === "POST") {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        clock.acceptedAt = Date.now()
+        return request.respond({ status: 202, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "restarting" }) })
+      }
+      if (loaded && request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+        await new Promise((resolve) => setTimeout(resolve, 1_500))
+      }
+      return request.continue()
+    })
+    // Each document records the row's every state into this tab's sessionStorage, which the reload keeps.
+    await page.evaluateOnNewDocument(() => {
+      const doc = String(performance.timeOrigin)
+      let last: string | null = null
+      const record = () => {
+        const label = document.querySelector("[data-mobile-update-state]")?.getAttribute("data-mobile-update-state") ?? null
+        if (label === last) return
+        last = label
+        const log = JSON.parse(sessionStorage.getItem("__updateRowLabels") ?? "[]") as [string, string | null][]
+        log.push([doc, label])
+        sessionStorage.setItem("__updateRowLabels", JSON.stringify(log))
+      }
+      new MutationObserver(record).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
+    })
+    await page.setViewport({ width: 390, height: 844 })
+    await page.goto(url!, { waitUntil: "networkidle2" })
+    await openPhoneSettings(page)
+    await page.waitForSelector("[data-mobile-update-state=offer] [data-mobile-update-action]")
+    loaded = true
+    pages.push(page)
+  }
+  const labels = async (page: Page) => {
+    const log = JSON.parse(await page.evaluate(() => sessionStorage.getItem("__updateRowLabels") ?? "[]")) as [string, string | null][]
+    const first = log[0][0]
+    return {
+      /** Every state the first document showed, in order. */
+      old: log.filter(([doc, label]) => doc === first && label !== null).map(([, label]) => label),
+      /** The last state, and whether a later document showed it. */
+      last: log.at(-1)![1],
+      reloaded: log.at(-1)![0] !== first,
+    }
+  }
+  return { browser, pages, errors, labels }
+}
+
+async function openPhoneSettings(page: Page) {
+  await page.waitForSelector("[data-mobile-board]")
+  await page.click("[data-mobile-settings]")
+  // The sheet rises from the bottom; tap the row where it lands.
+  await page.waitForSelector("[data-mobile-settings-page] [data-settings-sheet]")
+  await page.waitForFunction(() => {
+    const sheet = document.querySelector<HTMLElement>("[data-settings-sheet]")!
+    return sheet.style.transform === "translateY(0%)" && sheet.getAnimations().length === 0
+  })
+}
+
+test("a phone's update reads as under way from the tap until the reload, in every tab", { skip: !url, timeout: 120_000 }, async () => {
+  const timeline: Timeline = (since) => since < 1_500 ? { ...before, preparing: true }
+    : since < 3_500 ? { ...before, preparing: true, progress: prepare(since - 1_500) }
+    : after
+  const { browser, pages: [tapper, watcher], errors, labels } = await updatingPhones(2, timeline)
+  try {
+    const reloads = [tapper.waitForNavigation({ timeout: 30_000 }), watcher.waitForNavigation({ timeout: 30_000 })]
+    await tapper.click("[data-mobile-update-action]")
+    await Promise.all(reloads)
+    for (const page of [tapper, watcher]) {
+      await openPhoneSettings(page)
+      await page.waitForSelector("[data-mobile-update-state=current]")
+    }
+
+    const tapped = await labels(tapper)
+    const tap = tapped.old.indexOf("offer")
+    assert.ok(tap >= 0, JSON.stringify(tapped.old))
+    assert.deepEqual(tapped.old.slice(tap + 1), ["updating", "preparing", "updating"], JSON.stringify(tapped.old))
+    assert.equal(tapped.last, "current")
+    assert.ok(tapped.reloaded, "the up-to-date row is the reloaded page's")
+
+    // The tab that tapped nothing polls at its resting pace, so which of the launcher's answers it hears
+    // varies; whatever it hears, it says the update is under way while it reloads onto the new build,
+    // never that the old page is up to date.
+    const watched = await labels(watcher)
+    assert.equal(watched.old[0], "offer", JSON.stringify(watched.old))
+    assert.equal(watched.old.at(-1), "updating", JSON.stringify(watched.old))
+    assert.ok(!watched.old.includes("current"), JSON.stringify(watched.old))
+    assert.equal(watched.last, "current")
+    assert.ok(watched.reloaded, "the up-to-date row is the reloaded page's")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// The launcher dies mid-build and is started again on the build it had: its "ready" carries no
+// `preparing` stamp, and the row must offer the update again rather than read "Updating…" until a
+// manual reload (review of #128).
+test("an update the launcher abandons offers the update again", { skip: !url, timeout: 120_000 }, async () => {
+  const timeline: Timeline = (since) => since < 1_500 ? { ...before, preparing: true }
+    : since < 3_000 ? { ...before, preparing: true, progress: prepare(since - 1_500) }
+    : before
+  const { browser, pages: [page], errors, labels } = await updatingPhones(1, timeline)
+  try {
+    await page.click("[data-mobile-update-action]")
+    // The attempt ends on the first unstamped answer: the row offers the update again at once, and the
+    // armed reload, consumed, loads the build the tab was already on, which offers it too.
+    await page.waitForNavigation({ timeout: 30_000 })
+    await openPhoneSettings(page)
+    await page.waitForSelector("[data-mobile-update-state=offer] [data-mobile-update-action]")
+    const seen = await labels(page)
+    const tap = seen.old.indexOf("offer")
+    assert.deepEqual(seen.old.slice(tap + 1), ["updating", "preparing", "updating", "offer"], JSON.stringify(seen.old))
+    assert.equal(seen.last, "offer")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

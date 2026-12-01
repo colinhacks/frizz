@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,11 +14,12 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { createServer } from "node:net";
 import { test } from "node:test";
 import {
@@ -624,6 +626,67 @@ test("a captured source snapshot remains usable after the checkout changes", () 
   }
 });
 
+// The checkout's root node_modules links its workspace packages (`@frizz/server -> ../../packages/server`)
+// beside its libraries. When the snapshot linked that whole directory, every `@frizz/*` import from
+// src/ read the checkout's live packages, so the type-check and the runtime bundle saw edits made
+// after the capture. The claim is about the whole class: no link in the snapshot resolves into the
+// checkout's source, only into its installed libraries.
+test("no link in a captured snapshot resolves into the checkout's source", () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-snapshot-links-"));
+  const source = sourceFixture(root);
+  for (const file of WORKER_PLUGIN_REQUIRED_FILES) {
+    mkdirSync(dirname(join(source, file)), { recursive: true });
+    writeFileSync(join(source, file), "snapshot fixture\n");
+  }
+  mkdirSync(join(source, "packages", "shared"), { recursive: true });
+  writeFileSync(join(source, "packages", "shared", "index.ts"), "export const shared = 1\n");
+  const modules = join(source, "node_modules");
+  const library = join(modules, ".store", "lib@1.0.0", "node_modules", "lib");
+  mkdirSync(library, { recursive: true });
+  writeFileSync(join(library, "index.js"), "export default 1\n");
+  symlinkSync(".store/lib@1.0.0/node_modules/lib", join(modules, "lib"));
+  mkdirSync(join(modules, "@types"));
+  symlinkSync("../.store/lib@1.0.0/node_modules/lib", join(modules, "@types", "lib"));
+  mkdirSync(join(modules, "@frizz"));
+  symlinkSync("../../packages/server", join(modules, "@frizz", "server"));
+  symlinkSync("../../packages/shared", join(modules, "@frizz", "shared"));
+  mkdirSync(join(modules, ".vite"));
+  mkdirSync(join(source, "packages", "server", "node_modules", "@frizz"), { recursive: true });
+  symlinkSync("../../../shared", join(source, "packages", "server", "node_modules", "@frizz", "shared"));
+  const snapshot = captureFrizzSourceSnapshot(source, root);
+  try {
+    const links: string[] = [];
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        const stat = lstatSync(path);
+        if (stat.isSymbolicLink()) links.push(path);
+        else if (stat.isDirectory()) walk(path);
+      }
+    };
+    walk(snapshot.sourceDir);
+    assert.ok(links.length >= 5, `the fixture's links were found: ${links.join(", ")}`);
+    // Real paths on both sides: the temp directory is itself behind a link on macOS (/var -> /private/var).
+    const checkout = realpathSync(source);
+    for (const link of links) {
+      const target = realpathSync(link);
+      const inCheckout = relative(checkout, target);
+      const inSource = !inCheckout.startsWith("..") && !inCheckout.startsWith("node_modules");
+      assert.ok(!inSource, `${relative(snapshot.sourceDir, link)} resolves into the checkout's source at ${target}`);
+    }
+    // An edit after the capture reaches neither a workspace package nor a library's resolution.
+    writeFileSync(join(source, "packages", "server", "src", "entry.ts"), "export const version = 2\n");
+    const through = join(snapshot.sourceDir, "node_modules", "@frizz", "server", "src", "entry.ts");
+    assert.equal(readFileSync(through, "utf8"), "export const version = 1\n");
+    assert.equal(readFileSync(join(snapshot.sourceDir, "node_modules", "lib", "index.js"), "utf8"), "export default 1\n");
+    assert.equal(readFileSync(join(snapshot.sourceDir, "node_modules", "@types", "lib", "index.js"), "utf8"), "export default 1\n");
+    assert.ok(!existsSync(join(snapshot.sourceDir, "node_modules", ".vite")), "the checkout's caches stay out");
+  } finally {
+    rmSync(snapshot.dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The artifact root lives under `~/.frizz`, which carries a `.gitignore` of `*` so the scratch tree
 // stays out of any repo inited above it. Tailwind's scanner honours ancestor ignore files, so
 // without a repository boundary of its own the snapshot's `.tsx` is invisible to it and the web
@@ -728,40 +791,6 @@ test("artifact creation checks the snapshot's own worker-plugin closure first, a
   rmSync(root, { recursive: true, force: true });
 });
 
-/**
- * The typecheck's .tsbuildinfo goes from one build's snapshot into the next one's, dated 1970: with a
- * newer date `tsc -b` would skip a project without reading inputs the build-info never saw.
- */
-test("a build hands its typecheck state to the next build's snapshot, dated so tsc rereads every input", async () => {
-  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-typecheck-state-"));
-  const source = resolve(import.meta.dirname, "..");
-  const buildInfo = join("packages", "server", "tsconfig.tsbuildinfo");
-  const seen: Array<{ content?: string; mtimeMs?: number }> = [];
-  const build = (write: string) =>
-    assert.rejects(
-      () =>
-        buildFrizzArtifact(source, root, {
-          runCommand: async (args, snapshotSource) => {
-            if (args[1] === "typecheck:artifact") {
-              const file = join(snapshotSource, buildInfo);
-              seen.push(existsSync(file) ? { content: readFileSync(file, "utf8"), mtimeMs: statSync(file).mtimeMs } : {});
-              writeFileSync(file, write);
-            }
-            if (args[1] === "--filter") throw new Error("stop after the typecheck");
-          },
-        }),
-      /stop after the typecheck/
-    );
-  try {
-    await build("first");
-    await build("second");
-    assert.deepEqual(seen, [{}, { content: "first", mtimeMs: 0 }]);
-    assert.equal(readFileSync(join(root, "typecheck-state", buildInfo), "utf8"), "second");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 // The build has been asynchronous since 2026-11-30, so a second one can start in the same process while
 // the first still runs, and the snapshot reaper read "made by this process" as "left over".
 test("a second build in the same process leaves the first build's snapshot in place", async () => {
@@ -840,6 +869,46 @@ test("every script that calls an async export of the artifact module awaits it",
 test("the artifact's typecheck is the workspace's, less the web package's test files", () => {
   const { scripts } = JSON.parse(readFileSync(resolve(import.meta.dirname, "..", "package.json"), "utf8"));
   assert.equal(scripts.typecheck, `${scripts["typecheck:artifact"]} packages/web/tsconfig.test.json`);
+});
+
+// ONE COMPILER TYPE-CHECKS, AND NAMES ITSELF (2026-12-01). The root installs TypeScript twice: 7 as
+// `typescript7`, which checks, and 5.x as `typescript`, whose JS API two guard tests import. Both ship a
+// `tsc` bin, and which one `node_modules/.bin/tsc` is depends on the installer: 7 under pnpm, 5.9 under
+// nub. So no script runs a bare `tsc`, or 5.x's, and a check run by hand reads the same as CI's.
+test("every script that type-checks runs the root's TypeScript 7 by path", () => {
+  const root = resolve(import.meta.dirname, "..");
+  const manifests = ["package.json", ...readdirSync(join(root, "packages")).map((name) => join("packages", name, "package.json"))];
+  const checks: string[] = [];
+  const offenders: string[] = [];
+  for (const manifest of manifests) {
+    if (!existsSync(join(root, manifest))) continue;
+    const { scripts = {} } = JSON.parse(readFileSync(join(root, manifest), "utf8")) as { scripts?: Record<string, string> };
+    for (const [name, script] of Object.entries(scripts)) {
+      if (!/\btsc\b/.test(script)) continue;
+      checks.push(`${manifest} ${name}`);
+      const compiler = /^node (?:\.\.\/)*node_modules\/typescript7\/bin\/tsc /;
+      if (!compiler.test(script) || /\btsc\b/.test(script.replace(compiler, ""))) offenders.push(`${manifest} ${name}: ${script}`);
+    }
+  }
+  assert.ok(checks.includes("package.json typecheck"), "the scan finds the root's typecheck");
+  assert.deepEqual(offenders, []);
+});
+
+// Every check is cold. tsconfig.base.json says why: TypeScript 7.0.2's incremental builder kept a type
+// error and then a phantom one across edits to a global declaration (microsoft/typescript-go#4664).
+test("no tsconfig in the workspace turns on the incremental builder", () => {
+  const root = resolve(import.meta.dirname, "..");
+  const configs = [
+    ...readdirSync(root).filter((name) => /^tsconfig.*\.json$/.test(name)),
+    ...readdirSync(join(root, "packages")).flatMap((name) =>
+      existsSync(join(root, "packages", name)) && statSync(join(root, "packages", name)).isDirectory()
+        ? readdirSync(join(root, "packages", name)).filter((file) => /^tsconfig.*\.json$/.test(file)).map((file) => join("packages", name, file))
+        : []
+    ),
+  ];
+  assert.ok(configs.includes("tsconfig.base.json"), "the scan finds the base config");
+  const offenders = configs.filter((config) => /"(?:incremental|composite)"\s*:\s*true/.test(readFileSync(join(root, config), "utf8")));
+  assert.deepEqual(offenders, []);
 });
 
 async function availableLoopbackPort(): Promise<number> {

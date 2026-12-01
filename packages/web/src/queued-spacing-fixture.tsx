@@ -68,7 +68,21 @@ const thread = {
 
 store.board = { projectDir: "/fixture/frizz", threads: [thread] } as BoardSnapshot
 
+// ?long=1 — a transcript taller than the screen, so the reader sits at its end and "Jump to latest" can
+// show: anything that takes height from the transcript while the reader is there must not push them off
+// the end (scripts/verify-phone-thread-actions.mjs).
+const LONG = PARAMS.get("long") === "1"
+// Turns, not a run of replies: consecutive agent replies fold into one "Click to expand" row.
+const filler = (LONG ? Array.from({ length: 24 }, (_, i) => i) : []).map((i) => ({
+  sourceId: `f${i}`,
+  role: i % 2 ? "assistant" : "user",
+  text: `Earlier note ${i + 1}: the spacing between successive queued bubbles is measured from each bubble's box, and the run's own pitch keeps them apart.`,
+  tools: [],
+  parts: [{ kind: "text", text: `Earlier note ${i + 1}: the spacing between successive queued bubbles is measured from each bubble's box, and the run's own pitch keeps them apart.` }],
+  at: "2026-07-18T16:00:00.000Z",
+}))
 const messages: TranscriptMessage[] = [
+  ...(filler as unknown as TranscriptMessage[]),
   { sourceId: "u1", role: "user", text: "Look at the queued-message spacing.", tools: [], parts: [], at: "2026-07-18T17:15:00.000Z" },
   {
     sourceId: "a1",
@@ -103,11 +117,19 @@ const messages: TranscriptMessage[] = [
 ] as unknown as TranscriptMessage[]
 
 const originalFetch = window.fetch
+// Deliveries taken back, which the transcript no longer carries, as the server tombstones the row, and
+// messages the worker has read (`__deliver`, below): the page polls the transcript, and a static copy
+// brought a taken-back bubble back on the next poll.
+const unqueued = new Set<string>()
+const delivered = new Set<string>()
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : ((input as Request).url ?? input.toString()), location.origin)
   if (url.pathname === "/_frizz/rpc/threadTranscript" || url.pathname === "/_frizz/rpc/threadTranscriptEarlier") {
+    const live = messages
+      .filter((m) => !(m.deliveryId && unqueued.has(m.deliveryId)))
+      .map((m) => (m.sourceId && delivered.has(m.sourceId) ? { ...m, queued: false, deliveryState: undefined } : m))
     return new Response(
-      JSON.stringify({ result: { messages, transcriptKey: `${SLUG}-key`, hasEarlier: false, historyLoaded: true } }),
+      JSON.stringify({ result: { messages: live, transcriptKey: `${SLUG}-key`, hasEarlier: false, historyLoaded: true } }),
       { headers: { "content-type": "application/json" } },
     )
   }
@@ -117,6 +139,15 @@ window.fetch = async (input, init) => {
     const calls = ((window as unknown as { __pushNowCalls?: unknown[] }).__pushNowCalls ??= [])
     calls.push(JSON.parse(String(init?.body ?? "{}")))
     return new Response(JSON.stringify({ result: { interrupted: true } }), { headers: { "content-type": "application/json" } })
+  }
+  // Taking a queued bubble back: recorded, and granted, so the words come back to the prompt box as they
+  // do against a live server (scripts/verify-phone-thread-actions.mjs).
+  if (url.pathname === "/_frizz/rpc/unqueueFollowUp") {
+    const calls = ((window as unknown as { __unqueueCalls?: unknown[] }).__unqueueCalls ??= [])
+    const body = JSON.parse(String(init?.body ?? "{}")) as { deliveryId?: string }
+    calls.push(body)
+    if (body.deliveryId) unqueued.add(body.deliveryId)
+    return new Response(JSON.stringify({ result: { unqueued: true } }), { headers: { "content-type": "application/json" } })
   }
   // A typed message sent from the prompt box — so a ⌘⏎ with words in the box can be told apart from one
   // that pressed Send now.
@@ -152,8 +183,18 @@ function Fixture() {
   )
 }
 
+const client = new QueryClient()
+// `__deliver(sourceId)`: the worker reads a queued message, as a push would report it, so a test can see
+// what a surface still showing that message's actions does once it is no longer queued.
+;(window as unknown as { __deliver: (sourceId: string) => void }).__deliver = (sourceId) => {
+  delivered.add(sourceId)
+  client.setQueryData<{ messages: TranscriptMessage[] }>(["transcript", SLUG], (data) =>
+    data && { ...data, messages: data.messages.map((m) => (m.sourceId === sourceId ? { ...m, queued: false, deliveryState: undefined } : m)) },
+  )
+}
+
 createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={new QueryClient()}>
+  <QueryClientProvider client={client}>
     <TooltipProvider>
       <Fixture />
     </TooltipProvider>

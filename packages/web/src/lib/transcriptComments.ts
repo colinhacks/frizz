@@ -293,7 +293,17 @@ export const COMMENT_UI_ATTR = "data-comment-ui"
 
 const SKIPPED = `button, [aria-hidden="true"], [${COMMENT_UI_ATTR}], .sr-only`
 
-/** The text nodes a message's anchors count over: its prose, less the controls drawn inside it. */
+/**
+ * The text nodes a message's anchors count over: its prose, less the controls drawn inside it.
+ *
+ * Only what the message itself hides is skipped. A modal dialog hides the rest of the page while it is open
+ * (Radix's `hideOthers`, from the `aria-hidden` package): the app root, an ancestor of every message, takes
+ * `aria-hidden="true"`. The prose under it is still the transcript, and the phone's comment sheet is such a
+ * dialog. Counting that ancestor, a passage resolved to nothing while the sheet was open, so neither the
+ * passage being written on nor the comment Add comment left there was painted until something else
+ * repainted. The `data-aria-hidden` marker that package adds cannot tell the two apart, since it also lands
+ * on a node that was hidden already.
+ */
 export function commentTextNodes(message: Element): Text[] {
   const out: Text[] = []
   const doc = message.ownerDocument
@@ -301,7 +311,9 @@ export function commentTextNodes(message: Element): Text[] {
     acceptNode: (node) => {
       const parent = node.parentElement
       if (!parent || !parent.closest(".md-body") || !message.contains(parent.closest(".md-body"))) return NodeFilter.FILTER_REJECT
-      return parent.closest(SKIPPED) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+      // The nearest match: one inside the message would be nearer than any around it.
+      const skipped = parent.closest(SKIPPED)
+      return skipped && message.contains(skipped) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
     },
   })
   for (let node = walker.nextNode(); node; node = walker.nextNode()) out.push(node as Text)

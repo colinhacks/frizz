@@ -268,7 +268,7 @@ import { codexSandbox } from "./backend/codex.ts"
 import { liveBrokerRecords } from "./backend/claude-broker-host.ts"
 import { hibernationVerdict } from "./thread-hibernation.ts"
 import type { CodexSandboxMode } from "./backend/codex-app-server.ts"
-import { readQuota } from "./quota.ts"
+import { readQuota, withHelperAccounts } from "./quota.ts"
 import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
 import { threadProfileOptions, validateThreadProfile } from "./backend/thread-profiles.ts"
@@ -5865,7 +5865,7 @@ export function createRouter(ctx: AppContext) {
     quota: query({
       input: z.object({ force: z.union([z.boolean(), z.enum(["claude", "codex"])]).optional() }).strict().optional(),
       output: QuotaSnapshot,
-      handler: async ({ input }) => readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }),
+      handler: async ({ input }) => withHelperAccounts(await readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }), ctx.accountHelper),
     }),
 
     // Per-provider LOCAL credential presence for the new-thread dispatch gate. Distinct from `quota`
@@ -6018,7 +6018,7 @@ export function createRouter(ctx: AppContext) {
           const entry = findById(input.id)
           if (!entry) return { removed: false, deletedData: false, stoppedWorkers: 0 }
           if (isHomeDirectory(entry.path)) {
-            throw new Error("Home is a built-in project and cannot be deleted.")
+            throw new Error("Home is a built-in project and cannot be removed.")
           }
           const deleteData = input.deleteData === true
           if (ctx.launchProjectId === entry.id) {
@@ -6027,7 +6027,7 @@ export function createRouter(ctx: AppContext) {
             // It names another PROJECT's folder because any other folder is hosted on the most
             // recently opened project, which is this one.
             if (deleteData) {
-              throw new Error("Frizz keeps its own running state with this project, so its threads and history cannot be deleted right now. Delete it without them, or quit Frizz and start it from inside another project's folder.")
+              throw new Error("Frizz keeps its own running state with this project, so its threads cannot be deleted right now. Remove it and keep its threads, or quit Frizz and start it from inside another project's folder.")
             }
             // No teardown: the tenant is the server's own (see above), and the state dir is kept.
             return { removed: forgetProject(entry.id), deletedData: false, stoppedWorkers: 0 }

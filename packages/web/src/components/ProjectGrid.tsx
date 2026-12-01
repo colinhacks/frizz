@@ -33,9 +33,11 @@ import { useAddProject, type AddProject } from "./AddProjectDialog.tsx"
 import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { ProjectMenuItems, useProjectActions } from "./ProjectActions.tsx"
 import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRail.tsx"
+import { CountBadge } from "./CountBadge.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
+import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -59,11 +61,6 @@ const TILE_ICON = 64
  * grid's 952px cap; the mockup's 104px tiles left a name 60px, which cut "frizz-cloud" short.
  */
 const TILE_PX = 112
-
-/** The tile badge's width per digit count, a whole-pixel pill: round at one digit, 6px longer per digit after. */
-function tileBadgeWidth(count: number): number {
-  return count < 10 ? 20 : count < 100 ? 26 : 32
-}
 
 /**
  * The project's badge: how many of its threads are in play — waiting on the human (the queue) PLUS in
@@ -93,19 +90,12 @@ function TileBadge({ queued, running }: { queued: number; running: number }) {
   const count = queued + running
   return (
     <span
-      aria-label={railCountsLabel(queued, running)}
       data-home-tile-count={count}
       data-home-tile-running={running || undefined}
       className="pointer-events-none absolute -bottom-1.5 -right-1.5 flex"
     >
       {running ? <span aria-hidden className="frizz-tile-badge-ring absolute -inset-1 rounded-full text-accent-fill" /> : null}
-      <span
-        className="relative flex h-5 items-center justify-center rounded-full bg-accent-fill text-[12px] font-semibold leading-none proportional-nums text-on-accent ring-2 ring-bg"
-        style={{ width: tileBadgeWidth(count) }}
-      >
-        {/* The cap band, not the line box, for the reason the rail's badge gives. */}
-        <span style={{ textBox: "trim-both cap alphabetic" } as CSSProperties}>{count}</span>
-      </span>
+      <CountBadge count={count} size="tile" label={railCountsLabel(queued, running)} className="relative ring-2 ring-bg" />
     </span>
   )
 }
@@ -399,7 +389,7 @@ function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
  *
  * A phone reaches it only when a bare `/` has no board to forward to (lib/phoneScope.ts), or through an
  * address that says it was asked for: PROJECTS_HREF, the launcher's `?add=`, the server's `?unknown=`.
- * A long-press on a row opens the project's sheet: its icon, its name, deleting it
+ * A long-press on a row opens the project's sheet: its icon, its name, removing it
  * (MobileProjectActionsSheet.tsx). Adding is the list's first row (MobileProjectRows MobileAddProjectRow),
  * which an empty machine shows alone; it was desktop-only until 2026-11-30, while adding meant a native
  * picker on the computer running Frizz.
@@ -412,9 +402,10 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
   const counts = useProjectCounts()
   const readAndAnswerHost = useReadAndAnswerHost()
   return (
-    <div data-mobile-projects-page className="min-h-dvh bg-bg">
+    // No viewport height: a phone page is as tall as its rows (MobileBoard EmptyStage says why).
+    <div data-mobile-projects-page className="bg-bg">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]">
-        <div className="flex h-[56px] items-center pl-[18px] pr-[5px]">
+        <div className="flex items-center pl-[18px] pr-[5px]" style={{ height: HEADER_ROW_PX }}>
           <h1 className="m-0 min-w-0 flex-1 truncate text-[16.5px] font-semibold tracking-[-0.01em] text-fg">Projects</h1>
           <button
             aria-label="Settings"
@@ -484,9 +475,9 @@ function fromTileBody(event: { currentTarget: HTMLElement; target: EventTarget }
 /**
  * REORDER THE HOME SCREEN BY DRAGGING A TILE — the project rail's drag (ProjectRail.tsx), on a grid.
  *
- * The grid took over from the rail on `/` on 2026-11-03 (the rail is hidden here, and off unless asked
- * for), and came without the drag, so the order every project is drawn in could only be changed from a
- * rail most people never turn on. It writes the same order: `projectsReorder`, the whole list of ids, which
+ * The grid took over from the rail on `/` on 2026-11-03 (the rail is hidden here), and came without the
+ * drag, so the order every project is drawn in could only be changed from the rail, which was off by
+ * default until 2026-11-30. It writes the same order: `projectsReorder`, the whole list of ids, which
  * the rail, the grid and the Console's folder all draw from.
  *
  * The rail's mechanics, in two dimensions: a press becomes a drag past TILE_DRAG_THRESHOLD_PX, the held tile

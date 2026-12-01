@@ -194,6 +194,8 @@ export interface DevSupervisorOptions {
   updateStabilizeMs?: number
   /** Cheap CACHED "is a newer artifact actually available" read; see RestartSupervisorProxy. */
   updateAvailable?: () => boolean
+  /** A fresh "is there anything to install" asked before an update is accepted; see RestartSupervisorProxy. */
+  alreadyCurrent?: () => Promise<string | undefined>
   /** The active application-server version, or frizz-dev's build commit; see RestartSupervisorProxy. */
   version?: string | (() => string | undefined)
   /** Stable launcher package version, exposed only as a diagnostic beside the server version. */
@@ -217,6 +219,10 @@ export interface DevSupervisorOptions {
   rejectedUpdate?: () => string | undefined
   /** A newer launcher version the registry has, if the launcher saw one; see RestartSupervisorProxy. */
   launcherUpdate?: () => string | undefined
+  /** Look for a newer version now; see RestartSupervisorProxy. */
+  checkForUpdate?: () => Promise<void>
+  /** When the launcher last finished looking; see RestartSupervisorProxy. */
+  updateCheckedAt?: () => number | undefined
   /**
    * Replace the durable owner after a successful immutable update.  This is deliberately separate
    * from a child recycle: a promoted artifact also contains the CLI/supervisor implementation.
@@ -739,11 +745,14 @@ class Supervisor implements DevSupervisor {
       restart: () => this.restartFromBrowser(),
       updateRestart: this.updateRestart ? () => this.updateFromBrowser() : undefined,
       updateAvailable: opts.updateAvailable,
+      alreadyCurrent: opts.alreadyCurrent,
       version: opts.version,
       launcherVersion: opts.launcherVersion,
       updateVersion: opts.updateVersion,
       rejectedUpdate: opts.rejectedUpdate,
       launcherUpdate: opts.launcherUpdate,
+      checkForUpdate: opts.checkForUpdate,
+      updateCheckedAt: opts.updateCheckedAt,
       dev: opts.dev,
       prepareProgress: opts.updateProgress !== undefined,
       status: () => {

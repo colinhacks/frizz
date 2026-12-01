@@ -353,6 +353,11 @@ test("on a phone, a tapped line number and a touch selection of code each take a
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] })
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
     }
+    // A sheet slides in: a tap before it lands misses its box.
+    const settled = (selector: string) => page.waitForFunction((sel) => {
+      const el = document.querySelector(sel)
+      return el !== null && el.getAnimations({ subtree: true }).length === 0
+    }, { timeout: 5000 }, selector)
     await tap(`${surface} [data-tool-activity] button`)
     await page.waitForSelector(`${surface} .frizz-diff`, { timeout: 5000 })
     await tap(`${surface} .frizz-diff-header button[aria-expanded="false"]`)
@@ -360,19 +365,23 @@ test("on a phone, a tapped line number and a touch selection of code each take a
     const [resolver] = await editKeys(page, surface)
     assert.deepEqual(await numbers(page, surface, resolver), RESOLVER_NUMBERS)
 
-    // A tapped number opens the card under its row.
+    // A tapped number opens the phone's comment sheet on its row, the row lit under it, the location and the
+    // row itself quoted at its top.
     await tap(gutter(surface, resolver, 5))
-    await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
+    await page.waitForSelector("[data-comment-sheet] textarea", { visible: true, timeout: 5000 })
     assert.deepEqual(await active(page, surface), ["0:5:active"])
-    assert.equal(await page.$eval("[data-comment-editor]", (el) => el.getAttribute("data-comment-placement")), "below")
+    assert.equal(await page.$eval("[data-comment-sheet-quote]", (el) => el.textContent), "Your edit to src/resolver.ts, line 42+  const hit = cache.get(key)")
+    await settled("[data-comment-sheet]")
+    await tap("[data-comment-sheet] textarea")
     await page.keyboard.type("Name the hit.")
-    if (shots) await page.screenshot({ path: `${shots}/6-phone-editor.png` })
-    await tap("[data-comment-editor] button:last-child")
+    if (shots) await page.screenshot({ path: `${shots}/6-phone-sheet.png` })
+    await tap("[data-comment-save]")
     await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="1"]`), { timeout: 5000 }, surface)
+    await page.waitForSelector("[data-comment-sheet]", { hidden: true, timeout: 5000 })
     assert.deepEqual(await tinted(page, surface), ["0:5:soft"])
 
-    // A touch selection of code (as a long press and the handles leave it) shows Comment; a tap on it opens
-    // the card on the rows it took.
+    // A touch selection of code (as a long press and the handles leave it) shows the Comment bar; a tap on it
+    // opens the sheet on the rows it took.
     await page.$eval(`${surface} [data-diff-edit="${resolver}"] [data-diff-row="2"] .frizz-diff-code`, (el) => {
       const end = el.closest("[data-diff-edit]")!.querySelector('[data-diff-row="3"] .frizz-diff-code')!
       const range = document.createRange()
@@ -381,15 +390,37 @@ test("on a phone, a tapped line number and a touch selection of code each take a
       getSelection()!.removeAllRanges()
       getSelection()!.addRange(range)
     })
-    await page.waitForSelector("[data-comment-button]", { visible: true, timeout: 5000 })
-    await tap("[data-comment-button] button")
-    await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
+    await page.waitForSelector("[data-comment-selection]", { visible: true, timeout: 5000 })
+    await tap("[data-comment-selection]")
+    await page.waitForSelector("[data-comment-sheet] textarea", { visible: true, timeout: 5000 })
     assert.deepEqual(await active(page, surface), ["0:2:active", "0:3:active"])
+    await settled("[data-comment-sheet]")
+    await tap("[data-comment-sheet] textarea")
     await page.keyboard.type("Why keep the key?")
-    await tap("[data-comment-editor] button:last-child")
+    await tap("[data-comment-save]")
     await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="2"]`), { timeout: 5000 }, surface)
+    await page.waitForSelector("[data-comment-sheet]", { hidden: true, timeout: 5000 })
     assert.deepEqual(await tinted(page, surface), ["0:2:soft", "0:3:soft", "0:5:soft"])
     if (shots) await page.screenshot({ path: `${shots}/7-phone-tinted.png` })
+
+    // The pending list names each by its location; a row opens that comment's sheet, and its bin deletes it.
+    await tap(`${surface} [data-pending-comments]`)
+    await page.waitForSelector("[data-pending-comments-sheet] [data-pending-comment]", { visible: true, timeout: 5000 })
+    assert.deepEqual(
+      await page.$$eval("[data-pending-comments-sheet] [data-pending-comment]", (rows) => rows.map((row) => row.textContent)),
+      ["Your edit to src/resolver.ts, lines 40-41Why keep the key?", "Your edit to src/resolver.ts, line 42Name the hit."],
+    )
+    if (shots) await page.screenshot({ path: `${shots}/8-phone-pending-list.png` })
+    await settled("[data-pending-comments-sheet]")
+    await tap("[data-pending-comments-sheet] [data-pending-comment]")
+    await page.waitForSelector("[data-comment-sheet] textarea", { visible: true, timeout: 5000 })
+    assert.equal(await page.$eval("[data-comment-sheet] textarea", (el) => (el as HTMLTextAreaElement).value), "Why keep the key?")
+    assert.deepEqual(await active(page, surface), ["0:2:active", "0:3:active"], "the rows of the comment opened are lit")
+    await settled("[data-comment-sheet]")
+    await tap("[data-comment-delete]")
+    await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="1"]`), { timeout: 5000 }, surface)
+    await page.waitForSelector("[data-comment-sheet]", { hidden: true, timeout: 5000 })
+    assert.deepEqual(await tinted(page, surface), ["0:5:soft"])
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -427,12 +458,12 @@ test("a sent comment's location lights the edit it was written on, not the agent
     await page.keyboard.down("Shift")
     await page.click(gutter(surface, resolver, 3))
     await page.keyboard.up("Shift")
-    await page.waitForFunction(() => document.querySelector("[data-comment-editor] textarea")?.getAttribute("aria-label") === "Comment on lines 40-41", { timeout: 5000 })
+    await page.waitForFunction((group) => [...document.querySelectorAll(`${group} [data-diff-row][data-comment="active"]`)].map((r) => r.getAttribute("data-diff-row")).join() === "2,3", { timeout: 5000 }, `${surface} [data-diff-edit="${resolver}"]`)
     await page.keyboard.type("Keep the signature.")
     await page.keyboard.press("Enter")
     await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="1"]`), { timeout: 5000 }, surface)
     await page.click(gutter(surface, resolver, 7))
-    await page.waitForFunction(() => document.querySelector("[data-comment-editor] textarea")?.getAttribute("aria-label") === "Comment on line 44", { timeout: 5000 })
+    await page.waitForFunction((group) => [...document.querySelectorAll(`${group} [data-diff-row][data-comment="active"]`)].map((r) => r.getAttribute("data-diff-row")).join() === "7", { timeout: 5000 }, `${surface} [data-diff-edit="${resolver}"]`)
     await page.keyboard.type("Close it here.")
     await page.keyboard.press("Enter")
     await page.waitForFunction((sel) => document.querySelector(`${sel} [data-pending-comments="2"]`), { timeout: 5000 }, surface)

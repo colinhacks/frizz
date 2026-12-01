@@ -1,10 +1,18 @@
 import assert from "node:assert/strict"
 import { join } from "node:path"
 
+/** Every page the verifier drives. A dev-server page loads hundreds of modules, which took past
+ *  puppeteer's 30s default on a Mac at load 174, so each navigation and wait gets two minutes. */
+export async function openPage(owner) {
+  const page = await owner.newPage()
+  page.setDefaultTimeout(120_000)
+  return page
+}
+
 export async function checkThemePreferences({ browser, url, check }) {
   const loadingContext = await browser.createBrowserContext()
   try {
-    const loadingPage = await loadingContext.newPage()
+    const loadingPage = await openPage(loadingContext)
     await loadingPage.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 1 })
     const held = []
     let unavailable = false
@@ -17,20 +25,19 @@ export async function checkThemePreferences({ browser, url, check }) {
     await loadingPage.goto(url, { waitUntil: 'domcontentloaded' })
     await loadingPage.waitForSelector('[data-surface="newComposer"]')
     await loadingPage.evaluate(async () => { (await import('/src/store.ts')).store.showSettings = true })
-    await loadingPage.waitForSelector('button[aria-label="Appearance"]')
-    await loadingPage.waitForFunction(() => getComputedStyle(document.querySelector('.frizz-sheet-panel').parentElement).opacity === '1')
-    await loadingPage.waitForFunction(() => document.body.textContent.includes('Loading server settings'))
+    await loadingPage.waitForSelector('[role="radiogroup"][aria-label="Theme"]')
+    await loadingPage.waitForFunction(() => getComputedStyle(document.querySelector('.frizz-sheet-panel')).opacity === '1')
+    // The rows that write server settings wait, disabled, while the read is held.
+    await loadingPage.waitForSelector('[data-setting="project-rail"] [role="switch"][disabled]')
     for (const choice of ['Light', 'Dark']) {
-      await loadingPage.click('button[aria-label="Appearance"]')
-      await loadingPage.waitForSelector('[role="menuitemradio"]')
-      await loadingPage.evaluate(choice => [...document.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent.trim() === choice).click(), choice)
+      await loadingPage.evaluate(choice => [...document.querySelectorAll('[aria-label="Theme"] [role="radio"]')].find(el => el.textContent.trim() === choice).click(), choice)
       await loadingPage.waitForFunction(expected => document.documentElement.dataset.theme === expected, {}, choice.toLowerCase())
       if (!unavailable) {
         unavailable = true
         await Promise.all(held.map(request => request.respond({ status: 503, contentType: 'application/json', body: '{"error":{"message":"Settings unavailable"}}' })))
       }
     }
-    check('Appearance remains usable with loading and unavailable server settings (intentional 503 fault)')
+    check('Theme remains usable with loading and unavailable server settings (intentional 503 fault)')
   } finally { await loadingContext.close() }
   const cases = [
     { name: "Fresh browser follows light OS", preference: null, os: "light", expected: "light" },
@@ -45,7 +52,7 @@ export async function checkThemePreferences({ browser, url, check }) {
   for (const scenario of cases) {
     const context = await browser.createBrowserContext()
     try {
-      const page = await context.newPage()
+      const page = await openPage(context)
       const errors = []
       page.on("pageerror", error => errors.push(String(error)))
       page.on("console", message => { if (message.type() === "error") errors.push(message.text()) })
@@ -84,7 +91,7 @@ export async function checkThemePreferences({ browser, url, check }) {
     } finally { await context.close() }
   }
 
-  const control = await browser.newPage()
+  const control = await openPage(browser)
   try {
     await control.evaluateOnNewDocument(() => {
       if (window !== top) return
@@ -104,8 +111,8 @@ export async function checkThemePreferences({ browser, url, check }) {
     check("First-paint negative control detects a late palette", [...new Set(frames)])
   } finally { await control.close() }
 
-  const page = await browser.newPage()
-  const peer = await browser.newPage()
+  const page = await openPage(browser)
+  const peer = await openPage(browser)
   try {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
     await peer.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
@@ -151,12 +158,31 @@ export async function checkThemePreferences({ browser, url, check }) {
   } finally { await page.close(); await peer.close() }
 }
 
+// Chrome does not render a sandboxed iframe that is off screen, so nothing inside it lays out, resizes or
+// takes a click: the counter frame, grown while scrolled away, kept its 360px until it came back. And the
+// transcript can still move after a scrollIntoView, settling its own scroll as the thread's renderers finish,
+// so bring the frame in and wait until it stays.
+function keepCounterOnScreen(page) {
+  return page.waitForFunction(async () => {
+    const el = document.querySelector('iframe[title="theme counter"]')
+    const shown = () => {
+      const r = el.getBoundingClientRect()
+      const view = el.closest("[data-drawer-transcript-scroll]")?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight }
+      return r.bottom > view.top + 40 && r.top < view.bottom - 40
+    }
+    if (!shown()) { el.scrollIntoView({ block: "center" }); return false }
+    await new Promise(resolve => setTimeout(resolve, 300))
+    return shown()
+  })
+}
+
 export async function checkRichRendererState({ page, url, check }) {
   await page.goto(`${url}/thread/theme-rich`, { waitUntil: "networkidle2" })
   await page.waitForSelector('[data-mermaid-state="ready"]')
   const iframe = await page.waitForSelector('iframe[title="theme counter"]')
   const frame = await iframe.contentFrame()
   await frame.waitForSelector("#value")
+  await keepCounterOnScreen(page)
   await frame.click("#increment")
   const before = await frame.evaluate(() => ({ identity: window.mountIdentity, value: document.querySelector("#value").value, color: getComputedStyle(document.querySelector("#series span")).backgroundColor }))
   const beforeSrc = await iframe.evaluate(el => el.src)
@@ -180,6 +206,7 @@ export async function checkRichRendererState({ page, url, check }) {
   assert.ok(await frame.evaluate(() => window.themeEvents >= 2), "Cooperative renderers receive theme-change notifications")
   await page.waitForFunction(() => !document.querySelector('[id^="dfrizz-mermaid-"]'))
   check("Rapid theme changes preserve iframe controls and transcript nodes", { before, after })
+  await keepCounterOnScreen(page)
   const initialHeight = await iframe.evaluate(el => el.getBoundingClientRect().height)
   await frame.evaluate(() => { const el = document.createElement("div"); el.style.height = "500px"; document.body.append(el) })
   await page.waitForFunction(initialHeight => document.querySelector('iframe[title="theme counter"]').getBoundingClientRect().height > initialHeight, {}, initialHeight)
@@ -201,7 +228,7 @@ export async function checkRichRendererState({ page, url, check }) {
 
 export async function checkIframeFirstPaint({ browser, url, check }) {
   for (const suppressAck of [false, true]) {
-    const page = await browser.newPage()
+    const page = await openPage(browser)
     try {
       await page.evaluateOnNewDocument(() => {
         if (window !== top) return

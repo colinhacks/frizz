@@ -20,6 +20,19 @@ export function frizzRoute(path: string): string {
 }
 
 /**
+ * What the board sets on every RPC read it makes, and what no page on another site can set: a header a
+ * browser sends cross-site only after a preflight, which Frizz never answers.
+ *
+ * It matters where the browser vouches for nothing. Over plain HTTP to a LAN address a browser sends no
+ * Fetch Metadata, so the launcher vouches for an Origin-less request (restart-supervisor.ts
+ * vouchesSameOrigin), and a `<img src="…/rpc/claudeModels">` on any page looked like the board's own
+ * read. A read is not always free: some start a process (`claudeModels`, `acpAgentModels`,
+ * `antigravityModels`, `mcpStatus`). So a vouched read must carry this, and only the board does
+ * (local-origin.ts VOUCHED_HEADER; found reviewing colinhacks/frizz#110 on 2026-11-30).
+ */
+export const RPC_CALL_HEADER = "x-frizz-call"
+
+/**
  * `http://localhost:9393`.
  *
  * Unassigned in the IANA registry on both TCP and UDP — its neighbours `9390` (OpenVAS) and `9396`

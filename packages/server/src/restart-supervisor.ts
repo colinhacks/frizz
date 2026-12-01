@@ -20,12 +20,13 @@ import {
   authoritySendsFetchMetadata,
   bindHostIsExposed,
   FORWARDED_HEADERS,
-  FRAME_REFUSED_HEADERS,
+  DOCUMENT_ISOLATION_HEADERS,
   isTrustedLocalHttpRequest,
   LOOPBACK_BIND_HOST,
   parseLocalHost,
   unlistedHostName,
   rejectWebSocketUpgrade,
+  VOUCHED_HEADER,
   type LocalAuthorityPolicy,
 } from "./local-origin.ts"
 import { ATTACHMENT_BAD_PAYLOAD, ATTACHMENT_INVALID_JSON, ATTACHMENT_MAX_BODY_BYTES, storeAttachment } from "./attachment-intake.ts"
@@ -37,6 +38,7 @@ import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
 import { refuseTransforms } from "./no-transform.ts"
+import { answerThrows, dropOnThrow } from "./raw-listener.ts"
 import { type RelayAccess } from "@frizz/shared/relay-protocol"
 import { FRIZZ_ROUTE_PREFIX, frizzRoute } from "@frizz/shared/routes"
 
@@ -44,6 +46,8 @@ export const SUPERVISOR_CONTROL_PREFIX = "/_frizz/control"
 export const SUPERVISOR_RESTART_PATH = `${SUPERVISOR_CONTROL_PREFIX}/restart`
 export const SUPERVISOR_UPDATE_RESTART_PATH = `${SUPERVISOR_CONTROL_PREFIX}/update-restart`
 export const SUPERVISOR_STATUS_PATH = `${SUPERVISOR_CONTROL_PREFIX}/status`
+/** Ask the launcher to look for a newer version now, rather than at its next scheduled check. */
+export const SUPERVISOR_CHECK_UPDATE_PATH = `${SUPERVISOR_CONTROL_PREFIX}/check-update`
 /** Ask a boot that is waiting on a runtime download to open without it ("Open Frizz now"). */
 export const SUPERVISOR_OPEN_NOW_PATH = `${SUPERVISOR_CONTROL_PREFIX}/open-now`
 export const SUPERVISOR_ACCESS_CODE_PATH = `${SUPERVISOR_CONTROL_PREFIX}/access-code`
@@ -55,6 +59,13 @@ export const SUPERVISOR_SESSIONS_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sessions`
  */
 export const SUPERVISOR_SIGN_OUT_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sign-out`
 export const SUPERVISOR_CONTROL_PROTOCOL = 1
+/**
+ * How long an update click waits on `alreadyCurrent` before it is accepted anyway. The registry
+ * launcher's answer is an `npm view` that can run for minutes against a slow registry, and the 202 used
+ * to be immediate: a click held that long can be dropped by a tunnel and shown as failed while the
+ * update still starts behind it (pullfrog on #154).
+ */
+export const ALREADY_CURRENT_TIMEOUT_MS = 5_000
 
 /**
  * What POST SUPERVISOR_SIGN_OUT_PATH answers.
@@ -133,6 +144,19 @@ export interface RestartSupervisorProxyOptions {
    */
   updateAvailable?: () => boolean
   /**
+   * Asked as an update is requested, before it is accepted: a FRESH look at whether there is anything
+   * to install. Resolves to why there is not (the running build is already the newest), or undefined
+   * to go ahead. `updateAvailable` is a cached read that can be seconds old, and frizz-dev's flips
+   * while an agent's merge sits half-done in the checkout, so a tab can offer an update that is gone
+   * by the click. Answering that here, as a 409 marked `current`, lets the page say "up to date"
+   * instead of raising a failure card over a healthy Frizz (2026-12-02). A rejection, or no answer within
+   * `alreadyCurrentTimeoutMs`, is treated as "go ahead": the update's own preparation still refuses, as
+   * a failure, if there is nothing to do.
+   */
+  alreadyCurrent?: () => Promise<string | undefined>
+  /** Defaults to ALREADY_CURRENT_TIMEOUT_MS; injectable for tests. */
+  alreadyCurrentTimeoutMs?: number
+  /**
    * The version of the RUNNING application server. A child-only update changes this while its
    * launcher remains alive, so stable launchers supply a getter, and frizz-dev one naming its build by
    * commit. Omitted by legacy supervisors, preserving their versionless status payload and UI.
@@ -161,6 +185,15 @@ export interface RestartSupervisorProxyOptions {
    * that stopping Frizz and starting it again gets it. A cheap read of a cached value.
    */
   launcherUpdate?: () => string | undefined
+  /**
+   * Look for a newer version NOW: ask the registry (or read the checkout) instead of waiting for the
+   * launcher's own schedule, which is half-hourly on the registry. Resolves once the cached answers that
+   * `updateAvailable` and `updateVersion` read are refreshed. Must coalesce repeat requests itself. A
+   * launcher that omits it answers 409, and its status sends no `checkUpdate`, so no page offers it.
+   */
+  checkForUpdate?: () => Promise<void>
+  /** When the launcher last finished looking for a newer version (epoch ms). A cheap cached read. */
+  updateCheckedAt?: () => number | undefined
   /**
    * Is this Frizz a DEVELOPMENT build — launched from a source checkout by `frizz-dev` (src/index.ts)
    * or `pnpm dev` (server/src/dev.ts), rather than the published `frizz` bin (src/production.ts)?
@@ -220,8 +253,13 @@ function proxyHeaders(
   for (const name of FORWARDED_HEADERS) delete headers[name]
   // The browser could not stamp this one (see RestartSupervisorProxy.vouchesSameOrigin), and the
   // proxy has already checked what the stamp would have proved. Supply it so the child's own
-  // missing-Origin rules keep working instead of refusing the app's every read.
-  if (vouchSameOrigin) headers["sec-fetch-site"] = "same-origin"
+  // missing-Origin rules keep working instead of refusing the app's every read, and say it was
+  // supplied, so the child can ask an RPC read for the board's own header too (local-origin.ts).
+  delete headers[VOUCHED_HEADER]
+  if (vouchSameOrigin) {
+    headers["sec-fetch-site"] = "same-origin"
+    headers[VOUCHED_HEADER] = "1"
+  }
   delete headers.connection
   return headers
 }
@@ -263,6 +301,7 @@ function isControlRequest(req: IncomingMessage): boolean {
   return url.pathname === SUPERVISOR_RESTART_PATH
     || url.pathname === SUPERVISOR_UPDATE_RESTART_PATH
     || url.pathname === SUPERVISOR_STATUS_PATH
+    || url.pathname === SUPERVISOR_CHECK_UPDATE_PATH
     || url.pathname === SUPERVISOR_ACCESS_CODE_PATH
     || url.pathname === SUPERVISOR_SESSIONS_PATH
     || url.pathname === SUPERVISOR_SIGN_OUT_PATH
@@ -481,13 +520,13 @@ export class RestartSupervisorProxy {
 
   async listen(): Promise<void> {
     if (this.server) return
-    const server = createServer((req, res) => {
+    const server = createServer(answerThrows((req, res) => {
       refuseTransforms(res)
       this.handle(req, res)
-    })
+    }))
     server.keepAliveTimeout = 5_000
     server.headersTimeout = 10_000
-    server.on("upgrade", (req, socket, head) => this.handleUpgrade(req, socket, head))
+    server.on("upgrade", dropOnThrow((req, socket, head) => this.handleUpgrade(req, socket, head)))
     await new Promise<void>((resolveListen, rejectListen) => {
       server.once("error", rejectListen)
       server.listen(this.options.port, this.host, () => {
@@ -511,19 +550,19 @@ export class RestartSupervisorProxy {
    */
   relayListener(): Promise<number> {
     this.relayPort ??= new Promise<number>((resolveListen, rejectListen) => {
-      const server = createServer((req, res) => {
+      const server = createServer(answerThrows((req, res) => {
         refuseTransforms(res)
         if (this.admitRelayed(req)) return this.handle(req, res)
         res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
         res.end("Forbidden")
-      })
+      }))
       server.keepAliveTimeout = 5_000
       server.headersTimeout = 10_000
       server.on("connection", (socket) => this.relayedSockets.add(socket))
-      server.on("upgrade", (req, socket, head) => {
+      server.on("upgrade", dropOnThrow((req, socket, head) => {
         if (this.admitRelayed(req)) return this.handleUpgrade(req, socket, head)
         rejectWebSocketUpgrade(socket, 403, "Forbidden")
-      })
+      }))
       server.once("error", rejectListen)
       server.listen(0, LOOPBACK_BIND_HOST, () => {
         server.off("error", rejectListen)
@@ -572,9 +611,11 @@ export class RestartSupervisorProxy {
    * never fires for it; a plain-http one is in the same boat as a LAN address and needs the vouch.
    *
    * What this gives up, stated plainly: on an exposed board a cross-site GET carries no Origin and no
-   * Fetch Metadata, so it is indistinguishable from the app's own read and is allowed. The response is
-   * still opaque to the caller (no CORS), Frizz's GET procedures are reads, and every mutation is a POST
-   * — which a browser always stamps with an Origin, and which is therefore still refused.
+   * Fetch Metadata, so it looks like the app's own request. The response is still opaque to the caller
+   * (no CORS), and every mutation is a POST, which a browser always stamps with an Origin and which is
+   * therefore still refused. An RPC read is the one GET that also has to carry the board's own
+   * RPC_CALL_HEADER (local-origin.ts sameOriginVouchHolds), because some reads start a process: until
+   * 2026-11-30 an `<img>` on any page could start one on a LAN board.
    */
   private vouchesSameOrigin(req: IncomingMessage): boolean {
     if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) return false
@@ -601,11 +642,12 @@ export class RestartSupervisorProxy {
     await Promise.all(closed)
   }
 
-  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; dev?: boolean } {
+  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean } {
     const delegated = this.options.status?.()
     const updateVersion = this.options.updateVersion?.()
     const rejectedUpdate = this.options.rejectedUpdate?.()
     const launcherUpdate = this.options.launcherUpdate?.()
+    const updateCheckedAt = this.options.updateCheckedAt?.()
     const version = typeof this.options.version === "function" ? this.options.version() : this.options.version
     const owner = { state: this.state, ...(this.message ? { message: this.message } : {}) }
     // A RESTART drains the child the moment it is accepted, so the owner's acknowledged transition
@@ -642,10 +684,28 @@ export class RestartSupervisorProxy {
       // Sent only once it has happened, so every other launcher's payload stays as it was.
       ...(rejectedUpdate ? { rejectedUpdate } : {}),
       ...(launcherUpdate ? { launcherUpdate } : {}),
+      // Both sent only by a launcher that can look on request, so an older payload is unchanged.
+      ...(this.options.checkForUpdate ? { checkUpdate: true } : {}),
+      ...(updateCheckedAt ? { updateCheckedAt } : {}),
       // Sent only when TRUE, so a published Frizz's payload is byte-identical to what it sends today
       // and an older client is unaffected. Absent therefore means "not a development build".
       ...(this.options.dev ? { dev: true } : {}),
       ...(this.options.prepareProgress ? { prepareProgress: true } : {}),
+    }
+  }
+
+  /** Why there is nothing to install, or undefined: no hook, a hook that threw, or one still thinking at the limit. */
+  private async alreadyCurrent(): Promise<string | undefined> {
+    const check = this.options.alreadyCurrent
+    if (!check) return undefined
+    let timer: NodeJS.Timeout | undefined
+    const limit = new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, this.options.alreadyCurrentTimeoutMs ?? ALREADY_CURRENT_TIMEOUT_MS, undefined)
+    })
+    try {
+      return await Promise.race([check().catch(() => undefined), limit])
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -796,6 +856,28 @@ export class RestartSupervisorProxy {
       })
       return
     }
+    if (pathname === SUPERVISOR_CHECK_UPDATE_PATH) {
+      // Any session that may read the status may ask this: it reads the registry or the checkout and
+      // changes nothing, and the launcher coalesces repeats. Installing what it finds stays full control.
+      if (req.method !== "POST") {
+        res.writeHead(405, { allow: "POST" })
+        res.end()
+        return
+      }
+      if (!this.options.checkForUpdate) {
+        responseJson(res, 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, error: "this launcher cannot look for an update on request" })
+        return
+      }
+      try {
+        await this.options.checkForUpdate()
+      } catch (error) {
+        responseJson(res, 502, { protocol: SUPERVISOR_CONTROL_PROTOCOL, error: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      // The fresh answer, so the page that asked can show it without waiting for its next poll.
+      responseJson(res, 200, { protocol: SUPERVISOR_CONTROL_PROTOCOL, ...this.status() })
+      return
+    }
     if (pathname === SUPERVISOR_OPEN_NOW_PATH && req.method === "POST") {
       const answer = this.options.openNow?.() ?? { ok: false, message: "this launcher cannot open a boot early" }
       responseJson(res, answer.ok ? 202 : 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, ...answer })
@@ -811,6 +893,13 @@ export class RestartSupervisorProxy {
       return
     }
     if (pathname === SUPERVISOR_UPDATE_RESTART_PATH) {
+      // Nothing to install is an answer, not a failure: say so before accepting anything. Skipped while
+      // an action is in flight, since a repeat click joins that action whatever it is.
+      const current = this.restartInFlight ? undefined : await this.alreadyCurrent()
+      if (current) {
+        responseJson(res, 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, state: "failed", current: true, message: current })
+        return
+      }
       // Building and re-executing the durable owner can outlive (and intentionally close) this
       // response. Acknowledge ownership of the transition immediately; /status remains the source
       // of truth until a successor is ready or the candidate fails.
@@ -1054,7 +1143,7 @@ export class RestartSupervisorProxy {
     if (!redeemed?.ok) {
       // Say WHICH failure. "This link was already used" and "no such link" send a person to very
       // different next actions, and the store keeps consumed codes precisely so we can tell them apart.
-      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(unauthorizedPage(redeemed?.reason))
       return true
     }
@@ -1100,14 +1189,14 @@ export class RestartSupervisorProxy {
     // reject the very request that is meant to establish the session.
     if (this.arrivedPublicly(req) && this.exchangeCode(req, res)) return
     if (this.arrivedPublicly(req) && !this.sessionAccepted(req)) {
-      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(unauthorizedPage())
       return
     }
     if (!this.authorityAccepted(req)) {
       const name = unlistedHostName(req.headers.host, this.options.port, this.policy)
       if (name) {
-        res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+        res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
         res.end(req.method === "HEAD" ? undefined : unlistedHostPage(name))
         return
       }
@@ -1132,7 +1221,7 @@ export class RestartSupervisorProxy {
     }
     const childPort = this.options.childPort()
     if (!childPort) {
-      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": "2", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": "2", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(recoveryPage(req.url ?? "/"))
       return
     }
@@ -1152,7 +1241,7 @@ export class RestartSupervisorProxy {
     }))
     upstream.once("error", () => {
       if (res.headersSent) return res.destroy()
-      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...FRAME_REFUSED_HEADERS })
+      res.writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(recoveryPage(req.url ?? "/", "unreachable"))
     })
     req.pipe(upstream)

@@ -10,11 +10,11 @@ import {
   profileGridColumns,
   profileGridDisplayLabel,
   profileGridDisplayParts,
-  profileGridEffortLabel,
   profileGridListedMoreOptions,
   profileGridListedOptions,
   profileGridMorePickEffort,
   profileGridResolveSelection,
+  profileGridSections,
   profileGridShownModel,
   profileGridSelectionFromKey,
   profileGridSelectionKey,
@@ -27,6 +27,7 @@ import {
   type ProfileGridSelection,
   profileGridSelections,
 } from "../lib/profileGrid.ts"
+import { effortLabel } from "../lib/options.ts"
 import { dismissOpenSelect, registerOpenSelect } from "../lib/selectOverlay.ts"
 import { OPAQUE_PORTAL_SURFACE_Z, OPAQUE_SURFACE_BASE } from "../lib/overlaySurface.ts"
 import { AgentSettingsPopover } from "./AgentSettingsPopover.tsx"
@@ -34,8 +35,6 @@ import { PhoneProfileSelector } from "./MobileModelSheet.tsx"
 import { PROMPT_CONTROL_CELL, usePromptControlCell } from "./ui/PromptControlGroup.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
-
-const effortLabel = profileGridEffortLabel
 
 // The model column's label: the family word, then its version one step dimmer (maintainer 2026-09-24,
 // picking candidate A of the version mockups: "a grade-out version after the model name in the left
@@ -47,7 +46,7 @@ function ModelLabel({ label, edition }: { label: string; edition?: string }) {
 }
 
 // The trigger's readout: the model, its version in the same dim ink as the menu's model column, then the
-// effort — "Opus 5.5 › high" with the 5.5 grayed, in the dispatch composer and a running thread's alike.
+// effort — "Opus 5.5 › High" with the 5.5 grayed, in the dispatch composer and a running thread's alike.
 function TriggerLabel({ name, edition, effort }: ProfileGridDisplayParts) {
   return (
     <>
@@ -274,6 +273,7 @@ function DesktopProfileGridSelector({
       </RadixMenu.Trigger>
       <RadixMenu.Portal>
         <RadixMenu.Content
+          data-scroll-view="one"
           aria-label={menuAriaLabel}
           align="start"
           side={side}
@@ -444,9 +444,13 @@ function DesktopProfileGridSelector({
                                   here — enough to push every cell to its right along the moment the
                                   selection moves, now that a cell is only as wide as its word. Stack an
                                   invisible copy at the heavier weight in the same grid cell so the cell
-                                  always reserves its widest state and never resizes. */}
+                                  always reserves its widest state and never resizes. The unchecked word
+                                  is centered over that copy, so the slack splits either side instead of
+                                  all trailing it. Measured 2026-12-01 on a Claude row at 701px, the
+                                  column ink gaps ran 15.96-18px with the word at the start and
+                                  16.46-17.75px centered. */}
                               <span aria-hidden="true" className="invisible col-start-1 row-start-1 font-medium">{effortLabel(effort)}</span>
-                              <span className="col-start-1 row-start-1">{effortLabel(effort)}</span>
+                              <span className="col-start-1 row-start-1 justify-self-center">{effortLabel(effort)}</span>
                             </span>
                           </RadixMenu.RadioItem>
                         )
@@ -556,14 +560,8 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
   // a `data-chosen` variant, as the cell's is through `data-[state=checked]`: a plain `border-accent/70` loses
   // to the cell's own `border-transparent` and `text-muted`, and drew a dim olive box with grey text.
   const chosenAttr = chosen ? { "data-chosen": "" } : {}
-  const sections: { label: string; options: ProfileGridOption[] }[] = []
-  for (const candidate of listed) {
-    const label = candidate.section ?? ""
-    const section = sections.find((entry) => entry.label === label) ?? sections[sections.push({ label, options: [] }) - 1]!
-    section.options.push(candidate)
-  }
   // A provider heading only sorts a list of several: with one provider it would repeat the band's own.
-  const providerHeadings = sections.filter((section) => section.label).length > 1
+  const { sections, headed: providerHeadings } = profileGridSections(listed)
   const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
   const item = `relative flex w-full min-w-0 cursor-pointer select-none items-center gap-1.5 overflow-hidden rounded-md py-1 pl-2 pr-7 text-left text-muted outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[state=checked]:font-medium data-[state=checked]:text-fg ${typography}`
   const trigger = `profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} gap-[3px] data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:ring-1 data-[chosen]:ring-inset data-[chosen]:ring-accent/90`
@@ -585,7 +583,7 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
           <ChevronDown aria-hidden="true" size={12} className="shrink-0 text-fg/65" />
         </RadixMenu.SubTrigger>
         <RadixMenu.Portal>
-          <RadixMenu.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} models`} className={subContent}>
+          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} models`} className={subContent}>
             <RadixMenu.RadioGroup value={option.model}>
               {sections.map((section, index) => (
                 <RadixMenu.Group key={section.label || `s${index}`}>
@@ -621,11 +619,11 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
       {levels && (
         <RadixMenu.Sub>
           <RadixMenu.SubTrigger aria-label={`${group.label} reasoning level`} title="This model's reasoning level, in its own words" className={trigger} {...chosenAttr}>
-            <span className="min-w-0 truncate">{profileGridEffortLabel(effort)}</span>
+            <span className="min-w-0 truncate">{effortLabel(effort)}</span>
             <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/65" />
           </RadixMenu.SubTrigger>
           <RadixMenu.Portal>
-            <RadixMenu.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} reasoning levels`} className={subContent}>
+            <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} reasoning levels`} className={subContent}>
               <RadixMenu.RadioGroup value={effort || "__default__"}>
                 {option.efforts.map((level) => (
                   <RadixMenu.RadioItem
@@ -637,7 +635,7 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
                     }}
                     className={item}
                   >
-                    <span className="min-w-0 truncate">{profileGridEffortLabel(level)}</span>
+                    <span className="min-w-0 truncate">{effortLabel(level)}</span>
                     {indicator}
                   </RadixMenu.RadioItem>
                 ))}
@@ -667,13 +665,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
   const effort = active && active.efforts.includes(value?.effort ?? "") ? value?.effort ?? "" : ""
   const levels = Boolean(active && (active.efforts.length > 1 || active.efforts.some(Boolean)))
   const chosenAttr = active ? { "data-chosen": "" } : {}
-  const sections: { label: string; options: ProfileGridOption[] }[] = []
-  for (const candidate of options) {
-    const label = candidate.section ?? ""
-    const section = sections.find((entry) => entry.label === label) ?? sections[sections.push({ label, options: [] }) - 1]!
-    section.options.push(candidate)
-  }
-  const sectionHeadings = sections.filter((section) => section.label).length > 1
+  const { sections, headed: sectionHeadings } = profileGridSections(options)
   const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
   const item = `relative flex w-full min-w-0 cursor-pointer select-none items-center gap-1.5 overflow-hidden rounded-md py-1 pl-2 pr-7 text-left text-muted outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[state=checked]:font-medium data-[state=checked]:text-fg ${typography}`
   const trigger = `profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} gap-[3px] data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:ring-1 data-[chosen]:ring-inset data-[chosen]:ring-accent/90`
@@ -699,7 +691,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
           <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
         </RadixMenu.SubTrigger>
         <RadixMenu.Portal>
-          <RadixMenu.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} ${group.moreLabel ?? "other models"}`} className={subContent}>
+          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} ${group.moreLabel ?? "other models"}`} className={subContent}>
             <RadixMenu.RadioGroup value={active?.model ?? ""}>
               {sections.map((section, index) => (
                 <RadixMenu.Group key={section.label || `s${index}`}>
@@ -736,11 +728,11 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
       {levels && active && (
         <RadixMenu.Sub>
           <RadixMenu.SubTrigger aria-label={`${group.label} reasoning level`} title="This model's reasoning level, in its own words" className={trigger} {...chosenAttr}>
-            <span className="min-w-0 truncate">{profileGridEffortLabel(effort)}</span>
+            <span className="min-w-0 truncate">{effortLabel(effort)}</span>
             <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/65" />
           </RadixMenu.SubTrigger>
           <RadixMenu.Portal>
-            <RadixMenu.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} reasoning levels`} className={subContent}>
+            <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${group.label} reasoning levels`} className={subContent}>
               <RadixMenu.RadioGroup value={effort || "__default__"}>
                 {active.efforts.map((level) => (
                   <RadixMenu.RadioItem
@@ -752,7 +744,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
                     }}
                     className={item}
                   >
-                    <span className="min-w-0 truncate">{profileGridEffortLabel(level)}</span>
+                    <span className="min-w-0 truncate">{effortLabel(level)}</span>
                     {indicator}
                   </RadixMenu.RadioItem>
                 ))}

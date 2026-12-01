@@ -8,6 +8,7 @@ import { PANE_HEADER_HEIGHT_CLASS } from "../lib/paneHeaderHeight.ts"
 import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "../lib/promptControlTypography.ts"
 import { AGENT_OUTCOME_VERB } from "../lib/subAgentCompletion.ts"
 import { subAgentProfileParts, subAgentProfileText } from "../lib/subAgentProfile.ts"
+import { effortLabel } from "../lib/options.ts"
 import { coalesceToolActivityMessages, historicalToolActivityMessages, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, toolActivityLabel } from "../lib/toolActivity.ts"
 import { BackgroundOpsStrip, ChildDrillSlugContext, Message, VSpace, WorkingIndicator, withMessageSpacers, workingIndicatorGap } from "./ChatView.tsx"
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
@@ -229,7 +230,7 @@ export function SubAgentSheet({
             {lifecycle && <div className="flex shrink-0 items-center">{lifecycle}</div>}
           </header>
 
-          <div ref={scrollerRef} className="flex-1 min-h-0 overflow-y-auto">
+          <div data-scroll-view="one" ref={scrollerRef} className="flex-1 min-h-0 overflow-y-auto">
             {unavailable ? (
               <div className="flex h-full items-center justify-center px-8 text-center text-[13px] text-muted">
                 Transcript unavailable (agent completed or cleaned up).
@@ -427,7 +428,7 @@ function SubAgentProfileReadout({ subagentType, observedModel }: { subagentType?
             {parts.role && `${parts.role} · `}
             {parts.model}
             {parts.edition && <> <span className="profile-grid-edition text-edition">{parts.edition}</span></>}
-            {parts.effort && `${parts.model ? " › " : ""}${parts.effort}`}
+            {parts.effort && `${parts.model ? " › " : ""}${effortLabel(parts.effort)}`}
           </>
         ) : label}
       </span>

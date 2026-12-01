@@ -16,7 +16,6 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
   type Stats,
 } from "node:fs";
@@ -633,16 +632,16 @@ function cloneRelevantSourceTree(
 
 /**
  * Build tools need the already-installed native dependency graph. Keep its root store shared and
- * read-only by convention, while recreating package-level link farms inside the snapshot so their
- * workspace links resolve to snapshot source. An install that mutates node_modules concurrently is
- * outside the source-snapshot guarantee; the lockfile remains part of the source fingerprint and a
+ * read-only by convention, while recreating the link farms inside the snapshot so every workspace
+ * link resolves to snapshot source. An install that mutates node_modules concurrently is outside the
+ * source-snapshot guarantee; the lockfile remains part of the source fingerprint and a
  * dependency-changing install must complete before launching frizz-dev.
  */
 function attachInstalledDependencyClosure(source: string, snapshot: string): void {
   const installed = join(source, "node_modules");
   if (!existsSync(installed))
     throw new Error("Frizz source dependencies are not installed; run the project install first");
-  symlinkSync(installed, join(snapshot, "node_modules"), "dir");
+  linkInstalledModules(source, installed, snapshot, join(snapshot, "node_modules"));
   const packages = join(source, "packages");
   if (!existsSync(packages)) return;
   for (const name of readdirSync(packages)) {
@@ -657,6 +656,33 @@ function attachInstalledDependencyClosure(source: string, snapshot: string): voi
         return !DEPENDENCY_LINK_CACHE_DIRECTORIES.has(entry);
       },
     });
+  }
+}
+
+// THE ROOT node_modules IS A DIRECTORY OF LINKS, NOT ONE LINK (2026-11-30). It was a single link to
+// the checkout's, so `@frizz/server` and `@frizz/shared`, which the root installs as links to
+// `../../packages/*`, resolved to the CHECKOUT's packages: the root type-check and the runtime
+// bundle (src/index.ts imports @frizz/server 60-odd times) read live source the snapshot was taken
+// to freeze, and an edit landing mid-build could pass or ship. Libraries still resolve into the
+// checkout's install; a link into the checkout outside it is a workspace package, and points at the
+// snapshot's own copy. A scope directory is recreated the same way, one entry at a time.
+function linkInstalledModules(source: string, installed: string, snapshot: string, destination: string): void {
+  mkdirSync(destination);
+  const sourceModules = join(source, "node_modules");
+  for (const name of readdirSync(installed)) {
+    if (DEPENDENCY_LINK_CACHE_DIRECTORIES.has(name)) continue;
+    const entry = join(installed, name);
+    const link = join(destination, name);
+    const stat = lstatSync(entry);
+    if (name.startsWith("@") && stat.isDirectory()) {
+      linkInstalledModules(source, entry, snapshot, link);
+      continue;
+    }
+    const target = stat.isSymbolicLink() ? resolve(installed, readlinkSync(entry)) : undefined;
+    const workspace =
+      target !== undefined && containedPath(source, target) && !containedPath(sourceModules, target);
+    if (workspace) symlinkSync(relative(destination, join(snapshot, relative(source, target))), link);
+    else symlinkSync(entry, link);
   }
 }
 
@@ -881,84 +907,6 @@ function runArtifactCommand(args: string[], source: string): Promise<void> {
       reject(failed(output || (signal ? `stopped by ${signal}` : `exited with code ${code}`)));
     });
   });
-}
-
-// THE TYPE-CHECK'S STATE IS CARRIED FROM ONE BUILD TO THE NEXT (2026-11-30). A snapshot copies no
-// .tsbuildinfo, so every build type-checked the whole workspace cold: 18-27s, nearly all of an
-// update. The files go here after each type-check and into the next snapshot before it. Only a
-// previous SNAPSHOT's files work. A snapshot's node_modules point back into the checkout, so the
-// library paths a build-info records are relative to where the snapshot sits, and every snapshot
-// sits one level under the same root. The checkout's own .tsbuildinfo records different paths, and
-// tsc threw it away and checked everything again (22.1s against 19.2s cold, measured).
-//
-// EACH RESTORED FILE IS DATED 1970, and the build depends on it. `tsc -b` skips a project whose
-// build-info is newer than every input and than its tsconfig, without reading them. The snapshot's
-// files carry the time they were cloned, not the checkout's (APFS stamps a clone), and a build-info
-// copied in afterwards would be newer than all of them whatever they hold: every project would be
-// skipped, and a planted type error passed that way in 0.36s. Dated 1970, the build-info is older
-// than the tsconfig, so tsc always runs the incremental builder, which versions every source file by
-// a hash of its text and re-checks each one whose hash differs from the one recorded, with whatever
-// depends on it (TypeScript 5.9.3 `_tsc.js`: checkConfigFileUpToDateStatus,
-// setGetSourceFileAsHashVersioned, and the version comparison in createBuilderProgramState).
-// Measured in real snapshots: no change 2.3-5.5s, a packages/server edit 4.0s, a packages/shared
-// edit about as slow as a cold check (18-28s), since every project's program holds shared. A warm
-// build caught every error a cold one did, through edits to packages/shared, a .d.ts and a tsconfig,
-// deleted and renamed files, a branch rewound 40 commits, a type-check killed mid-run, and state
-// another checkout left (2026-11-30).
-const TYPECHECK_STATE_DIR = "typecheck-state";
-
-/** The workspace's .tsbuildinfo files under `dir`, relative to it: the root's, and each package's. */
-function typecheckStateFiles(dir: string): string[] {
-  const files: string[] = [];
-  const collect = (relativeDir: string) => {
-    let names: string[];
-    try {
-      names = readdirSync(join(dir, relativeDir));
-    } catch {
-      return;
-    }
-    for (const name of names) if (name.endsWith(".tsbuildinfo")) files.push(join(relativeDir, name));
-  };
-  collect("");
-  let packages: string[] = [];
-  try {
-    packages = readdirSync(join(dir, "packages"));
-  } catch {
-    // No packages directory: the root's file is all there is.
-  }
-  for (const name of packages) collect(join("packages", name));
-  return files;
-}
-
-/** Best effort: a build that finds nothing to restore type-checks cold, as it always did. */
-function restoreTypecheckState(root: string, source: string): void {
-  const state = join(root, TYPECHECK_STATE_DIR);
-  for (const file of typecheckStateFiles(state)) {
-    const target = join(source, file);
-    if (!existsSync(dirname(target))) continue;
-    try {
-      copyFileSync(join(state, file), target);
-      utimesSync(target, 0, 0);
-    } catch {
-      rmSync(target, { force: true });
-    }
-  }
-}
-
-/** Best effort, and each file replaced atomically, since two launchers can build at once. */
-function saveTypecheckState(root: string, source: string): void {
-  const state = join(root, TYPECHECK_STATE_DIR);
-  for (const file of typecheckStateFiles(source)) {
-    const target = join(state, file);
-    const staging = `${target}.${process.pid}.${randomUUID()}.tmp`;
-    try {
-      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-      copyFileSync(join(source, file), staging);
-      renameSync(staging, target);
-    } catch {
-      rmSync(staging, { force: true });
-    }
-  }
 }
 
 // @parcel/watcher ships each platform's binary as its own optional package, copied below with the
@@ -1227,13 +1175,18 @@ export async function buildFrizzArtifact(
     // through editing should not refuse a restart. `typecheck` is the gate that covers them, before a
     // change lands.
     //
+    // The check is cold on every build and carries nothing from the last one. From 2026-11-30 it
+    // carried each build's .tsbuildinfo into the next snapshot, which cut TypeScript 5.9's 18-27s
+    // check to 2-5s for most edits. On TypeScript 7 (2026-12-01) that state went wrong after an edit
+    // to a global declaration: tsconfig.base.json has why, and why there is no "incremental" there.
+    // 7 cold takes about 3s.
+    //
     // The two bundles run AT THE SAME TIME as the type-check (2026-11-30), not after it: none of them
-    // reads what another writes, and the type-check was 21-27s of a 23-28s update. Waiting for all
-    // three before going on keeps the guarantee above. A failed type-check fails the build, and
+    // reads what another writes, and on 5.9 the type-check was 21-27s of a 23-28s update. Waiting for
+    // all three before going on keeps the guarantee above. A failed type-check fails the build, and
     // nothing reaches the artifact root until every step has passed. allSettled rather than all, so
     // a failure never removes the staging directory under a bundler still writing into it.
     mkdirSync(join(staging, "runtime", "src"), { recursive: true, mode: 0o700 });
-    restoreTypecheckState(root, source);
     options.onProgress?.("Type-checking captured Frizz source");
     options.onProgress?.("Building immutable artifact: web UI");
     // esbuild absorbs Frizz's CLI, server and workspace code into one Node 26 ESM entry. Only the
@@ -1243,14 +1196,7 @@ export async function buildFrizzArtifact(
     // real file beside index.js and asserted below.
     options.onProgress?.("Building immutable artifact: bundled runtime");
     const settled = await Promise.allSettled([
-      run("typecheck", async () => {
-        try {
-          await runCommand(["run", "typecheck:artifact"], source);
-        } finally {
-          // A failed check's build-info is worth keeping too: it records which files had errors.
-          saveTypecheckState(root, source);
-        }
-      }),
+      run("typecheck", () => runCommand(["run", "typecheck:artifact"], source)),
       run("web", () => runCommand(["run", "--filter", "@frizz/web", "build"], source)),
       run("runtime", () =>
         runCommand(

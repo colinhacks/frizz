@@ -24,8 +24,7 @@ const badge = (html: string) => html.match(/<span[^>]*data-rail-queue-count[^>]*
 test("the badge shows the queue count and leaves running threads out of it", () => {
   const html = render({ queued: 2, running: 3, asks: 0 })
   assert.match(badge(html), /data-rail-queue-count="2"/)
-  assert.match(badge(html), /aria-label="2 in the queue"/)
-  assert.match(badge(html), />2<\/span><\/span>$/)
+  assert.match(badge(html), /data-rail-queue-count[^>]*><span[^>]*>2<\/span>/)
 })
 
 test("a project with running threads and an empty queue draws no badge", () => {

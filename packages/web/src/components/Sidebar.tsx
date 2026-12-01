@@ -14,7 +14,8 @@ import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import type { PinShelf } from "../groups.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, pinnedOn, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
-import { ageSpan, relativeAge, limitResumeClock } from "../lib/activityTime.ts"
+import { ageSpan, relativeAge } from "../lib/activityTime.ts"
+import { limitResumeWhen, limitWindowName, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { BoxSpinner, STATUS_BOX } from "./BoxSpinner.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
@@ -211,7 +212,7 @@ export function Sidebar() {
             the scroller, a row scrolled up was cut off 20px short of the box in a strip of page colour
             (maintainer 2026-10-20: "should look like they scroll behind the prompt box. no black padding
             under it"). At rest nothing moves: the first row sits where it did. */}
-        <div ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-columns:overflow-y-visible">
+        <div data-scroll-view="one" ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-columns:overflow-y-visible">
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
           <RailViewChips queued={rested.length > 0} />
@@ -899,7 +900,7 @@ export const ThreadRow = memo(function ThreadRow({
   const dimLabel = !legacy && titleIsProvisional(t)
   // The rows with an obvious single next action carry that verb INLINE, instead of making you open the
   // thread to find it. offersRetry (groups.ts) picks them: a STALLED row (the [!] mark — process
-  // exited) AND a row KILLED by a usage limit frizz will auto-resume (the yellow hourglass — a faster
+  // exited) AND a row KILLED by a usage limit frizz will auto-resume (the same yellow [!] — a faster
   // door to the in-drawer "Continue now" than waiting for the window). The queue card and drawer header
   // read the SAME helper, so no surface can disagree with the rail about which threads offer Retry.
   const canRestart = !legacy && offersRetry(t)
@@ -1506,9 +1507,17 @@ const ellipsisGlyph = <Ellipsis size={11} className="text-muted-70" />
 // while the SAME wait parked in Snoozed drew lucide's Clock. Three readings of one fact (maintainer:
 // "an item in the queue that's awaiting a timer should show up with the hourglass icon in the sidebar,
 // not with the flashing blue dot"). The clock is gone with it: the rail already had a word for "on the
-// clock", and the limit kill's accent hourglass is this same glyph in the attention colour, so the
-// family stays one glyph in two tones rather than two glyphs for one idea.
+// clock". (A usage-limit kill wore this glyph in the attention colour from 2026-08-31 until 2026-11-30;
+// it wears the stall's [!] now, see stoppedMark.)
 const hourglassMark = <StatusBox><Hourglass size={9} className="text-muted-70" /></StatusBox>
+
+// THE ONE MARK FOR "THIS THREAD STOPPED AND NEEDS A RETRY" — the yellow [!], drawn by both arms that can
+// reach that state: a stall and a usage-limit kill. Both are dead threads carrying the same one-click
+// Retry (offersRetry), so they wear one mark; the tooltip says which stop it was, and for a limit when
+// it resumes. A limit wore the yellow hourglass from 2026-08-31 until 2026-11-30 (maintainer, 2026-11-30:
+// "Exclamation point seems clearly better for something that's stalled or hit a usage limit. Seems like
+// that should be that way everywhere"). The phone draws this same node (MobileThreadMark).
+const stoppedMark = <StatusBox accent><Glyph ch="!" /></StatusBox>
 
 // THE ONE MARK FOR "THE HUMAN SNOOZED THIS" — the muted alarm clock, on the row whose park the OPERATOR
 // set on a wall clock (futureSnoozedUntil), whether it re-surfaces the card or resumes the worker with a
@@ -1592,28 +1601,24 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // ONE mark for "the process is gone". The server's `crashed` bit (exited AND turn-in-flight/live
     // background work) no longer gates the mark — it only picks the wording, so the tooltip still tells
     // you HOW it stopped while the glyph and the Retry verb treat both stops identically.
-    const tip = t.crashed === true ? "Stalled — the agent exited mid-turn" : "Stalled — the agent's process exited"
-    return { node: <StatusBox accent><Glyph ch="!" /></StatusBox>, tip }
+    return { node: stoppedMark, tip: `Stalled — ${stallReason(t.crashed)}` }
   }
   if (kind === "limit") {
-    // KILLED BY A USAGE LIMIT, auto-resume promised — the rail's OTHER yellow mark (2026-08-31). Accent
-    // like the stalled [!] because both are dead threads carrying the same one-click Retry (offersRetry;
-    // maintainer: every yellow row gets the hover Retry), but the glyph stays the hourglass because this
-    // one has a wake frizz itself delivers. Until 2026-08-31 it wore the MUTED hourglass in the Snoozed
-    // band, which read as a calm intentional park over a whole limit-killed fleet (maintainer: "they
-    // showed up and fucking snoozed"). The tip mirrors the drawer's LimitPauseCard word for word, so the
-    // rail and the card can never tell two stories about one thread.
+    // KILLED BY A USAGE LIMIT — the stall's yellow [!] (stoppedMark), since both are dead threads
+    // carrying the same one-click Retry (offersRetry; maintainer: every yellow row gets the hover Retry).
+    // Until 2026-08-31 it wore the MUTED hourglass in the Snoozed band, which read as a calm intentional
+    // park over a whole limit-killed fleet (maintainer: "they showed up and fucking snoozed"), and until
+    // 2026-11-30 the yellow hourglass. The tip mirrors the drawer's LimitPauseCard word for word, so the
+    // rail and the card can never tell two stories about one thread, and it is where the two stops differ.
     const p = t.limitPause
-    const which = p?.window === "weekly" ? "weekly limit" : p?.window === "session" ? "5-hour limit" : "usage limit"
     // The auto-resume promise is the server's word (resolveLimitPause keeps it truthful — an unknown
     // window has no wake), so the tip splits on it: a promised wake names its clock, an unpromised one
-    // says plainly that Retry is the way back.
-    const resume = p?.autoResume
-      ? p.resumesAt ? `continuing automatically at ${limitResumeClock(p.resumesAt)}` : "continuing automatically once the window resets"
-      : "won't resume by itself — Retry to continue"
+    // says plainly that Retry is the way back. The facts are lib/stopReason's, shared with the phone row.
+    const when = limitResumeWhen(p)
+    const resume = when ? `continuing automatically ${when}` : "won't resume by itself — Retry to continue"
     return {
-      node: <StatusBox accent><Hourglass size={9} className="text-accent" /></StatusBox>,
-      tip: `Paused by the ${p?.backend === "codex" ? "Codex" : "Claude"} ${which} — ${resume}`,
+      node: stoppedMark,
+      tip: `Paused by the ${p?.backend === "codex" ? "Codex" : "Claude"} ${limitWindowName(p?.window)} — ${resume}`,
     }
   }
   // AWAITING A PR, IN THE QUEUE — the same octocat the Snoozed arm draws, on the rows that never park.

@@ -1,11 +1,27 @@
 import assert from "node:assert/strict"
 import { join } from "node:path"
+import { writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { once } from "node:events"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 import { measureTextContrast, measureControlContrast, measureThreadTitleInk, measureAppearanceInk } from "./light-mode-contrast.mjs"
+
+/** An 8x crop of one element, rendered at 8x by Chrome's own clip scale, so the page's device scale never
+ *  changes. Switching it to 8 and back did the same until late in full runs, where Chrome stopped answering
+ *  the switch back (Emulation.setDeviceMetricsOverride, two minutes) with a model menu open. Puppeteer's
+ *  screenshot drops a clip's scale, so this goes to the protocol; clip coordinates are the page's. */
+export async function crop8x(page, handle, path) {
+  const box = await handle.boundingBox()
+  assert.ok(box, `${path}: the target has no box`)
+  const { pageLeft, pageTop } = await page.evaluate(() => ({ pageLeft: visualViewport.pageLeft, pageTop: visualViewport.pageTop }))
+  const cdp = await page.createCDPSession()
+  try {
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, clip: { x: box.x + pageLeft, y: box.y + pageTop, width: box.width, height: box.height, scale: 8 } })
+    writeFileSync(path, Buffer.from(data, 'base64'))
+  } finally { await cdp.detach() }
+}
 
 export async function checkSurfaceStates({ page, url, font, palette, out, check, result }) {
   const name = `${palette}-${font}`
@@ -16,17 +32,24 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
       await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})))
     })
   }
+  // A click target can still be moving when it first appears: a phone's thread page slides in from the
+  // right and its bottom sheets slide up a frame after they mount, which `settle` can miss, and a loaded
+  // Mac lays a transcript out late. Wait until the target has stopped, sits inside the window and is hittable.
+  const stillAndHittable = selector => page.waitForFunction(async selector => {
+    const el = document.querySelector(selector)
+    if (!el) return false
+    const before = el.getBoundingClientRect()
+    await new Promise(requestAnimationFrame)
+    const r = el.getBoundingClientRect()
+    return r.top === before.top && r.left === before.left && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight
+      && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+  }, {}, selector)
   const shot = async suffix => { await settle(); await page.screenshot({ path: join(out, `${name}-${suffix}.png`) }) }
   const contrast = async suffix => { await settle(); result[`${name}-${suffix}-contrast`] = await measureTextContrast(page) }
   const crop = async (selector, suffix) => {
-    const viewport = page.viewport()
-    await page.setViewport({ ...viewport, deviceScaleFactor: 8 })
-    try {
-      const element = await page.$(selector)
-      assert.ok(element, `Missing optical target ${selector}`)
-      await element.screenshot({ path: join(out, `${name}-${suffix}-ink.png`) })
-      await element.dispose()
-    } finally { await page.setViewport(viewport) }
+    const element = await page.$(selector)
+    assert.ok(element, `Missing optical target ${selector}`)
+    try { await crop8x(page, element, join(out, `${name}-${suffix}-ink.png`)) } finally { await element.dispose() }
   }
   await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 1 })
   await page.goto(url, { waitUntil: "networkidle2" })
@@ -59,7 +82,7 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
     await shot(`new-thread-dialog-${width}`)
     await page.keyboard.press('Escape')
     await page.waitForSelector('[role="dialog"]', { hidden: true })
-    // Rested deep links intentionally reveal the queue card; a running thread opens the sheet.
+    // A board's `?thread=` link opens that thread over the board.
     await page.goto(`${url}?thread=theme-running`, { waitUntil: 'networkidle2' })
     await page.waitForSelector('[data-thread-header]')
     await contrast(`thread-sheet-${width}`)
@@ -126,8 +149,21 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
   await page.keyboard.press('Escape')
   check(`${name} model-grid headers and nested context controls`)
 
-  // Upstream shares ThreadTitle between the queue and the drawer. Keep both editing paths and
-  // their semantic focus treatment covered when either header changes during palette migrations.
+  // A desktop header renames by clicking its title (ThreadTitle), on the board's pane and the full-screen
+  // page alike; a phone's header has no editor, and renames from its ⋯ sheet (MobileThreadActionsSheet),
+  // on the thread a board row opens and on a thread link alike. Keep every path, and the desktop title's
+  // semantic focus treatment, covered when either header changes during palette migrations.
+  const phoneTitle = '[data-mobile-thread-header] [data-mobile-thread-title]'
+  const phoneRename = '[data-thread-actions-rename] input[aria-label="Thread title"]'
+  const openPhoneRename = async () => {
+    await stillAndHittable('[data-mobile-thread-more]')
+    await page.click('[data-mobile-thread-more]')
+    await stillAndHittable('[data-thread-action="rename"]')
+    await page.click('[data-thread-action="rename"]')
+    // The field takes focus and selects its seed in one frame, so typing replaces the seed.
+    await page.waitForFunction(selector => document.querySelector(selector) === document.activeElement, {}, phoneRename)
+  }
+  const closedPhoneSheet = () => page.waitForSelector('[data-thread-actions-sheet]', { hidden: true })
   for (const width of [1440, 390]) {
     await page.setViewport({ width, height: 1000, deviceScaleFactor: 1 })
     for (const surface of ['queue', 'full']) {
@@ -137,7 +173,27 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
         await page.waitForSelector(item)
         await page.click(item)
       }
-      // The row opens the thread in the board's pane (or the phone's thread page), under its header.
+      if (width === 390) {
+        await page.waitForSelector(phoneTitle, { visible: true })
+        const original = await page.$eval(phoneTitle, el => el.textContent)
+        await openPhoneRename()
+        assert.equal(await page.$eval(phoneRename, el => el.value), original)
+        await page.keyboard.type('A cancelled theme edit')
+        await contrast(`title-${surface}-${width}`)
+        await shot(`title-${surface}-${width}`)
+        await page.keyboard.press('Escape')
+        await closedPhoneSheet()
+        assert.equal(await page.$eval(phoneTitle, el => el.textContent), original)
+        for (const value of ['A verified theme edit', original]) {
+          await openPhoneRename()
+          await page.keyboard.type(value)
+          await page.keyboard.press('Enter')
+          await closedPhoneSheet()
+          await page.waitForFunction(({ selector, value }) => document.querySelector(selector)?.textContent === value, {}, { selector: phoneTitle, value })
+        }
+        continue
+      }
+      // The row opens the thread in the board's pane, under its header.
       const root = '[data-thread-header]'
       const title = `${root} button[title="Edit title"]`
       const editor = `${root} input[aria-label="Thread title"]`
@@ -165,18 +221,20 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
       assert.equal(await page.$eval(title, el => el.matches(':focus-visible') && el.classList.contains('focus-visible:ring-focus-ink-60')), true)
       await contrast(`title-${surface}-${width}`)
       result[`${name}-title-${surface}-${width}-ink`] = await measureThreadTitleInk(page, title)
-      await page.setViewport({ width, height: 1000, deviceScaleFactor: 8 })
-      const row = await (await page.$(title)).evaluateHandle(el => el.parentElement)
-      await row.screenshot({ path: join(out, `${name}-title-${surface}-${width}.png`) })
+      const row = (await (await page.$(title)).evaluateHandle(el => el.parentElement)).asElement()
+      await crop8x(page, row, join(out, `${name}-title-${surface}-${width}.png`))
       await row.dispose()
-      await page.setViewport({ width, height: 1000, deviceScaleFactor: 1 })
     }
   }
-  check(`${name} queue and fullscreen title focus, rename and cancel at desktop and phone widths`)
+  check(`${name} desktop title focus, rename and cancel on the pane and full screen, and the phone's sheet rename from a row and a link`)
   await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 1 })
 
   await page.goto(`${url}/thread/theme-question`, { waitUntil: "networkidle2" })
+  await stillAndHittable("[data-question-option] > button")
+  const firstPick = picked => page.waitForFunction(picked => document.querySelector('[data-question-option] > button')?.getAttribute('aria-pressed') === picked, {}, picked)
+  await firstPick('false')
   await page.click("[data-question-option] > button")
+  await firstPick('true')
   // A staged answer arms the prompt box's Send, which is what sends it: the cards draw no "Send answers"
   // of their own beside a prompt box (2026-10-11).
   await page.waitForFunction(() => {
@@ -203,44 +261,41 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
   assert.ok(await page.evaluate(() => getSelection().toString().length > 0))
   await shot("text-selection")
   await page.evaluate(() => getSelection().removeAllRanges())
+  // A staged pick outlives a page load, so un-stage it: the next palette's pass stages it again from scratch.
+  await page.click("[data-question-option] > button")
+  await firstPick('false')
 
   await page.goto(url, { waitUntil: "networkidle2" })
   await page.evaluate(async () => { (await import("/src/store.ts")).store.showSettings = true })
-  await page.waitForSelector('button[aria-label="Appearance"]')
-  await page.waitForFunction(() => getComputedStyle(document.querySelector(".frizz-sheet-panel").parentElement).opacity === "1")
+  // Theme is a segmented control on its row since 2026-12-01 (SettingsParts.tsx); the dropdown and its
+  // "?" tooltip went with the redesign, so their menu and help shots did too.
+  const THEME = '[role="radiogroup"][aria-label="Theme"]'
+  await page.waitForSelector(THEME)
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".frizz-sheet-panel")).opacity === "1")
   let serverWrites = 0
   const request = req => { if (req.url().includes("settingsSet")) serverWrites++ }
   page.on("request", request)
   for (const choice of [palette === "light" ? "Dark" : "Light", palette === "light" ? "Light" : "Dark"]) {
-    await page.click('button[aria-label="Appearance"]')
-    await page.waitForSelector('[role="menuitemradio"]')
-    if (choice.toLowerCase() !== palette) {
-      await contrast("appearance-menu")
-      await shot("appearance-menu")
-    }
-    await page.evaluate(choice => [...document.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent.trim() === choice).click(), choice)
+    await page.evaluate((selector, choice) => [...document.querySelectorAll(`${selector} [role="radio"]`)].find(el => el.textContent.trim() === choice).click(), THEME, choice)
     await page.waitForFunction(expected => document.documentElement.dataset.theme === expected, {}, choice.toLowerCase())
   }
   page.off("request", request)
-  assert.equal(serverWrites, 0, "Appearance never writes server settings")
+  assert.equal(serverWrites, 0, "Theme never writes server settings")
   await settle()
   const formEdges = await page.evaluate(() => {
-    const dropdown = document.querySelector('button[aria-label="Appearance"]')
-    const segments = [...document.querySelectorAll('.frizz-sheet-panel button[aria-pressed]')]
-    return { dropdown: getComputedStyle(dropdown).borderTopColor, segments: segments.map(el => ({ border: getComputedStyle(el).borderTopWidth, ring: getComputedStyle(el).getPropertyValue('--tw-inset-ring-shadow'), group: getComputedStyle(el.parentElement).borderTopColor })) }
+    const groups = [...document.querySelectorAll('.frizz-sheet-panel [role="radiogroup"]')]
+    return groups.map(group => ({ radios: [...group.querySelectorAll('[role="radio"]')].map(el => getComputedStyle(el).borderTopWidth) }))
   })
-  assert.ok(formEdges.segments.length >= 6)
-  for (const segment of formEdges.segments) {
-    assert.equal(segment.border, '0px', 'Segments do not own separate frames')
-    assert.doesNotMatch(segment.ring, /inset/, 'Segments do not own inset outlines')
-    assert.equal(segment.group, formEdges.dropdown, 'Dropdown and segmented group share one border tone')
-  }
+  assert.ok(formEdges.length >= 2)
+  for (const group of formEdges) assert.ok(group.radios.every(width => width === '0px'), 'Segments do not own separate frames')
   assert.equal(await page.$$eval('.frizz-sheet-panel button', buttons => buttons.some(el => ['Mono', 'Sans'].includes(el.textContent.trim()))), false, 'There is no font setting')
   for (const choice of ['Off', 'On']) {
     const saved = page.waitForResponse(response => response.url().includes('/rpc/settingsSet') && response.ok())
     await page.evaluate(choice => {
-      const field = document.querySelector('button[aria-label="About Project sidebar"]').closest('div.flex-col')
-      ;[...field.querySelectorAll('button')].find(el => el.textContent.trim() === choice).click()
+      const sw = document.querySelector('[data-setting="project-rail"] [role="switch"]')
+      if ((sw.getAttribute('aria-checked') === 'true') !== (choice === 'On')) sw.click()
+      // Already there: flip it twice, so the save under test still happens.
+      else { sw.click(); sw.click() }
     }, choice)
     await saved
     await page.waitForFunction(() => [...document.querySelectorAll('header span')].some(el => el.textContent === 'Saved'))
@@ -252,26 +307,22 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
     await shot(`settings-saved-${choice.toLowerCase()}`)
   }
   check(`${name} real settings save result`)
+  await page.focus(`${THEME} [role="radio"][aria-checked="true"]`)
   await page.keyboard.press("Tab")
-  await page.focus('button[aria-label="Appearance"]')
+  await page.keyboard.down("Shift"); await page.keyboard.press("Tab"); await page.keyboard.up("Shift")
   await page.evaluate(async () => {
     await new Promise(requestAnimationFrame)
     await Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})))
   })
   const controls = await measureControlContrast(page, [
-    // The light-gray frame is decorative; the readable value, chevron and keyboard focus identify
-    // the control. Its resting edge deliberately matches the neighboring segmented controls.
-    { label: 'Appearance focus', selector: 'button[aria-label="Appearance"]', property: 'outlineColor' },
-    { label: 'Appearance chevron', selector: 'button[aria-label="Appearance"] svg', property: 'color' },
+    // The segments show focus as a ring (SettingsParts.tsx), which `focus` measures and `outlineColor` cannot.
+    { label: 'Theme focus', selector: `${THEME} [role="radio"]:focus-visible`, property: 'focus' },
+    { label: 'Theme choice', selector: `${THEME} [role="radio"][aria-checked="true"]`, property: 'color' },
   ])
   result[`${name}-controls`] = controls
   if (palette === 'light') assert.deepEqual(controls.filter(c => c.ratio < 3), [], 'Meaningful controls meet 3:1')
-  await shot("appearance-focus")
-  await page.hover('button[aria-label="About Appearance"]')
-  await page.waitForSelector('[role="tooltip"]')
-  await contrast("appearance-help")
-  await shot("appearance-help")
-  check(`${name} Appearance menu, help, focus and browser-only persistence`)
+  await shot("theme-focus")
+  check(`${name} Theme segments, focus and browser-only persistence`)
 
   const inspectDestructive = async label => {
     const selector = '[role="dialog"] button[class*="bg-danger"]'
@@ -356,8 +407,11 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
   await page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('Delete')).click())
   await inspectDestructive('delete-project')
   await page.goto(`${url}/thread/theme-rich`, { waitUntil: 'networkidle2' })
-  // The alias trims whitespace; skip skill discovery against the transcript-only fixture.
-  await page.type('textarea', ' /logout')
+  // The thread's own prompt box: the full-screen page's rail has a new-thread box above it. Its `/` menu asks
+  // the thread's session for its skills, and the fixture's session is not running, so the server refuses
+  // and the menu offers none.
+  await page.type('textarea[data-surface="chatComposer"]', ' /logout')
+  result.expectedConsoleErrors.push(`Failed to load resource: the server responded with a status of 500 (Internal Server Error) ${new URL(`/_frizz/${new URL(url).pathname.split('/')[2]}/rpc/threadSkills?input=${encodeURIComponent(JSON.stringify({ slug: 'theme-rich' }))}`, url)}`)
   await page.keyboard.down('Meta')
   await page.keyboard.press('Enter')
   await page.keyboard.up('Meta')
@@ -408,14 +462,11 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
   await page.waitForSelector('[data-provider-marks] [role="img"]')
   assert.equal(await page.$$eval('[data-provider-marks] [role="img"]', els => els.length), 7)
   assert.equal(await page.$$eval('[data-issue-watches] [data-wait-row]', els => els.length), 4)
-  for (const [label, selectors] of [
-    ['acp-model', '[aria-label="Model for OpenCode"] > span,[aria-label="Model for OpenCode"] > svg'],
-    ['issue-watch', '[data-wait-row="issue:acme/app#1"] > span:first-child svg,[data-wait-row="issue:acme/app#1"] > a'],
-  ]) {
-    const ink = await promisify(execFile)('nub', [fileURLToPath(new URL('../ink-gaps.mjs', import.meta.url)), page.url(), selectors,
-      `--browser=${page.browser().wsEndpoint()}`, '--dsf=8', '--w=390', '--h=1000', '--wait=300', '--pad=0'], { encoding: 'utf8' })
-    result[`${name}-${label}-gaps`] = JSON.parse(ink.stdout)
-  }
+  // An ACP agent's model has no pill of its own any more: it is a dropdown in the model menu (ab7c5d983).
+  const ink = await promisify(execFile)('nub', [fileURLToPath(new URL('../ink-gaps.mjs', import.meta.url)), page.url(),
+    '[data-wait-row="issue:acme/app#1"] > span:first-child svg,[data-wait-row="issue:acme/app#1"] > a',
+    `--browser=${page.browser().wsEndpoint()}`, '--dsf=8', '--w=390', '--h=1000', '--wait=300', '--pad=0'], { encoding: 'utf8' })
+  result[`${name}-issue-watch-gaps`] = JSON.parse(ink.stdout)
   await page.bringToFront()
   const marks = await measureControlContrast(page, [
     ...Array.from({ length: 7 }, (_, i) => ({ label: `ACP mark ${i}`, selector: `[data-provider-marks] > div:nth-child(${i + 1}) [role="img"]`, property: 'color' })),
@@ -439,17 +490,9 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
     assert.ok(rows.every(row => row.height < 32 && row.children.every(child => child.top >= 0 && child.top + child.height <= row.height)), 'Issue watches retain their real single-line layout')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'Integrated controls do not overflow the viewport')
     await contrast(`integrated-renderers-${width}`)
-    result[`${name}-acp-model-${width}-ink`] = await measureAppearanceInk(page, '[aria-label="Model for OpenCode"]')
-    await crop('[aria-label="Model for OpenCode"]', `acp-model-${width}`)
     await crop('[data-issue-watches]', `issue-watches-${width}`)
-    await page.click('[aria-label="Model for OpenCode"]')
-    await page.waitForSelector('[role="menuitemradio"]')
-    await contrast(`acp-model-menu-${width}`)
-    await shot(`acp-model-menu-${width}`)
-    await page.evaluate(() => [...document.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent === 'Model B').click())
-    await page.waitForFunction(() => document.querySelector('[aria-label="Model for OpenCode"]')?.textContent === 'Model B')
   }
-  check(`${name} ACP provider marks, model dropdown and issue watch states`)
+  check(`${name} ACP provider marks and issue watch states`)
   } finally {
     await page.goto(url, { waitUntil: "networkidle2" })
     gallery.closeAllConnections()
@@ -465,16 +508,22 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
     await shot(`phone-${band}`)
   }
   await page.goto(`${url}/thread/theme-question`, { waitUntil: 'networkidle2' })
-  await page.waitForSelector('[data-question-option]')
+  // A phone lists a thread's questions compactly and answers them in a sheet its bar's Answer opens.
+  await page.waitForSelector('[data-compact-questions] [data-compact-option]')
   await contrast('phone-question')
   await shot('phone-question')
+  await stillAndHittable('[data-phone-answer-open]')
+  await page.click('[data-phone-answer-open]')
+  await stillAndHittable('[data-answer-sheet] [data-answer-step]')
+  await contrast('phone-answer-sheet')
+  await shot('phone-answer-sheet')
   await page.goto(url, { waitUntil: 'networkidle2' })
   // The board's ⋯ sheet went away with the 2026-09-30 phone redesign; its gear opens the Settings
-  // page, which now carries the connection and quota readings the sheet held.
+  // sheet, whose Status group carries the connection and quota readings the ⋯ sheet held.
   await page.click('[data-mobile-settings]')
   await page.waitForFunction(() => {
-    const panel = document.querySelector('[data-mobile-settings-page]')
-    return panel && Math.abs(panel.getBoundingClientRect().left) < .5
+    const sheet = document.querySelector('[data-settings-sheet]')
+    return sheet && sheet.style.transform === 'translateY(0%)' && sheet.getAnimations().length === 0
   })
   await contrast('phone-settings')
   await shot('phone-settings')
