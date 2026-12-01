@@ -248,6 +248,12 @@ function PhoneHome() {
 function GridPage({ chose }: { chose: boolean }) {
   const navigate = useNavigate()
   useEffect(() => leaveConsole(), [])
+  // The title a cold load of the grid has (index.html). Reached in place, the tab kept naming the board it
+  // came from, which after a delete elsewhere (api/project-address.ts) is a project that no longer exists.
+  // App names its board again when it mounts.
+  useEffect(() => {
+    document.title = "Frizz"
+  }, [])
   useEffect(() => {
     if (!chose) return
     setHomeView("projects")

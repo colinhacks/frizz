@@ -198,9 +198,9 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
   const profileError = profile
     ? dispatchProfileError(profile, codexList, acpList, antigravity.installed)
     : loadError
-      ? "Could not load the model catalogue — reopen once it loads"
+      ? "Could not load the model catalog — reopen once it loads"
       : undefined
-  const dispatchBlocked = profileError ?? (savingSettings ? "Saving settings…" : profile ? undefined : "Loading the model catalogue…")
+  const dispatchBlocked = profileError ?? (savingSettings ? "Saving settings…" : profile ? undefined : "Loading the model catalog…")
 
   function startDispatch() {
     if (!profile || dispatchBlocked) {

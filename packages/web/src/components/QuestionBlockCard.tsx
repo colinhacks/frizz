@@ -18,7 +18,7 @@ import { Fragment, type ReactNode, useId, useLayoutEffect, useMemo, useRef } fro
 import { AlertTriangle, Check, CircleHelp, KeyRound, ListChecks } from "lucide-react"
 import { SECRET_ANSWER_MASK } from "@frizz/shared"
 import { useInlineMarkdownHtml, useMarkdownHtml } from "../lib/useMarkdown.ts"
-import { shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { armEnterAfterPick } from "../lib/pickEnter.ts"
 import { optionLetter, parseQuestionBlock, splitOptionId, type BlockAnswer, type ParsedQuestion, type QuestionKind } from "../lib/questionBlocks.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -179,15 +179,7 @@ export function QuestionBlockCard({
           // the link): the send only fires when the grid ITSELF holds focus.
           onKeyDown={(e) => {
             if (!interactive || e.target !== e.currentTarget) return
-            if (shouldSubmitStagedEnter({
-              key: e.key,
-              altKey: e.altKey,
-              ctrlKey: e.ctrlKey,
-              metaKey: e.metaKey,
-              shiftKey: e.shiftKey,
-              isComposing: e.nativeEvent.isComposing,
-              keyCode: e.nativeEvent.keyCode,
-            })) {
+            if (shouldSubmitStagedEnter(boxKey(e))) {
               e.preventDefault()
               e.stopPropagation()
               interactive.onSubmit()
@@ -346,15 +338,7 @@ export function QuestionBlockCard({
                 // Enter (or ⌘/Ctrl-Enter) sends the staged answers; Shift/Option-Enter write a
                 // NEWLINE (the browser default) — the three Enter keys every box shares since
                 // 2026-08-26. See shouldSubmitStagedEnter.
-                if (shouldSubmitStagedEnter({
-                  key: e.key,
-                  altKey: e.altKey,
-                  ctrlKey: e.ctrlKey,
-                  metaKey: e.metaKey,
-                  shiftKey: e.shiftKey,
-                  isComposing: e.nativeEvent.isComposing,
-                  keyCode: e.nativeEvent.keyCode,
-                })) {
+                if (shouldSubmitStagedEnter(boxKey(e))) {
                   e.preventDefault()
                   interactive.onSubmit()
                 }
