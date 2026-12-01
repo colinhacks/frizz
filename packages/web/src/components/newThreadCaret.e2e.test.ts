@@ -79,9 +79,13 @@ for (const surface of [
       else await page.keyboard.press("Escape")
       await page.waitForFunction((sel) => !document.querySelector(sel), {}, box)
     }
+    // The box is focused on open, though not always on mount: a page that slides up focuses its prompt
+    // once it has arrived (lib/sheetMotion.tsx), so this waits for the focus rather than for the box.
     const reopen = async () => {
       await page.click("[data-fixture-open-new-thread]")
       await page.waitForSelector(box)
+      await page.waitForFunction((sel) => document.activeElement === document.querySelector(sel), { timeout: 5_000 }, box)
+        .catch(() => assert.fail("the box is focused on open"))
       await frames(page)
     }
 
@@ -89,6 +93,8 @@ for (const surface of [
       await page.setViewport(surface.viewport)
       await page.goto(`${baseUrl}/dispatch-composer-profile-fixture.html?phone`, { waitUntil: "networkidle0" })
       await page.waitForSelector(box)
+      await page.waitForFunction((sel) => document.activeElement === document.querySelector(sel), { timeout: 5_000 }, box)
+        .catch(() => assert.fail("the box is focused on open"))
       if (phone) assert.ok(await page.$("[data-phone-new-thread]"), "the phone's page is what opened")
       await fill(page, PROMPT)
 
@@ -116,6 +122,8 @@ for (const surface of [
       // No kept selection: a reload keeps the words (localStorage) and not the caret, which goes to the end.
       await page.reload({ waitUntil: "networkidle0" })
       await page.waitForSelector(box)
+      await page.waitForFunction((sel) => document.activeElement === document.querySelector(sel), { timeout: 5_000 }, box)
+        .catch(() => assert.fail("the box is focused on open after a reload"))
       await frames(page)
       const reloaded = await caret(page)
       assert.equal(await page.$eval(box, (el) => (el as HTMLTextAreaElement).value), PROMPT, "the draft survived the reload")
