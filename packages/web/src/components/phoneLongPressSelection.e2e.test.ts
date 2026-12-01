@@ -62,9 +62,23 @@ test("a hold on a Projects row leaves nothing selected, and the page selectable 
     // The sheet is still up, and still the one the hold opened.
     assert.ok(await page.$("[data-mobile-project-sheet] [data-mobile-project-rename]"))
 
-    // A plain tap is a hold that ends early: it gives the page back too.
     await page.keyboard.press("Escape")
     await page.waitForFunction(() => !document.querySelector("[data-mobile-project-sheet]"), { timeout: 5_000 })
+
+    // The page leaving the foreground mid-hold (an app switch, a system gesture) gives it back with the
+    // finger still down, since the touch's own end may never arrive.
+    for (const [target, type] of [["window", "blur"], ["document", "visibilitychange"]] as const) {
+      await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
+      await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-rename]", { visible: true, timeout: 5_000 })
+      assert.equal((await pageState()).selectable, false, `held before the ${type}`)
+      await page.evaluate((t, ty) => (t === "window" ? window : document).dispatchEvent(new Event(ty)), target, type)
+      assert.equal((await pageState()).selectable, true, `a ${type} on the ${target} gives the page back`)
+      await page.touchscreen.touchEnd()
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(() => !document.querySelector("[data-mobile-project-sheet]"), { timeout: 5_000 })
+    }
+
+    // A plain tap is a hold that ends early: it gives the page back too.
     await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
     await page.touchscreen.touchEnd()
     assert.deepEqual(await pageState(), { selectable: true, selectStartAllowed: true, selected: false }, "a tap leaves the page selectable")

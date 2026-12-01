@@ -48,21 +48,35 @@ function holdPage(): () => void {
       else root.style.removeProperty(name)
     })
     doc.removeEventListener("selectstart", preventSelect, true)
+    doc.removeEventListener("visibilitychange", release)
+    view?.removeEventListener("blur", windowBlur)
     for (const type of ends) view?.removeEventListener(type, release, true)
     const selection = doc.getSelection()
-    if (selection && !selection.isCollapsed && !selectionInField(selection)) selection.removeAllRanges()
+    if (selection && !selection.isCollapsed && !selectionInField(doc, selection)) selection.removeAllRanges()
   }
   doc.addEventListener("selectstart", preventSelect, true)
+  // And the page losing the foreground: a system gesture or an app switch mid-hold takes it away with
+  // the finger still down, and the touch's end may never reach it. Only the window's own blur: the sheet
+  // taking the focus as it opens blurs an element, which must not end the hold at the very moment it is for.
+  const windowBlur = (event: Event) => {
+    if (event.target === view) release()
+  }
+  doc.addEventListener("visibilitychange", release)
+  view?.addEventListener("blur", windowBlur)
   for (const type of ends) view?.addEventListener(type, release, true)
   releaseHold = release
   return release
 }
 
-/** A selection inside a text field is the field's own (a caret, a word picked to retype), and stays. */
-function selectionInField(selection: Selection): boolean {
+/** A selection inside a text field is the field's own (a caret, a word picked to retype), and stays.
+ *  The focused field is asked too: a selection inside an <input> or <textarea> anchors on the field's
+ *  parent, not the field, so the anchor alone misses it. */
+const FIELD = "input, textarea, [contenteditable]:not([contenteditable='false'])"
+function selectionInField(doc: Document, selection: Selection): boolean {
+  if (doc.activeElement?.matches(FIELD)) return true
   const node = selection.anchorNode
   const el = node instanceof Element ? node : node?.parentElement
-  return !!el?.closest("input, textarea, [contenteditable]:not([contenteditable='false'])")
+  return !!el?.closest(FIELD)
 }
 
 export function useLongPress(onLongPress: () => void) {
