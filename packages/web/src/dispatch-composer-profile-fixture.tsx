@@ -92,6 +92,13 @@ window.fetch = async (input, init) => {
     settingsWrites.push(body)
     return json(settings)
   }
+  // An attachment the phone page's tray picks (phoneAttachTray.e2e.test.ts): stored nowhere, answered after
+  // 400ms so "Uploading…" can be seen, and named back as the path the chip shows.
+  if (url.pathname === "/_frizz/attach") {
+    const { name } = JSON.parse(String(init?.body ?? "{}")) as { name?: string }
+    await new Promise((resolve) => window.setTimeout(resolve, 400))
+    return new Response(JSON.stringify({ path: `/tmp/frizz-att/${name ?? "file"}` }), { headers: { "content-type": "application/json" } })
+  }
   if (url.pathname === "/_frizz/rpc/dispatch") {
     // A deliberately isolated RPC seam for visual QA: no local server state, worker, terminal, or
     // live thread can be touched from this fixture. The short delay leaves the optimistic task card

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -b",
+    "typecheck": "node ../../node_modules/typescript7/bin/tsc -b",
     "build": "vite build"
   },
   "dependencies": {

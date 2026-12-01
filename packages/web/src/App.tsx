@@ -63,6 +63,10 @@ function maybeShowSignInHint() {
   showToast("Frizz isn't signed in to GitHub, so PR and issue watchers are off.", { duration: 6000, action: { label: "Sign in", run: openGithubPicker } })
 }
 
+/** The page frame on a phone: no `min-h-screen`. A phone page is as tall as what is in it (MobileBoard
+ *  EmptyStage), and iOS 26 Safari's `100vh` would give a list that fits a scroll range of its own. */
+export const PHONE_FRAME = "relative bg-bg text-fg text-sm"
+
 export function App() {
   const snap = useSnapshot(store)
   // THE CONSOLE is this same board shell over every project's threads (routes.tsx ConsoleRoute): its own
@@ -110,8 +114,10 @@ export function App() {
     // THE PHONE KEEPS THE DANCE. iOS Safari scrolls a page under `overflow: hidden` by touch, and the
     // phone's list holds the reader's row through a pinned page (lib/readerPin), which reads the pin.
     // A page with nothing to scroll takes no lock: there is nothing to stop, and pinning is not free.
+    // The offset is the lock's reading, not the window's: the phone's Settings sheet pins `#root` in its
+    // own effect, which runs before this one, and under that pin the window reads 0 (lib/pageScrollLock).
     if (!pageHasScrollRange()) return
-    const y = window.scrollY
+    const y = pageScrollY()
     const body = document.body
     // The phone row the reader was in as the overlay opened. Nothing anchors a pinned page, so whatever
     // arrives, grows or leaves above it meanwhile would otherwise hand the reader a different row on the
@@ -272,7 +278,7 @@ export function App() {
     // tab does on EVERY page, so they are components/PageFrame.tsx's and the full-screen thread page
     // stands in the same one. They were this file's alone until 2026-10-13, and that page had neither.
     <PageFrame
-      className="relative min-h-screen bg-bg text-fg text-sm"
+      className={isMobile ? PHONE_FRAME : "relative min-h-screen bg-bg text-fg text-sm"}
     >
       {/* NO FIXED CHROME IN EITHER TOP CORNER. Identity, settings, reload and both quota chips used to
           be a bar pinned to the upper-left, a screen's width from the column they describe; they are

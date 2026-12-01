@@ -4,7 +4,7 @@ import { readdirSync, statSync, readFileSync, openSync, readSync, closeSync } fr
 import type { PermissionMode } from "@frizz/shared"
 import { codexProviderError } from "./codex-error.ts"
 import { applyEvent } from "../tailer.ts"
-import type { AgentBackend, BuiltCommand, FoldState, NormalizedEvent, ResumeOpts, SpawnOpts } from "./types.ts"
+import { FRIZZ_CODEX_CLIENT_NAME, type AgentBackend, type BuiltCommand, type FoldState, type NormalizedEvent, type ResumeOpts, type SpawnOpts } from "./types.ts"
 
 // CodexBackend: everything Codex-CLI-specific behind the AgentBackend seam (Codex-support epic,
 // Phase 2). Unlike ClaudeBackend — which reuses the tailer's corpus-verified applyRecord — codex's
@@ -972,6 +972,9 @@ export function scanForeignRollouts(scan: ForeignRolloutScan, codexHome = defaul
     if (!meta || !meta.cwd || !wanted.has(meta.cwd)) continue
     // A child rollout is not a session anybody opened; it is a tool call with a transcript.
     if (meta.threadSource === "subagent" || meta.parentThreadId) continue
+    // A rollout Frizz's own app-server wrote is never a terminal's, even once the row that names it is
+    // gone (a project deleted with its threads, then added again): `exclude` only covers live rows.
+    if (meta.originator === FRIZZ_CODEX_CLIENT_NAME) continue
     out.push({ id, path: r.path })
   }
   return out
@@ -987,8 +990,8 @@ function rolloutIdOf(path: string): string | undefined {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tail) ? tail.toLowerCase() : undefined
 }
 
-/** Line 1's `session_meta` payload, reduced to the three fields the foreign scan reads. */
-function readSessionMeta(path: string): { cwd?: string; threadSource?: string; parentThreadId?: string } | undefined {
+/** Line 1's `session_meta` payload, reduced to the four fields the foreign scan reads. */
+function readSessionMeta(path: string): { cwd?: string; threadSource?: string; parentThreadId?: string; originator?: string } | undefined {
   let fd: number | undefined
   try {
     fd = openSync(path, "r")
@@ -1002,6 +1005,7 @@ function readSessionMeta(path: string): { cwd?: string; threadSource?: string; p
       cwd: typeof p.cwd === "string" ? p.cwd : undefined,
       threadSource: typeof p.thread_source === "string" ? p.thread_source : undefined,
       parentThreadId: typeof p.parent_thread_id === "string" ? p.parent_thread_id : undefined,
+      originator: typeof p.originator === "string" ? p.originator : undefined,
     }
   } catch {
     return undefined

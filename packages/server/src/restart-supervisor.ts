@@ -46,6 +46,8 @@ export const SUPERVISOR_CONTROL_PREFIX = "/_frizz/control"
 export const SUPERVISOR_RESTART_PATH = `${SUPERVISOR_CONTROL_PREFIX}/restart`
 export const SUPERVISOR_UPDATE_RESTART_PATH = `${SUPERVISOR_CONTROL_PREFIX}/update-restart`
 export const SUPERVISOR_STATUS_PATH = `${SUPERVISOR_CONTROL_PREFIX}/status`
+/** Ask the launcher to look for a newer version now, rather than at its next scheduled check. */
+export const SUPERVISOR_CHECK_UPDATE_PATH = `${SUPERVISOR_CONTROL_PREFIX}/check-update`
 /** Ask a boot that is waiting on a runtime download to open without it ("Open Frizz now"). */
 export const SUPERVISOR_OPEN_NOW_PATH = `${SUPERVISOR_CONTROL_PREFIX}/open-now`
 export const SUPERVISOR_ACCESS_CODE_PATH = `${SUPERVISOR_CONTROL_PREFIX}/access-code`
@@ -57,6 +59,13 @@ export const SUPERVISOR_SESSIONS_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sessions`
  */
 export const SUPERVISOR_SIGN_OUT_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sign-out`
 export const SUPERVISOR_CONTROL_PROTOCOL = 1
+/**
+ * How long an update click waits on `alreadyCurrent` before it is accepted anyway. The registry
+ * launcher's answer is an `npm view` that can run for minutes against a slow registry, and the 202 used
+ * to be immediate: a click held that long can be dropped by a tunnel and shown as failed while the
+ * update still starts behind it (pullfrog on #154).
+ */
+export const ALREADY_CURRENT_TIMEOUT_MS = 5_000
 
 /**
  * What POST SUPERVISOR_SIGN_OUT_PATH answers.
@@ -135,6 +144,19 @@ export interface RestartSupervisorProxyOptions {
    */
   updateAvailable?: () => boolean
   /**
+   * Asked as an update is requested, before it is accepted: a FRESH look at whether there is anything
+   * to install. Resolves to why there is not (the running build is already the newest), or undefined
+   * to go ahead. `updateAvailable` is a cached read that can be seconds old, and frizz-dev's flips
+   * while an agent's merge sits half-done in the checkout, so a tab can offer an update that is gone
+   * by the click. Answering that here, as a 409 marked `current`, lets the page say "up to date"
+   * instead of raising a failure card over a healthy Frizz (2026-12-02). A rejection, or no answer within
+   * `alreadyCurrentTimeoutMs`, is treated as "go ahead": the update's own preparation still refuses, as
+   * a failure, if there is nothing to do.
+   */
+  alreadyCurrent?: () => Promise<string | undefined>
+  /** Defaults to ALREADY_CURRENT_TIMEOUT_MS; injectable for tests. */
+  alreadyCurrentTimeoutMs?: number
+  /**
    * The version of the RUNNING application server. A child-only update changes this while its
    * launcher remains alive, so stable launchers supply a getter, and frizz-dev one naming its build by
    * commit. Omitted by legacy supervisors, preserving their versionless status payload and UI.
@@ -163,6 +185,15 @@ export interface RestartSupervisorProxyOptions {
    * that stopping Frizz and starting it again gets it. A cheap read of a cached value.
    */
   launcherUpdate?: () => string | undefined
+  /**
+   * Look for a newer version NOW: ask the registry (or read the checkout) instead of waiting for the
+   * launcher's own schedule, which is half-hourly on the registry. Resolves once the cached answers that
+   * `updateAvailable` and `updateVersion` read are refreshed. Must coalesce repeat requests itself. A
+   * launcher that omits it answers 409, and its status sends no `checkUpdate`, so no page offers it.
+   */
+  checkForUpdate?: () => Promise<void>
+  /** When the launcher last finished looking for a newer version (epoch ms). A cheap cached read. */
+  updateCheckedAt?: () => number | undefined
   /**
    * Is this Frizz a DEVELOPMENT build — launched from a source checkout by `frizz-dev` (src/index.ts)
    * or `pnpm dev` (server/src/dev.ts), rather than the published `frizz` bin (src/production.ts)?
@@ -270,6 +301,7 @@ function isControlRequest(req: IncomingMessage): boolean {
   return url.pathname === SUPERVISOR_RESTART_PATH
     || url.pathname === SUPERVISOR_UPDATE_RESTART_PATH
     || url.pathname === SUPERVISOR_STATUS_PATH
+    || url.pathname === SUPERVISOR_CHECK_UPDATE_PATH
     || url.pathname === SUPERVISOR_ACCESS_CODE_PATH
     || url.pathname === SUPERVISOR_SESSIONS_PATH
     || url.pathname === SUPERVISOR_SIGN_OUT_PATH
@@ -610,11 +642,12 @@ export class RestartSupervisorProxy {
     await Promise.all(closed)
   }
 
-  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; dev?: boolean } {
+  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean } {
     const delegated = this.options.status?.()
     const updateVersion = this.options.updateVersion?.()
     const rejectedUpdate = this.options.rejectedUpdate?.()
     const launcherUpdate = this.options.launcherUpdate?.()
+    const updateCheckedAt = this.options.updateCheckedAt?.()
     const version = typeof this.options.version === "function" ? this.options.version() : this.options.version
     const owner = { state: this.state, ...(this.message ? { message: this.message } : {}) }
     // A RESTART drains the child the moment it is accepted, so the owner's acknowledged transition
@@ -651,10 +684,28 @@ export class RestartSupervisorProxy {
       // Sent only once it has happened, so every other launcher's payload stays as it was.
       ...(rejectedUpdate ? { rejectedUpdate } : {}),
       ...(launcherUpdate ? { launcherUpdate } : {}),
+      // Both sent only by a launcher that can look on request, so an older payload is unchanged.
+      ...(this.options.checkForUpdate ? { checkUpdate: true } : {}),
+      ...(updateCheckedAt ? { updateCheckedAt } : {}),
       // Sent only when TRUE, so a published Frizz's payload is byte-identical to what it sends today
       // and an older client is unaffected. Absent therefore means "not a development build".
       ...(this.options.dev ? { dev: true } : {}),
       ...(this.options.prepareProgress ? { prepareProgress: true } : {}),
+    }
+  }
+
+  /** Why there is nothing to install, or undefined: no hook, a hook that threw, or one still thinking at the limit. */
+  private async alreadyCurrent(): Promise<string | undefined> {
+    const check = this.options.alreadyCurrent
+    if (!check) return undefined
+    let timer: NodeJS.Timeout | undefined
+    const limit = new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, this.options.alreadyCurrentTimeoutMs ?? ALREADY_CURRENT_TIMEOUT_MS, undefined)
+    })
+    try {
+      return await Promise.race([check().catch(() => undefined), limit])
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -805,6 +856,28 @@ export class RestartSupervisorProxy {
       })
       return
     }
+    if (pathname === SUPERVISOR_CHECK_UPDATE_PATH) {
+      // Any session that may read the status may ask this: it reads the registry or the checkout and
+      // changes nothing, and the launcher coalesces repeats. Installing what it finds stays full control.
+      if (req.method !== "POST") {
+        res.writeHead(405, { allow: "POST" })
+        res.end()
+        return
+      }
+      if (!this.options.checkForUpdate) {
+        responseJson(res, 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, error: "this launcher cannot look for an update on request" })
+        return
+      }
+      try {
+        await this.options.checkForUpdate()
+      } catch (error) {
+        responseJson(res, 502, { protocol: SUPERVISOR_CONTROL_PROTOCOL, error: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      // The fresh answer, so the page that asked can show it without waiting for its next poll.
+      responseJson(res, 200, { protocol: SUPERVISOR_CONTROL_PROTOCOL, ...this.status() })
+      return
+    }
     if (pathname === SUPERVISOR_OPEN_NOW_PATH && req.method === "POST") {
       const answer = this.options.openNow?.() ?? { ok: false, message: "this launcher cannot open a boot early" }
       responseJson(res, answer.ok ? 202 : 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, ...answer })
@@ -820,6 +893,13 @@ export class RestartSupervisorProxy {
       return
     }
     if (pathname === SUPERVISOR_UPDATE_RESTART_PATH) {
+      // Nothing to install is an answer, not a failure: say so before accepting anything. Skipped while
+      // an action is in flight, since a repeat click joins that action whatever it is.
+      const current = this.restartInFlight ? undefined : await this.alreadyCurrent()
+      if (current) {
+        responseJson(res, 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, state: "failed", current: true, message: current })
+        return
+      }
       // Building and re-executing the durable owner can outlive (and intentionally close) this
       // response. Acknowledge ownership of the transition immediately; /status remains the source
       // of truth until a successor is ready or the candidate fails.

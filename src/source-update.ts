@@ -31,6 +31,8 @@ export interface SourceObservation {
   revision: string;
   fingerprint: string;
   dirty: boolean;
+  /** A fingerprinted input has an unresolved merge conflict. Present only when true. */
+  conflicted?: true;
 }
 
 /**
@@ -75,6 +77,28 @@ export function statusTouchesFingerprint(porcelainZ: string): boolean {
   return false;
 }
 
+/** The porcelain codes git gives a path with an unresolved merge conflict (git-status(1), "Short Format"). */
+const UNMERGED = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
+
+/**
+ * Does the same `git status` output list a conflicted path the fingerprint reads? A merge, rebase,
+ * cherry-pick or stash pop that stopped on a conflict leaves its markers in the tree, which no build
+ * can typecheck, and the tree is back where it was once the merge is resolved or aborted. So while one
+ * is unresolved there is nothing to install: an agent's half-done merge in the checkout offered an
+ * update that was gone by the tap (colinhacks/frizz#154, 2026-12-01).
+ */
+export function statusHasConflicts(porcelainZ: string): boolean {
+  const entries = porcelainZ.split("\0");
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    if (entry.length < 4) continue;
+    const code = entry.slice(0, 2);
+    if (code.includes("R") || code.includes("C")) index++;
+    if (UNMERGED.has(code) && !fingerprintSkipsPath(entry.slice(3))) return true;
+  }
+  return false;
+}
+
 /** Read the checkout without blocking the event loop. */
 export async function observeSource(sourceDir: string): Promise<SourceObservation> {
   const [head, status, fingerprint] = await Promise.all([
@@ -85,7 +109,12 @@ export async function observeSource(sourceDir: string): Promise<SourceObservatio
     gitOutput(sourceDir, ["--no-optional-locks", "status", "--porcelain", "-z", "--ignored=matching", "--", ...FRIZZ_SOURCE_INPUTS]),
     relevantSourceFingerprintAsync(sourceDir),
   ]);
-  return { revision: head?.trim() || "unknown", fingerprint, dirty: status ? statusTouchesFingerprint(status) : false };
+  return {
+    revision: head?.trim() || "unknown",
+    fingerprint,
+    dirty: status ? statusTouchesFingerprint(status) : false,
+    ...(status && statusHasConflicts(status) ? { conflicted: true as const } : {}),
+  };
 }
 
 export interface SourceUpdateProbe {
@@ -164,6 +193,9 @@ export function createSourceUpdateProbe(options: {
     );
   const updateAvailable = () => {
     poke();
+    // Before the "unknown stays offered" rule below: a conflicted checkout cannot be built, whatever
+    // build it is compared with.
+    if (latest?.conflicted) return false;
     const running = options.running();
     // Unknown stays offered: a probe that cannot read the checkout must not take the update away.
     if (!latest || !running?.fingerprint) return true;

@@ -159,6 +159,10 @@ Start every worker through a command of your own: a secret injector, a token pro
 
 The command gets the worker's environment, and must run the command after it with stdin and stdout passed through and stay running until it exits (`exec` does both). Frizz splits the prefix into words like a shell would but never runs it in one, so for variables or pipes, write the shell in: `sh -c 'export ANTHROPIC_BASE_URL="$(my-proxy url)"; exec "$@"' sh`. Claude picks up a change on the next thread you dispatch. Codex's prefix wraps the app-server a project's Codex threads share, and Frizz restarts it once no Codex turn is running. With a prefix set, Frizz no longer refuses to dispatch when it finds no local sign-in, since the prefix may be what supplies the credentials.
 
+### Account helper
+
+If you keep multiple Claude Code or Codex accounts behind a local switcher tool, Frizz can call it to list accounts in the quota gauge and switch accounts at a usage limit — see [Account helper](docs/account-helper.md).
+
 <br/>
 
 <h2 align="center">CLI</h2>

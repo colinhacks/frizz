@@ -53,19 +53,18 @@ test("flipping 'Project sidebar' on a board reached from the grid shows the rail
     assert.equal(await rail(), false, "still hidden after the switch")
 
     await page.click('[aria-label="Settings"]')
-    // The drawer slides in from the right. A real click aimed while it is still moving lands where the
+    // The drawer eases in from the right. A real click aimed while it is still moving lands where the
     // button WAS, and under load that was often enough to lose the press entirely: no save went out, and
     // the rail rightly never came. Measure it where it lands.
     await page.waitForFunction(() => {
-      const panel = document.querySelector('[role="dialog"][aria-label="Settings"]')
-      return panel !== null && panel.getAnimations().length === 0 && Math.abs(panel.getBoundingClientRect().right - innerWidth) < 0.5
+      const panel = document.querySelector<HTMLElement>("[data-settings-panel]")
+      return panel !== null && panel.getAnimations().length === 0 && getComputedStyle(panel).opacity === "1" && Math.abs(panel.getBoundingClientRect().right - innerWidth) < 0.5
     }, { timeout: 10_000 })
-    // "Project sidebar" is an Off/On pair under its label (SettingsDrawer's OnOffToggle); it was a select
-    // with an "Always shown" item until the toggle replaced it. A real click, so the press has to reach
-    // the drawer through whatever sits on top of it.
-    const on = await page.waitForFunction(() => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-label="Settings"] button[aria-pressed]')]
-      .find((button) => button.textContent?.trim() === "On" && button.closest(".flex-col")?.textContent?.includes("Project sidebar")), { timeout: 10_000 })
-    await (on as unknown as { click: () => Promise<void> }).click()
+    // "Project sidebar" is a switch on its row (SettingsDrawer, Appearance group), live once the server
+    // settings have loaded. A real click, so the press has to reach the drawer through whatever sits on
+    // top of it.
+    const on = await page.waitForSelector('[role="dialog"][aria-label="Settings"] [data-setting="project-rail"] [role="switch"]:not([disabled])', { timeout: 10_000 })
+    await on!.click()
 
     // The save is one round trip; the rail must follow it on THIS page, not on the next load.
     await page.waitForFunction(() => document.querySelector('nav[aria-label="Projects"]') !== null, { timeout: 10_000 })
@@ -217,6 +216,22 @@ test("the rail's Add a project, told there is no picker, opens the folder browse
       await page.keyboard.press("Escape")
       await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, { timeout: 5_000 })
     }
+    // Closed and opened again, it starts afresh: what was typed is gone, and the field is focused for the next
+    // search (2026-12-02).
+    const reopen = async () => {
+      await page.click(add)
+      await page.waitForSelector('[role="dialog"] input', { visible: true, timeout: 5_000 })
+    }
+    await reopen()
+    await page.type('[role="dialog"] input', "zzq")
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, { timeout: 5_000 })
+    await reopen()
+    assert.deepEqual(await page.$eval('[role="dialog"] input', (input) => {
+      const field = input as HTMLInputElement
+      return { value: field.value, focused: document.activeElement === field, caret: [field.selectionStart, field.selectionEnd] }
+    }), { value: "", focused: true, caret: [0, 0] }, "a close throws the search away")
+    await page.keyboard.press("Escape")
     assert.ok(asked.includes("projectPick"), "the click asked for the picker, and the page answered it")
     assert.deepEqual(errors, [], "no page errors")
   } finally {

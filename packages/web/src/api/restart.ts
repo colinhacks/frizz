@@ -4,6 +4,17 @@ export interface RestartFrizzResult {
   protocol: 1
   state: "ready" | "restarting" | "failed"
   message?: string
+  /** On a refused update: there was nothing to install, so nothing went wrong (restart-supervisor.ts alreadyCurrent). */
+  current?: true
+}
+
+/**
+ * The launcher refused an update because the running Frizz is already the newest. A tab can offer an
+ * update that is gone by the click (frizz-dev's checkout moving under an agent's merge, a stale registry
+ * probe), and that answer is "up to date", not a failure card over a healthy Frizz.
+ */
+export class FrizzAlreadyCurrent extends Error {
+  override name = "FrizzAlreadyCurrent"
 }
 
 export interface FrizzSupervisorStatus {
@@ -89,6 +100,13 @@ export interface FrizzSupervisorStatus {
    * "Sign out this device" row (see api/signOut.ts).
    */
   remoteSession?: boolean
+  /**
+   * The launcher looks for a newer version on request (POST /_frizz/control/check-update), which is what
+   * "Check for updates" calls. Sent only when true.
+   */
+  checkUpdate?: boolean
+  /** When the launcher last finished looking for a newer version (epoch ms). Absent until it has. */
+  updateCheckedAt?: number
   /** How a remote visitor names the machine Frizz runs on, for the copy that sends them back to it. */
   remoteHost?: string
   /** What this session may do, sent beside `remoteSession`. Absent means full control: useReadAndAnswerHost. */
@@ -345,6 +363,7 @@ async function requestFrizzRestartAction(path: "/_frizz/control/restart" | "/_fr
     throw new Error("Frizz restart controls are unavailable for this server")
   }
   if (!response.ok) {
+    if (result.current === true) throw new FrizzAlreadyCurrent(result.message ?? "Frizz is already up to date")
     throw new Error(result.message ?? `Restart request failed (${response.status})`)
   }
   if (result.state === "failed") throw new Error(result.message ?? "Frizz did not become ready")
@@ -365,6 +384,22 @@ export async function requestFrizzOpenNow(fetcher: typeof fetch = fetch): Promis
   } catch {
     return { ok: false, message: "The launcher did not answer." }
   }
+}
+
+/**
+ * "Check for updates": the launcher looks for a newer version now, and answers with the status that look
+ * produced. Throws with the launcher's reason when it could not look (npm unreachable, an older launcher).
+ */
+export async function requestFrizzUpdateCheck(fetcher: typeof fetch = fetch): Promise<FrizzSupervisorStatus> {
+  let response: Response
+  try {
+    response = await fetcher("/_frizz/control/check-update", { method: "POST", headers: { "cache-control": "no-store" } })
+  } catch {
+    throw new Error("Frizz did not answer")
+  }
+  const body = await response.json().catch(() => null) as (Partial<FrizzSupervisorStatus> & { error?: string }) | null
+  if (!response.ok || body?.protocol !== 1 || !body.state) throw new Error(body?.error ?? `The check failed (${response.status})`)
+  return body as FrizzSupervisorStatus
 }
 
 /** Restarts the currently promoted artifact through any protocol-compatible supervisor. */

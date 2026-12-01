@@ -6,7 +6,6 @@ const source = readFileSync(new URL("./SettingsDrawer.tsx", import.meta.url), "u
 const helpSource = readFileSync(new URL("../lib/settingsHelp.ts", import.meta.url), "utf8")
 const autosaveSource = readFileSync(new URL("../hooks/useSettingsAutosave.tsx", import.meta.url), "utf8")
 const fieldSource = readFileSync(new URL("./SettingsField.tsx", import.meta.url), "utf8")
-const experimentalChipSource = readFileSync(new URL("./ui/ExperimentalChip.tsx", import.meta.url), "utf8")
 const agentSource = readFileSync(new URL("./AgentSettingsPopover.tsx", import.meta.url), "utf8")
 const promptFieldSource = readFileSync(new URL("./GithubPromptField.tsx", import.meta.url), "utf8")
 const promptPopoverSource = readFileSync(new URL("./GithubPromptPopover.tsx", import.meta.url), "utf8")
@@ -16,10 +15,9 @@ const tooltipSource = readFileSync(new URL("./Tooltip.tsx", import.meta.url), "u
 test("settings maps each contextual explanation to a help control", () => {
   // `subagentInstructions` is gone: the settings preamble was retired in favour of FRIZZ.md, so there
   // is exactly one operator-authored surface for project conventions.
-  for (const key of ["permissionMode", "promptCacheTtl", "appearance", "notifications"]) {
+  for (const key of ["permissionMode", "promptCacheTtl"]) {
     assert.match(helpSource, new RegExp(`\\b${key}:`), `missing settings help mapping: ${key}`)
   }
-  assert.match(source, /label="Desktop notifications" help=\{SETTINGS_HELP\.notifications\}/)
   // The runtime fields read the same table from their own surface.
   assert.match(agentSource, /label="Permissions" help=\{SETTINGS_HELP\.permissionMode\}/)
   assert.match(agentSource, /label="Prompt cache tier" help=\{SETTINGS_HELP\.promptCacheTtl\}/)
@@ -27,6 +25,17 @@ test("settings maps each contextual explanation to a help control", () => {
   assert.doesNotMatch(promptFieldSource + promptPopoverSource, /SETTINGS_HELP|LabelWithHelp|SettingsField/)
   // The redundant "GitHub picker prompts" group label is gone; each field carries its own label.
   assert.doesNotMatch(source, /label="GitHub picker prompts"/)
+})
+
+// Every row of Settings says what it does in a line under its name (SETTINGS_DESCRIPTION), on the phone
+// and the desktop alike. The "?" tooltips it replaced could not be opened on a phone, so until 2026-12-01
+// the phone page explained nothing; none is left in the drawer.
+test("settings rows explain themselves in a line under the name, not behind a tooltip", () => {
+  assert.doesNotMatch(source, /SettingsField|LabelWithHelp|SETTINGS_HELP/)
+  for (const key of ["threadWidth", "projectRail", "wrapCode", "queueOrder", "snoozeLength", "dictation", "notifications", "localFileOpener", "childThreads"]) {
+    assert.match(helpSource, new RegExp(`\\b${key}: "`), `missing description: ${key}`)
+    assert.match(source, new RegExp(`description=\\{SETTINGS_DESCRIPTION\\.${key}\\}`), `row without its description: ${key}`)
+  }
 })
 
 // The BEHAVIOUR of the autosave — one write per click, one write per typing burst, and a flush on
@@ -75,15 +84,16 @@ test("the drawer no longer duplicates the composer's controls or offers vestigia
 test("the drawer is one untabbed list of interface preferences, with no project or runtime settings", () => {
   // (The note above the component NAMES the retired tab in prose; what must be gone is the markup.)
   assert.doesNotMatch(source, /role="tab(?:list)?"|SettingsTabs|label: "(?:Project|Frizz) settings"/)
-  const fields = [...source.matchAll(/<SettingsField label="([^"]+)"/g)].map((m) => m[1])
-  // GitHub leads, and above the draft gate, so a slow settings read cannot hold the sign-in back.
-  assert.deepEqual(fields, ["GitHub", "Appearance", "Thread width", "Project sidebar", "Wrap code", "Dictation", "Desktop notifications", "Child threads", "Local file links"])
-  assert.ok(source.indexOf('<SettingsField label="GitHub"') < source.indexOf("{!draft ? ("), "the GitHub row renders without the draft")
-  // The two browser preferences of how the page is drawn don't wait on the server either.
-  assert.ok(source.indexOf('<SettingsField label="Thread width"') < source.indexOf("{!draft ? ("), "the Thread width row renders without the draft")
-  // Child threads is the one experiment, and says so beside its name.
-  assert.deepEqual([...source.matchAll(/<SettingsField label="([^"]+)" experimental\b/g)].map((m) => m[1]), ["Child threads"])
-  assert.match(experimentalChipSource, /normal-case[^`]*tracking-normal[^`]*`\}>\s*Experimental\s*</)
+  // ONE body for both surfaces, so the map cannot drift between them: the groups in one order, the
+  // phone's Status first, the account leading the settings, the experiment last.
+  const body = source.slice(source.indexOf("function SettingsBody("), source.indexOf("const CONNECTION_WORD"))
+  const groups = [...body.matchAll(/<SettingsGroup label="([^"]+)"/g)].map((m) => m[1])
+  assert.deepEqual(groups, ["Status", "Account", "Appearance", "Queue", "Prompt box", "Notifications", "Files", "Experiments"])
+  const rows = [...body.matchAll(/setting="([^"]+)"/g)].map((m) => m[1])
+  assert.deepEqual(rows, ["theme", "palette", "thread-width", "project-rail", "wrap-code", "queue-order", "snooze-length", "dictation", "notifications", "local-file-links", "child-threads"])
+  assert.equal([...source.matchAll(/<SettingsBody\b/g)].length, 1, "both surfaces draw the one body")
+  // The GitHub row reads its own RPCs and does not wait for the server settings draft.
+  assert.match(body, /<GithubAccountRow phone=\{phone\} \/>/)
   // The triage prompt has exactly one editor, and it is the picker's.
   assert.doesNotMatch(source, /GithubPromptEditor|githubPrompt|<textarea/)
   assert.match(promptPopoverSource, /<GithubPromptEditor draft=\{draft\} onChange=\{update\} rows=\{14\} \/>/)
@@ -196,11 +206,9 @@ test("there is no diff density setting — diffs always open collapsed", () => {
 // What the row DOES — the preference reaching <html>, surviving a reload and never touching the server —
 // is pinned in a real browser by settingsAutosave.e2e.test.ts, and what the stylesheet then does to a
 // block by lib/codeBlocks.e2e.test.ts. This guards the wiring those two depend on.
-test("wrap code is an Off|On browser preference with its own explanation, mirrored onto the page at boot", () => {
-  assert.match(source, /label="Wrap code" help=\{SETTINGS_HELP\.wrapCode\}/)
-  const toggle = source.slice(source.indexOf("function WrapCodeToggle"), source.indexOf("function PermHint"))
-  assert.match(toggle, /<OnOffToggle value=\{wrapCode\} onChange=\{\(on\) => \(prefs\.wrapCode = on\)\} \/>/)
-  assert.match(helpSource, /\bwrapCode:/)
+test("wrap code is a switch for a browser preference with its own explanation, mirrored onto the page at boot", () => {
+  assert.match(source, /label="Wrap code"\s+description=\{SETTINGS_DESCRIPTION\.wrapCode\}/)
+  assert.match(source, /<SettingsSwitch phone=\{phone\} label="Wrap code" checked=\{wrapCode\} onChange=\{\(on\) => \(prefs\.wrapCode = on\)\} \/>/)
   // Client-only: it must not have grown a key in the server's settings draft.
   assert.doesNotMatch(source, /draft\.wrapCode/)
   const main = readFileSync(new URL("../main.tsx", import.meta.url), "utf8")
@@ -232,4 +240,12 @@ test("help tooltip uses custom accessible, touch-capable paragraph layout", () =
   assert.match(fieldSource, /<Tooltip label=\{help\} side="right" clickable>/)
   assert.match(fieldSource, /inline-flex size-4 items-center justify-center/)
   assert.doesNotMatch(source.slice(source.indexOf("function CopyableAddress")), /title="Copy address"/)
+})
+
+// One switch in the app (ui/Switch.tsx says why): Settings draws it at the row's scale and never a copy
+// of its own, which is how the two had drifted to different "on" colors by 2026-12-01.
+test("Settings' switch is the app's one switch, not a second primitive", () => {
+  const parts = readFileSync(new URL("./SettingsParts.tsx", import.meta.url), "utf8")
+  assert.match(parts, /<Switch \{\.\.\.props\} size=\{phone \? "lg" : "md"\} align="center" \/>/)
+  assert.doesNotMatch(parts + source, /role="switch"|bg-live"\s*:/)
 })

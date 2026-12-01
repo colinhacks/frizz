@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
-import { antigravityModelId, type AccountBackend, type AuthSnapshot, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
+import { antigravityModelId, type AccountBackend, type AccountList, type AuthSnapshot, type HelperAccount, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { ProviderMark } from "./ProviderMark.tsx"
 import type { MarkPanel } from "./AgentMarks.tsx"
@@ -185,6 +185,7 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
   }
 
   const reading = backend === "antigravity" ? antigravityQuota.data : quota.data?.[backend]
+  const accounts = !!reading?.helperAccounts?.accounts.length
   const signedIn = backend === "antigravity" ? undefined : auth.data?.[backend]
   if (!hasReading(reading, signedIn, antigravity ? antigravityQuota.isLoading : quota.isLoading)) return null
   const window = backend === "antigravity"
@@ -278,10 +279,10 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
         // steal the caret from the prompt box the pointer merely passed over on its way up.
         onOpenAutoFocus={(event) => event.preventDefault()}
         // A phone reads it at the tool row's own type rather than the desktop's 11px, which is footnote size
-        // at arm's length.
+        // at arm's length. An account list puts addresses beside a reading, which 15rem truncates to nothing.
         className={phone
-          ? "w-[min(17.5rem,calc(100vw-1.5rem))] p-3.5 text-[13.5px] leading-relaxed text-fg"
-          : "w-[min(15rem,calc(100vw-1.5rem))] p-3 text-[11px] leading-relaxed text-fg"}
+          ? `${accounts ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(17.5rem,calc(100vw-1.5rem))]"} p-3.5 text-[13.5px] leading-relaxed text-fg`
+          : `${accounts ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(15rem,calc(100vw-1.5rem))]"} p-3 text-[11px] leading-relaxed text-fg`}
       >
         <QuotaBreakdown
           backend={backend}
@@ -389,7 +390,62 @@ function QuotaBreakdown({
         })}
         {quota.detail && <li className="pt-1 text-muted-55">{quota.detail}</li>}
       </ul>
+      {quota.helperAccounts && quota.helperAccounts.accounts.length > 0 && <HelperAccountList list={quota.helperAccounts} reading={reading} />}
     </>
+  )
+}
+
+// What an account the helper cannot hand over to says instead of a percentage.
+const ACCOUNT_STATE_WORDS: Record<Exclude<HelperAccount["state"], "ok">, string> = {
+  spent: "Spent",
+  reserved: "Reserved",
+  "needs-login": "Needs sign-in",
+  error: "Unreadable",
+}
+
+// THE HELPER'S ACCOUNTS: every account the operator's account helper can sign this provider in as, each read
+// on the SAME window the gauge is reading, so the column answers "which account has the most of what I
+// am about to spend". The one in use is in full fg with its own marker; the helper's reason for an
+// account it cannot use rides the address's title, beside the full address.
+function HelperAccountList({ list, reading }: { list: AccountList; reading: QuotaWindow }) {
+  return (
+    <div data-helper-accounts={list.helper} className="mt-2 border-t border-border pt-2">
+      {/* Small capitals on the heading alone: the window's label is a duration reading, and `5h` in
+          small capitals renders "5H", off the house grammar. */}
+      <div className="mb-0.5 flex items-center justify-between gap-3 font-medium text-muted-55">
+        <span className="petite-caps">Accounts</span>
+        <span>{reading.label}</span>
+      </div>
+      <ul className="flex flex-col gap-1">
+        {list.accounts.map((account) => {
+          const active = account.id === list.active
+          // Only the window named in the heading: an account that does not report it shows a dash, never
+          // another window's percent under this window's name.
+          const window = account.windows.find((w) => w.key === reading.key)
+          const left = window ? clampPct(100 - window.usedPercent) : undefined
+          return (
+            <li
+              key={account.id}
+              data-helper-account={account.id}
+              aria-current={active || undefined}
+              className="flex items-center justify-between gap-3"
+            >
+              {/* The address truncates and the marker never does: a long address clipped "· in use" to
+                  "in u…" when they shared one truncating span (measured at 18rem, 2026-12-02). */}
+              <span className="flex min-w-0 items-baseline">
+                <span className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted-80"}`} title={account.detail ? `${account.label} — ${account.detail}` : account.label}>{account.label}</span>
+                {active && <span className="shrink-0 whitespace-pre text-muted-55"> · in use</span>}
+              </span>
+              <span className="shrink-0 tabular-nums">
+                {account.state === "ok"
+                  ? left !== undefined ? <span className={toneText(left)}>{left}% left</span> : <span className="text-muted-55" title={`No ${reading.label} reading for this account`}>—</span>
+                  : <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted-55"}>{ACCOUNT_STATE_WORDS[account.state]}</span>}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 
@@ -430,15 +486,19 @@ export function QuotaMeters() {
     return q!.windows.map((w) => ({ key: `${backend}-${w.key}`, label: `${PROVIDER_LABEL[backend]} · ${w.label}`, left: clampPct(100 - w.usedPercent) }))
   })
   if (rows.length === 0) return null
+  // The phone Settings sheet's Status card. Each window's name and what is left sit on one line with
+  // the bar under them, full width: a bar beside a fixed-width name cut "Claude · Fable wk" short.
   return (
-    <ul data-quota-meters className="m-0 flex list-none flex-col gap-[9px] p-0">
+    <ul data-quota-meters className="m-0 flex list-none flex-col gap-3 px-[14px] pb-3.5 pt-3">
       {rows.map((row) => (
-        <li key={row.key} className="flex items-center gap-2.5 text-[13.5px] leading-[19px]">
-          <span className="w-[108px] shrink-0 truncate text-muted">{row.label}</span>
-          <span className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-border" aria-hidden>
+        <li key={row.key} className="flex flex-col gap-1.5 text-[14px] leading-[19px]">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 truncate text-fg">{row.label}</span>
+            <span className={`shrink-0 tabular-nums ${row.left <= 8 ? "text-danger" : "text-muted"}`}>{row.left}% left</span>
+          </span>
+          <span className="h-1 overflow-hidden rounded-full bg-border" aria-hidden>
             <span className={`block h-full rounded-full ${row.left <= 8 ? "bg-danger" : "bg-fg/75"}`} style={{ width: `${row.left}%` }} />
           </span>
-          <span className={`w-[64px] shrink-0 text-right tabular-nums ${row.left <= 8 ? "text-danger" : "text-fg"}`}>{row.left}% left</span>
         </li>
       ))}
     </ul>
