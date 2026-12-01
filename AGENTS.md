@@ -38,18 +38,18 @@ When the maintainer says "cut a patch" or "cut a release", this is the whole job
 Browser QA is for the changes where a browser is what actually settles the question, not for every diff
 that happens to touch a `.tsx` file. Judge the change in front of you.
 
-**Drive it in Chrome, and carry the evidence in your handoff** (inspected before/after screenshots,
-placed directly under the verdict line as `FRIZZ.md` § The final write-up lays out; the console/page-error
-check, the optical-review result, explicit browser-cleanup confirmation) when the change is: a new or
-restructured surface, layout or interaction flow; anything judged OPTICALLY — spacing, alignment, color,
-truncation, a glyph beside text; behavior you cannot predict from the code alone (live state, timing,
-streaming, restart/recovery, a seam between processes); a fix no test pins where the bug actually lives;
-or anything large, cross-cutting, or that you are unsure of.
+**Drive it in Chrome, and put the before/after pairs in your handoff** (directly under the verdict line,
+with captions of a few words, as `FRIZZ.md` § The final write-up lays out; the console/page-error check,
+the optical pass and closing your browser are still yours to do, and earn a line only when one fails) when
+the change is: a new or restructured surface, layout or interaction flow; anything judged OPTICALLY —
+spacing, alignment, color, truncation, a glyph beside text; behavior you cannot predict from the code
+alone (live state, timing, streaming, restart/recovery, a seam between processes); a fix no test pins
+where the bug actually lives; or anything large, cross-cutting, or that you are unsure of.
 
 **Skip it for the small and the certain** — a targeted fix in code you have read, pinned by a test at the
 right level, with a blast radius you can name; docs, comments, types, provably mechanical edits; and
-anything with no browser surface at all (prove that in its own real runtime). Then say plainly in the
-handoff what you verified and how, so the maintainer can weigh the call. Confidence is earned, never
+anything with no browser surface at all (prove that in its own real runtime). Then say in one line of the
+handoff what you verified, so the maintainer can weigh the call. Confidence is earned, never
 asserted: "it should work" is not confidence, a green unit test over a stubbed seam is not either, and
 you never describe something as driven or verified when it was not.
 
@@ -71,7 +71,7 @@ stack rules:
 
 Every change you land needs to be VERIFIED, and the verification has to be proportionate to the change.
 The question is always the same one: what would actually make me confident this works? Answer it
-honestly, do that thing, and say in the handoff what you did.
+honestly, do that thing, and say in a line of the handoff what you did.
 
 **Scale it.** A feature, a new surface, a seam between processes, anything whose runtime behavior you
 cannot predict from the code — exercise the real thing in the real runtime and observe the real outcome;
@@ -101,8 +101,8 @@ booting it is tedious. The failure mode runs in both directions and only judgmen
   rigorous ADVERSARIAL self-review: attack your own assumptions, enumerate every way the change could
   fail in the real runtime, and trace the full path yourself end to end. Then dispatch a fresh-context
   reviewer to do the same against your diff.
-- Never present an isolated or proxy check as if it were end-to-end. In your handoff, state plainly
-  what you actually exercised and what you could NOT, and why. "It should work" is not "it works" —
+- Never present an isolated or proxy check as if it were end-to-end. In your handoff, say in a line
+  what you could NOT exercise. "It should work" is not "it works" —
   do not claim a thing is verified or done when you have only verified a stand-in for it.
 
 # Agents never touch the maintainer's real Chrome
