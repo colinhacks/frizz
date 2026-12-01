@@ -135,6 +135,16 @@ export interface RestartSupervisorProxyOptions {
    */
   updateAvailable?: () => boolean
   /**
+   * Asked as an update is requested, before it is accepted: a FRESH look at whether there is anything
+   * to install. Resolves to why there is not (the running build is already the newest), or undefined
+   * to go ahead. `updateAvailable` is a cached read that can be seconds old, and frizz-dev's flips
+   * while an agent's merge sits half-done in the checkout, so a tab can offer an update that is gone
+   * by the click. Answering that here, as a 409 marked `current`, lets the page say "up to date"
+   * instead of raising a failure card over a healthy Frizz (2026-12-02). A rejection is treated as
+   * "go ahead": the update's own preparation still refuses, as a failure, if there is nothing to do.
+   */
+  alreadyCurrent?: () => Promise<string | undefined>
+  /**
    * The version of the RUNNING application server. A child-only update changes this while its
    * launcher remains alive, so stable launchers supply a getter, and frizz-dev one naming its build by
    * commit. Omitted by legacy supervisors, preserving their versionless status payload and UI.
@@ -820,6 +830,13 @@ export class RestartSupervisorProxy {
       return
     }
     if (pathname === SUPERVISOR_UPDATE_RESTART_PATH) {
+      // Nothing to install is an answer, not a failure: say so before accepting anything. Skipped while
+      // an action is in flight, since a repeat click joins that action whatever it is.
+      const current = this.restartInFlight ? undefined : await this.options.alreadyCurrent?.().catch(() => undefined)
+      if (current) {
+        responseJson(res, 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, state: "failed", current: true, message: current })
+        return
+      }
       // Building and re-executing the durable owner can outlive (and intentionally close) this
       // response. Acknowledge ownership of the transition immediately; /status remains the source
       // of truth until a successor is ready or the candidate fails.

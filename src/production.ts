@@ -674,6 +674,15 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     childLaunchProvider: () => serverGenerationLaunch(pending ?? active),
     updateMode: "child",
     updateAvailable: () => updateAvailable,
+    // Asked as an Update click arrives. The half-hourly probe can be stale, and a click on an update npm
+    // no longer has should read as "up to date" on the page, not as a failed update. A registry that
+    // cannot be reached throws, and the update goes ahead to report that itself.
+    alreadyCurrent: async () => {
+      if (await planRegistryUpdate(spec.package, active.version, installer)) return undefined;
+      updateAvailable = false;
+      updateVersion = undefined;
+      return `Frizz ${active.version} is already current`;
+    },
     version: () => active.version,
     launcherVersion: PACKAGE_VERSION,
     updateVersion: () => updateVersion,

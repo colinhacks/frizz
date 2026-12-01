@@ -6,6 +6,7 @@ import {
   canRestart,
   canUpdateRestart,
   FRIZZ_SUPERVISOR_STATUS_WAKE_EVENT,
+  FrizzAlreadyCurrent,
   isPreparingUpdate,
   RELOAD_AFTER_UPDATE_RESTART,
   requestFrizzRestart,
@@ -605,6 +606,15 @@ export function useUpdateRestart() {
         store.controlPlaneRestartAttempt = null
         store.controlPlaneState = "ready"
         store.controlPlaneMessage = null
+      }
+      // Nothing to install: no attempt was made, so nothing failed. Forget the click and refetch the
+      // status, whose `updateAvailable` the launcher has just corrected, and the control reads up to date.
+      if (caught instanceof FrizzAlreadyCurrent) {
+        updateSession.busy = false
+        updateSession.requested = null
+        window.dispatchEvent(new Event(FRIZZ_SUPERVISOR_STATUS_WAKE_EVENT))
+        showToast("Frizz is already up to date")
+        return
       }
       const message = (caught as Error).message.slice(0, 140)
       updateSession.busy = false
