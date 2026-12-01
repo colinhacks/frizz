@@ -927,6 +927,48 @@ a[href] {
   [data-pinned-entrance] [data-pinned-demo-pin] { animation: none; }
 }
 
+/* THE PHONE'S EMPTY WORKING TAB (WorkingEmpty.tsx), the Pinned tab's card with a different ending. WITHOUT
+   `data-working-entrance` the card is drawn settled: three finished rows, a check on each and every title in
+   the ghost ink. WITH it, the entrance plays once and fills `both`, so it ends on that same frame: the card
+   and the words come into focus on the Pinned tab's beat, then from 0.45s, over 2.4s, the middle row's
+   spinner turns with its title inked like a live row's (0–50%), and settles into a check (52–66%) as the
+   title fades to the others' ink. Reduced motion keeps the settled frame and fades the words in. The checks
+   take the ghost bars' thinned ink, for the reason above. */
+.working-demo-check { color: color-mix(in oklab, var(--color-muted) 55%, transparent); }
+[data-working-demo-spinner] { opacity: 0; }
+[data-working-entrance] .working-demo,
+[data-working-entrance] [data-working-empty-words] {
+  animation: pinned-empty-focus 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+[data-working-entrance] [data-working-empty-words] { animation-delay: 0.06s; }
+[data-working-entrance] [data-working-empty-words] + [data-working-empty-words] { animation-delay: 0.12s; }
+[data-working-entrance] [data-working-demo-spinner] {
+  animation: working-demo-turn 1s linear infinite, working-demo-spinner 2.4s ease 0.45s both;
+}
+[data-working-entrance] [data-working-demo-check] { animation: working-demo-check 2.4s cubic-bezier(0.34, 1.56, 0.64, 1) 0.45s both; }
+[data-working-entrance] [data-working-demo-title] { animation: working-demo-title 2.4s ease 0.45s both; }
+/* Its own turn, Tailwind's `spin` at the rail spinner's 1s: Tailwind emits `spin` only for a page that uses `animate-spin`. */
+@keyframes working-demo-turn { to { transform: rotate(1turn); } }
+@keyframes working-demo-spinner {
+  0%, 50% { opacity: 1; }
+  58%, 100% { opacity: 0; }
+}
+@keyframes working-demo-check {
+  0%, 52% { opacity: 0; transform: scale(0.4); }
+  66%, 100% { opacity: 1; transform: none; }
+}
+@keyframes working-demo-title {
+  0%, 50% { background: color-mix(in oklab, var(--color-fg) 45%, transparent); }
+  74%, 100% { background: color-mix(in oklab, var(--color-muted) 24%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-working-entrance] .working-demo,
+  [data-working-entrance] [data-working-empty-words] { animation-name: pinned-empty-fade; }
+  [data-working-entrance] [data-working-demo-spinner],
+  [data-working-entrance] [data-working-demo-check],
+  [data-working-entrance] [data-working-demo-title] { animation: none; }
+}
+
 /* Radix popover/dropdown/dialog enter animations. Kept subtle — a short fade + tiny rise. */
 @keyframes pop-in {
   from {

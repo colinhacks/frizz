@@ -25,6 +25,7 @@ import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { PinnedEmpty } from "./PinnedEmpty.tsx"
+import { WorkingEmpty } from "./WorkingEmpty.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
@@ -423,12 +424,15 @@ function ThreadRows({ rows, list, rowProps }: { rows: readonly ThreadView[]; lis
  * units resolve to, and an empty state stands here, fixed, where nothing has to stretch to place it.
  * phonePageFits.guard.test.ts fails on a viewport height coming back. Inside the list, so it paints under
  * the fixed header and bar.
+ *
+ * IT NEVER TAKES A TAP: the empty Working tab stands it over the Done row (WorkingEmpty), and nothing an
+ * empty state draws is a control.
  */
 function EmptyStage({ children }: { children: React.ReactNode }) {
   return (
     <div
       data-empty-stage
-      className="fixed inset-x-0 flex flex-col items-center justify-center px-10 pb-24 text-center"
+      className="fixed inset-x-0 pointer-events-none flex flex-col items-center justify-center px-10 pb-24 text-center"
       style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
     >
       {children}
@@ -635,6 +639,13 @@ export function MobileBoard() {
   useEffect(() => {
     pinnedHadRows.current = onPinned && lists.pinned.length > 0
   })
+  // The same for the Working tab: the last running or snoozed row leaving while the tab is open plays its
+  // empty state's entrance again (WorkingEmpty).
+  const workingHadRows = useRef(false)
+  const workingEmptiedHere = tab === "working" && !statusView && workingHadRows.current
+  useEffect(() => {
+    workingHadRows.current = tab === "working" && !statusView && workingRows.length > 0
+  })
 
   // A ROW ARRIVING, MOVING OR CHANGING HEIGHT ABOVE THE READER NEVER MOVES THEM (lib/readerPin). A thread
   // that rests can move into the Queue, and iOS Safari has no scroll anchoring at all, so the list holds
@@ -791,9 +802,10 @@ export function MobileBoard() {
         ) : allDone ? (
           lists.done.length === 0 ? <EmptyBand label="Nothing finished yet." /> : <div><ThreadRows rows={lists.done} list="done" rowProps={rowProps} /></div>
         ) : tab === "working" ? (
-          workingRows.length === 0 && lists.done.length === 0 ? (
-            <EmptyBand label="Nothing running or snoozed." />
-          ) : (
+          <>
+            {/* NOTHING RUNNING OR SNOOZED draws WorkingEmpty on the stage, whether or not anything has finished:
+                the Done row stays in the list above it, the way to every finished thread. */}
+            {workingRows.length === 0 ? <EmptyStage><WorkingEmpty emptiedHere={workingEmptiedHere} /></EmptyStage> : null}
             <div>
               {lists.running.length > 0 ? (
                 <WorkingSection id="running" label="Running" count={lists.running.length}>
@@ -838,7 +850,7 @@ export function MobileBoard() {
                 </button>
               ) : null}
             </div>
-          )
+          </>
         ) : rows && rows.length > 0 ? (
           <div><ThreadRows rows={rows} list={tab === "pinned" ? "pinned" : "queue"} rowProps={rowProps} /></div>
         ) : tab === "pinned" ? (
