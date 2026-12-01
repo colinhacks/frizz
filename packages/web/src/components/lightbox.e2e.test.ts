@@ -7,7 +7,13 @@ import { crc32, deflateSync } from "node:zlib"
 
 // What the page's fixture (lightbox-fixture.tsx) puts on `window`.
 declare global {
-  interface Window { __pageKeys?: string[]; __chips?: number[]; __sheetPicks?: number[] }
+  interface Window {
+    __pageKeys?: string[]
+    __chips?: number[]
+    __sheetPicks?: number[]
+    __remountGalleries?: () => void
+    __galleryHeightsAtMount?: number[]
+  }
 }
 
 // Runtime coverage for the ```lightbox fence (components/Lightbox.tsx): the gallery's justified rows,
@@ -206,6 +212,31 @@ test("a lightbox fence lays its pictures out in justified rows at their real sha
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
+  }
+})
+
+// The transcript is virtualized: a message scrolled out of range unmounts, and mounts again on the way
+// back. A gallery that re-learned its width and its pictures' shapes on every mount was first drawn at
+// the wrong height, and the virtualizer, which does not compensate a re-measured row above the reader
+// while they scroll up, moved the text under their finger by the difference (-190, +250 and -60px on a
+// real phone thread, 2026-12-01). A remounted gallery has to be its settled height from its first commit.
+test("a gallery that unmounts and mounts again is its settled height from its first commit", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  for (const viewport of [DESKTOP, PHONE]) {
+    const { browser, page, errors } = await launch(viewport)
+    try {
+      const heights = () => page.$$eval("[data-fixture-message] [data-lightbox-gallery]", (els) => els.map((el) => el.getBoundingClientRect().height))
+      const settled = await heights()
+      assert.equal(settled.length, 5)
+      await page.evaluate(() => window.__remountGalleries!())
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      const atMount = await page.evaluate(() => window.__galleryHeightsAtMount!)
+      assert.equal(atMount.length, settled.length)
+      atMount.forEach((height, i) => assert.ok(close(height, settled[i]), `gallery ${i} at ${viewport.width}px mounted at ${height}px, settles at ${settled[i]}px`))
+      assert.deepEqual(await heights(), settled)
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
   }
 })
 

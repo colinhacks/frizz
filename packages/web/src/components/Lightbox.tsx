@@ -44,6 +44,21 @@ const MAX_RATIO = 3
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
 
+// A GALLERY THAT REMOUNTS IS DRAWN AT ITS SETTLED HEIGHT ON ITS FIRST FRAME. The transcript is virtualized,
+// so a message scrolled far enough away unmounts and mounts again on the way back, and a gallery that kept
+// its pictures' shapes and its own width in component state forgot both: it laid out at width 0, then at
+// DEFAULT_RATIO, then at the real shapes once the cached pictures decoded. Three heights for a row the
+// reader is scrolling toward, and the virtualizer deliberately does not compensate a re-measured row above
+// the viewport during a backward scroll, so each one moved the text under the reader's finger. Measured
+// 2026-12-01 on a phone-width thread with two galleries in one 4,355px message: every scroll up from the
+// tail jumped the content by -190, +250 and -60px. So what a gallery learns outlives it, here: a picture's
+// shape and a file that failed to load are facts about the file, and a gallery's width is its container's
+// until a ResizeObserver says otherwise. A file that failed is tried again on the next page load, not on
+// the next remount, which re-tiled it until its 404 came back.
+const knownShapes = new Map<string, number>()
+const knownBroken = new Set<string>()
+const knownWidths = new Map<string, number>()
+
 // The row height a gallery aims for at this width: a quarter of it, within reason. At the transcript's
 // usual ~700px that is ~180px, which lays 2 shots as one row, 4 as two rows of 2 and 6 as two rows of 3.
 const targetRowHeight = (width: number) => clamp(width / 4, 112, 180)
@@ -74,15 +89,15 @@ export function LightboxGallery({ entries, baseDir, framed = true }: { entries: 
   const [ratios, setRatios] = useState<Record<string, number>>({})
   const [broken, setBroken] = useState<Record<string, true>>({})
   const [rowsEl, setRowsEl] = useState<HTMLDivElement | null>(null)
-  const width = useContentWidth(rowsEl)
+  const width = useContentWidth(rowsEl, tiles.map((tile) => tile.path ?? tile.entry.target).join("\n"))
 
   // Only the pictures that are there take a place in the rows. A line that names nothing the proxy can
   // serve, or a file that failed to load, is listed under them as its plain path — the fallback BlockImage
   // gives a single picture — rather than as a tile, where an empty box drew the eye harder than any
   // picture beside it.
-  const shown = tiles.filter((tile) => tile.path !== null && !broken[tile.path])
+  const shown = tiles.filter((tile) => tile.path !== null && !broken[tile.path] && !knownBroken.has(tile.path))
   const missing = tiles.filter((tile) => !shown.includes(tile))
-  const ratioOf = (tile: Tile) => clamp(ratios[tile.path!] || DEFAULT_RATIO, MIN_RATIO, MAX_RATIO)
+  const ratioOf = (tile: Tile) => clamp(ratios[tile.path!] || knownShapes.get(tile.path!) || DEFAULT_RATIO, MIN_RATIO, MAX_RATIO)
   const rows = justifyRows(shown.map(ratioOf), width, {
     gap: GAP,
     target: targetRowHeight(width),
@@ -115,8 +130,14 @@ export function LightboxGallery({ entries, baseDir, framed = true }: { entries: 
               ratio={ratioOf(tile)}
               labelled={labelled}
               onOpen={() => openLightbox(images, row.start + offset)}
-              onShape={(ratio) => setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))}
-              onBroken={() => setBroken((prev) => ({ ...prev, [tile.path!]: true }))}
+              onShape={(ratio) => {
+                knownShapes.set(tile.path!, ratio)
+                setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))
+              }}
+              onBroken={() => {
+                knownBroken.add(tile.path!)
+                setBroken((prev) => ({ ...prev, [tile.path!]: true }))
+              }}
             />
           ))}
         </div>
@@ -230,15 +251,20 @@ function MissingPath({ tile }: { tile: Tile }) {
 // The rows' content width, read before paint so the first frame is already laid out at the real width.
 // Keyed on the ELEMENT, not a ref object: the rows mount late whenever every path starts unresolved (a
 // relative path before the board names the project root), and a ref's identity never changes to say so.
-function useContentWidth(el: HTMLElement | null): number {
-  const [width, setWidth] = useState(0)
+// `key` names the gallery, so a remount starts at the width it last had (knownWidths, above).
+function useContentWidth(el: HTMLElement | null, key: string): number {
+  const [width, setWidth] = useState(() => knownWidths.get(key) ?? 0)
   useLayoutEffect(() => {
     if (!el) return
-    setWidth(el.clientWidth)
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    const keep = (next: number) => {
+      knownWidths.set(key, next)
+      setWidth(next)
+    }
+    keep(el.clientWidth)
+    const observer = new ResizeObserver(([entry]) => keep(entry.contentRect.width))
     observer.observe(el)
     return () => observer.disconnect()
-  }, [el])
+  }, [el, key])
   return width
 }
 
