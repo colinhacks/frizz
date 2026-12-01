@@ -234,7 +234,7 @@ test("closeAll closes the projects at once, each in its own order, and leaves th
 
 // A step that never returns leaves no record unless it is said while it is stuck: the process is ended
 // with the step still running. And the projects beside it close regardless.
-test("a project's step that is slow to close is named while it is stuck, and holds up no other project", { timeout: 10_000 }, async () => {
+async function slowCloseCase() {
   const stopped: string[] = []
   let release!: () => void
   const wedged = new Promise<void>((resolve) => { release = resolve })
@@ -269,6 +269,25 @@ test("a project's step that is slow to close is named while it is stuck, and hol
     assert.ok(!log.messages().some((message) => message.includes("quick-one")), "a project that closed at once is not mentioned")
   } finally {
     log.restore()
+  }
+}
+
+test("a project's step that is slow to close is named while it is stuck, and holds up no other project", { timeout: 10_000 }, slowCloseCase)
+
+// The stuck warning is a timer and the summary sums `performance.now()`, and Node can run a timer a
+// millisecond before its delay has passed on that clock. A step released right after its warning then
+// measured under the threshold, and the summary was skipped (CI: `said().length` 1, not 2). Every timer
+// here runs 15ms early on purpose, so the warning lands at 15ms and the step is released well under 30ms
+// every time. 5ms early was not enough: the test's own poll ran early too and released the step at
+// 25-30ms, so without the fix this test still passed on 26 of 40 runs.
+test("a project named as stuck is in the close summary even when its warning fired early", { timeout: 10_000 }, async () => {
+  const realSetTimeout = globalThis.setTimeout
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
+    realSetTimeout(fn, Math.max(0, (ms ?? 0) - 15), ...args)) as typeof setTimeout
+  try {
+    await slowCloseCase()
+  } finally {
+    globalThis.setTimeout = realSetTimeout
   }
 })
 

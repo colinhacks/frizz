@@ -170,6 +170,11 @@ export function createTenantMap<App = unknown>(options: TenantMapOptions<App>): 
     open.delete(projectId)
     const cleanups = projectContextCleanups(() => entry.ctx)
     const took: [step: string, ms: number][] = []
+    // A step the operator was told is stuck is always in the summary, whatever the sum comes to. The
+    // warning is a timer and the sum is `performance.now()`, and a timer can run a millisecond before its
+    // delay has passed on that clock: a step released just after its warning measured 29.x ms against a
+    // 30ms threshold, and the project named as stuck was then left out of the summary.
+    let warned = false
     // The same order the process barrier uses, with this tenant's own transports at the front.
     for (const [name, run] of [
       ["transports", async () => { if (entry.app !== undefined) await options.closeApp?.(entry.app) }],
@@ -183,6 +188,7 @@ export function createTenantMap<App = unknown>(options: TenantMapOptions<App>): 
       const began = performance.now()
       // Said while it is stuck, not after: a step that never returns has no "after".
       const stuck = setTimeout(() => {
+        warned = true
         frizzLog.warn("tenants", `project ${entry.project.name}: ${name} has not closed after ${slowCloseMs}ms`)
       }, slowCloseMs)
       stuck.unref?.()
@@ -199,7 +205,7 @@ export function createTenantMap<App = unknown>(options: TenantMapOptions<App>): 
       took.push([name, performance.now() - began])
     }
     const total = took.reduce((sum, [, ms]) => sum + ms, 0)
-    if (total >= slowCloseMs) {
+    if (warned || total >= slowCloseMs) {
       // The steps that account for it, slowest first; the ones that took no time are left out.
       const steps = took.filter(([, ms]) => ms >= 1).sort((a, b) => b[1] - a[1]).map(([name, ms]) => `${name} ${Math.round(ms)}ms`)
       frizzLog.warn("tenants", `project ${entry.project.name} took ${Math.round(total)}ms to close: ${steps.join(", ")}`)

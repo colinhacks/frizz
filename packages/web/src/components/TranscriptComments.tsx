@@ -355,7 +355,14 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     }
   }, [live, root, paint])
 
-  // THE COMMENT BUTTON follows the selection, once the pointer that made it is up.
+  // THE COMMENT BUTTON follows the selection, once the drag that is making it is over.
+  //
+  // A FINGER MAKES NO SUCH DRAG, so its press never hides the button. The browser's own long press and
+  // handles make a touch selection, and an iPhone's handle sends a `pointerdown` with neither `pointerup`
+  // nor `pointercancel` after it, so a button hidden on the press stayed hidden. Hiding it also cost the
+  // TAP: Safari drops a tap whose press changed the page, so while a passage was selected, the button going
+  // and coming back left every tap dead, with nothing clicked and the selection still there. Left alone,
+  // what a tap clears and what a scroll keeps are the browser's own (iOS 27 Safari, 2026-11-30).
   useEffect(() => {
     if (!root || !controller) return
     const read = () => {
@@ -364,7 +371,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
       setSelected((was) => (was && next && was.sourceId === next.sourceId && was.start === next.start && was.end === next.end ? was : next))
     }
     const down = (event: PointerEvent) => {
-      if (event.button === 0 && root.contains(event.target as Node)) setSelecting(true)
+      if (event.pointerType !== "touch" && event.button === 0 && root.contains(event.target as Node)) setSelecting(true)
     }
     const up = () => {
       setSelecting(false)
@@ -373,10 +380,12 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     document.addEventListener("selectionchange", read)
     document.addEventListener("pointerdown", down, true)
     document.addEventListener("pointerup", up, true)
+    document.addEventListener("pointercancel", up, true)
     return () => {
       document.removeEventListener("selectionchange", read)
       document.removeEventListener("pointerdown", down, true)
       document.removeEventListener("pointerup", up, true)
+      document.removeEventListener("pointercancel", up, true)
     }
   }, [root, controller])
 
