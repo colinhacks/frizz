@@ -31,7 +31,7 @@ import { sendPlaceholder, setSendMode, useSendMode } from "../lib/sendMode.ts"
 import { QueueDismissContext } from "../lib/threadContexts.ts"
 import { QueuedRunContext } from "../lib/threadContexts.ts"
 import { useThreadSurfaceBox } from "./ThreadSurface.tsx"
-import { PendingCommentsCount, useTranscriptComments } from "./TranscriptComments.tsx"
+import { PhoneCommentsLine, useTranscriptComments } from "./TranscriptComments.tsx"
 import { buildMessageWithComments } from "../lib/transcriptComments.ts"
 
 // THE prompt box for a registered thread — the single block every "steer this thread" surface renders.
@@ -323,19 +323,16 @@ function LocalThreadComposerBox({
   if (phoneBar) {
     return (
       <div data-thread-composer-box={SURFACE} data-thread-action-bar="" data-phone-thread-bar="">
-        {/* The phone draws no line of counts (ChatView), so the pending comments get one of their own. */}
-        {pendingComments > 0 && (
-          <div className="-mb-1 flex h-8 items-baseline px-2.5">
-            <span aria-hidden className="h-[calc(16px_+_0.5cap)] w-0 shrink-0" />
-            <PendingCommentsCount />
-          </div>
-        )}
+        {/* The phone draws no line of counts (ChatView), so the comments get one of their own: the pending
+            count, and on a touch screen the Comment button for a selected passage (TranscriptComments). */}
+        <PhoneCommentsLine />
         <Composer
           contextTokens={contextTokens}
           id={id}
           surface={SURFACE}
           value={message}
           onChange={setMessage}
+          draftKey={key}
           onSubmit={() => send()}
           onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
           slashSuggest={slashSuggest}
@@ -370,6 +367,7 @@ function LocalThreadComposerBox({
         surface={SURFACE}
         value={message}
         onChange={setMessage}
+        draftKey={key}
         onSubmit={() => send()}
         onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
         slashSuggest={slashSuggest}

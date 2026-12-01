@@ -36,6 +36,7 @@ import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRai
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
+import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -399,7 +400,7 @@ function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
  *
  * A phone reaches it only when a bare `/` has no board to forward to (lib/phoneScope.ts), or through an
  * address that says it was asked for: PROJECTS_HREF, the launcher's `?add=`, the server's `?unknown=`.
- * A long-press on a row opens the project's sheet: its icon, its name, deleting it
+ * A long-press on a row opens the project's sheet: its icon, its name, removing it
  * (MobileProjectActionsSheet.tsx). Adding is the list's first row (MobileProjectRows MobileAddProjectRow),
  * which an empty machine shows alone; it was desktop-only until 2026-11-30, while adding meant a native
  * picker on the computer running Frizz.
@@ -414,7 +415,7 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
   return (
     <div data-mobile-projects-page className="min-h-dvh bg-bg">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]">
-        <div className="flex h-[56px] items-center pl-[18px] pr-[5px]">
+        <div className="flex items-center pl-[18px] pr-[5px]" style={{ height: HEADER_ROW_PX }}>
           <h1 className="m-0 min-w-0 flex-1 truncate text-[16.5px] font-semibold tracking-[-0.01em] text-fg">Projects</h1>
           <button
             aria-label="Settings"
@@ -484,9 +485,9 @@ function fromTileBody(event: { currentTarget: HTMLElement; target: EventTarget }
 /**
  * REORDER THE HOME SCREEN BY DRAGGING A TILE — the project rail's drag (ProjectRail.tsx), on a grid.
  *
- * The grid took over from the rail on `/` on 2026-11-03 (the rail is hidden here, and off unless asked
- * for), and came without the drag, so the order every project is drawn in could only be changed from a
- * rail most people never turn on. It writes the same order: `projectsReorder`, the whole list of ids, which
+ * The grid took over from the rail on `/` on 2026-11-03 (the rail is hidden here), and came without the
+ * drag, so the order every project is drawn in could only be changed from the rail, which was off by
+ * default until 2026-11-30. It writes the same order: `projectsReorder`, the whole list of ids, which
  * the rail, the grid and the Console's folder all draw from.
  *
  * The rail's mechanics, in two dimensions: a press becomes a drag past TILE_DRAG_THRESHOLD_PX, the held tile

@@ -43,7 +43,7 @@ import {
 } from "./project-launch.ts"
 import { serverAddressPathForStateDir } from "./frizz-paths.ts"
 import { CALLER_HEADER } from "./audit.ts"
-import { documentScriptPolicy, FRAME_REFUSED_HEADERS } from "./local-origin.ts"
+import { documentScriptPolicy, DOCUMENT_ISOLATION_HEADERS } from "./local-origin.ts"
 import { auditRemoteRefusal, callerAccess, isRemoteCaller } from "./remote-gate.ts"
 import { remoteRefusedMessage } from "./remote-refusal.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
@@ -63,6 +63,7 @@ import { announceProjectListChanges } from "./projects-changed.ts"
 import { backfillRegistry, ensureHomeProject } from "./project-registry.ts"
 import { claimProjectServing, projectServedElsewhere } from "./project-serving.ts"
 import { deleteProjectState, stopProjectWorkers } from "./project-teardown.ts"
+import { answerThrows, dropOnThrow } from "./raw-listener.ts"
 
 export const SERVER_SHUTDOWN_TIMEOUT_MS = 4_000
 export const SERVER_FORCE_EXIT_MS = 5_000
@@ -328,8 +329,51 @@ export function unknownProjectPage(
 ): string | undefined {
   const match = /^\/project\/([^/?#]+)/u.exec(pathname)
   if (!match) return undefined
-  const slug = decodeURIComponent(match[1] ?? "")
+  const slug = decodedSegment(match[1] ?? "")
   return slug && !isKnownSlug(slug) ? slug : undefined
+}
+
+/**
+ * Where a page carrying the launcher's `?add=<dir>` goes when the visitor did not open it themselves:
+ * the same URL without it. Undefined when there is nothing to drop.
+ *
+ * `?add=` opens "Add this folder as a project?" with the folder filled in and the answer one Enter away
+ * (ProjectGrid, AddProjectDialog), and the folder it adds brings its own agent config with it. The
+ * launcher is its one author, and it opens the URL through the OS, which a browser marks
+ * `Sec-Fetch-Site: none`, as it does a pasted URL or a bookmark. A link, a redirect or a popup from any
+ * other page says `cross-site` or `same-site` (every `*.frizz.sh` board is same-site with the others),
+ * and a plain-HTTP LAN board, where the browser sends nothing, arrives here vouched as `same-origin`.
+ * None of those is the launcher, so only `none` keeps the offer. Until 2026-11-30 any page could open
+ * the dialog on a folder of its choosing (found reviewing colinhacks/frizz#110).
+ */
+export function foreignAddOffer(url: string, secFetchSite: string | undefined): string | undefined {
+  if (secFetchSite === "none") return undefined
+  const [path = "/", query] = url.split("#", 1)[0]!.split(/\?(.*)/su, 2)
+  if (query === undefined) return undefined
+  const params = new URLSearchParams(query)
+  if (!params.has("add")) return undefined
+  params.delete("add")
+  const rest = params.toString()
+  return rest ? `${path}?${rest}` : path
+}
+
+/**
+ * Vite's editor route, as its middleware matches it: `connect` compares the route prefix without case
+ * and without decoding, so `/__OPEN-IN-EDITOR?file=…` reaches it and `/%5F_open-in-editor` does not.
+ */
+export function isViteEditorRequest(url: string): boolean {
+  const path = (url.split(/[?#]/u, 1)[0] ?? "").toLowerCase()
+  return path === "/__open-in-editor" || path.startsWith("/__open-in-editor/")
+}
+
+// A path segment as text. One no slug can be (`%E0`, a lone `%`) is taken as written: it names no
+// project either way, and decodeURIComponent throws on it, which here ended the server (raw-listener.ts).
+function decodedSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
 }
 
 const MIME: Record<string, string> = {
@@ -561,7 +605,7 @@ export function serveStatic(distDir: string, req: IncomingMessage, res: ServerRe
       vary: "Accept-Encoding",
       // Before the 304 below: a browser keeps the frame policy of the response it revalidated from, and
       // an older copy of the page has none.
-      ...FRAME_REFUSED_HEADERS,
+      ...DOCUMENT_ISOLATION_HEADERS,
       // A document also says which scripts may run in it (local-origin.ts documentScriptPolicy). On the
       // 304 too, for the same reason as the line above.
       ...(extname(file) === ".html" ? { "content-security-policy": builtDocumentPolicy(file, etag) } : {}),
@@ -1250,7 +1294,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     }
 
     accepting = true
-    httpServer = await phase("HTTP server", () => runtime.createHttpServer((req, res) => {
+    httpServer = await phase("HTTP server", () => runtime.createHttpServer(answerThrows((req, res) => {
       if (!accepting) {
         res.writeHead(503, { connection: "close" })
         res.end("server shutting down")
@@ -1304,19 +1348,35 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         res.end()
         return
       }
+      const offerDropped = foreignAddOffer(url, firstValue(req.headers["sec-fetch-site"]))
+      if (offerDropped !== undefined) {
+        res.writeHead(302, { location: offerDropped, "cache-control": "no-store" })
+        res.end()
+        return
+      }
       if (vite) {
         // Vite's dev middleware serves `/@fs/` and opens an editor on request, which is more than reading
         // the board and answering. Full control can do that anyway.
         if (callerAccess(firstValue(req.headers[CALLER_HEADER])) === "read-and-answer") {
-          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8", ...FRAME_REFUSED_HEADERS })
+          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8", ...DOCUMENT_ISOLATION_HEADERS })
           res.end(remoteRefusedMessage())
+          return
+        }
+        // Its editor route opens whatever file the URL names in the operator's editor, on a plain GET, and
+        // Vite's own host check cannot tell who asked: the launcher hands it every request as loopback.
+        // So it asks what the `/_frizz` gate asks of a request with no Origin, the browser's word that the
+        // page asking is this board. Until 2026-11-30 any page could open the operator's files with one
+        // `<img src="…/__open-in-editor?file=…">`. Vite's error overlay, its one caller, is the board.
+        if (isViteEditorRequest(url) && firstValue(req.headers["sec-fetch-site"]) !== "same-origin") {
+          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8", ...DOCUMENT_ISOLATION_HEADERS })
+          res.end("Forbidden")
           return
         }
         vite.middlewares(req, res, () => {
           try {
             const html = readFileSync(join(webRoot, "index.html"), "utf8")
             void vite!.transformIndexHtml(url, html).then((out) => {
-              res.writeHead(200, { "content-type": "text/html", ...FRAME_REFUSED_HEADERS })
+              res.writeHead(200, { "content-type": "text/html", ...DOCUMENT_ISOLATION_HEADERS })
               res.end(out)
             })
           } catch {
@@ -1332,10 +1392,10 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       }
       res.writeHead(503)
       res.end("web assets unavailable (dev vite failed to load, no dist build)")
-    }), (value) => { httpServer = value })
+    })), (value) => { httpServer = value })
     httpServer.keepAliveTimeout = 5000
     httpServer.headersTimeout = 10000
-    httpServer.on("upgrade", (req, socket, head) => {
+    httpServer.on("upgrade", dropOnThrow((req, socket, head) => {
       if (!accepting) {
         socket.destroy()
         return
@@ -1352,7 +1412,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
           socket.destroy()
         })
         .catch(() => socket.destroy())
-    })
+    }))
 
     await phase("HTTP listen", () => new Promise<void>((resolveListen, rejectListen) => {
       const server = httpServer!

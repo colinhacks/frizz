@@ -14,7 +14,9 @@ test("inline visualizations require the current source and request acknowledgeme
 
 test("inline visualizations retry a complete palette on readiness and resolved theme changes", () => {
   assert.match(source, /frizz-inline-vis-ready[\s\S]{0,80}sendTheme\(\)/)
-  assert.match(source, /useEffect\(\(\) => \{\s*sendTheme\(\)\s*\}, \[resolved, sendTheme\]\)/)
+  assert.match(source, /useEffect\(\(\) => \{\s*sendTheme\(\)\s*\}, \[resolved, palette, sendTheme\]\)/)
+  // A palette preset (lib/themePreset.ts) changes the variables the palette is read from: resend on it too.
+  assert.match(source, /const \{ applied: palette \} = useSyncExternalStore\(subscribeThemePreset, getThemePresetSnapshot, getThemePresetSnapshot\)/)
   assert.match(source, /visualizationThemeMessage\(requestId, root\.colorScheme === "light" \? "light" : "dark", vars\)/)
   assert.match(source, /window\.setTimeout\(\(\) => setAvailable\(false\), 5000\)/)
   assert.match(source, /sandbox="allow-scripts"/)

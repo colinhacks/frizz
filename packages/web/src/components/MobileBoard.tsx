@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { useLocation, useParams } from "react-router"
 import { type UseQueryResult } from "@tanstack/react-query"
@@ -8,10 +8,13 @@ import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
+import { HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { sectionThreads, sessionIndicatorKind } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { clearArchived, markArchived, useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
+import { clearSnoozed, markSnoozed, useOptimisticallySnoozed } from "../lib/optimisticSnooze.ts"
+import { mergeShownRows, prefersReducedMotion, type ShownRow } from "../lib/rowMotion.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
@@ -43,6 +46,8 @@ import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { appPushedCurrentEntry, queueDestination, spaNavigate } from "../lib/router.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { forgoAuroraEntrance, QueueAurora } from "./QueueAurora.tsx"
+import { PhoneTabBadge } from "./PhoneTabBadge.tsx"
 import { useShownTitle } from "../lib/pendingRename.ts"
 
 // THE PHONE'S BOARD — a header, ONE list, and a bar at the bottom: Queue · Working · New · Pinned · Projects.
@@ -150,6 +155,7 @@ const SWIPE_SLOP = 10
 
 export function SwipeRow({
   open,
+  leaving = false,
   onOpenChange,
   onSnooze,
   onDone,
@@ -157,16 +163,40 @@ export function SwipeRow({
   children,
 }: {
   open: boolean
+  /** The list is folding this row away (ThreadRows). */
+  leaving?: boolean
   onOpenChange: (open: boolean) => void
-  onSnooze: () => void
-  onDone: () => void
+  /** Each resolves true when the row is leaving the list, and false when it stays (the verb failed or was declined). */
+  onSnooze: () => Promise<boolean>
+  onDone: () => Promise<boolean>
   snoozeLabel: string
   children: React.ReactNode
 }) {
   const [dx, setDx] = useState(0)
   const start = useRef<{ x: number; y: number; claimed: boolean } | null>(null)
+  // AN ACTION SENDS THE ROW OFF THE SCREEN, the way Mail's does, rather than shutting it first: the content
+  // carries on to the left while the list folds the row away (ThreadRows). Back to shut if it stays.
+  const [dismissed, setDismissed] = useState(false)
+  // THE CONTENT HAS NO FILL UNLESS IT IS COVERING THE ACTIONS. It always had the page's, to hide the two
+  // buttons under it, and that drew a solid band across the empty queue's aurora while the aurora faded under
+  // the first ask to arrive (2026-12-01). Now the fill and the buttons are both there only from the moment
+  // a swipe starts until the row is shut again.
+  const [exposed, setExposed] = useState(open)
+  useEffect(() => {
+    if (open || dismissed) setExposed(true)
+    else if (!start.current?.claimed && prefersReducedMotion()) setExposed(false) // no transition to wait for
+  }, [open, dismissed])
   const offset = open ? -SWIPE_OPEN : 0
-  const shown = start.current?.claimed ? dx : offset
+  const shown = start.current?.claimed ? `${dx}px` : dismissed ? "-100%" : `${offset}px`
+  const leavingRef = useRef(leaving)
+  leavingRef.current = leaving
+  const act = async (verb: () => Promise<boolean>) => {
+    setDismissed(true)
+    const done = await verb()
+    // A verb that worked but left the row in its list (a pinned thread stays in Pinned) brings it back too.
+    if (!done || !leavingRef.current) setDismissed(false)
+    onOpenChange(false)
+  }
 
   return (
     <div className="relative overflow-hidden" style={{ touchAction: "pan-y" }}>
@@ -174,10 +204,10 @@ export function SwipeRow({
           hidden from assistive tech they were still Tab stops, two per row, behind the row's own
           content (axe's aria-hidden-focus on 16 nodes of a seeded board, 2026-11-09). Inert takes them
           out of the tab order and the accessibility tree together, until a swipe opens the row. */}
-      <div className="absolute inset-y-0 right-0 flex" inert={!open}>
+      <div className="absolute inset-y-0 right-0 flex" inert={!open} style={exposed ? undefined : { visibility: "hidden" }}>
         <button
           data-mobile-swipe-snooze
-          onClick={() => { onOpenChange(false); onSnooze() }}
+          onClick={() => act(onSnooze)}
           className="flex flex-col items-center justify-center gap-1 bg-elevated text-muted active:bg-panel-2"
           style={{ width: SWIPE_ACTION_W }}
         >
@@ -186,7 +216,7 @@ export function SwipeRow({
         </button>
         <button
           data-mobile-swipe-done
-          onClick={() => { onOpenChange(false); onDone() }}
+          onClick={() => act(onDone)}
           className="flex flex-col items-center justify-center gap-1 bg-live/85 text-bg active:brightness-95"
           style={{ width: SWIPE_ACTION_W }}
         >
@@ -195,8 +225,13 @@ export function SwipeRow({
         </button>
       </div>
       <div
-        className={`relative bg-bg ${start.current?.claimed ? "" : "transition-transform duration-200 ease-out motion-reduce:transition-none"}`}
-        style={{ transform: `translateX(${shown}px)` }}
+        data-swipe-dismissed={dismissed || undefined}
+        className={`relative ${exposed ? "bg-bg" : ""} ${start.current?.claimed ? "" : "transition-transform duration-200 ease-out motion-reduce:transition-none"}`}
+        style={{ transform: `translateX(${shown})` }}
+        onTransitionEnd={(e) => {
+          if (e.target !== e.currentTarget || e.propertyName !== "transform") return
+          if (!open && !dismissed && !start.current?.claimed) setExposed(false)
+        }}
         onPointerDown={(e) => {
           if (e.pointerType === "mouse" && e.button !== 0) return
           start.current = { x: e.clientX, y: e.clientY, claimed: false }
@@ -210,6 +245,7 @@ export function SwipeRow({
             // Undecided: let the browser scroll unless the movement is clearly sideways.
             if (Math.abs(moveX) < SWIPE_SLOP || Math.abs(moveX) <= Math.abs(moveY)) return
             s.claimed = true
+            setExposed(true)
             e.currentTarget.setPointerCapture(e.pointerId)
           }
           // Rubber-band past the open width so the row cannot be flung off the screen, and never open
@@ -273,12 +309,15 @@ function MobileThreadRow({
   openSwipe,
   onOpenSwipe,
   onLongPress,
+  leaving = false,
 }: {
   t: ThreadView
   list: PhoneList
   last?: boolean
   /** The row's project, on the all-projects board alone (see the square below). */
   project?: ProjectCard
+  /** Gone from the board, and folding away (ThreadRows): no longer a row the reader can be in. */
+  leaving?: boolean
   openSwipe: boolean
   onOpenSwipe: (open: boolean) => void
   onLongPress: () => void
@@ -298,14 +337,20 @@ function MobileThreadRow({
     <div className={kind === "snoozed" ? "mobile-row-dim" : undefined}>
       <SwipeRow
         open={openSwipe}
+        leaving={leaving}
         onOpenChange={onOpenSwipe}
         snoozeLabel={snoozePresetLabel(snoozePreset)}
         onSnooze={async () => {
+          const until = snoozePresetInstant(snoozePreset)
+          markSnoozed(t.id, until) // the row leaves the Queue on the swipe, as Done's does (lib/optimisticSnooze.ts)
           try {
-            await rpc.setThreadSnooze({ slug: t.id, sessionId: t.sessionId ?? "", until: snoozePresetInstant(snoozePreset), prompt: null })
+            await rpc.setThreadSnooze({ slug: t.id, sessionId: t.sessionId ?? "", until, prompt: null })
             showToast(`Snoozed · ${snoozePresetLabel(snoozePreset)}`)
+            return true
           } catch (error) {
+            clearSnoozed(t.id)
             showToast(error instanceof Error ? error.message.slice(0, 100) : "Snooze failed")
+            return false
           }
         }}
         onDone={async () => {
@@ -324,17 +369,20 @@ function MobileThreadRow({
               showToast(result.hold?.cutOff
                 ? "Cut off mid-turn — open the thread to retry it, or to mark it done anyway"
                 : "Still running — open the thread to finish it")
-              return
+              return false
             }
             settleCompletion("Marked as done", t) // keeps a pin, with "Unpin" on offer (lib/completionPins.ts)
+            return true
           } catch (error) {
             clearArchived(t.id)
             showToast(error instanceof Error ? error.message.slice(0, 100) : "Could not mark as done")
+            return false
           }
         }}
       >
       <button
-        data-mobile-thread-row={t.id}
+        data-mobile-thread-row={leaving ? undefined : t.id}
+        data-mobile-row-leaving={leaving ? t.id : undefined}
         data-mobile-row-list={list}
         {...press}
         onClick={() => openThread(t.id)}
@@ -384,24 +432,191 @@ function MobileThreadRow({
   )
 }
 
-/** A list's rows, each drawn the same way whichever list holds it. */
-function ThreadRows({ rows, list, rowProps }: { rows: readonly ThreadView[]; list: PhoneList; rowProps: RowListProps }) {
+// HOW A LIST'S ROWS COME AND GO (lib/rowMotion.ts has why). An arriving row opens from nothing while its
+// content fades in behind the opening; a leaving row folds shut, fading first; a row that moved slides
+// from where it was. Short and decelerating, so the list settles rather than bounces. Reduced motion keeps
+// the fades and moves nothing.
+const ROW_EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
+const ROW_IN_MS = 280
+const ROW_OUT_MS = 240
+// The first ask into an empty queue waits for the aurora to start falling (QueueAurora), so the row opens
+// onto a clearing screen rather than through the glow.
+const FIRST_ARRIVAL_DELAY_MS = 150
+// A row swiped away slides off the screen (SwipeRow) before the list closes over it.
+const SWIPED_FOLD_DELAY_MS = 120
+// More rows than this changing at once is a reload or a new scope, not something that happened: drawn as is.
+const MAX_ANIMATED_CHANGES = 8
+
+/**
+ * A list's rows, each drawn the same way whichever list holds it, arriving and leaving as above.
+ *
+ * NONE OF IT MOVES THE READER (lib/readerPin.ts). The board holds the row the reader is in across a
+ * change by scrolling the page the distance it moved, once, as the change commits. A row that grew or
+ * folded above that row after the commit would push the reader anyway, so a row that leaves above it
+ * goes at once (and the board's pin makes up the difference), and a row that arrives above it is drawn
+ * at its full height straight away, for the same reason. Moves slide only when that row stayed put.
+ */
+function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
+  rows: readonly ThreadView[]
+  list: PhoneList
+  rowProps: RowListProps
+  /** Whether the list draws no row at all, leaving rows included: the empty queue's aurora waits for the last fold. */
+  onShownEmptyChange?: (empty: boolean | null) => void
+}) {
+  const nodes = useRef(new Map<string, HTMLDivElement>())
+  const anims = useRef(new Map<string, Animation>())
+  const moves = useRef(new Map<string, Animation>())
+  // Leaving rows whose fold has finished, to be dropped at the next render.
+  const folded = useRef(new Set<string>())
+  const [foldTick, setFoldTick] = useState(0)
+  const committed = useRef<{ rows: readonly ThreadView[]; shown: ShownRow<ThreadView>[]; foldTick: number } | null>(null)
+
+  const prev = committed.current
+  let shown: ShownRow<ThreadView>[]
+  let snapshot: { rects: Map<string, DOMRect>; pinKey: string | null; pinTop: number | null } | null = null
+  if (!prev) {
+    // The first paint is the list as it is: opening a tab is not every row arriving.
+    shown = rows.map((t) => ({ key: t.id, item: t, leaving: false }))
+  } else if (prev.rows === rows && prev.foldTick === foldTick) {
+    shown = prev.shown
+  } else {
+    // Where every row is on screen now, read off the DOM this render is about to replace.
+    const rects = new Map<string, DOMRect>()
+    for (const [key, el] of nodes.current) rects.set(key, el.getBoundingClientRect())
+    const pin = captureReaderPin()
+    const pinKey = (pin ? document.querySelector(pin.selector)?.closest<HTMLElement>("[data-row-motion]")?.dataset.rowMotion : undefined) ?? null
+    const pinTop = pinKey ? (rects.get(pinKey)?.top ?? null) : null
+    const drop = new Set(folded.current)
+    const nextKeys = new Set(rows.map((t) => t.id))
+    if (pinTop !== null) {
+      for (const r of prev.shown) {
+        const rect = rects.get(r.key)
+        if (!nextKeys.has(r.key) && !r.leaving && rect && rect.bottom <= pinTop + 0.5) drop.add(r.key)
+      }
+    }
+    shown = mergeShownRows(prev.shown, rows, (t) => t.id, drop)
+    snapshot = { rects, pinKey, pinTop }
+  }
+
+  useLayoutEffect(() => {
+    const before = committed.current
+    committed.current = { rows, shown, foldTick }
+    for (const key of folded.current) if (!shown.some((r) => r.key === key)) folded.current.delete(key)
+    if (!before || before.shown === shown || !snapshot) return
+    const still = prefersReducedMotion()
+    const was = new Map(before.shown.map((r) => [r.key, r]))
+    const changes = shown.filter((r) => was.get(r.key)?.leaving !== r.leaving).length
+    const animate = changes <= MAX_ANIMATED_CHANGES
+    const pinEl = snapshot.pinKey ? nodes.current.get(snapshot.pinKey) : undefined
+    const pinTopNow = pinEl ? pinEl.getBoundingClientRect().top : null
+
+    const finishFold = (key: string, anim: Animation | null) => {
+      if (anim && anims.current.get(key) !== anim) return
+      anims.current.delete(key)
+      folded.current.add(key)
+      setFoldTick((n) => n + 1)
+    }
+
+    for (const r of shown) {
+      const el = nodes.current.get(r.key)
+      if (!el) continue
+      const w = was.get(r.key)
+      if (r.leaving && !w?.leaving) {
+        // Folding shut. A swiped row's content is still on its way off the screen, so it keeps its
+        // opacity for longer and the fold starts a beat later.
+        if (!animate) { finishFold(r.key, null); continue }
+        const height = el.getBoundingClientRect().height
+        anims.current.get(r.key)?.cancel()
+        const swiped = el.querySelector("[data-swipe-dismissed]") !== null
+        const anim = el.animate(
+          still
+            ? [{ opacity: 1 }, { opacity: 0 }]
+            : [{ height: `${height}px`, opacity: 1 }, { opacity: swiped ? 1 : 0, offset: 0.55 }, { height: "0px", opacity: 0 }],
+          { duration: still ? 160 : ROW_OUT_MS, delay: swiped && !still ? SWIPED_FOLD_DELAY_MS : 0, easing: ROW_EASE, fill: "forwards" },
+        )
+        el.style.overflow = "hidden" // the row is removed once folded, and its style with it
+        anims.current.set(r.key, anim)
+        anim.onfinish = () => finishFold(r.key, anim)
+      } else if (!r.leaving && (!w || w.leaving)) {
+        // Opening: from nothing, or from wherever a fold that was undone had got to.
+        const from = w?.leaving ? el.getBoundingClientRect().height : 0
+        anims.current.get(r.key)?.cancel()
+        anims.current.delete(r.key)
+        el.style.overflow = ""
+        if (!animate) continue
+        if (!w && pinTopNow !== null && el.getBoundingClientRect().top < pinTopNow - 0.5) continue // above the reader
+        const height = el.getBoundingClientRect().height
+        const anim = el.animate(
+          still
+            ? [{ opacity: from ? 1 : 0 }, { opacity: 1 }]
+            : [
+              { height: `${from}px`, opacity: from ? 1 : 0 },
+              { opacity: from ? 1 : 0, offset: 0.3 },
+              { height: `${height}px`, opacity: 1 },
+            ],
+          { duration: still ? 180 : ROW_IN_MS, delay: before.shown.length === 0 && !still ? FIRST_ARRIVAL_DELAY_MS : 0, easing: ROW_EASE, fill: "backwards" },
+        )
+        el.style.overflow = "hidden"
+        anims.current.set(r.key, anim)
+        const settle = () => {
+          if (anims.current.get(r.key) !== anim) return
+          anims.current.delete(r.key)
+          el.style.overflow = ""
+        }
+        anim.onfinish = settle
+        anim.oncancel = settle
+      }
+    }
+
+    // Moves, measured once every arrival above is drawn at its starting height, so what is left of a
+    // row's change in position is its own. Skipped when the reader's row moved, which the board's pin
+    // is about to undo by scrolling.
+    if (!animate || still) return
+    if (pinEl && snapshot.pinTop !== null && Math.abs(pinEl.getBoundingClientRect().top - snapshot.pinTop) > 0.5) return
+    for (const r of shown) {
+      const w = was.get(r.key)
+      const el = nodes.current.get(r.key)
+      const from = snapshot.rects.get(r.key)
+      if (r.leaving || !w || w.leaving || !el || !from) continue
+      moves.current.get(r.key)?.cancel()
+      const dy = from.top - el.getBoundingClientRect().top
+      if (Math.abs(dy) < 1) continue
+      moves.current.set(r.key, el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: ROW_IN_MS, easing: ROW_EASE }))
+    }
+  })
+
+  const empty = shown.length === 0
+  useLayoutEffect(() => onShownEmptyChange?.(empty), [empty, onShownEmptyChange])
+  // Withdrawn when the list goes: a report outliving it would be read when the tab comes back, by then stale
+  // (the queue emptied on another tab), and flash the old badge count and hold the aurora down for a render.
+  useLayoutEffect(() => () => onShownEmptyChange?.(null), [onShownEmptyChange])
+
   return (
     <>
-      {rows.map((t, i) => (
-        <MobileThreadRow
-          key={t.id}
-          t={t}
-          list={list}
-          last={i === rows.length - 1}
-          project={rowProps.project(t)}
-          openSwipe={rowProps.openSwipe === t.id}
-          onOpenSwipe={(open) => rowProps.setOpenSwipe(open ? t.id : null)}
-          onLongPress={() => {
-            rowProps.setOpenSwipe(null)
-            rowProps.openActions(t.id)
+      {shown.map(({ key, item: t, leaving }, i) => (
+        <div
+          key={key}
+          data-row-motion={key}
+          inert={leaving || undefined}
+          ref={(el) => {
+            if (el) nodes.current.set(key, el)
+            else nodes.current.delete(key)
           }}
-        />
+        >
+          <MobileThreadRow
+            t={t}
+            list={list}
+            last={i === shown.length - 1}
+            leaving={leaving}
+            project={rowProps.project(t)}
+            openSwipe={!leaving && rowProps.openSwipe === t.id}
+            onOpenSwipe={(open) => { if (!leaving) rowProps.setOpenSwipe(open ? t.id : null) }}
+            onLongPress={() => {
+              rowProps.setOpenSwipe(null)
+              rowProps.openActions(t.id)
+            }}
+          />
+        </div>
       ))}
     </>
   )
@@ -455,12 +670,9 @@ const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[
 // its bottom by the same sum, so its last row scrolls clear of the bar.
 const BAR_SLOTS_PX = 49
 const BAR_PX = BAR_SLOTS_PX + 1
-// THE HEADER'S MEASURE: a 56px row and a hairline under it, below the status bar's inset. The header's
-// row is drawn at this height, the list pads its top by the sum, and a Working section's header sticks at
-// it, so the three cannot drift apart (mobileStickySections.e2e.test.ts checks the painted edges agree).
-const HEADER_ROW_PX = 56
-const HEADER_PX = HEADER_ROW_PX + 1
-const UNDER_HEADER = `calc(${HEADER_PX}px + env(safe-area-inset-top))`
+// THE HEADER'S MEASURE (lib/phoneHeader.ts): the header's row is drawn at HEADER_ROW_PX, the list pads its
+// top by UNDER_HEADER, and a Working section's header sticks at it, so the three cannot drift apart
+// (mobileStickySections.e2e.test.ts checks the painted edges agree).
 
 // THE HEADER'S BUTTONS REACH ITS EDGES. Back and the gear are 44px circles in the 56px row, so a tap 6px
 // above or below either hit nothing until 2026-11-30. Each now takes the row's full height through a
@@ -469,7 +681,8 @@ const HEADER_HIT_Y = "before:absolute before:-inset-y-1.5 before:left-0"
 
 /**
  * A tab of the bar: its icon over a 10.5px label, the open one in the foreground, the rest muted. Its
- * badge sits off the icon's top-right corner, with a 2px cut-out of the bar's own fill: the accent pair
+ * badge (PhoneTabBadge, which also says how it moves) sits off the icon's top-right corner, with a 2px
+ * cut-out of the bar's own fill: the accent pair
  * when it counts threads asking for an answer, and the neutral fill the app's switches and step dots use
  * when it counts rows. That fill was `elevated` in the mockup, which is white in light mode, so the badge
  * was a digit on a white disc on a near-white bar (2026-11-29).
@@ -494,17 +707,7 @@ function BarTab({ tab, label, icon: Icon, active, badge, onClick }: {
     >
       <span className="relative flex h-[26px] items-center justify-center">
         <Icon size={23} strokeWidth={active ? 2.1 : 1.8} />
-        {shownBadge ? (
-          <span
-            data-mobile-tab-badge={shownBadge.ask ? "ask" : "count"}
-            aria-hidden
-            className={`absolute -right-[11px] -top-[5px] flex h-[17px] min-w-[17px] items-center justify-center rounded-full border-2 border-bg px-[4.5px] text-[10.5px] font-[650] leading-none tabular-nums ${
-              shownBadge.ask ? "bg-accent-fill text-on-accent" : "bg-border-strong text-fg"
-            }`}
-          >
-            {shownBadge.count}
-          </span>
-        ) : null}
+        {badge ? <PhoneTabBadge count={badge.count} ask={badge.ask} /> : null}
       </span>
       <span className={`text-[10.5px] leading-[13px] tracking-[-0.005em] ${active ? "font-semibold" : ""}`}>{label}</span>
     </button>
@@ -545,9 +748,10 @@ export function MobileBoard() {
   useEffect(() => (barRef.current ? trackBottomFloat("phone-bottom-bar", barRef.current) : undefined), [])
   // Both optimistic overlays, exactly as the rail composes them: a just-sent steer pulls a row into the
   // running reading and a just-clicked Mark-as-done drops it into Done, each folded in BEFORE any band
-  // is derived — so a row's appearance and its band always land together.
+  // is derived — so a row's appearance and its band always land together. The phone adds a just-swiped
+  // Snooze (lib/optimisticSnooze.ts), which moves the row into Snoozed the same way.
   // Untracked, like the desktop rail's (hooks.ts useBoardThreads): the bands below walk every thread.
-  const all = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useBoardThreads())))
+  const all = useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useBoardThreads()))))
   const queueOrder = useSnapshot(prefs).queueOrder
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
 
@@ -568,15 +772,20 @@ export function MobileBoard() {
   const projectsAsks = asksElsewhere(registry.data, projectCounts.data, scope)
 
   const statusView = snap.view.startsWith("status:") ? snap.view.slice(7) : null
+  // A page that opens on another tab or a status list has no aurora entrance to play later (QueueAurora).
+  const openedOnQueue = useRef(tab === "queue" && !statusView).current
+  useEffect(() => {
+    if (!openedOnQueue) forgoAuroraEntrance()
+  }, [openedOnQueue])
   // `/status/archived` is the Working tab's Done row: every Done thread, drawn as a phone list. Any
   // other status is a desktop list the phone has no tab for, drawn as the workpane draws it.
   const allDone = statusView === "archived"
-  // All done threads is the Working tab's page, however it was reached: a reload, a deep link and Forward
+  // The Done list is the Working tab's page, however it was reached: a reload, a deep link and Forward
   // arrive with another tab selected, and its ← must land on the tab the bar shows lit.
   useEffect(() => {
     if (allDone) setTabState("working")
   }, [allDone])
-  // Leaving All done threads pops the entry that opened it, as a thread's ← does (appPushedCurrentEntry: a
+  // Leaving the Done list pops the entry that opened it, as a thread's ← does (appPushedCurrentEntry: a
   // reload or Forward on it still counts), rather than writing a second board entry over it, which would
   // leave Back doing nothing once. Only this board opens it, so what is under it is this board.
   const leaveStatus = () => {
@@ -621,6 +830,23 @@ export function MobileBoard() {
   // project's list is a different list.
   usePageViewScroll(`${scope ?? ""}|${listKey}`)
 
+  // THE QUEUE IS EMPTY WHEN ITS LAST ROW HAS FOLDED AWAY, not when the board says so (2026-12-01). The
+  // aurora and the Queue badge used to follow the board, so a swiped-away last row vanished, the badge
+  // went in the same frame, and the aurora started rising a second later. Now the list says when it draws
+  // nothing (ThreadRows), and the badge leaves and the aurora rises together, as the fold finishes.
+  // The badge keeps its last count until then. Off the Queue tab nothing folds, so the board decides.
+  const rowsKey = `${scope ?? ""}|${listKey}`
+  const [shownEmpty, setShownEmpty] = useState<{ key: string; empty: boolean } | null>(null)
+  const onShownEmptyChange = useCallback((empty: boolean | null) => {
+    if (empty === null) setShownEmpty((prev) => (prev?.key === rowsKey ? null : prev))
+    else setShownEmpty({ key: rowsKey, empty })
+  }, [rowsKey])
+  const listShownEmpty = shownEmpty?.key === rowsKey ? shownEmpty.empty : (rows?.length ?? 0) === 0
+  const queueShownEmpty = tab === "queue" && !statusView && !!board ? listShownEmpty : lists.queue.length === 0
+  const lastQueueCount = useRef(0)
+  if (lists.queue.length > 0) lastQueueCount.current = lists.queue.length
+  const queueBadge = lists.queue.length > 0 ? lists.queue.length : queueShownEmpty ? 0 : lastQueueCount.current
+
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
   // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
@@ -654,6 +880,8 @@ export function MobileBoard() {
   const onProjects = tab === "projects" && !statusView
   const projectsShown = useRef(false)
   if (onProjects) projectsShown.current = true
+  // The Queue list proper: not a status view, and only once the board has loaded (before then it says Loading…).
+  const onQueue = tab === "queue" && !statusView && !!board
 
   return (
     <div data-mobile-board className="relative min-h-dvh bg-bg">
@@ -725,12 +953,22 @@ export function MobileBoard() {
 
       <div
         data-mobile-board-list={listKey}
-        className="flex min-h-dvh flex-col"
+        // `isolate`: the empty queue's aurora paints at -z-10 inside this list, over the page's background
+        // and under every row, without ranking against the fixed chrome outside it.
+        className="isolate flex min-h-dvh flex-col"
         style={{
           paddingTop: UNDER_HEADER,
           paddingBottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))`,
         }}
       >
+        {onQueue ? (
+          <QueueAurora
+            empty={queueShownEmpty}
+            covered={snap.drawers.some((d) => !d.closing)}
+            headerPx={HEADER_PX}
+            barPx={BAR_PX}
+          />
+        ) : null}
         {/* Mounted from its first visit on, like the desktop rail in RootLayout: hiding it instead of tearing
             it down keeps every project square and its decoded icon in the DOM as you move between Queue,
             Working, Pinned and Projects. Not before the first visit: mounted with the board, its squares asked
@@ -801,11 +1039,15 @@ export function MobileBoard() {
               ) : null}
             </div>
           )
-        ) : rows && rows.length > 0 ? (
-          <div><ThreadRows rows={rows} list={tab === "pinned" ? "pinned" : "queue"} rowProps={rowProps} /></div>
-        ) : (
-          <EmptyBand label={tab === "pinned" ? "Nothing pinned. Hold a thread to pin it." : "Nothing in the queue."} />
-        )}
+        ) : tab === "queue" || tab === "pinned" ? (
+          <>
+            {/* Mounted while the list is empty too, so its last row can fold away rather than vanish. Keyed
+                by the list and the scope: another list, or another project's, is drawn as it is. */}
+            <div><ThreadRows key={rowsKey} rows={rows ?? []} list={tab} rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
+            {/* The empty queue draws nothing here: QueueAurora above is its whole empty state. */}
+            {tab === "pinned" && listShownEmpty ? <EmptyBand label="Nothing pinned. Hold a thread to pin it." /> : null}
+          </>
+        ) : null}
       </div>
 
       {/* THE BAR. Fixed to the bottom edge and never moved by a script: no scroll listener hides it, and
@@ -821,7 +1063,7 @@ export function MobileBoard() {
         style={{ background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
       >
         <div className="flex items-stretch" style={{ height: BAR_SLOTS_PX }}>
-          <BarTab tab="queue" label="Queue" icon={Inbox} active={tab === "queue" && !statusView} badge={{ count: lists.queue.length, ask: false }} onClick={() => selectTab("queue")} />
+          <BarTab tab="queue" label="Queue" icon={Inbox} active={tab === "queue" && !statusView} badge={{ count: queueBadge, ask: false }} onClick={() => selectTab("queue")} />
           <BarTab tab="working" label="Working" icon={Activity} active={(tab === "working" && !statusView) || allDone} badge={{ count: lists.running.length, ask: false }} onClick={() => selectTab("working")} />
           {/* NOT the accent: a permanent yellow pill would out-shout every ask in the list above it, and
               the accent means exactly one thing in this product. The app's own primary-button fill, and

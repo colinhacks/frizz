@@ -44,7 +44,7 @@ test("the drawer/queue header offers Retry on a stalled thread — crashed or ex
 })
 
 test("the header offers the same Retry on a thread HELD by an auto-resume usage limit", () => {
-  // A limit park keeps its hourglass mark, but the operator with capacity elsewhere gets the one-click
+  // A limit park wears the stall's [!] mark, and the operator with capacity elsewhere gets the one-click
   // continue here too — the same verb/RPC as a stall, a faster door than the in-body LimitPauseCard.
   for (const [name, extra] of [
     ["session limit", { runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }],

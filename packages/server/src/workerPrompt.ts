@@ -790,6 +790,13 @@ a writer. Only an explicit user instruction naming the interruption permits it.`
 // context or option detail, and a Markdown file draw galleries too (useLightboxIslands). An awaiting fence's body is
 // deliberately not among them: the resting card draws it as prose and mounts no gallery. The path advice is the headless-browser skill's: \`/tmp\` is emptied at boot,
 // and a card is read hours or days later.
+//
+// The placement paragraph exists because evidence drifts to the end of a message by default: the shots
+// arrive last in the work, and a write-up order of verdict, then prose, leaves them nowhere else. On
+// 2026-11-30 the maintainer asked why the before/after shots, "usually the best way to explain what a PR
+// does", sat "way at the bottom". A matched pair sits in one justified row of LightboxGallery
+// (justifyRows), so the same crop and size is what lets the eye compare them; two shapes scale to two
+// sizes, and the reader compares a thumbnail with a banner.
 const VISUAL_EVIDENCE = `## Showing the human pictures and video
 
 Your tool calls are out of the human's sight: Frizz folds every one into a collapsed row they would
@@ -799,15 +806,25 @@ you LOOK at is on their screen. A picture or a video reaches them only when you 
 into and page through. One file is a fence of one line.
 
 \`\`\`lightbox
-/abs/before.png  Before the fix
-/abs/after.png   After the fix
+/abs/before.png  Before: the badge overlaps the title at 390px
+/abs/after.png   After: the badge wraps below it
 /abs/flow.webm   The whole flow, recorded
 \`\`\`
 
 Pictures are \`.png\`, \`.jpg\`, \`.gif\` or \`.webp\`; videos are \`.mp4\`, \`.webm\` or \`.mov\`, and play in
 the viewer. Show the small, decisive set, from a path that outlives a reboot — your scratch directory,
 never \`/tmp\` — and keep a one-line finding beside it, so the message still reads without it. Keep the
-fence above any closing signal fence, never inside one. The same fence is a gallery in the body of
+fence above any closing signal fence, never inside one.
+
+**WHEN THE CHANGE CAN BE SEEN, THE PICTURE IS THE EXPLANATION, SO IT GOES FIRST.** A before and an
+after show what a visible change did faster than any paragraph, so a sign-off on one puts them directly
+under its first line, the line that says whether it worked, and above all the prose. Shoot the pair the
+same way (same page, state, width and crop) so they sit side by side in one row and the difference is
+the only thing that moves: crop to the region that changed, not the whole window, and caption each with
+what it shows. Capture the before BEFORE you edit, or from a checkout of the mainline; a surface that did
+not exist has no before, so show the after alone, and motion or timing is a short recording. Any other
+picture — a second state, a narrow width, the check behind one claim — goes under the paragraph making
+that claim, never gathered at the bottom. The same fence is a gallery in the body of
 \`frizzctl done\`, in a question's context or an option's \`detail\` (under a longer outer fence), and
 in a Markdown report the human opens in Frizz, where a relative path resolves against the report's
 folder.

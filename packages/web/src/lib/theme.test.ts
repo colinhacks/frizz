@@ -38,6 +38,39 @@ test("the pre-paint resolver handles stored, denied-storage, and unavailable-med
   assert.equal(noMedia.meta.content, "#f7f7f7")
 })
 
+test("the pre-paint script replays a stored palette preset, and only a matching, well-formed one", () => {
+  const entry = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
+  const script = [...entry.matchAll(/<script>([\s\S]*?)<\/script>/g)][0]?.[1]
+  assert.ok(script)
+  const run = (store: Record<string, string>) => {
+    const meta = { content: "", setAttribute(_: string, value: string) { this.content = value } }
+    const appended: { id: string; textContent: string }[] = []
+    vm.runInNewContext(script, {
+      localStorage: { getItem: (key: string) => store[key] ?? null },
+      matchMedia: () => ({ matches: false }),
+      document: {
+        documentElement: { dataset: {}, style: {} },
+        querySelector: () => meta,
+        createElement: () => ({ id: "", textContent: "" }),
+        head: { append: (el: { id: string; textContent: string }) => appended.push(el) },
+      },
+    })
+    return { meta: meta.content, styles: appended }
+  }
+  const cached = JSON.stringify({ id: "slate", css: "html:root[data-theme]{--frizz-bg:#0c1218}", canvas: { dark: "#0c1218", light: "#f1f5f9" } })
+  const dark = run({ "frizz-theme": "dark", "frizz-theme-preset": "slate", "frizz-theme-preset-css": cached })
+  assert.deepEqual(dark.styles.map((s) => [s.id, s.textContent]), [["frizz-theme-preset", "html:root[data-theme]{--frizz-bg:#0c1218}"]])
+  assert.equal(dark.meta, "#0c1218")
+  assert.equal(run({ "frizz-theme": "light", "frizz-theme-preset": "slate", "frizz-theme-preset-css": cached }).meta, "#f1f5f9")
+  // No preset, a cache for another preset, or a corrupt cache: nothing injected, the default canvas.
+  const stores: Record<string, string>[] = [{ "frizz-theme": "dark" }, { "frizz-theme": "dark", "frizz-theme-preset": "sand", "frizz-theme-preset-css": cached }, { "frizz-theme": "dark", "frizz-theme-preset": "slate", "frizz-theme-preset-css": "{not json" }]
+  for (const store of stores) {
+    const result = run(store)
+    assert.deepEqual(result.styles, [])
+    assert.equal(result.meta, "#0d0e10")
+  }
+})
+
 test("the runtime and pre-paint resolver share the dedicated preference key and canvas values", () => {
   const entry = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
   const runtime = readFileSync(new URL("./theme.ts", import.meta.url), "utf8")
