@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createDispatcher, fallbackTitle, slugify } from "./dispatch.ts"
+import { createDispatcher } from "./dispatch.ts"
 import { createStorage, type SessionLifecycleEvent } from "./storage.ts"
 import { defaultSettings } from "./settings.ts"
 import { cwdSlug, type Project } from "./project.ts"
@@ -20,6 +20,8 @@ import type { AcpBridge } from "./backend/acp-bridge.ts"
 // and the first worker's detached daemon kept burning quota with no row pointing at it (seen twice on
 // a test stack, 2026-10-13, two `dispatch` RPCs a second apart). Every transport has the window, so
 // every transport is driven here with a spawn that resolves only after BOTH dispatches have started.
+// A new thread's slug is its first session id (dispatch.ts), so the two are named apart by their ids
+// rather than as a slug and its `-2`.
 
 type Backend = "claude" | "codex" | "acp"
 
@@ -100,7 +102,7 @@ const PROMPT_A = "Fix the flaky resolver test in the board package"
 const PROMPT_B = "Fix the flaky resolver test in the tailer instead"
 
 for (const backend of ["claude", "codex", "acp"] as const) {
-  test(`${backend}: two overlapping dispatches with the same opening words get distinct slugs and both rows`, async () => {
+  test(`${backend}: two overlapping dispatches are each named by their own session id, and both rows land`, async () => {
     const { storage, dispatcher, spawns, lifecycle } = harness()
     try {
       const a = dispatcher.dispatch({ prompt: PROMPT_A, ...dispatchArgs(backend) }, { backend })
@@ -114,7 +116,7 @@ for (const backend of ["claude", "codex", "acp"] as const) {
       assert.deepEqual(lifecycle.filter((e) => e.type === "replaced"), [], "no row may replace another")
       assert.notEqual(ra.slug, rb.slug)
       assert.notEqual(spawns[0].slug, spawns[1].slug, "the second worker must not be bound to the first one's slug")
-      assert.equal(rb.slug, `${ra.slug}-2`, "the later dispatch takes the usual collision suffix")
+      assert.deepEqual([ra.slug, rb.slug], [ra.sessionId, rb.sessionId], "a new thread is named by its first session id")
       assert.equal(storage.getSession(ra.slug)?.session_id, ra.sessionId, "the first thread's row survives")
       assert.equal(storage.getSession(rb.slug)?.session_id, rb.sessionId)
     } finally {
@@ -140,35 +142,28 @@ test("an explicit slug already in flight collides and suffixes, exactly like one
   }
 })
 
-test("a failed spawn releases its slug, so a later dispatch takes the base slug", async () => {
+test("a failed spawn writes no row and releases its slug", async () => {
   const { storage, dispatcher, spawns } = harness()
   try {
     const a = dispatcher.dispatch({ prompt: PROMPT_A })
     await spawnsReach(spawns, 1)
-    const base = spawns[0].slug
-    // While A is in flight its slug is reserved: B is pushed to the suffix.
-    const b = dispatcher.dispatch({ prompt: PROMPT_B })
-    await spawnsReach(spawns, 2)
-    assert.equal(spawns[1].slug, `${base}-2`)
+    const failed = spawns[0].slug
     spawns[0].gate.reject(new Error("daemon exited before it became ready"))
     await assert.rejects(a, /could not start this thread/)
-    assert.equal(storage.getSession(base), undefined, "a failed dispatch writes no row")
+    assert.equal(storage.getSession(failed), undefined, "a failed dispatch writes no row")
 
-    // A is gone, so its slug is free again — and B's suffix is still held while B is in flight.
-    const c = dispatcher.dispatch({ prompt: PROMPT_A })
-    await spawnsReach(spawns, 3)
-    assert.equal(spawns[2].slug, base, "the failed dispatch's reservation must not outlive it")
+    const b = dispatcher.dispatch({ prompt: PROMPT_A })
+    await spawnsReach(spawns, 2)
     spawns[1].gate.resolve()
-    spawns[2].gate.resolve()
-    const [rb, rc] = await Promise.all([b, c])
-    assert.equal(rb.slug, `${base}-2`)
-    assert.equal(rc.slug, base)
+    const rb = await b
+    assert.notEqual(rb.slug, failed)
+    assert.equal(storage.getSession(rb.slug)?.session_id, rb.sessionId)
   } finally {
     storage.close()
   }
 })
 
-test("a dispatch refused before its spawn releases its slug too", async () => {
+test("a dispatch refused before its spawn writes no row", async () => {
   const { storage, dispatcher, spawns } = harness()
   try {
     // An ACP dispatch with no `acp:<agent>` model is refused AFTER its slug resolved but BEFORE any
@@ -177,8 +172,9 @@ test("a dispatch refused before its spawn releases its slug too", async () => {
     const p = dispatcher.dispatch({ prompt: PROMPT_A })
     await spawnsReach(spawns, 1)
     spawns[0].gate.resolve()
-    const { slug } = await p
-    assert.equal(slug, slugify(fallbackTitle(PROMPT_A)), "the refused dispatch must not still hold the base slug")
+    const { slug, sessionId } = await p
+    assert.equal(slug, sessionId)
+    assert.deepEqual(storage.allSessions().map((r) => r.slug), [slug], "the refused dispatch wrote no row")
   } finally {
     storage.close()
   }

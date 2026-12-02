@@ -18,7 +18,7 @@ import { Bus, Emitter } from "./bus.ts"
 import { frizzRoots } from "./frizz-paths.ts"
 import { findById as findProjectById } from "./project-registry.ts"
 import { resolveProject, permRequestDir, type Project } from "./project.ts"
-import { createStorage, isBrokerClaudeRow, isHeadlessRow, workerTaughtMcp, type Storage } from "./storage.ts"
+import { createStorage, isBrokerClaudeRow, isHeadlessRow, rowOwnedIds, workerTaughtMcp, type Storage } from "./storage.ts"
 import { clearSecrets, rearmSecretsIn } from "./secret-files.ts"
 import type Database from "./sqlite.ts"
 import { getSettings, setSettings, resetSettings } from "./settings.ts"
@@ -1142,7 +1142,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
       const open = [{ project, storage }, ...(opts.activeTenants?.() ?? []).filter((t) => t.project.id !== project.id)]
       for (const tenant of open) {
         const rows = tenant.storage?.allSessions() ?? []
-        const row = rows.find((r) => r.session_id === sessionId || r.agent_session_id === sessionId || r.transcript_id === sessionId)
+        const row = rows.find((r) => rowOwnedIds(r).includes(sessionId))
         if (!row) continue
         const shown = resolveSessionTitle(row, undefined)
         return {

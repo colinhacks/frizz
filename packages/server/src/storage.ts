@@ -279,6 +279,18 @@ export function isBrokerClaudeRow(row: Pick<SessionRow, "backend" | "claude_runt
 // row literals) falls back to the pre-`title_locked` rule — every non-guessed title was locked — so
 // nothing that predates the split silently loosens. The registry, the board's aiTitle overlay, and the
 // auto-title CAS all decide through this one predicate.
+// EVERY ID A THREAD'S ROW OWNS: the frizz-minted session, the backend's own id (codex pins its rollout
+// id here), the transcript it resumed into, and the slug, which is the thread's FIRST session id for one
+// dispatched since 2026-12-02 and the external id for an adopted one. Foreign discovery, adopting an
+// external session and naming a message's sender each ask "does a thread own this id?", and each kept
+// its own list until the slug became an id: one list, so a new id column cannot be missed in one of them.
+export function rowOwnedIds(row: Pick<SessionRow, "slug" | "session_id" | "transcript_id" | "agent_session_id">): string[] {
+  const ids = [row.slug, row.session_id]
+  if (row.transcript_id) ids.push(row.transcript_id)
+  if (row.agent_session_id) ids.push(row.agent_session_id)
+  return ids
+}
+
 export function sessionTitleLocked(row: Pick<SessionRow, "title_auto" | "title_locked">): boolean {
   return (row.title_locked ?? (row.title_auto === 1 ? 0 : 1)) === 1
 }

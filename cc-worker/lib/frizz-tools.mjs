@@ -1145,8 +1145,8 @@ const THREADS = {
     "FIND ONE BY ITS NAME WITH `--find`. Told about a thread by name (\"tell the releaser\", \"the resolver " +
     "cache thread\"), search for it: `frizzctl threads --find releaser`. It looks at every project this Frizz " +
     "has open and every band, Done included, matching each word against the start of a word in the title " +
-    "the human sees, the slug, and the other names it has had, best match first. The slug comes from the " +
-    "thread's first prompt and never changes, so it often reads nothing like the name.\n\n" +
+    "the human sees, the slug, and the other names it has had, best match first. The slug never changes, " +
+    "and it is an opaque id (on an older thread, words from its first prompt), so it rarely reads like the name.\n\n" +
     "`--json` prints the whole listing — every field, ISO timestamps — for `jq`. It only reads: nothing is " +
     "changed, and no thread is woken by being listed.",
   inputSchema: {

@@ -652,3 +652,15 @@ test("adoptSession: a session frizz already owns cannot be promoted again, throu
   // And a malformed id is refused before anything is written.
   await assert.rejects(() => h.dispatcher.adoptSession({ sessionId: "../escape", backend: "claude" }), /cannot be adopted/)
 })
+
+test("adoptSession: a thread's slug is one of its ids, after its session has moved on", async () => {
+  const h = harness()
+  // A thread is named by its first session id; a later session replaced that one, so the slug is the
+  // only column left naming it. Adopting that id would write a new row over the thread.
+  const FIRST = "6543d3fb-e38e-461a-b10a-9c78261b67b2"
+  const LATER = "7b0c5a1e-1f2d-4c3b-9a8e-0d1c2b3a4f5e"
+  await h.dispatcher.adoptSession({ sessionId: FIRST, backend: "claude", title: "Terminal" })
+  h.storage.upsertSession({ ...h.storage.getSession(FIRST)!, session_id: LATER })
+  await assert.rejects(() => h.dispatcher.adoptSession({ sessionId: FIRST, backend: "claude" }), /already a frizz thread/)
+  assert.equal(h.storage.getSession(FIRST)?.session_id, LATER, "the thread's row is untouched")
+})
