@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import type { ChangelogEntry, ChangelogResult } from "@frizz/shared"
+import { CHANGELOG_REPO, type ChangelogEntry, type ChangelogResult } from "@frizz/shared"
 import { frizzGithubToken, githubSignedIn } from "./github-credential.ts"
 import { frizzRoots } from "./frizz-paths.ts"
 
@@ -22,7 +22,6 @@ import { frizzRoots } from "./frizz-paths.ts"
  * - Offline or refused, it answers with what the cache holds and says why in `error`. Nothing throws.
  */
 
-export const CHANGELOG_REPO = "colinhacks/frizz"
 const FRESH_MS = 60 * 60_000
 const WANT_RETRY_MS = 5 * 60_000
 const MAX_PAGES = 5

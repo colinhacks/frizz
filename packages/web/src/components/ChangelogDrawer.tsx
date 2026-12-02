@@ -1,11 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRight } from "lucide-react"
-import type { ChangelogEntry } from "@frizz/shared"
+import { CHANGELOG_REPO, type ChangelogEntry } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { ageSpan } from "../lib/activityTime.ts"
-import { CHANGELOG_REPO, changelogQueryKey, entryKey, neighbors, plainSummary, releaseNotes, releaseStanding, type ReleaseStanding } from "../lib/changelog.ts"
+import { changelogQueryKey, entryKey, neighbors, plainSummary, releaseNotes, releaseStanding, type ReleaseStanding } from "../lib/changelog.ts"
 import { useInnerHtml } from "../lib/innerHtml.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { PACKAGE_LABEL, releaseTitle, useChangelogNav, type ChangelogNav, type Product } from "../lib/changelogNav.ts"
@@ -87,8 +86,7 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
     nav.setProduct(product)
   }
 
-  const checked = changelog.data?.fetchedAt ? ageSpan(new Date(changelog.data.fetchedAt).toISOString()) : null
-  const note = changelog.data?.error ?? (checked ? `Checked ${checked} ago` : null)
+  const note = changelog.data?.error
 
   return (
     <div ref={scroller} data-scroll-view={nav.release ?? nav.product} data-changelog className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -133,12 +131,16 @@ const STANDING_LABEL: Record<Exclude<ReleaseStanding, "none">, string> = {
   available: "Available",
 }
 
-function Standing({ standing }: { standing: ReleaseStanding }) {
+// Placed by ink, read off 8x pixels in sans (2026-12-02). A 14px line centers the label in its 16px pill
+// (a 13px line over 1px of padding sat it 0.56px high). Centered on a list row's line box, the pill sat
+// 0.75px low of the version's figures, so the row lifts it (`lift`); beside a release page's date it reads
+// 0.25px low and stays.
+function Standing({ standing, lift = false }: { standing: ReleaseStanding; lift?: boolean }) {
   if (standing === "none") return null
   return (
     <span
       data-release-standing={standing}
-      className={`shrink-0 self-center rounded-full border px-1.5 pb-px text-[10px] font-medium leading-[13px] ${standing === "available" ? "border-accent/50 text-accent" : "border-border-strong text-muted"}`}
+      className={`shrink-0 self-center rounded-full border px-1.5 text-[10px] font-medium leading-[14px] ${lift ? "-translate-y-[0.75px]" : ""} ${standing === "available" ? "border-accent/50 text-accent" : "border-border-strong text-muted"}`}
     >
       {STANDING_LABEL[standing]}
     </span>
@@ -157,7 +159,7 @@ function ReleaseRow({ entry, standing, onOpen }: { entry: ChangelogEntry; standi
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
             <span className="text-[13.5px] font-semibold tabular-nums text-fg phone:text-[16px]">{entry.version}</span>
-            <Standing standing={standing} />
+            <Standing standing={standing} lift />
             <time dateTime={entry.publishedAt} className="ml-auto shrink-0 text-[12px] tabular-nums text-muted phone:text-[13.5px]">
               {releaseDate(entry.publishedAt)}
             </time>
@@ -186,7 +188,7 @@ function ReleasePage({ entry, entries, standing, onOpen }: { entry: ChangelogEnt
           View on GitHub
         </a>
       </div>
-      {entry.body ? <div className="md-body" dangerouslySetInnerHTML={inner} /> : <p className="text-[13px] text-muted">No notes for this release.</p>}
+      {entry.body ? <div className="md-body" dangerouslySetInnerHTML={inner} /> : null}
       <nav aria-label="Other releases" className="mt-6 grid grid-cols-2 gap-2 border-t border-border/60 pt-4">
         {older ? <StepButton entry={older} label="Older" onOpen={onOpen} /> : <span />}
         {newer ? <StepButton entry={newer} label="Newer" onOpen={onOpen} end /> : <span />}

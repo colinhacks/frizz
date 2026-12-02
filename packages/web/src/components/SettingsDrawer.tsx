@@ -584,17 +584,19 @@ function ChangelogRow() {
       setting="changelog"
       leading={<ChangelogMark />}
       label="Changelog"
-      description="What changed in each release"
       onPress={open}
       control={<SettingsAction phone data="data-changelog-open" onClick={open}>Open</SettingsAction>}
     />
   )
 }
 
+// Two ink corrections, read off 8x pixels in sans on a phone (2026-12-02): the megaphone's ink sat 0.69px low
+// in its circle, and on this one-line row the circle sat 0.375px high of the name's cap band. Within 0.125px
+// of both after.
 function ChangelogMark() {
   return (
-    <span aria-hidden className="flex size-[30px] shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg">
-      <Megaphone size={15} />
+    <span aria-hidden className="flex size-[30px] shrink-0 translate-y-[0.5px] items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg">
+      <Megaphone size={15} className="-translate-y-[0.7px]" />
     </span>
   )
 }

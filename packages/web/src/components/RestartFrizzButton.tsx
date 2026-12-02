@@ -315,22 +315,20 @@ export function UpdateRestartPopover({
 }
 
 // The two newest releases' opening lines, in full: the popover is for deciding whether to update NOW, and
-// that is what the newest notes are for. Older releases in the same jump are counted, not quoted; the
-// changelog (⌘K, or the toast the update leaves) has all of them. Text only, because this panel is a
-// tooltip: it opens on hover and focus, and closes when focus moves on, so nothing in it can take a click.
+// that is what the newest notes are for. Older releases in the same jump are left to the changelog (⌘K, or
+// the toast the update leaves); the version range above says how far the jump goes. No heading and no
+// count: the version beside each line says what it is. Text only, because this panel is a tooltip: it opens
+// on hover and focus, and closes when focus moves on, so nothing in it can take a click.
 const NEWS_SHOWN = 2
 
 function UpdateNews({ news }: { news: readonly { version: string; summary: string }[] }) {
-  const more = news.length - NEWS_SHOWN
   return (
-    <div data-update-news className="relative mt-2.5 border-t border-border/60 pt-2.5">
-      <p className="text-[12px] font-semibold text-fg">What’s new</p>
+    <div data-update-news className="relative mt-2.5 border-t border-border/60 pt-1.5">
       {news.slice(0, NEWS_SHOWN).map((item) => (
         <p key={item.version} className="mt-1 line-clamp-3 text-[12px] leading-relaxed text-muted">
           <span className="font-mono text-[11px] tabular-nums text-fg/80">{item.version}</span> {item.summary}
         </p>
       ))}
-      {more > 0 ? <p className="mt-1 text-[12px] text-muted">{`And ${more} earlier ${more === 1 ? "release" : "releases"}.`}</p> : null}
     </div>
   )
 }

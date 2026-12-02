@@ -6,9 +6,6 @@ import type { FrizzSupervisorStatus } from "../api/restart.ts"
 
 export const changelogQueryKey = ["changelog"] as const
 
-/** The repository the notes are published in (server/src/changelog.ts CHANGELOG_REPO). */
-export const CHANGELOG_REPO = "colinhacks/frizz"
-
 /**
  * One heading level down, outside code fences: the notes' `## Fixed` sections sit under the release's own
  * header in the sheet, and drawn as h2 (bordered, larger) they outweighed it.
@@ -68,7 +65,7 @@ export function pendingSummaries(entries: readonly ChangelogEntry[], from: strin
   return entries
     .filter((entry) => entry.package === "server" && entry.summary)
     .filter((entry) => compareVersions(entry.version, from) === 1 && (compareVersions(entry.version, to) ?? 1) <= 0)
-    .map((entry) => ({ version: entry.version, summary: entry.summary! }))
+    .map((entry) => ({ version: entry.version, summary: plainSummary(entry.summary!) }))
 }
 
 /**
@@ -110,7 +107,8 @@ export function neighbors(entries: readonly ChangelogEntry[], entry: ChangelogEn
   return { newer: own[at - 1], older: own[at + 1] }
 }
 
-/** A summary as one line of plain text, for the list's preview: no code ticks, emphasis or link targets. */
+/** A summary as one line of plain text, for the list's preview and the update popover, both of which draw it
+ *  as text: no code ticks, emphasis or link targets. 0.15.67's "a `?` sheet" showed its backticks. */
 export function plainSummary(md: string): string {
   return md
     .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1")

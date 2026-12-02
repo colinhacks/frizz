@@ -133,8 +133,9 @@ export function CommandPalette() {
               <span className="min-w-0 flex-1 truncate">Settings</span>
               <PaletteHint keys={shortcutHint("settings", keys)} />
             </Item>
+            {/* The megaphone's ink sits low in its box: lifted 0.25px, it reads with its neighbors (+0.13px). */}
             <Item value="changelog release notes what's new updates version" onSelect={() => run(() => pushChangelogDrawer())}>
-              <ActionIcon><Megaphone size={14} /></ActionIcon>
+              <ActionIcon><Megaphone size={14} className="-translate-y-[0.25px]" /></ActionIcon>
               <span className="min-w-0 flex-1 truncate">Changelog</span>
             </Item>
             <Item value="keyboard shortcuts keys help hotkeys" onSelect={() => run(() => (store.showShortcuts = true))}>

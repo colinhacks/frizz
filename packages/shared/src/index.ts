@@ -98,6 +98,10 @@ export const CodexModel = z.object({
 })
 export type CodexModel = z.infer<typeof CodexModel>
 
+// The repository Frizz's release notes are published in: what the server reads them from, and what a bare
+// `#123` in them links to on the board. Fixed, so no caller of the `changelog` query can name another.
+export const CHANGELOG_REPO = "colinhacks/frizz"
+
 // One published release of Frizz, read from the project's GitHub releases (server/src/changelog.ts).
 // `package` says which of the two npm packages it is: the server, which the Update button installs, or
 // the `npx frizz` command, which only a restart from the terminal replaces. `body` is the release notes

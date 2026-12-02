@@ -36,6 +36,8 @@ test("pendingSummaries lists the server releases an update spans, newest first, 
   assert.deepEqual(pendingSummaries(entries, "0.15.68", "0.15.69"), [{ version: "0.15.69", summary: "Sixty-nine." }])
   assert.deepEqual(pendingSummaries(entries, "0.15.68", "0.15.70").map((n) => n.version), ["0.15.70", "0.15.69"])
   assert.deepEqual(pendingSummaries(entries, undefined, "0.15.70"), [])
+  // The popover draws each line as text, so it gets the plain one the list previews.
+  assert.deepEqual(pendingSummaries([entry("server", "0.15.69", "Shortcuts get a `?` sheet.")], "0.15.68", "0.15.69"), [{ version: "0.15.69", summary: "Shortcuts get a ? sheet." }])
 })
 
 test("demoteHeadings moves every heading one level down, outside code fences only", () => {
