@@ -16,8 +16,9 @@ const steps = (view: BootView) => view.steps.map((step) => `${step.key}:${step.s
 
 test("a download watched before the restart leads the card, with how long it took", () => {
   let seen = sightPrepare(null, prepareView("Getting 0.5.0 ready", 10_000), 100_000)
-  // A later answer that implies a later start is a slow answer: the earliest start holds.
-  seen = sightPrepare(seen, prepareView("Getting 0.5.0 ready", 200_000), 300_500)
+  // Three minutes later (a phone that left Safari polls nothing), an answer half a second slow implies a
+  // slightly later start: the earliest start holds.
+  seen = sightPrepare(seen, prepareView("Getting 0.5.0 ready", 210_000), 300_500)
   assert.equal(seen.startedAt, 90_000)
   const record = startRestartRecord({ now: 342_000, update: false, version: "0.4.2", updateVersion: "0.5.0", prepare: seen })
   assert.deepEqual(record, { startedAt: 342_000, kind: "update", from: "0.4.2", to: "0.5.0", prepared: { build: false, ms: 252_000 } })
@@ -29,6 +30,19 @@ test("a download watched before the restart leads the card, with how long it too
     "stop:live:Stopping the server",
     "start:todo:Starting the server",
   ])
+})
+
+test("a download retried after a pause, or retargeted, starts its own count", () => {
+  const first = sightPrepare(null, prepareView("Getting 0.5.0 ready", 30_000), 100_000)
+  // Abandoned, then started again ten minutes later: the lead row counts the second attempt only.
+  const retried = sightPrepare(first, prepareView("Getting 0.5.0 ready", 5_000), 700_000)
+  assert.equal(retried.startedAt, 695_000)
+  // Moved on to a newer version between two polls: a new download, a new start.
+  const retargeted = sightPrepare(first, prepareView("Getting 0.5.1 ready", 2_000), 101_000)
+  assert.equal(retargeted.startedAt, 99_000)
+  assert.equal(retargeted.version, "0.5.1")
+  // The same download seen again a poll later keeps its earliest start.
+  assert.equal(sightPrepare(first, prepareView("Getting 0.5.0 ready", 30_500), 101_000).startedAt, 70_000)
 })
 
 test("frizz-dev's source build reads as built, named by its commit", () => {

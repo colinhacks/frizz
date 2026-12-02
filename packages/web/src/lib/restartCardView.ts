@@ -39,19 +39,29 @@ export interface PrepareSighting {
 /** A download last seen longer ago than this before the restart is some other update, not this one's. */
 export const PREPARE_SIGHTING_MS = 60_000
 
+/** A later implied start than this is a new attempt, not a slow answer about the old one. */
+const SAME_DOWNLOAD_TOLERANCE_MS = 5_000
+
 /** The prepare view's own words say which it is: "Building …" for frizz-dev's source build. */
 export function sightPrepare(held: PrepareSighting | null, view: BootView, now: number): PrepareSighting {
   const startedAt = now - view.elapsedMs
   const build = view.title.startsWith("Building")
   // "Getting 0.5.0 ready" / "Building a1b2c3d"; the versionless spellings name "the update".
   const named = /^(?:Getting (.+) ready|Building (.+))$/u.exec(view.title)
-  const version = named?.[1] ?? named?.[2]
+  const raw = named?.[1] ?? named?.[2]
+  const version = raw && raw !== "the update" ? raw : undefined
+  // The same download as the one held, or a new one? A download abandoned and retried, or retargeted to a
+  // newer version, starts its own count, or the lead row would read "Downloaded 0.5.1 · 14m 30s" with the
+  // idle gap inside it (pullfrog on #164). The launcher's elapsed reading tells them apart: a retry starts it
+  // again, so its implied start moves minutes later, while a late answer moves it by its round trip. How long
+  // ago the page last looked does not: a phone that left Safari stops polling while the download runs on.
+  const same = held !== null && held.build === build && held.version === version && startedAt - held.startedAt <= SAME_DOWNLOAD_TOLERANCE_MS
   // The earliest start wins, as BootProgress.tsx anchorStart reasons: an answer can arrive late, never early.
   return {
-    startedAt: held && held.build === build ? Math.min(held.startedAt, startedAt) : startedAt,
+    startedAt: same ? Math.min(held.startedAt, startedAt) : startedAt,
     seenAt: now,
     build,
-    ...(version && version !== "the update" ? { version } : {}),
+    ...(version ? { version } : {}),
   }
 }
 
