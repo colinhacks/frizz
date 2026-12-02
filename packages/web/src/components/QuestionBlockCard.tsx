@@ -5,28 +5,29 @@
 //   2. a NATIVE AskUserQuestion tool call from the Claude session broker, whose interaction record is
 //      converted to the same model by lib/interactionQuestion.ts.
 //
-// They share a data model, which is why they can share a component: a question, lettered options each
-// with a one-line trade-off, an optional "select several" mode, and a free-text row at the bottom. The
+// They share a data model, which is why they can share a component: a question, options each with a
+// one-line trade-off, an optional "select several" mode, and a free-text row at the bottom. The
 // tool call's `multiSelect` IS the fence's `multi` tag; its `options[].label/description` ARE the
 // fence's option lines. Anything that reads as a difference between them is a bug in a producer, not a
 // reason for a second card (maintainer 2026-07-27: "Ideally, they could share a component").
 //
-// THE BODY IS ITS OWN COMPONENT (QuestionBody), so a card can hold more than one question. A registered
-// question's follow-ups draw INSIDE their parent's card, on the same left edge, and several questions a
-// rest asked together share one card in numbered sections (RegisteredQuestionCards). Follow-ups were
-// separate cards behind an indented rule until 2026-12-02, which read as stitched together and was the
-// part the reviewer called ugly ("I don't like the nesting").
+// THE BODY IS ITS OWN COMPONENT (QuestionBody), so a registered question's follow-ups draw INSIDE their
+// parent's card, indented behind a rule, rather than as cards nested in it (RegisteredQuestionCards).
+// Every question keeps a card of its own: a card holding several, numbered, was tried on
+// colinhacks/frizz#172 and dropped (maintainer 2026-12-02: "we want to let the agent interleave their
+// questions"), and so were lettered keys no keypress picks ("looks like key presses are not actually
+// used to select answers").
 //
 // It lives in its own module rather than in ChatView so BOTH producers can reach it: the interaction
 // surface (InteractionCards.tsx) is imported BY ChatView, so a question card defined inside ChatView
 // could only have been shared through a module cycle.
 import { Fragment, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { AlertTriangle, Check, ChevronRight, CircleHelp, KeyRound, ListChecks, ListPlus, PencilLine, Star } from "lucide-react"
+import { AlertTriangle, Check, ChevronRight, CircleHelp, KeyRound, ListChecks, Star } from "lucide-react"
 import { SECRET_ANSWER_MASK } from "@frizz/shared"
 import { useInlineMarkdownHtml, useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { armEnterAfterPick } from "../lib/pickEnter.ts"
-import { optionLetter, parseQuestionBlock, splitOptionId, type BlockAnswer, type ParsedQuestion, type QuestionKind } from "../lib/questionBlocks.ts"
+import { parseQuestionBlock, splitOptionId, splitOptionTrade, type BlockAnswer, type ParsedQuestion, type QuestionKind } from "../lib/questionBlocks.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
@@ -69,8 +70,8 @@ export function hiddenOptionCount(q: ParsedQuestion, settled: SettledAnswer): nu
 // A ```question block, set off from the surrounding prose: the shared card chrome with a muted kind line
 // (NOT yellow — that's the focus motif). A `danger` block (the destructive gate — force-merge, deletion,
 // rollback) layers the app's red risk language onto the kind line. The context renders as markdown; the
-// options render as ONE bordered list of rows, each lettered in a key, with the free-text row as its last
-// row. When `interactive` is present (the live message), rows are clickable; otherwise everything is
+// options render as ONE bordered list of rows, each led by a radio or a checkbox mark, with the free-text
+// row as its last row. When `interactive` is present (the live message), rows are clickable; otherwise everything is
 // read-only. EVERY kind stages its answer the same way — pick and/or type, then Send answers. Nothing in
 // a question card sends on a single click (maintainer 2026-07-26).
 //
@@ -115,7 +116,7 @@ export function QuestionBlockCard({
   )
   const [showAll, setShowAll] = useState(false)
   // An ANSWERED card is headed as the record it now is, "Answered" with a check, like a registered
-  // question's (RegisteredQuestionCards AnsweredCard); one settled with no answer keeps its kind.
+  // question's (RegisteredQuestionCards SettledQuestionCard); one settled with no answer keeps its kind.
   const answered = settled !== undefined && (settled.chosenIdxs.length > 0 || !!settled.text?.trim())
   const kind = answered ? { icon: Check, label: "Answered" } : questionKindOf(parsed)
   const kindLabel = label ?? kind.label
@@ -130,7 +131,9 @@ export function QuestionBlockCard({
       kind={kindLabel}
       label={null}
       aside={aside}
-      {...(settled ? { "data-question-settled": "" } : {})}
+      data-question-card=""
+      // A card holding an answer says so, as the registered one does (SettledQuestionCard).
+      {...(answered ? { "data-question-settled": "" } : {})}
     >
       <QuestionBody question={parsed} interactive={interactive} settled={settled} pending={pending} showAll={showAll} groupLabel={kindLabel} />
       {hidden > 0 && <OtherOptionsToggle count={hidden} open={showAll} onToggle={() => setShowAll((v) => !v)} />}
@@ -157,15 +160,12 @@ export function OtherOptionsToggle({ count, open, onToggle }: { count: number; o
 }
 
 /** ONE question's ask and its options, inside whatever card holds it. A card of one question draws one;
- *  a registered question draws one per live node of its tree, and a merged card one per section. */
+ *  a registered question draws one per live node of its tree, its follow-ups indented under the root. */
 export function QuestionBody({
   question: parsed,
   interactive,
   settled,
   pending,
-  number,
-  aside,
-  indent = false,
   showAll = false,
   groupLabel,
 }: {
@@ -173,14 +173,6 @@ export function QuestionBody({
   interactive?: BlockInteractive
   settled?: SettledAnswer
   pending?: boolean
-  /** The question's place in a card of several, drawn as a hanging numeral. Absent on a card of one and
-   *  on a FOLLOW-UP, which belongs to the numbered question above it and takes no number of its own. */
-  number?: number
-  /** A control at the right of the question's first line (a merged card's per-question ×). */
-  aside?: ReactNode
-  /** A follow-up inside a NUMBERED section: its ask starts on the numbered ask's text edge, not under
-   *  the numeral. The options still run the card's full width, as every question's do. */
-  indent?: boolean
   /** A settled body draws its unpicked options too, dimmed, where they were (OtherOptionsToggle). */
   showAll?: boolean
   /** Names the options group when the question has no text of its own to name it by. */
@@ -220,35 +212,29 @@ export function QuestionBody({
   // answers"). An ask that ended unanswered keeps every option, dimmed, under its "Not answered".
   const shown = (i: number) => !answered || showAll || settled!.chosenIdxs.includes(i)
   const textRow = interactive && !interactive.optionsOnly
+  // The free-text row wears a mark only beside options: alone, a question asks for words, and a mark
+  // would offer a choice there is none of.
+  const textGrid = parsed.options.length > 0 ? ROW_GRID : "block"
+  const textMark = (state: MarkState) => parsed.options.length > 0 && <OptionMark multi={isMulti} state={state} dashed />
   const hasRows = parsed.options.some((_, i) => shown(i)) || textRow || pending || (answered && settled!.text)
 
   return (
     <div data-question-body className="min-w-0">
-      <div className="flex min-w-0 items-start gap-2.5">
-        {number !== undefined && (
-          <span aria-hidden data-question-number className="flex size-5 shrink-0 items-center justify-center rounded-full border border-border-strong text-[11px] font-semibold tabular-nums leading-none text-muted">
-            {number}
-          </span>
-        )}
-        <div className={`min-w-0 flex-1 ${indent ? "pl-[30px]" : ""}`}>
-          {/* FULL-strength while it asks, against the card's stepped-down description color: this body is
-              not a description of the kind line, it IS the ask. Answered, the ask steps back to muted and
-              the pick under it is the loudest thing on the card. The color rides a WRAPPER because
-              `.card-md .md-body` inherits color by design (and outranks a utility on the element). */}
-          {html && (
-            <div id={questionId} data-question-text className={answered ? "text-muted" : "font-medium text-fg"}>
-              <LinkedHtml className="md-body" html={html} />
-            </div>
-          )}
-          {/* Kept once answered: in a fence-asked thread the card is the only place the context is drawn. */}
-          {parsed.detailMd && (
-            <div data-question-context className={html ? "mt-[13px]" : undefined}>
-              <LinkedHtml className="md-body" html={detailHtml} />
-            </div>
-          )}
+      {/* FULL-strength while it asks, against the card's stepped-down description color: this body is not
+          a description of the kind line, it IS the ask. Answered, the ask steps back to muted and the pick
+          under it is the loudest thing on the card. The color rides a WRAPPER because `.card-md .md-body`
+          inherits color by design (and outranks a utility on the element). */}
+      {html && (
+        <div id={questionId} data-question-text className={answered ? "text-muted" : "font-medium text-fg"}>
+          <LinkedHtml className="md-body" html={html} />
         </div>
-        {aside && <span className="flex shrink-0 items-center">{aside}</span>}
-      </div>
+      )}
+      {/* Kept once answered: in a fence-asked thread the card is the only place the context is drawn. */}
+      {parsed.detailMd && (
+        <div data-question-context className={html ? "mt-[13px]" : undefined}>
+          <LinkedHtml className="md-body" html={detailHtml} />
+        </div>
+      )}
       {hasRows && (
         <div
           ref={gridRef}
@@ -271,11 +257,9 @@ export function QuestionBody({
           role="group"
           aria-labelledby={html ? questionId : undefined}
           aria-label={html ? undefined : groupLabel}
-          // ANSWERED, the list loses its box: the record is the picks themselves, key and label, and a box
-          // around one line read as a control still waiting.
-          className={answered
-            ? "mt-2 flex flex-col gap-1.5 outline-none"
-            : "mt-3 flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-bg/40 outline-none"}
+          // ANSWERED, the picks keep the list they were picked from, marked, rather than turning into plain
+          // lines (maintainer 2026-12-02: "Why the fuck would we render it as plain text?").
+          className="mt-3 flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-bg/40 outline-none"
         >
           {parsed.options.map((opt, i) => shown(i) && (
             <Fragment key={i}>
@@ -284,12 +268,11 @@ export function QuestionBody({
               {parsed.optionHeadings?.[i] && <OptionHeading md={parsed.optionHeadings[i]!} />}
               <OptionRow
                 label={opt}
-                index={i}
                 // The option's BODY — a multi-line trade-off, the diff, the message that would actually be
                 // posted — rendered INSIDE the row, ALWAYS (maintainer 2026-09-01: "you should just be
                 // rendering it as part of the answer before I click on it").
                 bodyMd={parsed.optionBodies?.[i]}
-                opens={parsed.optionFollowUps?.[i] ?? 0}
+                name={parsed.optionNames?.[i]}
                 multi={isMulti}
                 recommended={recIdxs.includes(i)}
                 recTitle={recIdxs[0] === i ? parsed.recommendedNote : undefined}
@@ -298,7 +281,6 @@ export function QuestionBody({
                 selected={isMulti ? chosenSet.includes(i) : chosen === i}
                 picked={settled?.chosenIdxs.includes(i) ?? false}
                 dimmed={answered && !settled!.chosenIdxs.includes(i)}
-                record={answered}
                 disabled={!interactive}
                 onClick={(clicks) => {
                   if (!interactive) return
@@ -312,24 +294,22 @@ export function QuestionBody({
                   // the note box focused is the exception: picks and a note coexist there, so the caret
                   // stays put. For SINGLE this also blurs the free-text box (its mousedown is prevented).
                   if (isMulti && taRef.current && document.activeElement === taRef.current) return
-                  gridRef.current?.focus()
+                  gridRef.current?.focus({ preventScroll: true })
                 }}
               />
             </Fragment>
           ))}
-          {/* The free-text answer IS the final option: the last row of the same list, with a pencil in
-              the key where a letter would be, and an auto-growing textarea rather than a one-line input so
-              a long "something else…" answer stays fully visible. */}
+          {/* The free-text answer IS the final option: the last row of the same list, its mark dashed (the
+              phone sheet's free-text row, RegisteredAnswerSheet's Mark), and an auto-growing textarea rather
+              than a one-line input so a long "something else…" answer stays fully visible. */}
           {interactive && textRow && (
             <div
               data-question-text-row
-              className={`relative grid grid-cols-[20px_minmax(0,1fr)] items-start gap-x-2.5 px-3 py-2.5 transition-colors ${
+              className={`relative ${textGrid} px-3 py-2.5 transition-colors ${
                 freetext.trim() && (isMulti || chosen === null) ? "bg-selection" : "focus-within:bg-hover"
               }`}
             >
-              <OptionKey state={freetext.trim() && (isMulti || chosen === null) ? "selected" : "live"} dashed>
-                <PencilLine size={11} strokeWidth={2.2} />
-              </OptionKey>
+              {textMark(freetext.trim() && (isMulti || chosen === null) ? "selected" : "live")}
               {parsed.secret ? (
                 // A SECRET IS A PASSWORD FIELD, not a masked textarea: `type="password"` is what tells a
                 // phone keyboard to stop predicting and learning what is typed, and a password manager to
@@ -379,7 +359,7 @@ export function QuestionBody({
                     e.stopPropagation()
                     if (e.key === "Escape") {
                       e.preventDefault()
-                      gridRef.current?.focus()
+                      gridRef.current?.focus({ preventScroll: true })
                       return
                     }
                     // Enter (or ⌘/Ctrl-Enter) sends the staged answers; Shift/Option-Enter write a newline.
@@ -399,26 +379,22 @@ export function QuestionBody({
               )}
             </div>
           )}
-          {/* THE SAME ROW BEFORE IT CAN BE TYPED IN (`pending`): the key and the placeholder, at the
+          {/* THE SAME ROW BEFORE IT CAN BE TYPED IN (`pending`): the mark and the placeholder, at the
               textarea's own line height, so the card does not move when it becomes answerable. */}
           {!interactive && pending && (
-            <div data-question-pending-text aria-hidden className="grid grid-cols-[20px_minmax(0,1fr)] items-start gap-x-2.5 px-3 py-2.5">
-              <OptionKey state="idle" dashed>
-                <PencilLine size={11} strokeWidth={2.2} />
-              </OptionKey>
-              <span className="truncate text-[13px] leading-5 text-muted-80">
+            <div data-question-pending-text aria-hidden className={`${textGrid} px-3 py-2.5`}>
+              {textMark("idle")}
+              <span className="block truncate text-[13px] leading-5 text-muted-80">
                 {parsed.secret ? "Paste the value…" : isMulti ? "Add a note…" : parsed.options.length ? "Something else…" : "Type your answer…"}
               </span>
             </div>
           )}
-          {/* The SETTLED answer's own words, when it named no option or added a note: the last row, with
-              the pencil where a letter would be. A secret draws the mask, never the delivery note. */}
+          {/* The SETTLED answer's own words, when it named no option or added a note: the last row, its mark
+              dashed like the free-text row it was typed in. A secret draws the mask, never the delivery note. */}
           {answered && settled!.text && (
-            <div data-question-settled-text className="grid grid-cols-[20px_minmax(0,1fr)] items-start gap-x-2.5">
-              <OptionKey state="picked">
-                <PencilLine size={11} strokeWidth={2.2} />
-              </OptionKey>
-              <span className="min-w-0 whitespace-pre-wrap text-[13px] leading-5 text-fg [overflow-wrap:anywhere]">
+            <div data-question-settled-text className={`${textGrid} px-3 py-2.5`}>
+              {textMark("picked")}
+              <span className="block min-w-0 whitespace-pre-wrap text-[13px] leading-5 text-fg [overflow-wrap:anywhere]">
                 {parsed.secret ? SECRET_ANSWER_MASK : settled!.text}
               </span>
             </div>
@@ -459,19 +435,12 @@ function OptionHeading({ md }: { md: string }) {
   )
 }
 
-/** "B. Postgres — one more service to run" → the label and its trade-off. A one-line trade-off rides the
- *  option line after an em dash in every producer's grammar (the fence convention, a registered option's
- *  `description`, a native ask's description), so the row splits it back out at the FIRST em dash and
- *  draws it on its own line, in a quieter tone, under the label. */
-export function splitOptionTrade(text: string): { label: string; trade?: string } {
-  const at = text.indexOf(" — ")
-  if (at <= 0) return { label: text }
-  const trade = text.slice(at + 3).trim()
-  return trade ? { label: text.slice(0, at), trade } : { label: text.slice(0, at) }
-}
+// Every row of the options list: the mark's 16px column, then the label, on one left edge.
+const ROW_GRID = "grid grid-cols-[16px_minmax(0,1fr)] items-start gap-x-2.5"
 
-// A single answer choice: one row of the options list. Its key (the letter) fills with the accent while
-// it is the staged answer, and with a quiet neutral once it is the recorded one.
+// A single answer choice: one row of the options list, led by its mark (a radio, or a checkbox on a
+// `multi`), which fills with the accent while the row is the staged answer and with a quiet neutral once
+// it is the recorded one.
 //
 // THE HIT AREA IS A STRETCHED, EMPTY BUTTON LAID OVER THE ROW — not a button wrapped around the text.
 // The option text is worker-authored markdown, and it carries the same live things a paragraph does: a
@@ -483,25 +452,22 @@ export function splitOptionTrade(text: string): { label: string; trade?: string 
 // on any other pixel of the row picks the option.
 function OptionRow({
   label,
-  index,
   bodyMd,
-  opens,
+  name,
   selected,
   picked,
   dimmed,
   disabled,
-  multi,
+  multi = false,
   recommended,
   recTitle,
-  record = false,
   onClick,
 }: {
   /** The option line as the producer wrote it, identifier and trade-off included ("B. SQLite — …"). */
   label: string
-  index: number
   bodyMd?: string
-  /** How many follow-ups picking this option opens. */
-  opens: number
+  /** The option's own label, when the producer knows it (see splitOptionTrade). */
+  name?: string
   selected: boolean
   /** The recorded answer of a SETTLED ask named this option. */
   picked: boolean
@@ -511,24 +477,17 @@ function OptionRow({
   multi?: boolean
   recommended?: boolean
   recTitle?: string
-  /** A row of an ANSWERED card: key and label alone, with no padding, trade-off or body. The record says
-   *  what was picked; why it was worth picking was the question's business. */
-  record?: boolean
   /** `clicks` is the click's `detail`: 2 for the second click of a double-click, 0 from the keyboard. */
   onClick: (clicks: number) => void
 }) {
-  // The identifier comes OFF the label line and goes into the key. It is the label's OWN identifier
-  // whenever it has one — else the option's position, lettered.
-  const split = splitOptionId(label)
-  const id = split.id ?? optionLetter(index).slice(0, -1)
-  const { label: name, trade } = splitOptionTrade(split.rest)
-  const labelHtml = useInlineMarkdownHtml(name)
+  // A producer's own identifier ("B.") comes off the label line and is not drawn: the mark leads the row.
+  const { label: labelText, trade } = splitOptionTrade(splitOptionId(label).rest, name)
+  const labelHtml = useInlineMarkdownHtml(labelText)
   const tradeHtml = useInlineMarkdownHtml(trade ?? "")
   const bodyHtml = useMarkdownHtml(bodyMd ?? "")
   const labelId = useId()
   const tradeId = useId()
   const live = !disabled
-  const described = trade && !record
   return (
     <div
       data-question-option
@@ -544,7 +503,7 @@ function OptionRow({
         if (window.getSelection()?.toString()) return
         onClick(e.detail)
       }}
-      className={`relative grid grid-cols-[20px_minmax(0,1fr)] items-start gap-x-2.5 ${record ? "" : "px-3 py-2.5"} transition-colors ${
+      className={`relative ${ROW_GRID} px-3 py-2.5 transition-colors ${
         selected ? "bg-selection" : live ? "hover:bg-hover" : ""
       } ${dimmed ? "opacity-55" : ""}`}
     >
@@ -552,32 +511,29 @@ function OptionRow({
         type="button"
         disabled={disabled}
         aria-labelledby={labelId}
-        aria-describedby={described ? tradeId : undefined}
+        aria-describedby={trade ? tradeId : undefined}
         // WHICH OPTION IS PICKED is said as well as drawn. A TOGGLE button, for a single choice as well
         // as a multi, and not `role="radio"`: picking the chosen option again lets it go, which a radio
         // cannot do, and a radio group promises arrow keys where these are reached by Tab.
         aria-pressed={selected || picked}
         onClick={(e) => onClick(e.detail)}
         onMouseDown={(e) => e.preventDefault()}
-        className="absolute inset-0 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-60"
+        // `inset-ring`, never `ring-inset`: the theme has a color named `inset`, so `ring-inset` also painted
+        // the ring in the card's own near-black (ui/SegmentedControl says the same).
+        className="absolute inset-0 outline-none focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
       />
-      <OptionKey state={selected ? "selected" : picked ? "picked" : live ? "live" : "idle"}>
-        {multi && (selected || picked) ? <Check size={12} strokeWidth={3} /> : id}
-      </OptionKey>
+      <OptionMark multi={multi} state={selected ? "selected" : picked ? "picked" : live ? "live" : "idle"} />
       <div className="min-w-0">
         {/* The label is the button's accessible name and the trade-off its description; the body is detail. */}
         <div id={labelId} className={`text-[13px] font-medium leading-5 ${live || picked ? "text-fg" : "text-fg/70"}`}>
           <LinkedHtml as="span" className="md-inline" html={labelHtml} />
-          {recommended && <RecommendedStar />}
+          {/* The worker's pick, while it is still a suggestion: once the row is picked or recorded the star
+              says nothing the mark does not (maintainer 2026-12-02: "Why does a star show up on the selected
+              thing? That's totally unnecessary"). */}
+          {recommended && !selected && !picked && <RecommendedStar />}
         </div>
-        {described && <div id={tradeId} className="mt-px"><LinkedHtml as="div" className="md-inline text-[12px] leading-[18px] text-muted" html={tradeHtml} /></div>}
-        {bodyMd !== undefined && !record && <LinkedHtml className="md-body mt-1.5 text-muted" html={bodyHtml} />}
-        {opens > 0 && !record && (
-          <div data-question-opens className="mt-1.5 flex items-center gap-1 text-[12px] leading-4 text-muted-70">
-            <ListPlus aria-hidden size={13} strokeWidth={2} className="-ml-px shrink-0" />
-            Asks {opens === 1 ? "1 more question" : `${opens} more questions`}
-          </div>
-        )}
+        {trade && <div id={tradeId} className="mt-px"><LinkedHtml as="div" className="md-inline text-[12px] leading-[18px] text-muted" html={tradeHtml} /></div>}
+        {bodyMd !== undefined && <LinkedHtml className="md-body mt-1.5 text-muted" html={bodyHtml} />}
       </div>
     </div>
   )
@@ -592,33 +548,41 @@ function OptionRow({
 export function RecommendedStar({ size = 11 }: { size?: number }) {
   return (
     <span data-recommended className="whitespace-nowrap">
-      {"⁠"}
-      <Star role="img" aria-label="Recommended" size={size} strokeWidth={0} fill="currentColor" className="recommended-star relative -top-[0.07em] ml-[5px] inline-block text-accent">
+      {"\u2060"}
+      <Star role="img" aria-label="Recommended" size={size} strokeWidth={0} fill="currentColor" className="relative -top-[0.07em] ml-[5px] inline-block text-accent">
         <title>Recommended</title>
       </Star>
     </span>
   )
 }
 
-// An option's key: its letter in a small rounded square, the shape a key on a keyboard has, set in the
-// row's first 20px column so every label in the list starts on one edge. Filled with the accent while it
-// is the staged answer (the awaiting-you motif), with a quiet neutral once it is the recorded one.
-type KeyState = "idle" | "live" | "selected" | "picked"
-function OptionKey({ state, dashed = false, children }: { state: KeyState; dashed?: boolean; children: ReactNode }) {
-  const tone = state === "selected"
-    ? "border-accent-fill bg-accent-fill text-on-accent"
-    : state === "picked"
-      ? "border-transparent bg-muted-15 text-fg"
-      : state === "live"
-        ? "border-border-strong text-muted"
-        : "border-border text-muted-70"
+// An option's mark, in the row's first 16px column so every label in the list starts on one edge: a
+// radio, or a checkbox on a `multi`, the shapes the phone's answer sheet draws (RegisteredAnswerSheet's
+// Mark), and DASHED on the free-text row. Filled with the accent while the row is the staged answer (the
+// awaiting-you motif), with the ink once it is the recorded one. No letter: nothing on the keyboard picks
+// an option, and a lettered key promised it did (colinhacks/frizz#172).
+type MarkState = "idle" | "live" | "selected" | "picked"
+function OptionMark({ multi, state, dashed = false }: { multi: boolean; state: MarkState; dashed?: boolean }) {
+  // Whole class names, never built from parts: Tailwind only generates the ones it can read in the source.
+  // The CONTROL tokens, not the card's border ones: light mode's border-strong (#cecece) left an empty ring
+  // barely there on white, where a control's edge wants the contrast of control-strong (#7d7d7d).
+  const ring =
+    state === "selected" ? (multi ? "border-accent-fill bg-accent-fill text-on-accent" : "border-accent-fill")
+    : state === "picked" ? (multi ? "border-fg bg-fg text-bg" : "border-fg")
+    : state === "live" ? "border-control-strong"
+    : "border-control-border"
+  const on = state === "selected" || state === "picked"
   return (
     <span
       aria-hidden
       data-option-key
-      className={`relative flex size-5 shrink-0 items-center justify-center rounded-[5px] border text-[11px] font-semibold leading-none tabular-nums transition-colors ${dashed && state !== "selected" && state !== "picked" ? "border-dashed" : ""} ${tone}`}
+      // `mt-0.5` centers the 16px mark on the 20px line; the label's cap band sits a little lower, and the
+      // mark read 0.25–0.44px high against it (sans 13px, dsf 2, 2026-12-02), so half a pixel more.
+      className={`mt-0.5 flex size-4 shrink-0 translate-y-[0.5px] items-center justify-center border-[1.5px] transition-colors ${multi ? "rounded-[4px]" : "rounded-full"} ${dashed && !on ? "border-dashed" : ""} ${ring}`}
     >
-      {children}
+      {on && (multi
+        ? <Check size={11} strokeWidth={3} />
+        : <span className={`size-2 rounded-full ${state === "selected" ? "bg-accent-fill" : "bg-fg"}`} />)}
     </span>
   )
 }

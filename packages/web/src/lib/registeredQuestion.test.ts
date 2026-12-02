@@ -285,7 +285,7 @@ test("a card a read-and-answer session can't answer: secret, danger, free text, 
   assert.equal(questionNeedsMachine(under({ question: "Name it", kind: "question" })), true)
 })
 
-test("each option says how many follow-ups picking it opens, and a tree with none carries no count", () => {
-  assert.deepEqual(toParsedQuestion(BRANCHED).question.optionFollowUps, [0, 1])
-  assert.equal("optionFollowUps" in toParsedQuestion(STORE).question, false)
+test("a registered option carries its own label, so the row splits its trade-off after it", () => {
+  const dashed: AskedQuestion = { question: "Ship?", kind: "question", options: [{ label: "Ship — then tag", description: "the gates are green" }, { label: "Hold" }] }
+  assert.deepEqual(toParsedQuestion(dashed).question.optionNames, ["Ship — then tag", "Hold"])
 })

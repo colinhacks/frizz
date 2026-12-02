@@ -113,7 +113,7 @@ import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ThreadLinks } from "./ThreadLinks.tsx"
 import { TRANSCRIPT_META_LABEL_CLASS, transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
 import { InteractionStack } from "./InteractionCards.tsx"
-import { answeredRow, ClosedQuestionCard, InvalidQuestionFence, mergeQuestionCards, RefusedQuestionCard, RefusedQuestionReference, RegisteredQuestionCard, RegisteredQuestionStack, SettledQuestionCard, SettledQuestionStack, UnregisteredQuestionCard, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
+import { answeredRow, ClosedQuestionCard, InvalidQuestionFence, RefusedQuestionCard, RefusedQuestionReference, RegisteredQuestionCard, RegisteredQuestionStack, SettledQuestionCard, SettledQuestionStack, UnregisteredQuestionCard, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
 // The shared card chrome and THE question card both live in their own modules now, so every
 // surface can render them without importing the thread view. QuestionBlockCard in particular is
 // shared with the native-AskUserQuestion path, which reaches it through InteractionCards.tsx —
@@ -4696,14 +4696,6 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // step put 22px under one frame and 14px under the identical frame two paragraphs down.
   const pictureEdges: PictureEdges[] = []
   const push = (node: ReactNode, edges: PictureEdges = NO_PICTURE) => {
-    // BACK-TO-BACK QUESTION FENCES ARE ONE CARD (RegisteredQuestionCards mergeQuestionCards): the worker
-    // wrote them under one paragraph, so they are asked together, and a numbered card says so where a
-    // stack of separate cards read as unrelated asks.
-    const merged = blocks.length > 0 ? mergeQuestionCards(blocks[blocks.length - 1], node) : null
-    if (merged) {
-      blocks[blocks.length - 1] = merged
-      return
-    }
     blocks.push(node)
     pictureEdges.push(edges)
   }

@@ -53,6 +53,7 @@ function questionFor(optionField: InteractionField | undefined, notesField: Inte
       // draws the identifier in each option's gutter, and an operator answering in the composer refers
       // to options by letter.
       options: options.map((option, index) => `${optionLetter(index)} ${option.label}`),
+      optionNames: options.map((option) => option.label),
       // A tool call has no notion of a recommended option — that is a frizz fence convention — so the
       // badge simply does not appear rather than being faked.
       recommendedIdxs: [],
@@ -129,6 +130,7 @@ export function settledAskView(q: AskQuestion, answer: string | null | undefined
       danger: false,
       contextMd: q.question,
       options: q.options.map((option, index) => `${optionLetter(index)} ${option.label}${option.description ? ` — ${option.description}` : ""}`),
+      optionNames: q.options.map((option) => option.label),
       recommendedIdxs: [],
     },
     chosenIdxs,

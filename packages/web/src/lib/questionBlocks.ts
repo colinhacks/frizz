@@ -409,12 +409,10 @@ export interface ParsedQuestion {
   // (lib/registeredQuestion.ts) carries these: a fence's options are one-liners by grammar, and a
   // native tool call has no such field. Absent for the other two producers, so the card is unchanged there.
   optionBodies?: (string | undefined)[]
-  // How many FOLLOW-UP questions picking each option opens, parallel to `options`. The row says so before
-  // it is picked ("Asks 2 more questions"), so a question that appears under a pick is never a surprise —
-  // the card draws a follow-up on the same left edge as its parent, with no rule or label tying it to the
-  // option (maintainer 2026-12-02: "it should be self-communicating from the design"). Only a REGISTERED
-  // question carries follow-ups, and only when one of its options has some.
-  optionFollowUps?: number[]
+  // Each option's OWN label, parallel to `options`, from a producer that knows it (a registered question, a
+  // native ask): the row splits the trade-off off after it rather than at the line's first em dash, so a
+  // label with a dash of its own stays whole (QuestionBlockCard splitOptionTrade). Absent for a fence.
+  optionNames?: string[]
   // Group headings INSIDE the option run, parallel to `options`: a worker who groups its choices
   // ("Thread / loom family:" over A–C, "Melee family:" over D–F) writes a prose line between them.
   // `optionHeadings[i]` is the prose that introduces option i (undefined for most). Present only when
@@ -693,4 +691,22 @@ export function composeBlockAnswer(block: ParsedQuestion, ans: BlockAnswer): str
     return joined || text
   }
   return ans.chosen != null ? block.options[ans.chosen] ?? "" : text
+}
+
+/** "B. Postgres — one more service to run" → the label and its trade-off. A one-line trade-off rides the
+ *  option line after an em dash in every producer's grammar (the fence convention, a registered option's
+ *  `description`, a native ask's description), so the row splits it back out and draws it on its own line,
+ *  in a quieter tone, under the label. A producer that knows the label (`name`: a registered or native
+ *  option) splits after it, so a label with an em dash of its own ("Ship — then tag") stays whole; a fence
+ *  written as prose splits at its FIRST em dash. */
+export function splitOptionTrade(text: string, name?: string): { label: string; trade?: string } {
+  if (name && text.startsWith(name)) {
+    const rest = text.slice(name.length)
+    if (!rest.trim()) return { label: name }
+    if (rest.startsWith(" — ")) return rest.slice(3).trim() ? { label: name, trade: rest.slice(3).trim() } : { label: name }
+  }
+  const at = text.indexOf(" — ")
+  if (at <= 0) return { label: text }
+  const trade = text.slice(at + 3).trim()
+  return trade ? { label: text.slice(0, at), trade } : { label: text.slice(0, at) }
 }

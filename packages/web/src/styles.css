@@ -1175,26 +1175,6 @@ a[href] {
   }
 }
 
-/* THE ANSWERED CARD A REPLY'S TAP BROUGHT INTO VIEW (AnswersCard): a ring in the accent that fades, so
-   the eye lands on the card the receipt meant once the scroll stops. Reduced motion keeps the ring and
-   drops the fade's movement: it simply shows, then goes. */
-@keyframes frizz-question-flash {
-  0%, 35% {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 70%, transparent);
-  }
-  100% {
-    box-shadow: 0 0 0 2px transparent;
-  }
-}
-[data-question-flash] {
-  animation: frizz-question-flash 1.5s ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-question-flash] {
-    animation-timing-function: steps(1, end);
-  }
-}
-
 /* THE TRANSCRIPT'S FLOATING CONTROLS COME AND GO (ui/PresenceFrame): "Jump to latest", and on a touch
    screen the Comment bar a selection raises and the pending-comments pill. A short rise and fade in, a
    quicker sink and fade out, so none of them pops in or out. Only the paint moves: none

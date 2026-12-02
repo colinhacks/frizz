@@ -65,7 +65,7 @@ export function toParsedQuestion(spec: AskedQuestion): { question: ParsedQuestio
       options: parts.map((p) => p.line),
       recommendedIdxs: options.flatMap((o, i) => (o.recommended ? [i] : [])),
       ...(parts.some((p) => p.body) ? { optionBodies: parts.map((p) => p.body) } : {}),
-      ...(options.some((o) => o.followUps?.length) ? { optionFollowUps: options.map((o) => o.followUps?.length ?? 0) } : {}),
+      optionNames: options.map((o) => o.label),
     },
     optionLabels: options.map((o) => o.label),
   }

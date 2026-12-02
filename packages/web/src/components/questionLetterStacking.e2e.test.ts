@@ -4,8 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 
-// A question's free-text row wears a key (its option letter laid over the box until 2026-12-02, a pencil
-// beside it since), and that key has to clear the box and nothing else. It carried `z-10` until 2026-11-06, the same z as the thread's sticky header and
+// A question's free-text row wears a mark (its option letter laid over the box until 2026-12-02, a dashed
+// radio or checkbox beside it since), and that mark has to clear the box and nothing else. It carried `z-10` until 2026-11-06, the same z as the thread's sticky header and
 // later in the DOM, so as the card scrolled, the one letter stayed lit across the header ("E." over
 // "Last active 5h ago"). Asked of a real browser, because paint order is the thing under test, on each of
 // the thread's three surfaces: the desktop board's one-thread pane (which replaced the queue card on
@@ -40,7 +40,7 @@ type Reading = { letter: string; onBox: boolean; underHeader: boolean; hit: stri
 async function read(surfaceSelector: string): Promise<Reading> {
   const surface = document.querySelector(surfaceSelector)
   const box = surface?.querySelector('textarea[data-surface="questionAnswer"]') as HTMLElement | null
-  // The row's key: a letter until 2026-12-02, laid over the box; a dashed pencil key beside it since.
+  // The row's mark: a letter until 2026-12-02, laid over the box; a dashed radio or checkbox beside it since.
   const letter = box?.closest("[data-question-text-row]")?.querySelector("[data-option-key]") as HTMLElement | null
   if (!surface || !box || !letter) throw new Error(`no free-text row in ${surfaceSelector}`)
   const header = (surface.querySelector("[data-thread-header]")
@@ -81,7 +81,7 @@ async function read(surfaceSelector: string): Promise<Reading> {
     }
     const hit = topAt(at)
     return {
-      letter: letter.querySelector("svg") ? "pencil" : letter.textContent ?? "",
+      letter: letter.classList.contains("border-dashed") ? "dashed" : letter.textContent ?? "",
       onBox,
       underHeader: !!hit && header.contains(hit),
       hit: hit ? `${hit.tagName.toLowerCase()}.${String(hit.className).split(" ").slice(0, 3).join(".")}` : "nothing",
@@ -134,8 +134,8 @@ test("a question's free-text letter sits over its box and under the thread's sti
       await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
       await page.mouse.wheel({ deltaY: 40 })
       const reading = await page.evaluate(read, selector)
-      assert.equal(reading.letter, "pencil", `${name}: the free-text row is keyed with the pencil`)
-      assert.ok(reading.onBox, `${name}: the key paints on top in its own place`)
+      assert.equal(reading.letter, "dashed", `${name}: the free-text row wears the dashed mark`)
+      assert.ok(reading.onBox, `${name}: the mark paints on top in its own place`)
       assert.ok(reading.underHeader, `${name}: the sticky header covers the letter scrolled under it, and ${reading.hit} was on top`)
     }
   } finally {

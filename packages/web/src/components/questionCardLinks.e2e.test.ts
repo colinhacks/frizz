@@ -108,9 +108,14 @@ test("references inside a question card are live, and clicking one does not pick
     ])
     assert.deepEqual(await chips(page), [])
 
-    // Plain text of the row — the "A." that opens it — picks A. Located by a Range on the option's
-    // first text node, not by the row's left edge: the option wraps, and at the row's vertical centre
-    // the left edge holds the SECOND line, which is where the #482 link starts.
+    // The recommended star is part of the row's hit area: it picks A. (It leaves the row once A is
+    // picked, so it is clicked first.)
+    await mouseClick(page, `${A} [data-recommended]`)
+    assert.deepEqual(await chips(page), [0])
+    assert.equal(await page.$eval(`${A} > button`, (b) => b.getAttribute("aria-pressed")), "true")
+    // …and so is the plain text of the row: the start of its label lets A go again. Located by a Range on
+    // the option's first text node, not by the row's left edge: the option wraps, and at the row's
+    // vertical centre the left edge holds the SECOND line, which is where the #482 link starts.
     const a0 = await page.$eval(`${A} .md-inline`, (n) => {
       const range = document.createRange()
       range.selectNodeContents(n.firstChild!)
@@ -118,10 +123,6 @@ test("references inside a question card are live, and clicking one does not pick
       return { x: r.left + 6, y: r.top + r.height / 2 }
     })
     await page.mouse.click(a0.x, a0.y)
-    assert.deepEqual(await chips(page), [0])
-    assert.equal(await page.$eval(`${A} > button`, (b) => b.getAttribute("aria-pressed")), "true")
-    // And the recommended star is part of the row's hit area too.
-    await mouseClick(page, `${A} [data-recommended]`)
     assert.deepEqual(await chips(page), [0, 0])
 
     // The row's button is what a keyboard reaches: named by the option's label, described by its trade-off.

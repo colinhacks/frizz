@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { splitQuestionBlocks, splitMessageQuestions, questionFenceIdsIn, followUpParentsIn, hasQuestionBlock, parseQuestionBlock, composeBlockAnswer, optionId, optionLetter, recommendedIndex, splitOptionId } from "./questionBlocks.ts"
+import { splitQuestionBlocks, splitMessageQuestions, questionFenceIdsIn, followUpParentsIn, hasQuestionBlock, parseQuestionBlock, composeBlockAnswer, optionId, optionLetter, recommendedIndex, splitOptionId, splitOptionTrade } from "./questionBlocks.ts"
 
 // ---- splitQuestionBlocks ----
 
@@ -857,4 +857,13 @@ test("an invalid question fence stays in the prose as its own run; a free-form o
   assert.deepEqual(splitMessageQuestions(freeForm, true), splitQuestionBlocks(freeForm))
   assert.equal(splitMessageQuestions(freeForm, true)[0].kind, "question")
   assert.deepEqual(splitMessageQuestions(noKind, false), splitQuestionBlocks(noKind))
+})
+
+test("an option line splits into its label and trade-off, after the label when the producer knows it", () => {
+  assert.deepEqual(splitOptionTrade("Postgres — one more service to run"), { label: "Postgres", trade: "one more service to run" })
+  assert.deepEqual(splitOptionTrade("Postgres"), { label: "Postgres" })
+  // A label with an em dash of its own: a fence splits at the first dash, a known label stays whole.
+  assert.deepEqual(splitOptionTrade("Ship — then tag — the gates are green"), { label: "Ship", trade: "then tag — the gates are green" })
+  assert.deepEqual(splitOptionTrade("Ship — then tag — the gates are green", "Ship — then tag"), { label: "Ship — then tag", trade: "the gates are green" })
+  assert.deepEqual(splitOptionTrade("Ship — then tag", "Ship — then tag"), { label: "Ship — then tag" })
 })
