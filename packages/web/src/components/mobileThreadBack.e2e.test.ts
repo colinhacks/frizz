@@ -45,8 +45,8 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
       await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), {}, boardPath)
       assert.ok(await page.$("[data-mobile-board]"))
     }
-    // The seed's open thread rests in the Queue, on the board's own address. (The done one is behind the
-    // Working tab's Done row, which opens it over `/status/archived`, a different entry under the drawer.)
+    // The seed's open thread rests in the Queue, on the board's own address. (The done one is in the Working
+    // tab's Done list, the board's address too, which the second test walks.)
     const openFromBoard = async () => {
       await page.click('[data-mobile-tab="queue"]')
       await page.waitForSelector('[data-mobile-thread-row="open-thread"]')
@@ -223,7 +223,10 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
   }
 })
 
-test("The Done list's ← pops to the Working tab, however the page was reached", { skip: !url, timeout: 120_000 }, async () => {
+// The Working tab's Done list is a segment of its switch, not a page of its own (`/status/archived` was, until
+// 2026-12-02): a thread opened from it comes back on it, Back writes nothing for the switch, and the old
+// address still lands there.
+test("a thread opened from the Working tab's Done list comes back on Done, however the page was reached", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -232,56 +235,52 @@ test("The Done list's ← pops to the Working tab, however the page was reached"
     page.on("pageerror", error => errors.push(String(error)))
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     const boardPath = new URL(url!).pathname
-    const allDonePath = `${boardPath}/status/archived`
     const entry = () => page.evaluate(() => (history.state as { idx?: number } | null)?.idx ?? -1)
-    const at = (path: string) => page.waitForFunction(path => location.pathname === path, {}, path)
-    const openAllDone = async () => {
-      await page.click('[data-mobile-tab="working"]')
-      await page.waitForSelector("[data-mobile-all-done]")
-      await page.click("[data-mobile-all-done]")
-      await at(allDonePath)
-      await page.waitForSelector("[data-mobile-status-back]")
+    const onDone = (how: string) => page.waitForFunction(path => location.pathname === path
+      && document.querySelector('[data-mobile-tab="working"]')?.getAttribute("aria-current") === "page"
+      && document.querySelector('[data-mobile-working-view="done"]')?.getAttribute("aria-checked") === "true"
+      && document.querySelector('[data-mobile-board-list="working:done"] [data-mobile-thread-row="done-thread"]') !== null, { timeout: 10_000 }, boardPath)
+      .catch(() => assert.fail(`${how}: not on the board's Working tab with Done picked`))
+    const openDoneThread = async () => {
+      await page.$eval('[data-mobile-thread-row="done-thread"]', el => el.scrollIntoView({ block: "center" }))
+      await page.click('[data-mobile-thread-row="done-thread"]')
+      await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
     }
-    /** ← must land on the board with Working lit, on the history entry the board already had. */
     const back = async (idx: number, how: string) => {
-      await page.click("[data-mobile-status-back]")
-      await at(boardPath)
-      await page.waitForSelector('[data-mobile-tab="working"][aria-current=page]', { timeout: 5_000 })
-        .catch(() => assert.fail(`${how}: ← did not land on Working`))
+      await page.click("[data-mobile-thread-back]")
+      await page.waitForFunction(() => location.search === "" && !document.querySelector("[data-mobile-thread-back]"))
+      await onDone(how)
       assert.equal(await entry(), idx, `${how}: the entry ← landed on`)
     }
 
     await page.goto(url!, { waitUntil: "networkidle2" })
-    await openAllDone()
-    await back(0, "opened from the board")
+    await page.click('[data-mobile-tab="working"]')
+    await page.click('[data-mobile-working-view="done"]')
+    await onDone("picked from the switch")
+    assert.equal(await entry(), 0, "the switch writes no history entry")
 
-    // The Done row is the board's one way to a finished thread: that thread's ← pops to the Done list,
-    // and the list's ← then pops to the board.
-    await openAllDone()
-    await page.click('[data-mobile-thread-row="done-thread"]')
-    await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
-    await page.click("[data-mobile-thread-back]")
-    await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), {}, allDonePath)
-    assert.equal(await entry(), 1, "a done thread's ← popped to the Done list")
-    await page.waitForSelector("[data-mobile-status-back]", { visible: true })
-    await back(0, "a done thread opened from the Done list")
+    // ← from the thread pops to the board's own entry, Done still picked.
+    await openDoneThread()
+    await back(0, "a done thread's ←")
 
-    await openAllDone()
+    // A reload under the thread mounts a new board, which finds Done in the entry's memory.
+    await openDoneThread()
     await page.reload({ waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-mobile-status-back]")
-    await back(0, "after a reload")
+    await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
+    await back(0, "← after a reload on the thread")
 
-    await openAllDone()
-    await page.goBack()
-    await at(boardPath)
-    await page.click('[data-mobile-tab="queue"]')
-    await page.goForward()
-    await page.waitForSelector("[data-mobile-status-back]")
-    await back(0, "reached by Forward, from another tab")
+    // A reload of the board keeps Done; picking another list and reloading keeps that one.
+    await page.reload({ waitUntil: "networkidle2" })
+    await onDone("a reload of the board")
+    await page.click('[data-mobile-working-view="running"]')
+    await page.reload({ waitUntil: "networkidle2" })
+    await page.waitForFunction(() => document.querySelector('[data-mobile-working-view="running"]')?.getAttribute("aria-checked") === "true", { timeout: 10_000 })
+      .catch(() => assert.fail("a reload after picking Running did not keep Running"))
 
+    // The old Done address: a cold link lands on Working with Done picked, and the address is the board's.
     await page.goto(`${url}/status/archived`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-mobile-status-back]")
-    await back(0, "a cold link")
+    await onDone("a cold link to /status/archived")
+    assert.equal(await page.$("[data-mobile-status-back]"), null, "no ← in the header: Done is not a page")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
