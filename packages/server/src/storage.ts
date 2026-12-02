@@ -555,6 +555,18 @@ export interface ThreadLinkRow {
   created_at: number
 }
 
+/** A thread this one steered with `frizzctl steer` (2026-12-01), and whether it has steered back since.
+ *  While `replied_at` is null (or older than `sent_at`) the steered thread counts as live for a `threads:`
+ *  line in this thread's ```awaiting fence (child-threads.ts awaitedThreads). `to_project` is the target's
+ *  project URL slug, this project's own included. */
+export interface ThreadSteerRow {
+  thread_slug: string
+  to_project: string
+  to_slug: string
+  sent_at: number
+  replied_at: number | null
+}
+
 /** A checkout a thread registered as its own (`frizzctl worktree register`). `path` is canonical. */
 export interface ThreadWorktreeRow {
   id: string
@@ -1032,6 +1044,14 @@ export interface Storage {
   /** Persist only AFTER the broker accepts delivery. Idempotent by delivery id. */
   recordSubAgentSteer(row: { slug: string; subAgentId: string; deliveryId: string; message: string; sentAtMs: number }): void
   listSubAgentSteers(slug: string, subAgentId: string): SubAgentSteerRow[]
+  // ---- STEERS AWAITING A REPLY (`threads:` on a thread this one steered) ---------------------------
+  /** `slug` steered `toSlug` in `toProject`: a fresh wait for its reply, replacing any earlier one. */
+  recordThreadSteer(steer: { slug: string; toProject: string; toSlug: string; sentAtMs: number }): void
+  /** `fromSlug` in `fromProject` steered `slug`: the reply to every steer of `slug`'s to it sent before then. */
+  recordThreadSteerReply(reply: { slug: string; fromProject: string; fromSlug: string; atMs: number }): boolean
+  listThreadSteers(slug: string): ThreadSteerRow[]
+  /** Every thread's steers in one read, for the board's build. */
+  threadSteersBySlug(): ReadonlyMap<string, readonly ThreadSteerRow[]>
   // ---- THE BUILT-IN SIGN-OFF NUDGE ----------------------------------------------------------------
   // Count one delivered nudge against this thread. It only ever INCREMENTS — the count is cleared by
   // `resetSignoffNudges` when the thread signs off, and by nothing else. It used to reset whenever a
@@ -1602,13 +1622,24 @@ export const STORAGE_SCHEMA = `
     );
     CREATE INDEX IF NOT EXISTS subagent_steer_timeline
       ON subagent_steer(project_id, thread_slug, subagent_id, sent_at);
+    -- A thread's steers to other threads, and whether each has steered back (2026-12-01, ThreadSteerRow).
+    -- One row per target: a newer steer to the same thread starts a new wait.
+    CREATE TABLE IF NOT EXISTS thread_steer (
+      project_id  TEXT NOT NULL,
+      thread_slug TEXT NOT NULL,
+      to_project  TEXT NOT NULL,
+      to_slug     TEXT NOT NULL,
+      sent_at     INTEGER NOT NULL,
+      replied_at  INTEGER,
+      PRIMARY KEY (project_id, thread_slug, to_project, to_slug)
+    );
 `
 
 /** Every table this module owns, for the importer and the project purge. */
 export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
-  "command_watch", "thread_human_todo", "thread_worktree",
+  "command_watch", "thread_human_todo", "thread_worktree", "thread_steer",
 ] as const
 
 /** Idempotent; run by every createStorage and by frizz-db.ts before an import. */
@@ -2480,6 +2511,23 @@ export function createStorage(source: string | Database, projectId: string): Sto
       project_id, thread_slug, subagent_id, delivery_id, message, sent_at
     ) VALUES (@project_id, @slug, @subAgentId, @deliveryId, @message, @sentAtMs)
   `)
+  const delThreadSteers = scope.prepare("DELETE FROM thread_steer WHERE project_id = @project_id AND thread_slug = ?")
+  const recordThreadSteerStmt = scope.prepare(`
+    INSERT INTO thread_steer (project_id, thread_slug, to_project, to_slug, sent_at, replied_at)
+    VALUES (@project_id, @slug, @toProject, @toSlug, @sentAtMs, NULL)
+    ON CONFLICT (project_id, thread_slug, to_project, to_slug) DO UPDATE SET sent_at = excluded.sent_at, replied_at = NULL
+  `)
+  const recordThreadSteerReplyStmt = scope.prepare(`
+    UPDATE thread_steer SET replied_at = @atMs
+    WHERE project_id = @project_id AND thread_slug = @slug AND to_project = @fromProject AND to_slug = @fromSlug
+      AND sent_at <= @atMs AND (replied_at IS NULL OR replied_at < sent_at)
+  `)
+  const threadSteersStmt = scope.prepare<[string], ThreadSteerRow>(
+    "SELECT thread_slug, to_project, to_slug, sent_at, replied_at FROM thread_steer WHERE project_id = @project_id AND thread_slug = ? ORDER BY sent_at, rowid",
+  )
+  const allThreadSteersStmt = scope.prepare<[], ThreadSteerRow>(
+    "SELECT thread_slug, to_project, to_slug, sent_at, replied_at FROM thread_steer WHERE project_id = @project_id ORDER BY sent_at, rowid",
+  )
   const listSubAgentSteersStmt = scope.prepare<[string, string], SubAgentSteerRow>(`
     SELECT thread_slug, subagent_id, delivery_id, message, sent_at
     FROM subagent_steer
@@ -2572,6 +2620,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delThreadQuestions.run(existing.slug)
     delThreadDone.run(existing.slug)
     delSubAgentSteers.run(existing.slug)
+    delThreadSteers.run(existing.slug)
     delSession.run(existing.slug)
     return existing
   }
@@ -3293,6 +3342,18 @@ export function createStorage(source: string | Database, projectId: string): Sto
     clearThreadDone: (slug) => clearThreadDoneStmt.run(slug).changes > 0,
     recordSubAgentSteer: (row) => { recordSubAgentSteerStmt.run(row) },
     listSubAgentSteers: (slug, subAgentId) => listSubAgentSteersStmt.all(slug, subAgentId),
+    recordThreadSteer: (steer) => { recordThreadSteerStmt.run(steer) },
+    recordThreadSteerReply: (reply) => recordThreadSteerReplyStmt.run(reply).changes > 0,
+    listThreadSteers: (slug) => threadSteersStmt.all(slug),
+    threadSteersBySlug: () => {
+      const out = new Map<string, ThreadSteerRow[]>()
+      for (const row of allThreadSteersStmt.all()) {
+        const list = out.get(row.thread_slug)
+        if (list) list.push(row)
+        else out.set(row.thread_slug, [row])
+      }
+      return out
+    },
     dropThreadWatch: (slug, id, settledAtMs) => dropThreadWatchStmt.run(settledAtMs, id, slug).changes === 1,
     settleThreadWatch: (id, settledAtMs, state = "settled") => settleThreadWatchStmt.run(state, settledAtMs, id).changes === 1,
     armThreadTimer: (timer) => void armTimerStmt.run({ ...timer, description: timer.description?.trim() || null }),

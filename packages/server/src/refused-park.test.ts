@@ -1,0 +1,194 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { AwaitingHint } from "@frizz/shared"
+import { PARK_CORRECTION_HOLD_MS, threadFenceKey } from "./awaiting.ts"
+import { createBoard } from "./board.ts"
+import { Bus } from "./bus.ts"
+import { awaitedThreads, STEER_REPLY_WAIT_MAX_MS, steerAwaitingReply } from "./child-threads.ts"
+import type { Project } from "./project.ts"
+import { createScheduler } from "./scheduler.ts"
+import { createStorage, type SessionRow } from "./storage.ts"
+import type { SessionTelemetry, Tailer } from "./tailer.ts"
+
+// TWO RULES FROM ONE REPORT (2026-12-01, the Reylo board). A worker steered the project's Copywriter
+// thread for a draft and rested on
+//
+//   threads: [youare-the-dedicated-copywriter-agent]  status: working  for: 3h
+//
+// Frizz refused the park ("NOT YOUR CHILD") and the board put the thread in the human's queue, where it
+// had nothing to act on ("This is not actionable for a human"). So:
+//
+//  1. `threads:` names a thread this one STEERED and has not heard back from, and the reply ends the park.
+//  2. A `working`/`watching` park Frizz refuses stays OUT of the queue while Frizz is correcting the worker,
+//     and queues only when the corrections run out or nothing corrects it.
+//
+// The real board and the real scheduler over one real storage, because the seam between the board's
+// verdict and the scheduler's correction is the whole of rule 2.
+
+const SPAWNED = "2026-12-01T06:00:00.000Z"
+const WAITER = "build-report-which"
+const COPYWRITER = "youare-the-dedicated-copywriter-agent"
+
+function row(slug: string, over: Partial<SessionRow> = {}): SessionRow {
+  return {
+    slug, session_id: `sid-${slug}`, thread_name: `frizz-${slug}`, spawned_at: SPAWNED, last_read_at: null,
+    unread: 0, exited: 0, archived: 0, rested_at: null, title_auto: 0, title: slug,
+    state: "open", meta: null, seen_at: null, transcript_id: null, ...over,
+  }
+}
+
+function fence(hints: AwaitingHint[]): SessionTelemetry["lastFence"] {
+  return { kind: "awaiting", body: "", hints }
+}
+
+const quiet = (threads: string, status = "working", more: AwaitingHint[] = [{ kind: "for", value: "3h" }]): AwaitingHint[] =>
+  [{ kind: "thread", value: threads }, { kind: "status", value: status }, ...more]
+
+function harness(t: { after: (fn: () => void) => void }, restedAgoMs = 20_000) {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-refused-park-"))
+  const storage = createStorage(join(dir, "ui.db"), "p")
+  const project: Project = { dir, id: "p", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
+  storage.upsertSession(row(WAITER))
+  storage.upsertSession(row(COPYWRITER))
+  const nowMs = Date.parse("2026-12-01T12:00:00.000Z")
+  const restedAt = new Date(nowMs - restedAgoMs).toISOString()
+  // A live broker worker at rest, the shape the report came from.
+  storage.setBackend(WAITER, "claude")
+  storage.setClaudeRuntime(WAITER, "broker")
+  storage.setRestedAt(WAITER, restedAt)
+  let clock = nowMs
+  const tele = new Map<string, SessionTelemetry>([
+    [COPYWRITER, { turn: "in-flight", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, lastUserAt: SPAWNED } as SessionTelemetry],
+  ])
+  const rest = (hints: AwaitingHint[], at = restedAt, lastUserAt = SPAWNED) => tele.set(WAITER, {
+    turn: "idle", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false,
+    lastUserAt, lastAssistantAt: at, lastActivityAt: at, lastFence: fence(hints),
+  } as SessionTelemetry)
+  const tailer = {
+    get: (slug: string) => tele.get(slug),
+    foreignIds: () => [], subAgent: () => undefined, forget: () => {}, start: () => {}, stop: () => {}, tick: () => {},
+  } as unknown as Tailer
+  const board = createBoard(project, storage, new Bus(), tailer, "boot", { now: () => clock, claudeBrokerDaemonAlive: () => true })
+  const scheduler = createScheduler({
+    storage, tailer, wakeQuietWindowMs: 0, now: () => clock, log: () => {},
+    // Held back so the corrections stay in the outbox for the test to read.
+    resume: async () => { throw new Error("not delivered in this test") },
+    fetchPr: async () => undefined, fetchGithubReview: async () => [],
+  })
+  t.after(() => {
+    void scheduler.stop()
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const view = async () => (await board.rebuild()).threads.find((v) => v.id === WAITER)!
+  const corrections = () => storage.db.prepare("SELECT fence_id, message FROM wake_delivery WHERE thread_slug = ? ORDER BY created_at")
+    .all(WAITER) as { fence_id: string; message: string }[]
+  return { storage, scheduler, view, corrections, rest, restedAt, nowMs, setClock: (ms: number) => { clock = ms } }
+}
+
+test("a thread waiting on the reply to its steer is parked, and the reply ends the wait", async (t) => {
+  const h = harness(t)
+  h.storage.recordThreadSteer({ slug: WAITER, toProject: "reylo", toSlug: COPYWRITER, sentAtMs: Date.parse(h.restedAt) - 60_000 })
+  h.rest(quiet(COPYWRITER))
+
+  const parked = await h.view()
+  assert.equal(parked.needsYou, false, "the steered thread is a live wait")
+  assert.equal(parked.waitStatus, "working")
+  await h.scheduler.tick()
+  assert.deepEqual(h.corrections(), [], "nothing to correct")
+
+  // The worker addresses a thread on another board by its link, and names it the same way.
+  h.rest(quiet(`/project/reylo/thread/${COPYWRITER}`))
+  assert.equal((await h.view()).needsYou, false, "a link names the same thread")
+
+  // The Copywriter steers back: the reply is the wake, and a park still naming it waits on nothing.
+  assert.equal(h.storage.recordThreadSteerReply({ slug: WAITER, fromProject: "reylo", fromSlug: COPYWRITER, atMs: h.nowMs - 5_000 }), true)
+  const repliedAt = new Date(h.nowMs - 5_000).toISOString()
+  h.rest(quiet(COPYWRITER), new Date(h.nowMs - 1_000).toISOString(), repliedAt)
+  await h.scheduler.tick()
+  const [correction] = h.corrections()
+  assert.match(correction!.fence_id, /^park:dead:/)
+  assert.match(correction!.message, /ALREADY ANSWERED/)
+})
+
+test("a reply ends only the steer it answers, and a fresh steer to the same thread starts a new wait", (t) => {
+  const h = harness(t)
+  const at = Date.parse(h.restedAt)
+  h.storage.recordThreadSteer({ slug: WAITER, toProject: "reylo", toSlug: COPYWRITER, sentAtMs: at })
+  assert.equal(h.storage.recordThreadSteerReply({ slug: WAITER, fromProject: "nub", fromSlug: COPYWRITER, atMs: at + 1 }), false, "the same slug on another board is another thread")
+  assert.equal(h.storage.recordThreadSteerReply({ slug: WAITER, fromProject: "reylo", fromSlug: "someone-else", atMs: at + 1 }), false)
+  assert.equal(h.storage.recordThreadSteerReply({ slug: WAITER, fromProject: "reylo", fromSlug: COPYWRITER, atMs: at - 1 }), false, "a message sent before the steer answers nothing")
+  assert.deepEqual([...awaitedThreads(new Set(), h.storage.listThreadSteers(WAITER), at + 2)], [COPYWRITER])
+  assert.equal(h.storage.recordThreadSteerReply({ slug: WAITER, fromProject: "reylo", fromSlug: COPYWRITER, atMs: at + 2 }), true)
+  assert.deepEqual([...awaitedThreads(new Set(["a-child"]), h.storage.listThreadSteers(WAITER), at + 3)], ["a-child"])
+  h.storage.recordThreadSteer({ slug: WAITER, toProject: "reylo", toSlug: COPYWRITER, sentAtMs: at + 10 })
+  assert.deepEqual([...awaitedThreads(new Set(), h.storage.listThreadSteers(WAITER), at + 11)], [COPYWRITER], "asked again, waiting again")
+  // A steer nobody answers does not count forever.
+  const [steer] = h.storage.listThreadSteers(WAITER)
+  assert.equal(steerAwaitingReply(steer!, at + 10 + STEER_REPLY_WAIT_MAX_MS), false)
+  assert.equal(threadFenceKey(`reylo/${COPYWRITER}`), COPYWRITER)
+  assert.equal(threadFenceKey(`http://localhost:9393/project/reylo/thread/${COPYWRITER}?x=1`), COPYWRITER)
+})
+
+test("a refused quiet park stays out of the queue while Frizz corrects the worker", async (t) => {
+  const h = harness(t)
+  // Never steered, never spawned: Frizz cannot honour it.
+  h.rest(quiet("a-stranger"))
+
+  const before = await h.view()
+  assert.equal(before.needsYou, false, "the correction is for the worker, not the human")
+  assert.equal(before.deliveryInFlight, true, "drawn as a thread about to be woken")
+  await h.scheduler.tick()
+  const [correction] = h.corrections()
+  assert.match(correction!.fence_id, /^park:dead:/)
+  assert.match(correction!.message, /NOT AWAITED/)
+  assert.match(correction!.message, /`frizzctl steer`/, "the refusal names the steered-thread case")
+  assert.match(correction!.message, /out of the human's queue while Frizz corrects this/)
+  assert.doesNotMatch(correction!.message, /stayed in the queue/)
+  assert.equal((await h.view()).needsYou, false, "still out once the correction is on its way")
+
+  // Negative control: the same fence answering `needs_input` was a handoff, and queues.
+  h.rest(quiet("a-stranger", "needs_input"))
+  assert.equal((await h.view()).needsYou, true)
+})
+
+test("a refused quiet park queues once the corrections run out", async (t) => {
+  const h = harness(t)
+  for (const anchor of ["2026-12-01T10:00:00.000Z", "2026-12-01T10:10:00.000Z", "2026-12-01T10:20:00.000Z"]) h.storage.countParkBump(WAITER, anchor)
+  h.rest(quiet("a-stranger"))
+  assert.equal((await h.view()).needsYou, true, "three corrected rests in a row, and the fourth goes to the human")
+  await h.scheduler.tick()
+  assert.deepEqual(h.corrections(), [], "and Frizz has stopped correcting it")
+})
+
+test("a refused quiet park nothing corrected queues once the hold runs out", async (t) => {
+  const h = harness(t, PARK_CORRECTION_HOLD_MS + 1_000)
+  h.rest(quiet("a-stranger"))
+  assert.equal((await h.view()).needsYou, true)
+})
+
+test("an expired quiet park is held while Frizz wakes the worker to re-check, and queues after", async (t) => {
+  const h = harness(t, 3 * 60 * 60_000 + 10_000)
+  h.storage.recordThreadSteer({ slug: WAITER, toProject: "reylo", toSlug: COPYWRITER, sentAtMs: Date.parse(h.restedAt) - 1_000 })
+  h.rest(quiet(COPYWRITER))
+  const expiredView = await h.view()
+  assert.equal(expiredView.needsYou, false, "10s past its `for:`")
+  await h.scheduler.tick()
+  assert.match(h.corrections()[0]!.fence_id, /^park:expired:/)
+  h.setClock(h.nowMs + PARK_CORRECTION_HOLD_MS)
+  assert.equal((await h.view()).needsYou, true)
+})
+
+test("a park with no `for:` is corrected, not left silent", async (t) => {
+  const h = harness(t)
+  h.storage.recordThreadSteer({ slug: WAITER, toProject: "reylo", toSlug: COPYWRITER, sentAtMs: Date.parse(h.restedAt) - 1_000 })
+  h.rest(quiet(COPYWRITER, "watching", []))
+  assert.equal((await h.view()).needsYou, false)
+  await h.scheduler.tick()
+  const [correction] = h.corrections()
+  assert.match(correction!.fence_id, /^park:no-for:/)
+  assert.match(correction!.message, /no `for:` that frizz can read/)
+})

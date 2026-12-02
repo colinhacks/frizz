@@ -24,12 +24,12 @@ import { firstTextLine } from "./tailer.ts"
 import type { InteractionChange } from "./interaction-store.ts"
 import { frizzDirExists } from "./frizz.ts"
 import { isHomeDirectory } from "./project-root.ts"
-import { githubStatusKey, idlePrsOf, liveActivityOf, needsInputParkHolds, parseIssueRef, parsePrRef, readAwaitingPark, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, runEntryLive, runReadingAsCi, runWatchKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING, type GithubIssueStatusBook, type GithubRunStatusBook, type GithubStatusBook } from "./awaiting.ts"
+import { githubStatusKey, idlePrsOf, liveActivityOf, needsInputParkHolds, refusedParkInCorrection, threadFenceKey, parseIssueRef, parsePrRef, readAwaitingPark, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, runEntryLive, runReadingAsCi, runWatchKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING, type GithubIssueStatusBook, type GithubRunStatusBook, type GithubStatusBook } from "./awaiting.ts"
 import { runCommitTarget, runTarget } from "./github-run-ref.ts"
 import { findByPathCached, registryDisplayName } from "./project-registry.ts"
 import { jsonEqual } from "./json-value.ts"
 import { parseDeliveryLedger, ticksOnTheirWay } from "./delivery-ledger.ts"
-import { childrenByParent, liveChildThreads } from "./child-threads.ts"
+import { awaitedThreads, childrenByParent, liveChildThreads } from "./child-threads.ts"
 import { effectivePermissionMode, fallbackTitle, resolveLegacyThreadFile } from "./dispatch.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
@@ -1487,6 +1487,10 @@ function needsInputQueues(
   const holds = excuseLiveOwnWork && quietParkHolds(tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)
   const held = holds && handoffStands(row, tele, questionSettledAt)
   if (holds && !held) return false
+  // RULE 1, REFUSED: the worker said the rest is not for the human, Frizz could not honour the park, and
+  // the scheduler is correcting it. Out of the queue while that correction is owed — unless an earlier
+  // handoff the human has not reached is standing, which a refused fence never takes back.
+  if (excuseLiveOwnWork && !holds && !handoffStands(row, tele, questionSettledAt) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)) return false
   const queued = runtime !== "exited" && tele?.lastFence?.kind !== "done" && (hasLiveOwnWork(tele, registeredPrWatches) || hasParkedTimerWatch(tele, armedTimerIds))
     ? !bgSnoozeArmed(row)
     : true
@@ -1507,24 +1511,61 @@ function quietParkHolds(
   const fence = tele?.lastFence
   return runtime !== "exited" &&
     fence?.kind === "awaiting" &&
-    // `registeredPrWatches` carries both kinds' refs (see hasParkedPrWatch), so it answers for `issues:` too.
-    // `armedTimerIds` carries the command watches too, split back by kind here (isCommandWatchId).
     needsInputParkHolds(
       fence.hints,
-      liveActivityOf(
-        tele,
-        registeredPrWatches,
-        new Set([...armedTimerIds].filter((id) => !isCommandWatchId(id))),
-        registeredPrWatches,
-        new Set([...armedTimerIds].filter(isCommandWatchId)),
-        idlePrsOf(github, Date.parse(tele?.lastAssistantAt ?? "")),
-        liveChildren,
-        // …and for `runs:` (2026-11-27), whose keys ride the same set (runWatchKeys).
-        registeredPrWatches,
-      ),
+      quietParkLive(tele, registeredPrWatches, armedTimerIds, github, liveChildren),
       Date.parse(tele?.lastAssistantAt ?? ""),
       nowMs,
     )
+}
+
+/** What a quiet park is checked against on the board — the scheduler's own reading (evalParkIntegrity). */
+function quietParkLive(
+  tele: SessionTelemetry | undefined,
+  registeredPrWatches: ReadonlySet<string>,
+  armedTimerIds: ReadonlySet<string>,
+  github: GithubStatusBook,
+  liveChildren: ReadonlySet<string>,
+) {
+  // `registeredPrWatches` carries both kinds' refs (see hasParkedPrWatch), so it answers for `issues:` too.
+  // `armedTimerIds` carries the command watches too, split back by kind here (isCommandWatchId).
+  return liveActivityOf(
+    tele,
+    registeredPrWatches,
+    new Set([...armedTimerIds].filter((id) => !isCommandWatchId(id))),
+    registeredPrWatches,
+    new Set([...armedTimerIds].filter(isCommandWatchId)),
+    idlePrsOf(github, Date.parse(tele?.lastAssistantAt ?? "")),
+    liveChildren,
+    // …and for `runs:` (2026-11-27), whose keys ride the same set (runWatchKeys).
+    registeredPrWatches,
+  )
+}
+
+/** A `working`/`watching` park Frizz refused, on a rest it is still correcting the worker for
+ *  (awaiting.refusedParkInCorrection). Out of the queue, and drawn as a thread about to be woken. */
+export function deriveParkInCorrection(
+  row: Pick<SessionRow, "park_bumps" | "park_bump_anchor">,
+  tele: SessionTelemetry | undefined,
+  runtime: RuntimeState,
+  nowMs: number,
+  registeredPrWatches: ReadonlySet<string> = new Set(),
+  armedTimerIds: ReadonlySet<string> = new Set(),
+  github: GithubStatusBook = {},
+  liveChildren: ReadonlySet<string> = new Set(),
+): boolean {
+  const fence = tele?.lastFence
+  if (runtime !== "turn-idle" || fence?.kind !== "awaiting") return false
+  // The worker must have spoken last: a message delivered since is the wake, and the turn is its own.
+  if (tele?.lastUserAt && tele.lastAssistantAt && Date.parse(tele.lastUserAt) >= Date.parse(tele.lastAssistantAt)) return false
+  return refusedParkInCorrection({
+    hints: fence.hints,
+    live: quietParkLive(tele, registeredPrWatches, armedTimerIds, github, liveChildren),
+    row,
+    restedAt: tele?.lastAssistantAt,
+    nowMs,
+    finished: [...(tele?.retiredShells ?? []), ...(tele?.retiredSubAgents ?? [])],
+  })
 }
 
 // Whether the newest handoff is still unreached: the human has not typed to the thread since it
@@ -1701,7 +1742,7 @@ export function deriveWaitStatus(
   // contract parks a parent on one with `threads: [<slug>]` and `status: working`, and until 2026-11-24
   // that park read neither way here (`awaitingBackground` does not cover it), so it sat in Snoozed.
   const liveChild = hasLiveBackgroundWork(tele) ||
-    readAwaitingPark(fence?.hints ?? []).items.some((i) => i.kind === "thread" && liveChildren.has(i.value))
+    readAwaitingPark(fence?.hints ?? []).items.some((i) => i.kind === "thread" && liveChildren.has(threadFenceKey(i.value)))
   if (!awaitingBackground && !liveChild) return undefined
   const declared = fence ? awaitingStatus(fence.hints) : null
   if (declared === "needs_input") return undefined
@@ -2291,11 +2332,14 @@ function sessionThreadView(
     secretStanding: questions.some((q) => q.standing && q.spec.secret === true),
   })
   const needsYou = queuesForHuman && !handoffToParent
-  const deliveryInFlight = !archived && deriveDeliveryInFlight(row, runtime, needsYou, deliveryProcessGone, answerInFlight, nowMs)
+  // A REFUSED QUIET PARK FRIZZ IS CORRECTING is a wake on its way, like an answer's: the row spins, in the
+  // Running band, until the worker's next turn starts (deriveParkInCorrection).
+  const parkInCorrection = !archived && !needsYou && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)
+  const deliveryInFlight = !archived && deriveDeliveryInFlight(row, runtime, needsYou, deliveryProcessGone, answerInFlight || parkInCorrection, nowMs)
   const awaitingBackground = archived ? false : deriveAwaitingBackground(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches)
   // hasFreshDelivery rather than deliveryInFlight: the spin stops after a minute, and a message still on
   // its way past that keeps its row where it was rather than parking it in Snoozed.
-  const waitStatus = archived ? undefined : deriveWaitStatus(tele, runtime, needsYou, awaitingBackground, answerInFlight || hasFreshDelivery(row, deliveryProcessGone), nowMs, github, registeredPrWatches, armedWatches, liveChildren)
+  const waitStatus = archived ? undefined : deriveWaitStatus(tele, runtime, needsYou, awaitingBackground, answerInFlight || parkInCorrection || hasFreshDelivery(row, deliveryProcessGone), nowMs, github, registeredPrWatches, armedWatches, liveChildren)
   // A worker that exited with work still outstanding — a turn in flight, OR a sub-agent still reading
   // "running" (its parent is gone, so it cannot actually be live) — is a crash/stall, not a clean
   // handoff, so it cards as "stalled" not a bare "rest". Mirrors deriveNeedsYou's surfacing above.
@@ -3062,6 +3106,8 @@ export function createBoard(
     const catalogue = claudeModels()
     // CHILD THREADS: every parent's children, once per build, for the `threads:` park check below.
     const children = childrenByParent(rows)
+    // …and every thread's steers still waiting on a reply, which the same line may name (awaitedThreads).
+    const steers = storage.threadSteersBySlug()
     const out: ThreadView[] = []
     for (const row of rows) {
       const cachedPresence = pendingInteractionCache.get(row.slug)
@@ -3115,7 +3161,7 @@ export function createBoard(
         issueBook,
         catalogue,
         faults,
-        liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steers.get(row.slug) ?? [], nowMs),
         runBook,
       ))
       if (inputs) archivedViews.set(row.slug, { inputs, view })

@@ -2641,9 +2641,12 @@ export function parkExpiredWakeMessage(status: readonly string[]): string {
 }
 
 /** Scheduler SOURCE 12, cause `dead` where every named item FINISHED: the park is simply over. */
-export function parkFinishedWakeMessage(status: readonly string[], several: boolean): string {
+export function parkFinishedWakeMessage(status: readonly string[], several: boolean, held = false): string {
+  // `held`: the park said `working` or `watching`, and the board keeps such a rest out of the queue while
+  // Frizz wakes the worker on it (server awaiting.refusedParkInCorrection, 2026-12-01). Read by
+  // PARK_FINISHED_HEAD up to "the park is over", so the tail may vary.
   return [
-    `✅ ${several ? "Everything you parked on has FINISHED" : "The work you parked on has FINISHED"}, so the park is over and your thread is back in the queue.`,
+    `✅ ${several ? "Everything you parked on has FINISHED" : "The work you parked on has FINISHED"}, so the park is over${held ? "." : " and your thread is back in the queue."}`,
     "",
     ...status,
     "",
