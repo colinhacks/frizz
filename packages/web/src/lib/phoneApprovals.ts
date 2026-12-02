@@ -61,8 +61,10 @@ export function phoneApprovalBarChoices(decisions: readonly CanonicalInteraction
 export function phoneApprovalSubject(record: InteractionRecord): { label: string; subject: string } {
   const payload = record.payload
   const firstLine = (text: string | undefined) => text?.split("\n").map((line) => line.trim()).find(Boolean)
+  // Not `command.summary`: each backend fills it differently (ACP and OpenCode with the command itself, Codex
+  // with a sentence), so the label is the card's own heading for the kind.
   if (payload.kind === "command-approval") {
-    return { label: payload.command.summary, subject: firstLine(payload.command.preview) ?? payload.title }
+    return { label: "Command", subject: firstLine(payload.command.preview) ?? payload.command.summary }
   }
   if (payload.kind === "file-approval") return { label: fileOperationLabel(payload.operation), subject: payload.pathLabel }
   if (payload.kind === "permission-approval") {

@@ -52,7 +52,8 @@ export function PhoneApprovalBar({ record, siblings, position, onMore, onReply }
       >
         {/* +0.38px onto the label's cap band (sans 13px, ink-align, dark and light, 2026-12-02). */}
         <ShieldCheck aria-hidden size={14} strokeWidth={2} className="shrink-0 translate-y-[0.375px] text-accent" />
-        {subjectLabel && <span className="shrink-0 text-muted">{subjectLabel}</span>}
+        {/* A tool id can be long (an MCP tool, a capability list): it gives way to the subject, never the reverse. */}
+        {subjectLabel && <span className="min-w-0 max-w-[35%] shrink truncate text-muted">{subjectLabel}</span>}
         <span className="min-w-0 flex-1 truncate font-mono-keep text-[12.5px] text-fg">{subject}</span>
         {position && position.count > 1 && <span className="shrink-0 tabular-nums text-muted">{position.index} of {position.count}</span>}
       </button>

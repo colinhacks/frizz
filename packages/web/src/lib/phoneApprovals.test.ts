@@ -76,7 +76,7 @@ test("the bar skips a request that is already sending and answers the next", () 
 
 test("the bar names its request by what it would run or touch, not by its title", () => {
   assert.deepEqual(phoneApprovalSubject(claude({ payload: { kind: "permission-approval", title: "Run a command?", permission: "Bash", preview: "\n  git push --force\n  # and more" } })), { label: "Bash", subject: "git push --force" })
-  assert.deepEqual(phoneApprovalSubject(record()), { label: "Tests", subject: "nub run test" })
+  assert.deepEqual(phoneApprovalSubject(record()), { label: "Command", subject: "nub run test" })
   assert.deepEqual(
     phoneApprovalSubject(record({ payload: { kind: "file-approval", title: "Edit?", operation: "delete", pathLabel: "src/a.ts" } } as Partial<InteractionRecord>)),
     { label: "Delete file", subject: "src/a.ts" },
