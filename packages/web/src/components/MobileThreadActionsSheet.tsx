@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, Check, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
+import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
 import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
@@ -12,6 +12,8 @@ import { setPinned } from "../lib/optimisticPin.ts"
 import { prefs } from "../lib/prefs.ts"
 import {
   SNOOZE_PRESETS,
+  activitySnoozeRow,
+  activitySnoozed,
   formatSnoozeWake,
   localDateTimeInputValue,
   parseLocalSnooze,
@@ -39,6 +41,7 @@ import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFoote
 import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
+import { CheckMark } from "./ui/CheckRow.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 
 // THE PHONE'S ⋯ SHEET — everything a thread can do that is not the bottom bar's one verb.
@@ -169,7 +172,7 @@ function ActionsList({ thread, title, setView, startRename, dismiss, onArchived 
           data="snooze"
           icon={<AlarmClock size={19} />}
           label="Snooze"
-          value={snoozedUntil ? formatSnoozeWake(snoozedUntil) : snoozePresetLabel(snoozePreset)}
+          value={snoozedUntil ? formatSnoozeWake(snoozedUntil) : activitySnoozed(thread) ? "Until activity" : snoozePresetLabel(snoozePreset)}
           chevron
           onClick={() => setView("snooze")}
         />
@@ -264,10 +267,32 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
     prefs.snoozePreset = preset
     void apply(snoozePresetInstant(preset))
   }
+  // "UNTIL ACTIVITY", under the clock times as the desktop's alarm-clock menu has it (SnoozeMenu,
+  // lib/snooze activitySnoozeRow): the park with no clock, the resting card's own event-snooze. Where
+  // nothing but a person could end that park, the desktop greys the row and gives the reason on hover; a
+  // phone has no hover, and a greyed row with its reason spelled out under it is a caption for a control
+  // that does nothing, so here the row is simply absent.
+  const activity = activitySnoozeRow(thread)
+  // Parked until activity — by this row, the bar's Snooze or the card's — reads as a park here too, with
+  // the Wake now that clears it (setThreadSnooze's `until: null` clears either park), as the desktop's
+  // menu does. A clock outranks it, as there: it is the one with a time to show.
+  const byActivity = !snoozedUntil && activitySnoozed(thread)
+  const [activityBusy, setActivityBusy] = useState(false)
+  const snoozeUntilActivity = async () => {
+    setActivityBusy(true)
+    try {
+      await rpc.snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
+      dismiss(() => showToast("Snoozed until activity"))
+    } catch (error) {
+      showToast((error instanceof Error ? error.message : "Snooze failed").slice(0, 100))
+      setActivityBusy(false)
+    }
+  }
   return (
     <div data-thread-actions-snooze>
       <SheetPageTitle back={back}>Snooze</SheetPageTitle>
       {snoozedUntil && <p className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until {formatSnoozeWake(snoozedUntil).replace(/^(Today|Tomorrow)/, (d) => d.toLowerCase())}</p>}
+      {byActivity && <p data-thread-actions-snoozed-activity className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until activity</p>}
       {SNOOZE_PRESETS.map((preset) => (
         <ActionRow
           key={preset.value}
@@ -276,13 +301,23 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
           icon={<AlarmClock size={19} />}
           label={preset.label}
           value={preset.detail}
-          trailing={preset.value === selected ? <Check size={16} className="text-fg/80" /> : <span className="w-4" />}
+          trailing={preset.value === selected ? <CheckMark beside className="text-fg" /> : <span className="w-[18px]" />}
           onClick={() => pick(preset.value)}
         />
       ))}
+      {activity.enabled && (
+        <ActionRow
+          data="snooze-activity"
+          disabled={busy || activityBusy}
+          icon={<AlarmClock size={19} />}
+          label="Until activity"
+          trailing={<span className="w-4" />}
+          onClick={() => void snoozeUntilActivity()}
+        />
+      )}
       <div className="my-1 h-px bg-border" />
       <ActionRow data="snooze-custom" disabled={busy} icon={<Pencil size={19} />} label="Custom time & prompt…" chevron onClick={custom} />
-      {snoozedUntil && <ActionRow data="snooze-wake" disabled={busy} icon={<RotateCcw size={19} />} label="Wake now" onClick={() => void apply(null)} />}
+      {(snoozedUntil || byActivity) && <ActionRow data="snooze-wake" disabled={busy} icon={<RotateCcw size={19} />} label="Wake now" onClick={() => void apply(null)} />}
     </div>
   )
 }
@@ -579,12 +614,13 @@ function ActionRow({ icon, label, value, chevron, trailing, onClick, disabled, d
       {/* A value and its chevron sit on the value's cap band by the browser's arithmetic, as the phone board's
           Done row does (MobileBoard): `self-baseline` puts the 15px glyph's box bottom on the baseline and
           `7.5px − 0.5cap` centres it on the band, so it stays level wherever the row lands as the text snaps
-          to whole pixels. Box-centred, it read ±0.5px as the row moved (2026-11-30). A chevron alone, or one
-          beside a trailing control, has no text to sit on and stays centred. */}
+          to whole pixels. Box-centred, it read ±0.5px as the row moved (2026-11-30). A trailing mark beside a
+          value sits on the same band (the snooze presets' check is `CheckMark beside`). A chevron alone has no
+          text to sit on and stays centred. */}
       {(value || chevron || trailing) && (
-        <span className={`ml-auto flex shrink-0 gap-1 text-[14px] text-muted ${value && !trailing ? "items-baseline" : "items-center"}`}>
+        <span className={`ml-auto flex shrink-0 gap-1 text-[14px] text-muted ${value ? "items-baseline" : "items-center"}`}>
           {value}
-          {chevron && <ChevronRight size={15} className={value && !trailing ? "shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" : "text-muted-70"} />}
+          {chevron && <ChevronRight size={15} className={value ? "shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" : "text-muted-70"} />}
           {trailing}
         </span>
       )}

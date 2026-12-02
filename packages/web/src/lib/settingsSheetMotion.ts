@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { pinPageRoot, unpinPageRoot } from "./pageScrollLock.ts"
 import { captureReaderPin, readerPinDrift, type ReaderPin } from "./readerPin.ts"
 import { prefersReducedMotion } from "./sheet.ts"
+import { PAGE_IN_MS, PAGE_OUT_MS, SHEET_EASE, SHEET_FADE_MS, useSheetGesture } from "./sheetMotion.tsx"
 
 // THE PHONE'S SETTINGS SHEET RISES OVER THE BOARD, AND THE BOARD STEPS BACK (2026-12-01 redesign).
 //
@@ -32,23 +33,17 @@ import { prefersReducedMotion } from "./sheet.ts"
 // a thread drawer does. Opened over a drawer, it starts at the offset the drawer's lock holds. (A hold
 // measured on the receded page is in its scaled pixels, 6% short; the landing on close makes up the rest.)
 //
-// Under reduced motion none of this runs: the sheet fades in where it rests, and the page stays put.
+// Under reduced motion none of this runs: the sheet fades in where it rests, and the page stays put. A
+// drag still moves the sheet with the finger.
+//
+// The curve, the timings and the drag are the ones every phone sheet shares (lib/sheetMotion).
 
-const EASE = "cubic-bezier(0.32, 0.72, 0, 1)"
-export const SETTINGS_SHEET_OPEN_MS = 420
-export const SETTINGS_SHEET_CLOSE_MS = 300
-/** Back up after a drag that stopped short. */
-const SETTLE_MS = 360
-const FADE_MS = 160
+export const SETTINGS_SHEET_OPEN_MS = PAGE_IN_MS
+export const SETTINGS_SHEET_CLOSE_MS = PAGE_OUT_MS
 /** How far the page steps back: 6% smaller, its corners rounded to the sheet's radius. */
 const RECEDE_SCALE = 0.06
 const RECEDE_RADIUS_PX = 12
 const SCRIM_OPACITY = 0.35
-/** A release past this share of the sheet's height closes it, and so does a flick this fast (px/ms). */
-const DISMISS_FRACTION = 0.25
-const DISMISS_VELOCITY = 0.5
-/** Movement before the gesture picks an axis: under it a tap is still a tap. */
-const SLOP_PX = 6
 
 interface Pin {
   root: HTMLElement
@@ -75,16 +70,6 @@ function unpinPage(pin: Pin) {
   pin.root.style.transform = "none"
   unpinPageRoot(pin.reader ? readerPinDrift(pin.reader) : 0)
   document.body.style.background = pin.bodyBackground
-}
-
-/** The nearest ancestor of `from`, up to `panel`, that scrolls vertically. */
-function scrollerOf(from: Element | null, panel: HTMLElement): HTMLElement | null {
-  for (let el = from; el && el !== panel; el = el.parentElement) {
-    if (!(el instanceof HTMLElement)) continue
-    const overflow = getComputedStyle(el).overflowY
-    if ((overflow === "auto" || overflow === "scroll") && el.scrollHeight > el.clientHeight) return el
-  }
-  return null
 }
 
 /**
@@ -114,13 +99,17 @@ export function useSettingsSheetMotion({ shown, onDismiss }: { shown: boolean; o
     const scrim = scrimRef.current
     if (!sheet || !scrim) return
     if (reduced) {
-      sheet.style.transition = ms ? `opacity ${FADE_MS}ms ease-out` : "none"
-      sheet.style.opacity = String(p)
+      // Nothing moves by itself: in and out it fades where it rests. Under the finger it follows the
+      // finger, which is the person's own motion, as a bottom sheet does (lib/sheetMotion).
+      sheet.style.transition = ms ? `opacity ${SHEET_FADE_MS}ms ease-out` : "none"
+      sheet.style.opacity = ms ? String(p) : "1"
+      if (!ms) sheet.style.transform = `translateY(${(1 - p) * 100}%)`
+      else if (p === 1) sheet.style.transform = ""
       scrim.style.transition = sheet.style.transition
       scrim.style.opacity = String(SCRIM_OPACITY * p)
       return
     }
-    const timing = ms ? `${ms}ms ${EASE}` : ""
+    const timing = ms ? `${ms}ms ${SHEET_EASE}` : ""
     sheet.style.transition = ms ? `transform ${timing}` : "none"
     sheet.style.transform = `translateY(${(1 - p) * 100}%)`
     scrim.style.transition = ms ? `opacity ${timing}` : "none"
@@ -148,75 +137,19 @@ export function useSettingsSheetMotion({ shown, onDismiss }: { shown: boolean; o
     draw(shown ? 1 : 0, shown ? SETTINGS_SHEET_OPEN_MS : SETTINGS_SHEET_CLOSE_MS)
   }, [shown, draw, sheetEl])
 
+  // The one drag every phone layer closes on (lib/sheetMotion useSheetGesture): let go past a quarter of
+  // the way, or flicked, it closes through `onDismiss`, the same close as Done, and short of that it rises
+  // back on its entrance.
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
-  useEffect(() => {
-    const sheet = sheetEl
-    if (!sheet || reduced) return
-    let startX = 0
-    let startY = 0
-    let mode: "idle" | "deciding" | "dragging" | "ignored" = "idle"
-    let offset = 0
-    let samples: { y: number; t: number }[] = []
-    const onStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1 || progressRef.current < 1) {
-        mode = "ignored"
-        return
-      }
-      const target = e.target instanceof Element ? e.target : null
-      // A text field selects, a control is tapped, and a list scrolled down scrolls back first.
-      const field = target?.closest("input, textarea, select, [contenteditable='true']")
-      const scroller = scrollerOf(target, sheet)
-      mode = field || (scroller && scroller.scrollTop > 0) ? "ignored" : "deciding"
-      startX = e.touches[0].clientX
-      startY = e.touches[0].clientY
-      offset = 0
-      samples = [{ y: startY, t: e.timeStamp }]
-    }
-    const onMove = (e: TouchEvent) => {
-      if (mode === "idle" || mode === "ignored") return
-      const y = e.touches[0].clientY
-      const dy = y - startY
-      if (mode === "deciding") {
-        const dx = e.touches[0].clientX - startX
-        if (Math.abs(dx) < SLOP_PX && Math.abs(dy) < SLOP_PX) return
-        // Sideways (a segmented control) or upward (the list scrolling down): not a close.
-        if (Math.abs(dx) > Math.abs(dy) || dy < 0) {
-          mode = "ignored"
-          return
-        }
-        mode = "dragging"
-      }
-      // The list under the finger must not rubber-band while the sheet moves.
-      e.preventDefault()
-      offset = Math.max(0, dy)
-      draw(1 - offset / sheet.offsetHeight, 0)
-      samples.push({ y, t: e.timeStamp })
-      if (samples.length > 5) samples.shift()
-    }
-    const onEnd = () => {
-      if (mode !== "dragging") {
-        mode = "idle"
-        return
-      }
-      mode = "idle"
-      const first = samples[0]
-      const last = samples[samples.length - 1]
-      const velocity = last.t > first.t ? (last.y - first.y) / (last.t - first.t) : 0
-      if (offset > sheet.offsetHeight * DISMISS_FRACTION || (velocity > DISMISS_VELOCITY && offset > SLOP_PX)) dismissRef.current()
-      else draw(1, SETTLE_MS)
-    }
-    sheet.addEventListener("touchstart", onStart, { passive: true })
-    sheet.addEventListener("touchmove", onMove, { passive: false })
-    sheet.addEventListener("touchend", onEnd)
-    sheet.addEventListener("touchcancel", onEnd)
-    return () => {
-      sheet.removeEventListener("touchstart", onStart)
-      sheet.removeEventListener("touchmove", onMove)
-      sheet.removeEventListener("touchend", onEnd)
-      sheet.removeEventListener("touchcancel", onEnd)
-    }
-  }, [sheetEl, draw, reduced])
+  useSheetGesture(sheetEl, {
+    canStart: () => progressRef.current === 1,
+    onDrag: (offset) => draw(1 - offset / (sheetRef.current?.offsetHeight || 1), 0),
+    onRelease: ({ dismiss }) => {
+      if (dismiss) dismissRef.current()
+      else draw(1, SETTINGS_SHEET_OPEN_MS)
+    },
+  })
 
   return { sheetRef: sheetCallback, scrimRef: scrimCallback, reduced }
 }

@@ -169,6 +169,12 @@ const singleUse = (url: string): boolean => {
   }
 }
 
+/**
+ * Why a request failed, in the relay's own words. The Worker passes only these to the visitor, so nothing
+ * else thrown on the way (a runtime error, a message naming internals) reaches a public answer.
+ */
+export class RelayFailure extends Error {}
+
 export class BoardSocket {
   private socket: SocketLike | null = null
   /** The key the current board proved itself with, kept after it goes, so a request in the gap knows whose it is. */
@@ -424,15 +430,15 @@ export class BoardSocket {
      */
     key: string | null = this.key
   ): Promise<RelayedResponse> {
-    if (!this.socket && !this.expectingBoard()) throw new Error("the board is not connected")
-    if (this.socket && key !== this.key) throw new Error("the board's key changed")
-    if (this.pending.size + this.waiting.size >= MAX_PENDING_REQUESTS) throw new Error("too many requests in flight")
+    if (!this.socket && !this.expectingBoard()) throw new RelayFailure("the board is not connected")
+    if (this.socket && key !== this.key) throw new RelayFailure("the board's key changed")
+    if (this.pending.size + this.waiting.size >= MAX_PENDING_REQUESTS) throw new RelayFailure("too many requests in flight")
 
     return new Promise((resolve, reject) => {
       const entry: Pending = {
         id: "",
         settle: resolve,
-        fail: (reason) => reject(new Error(reason)),
+        fail: (reason) => reject(new RelayFailure(reason)),
         ...(stream ? { stream } : {}),
         frame: {
           method: input.method,

@@ -229,3 +229,38 @@ export async function undoMarkDone(slug: string): Promise<void> {
     showToast(`Couldn’t undo: ${(error as Error).message.slice(0, 80)}`)
   }
 }
+
+/**
+ * The triage loop's SNOOZE: the resting card's event-snooze ("until new activity"), then on to the next
+ * thread, as Done does. Two doors fire it, the bottom bar's Snooze (PhoneSnoozeButton) and the Snooze in
+ * Done's "End this session?" dialog, so it lives here beside Done rather than in each.
+ *
+ * Its toast carries Undo, as Done's does: the Snooze sits right beside Done in the bar, and once the loop
+ * has moved on, Undo is the only way back to a thread snoozed by a mis-tap. Undo is Wake now
+ * (setThreadSnooze with no time, which clears the event-snooze too), then the thread again.
+ *
+ * Resolves false where the server refused (the rest it was bound to ended between the render and the
+ * tap: a turn started, or nothing can wake it any more); the thread stays open, and the toast says why.
+ */
+export async function snoozeUntilActivityAndAdvance(thread: ThreadView): Promise<boolean> {
+  const slug = thread.id
+  const sessionId = thread.sessionId ?? ""
+  try {
+    await rpc.snoozeAwaitingBackground({ slug, sessionId })
+  } catch (error) {
+    showToast(`Couldn’t snooze: ${(error instanceof Error ? error.message : String(error)).slice(0, 80)}`)
+    return false
+  }
+  leaveFiledThread(slug)
+  showToast("Snoozed until activity", { action: { label: "Undo", run: () => void undoSnooze(slug, sessionId) } })
+  return true
+}
+
+async function undoSnooze(slug: string, sessionId: string): Promise<void> {
+  try {
+    await rpc.setThreadSnooze({ slug, sessionId, until: null, prompt: null })
+    openThread(slug)
+  } catch (error) {
+    showToast(`Couldn’t undo: ${(error as Error).message.slice(0, 80)}`)
+  }
+}

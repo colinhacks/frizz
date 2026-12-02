@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
 import type { MessageAnswering, QuestionKind } from "../lib/questionBlocks.ts"
 import { QuestionBlockCard } from "./QuestionBlockCard.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
+import { useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
 
 // ANSWERING ON A PHONE — one question at a time, in a sheet that slides up from the bottom.
 //
@@ -43,13 +44,14 @@ export function MobileAnswerSheet({
   onClose: () => void
 }) {
   const [step, setStep] = useState(0)
-  const [shown, setShown] = useState(false)
-  // Slide up on the next frame, exactly as the side sheets do — mounting already-open would skip the
-  // transition and read as a jump cut.
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setShown(true))
-    return () => cancelAnimationFrame(raf)
-  }, [])
+  // Up on the next frame, down while ChatView's <SheetPresence> holds it, and a swipe down closes it
+  // (lib/sheetMotion.tsx), as the other phone sheets.
+  const { phase, onTransitionEnd } = useSheetPhase()
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null)
+  const [scrim, setScrim] = useState<HTMLButtonElement | null>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useSheetDrag(panel, scrim, () => closeRef.current())
   // Escape closes, and stops there: the thread sheet underneath must not also unwind (this is a layer
   // over it, and dismissing both would throw the reader back to the board for one keystroke).
   useEffect(() => {
@@ -74,16 +76,19 @@ export function MobileAnswerSheet({
   // layer on the phone, which makes everything outside its stack click-through and pulls focus back
   // into itself, so a sheet outside the stack drew over the drawer and took neither a tap nor a keystroke.
   return (
-    <ModalSurface data-mobile-answer-sheet label="Answer questions" className={`fixed inset-0 ${Z_MODAL} flex flex-col justify-end`}>
+    <ModalSurface data-mobile-answer-sheet label="Answer questions" leaving={phase === "leaving"} className={`fixed inset-0 ${Z_MODAL} flex flex-col justify-end`}>
       <button
+        ref={setScrim}
         aria-label="Close"
         onClick={onClose}
-        className={`absolute inset-0 bg-scrim-50 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"}`}
+        data-sheet-phase={phase}
+        className="phone-sheet-scrim absolute inset-0 bg-scrim-50"
       />
       <div
-        className={`relative flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel pb-[env(safe-area-inset-bottom)] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] transition-transform duration-200 ease-out motion-reduce:transition-none ${
-          shown ? "translate-y-0" : "translate-y-full"
-        }`}
+        ref={setPanel}
+        data-sheet-phase={phase}
+        onTransitionEnd={onTransitionEnd}
+        className={`phone-sheet relative flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel pb-[env(safe-area-inset-bottom)] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)]`}
       >
         <div className="mx-auto mt-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />
         <div className="flex h-[48px] shrink-0 items-center gap-2 border-b border-border/70 px-3">

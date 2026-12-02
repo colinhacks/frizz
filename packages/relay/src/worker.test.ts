@@ -323,6 +323,19 @@ test("a body cut short by a drop fails the visitor's response instead of ending 
   await assert.rejects(visitor.text(), "a truncated body read as complete")
 })
 
+test("a board answer the relay cannot pass on is a 504 in the relay's own words, not the runtime's", async () => {
+  // The runtime's message for a header it refuses quotes the header, which is whatever the board sent.
+  const { board, connect } = liveBoard()
+  const socket = await connect("key-a", 100)
+  const response = board.fetch(new Request("https://ada.frizz.sh/_frizz/rpc/boardState", { headers: { [OWNER_HEADER]: "key-a", "sec-fetch-mode": "cors" } }))
+  await tick()
+  const id = (requestsOn(socket)[0] as unknown as { id: string }).id
+  board.webSocketMessage(socket as unknown as WorkerWebSocket, serializeFrame({ t: "res", id, status: 200, headers: [["x-board", "a\u0000b"]], end: true }))
+  const answer = await response
+  assert.equal(answer.status, 504)
+  assert.equal(await answer.text(), "The board did not answer: it sent an answer the relay could not pass on")
+})
+
 test("a page load the relay cannot serve gets a page that loads the board again by itself, and a fetch gets text", async () => {
   // A line of plain text ran nothing, and a board opened from the home screen has no reload button.
   const { board } = liveBoard()
@@ -330,11 +343,37 @@ test("a page load the relay cannot serve gets a page that loads the board again 
   assert.equal(page.status, 502)
   assert.match(page.headers.get("content-type") ?? "", /text\/html/)
   assert.equal(page.headers.get("cache-control"), "no-store")
-  assert.match(await page.text(), /location\.reload\(\)/)
+  assert.match(page.headers.get("content-security-policy") ?? "", /default-src .none./)
+  const html = await page.text()
+  assert.match(html, /data-kind="offline"/)
+  assert.match(html, /ada\.frizz\.sh/)
+  assert.match(html, /location\.reload\(\)/)
 
   const read = await board.fetch(new Request("https://ada.frizz.sh/_frizz/rpc/boardState", { headers: { [OWNER_HEADER]: "key-a", "sec-fetch-mode": "cors" } }))
   assert.equal(read.status, 502)
   assert.equal(await read.text(), "This Frizz board is not running right now.")
+})
+
+test("an unclaimed name gets a page saying so for a page load, and the same text as before for anything else", async () => {
+  const workerDefault = (await import("./worker.ts")).default
+  const env = {
+    FRIZZ_ZONE: "frizz.sh",
+    CLAIMS: { get: async () => null },
+    BOARD: { idFromName: () => "id", get: () => assert.fail("an unclaimed name reached the Durable Object") },
+  } as unknown as RelayEnv
+
+  const page = await workerDefault.fetch(new Request("https://nobody.frizz.sh/", { headers: { "sec-fetch-mode": "navigate" } }), env)
+  assert.equal(page.status, 404)
+  assert.match(page.headers.get("content-type") ?? "", /text\/html/)
+  assert.match(page.headers.get("content-security-policy") ?? "", /default-src .none./)
+  const html = await page.text()
+  assert.match(html, /data-kind="unclaimed"/)
+  assert.match(html, /nobody\.frizz\.sh/)
+  assert.doesNotMatch(html, /id="retry"/)
+
+  const read = await workerDefault.fetch(new Request("https://nobody.frizz.sh/_frizz/rpc/boardState", { headers: { "sec-fetch-mode": "cors" } }), env)
+  assert.equal(read.status, 404)
+  assert.equal(await read.text(), "No Frizz board has claimed this name.")
 })
 
 test("a woken relay tells the board to close every terminal whose visitor it just closed", async () => {
