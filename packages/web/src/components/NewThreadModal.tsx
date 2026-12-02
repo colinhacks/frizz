@@ -634,16 +634,9 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
       <DispatchForm autoFocus onDispatched={onClose} projectPicker={target.chip} pendingCard={false} />
     </>
   )
-  useEffect(() => () => {
-    const opener = openerRef.current
-    window.setTimeout(() => {
-      // Not over a focus made while a phone's page slid away: the unmount comes at the end of the slide,
-      // and taking that focus would take its keyboard with it (as onCloseAutoFocus, below).
-      const active = document.activeElement
-      if (active && active !== document.body) return
-      if (opener?.isConnected) opener.focus({ preventScroll: true })
-    }, 0)
-  }, [])
+  // The opener comes back in onCloseAutoFocus alone, which Radix runs as the dialog unmounts. An unmount
+  // effect restored it too until 2026-12-02, without that handler's check: once a phone's page unmounted at
+  // the end of its slide, it took the focus (and on iOS the keyboard) from a field tapped as the page left.
   return (
     <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) onClose() }}>
       {/* Drawn through a phone's exit, closed (lib/sheetMotion keepMovedFocus). */}

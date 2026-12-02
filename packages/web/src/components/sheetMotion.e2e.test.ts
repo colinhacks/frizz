@@ -10,7 +10,8 @@ import type { Browser, CDPSession, Page } from "puppeteer"
 //   than sliding off a sheet that stays open, modal and invisible (colinhacks/frizz#157 review);
 // - a flick closes it from a short distance, and a pull that starts in a list scrolled down scrolls it;
 // - a leaving sheet holds no focus trap: a tap that closes it and focuses a field (Take back to edit) keeps
-//   the caret in the field through the exit and after it.
+//   the caret in the field through the exit and after it, and so does the new-thread page for a field
+//   tapped while it slides away.
 //
 // Skipped unless a Vite URL serving the fixtures is provided: `nub run test:e2e` sets it, or start `vite`
 // in packages/web and set FRIZZ_SHEET_MOTION_E2E_URL to its origin.
@@ -180,5 +181,42 @@ test("a tap that closes the sheet and focuses a field on the page keeps the fiel
     assert.deepEqual(errors, [])
   } finally {
     await close()
+  }
+})
+
+// The new-thread page, on dispatch-composer-profile-fixture.html with the sidebar's prompt box under it: a
+// tap on that box while the page slides away keeps the box focused once the page unmounts, rather than the
+// page handing the focus back to the button that opened it (colinhacks/frizz#157 review).
+test("a field tapped while the phone's new-thread page slides away keeps the focus once the page is gone", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(String(e)))
+  try {
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await page.goto(`${baseUrl}/dispatch-composer-profile-fixture.html?phone&sidebar`, { waitUntil: "networkidle0" })
+    const PAGE = "[role=dialog] [data-phone-new-thread]"
+    const field = "[data-fixture-sidebar] textarea"
+    await page.waitForSelector(field)
+    await page.tap("[data-fixture-open-new-thread]")
+    // The page has arrived once its prompt holds the focus.
+    await page.waitForFunction(() => document.activeElement?.closest("[role=dialog]")?.querySelector("textarea") === document.activeElement, { timeout: 5_000 })
+    assert.equal(await page.evaluate(() => document.activeElement?.closest("[role=dialog]") !== null), true, "the page's prompt has the focus")
+    await page.tap("[data-phone-new-thread-close]")
+    assert.equal(await page.$eval("[role=dialog]", (el) => el.getAttribute("data-sheet-phase")), "leaving", "still drawn, leaving")
+    await page.tap(field)
+    const focused = () => page.$eval(field, (el) => document.activeElement === el)
+    assert.equal(await focused(), true, "the tapped field has the focus while the page leaves")
+    await page.waitForSelector(PAGE, { hidden: true, timeout: 2_000 })
+    // Past the unmount, when the page would hand the focus back to the button that opened it.
+    await sleep(100)
+    assert.equal(await focused(), true, "and keeps it once the page is gone")
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
   }
 })
