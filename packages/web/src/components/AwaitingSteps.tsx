@@ -242,9 +242,8 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
   children: (onTicked: (event: MouseEvent<HTMLButtonElement>) => void) => ReactNode
 }) {
   const { staged } = useStepsAnswer(thread)
-  const sendScope = useContext(SendScopeContext)
   const promptBoxSends = usePromptBoxSends()
-  const sendAlone = useSendAlone(thread, onReplied, onReplyFailed)
+  const send = useStepsSend(thread, onReplied, onReplyFailed)
   const frame = useRef<HTMLDivElement>(null)
 
   // ENTER ON A TICKED BOX IS THE SURFACE'S SEND, as on a ticked option. Enter on an open box keeps the
@@ -256,7 +255,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
     if (target.closest("button[role=checkbox]")?.getAttribute("aria-checked") === "false") return
     event.preventDefault()
     event.stopPropagation()
-    if (!sendScope?.composer.run()) sendAlone()
+    send()
   }
   // A mouse tick parks focus on the list, so Enter sends right after it. Not when the box already holds
   // focus (a keyboard tick keeps its ring), and not out of a text box: a caret there is the human writing
@@ -270,7 +269,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
       <div ref={frame} data-awaiting-steps tabIndex={-1} onKeyDown={onKeyDown} className={`${LIST_FRAME} outline-none`}>
         {children(onTicked)}
       </div>
-      {!promptBoxSends && <SendBar staged={staged} send={sendAlone} />}
+      {!promptBoxSends && <SendBar staged={staged} send={send} />}
     </>
   )
 }
@@ -279,7 +278,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
 // short of the sheet's edges: this is the sheet's own submit, the one its Snooze has.
 function StepsSend({ thread }: { thread: TodoThread }) {
   const { staged } = useStepsAnswer(thread)
-  const send = useSendAlone(thread)
+  const send = useStepsSend(thread)
   return (
     <button
       type="button"
@@ -308,6 +307,19 @@ function SendBar({ staged, send }: { staged: boolean; send: () => void }) {
       </button>
     </CardActions>
   )
+}
+
+/** EVERY SEND OF THE LIST: the Enter on a ticked box, the card's Send, the phone sheet's Send. Through the
+ *  surface's prompt box whenever one is mounted (lib/sendScope `reply`), so the ticks and whatever is in
+ *  the box leave as one reply, built in one place (ThreadComposerBox `send`), on the desktop and the phone
+ *  bar alike. Until 2026-12-02 the phone's list sent a reply of its own, and a screenshot attached in the
+ *  bar for the step that asked for it stayed behind while the "Done" went out. */
+function useStepsSend(thread: TodoThread, onReplied?: () => void, onReplyFailed?: () => void): () => void {
+  const reply = useContext(SendScopeContext)?.reply
+  const sendAlone = useSendAlone(thread, onReplied, onReplyFailed)
+  return () => {
+    if (!reply?.run()) sendAlone()
+  }
 }
 
 /** The report on its own, with no prompt box to carry it. `useStepsAnswer` stops staging it the moment the
