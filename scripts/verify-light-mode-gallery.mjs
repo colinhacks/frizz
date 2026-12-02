@@ -84,7 +84,7 @@ try {
     await page.waitForSelector('[data-quota-gauge]')
     await shot('first-run')
     await page.click('[data-quota-gauge]')
-    await page.waitForSelector('[data-quota-account]')
+    await page.waitForSelector('[data-quota-panel]')
     await shot('quota')
     await load('icon-rhythm')
     await page.waitForSelector('button[title^="Attach"]')

@@ -66,7 +66,7 @@ test("hovering the fuel gauge opens its breakdown at once, and only a click rech
     )
     assert.equal(await page.$eval(gauge, (el) => el.getAttribute("aria-expanded")), "true")
     assert.equal(await page.$eval(gauge, (el) => el.getAttribute("title")), null, "no native tooltip to arrive late on top of the panel")
-    assert.match(await page.$eval(panel, (el) => (el as HTMLElement).innerText), /5h[\s\S]*% left[\s\S]*Weekly/, "it is the full per-window breakdown")
+    assert.match(await page.$eval(panel, (el) => (el as HTMLElement).innerText), /5h[\s\S]*\d+%[\s\S]*Weekly/, "it is the full per-window breakdown")
     // The hover leaves focus where it was: the panel must not pull the caret out of the prompt box.
     assert.equal(await page.evaluate((sel) => document.querySelector(sel)!.contains(document.activeElement), panel), false)
 
