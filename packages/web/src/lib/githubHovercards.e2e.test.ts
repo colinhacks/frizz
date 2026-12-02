@@ -165,7 +165,7 @@ test("a PR whose checks are running revalidates on hover sooner than a settled o
   timeout: 60_000,
 }, async () => {
   // `?age=20` stamps every card 20s old: past the settling TTL, inside the ordinary one. So the ready
-  // PR (#701, checks green) is still fresh, while the stacked draft (#712, 9 of 18 running) is stale,
+  // PR (#701, checks green) is still fresh, while the stacked draft (#712, 13 of 18 running) is stale,
   // and the fixture answers its refresh with the checks finished.
   const { browser, page } = await openFixture("?age=20")
   const requests = () => page.evaluate(() => (window as unknown as { __ghRefRequests?: string[][] }).__ghRefRequests ?? [])
@@ -177,7 +177,7 @@ test("a PR whose checks are running revalidates on hover sooner than a settled o
     await away(page)
 
     const running = await hover(page, "nubjs/nub#712")
-    assert.match(running.text, /9\/18 running/, "the cached card renders at once, before the refresh lands")
+    assert.match(running.text, /13 running/, "the cached card renders at once, before the refresh lands")
     assert.match(running.text, /optional-paths/, "the base branch is drawn")
     await page.waitForFunction(
       () => (document.querySelector("[data-radix-popper-content-wrapper]") as HTMLElement)?.innerText.includes("18/18 checks"),

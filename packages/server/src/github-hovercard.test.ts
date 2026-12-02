@@ -263,6 +263,17 @@ test("a same-repo pull request has no head owner, and no checks means no checks 
   assert.equal(allZero.checks, undefined, "every count at zero is no CI, not '0/0 checks'")
 })
 
+test("a workflow held for approval is counted, so three green bot checks never read as green CI", () => {
+  const suites = (...conclusions: (string | null)[]) => ({ checkSuites: { nodes: conclusions.map((conclusion) => ({ conclusion })) } })
+  const held = cardFromNode(parseRef("nubjs/nub#701")!, prNode({
+    commits: { nodes: [{ commit: { ...rollup({ SUCCESS: 3 }).nodes[0].commit, ...suites("SUCCESS", "ACTION_REQUIRED", "ACTION_REQUIRED", null) } }] },
+  }), AT)!
+  assert.deepEqual(held.checks, { total: 3, passing: 3, failing: 0, pending: 0, gated: 2 })
+  // Nothing in the rollup at all, because every workflow is held: still a checks field.
+  const onlyHeld = cardFromNode(parseRef("nubjs/nub#701")!, prNode({ commits: { nodes: [{ commit: { statusCheckRollup: null, ...suites("ACTION_REQUIRED") } }] } }), AT)!
+  assert.deepEqual(onlyHeld.checks, { total: 0, passing: 0, failing: 0, pending: 0, gated: 1 })
+})
+
 test("a merged pull request names who merged it", () => {
   const card = cardFromNode(parseRef("nubjs/nub#690")!, prNode({
     state: "MERGED",
@@ -282,7 +293,7 @@ test("an issue never gains pull request fields", () => {
 
 test("the query asks for the branch, review, merge and check fields of a pull request", () => {
   const { query } = buildRefQuery([parseRef("nubjs/nub#701")!])
-  for (const field of ["baseRefName", "headRefName", "isCrossRepository", "defaultBranchRef", "reviewDecision", "mergeStateStatus", "isInMergeQueue", "autoMergeRequest", "mergedBy", "checkRunCountsByState", "statusContextCountsByState"]) {
+  for (const field of ["baseRefName", "headRefName", "isCrossRepository", "defaultBranchRef", "reviewDecision", "mergeStateStatus", "isInMergeQueue", "autoMergeRequest", "mergedBy", "checkRunCountsByState", "statusContextCountsByState", "checkSuites"]) {
     assert.ok(query.includes(field), field)
   }
 })

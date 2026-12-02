@@ -92,7 +92,11 @@ const chips = (over: Partial<GithubRefCard>) => statusChips(card({ kind: "pr", s
 
 test("the status row says what CI, review and mergeability would each make a reader click through for", () => {
   assert.deepEqual(chips({ checks: { total: 18, passing: 18, failing: 0, pending: 0 }, reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" }), ["18/18 checks", "Approved"])
-  assert.deepEqual(chips({ checks: { total: 18, passing: 9, failing: 0, pending: 9 }, reviewDecision: "REVIEW_REQUIRED", mergeStateStatus: "BLOCKED" }), ["9/18 running", "Review required"])
+  assert.deepEqual(chips({ checks: { total: 18, passing: 9, failing: 0, pending: 9 }, reviewDecision: "REVIEW_REQUIRED", mergeStateStatus: "BLOCKED" }), ["9 running", "Review required"])
+  // A workflow held for "Approve and run" keeps three green bot checks from reading as green CI.
+  assert.deepEqual(chips({ checks: { total: 3, passing: 3, failing: 0, pending: 0, gated: 2 } }), ["Awaiting approval"])
+  assert.deepEqual(chips({ checks: { total: 0, passing: 0, failing: 0, pending: 0, gated: 1 } }), ["Awaiting approval"])
+  assert.deepEqual(chips({ checks: { total: 4, passing: 3, failing: 0, pending: 1, gated: 2 } }), ["1 running"])
   // A failure outranks whatever is still running: the verdict is already red.
   assert.deepEqual(chips({ checks: { total: 18, passing: 10, failing: 2, pending: 6 }, reviewDecision: "CHANGES_REQUESTED", mergeStateStatus: "DIRTY" }), ["2 failing", "Changes requested", "Conflicts"])
   assert.deepEqual(chips({ mergeStateStatus: "BEHIND" }), ["Behind base"])

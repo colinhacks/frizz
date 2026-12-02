@@ -7749,13 +7749,16 @@ export const GithubRefCard = z.object({
   headRef: z.string().optional(),
   headOwner: z.string().optional(), // set only when the head lives in a fork, so it reads `owner:branch`
   defaultBranch: z.string().optional(), // the base repo's, so a stacked PR's base can be told apart
-  // The head commit's check rollup, reduced to counts. `pending` is queued + running.
+  // The head commit's check rollup, reduced to counts. `pending` is queued + running; a skipped check
+  // counts toward nothing. `gated` is the workflows held for a maintainer's "Approve and run", which
+  // produce no check run and so are in none of the other counts.
   checks: z
     .object({
       total: z.number().int().nonnegative(),
       passing: z.number().int().nonnegative(),
       failing: z.number().int().nonnegative(),
       pending: z.number().int().nonnegative(),
+      gated: z.number().int().nonnegative().optional(),
     })
     .optional(),
   reviewDecision: z.string().optional(), // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED

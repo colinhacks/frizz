@@ -5,6 +5,7 @@ import {
   CircleCheck,
   CircleDashed,
   CircleDot,
+  CirclePause,
   CircleSlash,
   CircleX,
   Eye,
@@ -159,7 +160,7 @@ function StatePill({ card }: { card: GithubRefCard }) {
       style={{ backgroundColor: style.bg }}
     >
       {/* ITEMS-BASELINE, not items-center, and the size in `em` rather than px. Every one of these
-          lucide glyphs is symmetric about its viewBox centre, so centring the BOX on the cap band
+          lucide glyphs is symmetric about its viewBox center, so centring the BOX on the cap band
           centres the ink — and `cap` is the resolved font's own cap height, which is what makes one
           rule correct in both of this app's fonts. `items-center` was 0.23px low in sans and 0.83px
           low in mono (measured 2026-08-14): a px-pinned glyph beside text that scales cannot be right
@@ -274,7 +275,7 @@ function Byline({ card, nowMs }: { card: GithubRefCard; nowMs: number }) {
 }
 
 // A glyph beside 12px text in the PR rows below — the StatePill's own derivation, for the same reason:
-// every glyph here is symmetric about its viewBox centre, so a 1.1em box sat on the baseline and
+// every glyph here is symmetric about its viewBox center, so a 1.1em box sat on the baseline and
 // lifted by half its height less half the cap height puts its ink on the cap band, in any font.
 const ROW_GLYPH = "size-[1.1em] shrink-0 self-baseline translate-y-[calc(0.55em_-_0.5cap)]"
 // Lucide's Check and FileDiff leave ~1.1px more empty viewBox beside their ink than the circle glyphs
@@ -341,9 +342,12 @@ export function statusChips(card: GithubRefCard): { attr: string; icon: LucideIc
   if (card.kind !== "pr" || (card.state !== "OPEN" && card.state !== "DRAFT")) return []
   const chips: { attr: string; icon: LucideIcon; color: string; text: string }[] = []
   const checks = card.checks
-  if (checks && checks.total > 0) {
+  // The verdict is the PR watcher's (scheduler.ts `githubWatchStatus`): failing over running, and a
+  // workflow held for approval keeps it from reading green.
+  if (checks && (checks.total > 0 || checks.gated)) {
     if (checks.failing > 0) chips.push({ attr: "checks-failing", icon: CircleX, color: PRIMER.fgDanger, text: `${checks.failing} failing` })
-    else if (checks.pending > 0) chips.push({ attr: "checks-running", icon: CircleDashed, color: PRIMER.fgAttention, text: `${checks.passing}/${checks.total} running` })
+    else if (checks.pending > 0) chips.push({ attr: "checks-running", icon: CircleDashed, color: PRIMER.fgAttention, text: `${checks.pending} running` })
+    else if (checks.gated) chips.push({ attr: "checks-gated", icon: CirclePause, color: PRIMER.fgAttention, text: "Awaiting approval" })
     else chips.push({ attr: "checks-passed", icon: CircleCheck, color: PRIMER.fgSuccess, text: `${checks.passing}/${checks.total} checks` })
   }
   if (card.reviewDecision === "APPROVED") chips.push({ attr: "approved", icon: Check, color: PRIMER.fgSuccess, text: "Approved" })

@@ -91,7 +91,8 @@ const ISSUE_FIELDS = `
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) {
       checkRunCountsByState { state count }
       statusContextCountsByState { state count }
-    } } } } }
+    } }
+    checkSuites(first: 50) { nodes { conclusion } } } } }
   }`
 
 const COMMIT_FIELDS = `
@@ -164,17 +165,18 @@ function labelsOf(v: unknown): { name: string; color: string }[] {
 // because a connection needs a bound: the counts cover every context, so no node is ever paged in.
 // What each state counts as is `github-check-states.ts`'s, the same table the PR watcher reads, so the
 // card cannot say "8/8 checks" over a rollup the watcher calls no CI. A skipped or stale check counts
-// toward nothing, and a state outside the table counts as running, as the watcher reads an entry it
-// cannot classify: never quietly green.
+// toward nothing. A state outside the table counts as running, never quietly green: these counts fold
+// a run's status and conclusion into one word, so a new word cannot be told apart. The watcher, which
+// sees both fields, counts an unknown STATUS as running too, but an unknown CONCLUSION on a finished run
+// as passed, so on a conclusion GitHub adds later the two would differ until it joins the table.
 const CARD_BUCKET = { passed: "passing", failed: "failing", running: "pending" } as const
 
 export function checksFrom(pr: Record<string, unknown>): GithubRefCard["checks"] {
   const nodes = (pr.commits as { nodes?: unknown } | null)?.nodes
   const commit = Array.isArray(nodes) ? (nodes[0] as { commit?: Record<string, unknown> } | null)?.commit : undefined
   const contexts = (commit?.statusCheckRollup as { contexts?: Record<string, unknown> } | null)?.contexts
-  if (!contexts) return undefined
   const checks = { total: 0, passing: 0, failing: 0, pending: 0 }
-  for (const group of [contexts.checkRunCountsByState, contexts.statusContextCountsByState]) {
+  for (const group of [contexts?.checkRunCountsByState, contexts?.statusContextCountsByState]) {
     if (!Array.isArray(group)) continue
     for (const entry of group) {
       const state = str((entry as { state?: unknown })?.state)
@@ -187,7 +189,14 @@ export function checksFrom(pr: Record<string, unknown>): GithubRefCard["checks"]
       checks.total += count
     }
   }
-  return checks.total > 0 ? checks : undefined
+  // WORKFLOWS HELD FOR "APPROVE AND RUN" (a fork or first-time contributor's PR). A held run produces no
+  // check run, so the rollup never mentions it, and a rollup of three green bot checks would read
+  // "3/3 checks" over CI that has not started. Its CHECK SUITE concludes ACTION_REQUIRED, which is how
+  // the PR watcher sees it too (`gatedWorkflowNames`).
+  const suites = (commit?.checkSuites as { nodes?: unknown } | null)?.nodes
+  const gated = Array.isArray(suites) ? suites.filter((s) => (s as { conclusion?: unknown } | null)?.conclusion === "ACTION_REQUIRED").length : 0
+  if (checks.total === 0 && gated === 0) return undefined
+  return gated > 0 ? { ...checks, gated } : checks
 }
 
 /** The pull-request-only fields, spread onto the card. Each one is omitted rather than defaulted. */

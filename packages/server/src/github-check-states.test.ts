@@ -27,28 +27,38 @@ function entry(check: Check): Record<string, string> {
   return check.state === "COMPLETED" ? { status: "COMPLETED" } : { status: "COMPLETED", conclusion: check.state }
 }
 
-function watcherVerdict(checks: Check[]): string {
-  return githubWatchStatus({ state: "OPEN", mergedAt: null, mergeable: "MERGEABLE", rollup: checks.map(entry) }, "2026-12-02T00:00:00Z").checks
+// `gated` adds a workflow held for "Approve and run": a check suite concluding ACTION_REQUIRED, which
+// the watcher reads from the same suites the card does.
+function watcherVerdict(checks: Check[], gated = false): string {
+  const checkSuites = gated ? [{ conclusion: "ACTION_REQUIRED", workflowName: "test" }] : []
+  return githubWatchStatus({ state: "OPEN", mergedAt: null, mergeable: "MERGEABLE", rollup: checks.map(entry), checkSuites }, "2026-12-02T00:00:00Z").checks
 }
 
-function cardVerdict(checks: Check[]): string {
+function cardVerdict(checks: Check[], gated = false): string {
   const counts = (kind: Check["kind"]) => checks.filter((c) => c.kind === kind).map((c) => ({ state: c.state, count: 1 }))
   const card = checksFrom({
-    commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { checkRunCountsByState: counts("run"), statusContextCountsByState: counts("context") } } } }] },
+    commits: { nodes: [{ commit: {
+      statusCheckRollup: { contexts: { checkRunCountsByState: counts("run"), statusContextCountsByState: counts("context") } },
+      checkSuites: { nodes: gated ? [{ conclusion: "ACTION_REQUIRED" }, { conclusion: "SUCCESS" }] : [{ conclusion: "SUCCESS" }] },
+    } }] },
   })
   if (!card) return "none"
-  return card.failing > 0 ? "failing" : card.pending > 0 ? "running" : "passing"
+  // The chip's precedence (GithubRefCardBody `statusChips`): failing, then running, then held for
+  // approval, which is the watcher's "running".
+  return card.failing > 0 ? "failing" : card.pending > 0 || card.gated ? "running" : "passing"
 }
 
-test("the PR watcher and the hovercard reach the same verdict on every check state, alone and in pairs", () => {
+test("the PR watcher and the hovercard reach the same verdict on every check state, alone and in pairs, with and without a workflow held for approval", () => {
   const cases: Check[][] = [[]]
   for (const a of ALL) {
     cases.push([a])
     for (const b of ALL) cases.push([a, b])
   }
   for (const checks of cases) {
-    const label = checks.map((c) => `${c.kind}:${c.state}`).join(" + ") || "(empty)"
-    assert.equal(cardVerdict(checks), watcherVerdict(checks), label)
+    for (const gated of [false, true]) {
+      const label = (checks.map((c) => `${c.kind}:${c.state}`).join(" + ") || "(empty)") + (gated ? " + a workflow held for approval" : "")
+      assert.equal(cardVerdict(checks, gated), watcherVerdict(checks, gated), label)
+    }
   }
 })
 
