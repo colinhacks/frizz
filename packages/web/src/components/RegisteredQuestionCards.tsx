@@ -19,7 +19,7 @@
 // that surface reads it through context. Picks and text are shared through the tab's draft store
 // across providers and remounts; secrets, errors and send state remain per hook instance. A stack
 // mounted with no provider above it (a surface that never places) owns its own hook instance.
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { X } from "lucide-react"
 import { nameQuestionAnswer, runAt } from "@frizz/shared"
@@ -39,7 +39,7 @@ import { ROOT_PATH, liveQuestionNodes, nodeAnswered, questionNeedsMachine, regis
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { decodeQuestionPick, encodeQuestionPick, questionSpecAt } from "../lib/registeredPicks.ts"
 import { AnswersCard } from "./AnswersCard.tsx"
-import { QueueDismissContext } from "../lib/threadContexts.ts"
+import { QueueDismissContext, TranscriptStaticGrowthContext } from "../lib/threadContexts.ts"
 import { QuestionBlockCard } from "./QuestionBlockCard.tsx"
 import { CompactQuestionList, usePhoneQuestions } from "./PhoneQuestionCards.tsx"
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
@@ -741,6 +741,13 @@ function FollowUpBranch<N extends { path: string; depth: number }>({ nodes, card
  *  same note), and the collapse began with a jump. */
 function FollowUpRow({ rowKey, phase, settle, children }: { rowKey: string; phase: PresencePhase; settle: (key: string) => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
+  const holdStaticGrowth = useContext(TranscriptStaticGrowthContext)
+  // Notify the enclosing transcript synchronously in layout before paint, ResizeObserver, or parent
+  // layout effects run, so expanding or collapsing a conditional question never scrolls the scroller.
+  useLayoutEffect(() => {
+    if (phase === "static" || !holdStaticGrowth) return
+    return holdStaticGrowth()
+  }, [holdStaticGrowth, phase])
   // Settled when the frame's OWN transitions finish (not the subtree's: the cards inside run transitions
   // of their own), and at once when there are none, which is what reduced motion leaves. Read off the
   // animations rather than a `transitionend` and a timer, so it holds at any playback rate. A phase that

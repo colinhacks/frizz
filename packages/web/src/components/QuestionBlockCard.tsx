@@ -246,7 +246,7 @@ export function QuestionBlockCard({
                 // free-form composer alongside an open ask, and a tag match would steal the caret
                 // out of that unrelated box whenever a chip is clicked.
                 if (isMulti && taRef.current && document.activeElement === taRef.current) return
-                gridRef.current?.focus()
+                gridRef.current?.focus({ preventScroll: true })
               }}
             />
             </Fragment>
@@ -295,7 +295,7 @@ export function QuestionBlockCard({
                     e.stopPropagation()
                     if (e.key === "Escape") {
                       e.preventDefault()
-                      gridRef.current?.focus()
+                      gridRef.current?.focus({ preventScroll: true })
                       return
                     }
                     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -332,7 +332,7 @@ export function QuestionBlockCard({
                 if (e.key === "Escape") {
                   e.preventDefault()
                   // Climb out onto this question's own options, where Enter sends the answers.
-                  gridRef.current?.focus()
+                  gridRef.current?.focus({ preventScroll: true })
                   return
                 }
                 // Enter (or ⌘/Ctrl-Enter) sends the staged answers; Shift/Option-Enter write a

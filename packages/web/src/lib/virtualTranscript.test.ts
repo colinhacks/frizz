@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ChatMessage } from "../hooks.ts"
-import { buildVirtualTranscriptMessageRows, earlierLoadGate, nextTailFollow, TAIL_FOLLOW_PX } from "./virtualTranscript.ts"
+import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, nextTailFollow, TAIL_FOLLOW_PX } from "./virtualTranscript.ts"
 
 function message(over: Partial<ChatMessage>): ChatMessage {
   return {
@@ -165,5 +165,35 @@ test("a pane that shrinks under a reader at the tail re-pins them, though the co
   assert.deepEqual(
     nextTailFollow({ ...view(2000, 20), clientHeight: 680, scrollTop: 1300 }),
     { following: false, scrollTop: null },
+  )
+})
+
+test("initialTranscriptOffset aims tail-opening threads at the bottom viewport instead of 0 or past the end", () => {
+  const base = {
+    hasTranscriptKey: true,
+    remembered: null,
+    landingIndex: 25,
+    rowCount: 40,
+    estimateRow: () => 100,
+    padPx: 20,
+    viewportHeight: 750,
+  }
+  // Running / actionable-interaction thread: total is 40 * 100 + 40 = 4040, so the bottom viewport starts at 3290.
+  assert.equal(initialTranscriptOffset({ ...base, openAtRest: false }), 3290)
+  // Revisit left at the tail takes the same bottom viewport offset, not 4020 (which only mounted `overscan` rows).
+  assert.equal(initialTranscriptOffset({ ...base, openAtRest: true, remembered: { kind: "tail" } }), 3290)
+  // Short transcripts clamp at 0.
+  assert.equal(initialTranscriptOffset({ ...base, openAtRest: false, rowCount: 4 }), 0)
+  // Cold open at rest aims at the landing row; steer-leading opens at 0.
+  assert.equal(initialTranscriptOffset({ ...base, openAtRest: true, landingIndex: 25 }), 2520)
+  assert.equal(initialTranscriptOffset({ ...base, openAtRest: true, landingIndex: -1 }), 0)
+  // Remembered mid-thread anchor clamps deeply negative viewportTop so the anchored row stays in the initial range.
+  assert.equal(
+    initialTranscriptOffset({ ...base, openAtRest: true, remembered: { kind: "anchor", index: 20, anchor: { viewportTop: 40 } } }),
+    1980,
+  )
+  assert.equal(
+    initialTranscriptOffset({ ...base, openAtRest: true, remembered: { kind: "anchor", index: 20, anchor: { viewportTop: -1200 } } }),
+    2120,
   )
 })

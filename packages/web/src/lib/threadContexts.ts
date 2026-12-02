@@ -41,3 +41,9 @@ export const QueuedRunContext = createContext<QueuedRun | null>(null)
 // height from the transcript would move the reader at its end, as the phone's Comment bar did
 // (TranscriptComments PhoneCommentsLine). Null outside a thread view.
 export const TranscriptOverlayContext = createContext<HTMLElement | null>(null)
+
+// Called by a question card's follow-up row (RegisteredQuestionCards FollowUpRow) while it expands or
+// collapses in the transcript: returns a release callback run when the row settles or unmounts. Provided
+// by VirtualizedThreadTranscript (ChatView) so expanding a conditional question beneath a clicked answer
+// never scrolls the transcript or fires a scroll event.
+export const TranscriptStaticGrowthContext = createContext<(() => () => void) | null>(null)

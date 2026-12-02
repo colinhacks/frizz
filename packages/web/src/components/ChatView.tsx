@@ -42,7 +42,7 @@ import { AnswersCard } from "./AnswersCard.tsx"
 import { StepsReportCard } from "./AwaitingSteps.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
 import { usePromptBoxSends } from "../lib/sendScope.tsx"
-import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, TranscriptOverlayContext, type SurfaceExit } from "../lib/threadContexts.ts"
+import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, TranscriptOverlayContext, TranscriptStaticGrowthContext, type SurfaceExit } from "../lib/threadContexts.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
 import { ThreadSurface, useThreadMessages, useThreadSurface, useThreadTranscript, type ThreadTranscript } from "./ThreadSurface.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
@@ -141,7 +141,7 @@ import {
 import { fetchEarlierPage } from "../lib/loadEarlier.ts"
 import { TRANSCRIPT_TOP_EVENT } from "../lib/transcriptTop.ts"
 import { isIOSWebKit } from "../lib/iosWebKit.ts"
-import { buildVirtualTranscriptMessageRows, earlierLoadGate, nextTailFollow, TAIL_FOLLOW_PX, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
+import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, nextTailFollow, TAIL_FOLLOW_PX, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
@@ -445,16 +445,23 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         />
       ) : (
       <>
-      <InteractionStack
-        thread={thread}
-        className="px-6 pt-5"
-        autoFocusFirst
-      />
-      {/* A REGISTERED question sits with the pending interactions rather than in the transcript: both are
-          things the human still owes an answer to, and neither may scroll out of reach. */}
-      <RegisteredQuestionStack thread={thread} inFlight={inFlightAnswers} className="px-6 pt-5" />
-      {q.transportFallback && (
-        <TranscriptSyncFallbackBanner fallback={q.transportFallback} isFetching={q.isFetching} onRefresh={() => void q.refetch()} onRetryLive={q.retryLiveUpdates} className="mx-6 mt-3" />
+      {empty !== "loading" && (
+        <>
+          <InteractionStack
+            thread={thread}
+            className="px-6 pt-5"
+            autoFocusFirst
+          />
+          {/* A REGISTERED question sits with the pending interactions rather than in the transcript: both are
+              things the human still owes an answer to, and neither may scroll out of reach. Held back while
+              the transcript is still loading (`empty === "loading"`), or opening a thread from the sidebar
+              renders only those bottom-of-chat cards at the top of an empty pane — over the centered loader —
+              and then unmounts and shifts the whole conversation when the messages arrive. */}
+          <RegisteredQuestionStack thread={thread} inFlight={inFlightAnswers} className="px-6 pt-5" />
+          {q.transportFallback && (
+            <TranscriptSyncFallbackBanner fallback={q.transportFallback} isFetching={q.isFetching} onRefresh={() => void q.refetch()} onRetryLive={q.retryLiveUpdates} className="mx-6 mt-3" />
+          )}
+        </>
       )}
       {/* AN EMPTY TRANSCRIPT, the one thing this branch draws: VirtualizedThreadTranscript draws every
           message the thread has, and it needs at least one to hang its rows on. The thread view drew the
@@ -581,8 +588,16 @@ const JUMP_MOMENTUM_MIN_MS = 150
 const JUMP_MOMENTUM_QUIET_MS = 100
 const JUMP_MOMENTUM_MAX_MS = 2000
 
+// How long after a conditional follow-up finishes its expand/collapse animation (or snaps under reduced
+// motion) ResizeObserver notifications from its final layout still count as that static growth.
+const STATIC_GROWTH_SETTLE_MS = 100
+
 // The air the virtualized transcript keeps above its first row and under its last.
 const TRANSCRIPT_PAD_PX = 20
+
+// Last measured transcript scroller box, carried across sidebar thread switches so a warm remount's
+// first virtualized render sizes its initial window against the real pane height instead of 0x0.
+let lastTranscriptRect: { width: number; height: number } | null = null
 
 // How many never-measured rows above the reader an iPhone mounts at once to measure while the reader rests
 // (THE ROWS ABOVE, MEASURED BEFORE THE READER REACHES THEM). The next batch waits out the library's 150ms
@@ -1329,6 +1344,18 @@ function VirtualizedThreadTranscript({
   // from the first render until the initial-scroll effect below lets go. State, because the virtualizer
   // reads it as an option. A thread that goes back to its tail is not held.
   const [opening, setOpening] = useState(() => openAtRest && rememberedPlace()?.kind !== "tail")
+  const openingRef = useRef(opening)
+  openingRef.current = opening
+  // Tail-follow state, in refs because syncTailFollow and virtualizer callbacks must read CURRENT
+  // values, not ones closed over from the render that scheduled them.
+  const followingTailRef = useRef(true)
+  // Active conditional-question expand/collapse transitions (RegisteredQuestionCards FollowUpRow).
+  // While any is running — and through the trailing ResizeObserver pass right after it settles — the
+  // transcript must not scroll or fire scroll events to follow the growth.
+  const staticGrowthCountRef = useRef(0)
+  const staticGrowthEndedAtRef = useRef(-Infinity)
+  const staticGrowthActive = () =>
+    staticGrowthCountRef.current > 0 || performance.now() - staticGrowthEndedAtRef.current < STATIC_GROWTH_SETTLE_MS
   const estimateRow = (index: number) => {
     const row = rows[index]
     if (!row) return 80
@@ -1342,28 +1369,43 @@ function VirtualizedThreadTranscript({
     if (row.kind === "fold") return 28 + row.gap
     return row.kind === "message" ? 108 + row.gap : 82 + row.gap
   }
+  const [initialRect] = useState(() => {
+    const scroller = transcriptRef.current
+    if (scroller && scroller.clientWidth > 0 && scroller.clientHeight > 0) {
+      return { width: scroller.clientWidth, height: scroller.clientHeight }
+    }
+    if (lastTranscriptRect) return lastTranscriptRect
+    if (typeof window !== "undefined") return { width: 720, height: Math.max(300, window.innerHeight - 160) }
+    return { width: 0, height: 0 }
+  })
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => transcriptRef.current,
     getItemKey: (index) => rows[index]?.key ?? index,
     estimateSize: estimateRow,
+    initialRect,
     // THE FIRST FRAME IS DRAWN WHERE THE THREAD OPENS. The library reads this once, for its first range,
-    // and puts the scroller there when it attaches, so a thread at rest mounts the rows around its landing
-    // (lib/openLanding) and paints them first. Without it the first frame was the top of the loaded page,
-    // or the tail once tail-follow had run, and the landing arrived a frame later as a jump. An estimate,
-    // from estimates: the initial-scroll effect below measures the real rows and holds the exact place.
+    // and puts the scroller there when it attaches, so a thread mounts the rows around its landing
+    // (lib/openLanding) or its tail and paints them first. Without it (and without `initialRect`) a
+    // running thread mounted rows 0..N and painted blank while waiting for the scroll event to catch up,
+    // and a tail revisit mounted only `overscan` rows at the very bottom. An estimate, from estimates:
+    // the measuring pass and initial-scroll effect below measure the real rows before paint.
     initialOffset: () => {
-      if (!openAtRest || !transcriptKey) return 0
       const remembered = rememberedPlace()
-      let at: number
-      if (remembered) at = remembered.kind === "tail" ? rows.length : remembered.index
-      else {
-        const landing = landingRows(rows, messages, lastAgentIdx)
-        at = landing.steerLeads ? -1 : [landing.steer, landing.signOff, landing.fallback].find((index) => index >= 0) ?? -1
-      }
-      let offset = at < 0 ? 0 : TRANSCRIPT_PAD_PX
-      for (let i = 0; i < at; i++) offset += estimateRow(i)
-      return remembered?.kind === "anchor" ? Math.max(0, offset - remembered.anchor.viewportTop) : offset
+      const landing = openAtRest && transcriptKey && !remembered ? landingRows(rows, messages, lastAgentIdx) : null
+      const landingIndex = landing
+        ? (landing.steerLeads ? -1 : [landing.steer, landing.signOff, landing.fallback].find((index) => index >= 0) ?? -1)
+        : -1
+      return initialTranscriptOffset({
+        openAtRest,
+        hasTranscriptKey: Boolean(transcriptKey),
+        remembered,
+        landingIndex,
+        rowCount: rows.length,
+        estimateRow,
+        padPx: TRANSCRIPT_PAD_PX,
+        viewportHeight: initialRect.height,
+      })
     },
     overscan: 8,
     // A PREPEND KEEPS THE READER'S ROW MOUNTED. "Load earlier" inserts a whole page above the row the
@@ -1412,7 +1454,7 @@ function VirtualizedThreadTranscript({
     // its first commit, when its rows are still estimates shorter than the pane. So the first measuring
     // pass walked a thread that had just opened at its top down to its tail (0 to 480 of 484px on a stack,
     // 2026-11-18), a frame before the landing could put it back. No offset is within -1 of the end.
-    scrollEndThreshold: opening ? -1 : TAIL_FOLLOW_PX,
+    scrollEndThreshold: opening || staticGrowthActive() || !followingTailRef.current ? -1 : TAIL_FOLLOW_PX,
     // THE SWALLOWED WHEEL NOTCH — why scrolling back through a long thread stutters.
     //
     // A row above the reader that has never been measured mounts at its ESTIMATE and then corrects to
@@ -1447,9 +1489,18 @@ function VirtualizedThreadTranscript({
     },
   })
   const [atEnd, setAtEnd] = useState(true)
-  // Tail-follow state, in refs because syncTailFollow runs from layout/observer/listener callbacks that
-  // must read CURRENT values, not ones closed over from the render that scheduled them.
-  const followingTailRef = useRef(true)
+  const holdForStaticGrowth = useCallback(() => {
+    staticGrowthCountRef.current += 1
+    followingTailRef.current = false
+    virtualizer.options.scrollEndThreshold = -1
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      staticGrowthCountRef.current = Math.max(0, staticGrowthCountRef.current - 1)
+      staticGrowthEndedAtRef.current = performance.now()
+    }
+  }, [virtualizer])
   const tailHeightRef = useRef(-1)
   const tailViewportRef = useRef(-1)
   const readerScrollUntilRef = useRef(0)
@@ -1670,12 +1721,20 @@ function VirtualizedThreadTranscript({
     () => isIOSWebKit() && (virtualizer.isScrolling || readerTouchScrolling()),
     [readerTouchScrolling, virtualizer],
   )
-  // The library's default (a row above the reader, measured for the first time or while not scrolling
-  // back), except while the reader's touch moves the scroll on iOS.
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
-    item.start < (instance.scrollOffset ?? 0)
-    && (!instance.itemSizeCache.has(item.key) || instance.scrollDirection !== "backward")
-    && !(isIOSWebKit() && readerTouchScrolling())
+  // The library's default — first measure above the fold, or a re-measure ENTIRELY above the fold while
+  // not scrolling back (an already-measured item that merely spans the fold changes size below the anchor,
+  // e.g. a conditional question expanding inside a tall message, so adjusting scrollTop would drag the
+  // viewport down) — except while a conditional follow-up is transitioning or the reader's touch moves the
+  // scroll on iOS.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
+    if (staticGrowthActive()) return false
+    const scrollOffset = instance.scrollOffset ?? 0
+    const firstMeasure = !instance.itemSizeCache.has(item.key)
+    const aboveFold = firstMeasure
+      ? item.start < scrollOffset
+      : item.start + (instance.itemSizeCache.get(item.key) ?? item.size) <= scrollOffset && instance.scrollDirection !== "backward"
+    return aboveFold && !(isIOSWebKit() && readerTouchScrolling())
+  }
   // Mounted once to be measured already, for a row whose estimate was exact and so never entered the cache.
   const premeasuredRef = useRef(new Set<string>())
   const premeasureFrameRef = useRef(0)
@@ -1829,7 +1888,7 @@ function VirtualizedThreadTranscript({
         tail: "aside",
         onCommit: () => {
           const scroller = transcriptRef.current
-          if (performance.now() < readerScrollUntilRef.current) letGo()
+          if (performance.now() < readerScrollUntilRef.current || staticGrowthActive()) letGo()
           else if (scroller) land(scroller)
         },
         end: () => setOpening(false),
@@ -1842,14 +1901,15 @@ function VirtualizedThreadTranscript({
         // say so, or "Jump to latest" would sit over a reader who is already there until something else
         // happened to re-run the tail reconciliation.
         const scroller = transcriptRef.current
-        if (scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= TAIL_FOLLOW_PX) {
+        if (scroller && !staticGrowthActive() && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= TAIL_FOLLOW_PX) {
           followingTailRef.current = true
+          virtualizer.options.scrollEndThreshold = TAIL_FOLLOW_PX
           tailHeightRef.current = scroller.scrollHeight
           setAtEnd(true)
         }
       }
       const hold = () => {
-        if (performance.now() >= until || performance.now() < readerScrollUntilRef.current) return letGo()
+        if (performance.now() >= until || performance.now() < readerScrollUntilRef.current || staticGrowthActive()) return letGo()
         // No scroller yet on the commit that mounts it along with this transcript (a thread whose
         // transcript was already loaded): its ref is set after this effect has run, so the hold waits for
         // it rather than ending. Ending there handed such a thread to tail-follow.
@@ -1923,9 +1983,11 @@ function VirtualizedThreadTranscript({
     const claim = claimRef.current
     if (claim?.tail !== "pin") releaseClaim(claim)
     readerScrollUntilRef.current = 0
+    staticGrowthEndedAtRef.current = -Infinity
     followingTailRef.current = true
+    virtualizer.options.scrollEndThreshold = openingRef.current ? -1 : TAIL_FOLLOW_PX
     setAtEnd(true)
-  }, [releaseClaim])
+  }, [releaseClaim, virtualizer])
 
   // A reply sent from the top of the queue's window lands below everything the reader has not scrolled to,
   // so the send takes them there. The stamp already standing when the thread opened is someone's old send.
@@ -2092,16 +2154,28 @@ function VirtualizedThreadTranscript({
       const max = scroller.scrollHeight - scroller.clientHeight
       if (max - scroller.scrollTop > 1) scroller.scrollTop = max
     }
+    if (claim?.tail !== "pin" && staticGrowthActive()) {
+      followingTailRef.current = false
+      virtualizer.options.scrollEndThreshold = -1
+      tailHeightRef.current = scroller.scrollHeight
+      tailViewportRef.current = scroller.clientHeight
+      const atTail = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= TAIL_FOLLOW_PX
+      setAtEnd((current) => current === atTail ? current : atTail)
+      readerAnchorRef.current = captureReaderAnchor() ?? readerAnchorRef.current
+      return
+    }
+    const fitPaneBefore = tailHeightRef.current >= 0 && tailHeightRef.current <= scroller.clientHeight && scroller.scrollTop <= TAIL_FOLLOW_PX
     const next = nextTailFollow({
       scrollTop: scroller.scrollTop,
       scrollHeight: scroller.scrollHeight,
       clientHeight: scroller.clientHeight,
       previousScrollHeight: tailHeightRef.current,
       previousClientHeight: tailViewportRef.current,
-      following: followingTailRef.current,
+      following: followingTailRef.current || fitPaneBefore,
       readerMoved: performance.now() < readerScrollUntilRef.current,
     })
     followingTailRef.current = next.following
+    virtualizer.options.scrollEndThreshold = openingRef.current || !next.following ? -1 : TAIL_FOLLOW_PX
     if (next.scrollTop !== null) scroller.scrollTop = next.scrollTop
     tailHeightRef.current = scroller.scrollHeight
     tailViewportRef.current = scroller.clientHeight
@@ -2287,11 +2361,20 @@ function VirtualizedThreadTranscript({
   useEffect(() => {
     const content = contentRef.current
     if (!content) return
-    const observer = new ResizeObserver(syncTailFollow)
+    const scroller = transcriptRef.current
+    const recordRect = () => {
+      if (scroller && scroller.clientWidth > 0 && scroller.clientHeight > 0) {
+        lastTranscriptRect = { width: scroller.clientWidth, height: scroller.clientHeight }
+      }
+    }
+    recordRect()
+    const observer = new ResizeObserver(() => {
+      recordRect()
+      syncTailFollow()
+    })
     observer.observe(content)
     // …and the scroller's own box: the footer under it grows and shrinks (the op counts over the prompt
     // box, a question card's answer bar), and that moves the tail without the content changing at all.
-    const scroller = transcriptRef.current
     if (scroller) observer.observe(scroller)
     return () => observer.disconnect()
   }, [syncTailFollow, transcriptRef])
@@ -2399,6 +2482,7 @@ function VirtualizedThreadTranscript({
   const totalSize = virtualizer.getTotalSize()
 
   return (
+    <TranscriptStaticGrowthContext.Provider value={holdForStaticGrowth}>
     <div
       ref={contentRef}
       data-virtualized-transcript
@@ -2507,6 +2591,7 @@ function VirtualizedThreadTranscript({
         }}
       />
     </div>
+    </TranscriptStaticGrowthContext.Provider>
   )
 }
 
