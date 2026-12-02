@@ -1,6 +1,6 @@
 import React, { useState, type CSSProperties, type ReactNode } from "react"
 import { proxy, useSnapshot } from "valtio"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, Check, Download, RefreshCw, Undo2, X } from "lucide-react"
 import type { BootView } from "@frizz/shared"
 import {
@@ -23,6 +23,8 @@ import {
 } from "../api/restart.ts"
 import { SUPERVISOR_STATUS_KEY, useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { showToast, store } from "../store.ts"
+import { rpc } from "../api/rpc.ts"
+import { changelogQueryKey, pendingSummaries } from "../lib/changelog.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
@@ -225,6 +227,7 @@ export function UpdateRestartPopover({
   preparing,
   side = "below",
   check,
+  news = [],
 }: {
   open: boolean
   update: boolean
@@ -244,6 +247,8 @@ export function UpdateRestartPopover({
   side?: PanelSide
   /** Up to date, and a click looks again: the state of that look, for the line under the copy. */
   check?: { checking: boolean; checked: string | null; error?: string }
+  /** What the offered update brings: the opening line of each release's notes, newest first. */
+  news?: readonly { version: string; summary: string }[]
 }) {
   if (!open) return null
   if (preparing) {
@@ -298,6 +303,7 @@ export function UpdateRestartPopover({
         </div>
       </div>
       <p className="relative mt-2.5 text-[12px] leading-relaxed text-muted">{undone ? undoneCopy(undone, version) : current ? currentCopy : update ? (newer ? newerVersionCopy : updateCopy) : restartCopy}</p>
+      {newer && news.length > 0 ? <UpdateNews news={news} /> : null}
       {launcherUpdate && <p data-launcher-update className="relative mt-2 text-[12px] leading-relaxed text-muted">{launcherCopy(launcherUpdate)}</p>}
       {current && check ? (
         <p data-update-check className={`relative mt-2 text-[12px] leading-relaxed ${check.error && !check.checking ? "text-danger" : "text-muted"}`}>
@@ -306,6 +312,44 @@ export function UpdateRestartPopover({
       ) : null}
     </div>
   )
+}
+
+// The two newest releases' opening lines, in full: the popover is for deciding whether to update NOW, and
+// that is what the newest notes are for. Older releases in the same jump are left to the changelog (⌘K, or
+// the toast the update leaves); the version range above says how far the jump goes. No heading and no
+// count: the version beside each line says what it is. Text only, because this panel is a tooltip: it opens
+// on hover and focus, and closes when focus moves on, so nothing in it can take a click.
+const NEWS_SHOWN = 2
+
+function UpdateNews({ news }: { news: readonly { version: string; summary: string }[] }) {
+  return (
+    <div data-update-news className="relative mt-2.5 border-t border-border/60 pt-1.5">
+      {news.slice(0, NEWS_SHOWN).map((item) => (
+        <p key={item.version} className="mt-1 line-clamp-3 text-[12px] leading-relaxed text-muted">
+          <span className="font-mono text-[11px] tabular-nums text-fg/80">{item.version}</span> {item.summary}
+        </p>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * The release notes between the running server and the one the update installs, for the popover. Asked
+ * only while an update is offered; `want` makes the server refetch when the newest release is not in its
+ * cache yet (server/src/changelog.ts), so a release published minutes ago still has its line. Summaries
+ * only (`bodies: false`): the popover quotes two lines, and every release's full notes are hundreds of KB,
+ * which a phone on a remote session would download again every five minutes an update sits unclaimed.
+ */
+function usePendingNews(control: { update: boolean; version?: string; updateVersion?: string }): readonly { version: string; summary: string }[] {
+  const want = control.update ? control.updateVersion : undefined
+  const changelog = useQuery({
+    queryKey: [...changelogQueryKey, { want, bodies: false }],
+    queryFn: () => rpc.changelog({ want, bodies: false }),
+    enabled: want !== undefined,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  return pendingSummaries(changelog.data?.entries ?? [], control.version, want)
 }
 
 const PREVIOUS_KEPT: RestartFailureOutcome = { kind: "previous-kept" }
@@ -857,6 +901,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
   const [open, setOpen] = useState(false)
   const control = useUpdateRestart()
   const check = useUpdateCheck()
+  const news = usePendingNews(control)
   if (!control.visible) return null
 
   return (
@@ -902,7 +947,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
         </AnchoredPanel>
       ) : open ? (
         <AnchoredPanel side={side}>
-          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} />
+          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} news={news} />
         </AnchoredPanel>
       ) : null}
     </div>

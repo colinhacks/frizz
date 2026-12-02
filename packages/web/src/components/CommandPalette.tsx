@@ -2,9 +2,9 @@ import type { ThreadView } from "@frizz/shared"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
-import { Check, CheckCheck, FileText, Inbox, Keyboard, Plus, Search, Settings } from "lucide-react"
+import { Check, CheckCheck, FileText, Inbox, Keyboard, Megaphone, Plus, Search, Settings } from "lucide-react"
 import { useNavigate } from "react-router"
-import { store, openThread, openNewThread, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
+import { store, openThread, openNewThread, pushChangelogDrawer, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoard, useBoardThreads } from "../hooks.ts"
 import { sortThreads, displayTitle, isActivelyRunning, lastActiveLabelAt, queued } from "../groups.ts"
@@ -132,6 +132,11 @@ export function CommandPalette() {
               <ActionIcon><Settings size={14} /></ActionIcon>
               <span className="min-w-0 flex-1 truncate">Settings</span>
               <PaletteHint keys={shortcutHint("settings", keys)} />
+            </Item>
+            {/* The megaphone's ink sits low in its box: lifted 0.25px, it reads with its neighbors (+0.13px). */}
+            <Item value="changelog release notes what's new updates version" onSelect={() => run(() => pushChangelogDrawer())}>
+              <ActionIcon><Megaphone size={14} className="-translate-y-[0.25px]" /></ActionIcon>
+              <span className="min-w-0 flex-1 truncate">Changelog</span>
             </Item>
             <Item value="keyboard shortcuts keys help hotkeys" onSelect={() => run(() => (store.showShortcuts = true))}>
               <ActionIcon><Keyboard size={14} /></ActionIcon>

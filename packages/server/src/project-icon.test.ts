@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { test, type TestContext } from "node:test"
-import { detectProjectIcon, iconMediaType, projectIconCandidates } from "./project-icon.ts"
+import { Worker } from "node:worker_threads"
+import { detectProjectIcon, gitBlobHash, iconMediaType, projectIconCandidates } from "./project-icon.ts"
 
 // EVERY RULE HERE WAS DERIVED FROM REAL REPOSITORIES, not invented. The scan was run across 116 git
 // checkouts on the author's machine (2026-08-06) and each of these tests pins a case it got WRONG on
@@ -329,4 +331,217 @@ test("a raster is never penalised for colour, because we cannot read it from the
   // Both are legitimate; the SVG wins on format as it always did, and the PNG is not demoted.
   assert.equal(picked(root), join("public", "logo.svg"))
   assert.ok(projectIconCandidates(root).some((c) => c.path.endsWith("icon.png")))
+})
+
+/** An `.appiconset`'s manifest, in the shape Xcode writes. */
+function appIconContents(images: Record<string, unknown>[]): string {
+  return JSON.stringify({ images, info: { author: "xcode", version: 1 } })
+}
+
+test("an iOS app's icon is found in its asset catalog, named by Contents.json (rateful)", (t) => {
+  // Measured wrong on 2026-12-03: rateful keeps a 1024px icon here and scanned clean, because nothing
+  // entered `ios/`. The dark and tinted entries are the real file's, and carry no filename.
+  const root = project(t, "rateful", {
+    "ios/project.yml": "name: Rateful",
+    "ios/App/ConverterApp.swift": "",
+    "ios/App/Assets.xcassets/Contents.json": "{}",
+    "ios/App/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { filename: "AppIcon.png", idiom: "universal", platform: "ios", size: "1024x1024" },
+      { appearances: [{ appearance: "luminosity", value: "dark" }], idiom: "universal", platform: "ios", size: "1024x1024" },
+    ]),
+    "ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png": png(1024, 1024),
+    // A stray image the set does not use: Xcode keeps whatever was dropped in the folder.
+    "ios/App/Assets.xcassets/AppIcon.appiconset/old-draft.png": png(2048, 2048),
+  })
+  assert.equal(picked(root), join("ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
+  assert.equal(
+    detectProjectIcon(root)?.reason,
+    "1024×1024, the app icon in its Xcode asset catalog, in ios/App/Assets.xcassets/AppIcon.appiconset",
+  )
+  assert.ok(!projectIconCandidates(root).some((candidate) => candidate.path.endsWith("old-draft.png")))
+})
+
+test("the catalog's largest slot wins, and its dark variant only when there is no plain one", (t) => {
+  // Flutter's layout and file names; Capacitor's second `App/` sits beside `App.xcodeproj`, two levels
+  // below `ios/`, and is reached through the project file rather than a walk.
+  const flutter = project(t, "flutter_app", {
+    "ios/Runner.xcodeproj/project.pbxproj": "",
+    "ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { size: "20x20", idiom: "iphone", filename: "Icon-App-20x20@2x.png", scale: "2x" },
+      { size: "60x60", idiom: "iphone", filename: "Icon-App-60x60@3x.png", scale: "3x" },
+      { size: "1024x1024", idiom: "ios-marketing", filename: "Icon-App-1024x1024@1x.png", scale: "1x" },
+    ]),
+    "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png": png(40, 40),
+    "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png": png(180, 180),
+    "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png": png(1024, 1024),
+  })
+  assert.equal(picked(flutter), join("ios", "Runner", "Assets.xcassets", "AppIcon.appiconset", "Icon-App-1024x1024@1x.png"))
+
+  const capacitor = project(t, "capacitor", {
+    "ios/App/App.xcodeproj/project.pbxproj": "",
+    "ios/App/Pods/Some/Assets.xcassets/AppIcon.appiconset/AppIcon.png": png(1024, 1024),
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { appearances: [{ appearance: "luminosity", value: "dark" }], filename: "AppIcon-dark.png", idiom: "universal", size: "1024x1024" },
+    ]),
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-dark.png": png(1024, 1024),
+  })
+  assert.deepEqual(
+    projectIconCandidates(capacitor).map((candidate) => relative(capacitor, candidate.path)),
+    [join("ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon-dark.png")],
+    "the dark-only set is still the icon, and nothing under Pods is",
+  )
+})
+
+test("a plain Xcode project at the repo root is searched through its .xcodeproj, a web root is not descended", (t) => {
+  const root = project(t, "Notes", {
+    "Notes.xcodeproj/project.pbxproj": "",
+    "Notes/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { idiom: "mac", scale: "1x", size: "512x512", filename: "icon_512x512.png" },
+      { idiom: "mac", scale: "2x", size: "512x512", filename: "icon_512x512@2x.png" },
+    ]),
+    "Notes/Assets.xcassets/AppIcon.appiconset/icon_512x512.png": png(512, 512),
+    "Notes/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png": png(1024, 1024),
+    "Notes/Assets.xcassets/AppIcon-Beta.appiconset/Contents.json": appIconContents([{ filename: "beta.png", size: "1024x1024" }]),
+    "Notes/Assets.xcassets/AppIcon-Beta.appiconset/beta.png": png(1024, 1024),
+  })
+  assert.equal(picked(root), join("Notes", "Assets.xcassets", "AppIcon.appiconset", "icon_512x512@2x.png"))
+  const beta = projectIconCandidates(root).find((candidate) => candidate.path.endsWith("beta.png"))
+  assert.ok(beta && beta.score < detectProjectIcon(root)!.score, "an alternate set ranks below AppIcon")
+
+  // The same tree without the project file is not an Xcode project, and the root is not walked.
+  const web = project(t, "web-only", {
+    "Notes/Assets.xcassets/AppIcon.appiconset/icon.png": png(1024, 1024),
+  })
+  assert.equal(picked(web), undefined)
+})
+
+test("an Android app's launcher icon is found at its highest density, never a layer", (t) => {
+  const root = project(t, "droid", {
+    "android/app/src/main/res/mipmap-mdpi/ic_launcher.png": png(48, 48),
+    "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png": png(144, 144),
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": png(192, 192),
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png": png(192, 192),
+    // Adaptive-icon layers: a mark floating in a transparent square, and a flat fill.
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png": png(432, 432),
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_background.png": png(432, 432),
+    "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml": "<adaptive-icon/>",
+    "android/app/build/intermediates/res/mipmap-xxxhdpi/ic_launcher.png": png(192, 192),
+  })
+  const candidates = projectIconCandidates(root).map((candidate) => relative(root, candidate.path))
+  assert.equal(candidates[0], join("android", "app", "src", "main", "res", "mipmap-xxxhdpi", "ic_launcher.png"))
+  assert.equal(detectProjectIcon(root)?.reason, "192×192, the Android launcher icon, in android/app/src/main/res/mipmap-xxxhdpi")
+  // The disc sits below the square one even a density down: a circle on a square tile is the Pullfrog miss.
+  assert.ok(candidates.indexOf(join("android", "app", "src", "main", "res", "mipmap-xxxhdpi", "ic_launcher_round.png"))
+    > candidates.indexOf(join("android", "app", "src", "main", "res", "mipmap-xxhdpi", "ic_launcher.png")))
+  assert.ok(!candidates.some((path) => /foreground|background|\.xml$|build/u.test(path)))
+})
+
+test("a bare Gradle app/ is searched too, and its Play Store icon beats the mipmaps", (t) => {
+  const root = project(t, "gradle", {
+    "app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp": Buffer.from("RIFF\0\0\0\0WEBPVP8X\n\0\0\0\0\0\0\xbf\0\0\xbf\0\0", "latin1"),
+    "app/src/main/ic_launcher-playstore.png": png(512, 512),
+  })
+  assert.equal(picked(root), join("app", "src", "main", "ic_launcher-playstore.png"))
+  assert.match(detectProjectIcon(root)?.reason ?? "", /^512×512, the Play Store icon/u)
+})
+
+test("a native app's declared icon beats the web favicon set beside it (Capacitor, Expo)", (t) => {
+  // WHICH SHOULD WIN, decided: the declared app icon. It is the icon the project ships as its face on
+  // a device, already cut square at 1024px by someone who meant it. The web side of a hybrid app is
+  // the opposite: its favicon is a 32px wayfinder, and its `public/` very often still holds the
+  // framework's starter icons (Ionic's, Vite's) that nobody replaced because nobody sees them.
+  // A hand-made SVG mark in the favicon's own directory scores just under it, and a root `logo.svg`
+  // too, so the one case this gives up is a project whose web logo differs from its app icon on
+  // purpose — rare enough that the operator's upload covers it. The native side has starter icons as
+  // well: Capacitor writes its own logo into both platforms, and an app that never regenerated them
+  // would wear it over its own web mark. Those are matched by hash and never offered
+  // (`STARTER_ICON_BLOBS`; the hash itself is pinned to git's below).
+  const root = project(t, "hybrid", {
+    "public/favicon.ico": png(48, 48),
+    "public/apple-touch-icon.png": png(180, 180),
+    "public/icon-512.png": png(512, 512),
+    "public/icon.svg": svg(512),
+    "logo.svg": svg(200),
+    "ios/App/App.xcodeproj/project.pbxproj": "",
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { filename: "AppIcon-512@2x.png", idiom: "universal", platform: "ios", size: "1024x1024" },
+    ]),
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png": png(1024, 1024),
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": png(192, 192),
+  })
+  assert.equal(picked(root), join("ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon-512@2x.png"))
+})
+
+test("a native app inside a monorepo member is found as a web app there is", (t) => {
+  const root = project(t, "mono", {
+    "apps/mobile/ios/Mobile.xcodeproj/project.pbxproj": "",
+    "apps/mobile/ios/Mobile/Images.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { filename: "App-Icon-1024x1024@1x.png", idiom: "ios-marketing", size: "1024x1024", scale: "1x" },
+    ]),
+    "apps/mobile/ios/Mobile/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png": png(1024, 1024),
+  })
+  assert.equal(picked(root), join("apps", "mobile", "ios", "Mobile", "Images.xcassets", "AppIcon.appiconset", "App-Icon-1024x1024@1x.png"))
+})
+
+test("a native app in a large monorepo is found, however many members have no ios/ (pullfrog review)", (t) => {
+  // Missing paths used to spend the directory budget: each member cost five probes whether or not
+  // they existed, so past about 40 members the scan ran out before reaching the app. Then each
+  // member's own listing did, past about 195. Only a native directory is charged now.
+  const files: Record<string, string | Buffer> = {}
+  for (let index = 0; index < 300; index++) files[`packages/lib-${String(index).padStart(3, "0")}/package.json`] = "{}"
+  files["packages/zz-mobile/ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"] = png(1024, 1024)
+  files["packages/zz-mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"] = png(192, 192)
+  const root = project(t, "big", files)
+  const found = projectIconCandidates(root).map((candidate) => relative(root, candidate.path))
+  assert.equal(found[0], join("packages", "zz-mobile", "ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
+  assert.ok(found.includes(join("packages", "zz-mobile", "android", "app", "src", "main", "res", "mipmap-xxxhdpi", "ic_launcher.png")))
+})
+
+test("an Xcode marker at the root does not hide the nested app under ios/ (pullfrog review)", (t) => {
+  // Reached first as the root's ordinary child, `ios/` used to be marked visited and never searched
+  // as the Apple root it is, so Capacitor's `ios/App/App/` was lost once a root `project.yml` existed.
+  const root = project(t, "capacitor", {
+    "project.yml": "name: Capacitor",
+    "ios/App/App.xcodeproj/project.pbxproj": "",
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png": png(1024, 1024),
+  })
+  assert.equal(picked(root), join("ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon-512@2x.png"))
+})
+
+test("a starter icon is recognized by the hash git gives it", () => {
+  // STARTER_ICON_BLOBS holds blob hashes read off GitHub, so the hash here must be git's exactly:
+  // these two are what `git hash-object` prints for an empty file and for "hello\n".
+  assert.equal(gitBlobHash(Buffer.alloc(0)), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+  assert.equal(gitBlobHash(Buffer.from("hello\n")), "ce013625030ba8dba906f756967f9e9ca394464a")
+})
+
+test("a FIFO where a manifest or Contents.json should be never hangs the scan", async (t) => {
+  // The scan runs synchronously on the server's request path, and a repo is untrusted. On 2026-12-02 a
+  // FIFO named `Contents.json`, or a `manifest.json` symlinked to one, blocked it in `open()` forever,
+  // which is the whole server. Scanned in a worker, so a regression fails here instead of hanging the
+  // suite: the main thread opens each FIFO for writing, which releases a reader stuck on it.
+  const root = project(t, "fifo", {
+    "ios/App/App.xcodeproj/project.pbxproj": "",
+    "ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png": png(1024, 1024),
+    "public/icon.png": png(512, 512),
+  })
+  const fifos = [join(root, "ios/App/Assets.xcassets/AppIcon.appiconset/Contents.json"), join(root, "pipe")]
+  for (const fifo of fifos) execFileSync("mkfifo", [fifo])
+  symlinkSync("../pipe", join(root, "public/manifest.json"))
+
+  const source = `
+    const { parentPort, workerData } = require("node:worker_threads")
+    import(workerData.module).then((m) => parentPort.postMessage(m.detectProjectIcon(workerData.root)?.path ?? null))`
+  const worker = new Worker(source, { eval: true, workerData: { module: new URL("./project-icon.ts", import.meta.url).href, root } })
+  const result = new Promise<string | null>((resolve, reject) => {
+    worker.once("message", resolve)
+    worker.once("error", reject)
+  })
+  const finished = await Promise.race([result.then(() => true), new Promise<false>((resolve) => setTimeout(resolve, 5000, false))])
+  if (!finished) for (const fifo of fifos) closeSync(openSync(fifo, "w"))
+  const path = await result
+  await worker.terminate()
+  assert.ok(finished, "the scan blocked on a FIFO")
+  // The set with an unreadable manifest falls back to the images in its folder.
+  assert.equal(path && relative(root, path), join("ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
 })
