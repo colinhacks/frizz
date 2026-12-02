@@ -93,6 +93,17 @@ test("the board dials out carrying a signed handshake in the URL", async () => {
   } finally { conn.stop(); }
 });
 
+test("a relay origin is https, or plain http only to this machine", async () => {
+  const identity = await generateClaimIdentity();
+  const base = { name: "ada", identity, boardOrigin: "http://127.0.0.1:1", publicOrigin: "https://ada.frizz.sh", socketFactory: () => fakeSocket().socket, setTimer: () => 0, clearTimer: () => {} };
+  for (const relayOrigin of ["https://frizz.sh", "http://127.0.0.1:8787", "http://[::1]:8787", "http://localhost:8787", "http://ada.localhost:47461"]) {
+    connectRelay({ ...base, relayOrigin }).stop();
+  }
+  for (const relayOrigin of ["http://frizz.sh", "http://localhost.evil.example", "http://ada.localhost.evil.example", "https://u:p@frizz.sh", "https://frizz.sh/path", "https://frizz.sh/?q", "not a url"]) {
+    assert.throws(() => connectRelay({ ...base, relayOrigin }), /invalid relay origin/, relayOrigin);
+  }
+});
+
 test("a ping is answered, so a dead board is noticed rather than assumed live", async () => {
   const identity = await generateClaimIdentity();
   const h = harness();

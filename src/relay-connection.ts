@@ -138,7 +138,10 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
   } catch {
     throw new Error(`invalid relay origin: ${options.relayOrigin}`);
   }
-  const loopback = parsedRelay.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(parsedRelay.hostname);
+  // Plain http only to this machine. A name under `.localhost` is loopback by reservation (RFC 6761),
+  // which is how the relay e2e serves a board name (`ada.localhost`) from a local relay.
+  const host = parsedRelay.hostname;
+  const loopback = parsedRelay.protocol === "http:" && (["127.0.0.1", "[::1]", "localhost"].includes(host) || host.endsWith(".localhost"));
   if (
     (parsedRelay.protocol !== "https:" && !loopback) ||
     parsedRelay.username ||
