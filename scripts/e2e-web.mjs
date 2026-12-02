@@ -67,6 +67,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/transcriptSelectionTouch.e2e.test.ts",
   "packages/web/src/components/mobileStickySections.e2e.test.ts",
   "packages/web/src/components/phoneTabReload.e2e.test.ts",
+  "packages/web/src/components/phoneProjectCarryTab.e2e.test.ts",
   "packages/web/src/components/mobileLandscapeShell.e2e.test.ts",
   "packages/web/src/components/mobileUpdate.e2e.test.ts",
   "packages/web/src/components/usageCard.e2e.test.ts",
