@@ -1,4 +1,5 @@
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, forwardRef } from "react"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -539,7 +540,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         />
         </TranscriptOverlayContext.Provider>
       </div>
-      {phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}
+      <SheetPresence>{phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}</SheetPresence>
     </div>
     </PhoneQuestionsContext.Provider>
     </ThreadSurface>
@@ -4497,9 +4498,11 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
       {/* Gated on `unqueueable` too: a message that stops being take-back-able while its sheet is up takes the
           sheet with it, rather than leaving an action that can only fail. (Delivery itself remounts the
           bubble out of the queued group, which closes the sheet anyway.) */}
-      {actionsOpen && unqueueable && unqueueSlug && (
-        <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
-      )}
+      <SheetPresence>
+        {actionsOpen && unqueueable && unqueueSlug && (
+          <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
+        )}
+      </SheetPresence>
     </div>
   )
 }
@@ -5025,9 +5028,11 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
     <div data-frizz-msg={m.sourceId} data-commentable="" className="flex flex-col text-[13px] min-w-0">
       <DiffCommentScope sourceId={m.sourceId} tools={m.tools} parts={m.parts}>
         {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
-        {answerSheetOpen && answering && askBlocks.length > 0 ? (
-          <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
-        ) : null}
+        <SheetPresence>
+          {answerSheetOpen && answering && askBlocks.length > 0 ? (
+            <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
+          ) : null}
+        </SheetPresence>
       </DiffCommentScope>
     </div>
   )

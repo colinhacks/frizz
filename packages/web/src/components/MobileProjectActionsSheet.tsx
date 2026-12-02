@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { ExternalLink, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { useBoard } from "../hooks.ts"
@@ -111,7 +112,7 @@ function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectC
   if (!actions) return null
   return (
     <>
-      {shown ? <ProjectSheet project={project} home={home} actions={actions} removal={removal} rename={rename} registerClose={registerClose} onClose={onClose} /> : null}
+      <SheetPresence>{shown ? <ProjectSheet project={project} home={home} actions={actions} removal={removal} rename={rename} registerClose={registerClose} onClose={onClose} /> : null}</SheetPresence>
       {actions.host}
     </>
   )
@@ -167,7 +168,10 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
     <MobileBottomSheet
       title={page === "rename" ? `Rename ${project.name}` : page === "remove" ? `Remove ${project.name}?` : `${project.name} actions`}
       // An act in flight finishes with the sheet up, so its error has somewhere to show.
-      onRequestClose={() => { if (!removal.pending && !rename.pending) dismiss() }}
+      onRequestClose={() => {
+        if (removal.pending || rename.pending) return false
+        dismiss()
+      }}
       dataAttr="data-mobile-project-sheet"
       scrollKey={page}
       // The act sits under the page, on the keyboard when the page has a field (SheetKeyboardFooter).

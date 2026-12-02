@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { BoardSnapshot, CodexModel, DispatchPreferences, SetDispatchPreferenceInput } from "@frizz/shared"
 import { DispatchForm, NewThreadDialog } from "./components/NewThreadModal.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
+import { SheetPresence } from "./lib/sheetMotion.tsx"
 import { useKeyboardPanGuard } from "./lib/touchPanGuard.ts"
 import { store } from "./store.ts"
 import "./styles.css"
@@ -137,7 +138,8 @@ function PhonePage() {
           </section>
         </>
       )}
-      {open && <NewThreadDialog onClose={() => setOpen(false)} />}
+      {/* Held while it leaves, as App.tsx holds it: a phone's page slides away before it unmounts. */}
+      <SheetPresence>{open && <NewThreadDialog onClose={() => setOpen(false)} />}</SheetPresence>
     </main>
   )
 }

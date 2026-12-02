@@ -44,6 +44,23 @@ export function keyboardInsetFrom({ pinnedBottom, visual }: ViewportReading): nu
 }
 
 /**
+ * The bottom of `el` where it comes to rest: its box less every vertical translate on it and its
+ * ancestors. A panel that slides in (lib/sheetMotion.tsx) is measured on its first frame, when the
+ * phone's new-thread page still sits a whole screen below the viewport, and its raw bottom read as a
+ * keyboard 844px tall: the spacer took the page's height and the prompt was squeezed to nothing, with
+ * no later event to measure it again. Translations are all this app moves a panel by; a scale or a
+ * rotation would still be read as drawn.
+ */
+export function restingBottom(el: Element): number {
+  let bottom = el.getBoundingClientRect().bottom
+  for (let e: Element | null = el; e; e = e.parentElement) {
+    const transform = getComputedStyle(e).transform
+    if (transform && transform !== "none") bottom -= new DOMMatrixReadOnly(transform).m42
+  }
+  return bottom
+}
+
+/**
  * The keyboard's inset over `ref`'s box. `ref` must be an element whose BOTTOM is pinned to the bottom
  * of the fixed panel (the bar's own wrapper, with the spacer inside it) — so growing the spacer never
  * moves the edge it measures, and the reading cannot feed back on itself.
@@ -64,7 +81,7 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
         if (!el) return
         const vv = window.visualViewport
         setInset(keyboardInsetFrom({
-          pinnedBottom: el.getBoundingClientRect().bottom,
+          pinnedBottom: restingBottom(el),
           visual: vv ? { offsetTop: vv.offsetTop, height: vv.height, scale: vv.scale } : null,
         }))
         // A READING TAKEN MID-MOTION IS READ AGAIN when the motion ends. The box is measured where it is
