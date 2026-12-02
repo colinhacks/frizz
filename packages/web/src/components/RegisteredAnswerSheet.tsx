@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
-import { Check } from "lucide-react"
+import { ChoiceMark } from "./ui/ChoiceMark.tsx"
 import type { AskedOption, RegisteredQuestionView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { answerSteps, answerSummary, firstOpenStep, oneLineDescription, plainInline, stepAfter, stepAfterPick, type AnswerStep } from "../lib/answerSheet.ts"
@@ -209,22 +209,12 @@ function OptionBody({ md }: { md: string }) {
   return <div className="card-md mt-1 text-muted"><LinkedHtml className="md-body" html={html} /></div>
 }
 
-/** The radio (single) or checkbox (multi) at the head of a row. A dashed ring is the free-text row.
- *  CENTRED ON THE LABEL'S CAP BAND, by measurement (sans, 15.5px on a 21px line, dsf 8, 2026-09-30): at
- *  `mt-px` the 20px mark's centre sat 0.50px below the centre of the first line's cap ink; `mt-[0.5px]`
- *  measures 0.00 in both themes. The row is `items-start`, so this offset is the whole placement. */
+/** The option's mark (ui/ChoiceMark), CENTRED ON THE LABEL'S CAP BAND by measurement (sans, 15.5px on a
+ *  21px line, dsf 8, 2026-09-30): at `mt-px` the 20px mark's centre sat 0.50px below the centre of the first
+ *  line's cap ink; `mt-[0.5px]` measures 0.00 in both themes. The row is `items-start`, so this offset is the
+ *  whole placement. */
 function Mark({ multi, on, dashed = false }: { multi: boolean; on: boolean; dashed?: boolean }) {
-  const shape = multi ? "rounded-[5px]" : "rounded-full"
-  return (
-    <span
-      aria-hidden
-      className={`mt-[0.5px] flex size-5 shrink-0 items-center justify-center border-[1.5px] ${shape} ${dashed ? "border-dashed" : ""} ${
-        on ? (multi ? "border-fg bg-fg text-bg" : "border-fg") : "border-border-strong"
-      }`}
-    >
-      {on && (multi ? <Check size={14} strokeWidth={3} /> : <span className="size-2.5 rounded-full bg-fg" />)}
-    </span>
-  )
+  return <ChoiceMark multi={multi} on={on} dashed={dashed} className="mt-[0.5px]" />
 }
 
 function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering; step: AnswerStep; autoFocus: boolean; placeholder: string }) {

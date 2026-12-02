@@ -43,17 +43,14 @@ export function CheckRow({
   checked,
   onSelect,
   leading,
-  after,
   children,
   className = "",
   data,
 }: {
   checked: boolean
   onSelect: () => void
-  /** Drawn before the name: the project list's square, the model sheet's provider column. */
+  /** Drawn before the name: the project list's square. */
   leading?: ReactNode
-  /** Drawn between the name and the check: the model sheet's Experimental chip. */
-  after?: ReactNode
   children: ReactNode
   /** The name's type: its size, tone and weight are the list's own, and the check is placed by its size. */
   className?: string
@@ -73,11 +70,9 @@ export function CheckRow({
       className="flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left active:bg-hover"
     >
       {leading}
-      {/* The name and its check share a baseline, so the check can find the name's cap band. A chip between
-          them is centered, as it was on the row. */}
+      {/* The name and its check share a baseline, so the check can find the name's cap band. */}
       <span className={`flex min-w-0 flex-1 items-baseline gap-3 ${className}`}>
         <span className="min-w-0 flex-1 truncate">{children}</span>
-        {after && <span className="flex shrink-0 items-center gap-3 self-center empty:hidden">{after}</span>}
         {checked && <CheckMark beside className="text-fg" />}
       </span>
     </button>

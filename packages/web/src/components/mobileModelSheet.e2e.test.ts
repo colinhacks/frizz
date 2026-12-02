@@ -4,7 +4,7 @@ import type { Browser, Page } from "puppeteer"
 
 // THE PHONE'S MODEL SHEET WITH A LONG LIST (colinhacks/frizz#131): a dropdown group (OpenCode, an ACP
 // agent) is one row until it is opened, as on the desktop, and its rows sit under sticky provider headings.
-// The effort is a slider under the checked row (2026-12-02), and the sheet commits on Done, the scrim or
+// The effort is a list of levels under the checked row (2026-12-02), and the sheet commits on Done, the scrim or
 // Escape. Driven on the model fixture at phone sizes,
 // with `?opencode=large` standing in for the 80-model OpenCode list that made the sheet 4,692px tall.
 //
@@ -59,21 +59,21 @@ const tapRow = async (page: Page, model: string) => {
   await page.tap(`[data-mobile-model-row='${model}']`)
 }
 
-/** Taps the checked row's effort slider on `effort`'s step, as a finger would. */
+/** Taps one of the checked model's effort levels, as a finger would. */
 async function tapEffort(page: Page, effort: string) {
-  // A row just checked opens its slider over 240ms; a finger lands on it once it has.
-  await page.waitForFunction(() => {
-    const slider = document.querySelector("[data-mobile-effort-slider]")
-    const shell = slider?.closest<HTMLElement>(".grid")
-    return Boolean(slider && shell && getComputedStyle(shell).opacity === "1" && slider.getBoundingClientRect().height >= 35)
-  })
-  const dot = await page.$eval(`[data-mobile-effort-slider] [data-step='${effort}']`, (el) => {
-    const box = el.getBoundingClientRect()
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-  })
-  await page.touchscreen.tap(dot.x, dot.y)
+  // A row just checked opens its levels over 240ms; a finger lands on one once they have.
+  const level = `[data-mobile-effort-levels] [data-mobile-effort='${effort}']`
+  await page.waitForFunction((level) => {
+    const button = document.querySelector(level)
+    const shell = button?.closest<HTMLElement>(".grid")
+    return Boolean(button && shell && getComputedStyle(shell).opacity === "1" && button.getBoundingClientRect().height >= 40)
+  }, {}, level)
+  await page.$eval(level, (el) => el.scrollIntoView({ block: "nearest" }))
+  await page.tap(level)
 }
-const sliderModel = (page: Page) => page.$eval("[data-mobile-effort-slider]", (el) => el.getAttribute("data-mobile-effort-slider"))
+const levelsModel = (page: Page) => page.$eval("[data-mobile-effort-levels]", (el) => el.getAttribute("data-mobile-effort-levels"))
+const checkedLevels = (page: Page) =>
+  page.$$eval("[data-mobile-effort-levels] [role='radio'][aria-checked='true']", (els) => els.map((el) => el.getAttribute("data-mobile-effort")))
 const done = async (page: Page) => {
   await page.tap("[data-mobile-model-done]")
   await page.waitForSelector("[data-mobile-model-sheet]", { hidden: true })
@@ -108,10 +108,10 @@ test("a dropdown group is one row until it is opened, and opening it lists its m
     const luna = await page.$$eval("[data-mobile-model-row$='/gpt-6-luna']", (els) => els.map((el) => el.closest("[role='group']")?.getAttribute("aria-label")))
     assert.deepEqual(luna, ["opencode", "opencode-go"])
 
-    // A model is checked inside the list, and its slider opens under it.
+    // A model is checked inside the list, and its levels open under it.
     await tapRow(page, "opencode:opencode-go/step-5")
-    assert.equal(await sliderModel(page), "opencode:opencode-go/step-5")
-    assert.ok(await page.$("[data-mobile-effort-slider] [data-step='']"), "an OpenCode model offers its own default level")
+    assert.equal(await levelsModel(page), "opencode:opencode-go/step-5")
+    assert.ok(await page.$("[data-mobile-effort-levels] [data-mobile-effort='']"), "an OpenCode model offers its own default level")
     await tapEffort(page, "")
     // Folding it again keeps the pick, and the trigger names it.
     await page.tap("[data-mobile-model-dropdown='opencode']")
@@ -125,7 +125,7 @@ test("a dropdown group is one row until it is opened, and opening it lists its m
 })
 
 for (const size of [{ width: 375, height: 667 }, { width: 390, height: 844 }]) {
-  test(`at ${size.width}px the checked row and its slider are in view, whole, and Done commits what it set`, { skip: !baseUrl, timeout: 60_000 }, async () => {
+  test(`at ${size.width}px the checked row and its levels are in view, whole, and Done commits what was picked`, { skip: !baseUrl, timeout: 60_000 }, async () => {
     // The sheet opens on OpenCode's current model, so its group opens and its list loads under the finger.
     const { page, errors, close } = await openPage(`${LARGE}&selected=opencode`, size)
     try {
@@ -139,20 +139,20 @@ for (const size of [{ width: 375, height: 667 }, { width: 390, height: 844 }]) {
         const listBox = list.getBoundingClientRect()
         const row = document.querySelector("[data-mobile-model-row][aria-checked='true']")!
         const item = row.closest("[data-mobile-model-item]")!.getBoundingClientRect()
-        const slider = document.querySelector("[data-mobile-effort-slider]")!.getBoundingClientRect()
-        const dots = [...document.querySelectorAll("[data-mobile-effort-slider] [data-step]")].map((dot) => dot.getBoundingClientRect())
+        const levels = [...document.querySelectorAll("[data-mobile-effort-levels] [role='radio']")].map((el) => el.getBoundingClientRect())
         return {
           listScrolls: list.scrollHeight > list.clientHeight + 1,
           checked: row.getAttribute("data-mobile-model-row"),
-          slider: document.querySelector("[data-mobile-effort-slider]")!.getAttribute("data-mobile-effort-slider"),
+          levels: document.querySelector("[data-mobile-effort-levels]")!.getAttribute("data-mobile-effort-levels"),
           checkedInView: item.top >= listBox.top && item.bottom <= listBox.bottom,
-          sliderInside: slider.left >= 0 && slider.right <= innerWidth,
-          dotsInside: dots.every((dot) => dot.left >= slider.left && dot.right <= slider.right),
+          levelsInside: levels.length > 1 && levels.every((box) => box.left >= 0 && box.right <= innerWidth),
         }
       })
-      assert.deepEqual(layout, { listScrolls: true, checked: "opencode:opencode-go/gpt-6-luna", slider: "opencode:opencode-go/gpt-6-luna", checkedInView: true, sliderInside: true, dotsInside: true })
-      // Sliding writes nothing; Done writes the pair once.
+      assert.deepEqual(layout, { listScrolls: true, checked: "opencode:opencode-go/gpt-6-luna", levels: "opencode:opencode-go/gpt-6-luna", checkedInView: true, levelsInside: true })
+      assert.deepEqual(await checkedLevels(page), ["high"])
+      // Picking a level writes nothing; Done writes the pair once.
       await tapEffort(page, "medium")
+      assert.deepEqual(await checkedLevels(page), ["medium"])
       assert.deepEqual(await profile(page), { provider: "opencode", model: "opencode:opencode-go/gpt-6-luna", effort: "high" })
       await done(page)
       assert.deepEqual(await profile(page), { provider: "opencode", model: "opencode:opencode-go/gpt-6-luna", effort: "medium" })
@@ -163,59 +163,47 @@ for (const size of [{ width: 375, height: 667 }, { width: 390, height: 844 }]) {
   })
 }
 
-test("one slider, under the checked model: checking another moves it there, and the one it left closes", { skip: !baseUrl, timeout: 60_000 }, async () => {
+test("one list of levels, under the checked model: checking another moves it there, and the one it left closes", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage(LARGE)
   try {
     await openSheet(page)
-    assert.equal(await sliderModel(page), "opus")
-    // The level reads in the picker's small caps, as the desktop draws it.
-    const value = await page.$eval("[data-mobile-effort-value]", (el) => ({ text: el.textContent, caps: getComputedStyle(el).fontVariantCaps }))
-    assert.equal(value.text, "High")
-    assert.match(value.caps, /petite-caps|small-caps/)
+    assert.equal(await levelsModel(page), "opus")
+    assert.deepEqual(await checkedLevels(page), ["high"])
     await tapRow(page, "sonnet")
-    // Mid-move: the row it left still draws its slider, inert and shutting; only the checked one answers.
+    // Mid-move: the row it left still draws its levels, inert and shutting; only the checked one answers.
     const during = await page.evaluate(() => ({
       panels: document.querySelectorAll("[data-mobile-model-item] .grid").length,
-      live: [...document.querySelectorAll("[data-mobile-effort-slider]")].map((el) => el.getAttribute("data-mobile-effort-slider")),
+      live: [...document.querySelectorAll("[data-mobile-effort-levels]")].map((el) => el.getAttribute("data-mobile-effort-levels")),
       inert: Boolean(document.querySelector("[data-mobile-model-item='opus'] [inert]")),
     }))
     assert.deepEqual(during, { panels: 2, live: ["sonnet"], inert: true })
     await sleep(400)
     assert.equal(await page.$$eval("[data-mobile-model-item] .grid", (els) => els.length), 1)
-    assert.equal(await sliderModel(page), "sonnet")
-    // A model with no effort axis (an ACP agent) draws no slider at all.
+    assert.equal(await levelsModel(page), "sonnet")
+    // A model with no effort axis (an ACP agent) draws no levels at all.
     await page.$eval("[data-mobile-model-dropdown='acp:cursor']", (el) => el.scrollIntoView({ block: "center" }))
     await page.tap("[data-mobile-model-dropdown='acp:cursor']")
     await page.waitForFunction(() => document.querySelectorAll("[data-mobile-model-row^='acp:cursor']").length > 0, { timeout: 3_000 })
     const acpRow = await page.$eval("[data-mobile-model-row^='acp:cursor']", (el) => el.getAttribute("data-mobile-model-row")!)
     await tapRow(page, acpRow)
     await sleep(400)
-    assert.equal(await page.$("[data-mobile-effort-slider]"), null)
+    assert.equal(await page.$("[data-mobile-effort-levels]"), null)
     assert.deepEqual(errors, [])
   } finally {
     await close()
   }
 })
 
-test("an effort that is none of the model's levels selects no step, and its first level can still be picked", { skip: !baseUrl, timeout: 60_000 }, async () => {
-  // An Antigravity model agy names no current level for, saved on "" (its own default): the slider must not
-  // draw "Low" while the value reads "Default", and Low must be one tap away.
+test("an effort that is none of the model's levels checks no level, and its first level can still be picked", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  // An Antigravity model agy names no current level for, saved on "" (its own default): no level may read
+  // as checked, and Low must be one tap away.
   const { page, errors, close } = await openPage("view=dispatch&antigravity=ultra&selected=unset-effort")
   try {
     await openSheet(page)
-    await page.waitForSelector("[data-mobile-effort-slider='antigravity:gemini-4-hydrogen']")
-    const before = await page.$eval("[data-mobile-effort-slider]", (el) => ({
-      thumb: Boolean(el.querySelector("[data-step-slider-thumb]")),
-      valueText: el.getAttribute("aria-valuetext"),
-      valueNow: el.getAttribute("aria-valuenow"),
-      shown: document.querySelector("[data-mobile-effort-value]")?.textContent,
-    }))
-    assert.deepEqual(before, { thumb: false, valueText: "Default", valueNow: null, shown: "Default" })
-
+    await page.waitForSelector("[data-mobile-effort-levels='antigravity:gemini-4-hydrogen']")
+    assert.deepEqual(await checkedLevels(page), [])
     await tapEffort(page, "low")
-    await page.waitForSelector("[data-mobile-effort-slider] [data-step-slider-thumb]")
-    assert.equal(await page.$eval("[data-mobile-effort-value]", (el) => el.textContent), "Low")
-    assert.equal(await page.$eval("[data-mobile-effort-slider]", (el) => el.getAttribute("aria-valuetext")), "Low")
+    assert.deepEqual(await checkedLevels(page), ["low"])
     await done(page)
     assert.equal((await profile(page)).effort, "low")
     assert.deepEqual(errors, [])
@@ -224,33 +212,12 @@ test("an effort that is none of the model's levels selects no step, and its firs
   }
 })
 
-test("the effort slider moves on a sideways drag and on a tap, by whole steps, and by the keyboard", { skip: !baseUrl, timeout: 60_000 }, async () => {
+test("a level picked with a tap commits on Escape, as on Done", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage(LARGE)
   try {
     await openSheet(page)
-    const value = () => page.$eval("[data-mobile-effort-slider]", (el) => el.getAttribute("aria-valuetext"))
-    assert.equal(await value(), "High")
-    const track = await page.$eval("[data-mobile-effort-slider]", (el) => {
-      const box = el.getBoundingClientRect()
-      return { left: box.left, right: box.right, y: box.top + box.height / 2 }
-    })
-    const thumb = await page.$eval("[data-step-slider-thumb]", (el) => el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2)
-    // A press that has not traveled moves nothing yet.
-    await page.touchscreen.touchStart(thumb, track.y)
-    await page.touchscreen.touchMove(thumb + 3, track.y)
-    assert.equal(await value(), "High")
-    // Past the slop, the value follows the finger, a whole step at a time, to the end.
-    for (let x = thumb; x <= track.right + 20; x += 15) await page.touchscreen.touchMove(x, track.y)
-    await page.touchscreen.touchEnd()
-    assert.equal(await value(), "Ultracode")
-    await tapEffort(page, "low")
-    assert.equal(await value(), "Low")
-    await page.focus("[data-mobile-effort-slider]")
-    await page.keyboard.press("ArrowRight")
-    assert.equal(await value(), "Medium")
-    await page.keyboard.press("End")
-    assert.equal(await value(), "Ultracode")
-    // Escape commits as Done does.
+    await tapEffort(page, "ultracode")
+    assert.deepEqual(await checkedLevels(page), ["ultracode"])
     await page.keyboard.press("Escape")
     await page.waitForSelector("[data-mobile-model-sheet]", { hidden: true })
     assert.deepEqual(await profile(page), { provider: "claude", model: "opus", effort: "ultracode" })

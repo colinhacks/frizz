@@ -20,7 +20,7 @@ import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { CheckMark, CheckRow, onCapBand } from "./ui/CheckRow.tsx"
-import { StepSlider } from "./ui/StepSlider.tsx"
+import { ChoiceMark } from "./ui/ChoiceMark.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 
@@ -29,14 +29,22 @@ import { handleDialogEscape } from "../lib/selectOverlay.ts"
 // The grid is a matrix: one row per model, one column per effort level, six columns wide once a
 // provider offers its ceiling. At 390px it clipped its sixth column on every row that had one (section 0
 // of the approved phone mockup, 2026-09-30). The sheet splits the two axes instead: a list of models,
-// grouped by provider, and ONE effort slider, under the model the list has checked. Every model's efforts
-// are still the model's own — the slider's steps are the checked row's, never shared.
+// grouped by provider, and ONE set of effort levels, under the model the list has checked. Every model's
+// efforts are still the model's own — the levels are the checked row's, never shared.
 //
-// THE SLIDER IS ON THE CHECKED ROW, not in a footer under the list (2026-12-02). A footer pinned under the
+// THE LEVELS ARE ON THE CHECKED ROW, not in a footer under the list (2026-12-01). A footer pinned under the
 // list (colinhacks/frizz#131) kept the effort on screen, but it set the effort of whichever model was
 // checked, and with OpenCode's list open that model was off screen: the control and the model it changed
-// were never in view together. On the row, the slider moves with its model, and it can only be the
-// checked model's.
+// were never in view together. On the row, the levels move with their model.
+//
+// RADIO ROWS, one level a line, not a slider or a tab switcher (maintainer 2026-12-01). A slider named only
+// the level it sat on. Tabs need every level on one row, and no width can be promised: an OpenCode model
+// names its own variants, and Codex and Antigravity list what their servers send. A column of rows takes
+// any count and any length.
+//
+// NO PROVIDER COLUMN. The provider heads its group on a line of its own, and the model names sit at the
+// row's own inset: a 78px column the names aligned past pushed every name, and the levels under it, 108px
+// in (maintainer 2026-12-01: "that huge indentation on the model names … looks like shit").
 //
 // A DROPDOWN group (OpenCode, an ACP agent) is ONE row until it is tapped, as on the desktop, where its
 // models sit in a submenu behind a trigger naming the current one (ProfileGridDropdownRow). OpenCode lists
@@ -49,8 +57,8 @@ import { handleDialogEscape } from "../lib/selectOverlay.ts"
 // `onValueChange`, the same callback the popover fires. The only difference is WHEN. Checking a model
 // and then an effort would be two writes on the grid's rules, and on a live thread each write is a
 // runtime handoff — so the sheet holds the checked pair locally and commits it ONCE, when it closes: on
-// Done, the scrim or Escape. A slider is moved more than once on the way to its value, so moving it
-// closes nothing. A close that changed nothing writes nothing.
+// Done, the scrim or Escape. Picking a level closes nothing, so a pick can be changed before it is written.
+// A close that changed nothing writes nothing.
 //
 // Permissions and runtime options (the grid's per-provider gear) stay on the desktop. The phone picks
 // the model and the effort only.
@@ -81,15 +89,15 @@ function ModelName({ option }: { option: ProfileGridOption }) {
 // row's own gap, instead of 16.
 const CHEVRON_TRIM = "-ml-1"
 
-// HOW THE EFFORT SLIDER COMES AND GOES. Checking another model moves the slider from one row to the next,
-// and a slider that blinks out of one row and into another jumps every row between them by its height at
-// once. So the slider opens and shuts: its height runs from nothing to its own (a grid row from 0fr to
-// 1fr, which needs no measuring) while it fades, and the row it leaves keeps drawing its slider, inert,
-// until that has shut (`leaving`). With both moving at once, the rows between them glide instead of jump.
-const SLIDER_MS = 240
+// HOW THE LEVELS COME AND GO. Checking another model moves the levels from one row to the next, and levels
+// that blink out of one row and into another jump every row between them by their height at once. So they
+// open and shut: their height runs from nothing to its own (a grid row from 0fr to 1fr, which needs no
+// measuring) while they fade, and the row they leave keeps drawing its levels, inert, until those have shut
+// (`leaving`). With both moving at once, the rows between them glide instead of jump.
+const LEVELS_MS = 240
 
 function Collapse({ open, instant, children }: { open: boolean; instant: boolean; children: ReactNode }) {
-  // Shut on its first frame and open on the next, so an opening slider runs its transition. One the sheet
+  // Shut on its first frame and open on the next, so opening levels run their transition. One the sheet
   // opens on is drawn open at once: it arrives with the sheet's own slide.
   const [shown, setShown] = useState(instant && open)
   useEffect(() => {
@@ -102,7 +110,7 @@ function Collapse({ open, instant, children }: { open: boolean; instant: boolean
       className={`grid transition-[grid-template-rows,opacity] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${
         shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
       }`}
-      style={{ transitionDuration: `${SLIDER_MS}ms` }}
+      style={{ transitionDuration: `${LEVELS_MS}ms` }}
     >
       <div className="min-h-0 overflow-hidden">{children}</div>
     </div>
@@ -180,7 +188,7 @@ export function MobileModelSheet({
   const draftCount = draftGroup ? profileGridAllOptions(draftGroup).length : 0
   useEffect(() => {
     if (!scroller || revealedRef.current || draftGroup?.loading) return
-    // The row and the effort slider under it, as one.
+    // The row and the levels under it, as one.
     const row = scroller.querySelector<HTMLElement>(`[data-mobile-model-row][aria-checked="true"]`)?.closest<HTMLElement>("[data-mobile-model-item]")
     if (!row) return
     revealedRef.current = true
@@ -206,24 +214,24 @@ export function MobileModelSheet({
     if (trigger) scroller.scrollTo({ top: scroller.scrollTop + trigger.getBoundingClientRect().top - scroller.getBoundingClientRect().top, behavior: "smooth" })
   }, [scroller, opening, openingLoading, openingCount])
 
-  // The row a pick just unchecked, with the effort its slider showed, keeps drawing its slider while it
-  // shuts (Collapse). `picked` is false until the first tap, so the slider the sheet opens on is drawn
-  // open rather than opened.
+  // The row a pick just unchecked, with the effort its levels showed, keeps drawing them while they shut
+  // (Collapse). `picked` is false until the first tap, so the levels the sheet opens on are drawn open
+  // rather than opened.
   const [leaving, setLeaving] = useState<{ key: string; effort: string } | null>(null)
   const [picked, setPicked] = useState(false)
   const leavingTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(leavingTimer.current), [])
   const checkedKey = draftGroup && draft.model ? `${draftGroup.id}\n${shownDraftModel}` : undefined
 
-  // A row checked by a tap opens its slider, which can land under the list's bottom edge: bring it up once
-  // the slider has opened, since until then the row is not its full height.
+  // A row checked by a tap opens its levels, which can land under the list's bottom edge: bring them up once
+  // they have opened, since until then the row is not its full height.
   const pickedRef = useRef(false)
   const pick = (group: ProfileGridGroup, option: ProfileGridOption) => {
     const key = `${group.id}\n${option.model}`
     if (checkedKey && checkedKey !== key) {
       setLeaving({ key: checkedKey, effort: draft.effort ?? "" })
       window.clearTimeout(leavingTimer.current)
-      leavingTimer.current = window.setTimeout(() => setLeaving(null), SLIDER_MS + 40)
+      leavingTimer.current = window.setTimeout(() => setLeaving(null), LEVELS_MS + 40)
     }
     pickedRef.current = true
     setPicked(true)
@@ -238,62 +246,69 @@ export function MobileModelSheet({
       const box = scroller.getBoundingClientRect()
       const itemBox = item.getBoundingClientRect()
       if (itemBox.bottom > box.bottom) scroller.scrollBy({ top: Math.min(itemBox.bottom - box.bottom, itemBox.top - box.top), behavior: "smooth" })
-    }, SLIDER_MS)
+    }, LEVELS_MS)
     return () => window.clearTimeout(timer)
   }, [scroller, draft.provider, draft.model])
 
-  // The step a slider shows: a Claude model run on its default ("") shows that default's level.
+  // The level a model shows as picked: a Claude model run on its default ("") shows that default's level.
   const shownEffort = (option: ProfileGridOption, effort = draft.effort ?? "") =>
     effort === "" && option.allowDefaultEffort ? (option.defaultEffort ?? "") : effort
 
-  const row = (group: ProfileGridGroup, option: ProfileGridOption, providerColumn: string | null, dim = false, first = false) => {
+  const row = (group: ProfileGridGroup, option: ProfileGridOption, dim = false) => {
     // OpenCode's and Antigravity's configured model is checked on its own model's row.
     const checked = draft.provider === group.id && profileGridShownModel(group, draft.model) === option.model
-    // One level is no choice, and none (an ACP agent) is the agent's own: either way, no slider. An
-    // OpenCode model lists "" (its own default) among its levels, and that is a step like any other.
-    const slidable = option.efforts.length > 1
+    // One level is no choice, and none (an ACP agent) is the agent's own: either way, no levels. An OpenCode
+    // model lists "" (its own default) among its levels, and that is a level like any other.
+    const choosable = option.efforts.length > 1
     const leavingHere = leaving?.key === `${group.id}\n${option.model}` && !checked ? leaving : undefined
     const effort = shownEffort(option, leavingHere ? leavingHere.effort : undefined)
-    const open = checked && slidable
+    const open = checked && choosable
     return (
       <div
         key={option.model}
         data-mobile-model-item={option.model}
         className={`transition-colors motion-reduce:transition-none ${open ? "bg-hover/50" : ""}`}
-        style={{ transitionDuration: `${SLIDER_MS}ms` }}
+        style={{ transitionDuration: `${LEVELS_MS}ms` }}
       >
         <CheckRow
           checked={checked}
           data={{ "data-mobile-model-row": option.model }}
           onSelect={() => pick(group, option)}
-          // The provider names its group once, in a muted column the model names align past — wide enough
-          // for "Claude Code" whole at this size.
-          leading={<span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{providerColumn ?? ""}</span>}
-          after={first ? <GroupMarks group={group} /> : undefined}
           className={dim ? "text-[15px] text-fg/90" : "text-[15.5px] text-fg"}
         >
           <ModelName option={option} />
         </CheckRow>
-        {slidable && (open || leavingHere) && (
+        {choosable && (open || leavingHere) && (
           <Collapse open={open} instant={!picked}>
-            {/* Under the model names: the row's padding, the provider column and its gap. */}
-            <div data-mobile-effort-panel={open ? "" : undefined} className="pb-2.5 pl-[108px] pr-[18px]">
-              <div className="flex items-baseline justify-between">
-                <span className="text-[13px] text-muted">Effort</span>
-                {/* In the picker's small caps, as the desktop trigger and grid draw every level: "Xhigh"
-                    reads as one word there and not in running text. */}
-                <span data-mobile-effort-value={open ? "" : undefined} className="petite-caps text-[13px] font-semibold text-fg">
-                  {effortLabel(effort)}
-                </span>
-              </div>
-              <StepSlider
-                steps={option.efforts.map((level) => ({ value: level, label: effortLabel(level) }))}
-                value={effort}
-                onChange={(next) => setDraft((previous) => ({ ...previous, effort: next }))}
-                label={`Effort for ${option.label}`}
-                unsetLabel={effortLabel(effort)}
-                data={open ? { "data-mobile-effort-slider": option.model } : undefined}
-              />
+            {/* An effort that is none of the levels (an Antigravity model agy names no level for) checks none,
+                and any level can be picked from it. */}
+            <div
+              role="radiogroup"
+              aria-label={`Effort for ${option.label}`}
+              data-mobile-effort-levels={open ? option.model : undefined}
+              className="pb-1.5"
+            >
+              {option.efforts.map((level) => {
+                const on = level === effort
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    data-mobile-effort={level}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setDraft((previous) => ({ ...previous, effort: level }))}
+                    className="flex min-h-[42px] w-full items-center px-[18px] text-left active:bg-hover"
+                  >
+                    {/* The ring on the level's cap band (onCapBand), its 15px text a step under the name's. */}
+                    <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[15px] text-fg">
+                      <ChoiceMark on={on} style={onCapBand(20)} />
+                      <span className="min-w-0 flex-1 truncate">{effortLabel(level)}</span>
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </Collapse>
         )}
@@ -305,16 +320,15 @@ export function MobileModelSheet({
   // the desktop submenu heads them. Sticky, so a row sixty down a long list still says whose it is.
   const sectioned = (group: ProfileGridGroup, options: readonly ProfileGridOption[], dim: boolean) => {
     const { sections, headed } = profileGridSections(options)
-    if (!headed) return options.map((option) => row(group, option, null, dim))
+    if (!headed) return options.map((option) => row(group, option, dim))
     return sections.map((section, index) => (
       <div key={section.label || `s${index}`} role="group" aria-label={section.label || undefined}>
         {section.label && (
-          // 18px of row padding, the 78px provider column and the row's 12px gap: over the model names.
-          <div data-mobile-model-section={section.label} className="sticky top-0 z-[1] flex h-[30px] items-center bg-panel pl-[108px] pr-[18px] text-[12.5px] font-medium leading-4 text-muted">
+          <div data-mobile-model-section={section.label} className="sticky top-0 z-[1] flex h-[30px] items-center bg-panel px-[18px] text-[12.5px] font-medium leading-4 text-muted">
             <span className="truncate">{section.label}</span>
           </div>
         )}
-        {section.options.map((option) => row(group, option, null, dim))}
+        {section.options.map((option) => row(group, option, dim))}
       </div>
     ))
   }
@@ -371,10 +385,16 @@ export function MobileModelSheet({
                 setExpanded((prev) => ({ ...prev, [group.id]: !prev[group.id] }))
               }
               const status = (group.loading || group.notice) && (group.layout !== "dropdown" || open) && (
-                // Under the model names: the row's padding, the provider column and its gap.
-                <div className="flex items-center gap-2 py-2 pl-[108px] pr-[18px] text-[13px] text-muted">
+                <div className="flex items-center gap-2 px-[18px] py-2 text-[13px] text-muted">
                   {group.loading && <Loader2 aria-hidden size={13} className="shrink-0 animate-spin" />}
                   {group.loading ? "Loading models…" : group.notice}
+                </div>
+              )
+              // The provider heads its group, with what the desktop menu writes beside its name.
+              const heading = (
+                <div data-mobile-model-group={group.id} className="flex items-center gap-2 px-[18px] pb-0.5 pt-3 text-[12.5px] font-medium leading-4 text-muted">
+                  <span className="min-w-0 truncate">{group.label}</span>
+                  <GroupMarks group={group} />
                 </div>
               )
               if (group.layout === "dropdown") {
@@ -385,20 +405,17 @@ export function MobileModelSheet({
                 const current = profileGridAllOptions(group).find((option) => option.model === shownModel) ?? listed[0]
                 return (
                   <div key={group.id} className={gi > 0 ? "border-t border-border" : ""}>
+                    {heading}
                     <button
                       type="button"
                       aria-expanded={open}
                       aria-label={`${group.label} models`}
                       data-mobile-model-dropdown={group.id}
                       onClick={toggle}
-                      className="flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left active:bg-hover"
+                      className="flex min-h-[48px] w-full items-center px-[18px] text-left active:bg-hover"
                     >
-                      <span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{group.label}</span>
                       <span className={`flex min-w-0 flex-1 items-baseline gap-3 text-[15.5px] ${chosen ? "text-fg" : "text-fg/90"}`}>
                         <span className="min-w-0 flex-1 truncate">{current ? <ModelName option={current} /> : "Models"}</span>
-                        <span className="flex shrink-0 items-center gap-3 self-center empty:hidden">
-                          <GroupMarks group={group} />
-                        </span>
                         {/* Folded with the checked model inside, the trigger says so. */}
                         {chosen && !open && <CheckMark beside className="text-fg" />}
                         <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
@@ -415,8 +432,9 @@ export function MobileModelSheet({
               }
               return (
                 <div key={group.id} className={gi > 0 ? "border-t border-border" : ""}>
+                  {heading}
                   <div role="radiogroup" aria-label={group.label}>
-                    {listed.map((option, oi) => row(group, option, oi === 0 ? group.label : null, false, oi === 0))}
+                    {listed.map((option) => row(group, option))}
                   </div>
                   {listedMore.length > 0 && (
                     <>
@@ -425,16 +443,10 @@ export function MobileModelSheet({
                         aria-expanded={open}
                         data-mobile-model-more={group.id}
                         onClick={toggle}
-                        className="flex min-h-[44px] w-full items-center gap-3 px-[18px] text-left active:bg-hover"
+                        className="flex min-h-[44px] w-full items-center px-[18px] text-left active:bg-hover"
                       >
-                        <span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{listed.length === 0 ? group.label : ""}</span>
                         <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[14px] text-muted">
                           <span className="min-w-0 flex-1 truncate">{group.moreLabel ?? "Other models"}</span>
-                          {listed.length === 0 && (
-                            <span className="flex shrink-0 items-center gap-3 self-center empty:hidden">
-                              <GroupMarks group={group} />
-                            </span>
-                          )}
                           <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
                         </span>
                       </button>
@@ -485,13 +497,13 @@ export function MobileModelSheet({
   )
 }
 
-// What the desktop menu writes beside the provider's name, on the row that carries the name here. Under the
-// group's last model it read as that model's caption.
+// What the desktop menu writes beside the provider's name, on the group's heading here. Under the group's last
+// model it read as that model's caption.
 function GroupMarks({ group }: { group: ProfileGridGroup }) {
   return (
     <>
       {group.experimental && <ExperimentalChip className="shrink-0" />}
-      {group.signedOut && <span data-mobile-model-signed-out className="shrink-0 text-[12.5px] text-muted">Not signed in</span>}
+      {group.signedOut && <span data-mobile-model-signed-out className="shrink-0 text-[12.5px] font-normal text-muted">Not signed in</span>}
     </>
   )
 }
