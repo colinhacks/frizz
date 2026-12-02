@@ -6,12 +6,13 @@
 //
 // Every way onto a board is one of the two. Back, Forward and a reload return to an entry, so Back from
 // the board the Projects tab opened comes back on the Projects tab it was picked from, and a reload on a
-// thread opened from the Working tab still has Working under it. A project picked in the Projects tab, the
-// checked one, All projects, a deep link and a notification's thread are boards on a new entry, so they
-// open on the list that was open: the list tabs say WHICH list and the Projects tab says WHOSE, so changing
-// whose keeps which. A new browser tab has shown nothing, so a phone that opens Frizz afresh opens on the
-// Queue of the board it last showed (lib/phoneScope.ts). The Projects tab is never carried: it picks a
-// board, it is not one.
+// thread opened from the Working tab still has Working under it. A project picked in the Projects tab, All
+// projects, a deep link and a notification's thread are boards on a new entry, so they open on the list
+// that was open: the list tabs say WHICH list and the Projects tab says WHOSE, so changing whose keeps
+// which. The checked project in the Projects tab is the board already there, and goes back to that list
+// too. A new browser tab has shown nothing, so a phone that opens Frizz afresh opens on the Queue of the
+// board it last showed (lib/phoneScope.ts). The Projects tab is never carried: it picks a board, it is not
+// one.
 //
 // CHANGED 2026-12-02 (colinhacks/frizz#168): picking another project opened its Queue whatever list was
 // open, so walking the Working tab through three projects took a Working tap after every pick. A project
