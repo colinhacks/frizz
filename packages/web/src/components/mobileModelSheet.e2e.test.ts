@@ -111,8 +111,12 @@ test("a dropdown group is one row until it is opened, and opening it lists its m
     // A model is checked inside the list, and its levels open under it.
     await tapRow(page, "opencode:opencode-go/step-5")
     assert.equal(await levelsModel(page), "opencode:opencode-go/step-5")
-    assert.ok(await page.$("[data-mobile-effort-levels] [data-mobile-effort='']"), "an OpenCode model offers its own default level")
-    await tapEffort(page, "")
+    // The level carries over from Opus. The model's own default is no level checked, not a row of its own,
+    // and tapping the checked level returns to it.
+    assert.equal(await page.$("[data-mobile-effort-levels] [data-mobile-effort='']"), null)
+    assert.deepEqual(await checkedLevels(page), ["high"])
+    await tapEffort(page, "high")
+    assert.deepEqual(await checkedLevels(page), [])
     // Folding it again keeps the pick, and the trigger names it.
     await page.tap("[data-mobile-model-dropdown='opencode']")
     assert.deepEqual(await rowsOf(page, "opencode:"), [])

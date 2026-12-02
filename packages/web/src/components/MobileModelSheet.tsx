@@ -257,9 +257,14 @@ export function MobileModelSheet({
   const row = (group: ProfileGridGroup, option: ProfileGridOption, dim = false) => {
     // OpenCode's and Antigravity's configured model is checked on its own model's row.
     const checked = draft.provider === group.id && profileGridShownModel(group, draft.model) === option.model
-    // One level is no choice, and none (an ACP agent) is the agent's own: either way, no levels. An OpenCode
-    // model lists "" (its own default) among its levels, and that is a level like any other.
+    // One level is no choice, and none (an ACP agent) is the agent's own: either way, no levels.
     const choosable = option.efforts.length > 1
+    // NO "DEFAULT" ROW. An OpenCode or Antigravity model lists "" (its own default) among its levels; here it
+    // is no level checked, which is what it means, and tapping the checked level returns to it (maintainer
+    // 2026-12-01: "why do we have a radio button for default instead of just having it be set to the
+    // fucking default"). A model with no "" keeps one level checked, as a radio group does.
+    const levels = option.efforts.filter((level) => level !== "")
+    const clears = levels.length < option.efforts.length
     const leavingHere = leaving?.key === `${group.id}\n${option.model}` && !checked ? leaving : undefined
     const effort = shownEffort(option, leavingHere ? leavingHere.effort : undefined)
     const open = checked && choosable
@@ -288,7 +293,7 @@ export function MobileModelSheet({
               data-mobile-effort-levels={open ? option.model : undefined}
               className="pb-1.5"
             >
-              {option.efforts.map((level) => {
+              {levels.map((level) => {
                 const on = level === effort
                 return (
                   <button
@@ -298,7 +303,7 @@ export function MobileModelSheet({
                     aria-checked={on}
                     data-mobile-effort={level}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => setDraft((previous) => ({ ...previous, effort: level }))}
+                    onClick={() => setDraft((previous) => ({ ...previous, effort: on && clears ? "" : level }))}
                     className="flex min-h-[42px] w-full items-center px-[18px] text-left active:bg-hover"
                   >
                     {/* The ring on the level's cap band (onCapBand), its 15px text a step under the name's. */}
@@ -374,7 +379,9 @@ export function MobileModelSheet({
               Done
             </button>
           </div>
-          <div ref={setScroller} data-scroll-view="one" data-mobile-model-list className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-none">
+          {/* The list reads in petite caps, as the desktop menu does (PROFILE_GRID_TYPOGRAPHY_CLASS); a status
+              line is a sentence and keeps its case, as the desktop's notice does. */}
+          <div ref={setScroller} data-scroll-view="one" data-mobile-model-list className="petite-caps min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-none">
             {groups.map((group, gi) => {
               const listed = profileGridListedOptions(group)
               const listedMore = profileGridListedMoreOptions(group)
@@ -385,7 +392,7 @@ export function MobileModelSheet({
                 setExpanded((prev) => ({ ...prev, [group.id]: !prev[group.id] }))
               }
               const status = (group.loading || group.notice) && (group.layout !== "dropdown" || open) && (
-                <div className="flex items-center gap-2 px-[18px] py-2 text-[13px] text-muted">
+                <div className="flex items-center gap-2 px-[18px] py-2 text-[13px] text-muted [font-variant-caps:normal]">
                   {group.loading && <Loader2 aria-hidden size={13} className="shrink-0 animate-spin" />}
                   {group.loading ? "Loading models…" : group.notice}
                 </div>
@@ -462,7 +469,7 @@ export function MobileModelSheet({
               )
             })}
             {groups.every((group) => profileGridAllOptions(group).length === 0) && (
-              <div className="px-[18px] py-3 text-[14px] text-muted">No models available</div>
+              <div className="px-[18px] py-3 text-[14px] text-muted [font-variant-caps:normal]">No models available</div>
             )}
           </div>
           {/* A thread whose model has a newer edition says so under the list, where it stays in view. */}

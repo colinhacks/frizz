@@ -13,7 +13,8 @@ import type { CSSProperties, ReactNode } from "react"
  * An icon's ink centered on the cap band of the text it sits beside, by the browser's own arithmetic. The
  * icon must sit in an `items-baseline` flex row whose font is the text's: `align-self: baseline` puts its
  * box's bottom on the text's baseline, and `boxPx / 2 + inkAbovePx − 0.5cap` moves its ink center onto the
- * cap band's, in whatever face renders and wherever the row lands.
+ * cap band's, in whatever face renders and wherever the row lands. Inside `.petite-caps` text the band is
+ * that text's shorter capitals, which the class sets as `--ink-band` (styles.css).
  *
  * NOT A FIXED NUDGE. Text snaps its baseline to a whole pixel and a transformed icon does not, so a nudge
  * fitted on one row is a pixel off on a row that lands on another fraction: 0.875px read 0 on the model
@@ -25,7 +26,7 @@ export function onCapBand(boxPx: number, inkAbovePx = 0): CSSProperties {
   // The negative top margin keeps the icon out of the line's height: standing on the baseline, an 18px box
   // reaches above a 14px value's line, and a checked row's value then sat a pixel lower than the rest. Its
   // baseline is its box's bottom, which the margin does not move.
-  return { alignSelf: "baseline", marginTop: -boxPx, translate: `0 calc(${boxPx / 2 + inkAbovePx}px - 0.5cap)` }
+  return { alignSelf: "baseline", marginTop: -boxPx, translate: `0 calc(${boxPx / 2 + inkAbovePx}px - 0.5 * var(--ink-band, 1cap))` }
 }
 
 /** lucide's check paints y 6–17 of its 24: its ink center sits half a unit above its box's, 0.375px at 18px. */
