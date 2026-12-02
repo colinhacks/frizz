@@ -40,10 +40,14 @@ export function restingOnSteps(thread: Omit<StepsThread, "id"> | undefined, step
 /** Does the thread still owe the human steps? Its last fence's `steps:`, or anything the to-do list has
  *  not ticked: a quiet park after a steps rest leaves the steps owed behind a last fence that names none
  *  (board heldHandoff). What the phone bar's Done reads, since a check beside a list of boxes would mean
- *  "archive the thread" (2026-11-11). */
+ *  "archive the thread" (2026-11-11).
+ *
+ *  A TICK NOT YET SENT IS STILL OWED (2026-12-02): the worker has not heard it, and the resting card that
+ *  carries the list draws its Send for it (lib/awaitingPresentation carriesOwedSteps). Counting only the
+ *  unticked boxes put the bar's Done and Snooze beside that Send the moment the last box was ticked. */
 export function owesSteps(thread: Pick<ThreadView, "lastFence" | "humanTodos"> | undefined): boolean {
   if (thread?.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0) return true
-  return (thread?.humanTodos ?? []).some((todo) => !todo.done)
+  return (thread?.humanTodos ?? []).some((todo) => !todo.done || todo.staged)
 }
 
 /** Are these the same step? A step is its own text, compared as the server keys it (human-todos.ts

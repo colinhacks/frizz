@@ -152,6 +152,8 @@ test("owesSteps: the last fence's steps, or anything the to-do list has not tick
   assert.equal(owesSteps({ lastFence: steps }), true)
   assert.equal(owesSteps({ lastFence: park, humanTodos: [{ id: "a", text: "Sign in", done: false, staged: false }] }), true)
   assert.equal(owesSteps({ lastFence: park, humanTodos: [{ id: "a", text: "Sign in", done: true, staged: false }] }), false)
+  // A tick the worker has not been sent yet is still owed: the list's Send stands for it, not the bar's Done.
+  assert.equal(owesSteps({ lastFence: park, humanTodos: [{ id: "a", text: "Sign in", done: true, staged: true }] }), true)
   assert.equal(owesSteps({ lastFence: park }), false)
   assert.equal(owesSteps(undefined), false)
 })

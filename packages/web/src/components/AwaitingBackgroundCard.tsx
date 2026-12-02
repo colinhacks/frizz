@@ -1489,7 +1489,7 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   //
   // Every exclusion above is restSnoozeSlot's, which the phone's bottom bar reads too; only the last two,
   // the fence handed in and the list carried, are the card's own. (The bar's Done and Snooze already stand
-  // down while steps are owed: ThreadComposerBox's owesSteps.)
+  // down while steps are owed, an unsent tick included: ThreadComposerBox's owesSteps.)
   const slot = fence === undefined && !carried ? restSnoozeSlot(thread) : null
   const restVerbs = slot !== null
   const parkedByWorker = slot === "parked"

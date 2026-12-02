@@ -248,7 +248,12 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
       assert.deepEqual(await liveOnce(), { pr: true, todoCount: false, controls: 2, sends: 1 })
     }
     await recordSends()
+    const barVerbs = () => page.evaluate(() => ({ done: !!document.querySelector("[data-phone-done]"), snooze: !!document.querySelector("[data-phone-snooze]") }))
+    assert.deepEqual(await barVerbs(), { done: false, snooze: false }, "the bar stands down while the steps are owed")
     await tick()
+    // …AND WHILE THE TICKS ARE STILL UNSENT (pullfrog on colinhacks/frizz#163): the card's Send is the verb,
+    // not an archive or a snooze beside it.
+    assert.deepEqual(await barVerbs(), { done: false, snooze: false }, "and while every box is ticked but not sent")
     await page.click("[data-steps-send]")
     await page.waitForFunction(() => (window as unknown as { __sent: string[] }).__sent.length > 0, { timeout: 10_000 })
     assert.deepEqual(await sent(), [BOTH_DONE], "one reply, the checklist of both")
