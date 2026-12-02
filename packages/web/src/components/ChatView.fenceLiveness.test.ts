@@ -280,14 +280,20 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // already parked it in Snoozed, which is the park the button would make. Nor does a fence handed in from
   // the transcript (2026-10-28): that is an earlier fence, a held handoff above the resting card, and the
   // rest has one Snooze, on the card that states it. The `watching` rest takes the same gates and STATES
-  // its park where the Snooze would be (2026-11-13), so the two branches share one predicate.
-  assert.match(code, /const restVerbs = thread !== undefined && fence === undefined && steps\.length === 0 && !carried && showsRestingCard\(thread\) && threadLifecycleAvailability\(thread\)\.snooze/)
-  assert.match(code, /const parkedByWorker = restVerbs && thread\.waitStatus === "watching"/)
-  assert.match(code, /const snoozable = restVerbs && !parkedByWorker/)
+  // its park where the Snooze would be (2026-11-13), so the two branches share one predicate. That
+  // predicate is restSnoozeSlot, which the phone's bottom bar reads too (colinhacks/frizz#162): the card
+  // adds only its own exclusions, the fence handed in and the to-do list it carries.
+  const slotRule = cardSource.slice(cardSource.indexOf("export function restSnoozeSlot("), cardSource.indexOf("export function offersRestSnooze("))
+  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| !showsRestingCard\(thread\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
+  assert.match(slotRule, /return thread\.waitStatus === "watching" \? "parked" : "snooze"/)
+  assert.match(code, /const slot = fence === undefined && !carried \? restSnoozeSlot\(thread\) : null/)
+  assert.match(code, /const parkedByWorker = slot === "parked"/)
+  assert.match(code, /const snoozable = slot === "snooze"/)
   assert.match(code, /const stepsLive = thread !== undefined && restingOnSteps\(thread, steps\)/)
-  // Nothing else may key on the runtime. A second `showsRestingCard` call inside this card is how a
-  // heading, a glyph or a truncation rule would start varying with it again.
-  assert.equal(code.match(/showsRestingCard\(/g)?.length, 1, "the runtime reaches the Snooze once")
+  // Nothing else may key on the runtime. A second call of the rule (or a `showsRestingCard` of its own)
+  // inside this card is how a heading, a glyph or a truncation rule would start varying with it again.
+  assert.equal(code.match(/restSnoozeSlot\(/g)?.length, 1, "the runtime reaches the Snooze once")
+  assert.doesNotMatch(code, /showsRestingCard\(/, "through the one rule")
   assert.equal(code.match(/restingOnSteps\(/g)?.length, 1, "…and the steps' box once")
   assert.match(code, /const carried = thread !== undefined && fence === undefined && steps\.length === 0 && carriesOwedSteps\(thread\)/, "…and the list it carries, once, on the card that states the rest")
   assert.doesNotMatch(code, /\.runtime\b/, "and nothing in the card reads the runtime directly")

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type TransitionEvent } from "react"
 import { prefersReducedMotion } from "./sheet.ts"
+import { noteLayerLeft } from "./steadyPress.ts"
 
 // THE PHONE'S SHEETS AND ITS NEW-THREAD PAGE LEAVE AS THEY ARRIVED. Until 2026-12-01 each slid up and then
 // vanished in one frame, because each was drawn only while its owner's flag was set (`{open && <Sheet/>}`):
@@ -100,6 +101,18 @@ export function useSheetPhase({ animated = true }: { animated?: boolean } = {}):
   }, [entered, settled])
   const exitedRef = useRef(exit?.exited)
   exitedRef.current = exit?.exited
+  // A LEAVING SHEET UNCOVERS WHAT IT HID, from the first frame of its exit, since it takes no taps while it
+  // slides away: a finger aimed at its footer lands on the phone's bottom bar instead, whose approval pills
+  // must not count it (lib/steadyPress). Once, at the exit's start, or at unmount for one that never left.
+  const uncoveredRef = useRef(false)
+  useEffect(() => {
+    if (!leaving || uncoveredRef.current) return
+    uncoveredRef.current = true
+    noteLayerLeft()
+  }, [leaving])
+  useEffect(() => () => {
+    if (!uncoveredRef.current) noteLayerLeft()
+  }, [])
   useEffect(() => {
     if (!leaving) return
     if (!animated) {

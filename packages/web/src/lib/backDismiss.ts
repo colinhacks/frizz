@@ -138,6 +138,14 @@ export function useBackDismiss(onDismissed: () => void): (then?: () => void) => 
     then?.()
   }, [])
 
+  // ONE BACK PER LAYER. A second dismissal before the first Back has landed (a sheet whose send was
+  // accepted and whose request then left the list, in one breath) asked for a second Back, which popped
+  // the entry UNDER this layer: on a phone that closed the thread, and on a page with nothing under it,
+  // left the app (2026-12-02, the phone's approval sheet). The pending one finishes them both. An owner
+  // that unmounts the layer while that Back is still on its way is the same second Back, so the unmount
+  // asks for none either.
+  const backingRef = useRef(false)
+
   useEffect(() => {
     const token = pushLayerEntry()
     tokenRef.current = token
@@ -150,18 +158,20 @@ export function useBackDismiss(onDismissed: () => void): (then?: () => void) => 
       clearTimeout(fallbackRef.current)
       // Unmounted by its owner without a Back (the page under it went away): take our entry off if it
       // is still the current one, so it does not sit in the history as a dead step.
-      if (currentToken() === token) history.back()
+      if (currentToken() === token && !backingRef.current) history.back()
       liveTokens.delete(token)
     }
   }, [finish])
 
   return useCallback((then?: () => void) => {
     if (doneRef.current) return
-    thenRef.current = then ?? null
+    if (then) thenRef.current = then
+    if (backingRef.current) return
     if (currentToken() !== tokenRef.current) {
       finish()
       return
     }
+    backingRef.current = true
     history.back()
     fallbackRef.current = setTimeout(finish, 400)
   }, [finish])

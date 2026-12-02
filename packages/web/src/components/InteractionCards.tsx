@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type ReactNode,
 } from "react"
@@ -55,6 +56,7 @@ import { QueueDismissContext } from "./ChatView.tsx"
 import { interactionQuestionValues, interactionQuestions } from "../lib/interactionQuestion.ts"
 import type { BlockAnswer } from "../lib/questionBlocks.ts"
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
+import { usePhoneApprovals } from "../lib/phoneApprovals.ts"
 
 function errorText(error: unknown): string {
   const message = error instanceof Error ? error.message : "The request could not be updated."
@@ -382,68 +384,53 @@ function useTurnRelease(record: InteractionRecord, siblings: readonly Interactio
   }
 }
 
-function InteractionApprovalCard({
-  record,
-  autoFocus = false,
-  siblings,
-}: {
-  record: InteractionRecord
-  autoFocus?: boolean
-  siblings: readonly InteractionRecord[]
-}) {
+// A RESPONSE'S OUTCOME BELONGS TO ITS REQUEST, NOT TO THE BUTTONS THAT SENT IT. On a phone the bar sends,
+// and a failed send marks the request unanswerable until it is re-read (failClosedAmbiguousInteraction),
+// so the bar moves past it and unmounts. An error held in the bar's own state went with it, and the card,
+// which never sent, had nothing to say (pullfrog on colinhacks/frizz#160). Kept per request, the error and
+// the status are shown by every surface drawing that request: the card in the transcript, the bar, the sheet.
+type ResponseNote = { error?: string; status?: string }
+const NO_NOTE: ResponseNote = {}
+const responseNotes = new Map<string, ResponseNote>()
+const responseNoteListeners = new Set<() => void>()
+const subscribeResponseNotes = (listener: () => void) => {
+  responseNoteListeners.add(listener)
+  return () => { responseNoteListeners.delete(listener) }
+}
+function responseNoteKey(record: InteractionRecord): string {
+  return `${record.owner.threadSlug}\u0000${record.owner.sessionId}\u0000${record.id}`
+}
+function setResponseNote(key: string, patch: ResponseNote): void {
+  responseNotes.set(key, { ...responseNotes.get(key), ...patch })
+  responseNoteListeners.forEach((listener) => listener())
+}
+
+// ONE SEND PATH FOR A REQUEST, whatever draws its buttons: the card in the transcript, and on a phone the
+// bottom bar and the choices sheet (PhoneApprovals.tsx). The idempotent response id, the persistent-approval
+// confirmation, the turn release and the fail-closed recovery after an ambiguous write all live here, so a
+// pill under the thumb sends exactly what the card's button sends.
+export function useInteractionResponder(
+  record: InteractionRecord,
+  siblings: readonly InteractionRecord[],
+  { valuesFor, onAccepted }: {
+    // A form's values for a decision that takes them; null stops the send (the form shows why). Absent for
+    // a request whose decisions take none.
+    valuesFor?: (decision: CanonicalInteractionDecision, fail: (message: string) => void) => InteractionValues | undefined | null
+    onAccepted?: () => void
+  } = {},
+) {
   const qc = useQueryClient()
-  const readAndAnswerHost = useReadAndAnswerHost()
   const turn = useTurnRelease(record, siblings)
-  const headingId = useId()
-  const cardRef = useRef<HTMLElement>(null)
   const responseIds = useRef(new Map<string, string>())
-  const fields = record.payload.kind === "mcp-elicitation-form" || record.payload.kind === "agent-question"
-    ? record.payload.fields
-    : []
-  const hasSecretFields = fields.some((field) => field.secret)
-  const projectDir = useProjectDir()
-  const textKeys = fields.filter((field) => !field.secret && (field.input === "text" || field.input === "multiline")).map((field) =>
-    draftKey.interaction(projectDir, record.owner.projectId, record.owner.threadSlug, record.owner.sessionId, record.owner.sessionEpoch, record.id, field.id),
-  )
-  const persistedText = useDraftValues(textKeys)
-  const [localDraft, setDraft] = useState<InteractionDraft>(() => initialInteractionDraft(fields))
-  // Persist only free text. Checkboxes, selections, numeric values and every secret stay in-memory.
-  const draft = useMemo(() => {
-    const next = { ...localDraft }
-    fields.forEach((field) => {
-      if (!field.secret && (field.input === "text" || field.input === "multiline")) {
-        const key = draftKey.interaction(projectDir, record.owner.projectId, record.owner.threadSlug, record.owner.sessionId, record.owner.sessionEpoch, record.id, field.id)
-        next[field.id] = persistedText.get(key) ?? ""
-      }
-    })
-    return next
-  }, [fields, localDraft, persistedText, projectDir, record.id, record.owner])
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-  const [error, setError] = useState<string>()
-  const [status, setStatus] = useState<string>()
+  const noteKey = responseNoteKey(record)
+  const note = useSyncExternalStore(subscribeResponseNotes, () => responseNotes.get(noteKey) ?? NO_NOTE)
+  const { error, status } = note
+  const setError = (message?: string) => setResponseNote(noteKey, { error: message })
+  const setStatus = (message?: string) => setResponseNote(noteKey, { status: message })
   const [responseAccepted, setResponseAccepted] = useState(false)
   const [confirming, setConfirming] = useState<CanonicalInteractionDecision>()
   const [durableAcknowledged, setDurableAcknowledged] = useState(false)
   const delivery = interactionDeliveryPresentation(record.delivery?.effect)
-  const decisions = useMemo(() => canonicalInteractionDecisions(record), [record])
-  const visibleDecisions = decisions.filter((decision) => !(hasSecretFields && decision.requiresValues))
-  const unavailableCount = record.allowedDecisions.length - visibleDecisions.length
-  const setInteractionDraft = useCallback((next: InteractionDraft) => {
-    for (const field of fields) {
-      if (!field.secret && (field.input === "text" || field.input === "multiline")) {
-        const value = next[field.id]
-        if (typeof value === "string") draftStore.set(draftKey.interaction(projectDir, record.owner.projectId, record.owner.threadSlug, record.owner.sessionId, record.owner.sessionEpoch, record.id, field.id), value)
-      }
-    }
-    setDraft(next)
-  }, [fields, projectDir, record.id, record.owner])
-
-  useEffect(() => {
-    if (!autoFocus) return
-    const active = document.activeElement
-    if (active && active !== document.body) return
-    requestAnimationFrame(() => cardRef.current?.focus())
-  }, [autoFocus, record.id])
 
   useEffect(() => {
     if (delivery.actionsEnabled) return
@@ -493,7 +480,7 @@ function InteractionApprovalCard({
       setConfirming(undefined)
       setDurableAcknowledged(false)
       setResponseAccepted(true)
-      textKeys.forEach((key) => draftStore.clear(key))
+      onAccepted?.()
       setStatus(result.waitingForProvider ? "Response sent. Waiting for the provider to acknowledge it…" : "Request completed.")
       reconcileCachedInteraction(qc, result.interaction)
       qc.setQueryData(
@@ -558,25 +545,10 @@ function InteractionApprovalCard({
     },
   })
 
-  function valuesFor(decision: CanonicalInteractionDecision): InteractionValues | undefined | null {
-    if (!decision.requiresValues) {
-      setFieldErrors({})
-      return undefined
-    }
-    const parsed = parseInteractionDraft(fields, draft)
-    setFieldErrors(parsed.errors)
-    if (parsed.formError) {
-      setError(parsed.formError)
-      return null
-    }
-    if (!parsed.values) return null
-    return parsed.values
-  }
-
   function submitDecision(decision: CanonicalInteractionDecision, confirmed = false): void {
     if (!delivery.actionsEnabled || mutation.isPending || responseAccepted) return
     setError(undefined)
-    const values = valuesFor(decision)
+    const values = valuesFor ? valuesFor(decision, setError) : undefined
     if (values === null) return
     if (decision.durable && !confirmed) {
       setConfirming(decision)
@@ -589,6 +561,102 @@ function InteractionApprovalCard({
     turn.release(steerOnDecision(decision))
     mutation.mutate({ decision, values, responseId })
   }
+
+  return {
+    delivery,
+    error,
+    status,
+    responseAccepted,
+    confirming,
+    durableAcknowledged,
+    setDurableAcknowledged,
+    cancelConfirm: () => {
+      setConfirming(undefined)
+      setDurableAcknowledged(false)
+    },
+    pending: mutation.isPending,
+    // The one decision on its way, so only the button that sent it says "Sending…".
+    pendingDecisionId: mutation.isPending ? mutation.variables?.decision.id : undefined,
+    submitDecision,
+  }
+}
+
+function InteractionApprovalCard({
+  record,
+  autoFocus = false,
+  siblings,
+}: {
+  record: InteractionRecord
+  autoFocus?: boolean
+  siblings: readonly InteractionRecord[]
+}) {
+  const readAndAnswerHost = useReadAndAnswerHost()
+  const headingId = useId()
+  const cardRef = useRef<HTMLElement>(null)
+  const fields = record.payload.kind === "mcp-elicitation-form" || record.payload.kind === "agent-question"
+    ? record.payload.fields
+    : []
+  const hasSecretFields = fields.some((field) => field.secret)
+  const projectDir = useProjectDir()
+  const textKeys = fields.filter((field) => !field.secret && (field.input === "text" || field.input === "multiline")).map((field) =>
+    draftKey.interaction(projectDir, record.owner.projectId, record.owner.threadSlug, record.owner.sessionId, record.owner.sessionEpoch, record.id, field.id),
+  )
+  const persistedText = useDraftValues(textKeys)
+  const [localDraft, setDraft] = useState<InteractionDraft>(() => initialInteractionDraft(fields))
+  // Persist only free text. Checkboxes, selections, numeric values and every secret stay in-memory.
+  const draft = useMemo(() => {
+    const next = { ...localDraft }
+    fields.forEach((field) => {
+      if (!field.secret && (field.input === "text" || field.input === "multiline")) {
+        const key = draftKey.interaction(projectDir, record.owner.projectId, record.owner.threadSlug, record.owner.sessionId, record.owner.sessionEpoch, record.id, field.id)
+        next[field.id] = persistedText.get(key) ?? ""
+      }
+    })
+    return next
+  }, [fields, localDraft, persistedText, projectDir, record.id, record.owner])
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const decisions = useMemo(() => canonicalInteractionDecisions(record), [record])
+  const visibleDecisions = decisions.filter((decision) => !(hasSecretFields && decision.requiresValues))
+  const unavailableCount = record.allowedDecisions.length - visibleDecisions.length
+  const setInteractionDraft = useCallback((next: InteractionDraft) => {
+    for (const field of fields) {
+      if (!field.secret && (field.input === "text" || field.input === "multiline")) {
+        const value = next[field.id]
+        if (typeof value === "string") draftStore.set(draftKey.interaction(projectDir, record.owner.projectId, record.owner.threadSlug, record.owner.sessionId, record.owner.sessionEpoch, record.id, field.id), value)
+      }
+    }
+    setDraft(next)
+  }, [fields, projectDir, record.id, record.owner])
+
+  useEffect(() => {
+    if (!autoFocus) return
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    requestAnimationFrame(() => cardRef.current?.focus())
+  }, [autoFocus, record.id])
+
+  function valuesFor(decision: CanonicalInteractionDecision, fail: (message: string) => void): InteractionValues | undefined | null {
+    if (!decision.requiresValues) {
+      setFieldErrors({})
+      return undefined
+    }
+    const parsed = parseInteractionDraft(fields, draft)
+    setFieldErrors(parsed.errors)
+    if (parsed.formError) {
+      fail(parsed.formError)
+      return null
+    }
+    if (!parsed.values) return null
+    return parsed.values
+  }
+  const respond = useInteractionResponder(record, siblings, { valuesFor, onAccepted: () => textKeys.forEach((key) => draftStore.clear(key)) })
+  const { delivery, error, status, responseAccepted, confirming, durableAcknowledged, setDurableAcknowledged, submitDecision } = respond
+  // ON THE PHONE THREAD PAGE an approval is answered from the bottom bar and its sheet (lib/phoneApprovals),
+  // so the card drops its decision buttons and is a reading surface: larger type, one control that opens the
+  // sheet at it, and a tap anywhere on it does the same.
+  const phoneApprovals = usePhoneApprovals()
+  const phonePosition = phoneApprovals?.positionOf(record.id)
+  const onPhoneBar = phonePosition !== undefined
 
   const primaryFormDecision = visibleDecisions.find((decision) => decision.requiresValues && decision.tone === "primary")
   function onSubmit(event: FormEvent): void {
@@ -604,6 +672,16 @@ function InteractionApprovalCard({
       data-interaction-id={record.id}
       data-interaction-kind={record.payload.kind}
       data-delivery-effect={record.delivery?.effect}
+      data-phone-approval={onPhoneBar ? "" : undefined}
+      // A tap on the card opens the choices sheet at it, as a tap on a phone question card does: a shortcut
+      // for a pointer over what the bar already offers, so the card takes no role. A link, a disclosure or a
+      // button inside keeps its own tap.
+      onClick={onPhoneBar
+        ? (event) => {
+            if (event.target instanceof Element && event.target.closest("a, summary, button, input, textarea, select, label")) return
+            phoneApprovals?.open(record.id)
+          }
+        : undefined}
       className={`min-w-0 ${BLOCK_RADIUS} border border-question-border bg-question outline-none focus-visible:ring-2 focus-visible:ring-focus-accent-60`}
     >
       {/* No eyebrow. "PERMISSION APPROVAL · NEEDS YOU" in uppercase amber above "Approve Bash?" said
@@ -611,10 +689,14 @@ function InteractionApprovalCard({
           runtime unavailable) already have their own live status line below. The title alone is the
           heading; the shield marks this card as an approval gate. */}
       <div className="flex min-w-0 items-center gap-3 border-b border-question-border px-4 py-3">
-        <ShieldCheck aria-hidden="true" size={16} className="shrink-0 text-accent" />
-        <h3 id={headingId} className="min-w-0 flex-1 break-words text-[14px] font-semibold leading-snug text-fg">
+        <ShieldCheck aria-hidden="true" size={onPhoneBar ? 18 : 16} className="shrink-0 text-accent" />
+        <h3 id={headingId} className={`min-w-0 flex-1 break-words font-semibold leading-snug text-fg ${onPhoneBar ? "text-[16px]" : "text-[14px]"}`}>
           {record.payload.title}
         </h3>
+        {/* Which of the waiting requests the bar is stepping through this is, when there is more than one. */}
+        {phonePosition && phonePosition.count > 1 && (
+          <span className="shrink-0 text-[12px] tabular-nums text-muted">{phonePosition.index} of {phonePosition.count}</span>
+        )}
       </div>
 
       <form
@@ -642,6 +724,7 @@ function InteractionApprovalCard({
           setDraft={setInteractionDraft}
           errors={fieldErrors}
           autoFocus={autoFocus}
+          large={onPhoneBar}
         />
 
         {hasSecretFields && (
@@ -664,7 +747,7 @@ function InteractionApprovalCard({
           </div>
         )}
 
-        {confirming && (
+        {confirming && !onPhoneBar && (
           <div data-durable-confirmation role="group" aria-label={`Confirm ${confirming.label}`} className="mt-3 rounded-md border border-attention/45 bg-attention-fill/[0.08] p-3">
             <div className="text-[12px] font-semibold text-attention-soft">This approval persists beyond the current request.</div>
             <div className="mt-1 text-[11px] leading-snug text-attention-soft-75">{confirming.scope}</div>
@@ -681,19 +764,16 @@ function InteractionApprovalCard({
             <div className="mt-3 flex flex-wrap justify-start gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setConfirming(undefined)
-                  setDurableAcknowledged(false)
-                }}
-                className="rounded-md border border-border px-2.5 py-1.5 text-[11px] text-muted hover:bg-panel-2 hover:text-fg"
+                onClick={respond.cancelConfirm}
+                className={`rounded-md border border-border px-2.5 py-1.5 text-[11px] text-muted hover:bg-panel-2 hover:text-fg ${TOUCH_BUTTON}`}
               >
                 Back
               </button>
               <button
                 type="button"
-                disabled={!durableAcknowledged || mutation.isPending}
+                disabled={!durableAcknowledged || respond.pending}
                 onClick={() => submitDecision(confirming, true)}
-                className="rounded-md border border-attention/50 bg-attention-fill/15 px-2.5 py-1.5 text-[11px] font-semibold text-attention-faint hover:bg-attention-fill/25 disabled:opacity-35"
+                className={`rounded-md border border-attention/50 bg-attention-fill/15 px-2.5 py-1.5 text-[11px] font-semibold text-attention-faint hover:bg-attention-fill/25 disabled:opacity-35 ${TOUCH_BUTTON}`}
               >
                 Confirm {confirming.label.toLowerCase()}
               </button>
@@ -707,19 +787,19 @@ function InteractionApprovalCard({
         {/* The server refuses both of these to a read-and-answer session (remote-gate.ts), since a hostile
             relay can act as one, so the card names where to answer it rather than offering what cannot work. */}
         {readAndAnswerHost && <ReadAndAnswerCardNote className="mt-3 text-[12px] text-muted">This has to be answered on {readAndAnswerHost}.</ReadAndAnswerCardNote>}
-        {delivery.actionsEnabled && !confirming && !responseAccepted && visibleDecisions.length > 0 && !readAndAnswerHost && (
+        {delivery.actionsEnabled && !confirming && !responseAccepted && visibleDecisions.length > 0 && !readAndAnswerHost && !onPhoneBar && (
           <div className="mt-4 flex flex-wrap justify-start gap-2">
             {visibleDecisions.map((decision) => (
               <button
                 key={decision.id}
                 type={decision === primaryFormDecision ? "submit" : "button"}
                 data-interaction-decision={decision.id}
-                disabled={mutation.isPending}
+                disabled={respond.pending}
                 aria-describedby={decision.durable ? `${headingId}-scope-${decision.id}` : undefined}
                 onClick={decision === primaryFormDecision ? undefined : () => submitDecision(decision)}
                 className={decisionButtonClass(decision)}
               >
-                {mutation.isPending ? "Sending…" : decision.label}
+                {respond.pendingDecisionId === decision.id ? "Sending…" : decision.label}
                 {decision.durable && <span className="sr-only">; persistent approval</span>}
               </button>
             ))}
@@ -729,6 +809,21 @@ function InteractionApprovalCard({
           </div>
         )}
 
+        {/* THE CARD'S OWN WAY IN ON A PHONE. The bar is the composer's resting row, and the composer draws
+            its prompt instead while it has focus or a draft: with a steer typed and nothing else, a waiting
+            approval had no control anywhere (pullfrog on colinhacks/frizz#160). So the card keeps one, and
+            it opens the same sheet the bar's ⌃ does. */}
+        {onPhoneBar && delivery.actionsEnabled && !readAndAnswerHost && (
+          <button
+            type="button"
+            data-phone-approval-open
+            onClick={() => phoneApprovals?.open(record.id)}
+            className="mt-4 flex h-11 w-full items-center justify-center rounded-[12px] border border-border-strong bg-panel text-[15px] font-semibold text-fg outline-none active:bg-hover focus-visible:ring-2 focus-visible:ring-focus-ink-50"
+          >
+            See choices
+          </button>
+        )}
+
         {!APPROVAL_KINDS.has(record.payload.kind) && <RequestMetadata record={record} />}
         </fieldset>
       </form>
@@ -736,8 +831,13 @@ function InteractionApprovalCard({
   )
 }
 
+// A finger's target wherever a card keeps its own buttons on a touch screen: a form or a URL request on a
+// phone, whose answer is typed into the card, and every request in a tablet's pane. 44px, at 14px. (A
+// phone's approvals are answered from its bottom bar instead: lib/phoneApprovals.)
+const TOUCH_BUTTON = "pointer-coarse:min-h-11 pointer-coarse:px-3.5 pointer-coarse:text-[14px]"
+
 function decisionButtonClass(decision: CanonicalInteractionDecision): string {
-  const base = "rounded-md border px-2.5 py-1.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus-ink-50 disabled:opacity-40"
+  const base = `rounded-md border px-2.5 py-1.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus-ink-50 disabled:opacity-40 ${TOUCH_BUTTON}`
   if (decision.tone === "primary") return `${base} border-border-strong bg-panel-2 text-fg hover:bg-inset`
   if (decision.tone === "danger") return `${base} border-danger/35 bg-danger-fill/[0.07] text-danger-faint hover:bg-danger-fill/15`
   return `${base} border-border bg-panel text-muted hover:bg-panel-2 hover:text-fg`
@@ -750,6 +850,7 @@ function InteractionPayloadBody({
   setDraft,
   errors,
   autoFocus,
+  large = false,
 }: {
   record: InteractionRecord
   instanceId: string
@@ -757,12 +858,14 @@ function InteractionPayloadBody({
   setDraft: (draft: InteractionDraft) => void
   errors: Record<string, string>
   autoFocus: boolean
+  // The phone's reading size (lib/phoneApprovals): the card there is read, not clicked.
+  large?: boolean
 }) {
   const payload = record.payload
   const setValue = (id: string, value: InteractionDraftValue) => setDraft(updateInteractionDraft(draft, id, value))
   let content: ReactNode
   if (payload.kind === "command-approval" || payload.kind === "file-approval" || payload.kind === "permission-approval") {
-    content = <ApprovalDetails payload={payload} />
+    content = <ApprovalDetails payload={payload} large={large} />
   } else if (payload.kind === "mcp-elicitation-url") {
     content = <UrlElicitation url={payload.url} />
   } else {
@@ -779,7 +882,7 @@ function InteractionPayloadBody({
   }
   return (
     <>
-      {"message" in payload && payload.message && <BoundedPlainText text={payload.message} />}
+      {"message" in payload && payload.message && <BoundedPlainText text={payload.message} large={large} />}
       <div className={("message" in payload && payload.message) ? "mt-3" : ""}>{content}</div>
     </>
   )
@@ -791,9 +894,9 @@ function InteractionPayloadBody({
 // there — underneath the decision it belongs to rather than in front of it.
 const APPROVAL_KINDS = new Set(["command-approval", "file-approval", "permission-approval"])
 
-function BoundedPlainText({ text }: { text: string }) {
+function BoundedPlainText({ text, large = false }: { text: string; large?: boolean }) {
   const long = text.length > 600 || text.split("\n").length > 6
-  if (!long) return <div className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg/80">{text}</div>
+  if (!long) return <div className={`whitespace-pre-wrap break-words leading-relaxed text-fg/80 ${large ? "text-[14px]" : "text-[12px]"}`}>{text}</div>
   return (
     <details className="rounded-md border border-border/70 bg-panel/60">
       <summary className="cursor-pointer px-2.5 py-2 text-[11px] text-muted outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-50">Request message</summary>

@@ -25,7 +25,7 @@
 // on afterwards is CORRECT, not a bug — a child's <task-notification> lands as a re-invoking user record
 // and the parent genuinely resumes; measured 15/15 times on a live worker thread, with idle windows as
 // short as 0.13s. This card is what makes that alternation legible.)
-import { Fragment, useEffect, useState, type ReactNode } from "react"
+import { Fragment, useContext, useEffect, useState, type ReactNode } from "react"
 import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X } from "lucide-react"
 import { githubReadingStale, shortCommit, type AwaitingHint, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
@@ -47,6 +47,7 @@ import { openThread, pushBackgroundShellDrawer, pushMonitorDrawer, pushSubAgentD
 import { rpc } from "../api/rpc.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { SHELL_WATCHED_NOTE } from "../lib/threadOps.ts"
+import { RestSnoozeInBarContext } from "../lib/threadContexts.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -1266,6 +1267,24 @@ export function AwaitingWaitTable({ thread, divider, hints }: {
 // too (queueOpsCounts): a to-do list the card carries is not counted a second time over the box.
 export { showsRestingCard }
 
+type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence">
+
+/** What the resting card's snooze slot holds for this rest: its Snooze (the event-snooze, "until new
+ *  activity"), the readout of a park the worker already made (`watching`), or nothing. ONE rule, read by
+ *  the card and by the phone's bottom bar, which carries the verb in the card's place (PhoneSnoozeButton):
+ *  the bar used to restate the card's conditions, which is how two doors drift. Read off the thread's
+ *  `lastFence`, the fence the resting card states; the card's comment on `slot` gives each exclusion. */
+export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" | "parked" | null {
+  if (!thread) return null
+  const hints = thread.lastFence?.kind === "awaiting" ? thread.lastFence.hints : NO_HINTS
+  if (awaitingSteps(hints).length > 0 || !showsRestingCard(thread) || !threadLifecycleAvailability(thread).snooze) return null
+  return thread.waitStatus === "watching" ? "parked" : "snooze"
+}
+
+export function offersRestSnooze(thread: RestSnoozeThread): boolean {
+  return restSnoozeSlot(thread) === "snooze"
+}
+
 /** IT HAS TO FIT ON ONE LINE beside the button, and that is a hard constraint rather than a preference:
  *  the pair reads as one control with its caption, and a caption that wraps stops being one (maintainer
  *  2026-08-13: "I hate that the 'removes this from the queue…' label is breaking onto two lines here").
@@ -1433,6 +1452,10 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   // rows did (lib/queueOpsCounts), and the full-screen rail lists them all; a question rest leaves its
   // work to the same places (awaitingDefersToQuestions).
   const listsWork = steps.length === 0
+  // THE PHONE'S BOTTOM BAR, when it carries the Snooze instead (footer below). The bar says so itself
+  // (RestSnoozeInBarContext), so every page whose bar does not — a desktop, /full at a phone's width, a
+  // read-and-answer session, a bar answering questions — keeps the card's.
+  const snoozeInBar = useContext(RestSnoozeInBarContext)?.carried === true
   // The fence's own `shells:` ride along at rest too. The board already rows them then, so this is
   // idle in that case — it is what keeps the card whole where the board has forgotten the fence (a
   // bg-snoozed thread, see AwaitingWaitOptions).
@@ -1463,9 +1486,14 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   // AND ONLY ON THE CARD THAT STATES THE REST (`fence` absent). A fence handed in is an earlier one: a held
   // handoff drawn above the resting card would otherwise grow a second Snooze for the same rest.
   // A card carrying the list is a steps card for this purpose too: the reader owes the thread a reply.
-  const restVerbs = thread !== undefined && fence === undefined && steps.length === 0 && !carried && showsRestingCard(thread) && threadLifecycleAvailability(thread).snooze
-  const parkedByWorker = restVerbs && thread.waitStatus === "watching"
-  const snoozable = restVerbs && !parkedByWorker
+  //
+  // Every exclusion above is restSnoozeSlot's, which the phone's bottom bar reads too; only the last two,
+  // the fence handed in and the list carried, are the card's own. (The bar's Done and Snooze already stand
+  // down while steps are owed: ThreadComposerBox's owesSteps.)
+  const slot = fence === undefined && !carried ? restSnoozeSlot(thread) : null
+  const restVerbs = slot !== null
+  const parkedByWorker = slot === "parked"
+  const snoozable = slot === "snooze"
   // A CARD WHOSE `title:` IS ALL IT HAS DRAWS THAT HEADING ALONE, as a Done card with no body does: the
   // title already says what the rest is, so AWAITING_NO_PROSE under it said less, and wrongly for the
   // `needs_input` rest this usually is, which waits on the reader (maintainer 2026-11-29: "The waiting
@@ -1587,8 +1615,13 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
           on EVERY surface the card is live on; a thread with no snooze verb draws the card without it.
           A `watching` rest draws the band around a readout of the park it is already in instead.
           A STEPS card ends on its checklist instead, and draws its own Send where no prompt box sends it
-          (AwaitingSteps). */}
-      {snoozable ? (
+          (AwaitingSteps).
+
+          ON A PHONE THE CARD CARRIES NO SNOOZE, as its done card carries no Mark as done (ChatView): the
+          bottom bar's Snooze, beside its Done, is that control wherever the bar draws it (PhoneSnoozeButton). In the card it sat
+          mid-transcript and scrolled away, and the bar under it offered only Done. The worker's own park
+          is a readout, not a verb, so it stays. */}
+      {snoozable && thread && !snoozeInBar ? (
         <CardActions data-awaiting-snooze>
           <AwaitingSnooze thread={thread} onSnooze={onSnooze} onSnoozeFailed={onSnoozeFailed} />
         </CardActions>
