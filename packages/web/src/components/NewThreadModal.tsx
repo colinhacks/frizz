@@ -637,6 +637,10 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => () => {
     const opener = openerRef.current
     window.setTimeout(() => {
+      // Not over a focus made while a phone's page slid away: the unmount comes at the end of the slide,
+      // and taking that focus would take its keyboard with it (as onCloseAutoFocus, below).
+      const active = document.activeElement
+      if (active && active !== document.body) return
       if (opener?.isConnected) opener.focus({ preventScroll: true })
     }, 0)
   }, [])
