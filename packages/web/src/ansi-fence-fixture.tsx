@@ -48,6 +48,17 @@ export const CASES: [string, string][] = [
   ["attrs", fence([
     "\\e[1mbold\\e[0m \\e[2mdim\\e[0m \\e[3mitalic\\e[0m \\e[4munderline\\e[0m \\e[9mstrike\\e[0m \\e[7minverse\\e[0m [\\e[8mhidden\\e[0m]",
   ].join("\n"))],
+  ["bare", fence([
+    "[2m$[0m reylo lint queries",
+    "[1mqueries/calls_by_status.sql:1:20:[0m Postgres reads every row of calls: no index serves its filter status = :status",
+    "  select id, at from calls where status = :status",
+    "                     [33m^^^^^[0m",
+    "",
+    "[31m✗[0m 4 of 8 statements read every row of a table that an index could narrow",
+    "[2m$ echo $?[0m",
+    "1",
+    "[[32mPASS[0m] elapsed [2m] ([2m ago])",
+  ].join("\n"))],
 ]
 
 installCodeCopyInterceptor()

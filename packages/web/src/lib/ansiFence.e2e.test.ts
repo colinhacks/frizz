@@ -57,11 +57,15 @@ test("an ansi fence draws the theme's terminal palette and copies its source", {
         blockBg: color("[data-case=attrs] pre", "backgroundColor"),
         bold: getComputedStyle(document.querySelector("[data-case=attrs] .ansi-bold")!).fontWeight,
         replaced: document.querySelector<HTMLElement>("[data-case=replaced] pre code")!.innerText,
+        bare: document.querySelector<HTMLElement>("[data-case=bare] pre code")!.innerText,
+        bareYellow: color("[data-case=bare] .ansi-fg-yellow"),
+        bareGreen: color("[data-case=bare] .ansi-fg-green"),
+        bareCarets: document.querySelector<HTMLElement>("[data-case=bare] .ansi-fg-yellow")?.textContent ?? null,
       }
     })
 
     await page.goto(`${baseUrl}/ansi-fence-fixture.html`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-case=attrs] .md-code-copy")
+    await page.waitForSelector("[data-case=bare] .md-code-copy")
     const dark = await read()
     assert.ok(dark.languages.every((name) => name === "hljs language-ansi"), "every case is an ansi fence")
     // --terminal-red / --terminal-bright-blue in theme.css's dark block.
@@ -75,6 +79,13 @@ test("an ansi fence draws the theme's terminal palette and copies its source", {
     assert.equal(dark.drawnLeak, false)
     // What the Claude runtime delivers for a raw ESC draws as plain coloured text.
     assert.match(dark.replaced, /^commit 6c7dcb78\ndiff --git/)
+    // Bare SGR (when a model drops raw ESC) renders coloured, hides `[...m`, and keeps `[2m]` literal.
+    assert.match(dark.bare, /^\$ reylo lint queries\nqueries\/calls_by_status\.sql:1:20: Postgres reads every row/)
+    assert.ok(dark.bare.includes("[PASS] elapsed [2m] ([2m ago])"), JSON.stringify(dark.bare))
+    assert.ok(!/\[(?:0|1|31|32|33)m/.test(dark.bare), "no bare SGR codes leak into rendered text")
+    assert.equal(dark.bareCarets, "^^^^^")
+    assert.equal(dark.bareYellow, "rgb(196, 160, 0)")
+    assert.equal(dark.bareGreen, "rgb(78, 154, 6)")
     // Inverse on default colours borrows the block's own pair.
     assert.equal(dark.inverseBg, dark.blockFg)
     assert.equal(dark.inverseFg, dark.blockBg)
@@ -82,11 +93,13 @@ test("an ansi fence draws the theme's terminal palette and copies its source", {
 
     // The same fence re-themes with the app, the way a terminal profile would.
     await page.goto(`${baseUrl}/ansi-fence-fixture.html?theme=light`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-case=attrs] .md-code-copy")
+    await page.waitForSelector("[data-case=bare] .md-code-copy")
     const light = await read()
     assert.equal(light.red, "rgb(207, 34, 46)")
     assert.equal(light.brightBlueBg, "rgb(5, 80, 174)")
     assert.equal(light.orange, "rgb(255, 135, 0)", "an author-pinned colour does not re-theme")
+    assert.equal(light.bareYellow, "rgb(154, 103, 0)")
+    assert.equal(light.bareGreen, "rgb(17, 99, 41)")
     assert.equal(light.inverseBg, light.blockFg)
     assert.equal(light.inverseFg, light.blockBg)
 

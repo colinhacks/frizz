@@ -800,6 +800,8 @@ it carries the point better than a paragraph would; none is ever required.
 - `{2,5-7}` marks those lines, the ones the reader should look at.
 - `diff` draws added and removed lines as a diff, and `ts-diff` (any language) colors the code in
   it too. A unified diff with its `@@` headers also gets line numbers and its file as the title.
+- `ansi` draws terminal color and styling from SGR escape sequences — spell the escape as `\e[` or
+  `\x1b[` (e.g. `\e[32m✓\e[0m`), never a raw ESC byte, which models drop.
 - A label on each of several CONSECUTIVE fences makes them one block with a tab per fence — for
   alternatives the human picks between (a command per package manager, a call in several languages),
   never for blocks they must read together, because a tab hides all but one. Only blank lines may
