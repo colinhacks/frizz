@@ -33,7 +33,7 @@ import { githubRefUrl } from "../lib/githubRef.ts"
 import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runVerdict, runWatchName } from "../lib/runWatch.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { noteGithubRefs } from "../lib/githubHovercards.ts"
-import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingDefersToQuestions, awaitingProseBlock, prWatchRefs, SHELLS_KIND, STEPS_KIND } from "../lib/awaitingPresentation.ts"
+import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingProseBlock, carriesOwedSteps, prWatchRefs, SHELLS_KIND, showsRestingCard, STEPS_KIND } from "../lib/awaitingPresentation.ts"
 import { CHILD_DISMISS_NOUN, CHILD_DISMISS_TITLE, CHILD_DISMISS_VERB, CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_RESTED_TITLE, CHILD_THREAD_STALE_TITLE, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE, checksCounterLabel, issueCounterLabel } from "../lib/childOps.ts"
 import { childThreadStartedAt, childThreadState, childThreadWaiting } from "../lib/childThreads.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
@@ -1267,32 +1267,11 @@ export function AwaitingWaitTable({ thread, divider, hints }: {
   return <WaitGrid groups={awaitingWaitGroups(thread, now, { hints, childThreads })} divider={divider} />
 }
 
-/** Does the CHAT show the resting card at the bottom of this thread?
+// The resting card's own predicate lives in lib/awaitingPresentation, so the prompt box's counts can ask it
+// too (queueOpsCounts): a to-do list the card carries is not counted a second time over the box.
+export { showsRestingCard }
 
- *
- *  Three conditions, and the last two were added on 2026-08-14 after the maintainer found it on threads
- *  it had no business being on: "this snooze card only shows up at the bottom of a rendered chat thread
- *  inside of an agent that has actually come to rest. Doesn't make sense for it to be showing up in a
- *  currently running thread. Or a thread that is currently snoozed."
- *
- *  - `awaitingBackground` — the server says the thread is waiting on something it NAMED.
- *  - AT REST, checked here rather than inferred. The card's slot already loses to the working indicator,
- *    but that indicator keys on `running`/`spawning` alone, so every other non-resting runtime — a
- *    permission prompt, an exited pane — fell through to a card claiming a rest that is not happening.
- *  - NOT EVENT-SNOOZED. This one reverses a dated decision rather than extending it: the snooze was
- *    deliberately confined to the queue, because the drawer showing NOTHING at rest reads as "the agent
- *    died". That argument is about a thread nobody has parked. Once the human has parked THIS rest, the
- *    same card with the same button one surface over is not information.
- *  - NOT A FENCE THAT NAMES QUESTIONS (2026-10-08, lib/awaitingPresentation awaitingDefersToQuestions):
- *    the question cards at this rest are the ending, and the live work is in the ops summary. */
-export function showsRestingCard(
-  thread: Pick<ThreadView, "awaitingBackground" | "runtime" | "bgSnoozed" | "lastFence"> | undefined,
-): boolean {
-  if (thread?.lastFence?.kind === "awaiting" && awaitingDefersToQuestions(thread.lastFence.hints)) return false
-  return thread?.awaitingBackground === true && thread.runtime === "turn-idle" && thread.bgSnoozed !== true
-}
-
-type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence">
+type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence" | "humanTodos">
 
 /** What the resting card's snooze slot holds for this rest: its Snooze (the event-snooze, "until new
  *  activity"), the readout of a park the worker already made (`watching`), or nothing. ONE rule, read by
@@ -1302,7 +1281,9 @@ type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archive
 export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" | "parked" | null {
   if (!thread) return null
   const hints = thread.lastFence?.kind === "awaiting" ? thread.lastFence.hints : NO_HINTS
-  if (awaitingSteps(hints).length > 0 || !showsRestingCard(thread) || !threadLifecycleAvailability(thread).snooze) return null
+  // A rest that names steps, or carries the list an earlier one left owed (carriesOwedSteps), waits on the
+  // reader, so it takes no Snooze: parking it would hide what the thread is queued on.
+  if (awaitingSteps(hints).length > 0 || carriesOwedSteps(thread) || !showsRestingCard(thread) || !threadLifecycleAvailability(thread).snooze) return null
   return thread.waitStatus === "watching" ? "parked" : "snooze"
 }
 
@@ -1416,7 +1397,7 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   //
   // OPTIONAL since 2026-09-04: a fence card in a SUB-AGENT's own transcript has no owning thread, so it
   // has no rows and no verb — but it is still this card, at this heading, with this prose.
-  thread?: Pick<ThreadView, "id" | "sessionId" | "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "subAgents" | "bgShells" | "watches" | "lastFence">
+  thread?: Pick<ThreadView, "id" | "sessionId" | "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "subAgents" | "bgShells" | "watches" | "lastFence" | "humanTodos">
   /** The fence this card STATES, when it is not the one the board is holding. Defaults to the thread's
    *  own `lastFence` — which is the at-rest case, and the only one until 2026-09-04.
    *
@@ -1452,6 +1433,10 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   const steps = awaitingSteps(hints)
   const title = awaitingFenceTitle(hints)
   const stepsLive = thread !== undefined && restingOnSteps(thread, steps)
+  // …AND THE LIST AN EARLIER REST HANDED OVER, while it is still owed and this rest names no steps of its
+  // own (lib/awaitingPresentation carriesOwedSteps): the same live list, under the work this rest names.
+  // Only on the card that states the rest, since a fence handed in is an earlier one.
+  const carried = thread !== undefined && fence === undefined && steps.length === 0 && carriesOwedSteps(thread)
   const waiting = awaitsResults(work)
   // THE WORKER'S OWN HANDOFF, opening the card (maintainer 2026-08-24: "the rendered message at the
   // top of the card, followed by a horizontal divider, followed by all of the awaited items"). Until
@@ -1517,7 +1502,7 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   // title already says what the rest is, so AWAITING_NO_PROSE under it said less, and wrongly for the
   // `needs_input` rest this usually is, which waits on the reader (maintainer 2026-11-29: "The waiting
   // for an external update thing should show up a lot less").
-  if (title && !prose && steps.length === 0 && unrowed.length === 0 && groups.length === 0 && !hasUnrowedWork(work) && !restVerbs) {
+  if (title && !prose && steps.length === 0 && !carried && unrowed.length === 0 && groups.length === 0 && !hasUnrowedWork(work) && !restVerbs) {
     return <TranscriptCard data-awaiting-background icon={Hourglass} kind={awaitingBackgroundKind(work, hints)} label={<span className="[overflow-wrap:anywhere]">{title}</span>} ruled={false} />
   }
   return (
@@ -1537,8 +1522,8 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
       // 2026-10-05, every other one since 2026-10-13, when every block type took the same head. The
       // worker's own `title:` goes under the kind, and is left out when the worker named none: the kind
       // already says what the card is for.
-      icon={steps.length > 0 ? ListTodo : shellsAlone(work) ? TerminalSquare : Hourglass}
-      kind={awaitingBackgroundKind(work, hints)}
+      icon={steps.length > 0 || carried ? ListTodo : shellsAlone(work) ? TerminalSquare : Hourglass}
+      kind={carried ? STEPS_KIND : awaitingBackgroundKind(work, hints)}
       // WRAPPED AT ANY CHARACTER, because this heading is WORKER-AUTHORED. Every other card in the family
       // carries a code-authored label, so the header's wrap-don't-truncate rule never had to survive an
       // unbreakable token; a `title:` naming a branch, a URL or a base64 id is one. Measured at the queue
@@ -1564,7 +1549,7 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
         // its way (AWAITING_NO_PROSE) — and the sentence below is what it says instead. With a `title:` it
         // never reaches here: the heading alone is that card (above). Nor with a watched ref under it, which
         // already says what the wait is on (2026-11-30).
-        : groups.length === 0 && unrowed.length === 0 && !hasUnrowedWork(work) && steps.length === 0 ? <p className={CARD_BODY}>{AWAITING_NO_PROSE}</p>
+        : groups.length === 0 && unrowed.length === 0 && !hasUnrowedWork(work) && steps.length === 0 && !carried ? <p className={CARD_BODY}>{AWAITING_NO_PROSE}</p>
         : null}
       {steps.length > 0 && (stepsLive
         ? <LiveSteps thread={thread} onReplied={onReplied} onReplyFailed={onReplyFailed} />
@@ -1625,6 +1610,9 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
         </p>
       )}
       <WaitGrid groups={groups} divider={!!prose} />
+      {/* THE LIST CARRIED FROM AN EARLIER REST goes LAST, under the work this rest names: on a phone it
+          ends on its own Send, which is the card's footer band, and nothing may hang below that. */}
+      {carried && <LiveSteps thread={thread} onReplied={onReplied} onReplyFailed={onReplyFailed} />}
       {/* THE FOOTER BAND — the card's snooze, in the family's shared action footer (CardActions), so
           the control reads as chrome under the content rather than as one more row of it. This card
           introduced the band on 2026-08-31; every card with a verb wears it since 2026-09-30. It draws
