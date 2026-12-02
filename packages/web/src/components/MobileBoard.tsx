@@ -1054,6 +1054,10 @@ export function MobileBoard() {
   }
   const onProjects = tab === "projects" && !statusView
   const onWorking = tab === "working" && !statusView
+  // The switch carries the header's hairline while it is up, and it is drawn only once the board has loaded:
+  // until then the header keeps its own edge over the loader (a cold load, a reload on Working, a cold
+  // `/status/archived`).
+  const workingSwitchShown = onWorking && !!board
   const projectsShown = useRef(false)
   if (onProjects) projectsShown.current = true
   // A PROJECT WHOSE QUEUE IS KNOWN TO BE EMPTY OPENS ON ITS EMPTY QUEUE, before its board arrives
@@ -1086,7 +1090,7 @@ export function MobileBoard() {
           here can show and every real device would. */}
       {/* On the Working tab the switch under the header carries the hairline (WorkingSwitch): the header's
           stays, transparent, so the header is the same height on every tab. */}
-      <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b ${onWorking ? "border-transparent" : "border-border/70"} bg-bg pt-[env(safe-area-inset-top)]`}>
+      <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b ${workingSwitchShown ? "border-transparent" : "border-border/70"} bg-bg pt-[env(safe-area-inset-top)]`}>
         <div className="flex items-center gap-0.5 pr-0.5" style={{ height: HEADER_ROW_PX }}>
           <div className="min-w-0 flex-1 pl-[18px]">
             {/* ON A PROJECT'S BOARD THE TITLE IS A BUTTON: the project's sheet (MobileProjectActionsSheet),
