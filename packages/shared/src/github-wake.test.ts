@@ -895,3 +895,35 @@ test("splitAwaitingFrontmatter: `issues:` is a structural key producing `issue` 
   ])
   assert.equal(body, "Waiting on the reporter.")
 })
+
+test("parseGithubWakeSteer strips javascript:, data:, and off-repo URLs (H9)", () => {
+  const jsPayload = formatGithubWakeSteer({
+    ref: "acme/app#1",
+    omitted: 0,
+    items: [{ label: "comment", actor: "mallory", bot: false, url: "javascript:alert(1)" }],
+  })
+  const parsedJs = parseGithubWakeSteer(jsPayload)
+  assert.ok(parsedJs)
+  assert.equal(parsedJs.items[0]?.url, undefined)
+
+  const evilHost = formatGithubWakeSteer({
+    ref: "acme/app#1",
+    omitted: 0,
+    items: [{ label: "comment", actor: "mallory", bot: false, url: "https://evil.example/acme/app/pull/1" }],
+  })
+  assert.equal(parseGithubWakeSteer(evilHost)?.items[0]?.url, undefined)
+
+  const otherRepo = formatGithubWakeSteer({
+    ref: "acme/app#1",
+    omitted: 0,
+    items: [{ label: "comment", actor: "mallory", bot: false, url: "https://github.com/other/repo/pull/1" }],
+  })
+  assert.equal(parseGithubWakeSteer(otherRepo)?.items[0]?.url, undefined)
+
+  const valid = formatGithubWakeSteer({
+    ref: "acme/app#1",
+    omitted: 0,
+    items: [{ label: "comment", actor: "alice", bot: false, url: "https://github.com/acme/app/pull/1#issuecomment-42" }],
+  })
+  assert.equal(parseGithubWakeSteer(valid)?.items[0]?.url, "https://github.com/acme/app/pull/1#issuecomment-42")
+})

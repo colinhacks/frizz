@@ -1,9 +1,20 @@
-import { useSyncExternalStore } from "react"
+import { createContext, useContext, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { proxy } from "valtio"
 import { closeDrawersById, showInPane, store } from "../store.ts"
 import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
 import { prefersReducedMotion } from "./sheet.ts"
+
+/**
+ * True inside `PaneLayout`'s sidebar slot: the sidebar stays a full-height, internally scrolling column at
+ * every desktop width instead of switching to the stacked board's `max-columns:` page-flow rules (`< 800px`),
+ * which let the sidebar grow past `h-dvh` and let `scrollIntoView` scroll the whole pane off-screen.
+ */
+export const PaneSidebarContext = createContext(false)
+
+export function useInPaneSidebar(): boolean {
+  return useContext(PaneSidebarContext)
+}
 
 // THE ONE-THREAD PANE (maintainer 2026-11-06: "we may just be optimized for only showing one card on the
 // screen at a time"; tried on its own branch and landed 2026-11-09). The board's right-hand column shows

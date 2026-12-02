@@ -18,7 +18,7 @@ import { useOptimisticallySteered } from "../lib/steering.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
 import {
-  advanceFrom, nextQueuedAfter, openFirstQueued, PANE_SIDEBAR_MAX_PX, PANE_THREAD_PX, paneAfterSend, paneProto, paneRailWanted, publishPaneQueue, reinstate,
+  advanceFrom, nextQueuedAfter, openFirstQueued, PANE_SIDEBAR_MAX_PX, PANE_THREAD_PX, paneAfterSend, paneProto, paneRailWanted, PaneSidebarContext, publishPaneQueue, reinstate,
   setPaneFolded, setPaneRailShown, stepPane, takeComposerFocus, usePaneSplit, usePaneWide,
 } from "../lib/threadPane.ts"
 import { store } from "../store.ts"
@@ -162,7 +162,10 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   return (
     <div
       data-pane-layout={folded ? "folded" : wide ? "wide" : "narrow"}
-      className={`flex h-dvh w-full overflow-hidden ${folded || fileBeside ? "" : "justify-center"}`}
+      // `overflow-clip`, not `overflow-hidden`: a hidden overflow is still a programmatic scroll container
+      // that `scrollIntoView`, focus or find-in-page can scroll — pushing the thread header off screen with
+      // no way to wheel back. Clip keeps scrollTop locked at 0.
+      className={`flex h-dvh w-full overflow-clip ${folded || fileBeside ? "" : "justify-center"}`}
     >
       {/* The sidebar never unmounts: not across the wide line, where it is the same docked column at every
           width, and not across full screen, where the same element waits off the left edge and a pointer
@@ -192,12 +195,14 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
         onMouseLeave={folded ? () => setPeek(false) : undefined}
         className={
           folded
-            ? `fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl ${peekSlides ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
-            : `h-full px-4 [view-transition-name:pane-sidebar] [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`
+            ? `fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh w-[clamp(272px,34vw,680px)] max-w-[calc(100vw-var(--rail-inset,0px))] overflow-clip border-r border-border bg-bg px-4 shadow-2xl ${peekSlides ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
+            : `h-full overflow-clip px-4 [view-transition-name:pane-sidebar] [&>aside]:!h-full [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`
         }
         style={folded ? undefined : { flex: sidebarFlex, minWidth: sidebarMin, maxWidth: PANE_SIDEBAR_MAX_PX }}
       >
-        {sidebar}
+        <PaneSidebarContext.Provider value={true}>
+          {sidebar}
+        </PaneSidebarContext.Provider>
       </div>
       <main
         id="workpane"
@@ -349,7 +354,7 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
             // and what reads that column reads this one: Escape in its prompt box leaves full screen rather
             // than blurring the box (Composer).
             data-standalone-thread={folded ? "" : undefined}
-            className="flex h-full w-full min-w-0 flex-col overflow-hidden border-x border-border bg-panel [view-transition-name:thread-chat]"
+            className="flex h-full w-full min-w-0 flex-col overflow-clip border-x border-border bg-panel [view-transition-name:thread-chat]"
           >
             {route.kind === "found" ? (
               // One thread's render error stays in this column: the sidebar is still there, and picking

@@ -213,7 +213,8 @@ export function isHomeDirectory(dir: string, home = homedir()): boolean {
   // predicate exists to stop. A home that cannot be realpath'd falls back to the literal compare.
   const canonical = (value: string): string => {
     try {
-      return realpathSync(resolve(value))
+      // `.native` canonicalizes casing on macOS (APFS), where JS `realpathSync` preserves caller casing.
+      return (realpathSync.native ?? realpathSync)(resolve(value))
     } catch {
       return resolve(value)
     }

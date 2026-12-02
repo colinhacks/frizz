@@ -1,4 +1,5 @@
 import { noteServerBootId } from "./boot.ts"
+import { evictExpiredRemoteSession } from "./signOut.ts"
 import { store } from "../store.ts"
 import { PROCEDURES, type Api, type ProcType, type RpcCallOpts } from "./contract.ts"
 import { FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER } from "@frizz/shared"
@@ -58,6 +59,7 @@ export function assertMutationAllowedDuringControlPlaneTransition(type: ProcType
 // plain-text 404 ("404 Not Found"), which `res.json()` misleadingly reported as "Unexpected
 // non-whitespace character after JSON". Name that operational fix directly.
 export async function parseRpcResponse(res: Response, name: string): Promise<unknown> {
+  if (res.status === 401) evictExpiredRemoteSession()
   const body = await res.text()
   let json: { result?: unknown; error?: unknown; retryable?: unknown; kept?: unknown }
   try {

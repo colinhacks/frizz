@@ -34,6 +34,7 @@ import { unlandedDispatches, useConsolePendingDispatches, type PendingDispatchEn
 import { ProjectScope } from "../lib/projectScope.tsx"
 import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRailAnchor.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
+import { useInPaneSidebar } from "../lib/threadPane.ts"
 import { DispatchForm } from "./NewThreadModal.tsx"
 import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
@@ -122,6 +123,7 @@ export function ConsoleSidebar() {
     if (railRef.current) railRef.current.scrollTop = 0
   }, [group, railRef])
 
+  const inPane = useInPaneSidebar()
   const square = (t: ThreadView) => <RowSquare project={bySlug.get(keyProject(t.id) ?? "")} />
   // `dated`: the row carries the rest-time column. Waiting rows do, and Snoozed rows too, as on a project's
   // board (Sidebar.tsx): a parked row says nothing else on the rail. Running and Done rows do not.
@@ -149,8 +151,12 @@ export function ConsoleSidebar() {
   )
 
   return (
-    <aside ref={stackedRailAnchor} className={`${CONSOLE_SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`} data-console-sidebar>
-      <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col max-columns:max-h-none">
+    <aside
+      ref={inPane ? undefined : stackedRailAnchor}
+      className={inPane ? "flex h-full w-full flex-col py-3" : `${CONSOLE_SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`}
+      data-console-sidebar
+    >
+      <div className={inPane ? "flex min-h-0 min-w-0 w-full flex-1 flex-col" : "flex min-h-0 min-w-0 w-full flex-1 flex-col max-columns:max-h-none"}>
         <div className="mb-5 shrink-0 px-0.5">
           <ConsoleDispatch />
         </div>
@@ -162,10 +168,10 @@ export function ConsoleSidebar() {
             the list would leave anything spanning it 7px short of the prompt box's right edge. So the list
             reaches 7px past the column, its scrollbar standing in the gap beside it, and the rows take the
             7px back. */}
-        <div ref={railRef} data-sidebar-rail data-scroll-view={group} className="-mt-5 -mr-[var(--sbw)] min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pb-10 pt-5 max-columns:mr-0 max-columns:overflow-y-visible">
+        <div ref={railRef} data-sidebar-rail data-scroll-view={group} className={`-mt-5 -mr-[var(--sbw)] min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pb-10 pt-5 ${inPane ? "" : "max-columns:mr-0 max-columns:overflow-y-visible"}`}>
           <RailViewChips group={group} queued={queueRows.length > 0} />
           {/* The rows keep the column's measure, out of the scrollbar's gutter (above). */}
-          <div className="mr-[var(--sbw)] max-columns:mr-0">
+          <div className={inPane ? "mr-[var(--sbw)]" : "mr-[var(--sbw)] max-columns:mr-0"}>
             {/* PINNED — every pinned thread across every project, in any state, ordered by its pin instant
                 and dragged to rearrange. Collapsible here (and remembered for All projects, lib/sidebarBands)
                 because every project's pins gather in one band (maintainer 2026-12-01). Shown in both

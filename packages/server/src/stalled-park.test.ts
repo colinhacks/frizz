@@ -91,7 +91,11 @@ function world(backend: "claude" | "codex", github: GithubWatchStatus) {
     forget: () => {}, start: () => {}, stop: () => {}, tick: () => {},
   } as unknown as Tailer
   const project: Project = { dir, id: "p", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
-  const board = createBoard(project, storage, new Bus(), tailer, "stalled-park", { claudeBrokerDaemonAlive: () => true, now: () => Date.parse(at(2)) })
+  // The board reads at minute 5 unless a case says otherwise: a park the scheduler refuses is held out of
+  // the queue for PARK_CORRECTION_HOLD_MS while the worker is corrected (awaiting.refusedParkInCorrection),
+  // and these cases rest at minute 1, so by minute 5 that hold has run out.
+  let boardMinute = 5
+  const board = createBoard(project, storage, new Bus(), tailer, "stalled-park", { claudeBrokerDaemonAlive: () => true, now: () => Date.parse(at(boardMinute)) })
   // Codex folds a final message twice — as the final text and again on `task_complete` a moment later —
   // so its `turn-end` lands at its own instant here, as it does in a real rollout.
   const say = backend === "claude"
@@ -108,6 +112,7 @@ function world(backend: "claude" | "codex", github: GithubWatchStatus) {
       }
   return {
     say, user,
+    atMinute: (minute: number) => { boardMinute = minute },
     // The resting card's "until activity" (router snoozeAwaitingBackground): the snooze captures the rest.
     snoozeUntilActivity: () => {
       storage.setRestedAt(slug, s.lastAssistantAt!)
@@ -125,6 +130,9 @@ for (const backend of ["claude", "codex"] as const) {
       try {
         w.user(0, "own acme/app#412")
         w.say(1, PR_PARK)
+        w.atMinute(2)
+        assert.equal(w.view().needsYou, false, "held while Frizz tells the worker its next act is its own")
+        w.atMinute(5)
         const v = w.view()
         assert.equal(v.needsYou, true)
         assert.equal(isSnoozed(v), false)

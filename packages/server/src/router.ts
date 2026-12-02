@@ -1,6 +1,5 @@
 import { readFileSync, realpathSync, statSync, type Stats } from "node:fs"
-
-import { join, resolve } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
@@ -274,11 +273,11 @@ import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
 import { threadProfileOptions, validateThreadProfile } from "./backend/thread-profiles.ts"
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
-import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
+import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
 import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
-import { liveChildThreads } from "./child-threads.ts"
+import { liveChildThreads, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
@@ -1123,6 +1122,10 @@ export function createRouter(ctx: AppContext) {
       ? { sender: sent.sender.permissionMode, receiver: receiver.permissionMode }
       : undefined
     await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message: formatThreadMessage(sent.from, sent.message, { tighter }) })
+    // A REPLY ENDS THE WAIT ON IT: if the receiver steered the sender earlier, a `threads:` park naming the
+    // sender is over (child-threads.ts awaitedThreads), and this message is the wake. Recorded after the
+    // delivery, so a message that never reached the receiver ends nothing.
+    ctx.storage.recordThreadSteerReply({ slug: target.slug, fromProject: sent.from.project ?? projectSlugOf(ctx.project.id), fromSlug: sent.from.slug, atMs: Date.now() })
     return { slug: target.slug, title: threadTitleOf(target), delivery }
   }
   ctx.threadInbox = receiveThreadMessage
@@ -3525,14 +3528,33 @@ export function createRouter(ctx: AppContext) {
           }
         }
         const target = resolveSteerTarget(input.to, input.project)
+        // THE SENDER NOW WAITS ON A REPLY (2026-12-01): its ```awaiting fence may name the target under
+        // `threads:` until the target steers back (child-threads.ts awaitedThreads). Recorded BEFORE the
+        // delivery, so a reply quick enough to land while this call is still returning finds the row to end.
+        const sentAtMs = Date.now()
         if (!target) {
-          if (input.from === (threadNamed(ctx.storage, input.to)?.slug ?? input.to)) {
+          const local = threadNamed(ctx.storage, input.to)
+          if (input.from === (local?.slug ?? input.to)) {
             throw new RpcRefusal("That is your own thread. `frizzctl steer` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory")
           }
+          const toProject = projectSlugOf(ctx.project.id)
+          if (local) ctx.storage.recordThreadSteer({ slug: sender.slug, toProject, toSlug: local.slug, sentAtMs })
           return receiveThreadMessage({ from: { slug: sender.slug, title: threadTitleOf(sender) }, to: input.to, message: input.message, sender: threadPermissionOf(sender) })
+            .catch((err: unknown) => {
+              // A message that never arrived is no wait: end it as answered, so a park naming it is refused.
+              if (local) ctx.storage.recordThreadSteerReply({ slug: sender.slug, fromProject: toProject, fromSlug: local.slug, atMs: Date.now() })
+              throw err
+            })
         }
         const from = { slug: sender.slug, title: threadTitleOf(sender), project: projectSlugOf(ctx.project.id) }
-        const receipt = await target.inbox({ from, to: input.to, message: input.message, sender: threadPermissionOf(sender) })
+        const remote = otherOpenProjects().find((open) => projectSlugOf(open.project.id) === target.project)
+        const remoteRow = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
+        const toSlug = remoteRow?.slug ?? threadFenceKey(input.to)
+        ctx.storage.recordThreadSteer({ slug: sender.slug, toProject: target.project, toSlug, sentAtMs })
+        const receipt = await target.inbox({ from, to: input.to, message: input.message, sender: threadPermissionOf(sender) }).catch((err: unknown) => {
+          ctx.storage.recordThreadSteerReply({ slug: sender.slug, fromProject: target.project, fromSlug: toSlug, atMs: Date.now() })
+          throw err
+        })
         return { ...receipt, project: target.project }
       }),
     }),
@@ -4609,6 +4631,15 @@ export function createRouter(ctx: AppContext) {
           if (!liveChildren.has(child.slug)) continue
           activity.push({ kind: "thread", id: child.slug, label: threadTitleOf(child), since: child.spawned_at })
         }
+        // …and the threads it steered and has not heard back from, which a `threads:` line may name too
+        // (child-threads.ts awaitedThreads).
+        const nowMs = Date.now()
+        for (const steer of ctx.storage.listThreadSteers(input.slug)) {
+          if (!steerAwaitingReply(steer, nowMs) || liveChildren.has(steer.to_slug)) continue
+          const here = steer.to_project === projectSlugOf(ctx.project.id) ? ctx.storage.getSession(steer.to_slug) : undefined
+          const name = here ? threadTitleOf(here) : `${steer.to_project}/${steer.to_slug}`
+          activity.push({ kind: "thread", id: steer.to_slug, label: `${name} (steered; waiting on its reply)`, since: new Date(steer.sent_at).toISOString() })
+        }
         // The WATCHES are already readable: each armed one rides its live item as `watchId`, and the
         // scheduler settles a watch the tick its target stops being live, so an armed row always has an
         // item to ride. The QUESTIONS had nowhere at all — hence their own list.
@@ -5549,12 +5580,18 @@ export function createRouter(ctx: AppContext) {
         app: z.string().max(4096).optional(),
       }).strict(),
       output: z.object({ action: z.enum(["opened", "copy"]), path: z.string(), revealed: z.boolean().optional() }),
-      handler: async ({ input }) => openLocalFile(
-        input.path,
-        ctx.getSettings().localFileOpener ?? "system",
-        openRoots(),
-        { forceSystem: input.image === true || input.with === "system", reveal: input.with === "reveal", app: input.app },
-      ),
+      handler: async ({ input }) => {
+        const origin = currentRequestOrigin()
+        if (origin.via === "public" || origin.via === "network") {
+          throw new RpcRefusal("Opening local files runs only on the computer running Frizz.")
+        }
+        return openLocalFile(
+          input.path,
+          ctx.getSettings().localFileOpener ?? "system",
+          openRoots(),
+          { forceSystem: input.image === true || input.with === "system", reveal: input.with === "reveal", app: input.app },
+        )
+      },
     }),
 
     // The apps the OS says can open a file, for the reader's Open menu, under the same gate as opening
@@ -5566,7 +5603,13 @@ export function createRouter(ctx: AppContext) {
         defaultApp: z.string().nullable(),
         reveal: z.object({ label: z.string(), icon: z.string().optional() }),
       }),
-      handler: async ({ input }) => localFileApps(input.path, openRoots()),
+      handler: async ({ input }) => {
+        const origin = currentRequestOrigin()
+        if (origin.via === "public" || origin.via === "network") {
+          throw new RpcRefusal("Listing local opener apps runs only on the computer running Frizz.")
+        }
+        return localFileApps(input.path, openRoots())
+      },
     }),
 
     // A local Markdown file's source, for the built-in reader. Same openable-root gate as openLocalFile
@@ -5605,7 +5648,19 @@ export function createRouter(ctx: AppContext) {
         const resolved = input.paths.map((raw) => {
           if (!memo.has(raw)) {
             const path = resolveOpenableFile(raw, ctx.project.dir, roots)
-            memo.set(raw, path && (!confined || remoteReadablePath(path, dirs)) ? path : null)
+            if (!path) {
+              memo.set(raw, null)
+            } else if (!confined) {
+              memo.set(raw, path)
+            } else {
+              // Check BOTH the pre-realpath expanded path (so symlinks named `.env` are refused) and the canonical target.
+              const trimmed = raw.trim().replace(/:\d+(?::\d+)?$/, "")
+              const expanded = trimmed === "~" ? homedir()
+                : /^~[\/\\]/.test(trimmed) ? join(homedir(), trimmed.slice(2))
+                  : isAbsolute(trimmed) ? trimmed
+                    : resolve(ctx.project.dir, trimmed)
+              memo.set(raw, remoteReadablePath(expanded, dirs) && remoteReadablePath(path, dirs) ? path : null)
+            }
           }
           return { input: raw, path: memo.get(raw) ?? null }
         })

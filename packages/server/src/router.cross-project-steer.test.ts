@@ -299,3 +299,29 @@ test("a message from a thread in a tighter mode says so to the receiver: same ha
   assert.doesNotMatch(await steer("unknown", "open"), /permission mode/, "a row with no recorded mode claims nothing")
   assert.doesNotMatch(await steer("other-harness", "open"), /permission mode/, "the modes of two harnesses do not compare")
 })
+
+// A STEER IS A WAIT ON ITS REPLY (2026-12-01): the sender may name the target under `threads:` until the
+// target steers back, on either board (child-threads.ts awaitedThreads). Both halves are recorded by the
+// routers themselves, so this pins them across the real seam: the sender's project records the steer, and
+// the reply, delivered by the sender's own router, ends it there.
+test("a steer is recorded as a wait on its reply, and the reply across projects ends it", async (t) => {
+  const home = homeSandbox(t)
+  const frizz = tenant(home, FRIZZ, "frizz")
+  const nub = tenant(home, NUB, "nub")
+  t.after(serve(frizz, nub))
+  frizz.thread("audit-the-relay")
+  frizz.thread("copywriter")
+  nub.thread("bump-the-sdk")
+
+  await frizz.router.steerThread.handler({ input: { from: "audit-the-relay", to: "bump-the-sdk", message: "Draft the note?" } })
+  await frizz.router.steerThread.handler({ input: { from: "audit-the-relay", to: "copywriter", message: "And the blurb?" } })
+  const waiting = () => frizz.storage.listThreadSteers("audit-the-relay").map((s) => [s.to_project, s.to_slug, s.replied_at === null])
+  assert.deepEqual(waiting(), [["nub", "bump-the-sdk", true], ["frizz", "copywriter", true]])
+
+  await nub.router.steerThread.handler({ input: { from: "bump-the-sdk", to: "audit-the-relay", project: "frizz", message: "Drafted." } })
+  assert.deepEqual(waiting(), [["nub", "bump-the-sdk", false], ["frizz", "copywriter", true]], "only the thread that answered")
+  assert.deepEqual(nub.storage.listThreadSteers("bump-the-sdk").map((s) => [s.to_project, s.to_slug]), [["frizz", "audit-the-relay"]], "the reply is a steer of its own")
+
+  await frizz.router.steerThread.handler({ input: { from: "copywriter", to: "audit-the-relay", message: "Here it is." } })
+  assert.deepEqual(waiting(), [["nub", "bump-the-sdk", false], ["frizz", "copywriter", false]], "a reply on the same board ends its wait too")
+})

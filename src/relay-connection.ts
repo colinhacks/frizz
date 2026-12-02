@@ -132,6 +132,25 @@ export interface RelayConnection {
 }
 
 export function connectRelay(options: RelayConnectionOptions): RelayConnection {
+  let parsedRelay: URL;
+  try {
+    parsedRelay = new URL(options.relayOrigin);
+  } catch {
+    throw new Error(`invalid relay origin: ${options.relayOrigin}`);
+  }
+  const loopback = parsedRelay.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(parsedRelay.hostname);
+  if (
+    (parsedRelay.protocol !== "https:" && !loopback) ||
+    parsedRelay.username ||
+    parsedRelay.password ||
+    (parsedRelay.pathname !== "/" && parsedRelay.pathname !== "") ||
+    parsedRelay.search ||
+    parsedRelay.hash
+  ) {
+    throw new Error(`invalid relay origin: ${options.relayOrigin}`);
+  }
+  const wsBase = `${parsedRelay.protocol === "https:" ? "wss:" : "ws:"}//${parsedRelay.host}`;
+
   const now = options.now ?? Date.now;
   const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
@@ -219,6 +238,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
         origin: options.boardOrigin,
         publicOrigin: options.publicOrigin,
         send,
+        bufferedAmount: () => socket?.bufferedAmount ?? 0,
       });
       requests.set(frame.id, handle);
       void handle.done.then(() => {
@@ -269,13 +289,16 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     try {
       handshake = await signRelayHandshake(options.name, options.identity, now());
     } catch (error) {
+      if (stopped) return;
       scheduleRetry(`could not sign the relay handshake: ${error instanceof Error ? error.message : error}`);
       return;
     }
+    // `stop()` may have run while the async Ed25519 sign was in flight; never open an orphaned socket.
+    if (stopped) return;
     // The handshake rides in the URL so the relay can judge it before upgrading — an unproven socket
     // then never occupies the name's Durable Object at all.
     const encoded = b64url(new TextEncoder().encode(JSON.stringify(handshake)).buffer as ArrayBuffer);
-    const url = `${options.relayOrigin.replace(/^http/, "ws").replace(/\/$/, "")}/_relay/connect?h=${encoded}`;
+    const url = `${wsBase}/_relay/connect?h=${encoded}`;
 
     const next = makeSocket(url);
     socket = next;
@@ -353,8 +376,9 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     });
 
     next.addEventListener("message", (event) => {
+      if (stopped || socket !== next) return;
       // Anything from the relay answers the ping: see RELAY_PONG_DEADLINE_MS.
-      if (socket === next && awaitingPong) {
+      if (awaitingPong) {
         awaitingPong = false;
         clearPongDeadline();
       }
@@ -368,17 +392,47 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       }
     });
 
+    let reportedDisplaced = false;
+    const displacementFor = (event?: { code?: number; reason?: unknown }): { message: string; terminal: boolean } | null => {
+      if (event?.code === 4003) {
+        return {
+          message: "the Frizz relay closed this board's connection because its name now belongs to another key",
+          terminal: true,
+        };
+      }
+      if (String(event?.reason ?? "") === "replaced by a newer connection") {
+        return {
+          message: "another connection signed with this machine's identity took the name over. If no other Frizz runs with this identity, its key may have been copied",
+          terminal: false,
+        };
+      }
+      return null;
+    };
+
     const dropped = (event?: { code?: number; reason?: unknown }) => {
-      if (socket !== next) return; // a socket we already replaced
+      const displaced = displacementFor(event);
+      if (socket !== next) {
+        // If `error` tore down the socket right before `close` delivered the real code/reason,
+        // still report displacement and halt retries on a terminal 4003 ownership loss.
+        if (displaced && !reportedDisplaced) {
+          reportedDisplaced = true;
+          options.onStatus?.("displaced", displaced.message);
+          if (displaced.terminal) {
+            stopped = true;
+            if (retryHandle !== undefined) {
+              clearTimer(retryHandle);
+              retryHandle = undefined;
+            }
+          }
+        }
+        return;
+      }
       // The relay names why it closed a board that is still current (packages/relay/src/worker.ts), and
       // both reasons are news: nothing else tells the operator their board stopped serving its name.
-      const displaced =
-        event?.code === 4003
-          ? "the Frizz relay closed this board's connection because its name now belongs to another key"
-          : String(event?.reason ?? "") === "replaced by a newer connection"
-            ? "another connection signed with this machine's identity took the name over. If no other Frizz runs with this identity, its key may have been copied"
-            : null;
-      if (displaced) options.onStatus?.("displaced", displaced);
+      if (displaced && !reportedDisplaced) {
+        reportedDisplaced = true;
+        options.onStatus?.("displaced", displaced.message);
+      }
       if (settled !== undefined) { clearTimer(settled); settled = undefined; }
       clearKeepalive();
       socket = null;
@@ -388,6 +442,10 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       nested.clear();
       cancelRequests();
       options.onStatus?.("disconnected");
+      if (displaced?.terminal) {
+        stopped = true;
+        return;
+      }
       scheduleRetry("the relay connection closed");
     };
     next.addEventListener("close", (event) => dropped(event));

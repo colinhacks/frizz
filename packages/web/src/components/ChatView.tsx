@@ -388,7 +388,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
     <PhoneQuestionsContext.Provider value={phoneQuestions}>
     <div
       data-drawer-scroll-ready={q.isPending ? "false" : "true"}
-      className="flex-1 min-h-0 flex flex-col overflow-hidden outline-none"
+      className="flex-1 min-h-0 flex flex-col overflow-clip outline-none"
     >
       {/* The scroll viewport's own coordinate frame: `relative` here (rather than on the scroller) is
           what lets the floating "Jump to latest" overlay below sit still while the transcript scrolls.

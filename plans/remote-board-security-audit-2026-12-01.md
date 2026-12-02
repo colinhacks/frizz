@@ -15,6 +15,29 @@ Every High and Medium finding below was directly verified against current source
 
 ---
 
+## Remediation status (landed on `main`, 2026-12-01)
+
+All code-level findings (H1–H10, M1–M20, L1–L13) have been remediated and verified with `nub run typecheck` and targeted suites across every package:
+
+| Commit | Scope | Findings addressed |
+|---|---|---|
+| `540b854ee` | Relay & shared protocol | H1, H2, H3, H4, M2, M3 (header stripping), L13 (relay) |
+| `fe56c8a2c` | Registrar Worker | M1, M4, M5, M6, L1, L13 (registrar) |
+| `fbc038493` | Proxy, auth gate, sessions & audit | H6, M8 (`retryTarget`), M10, M11, M13, L6 (server), L9, L10, L11 (server) |
+| `af9f103c7` | Server HTTP routing, Vite guard & tenant gates | H7, M8 (`foreignAddOffer`), M12, L9, L13 (server) |
+| `4567e2b9c` | Remote reads, tailer `outputFile`, local images & opener gate | H5, M7, M9, L2, L3, L4, L12 (server), L13 (server) |
+| `748928d2d` | Launcher, relay agent, cloud config, sandbox & R-menu | M14, M15, M16, M17, L5, L6 (CLI), L7, L8, L13 (CLI) |
+| `f4e23463d` | Web UI & GitHub wake parser | H8, H9, M18, M20, L11 (web), L12 (web) |
+| `b409c313f` | Cloudflare drift monitor & OAuth sitting ops | H10, M19, L13 (ops) |
+| `e5dbe5aca` | Strict typecheck alignment for remote opener & sandbox guards | L3, M15, M17 |
+
+**External operational items (outside git):**
+- Deploy the updated `frizz-relay` and `frizz-registrar` Workers to Cloudflare (`workers-deploy.yml`) so H1–H4, M1–M6, L1, and L13 take effect at the edge.
+- Rotate `CLOUDFLARE_READ_TOKEN` via `scripts/cloudflare-tokens.mjs --only=drift` to grant the 7 newly-audited read groups (until rotated, `workers-drift.mjs` emits `::warning::` for those endpoints without failing the existing baseline checks).
+- Submit `frizz.sh` to the Public Suffix List private section to close the client-side `document.cookie; Domain=frizz.sh` vector (M3).
+
+---
+
 ## Summary of findings
 
 | ID | Severity | Area | Finding |

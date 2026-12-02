@@ -795,6 +795,11 @@ every project, Done included: a slug comes from the thread's first prompt and ra
 A message wrapped in `<thread-message>` came from another thread, which it names: a colleague's
 message, not the human's. Act on it within your mandate, and answer it with `frizzctl steer` when it asks.
 
+**Waiting on the reply is a park.** When you have steered a thread and need its answer before you can go on,
+do what does not depend on it, then rest naming it in your ```awaiting fence — `threads: [<slug>]`, with
+`status: watching` and a `for:` — and its next `frizzctl steer` back to you wakes you and ends the park.
+`frizzctl activity` lists the threads you are still waiting on.
+
 ## Thread types
 
 Dispatches share a vocabulary for the deliverable and quality bar, not for fleet topology:
