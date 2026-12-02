@@ -121,13 +121,15 @@ test("the drawn transcript, the status rung, an earlier page and a thread's ops 
   for (const derive of ["runtimeStatusGapFor(", "<RuntimeStatusLadder"]) assert.deepEqual(filesWith(derive), ["components/ChatView.tsx"])
   // The ladder is one function in a module of its own (2026-12-02), asked by the slot's model and, through
   // restingCardWins, by every "the resting card states this fence" decision: the shell's `restingShown` and
-  // the fences it restates or carries (lib/restatedFences restOf), and FenceCard's fallback null.
+  // the fences it restates or carries (lib/restatedFences restOf), FenceCard's fallback null, and the
+  // card's own Snooze rule (AwaitingBackgroundCard restSnoozeSlot), which the phone's bar and ⋯ sheet read:
+  // a Snooze offered under a rung that outranks the card is the card's verb drawn where the card is not.
   assert.deepEqual(filesWith("function runtimeStatusRung("), ["components/runtimeStatusRung.ts"])
   assert.deepEqual(filesWith("runtimeStatusRung("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts"])
-  assert.deepEqual(filesWith("restingCardWins("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts", "lib/restatedFences.ts"])
+  assert.deepEqual(filesWith("restingCardWins("), ["components/AwaitingBackgroundCard.tsx", "components/ChatView.tsx", "components/runtimeStatusRung.ts", "lib/restatedFences.ts"])
   // …and neither the shell nor the transcript decides that by `showsRestingCard`, which says the thread is at
   // rest on a fence, not that the card takes the slot. Elsewhere it stays what it is, the card's own
-  // eligibility: the card's verbs (AwaitingBackgroundCard), the ladder, and restOf, which asks it only for the
+  // eligibility: the card's rendering (AwaitingBackgroundCard), the ladder, and restOf, which asks it only for the
   // fence the thread rests on. Pinned as an absence from the transcript path rather than a list of the files
   // allowed it, so a new reader of the card's eligibility elsewhere does not trip it.
   for (const file of [SHELL, "components/ChatView.tsx"]) assert.equal(sources.get(file)!.includes("showsRestingCard("), false, `${file} decides "the resting card states this" through restingCardWins, never showsRestingCard`)
