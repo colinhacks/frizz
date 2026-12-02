@@ -310,6 +310,10 @@ body {
 .petite-caps {
   font-variant-caps: all-petite-caps;
   letter-spacing: 0.045em;
+  /* The height an icon beside this text centers its ink on (ui/CheckRow's onCapBand). No CSS unit is a
+     petite capital's height: in the sans face it sits a third of the way from the x-height to the cap
+     height (15-15.5px, dsf 2 and 3, dark and light; 1cap read 1px high, 1ex 0.5px low, 2026-12-01). */
+  --ink-band: calc((2ex + 1cap) / 3);
 }
 
 /* Inline code that resolves to a real on-disk file (see localFileCode.ts): a quiet affordance that it
