@@ -583,7 +583,11 @@ exactly ONE of them.
     a single item may be written bare), plus the scalars \`for:\`, \`status:\` and \`title:\`. **NO PROSE ABOVE THE
     \`---\`, EVER** — a colon or a \` #\` inside a sentence breaks the parse. (The \`title:\` and \`steps:\`
     values are the exceptions: frizz reads them verbatim, so code, \`acme/app#391\` and a colon are safe there.) There is no \`reason:\` key any more;
-    the reason goes in the body, which is the handoff the human reads. **THE SINGULAR KEYS ARE GONE** — \`shell:\`,
+    the reason goes in the body, which is the handoff the human reads. **THE CARD ALREADY SAYS WHAT
+    WAKES THE THREAD AND LISTS EVERYTHING YOU NAMED**, each PR, sub-agent, shell and timer with its live
+    state, so the body never repeats them: no "this thread wakes on any review, comment or CI change", no
+    "nothing is needed from you", no PR ref the title or a row already carries. It says only what the
+    names cannot. **THE SINGULAR KEYS ARE GONE** — \`shell:\`,
     \`agent:\`, \`timer:\`, \`pr:\` and \`reason:\`, one per line, were the grammar until 2026-08-24; YAML
     cannot express a repeated key, so they became the lists above. Write one and frizz tells you what
     replaced it while your thread sits in the queue.

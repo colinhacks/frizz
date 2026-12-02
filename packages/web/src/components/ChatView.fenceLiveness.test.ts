@@ -267,14 +267,14 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   assert.match(code, /const stated = fence \?\? \(thread\?\.lastFence\?\.kind === "awaiting" \? thread\.lastFence : undefined\)/)
   // A resting card carrying an earlier rest's owed list is a wait on the reader too (2026-12-02,
   // lib/awaitingPresentation carriesOwedSteps), so it takes the steps' kind and glyph.
-  assert.match(code, /kind=\{carried \? STEPS_KIND : awaitingBackgroundKind\(work, hints\)\}/, "the kind reads the stated fence's hints")
+  assert.match(code, /const baseKind = awaitingBackgroundKind\(work, hints\)/, "the kind reads the stated fence's hints")
   assert.match(code, /const title = awaitingFenceTitle\(hints\)/, "…and so does the title under it")
   assert.match(code, /icon=\{steps\.length > 0 \|\| carried \? ListTodo : shellsAlone\(work\) \? TerminalSquare : Hourglass\}/, "three kinds, three glyphs, and no fourth — steps are the one wait on the reader")
   assert.match(code, /const prose = awaitingProseBlock\(stated\?\.body\)/)
   assert.match(code, /const unrowed = listsWork \? unrowedWatchRefs\(work, hints\) : \[\]/, "a PR the table already rows gets no chip — one PR, one place")
   // A steps card lists none of the work: its box sits right under the steps (maintainer 2026-10-15).
   assert.match(code, /const listsWork = steps\.length === 0/)
-  assert.match(code, /const groups = listsWork \? awaitingWaitGroups\(work, now, \{ hints, childThreads \}\) : \[\]/)
+  assert.match(code, /const allGroups = listsWork \? awaitingWaitGroups\(work, now, \{ hints, childThreads \}, items\) : \[\]/)
   // THE VERBS ARE THE ONLY THINGS THE RUNTIME MAY CHANGE, and each is withheld rather than re-styled: a
   // thread already bg-snoozed has no rest for the Snooze to park, and a thread that has left the rest its
   // steps were posted at has nobody waiting on the steps' Done (2026-10-03). A steps card takes no Snooze

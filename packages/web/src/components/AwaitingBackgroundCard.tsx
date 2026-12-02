@@ -25,7 +25,7 @@
 // on afterwards is CORRECT, not a bug — a child's <task-notification> lands as a re-invoking user record
 // and the parent genuinely resumes; measured 15/15 times on a live worker thread, with idle windows as
 // short as 0.13s. This card is what makes that alternation legible.)
-import { Fragment, useContext, useEffect, useState, type ReactNode } from "react"
+import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X } from "lucide-react"
 import { githubReadingStale, shortCommit, type AwaitingHint, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
@@ -1141,6 +1141,39 @@ function awaitingWaitItems(thread: Pick<ThreadView, "id" | "subAgents" | "bgShel
   return { prs, issues, runs, shells, agents, children, timers, commands }
 }
 
+export type AwaitingWaitItems = ReturnType<typeof awaitingWaitItems>
+
+// WHAT WAKES THE THREAD, said by Frizz in the kind line where "Awaiting" stood (2026-12-03). "Awaiting" is
+// true of every park and specific to none (AWAITING_KIND), so a worker spelled the wake out in the body
+// instead ("…is waiting on Colin's review. Nothing is needed from you. This thread wakes on any review,
+// comment or CI change"), under a title and over a row that named the same PR: one fact, four times, on a
+// 400px phone card. Frizz knows what each registered wait wakes on, so it says it once, and the worker
+// contract stops asking for the sentence.
+//
+// Each kind has a sentence for when it is the only one, and a noun for a list, in the table's order (most
+// alive first). The PR sentence is what the PR watcher wakes on, summarized: CI turning green or red, every
+// review and comment, and the merge.
+const WAKE_PHRASES: ReadonlyArray<{ key: keyof AwaitingWaitItems; alone: (n: number) => string; listed: string }> = [
+  { key: "agents", alone: (n) => n === 1 ? "Wakes when the sub-agent returns" : "Wakes when a sub-agent returns", listed: "a sub-agent returning" },
+  { key: "children", alone: (n) => n === 1 ? "Wakes when the child thread hands back" : "Wakes when a child thread hands back", listed: "a child thread handing back" },
+  { key: "shells", alone: (n) => n === 1 ? "Wakes when the shell exits" : "Wakes when a shell exits", listed: "a shell exiting" },
+  { key: "prs", alone: () => "Wakes on a review, comment, CI or merge", listed: "PR activity" },
+  { key: "issues", alone: () => "Wakes on a comment, label or close", listed: "issue activity" },
+  { key: "runs", alone: (n) => n === 1 ? "Wakes when the run ends or a job fails" : "Wakes when a run ends or a job fails", listed: "a workflow run" },
+  { key: "commands", alone: (n) => n === 1 ? "Wakes when the monitor fires" : "Wakes when a monitor fires", listed: "a monitor firing" },
+  { key: "timers", alone: (n) => n === 1 ? "Wakes when the timer fires" : "Wakes when a timer fires", listed: "a timer" },
+]
+
+/** The kind line's wake sentence for these waits, or null when nothing live is waited on (a fence in a
+ *  sub-agent's own transcript, a settled sign-off), where the card keeps AWAITING_KIND. */
+export function awaitingWakeLine(items: AwaitingWaitItems): string | null {
+  const live = WAKE_PHRASES.filter((p) => items[p.key].length > 0)
+  if (live.length === 0) return null
+  if (live.length === 1) return live[0].alone(items[live[0].key].length)
+  const nouns = live.map((p) => p.listed)
+  return `Wakes on ${nouns.slice(0, -1).join(", ")} or ${nouns[nouns.length - 1]}`
+}
+
 /** Would the wait table draw at least one row for this thread? A card with a heading and no rows says
  *  less than nothing, so a caller asks first. */
 export function hasAwaitingWaitRows(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, opts: AwaitingWaitOptions = {}): boolean {
@@ -1148,8 +1181,8 @@ export function hasAwaitingWaitRows(thread: Pick<ThreadView, "id" | "subAgents" 
   return items.prs.length + items.issues.length + items.runs.length + items.shells.length + items.agents.length + items.children.length + items.timers.length + items.commands.length > 0
 }
 
-function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, now: number, opts: AwaitingWaitOptions = {}): Array<{ head: string; rows: ReactNode[] }> {
-  const { prs, issues, runs, shells, agents, children, timers, commands } = awaitingWaitItems(thread, opts)
+function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, now: number, opts: AwaitingWaitOptions = {}, items = awaitingWaitItems(thread, opts)): WaitGroup[] {
+  const { prs, issues, runs, shells, agents, children, timers, commands } = items
   // GROUPED BY KIND (maintainer 2026-08-15: "Definitely group them by kind"), and the order is the one
   // the ops strip already settled, for the same reason: a sub-agent and a shell are running RIGHT NOW,
   // a watched PR is waiting on somebody else, and a timer is waiting on nothing but the clock. Read
@@ -1183,6 +1216,9 @@ export interface WaitGroup {
   count?: number
   collapsed?: boolean
   onToggle?: () => void
+  /** Draw the rows without the heading: the resting card's ONE group, whose rows already say what they
+   *  are (a PR ref, a sub-agent's task), so "Pull requests" over a single PR labeled nothing. */
+  headless?: boolean
 }
 
 // The heading's caret TRAILS the label rather than leading it, so a collapsible heading's label sits
@@ -1198,6 +1234,7 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
   // was one line; once names wrap, a two-line row is 40px tall and 10px no longer read as a section
   // break (maintainer 2026-10-08: "We need more spacing between sections").
   const cls = `px-2 text-[10.5px] uppercase tracking-wide text-muted-45 ${first ? "" : "mt-4"}`
+  if (group.headless) return null
   if (!group.onToggle) return <div className={cls} title={group.title}>{group.head}</div>
   return (
     <button
@@ -1285,6 +1322,52 @@ export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" |
 
 export function offersRestSnooze(thread: RestSnoozeThread): boolean {
   return restSnoozeSlot(thread) === "snooze"
+}
+
+/** How tall the clamped prose is: two of the card's 20px lines (`.card-md .md-body`). */
+const PROSE_CLAMP_PX = 40
+
+/** THE WORKER'S PROSE, opening at two lines with a "Show more" under it when there is more (2026-12-03).
+ *  Most of a resting card's body restated what the card already said (the PR, the wait, the wake), and it
+ *  was the bulk of the card's height. The tail fades rather than cutting mid-line, and the toggle appears
+ *  only when the text actually overflows, measured in the browser (a ResizeObserver, since a width change
+ *  re-wraps it), so a short body draws exactly as before. */
+function ClampedProse({ html }: { html: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => setOverflows(el.scrollHeight > PROSE_CLAMP_PX + 1)
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [html])
+  const clamped = overflows && !open
+  return (
+    <div data-awaiting-prose>
+      <div
+        ref={ref}
+        style={open ? undefined : { maxHeight: PROSE_CLAMP_PX }}
+        className={`overflow-hidden ${clamped ? "[mask-image:linear-gradient(to_bottom,black_calc(100%_-_14px),transparent)]" : ""}`}
+      >
+        <LinkedHtml className={`md-body ${WRAP_ANYWHERE}`} html={html} />
+      </div>
+      {overflows && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="mt-1 text-[12px] font-medium text-muted transition-colors hover:text-fg"
+        >
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
+    </div>
+  )
 }
 
 /** IT HAS TO FIT ON ONE LINE beside the button, and that is a hard constraint rather than a preference:
@@ -1466,8 +1549,16 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // idle in that case — it is what keeps the card whole where the board has forgotten the fence (a
   // bg-snoozed thread, see AwaitingWaitOptions).
   const childThreads = useChildThreads(work.id)
-  const groups = listsWork ? awaitingWaitGroups(work, now, { hints, childThreads }) : []
+  const items = awaitingWaitItems(work, { hints, childThreads })
+  const allGroups = listsWork ? awaitingWaitGroups(work, now, { hints, childThreads }, items) : []
+  // ONE GROUP DRAWS NO HEADING: its rows say what they are, and the kind line above already says what
+  // wakes the thread. Two or more keep theirs, since then the heading is what tells the kinds apart.
+  const groups = allGroups.length === 1 ? [{ ...allGroups[0], headless: true }] : allGroups
   const unrowed = listsWork ? unrowedWatchRefs(work, hints) : []
+  // THE KIND LINE SAYS WHAT WAKES THE THREAD (awaitingWakeLine) wherever it would only have said
+  // "Awaiting". The steps card and the shell-only rest keep their own kinds, which already name the wait.
+  const baseKind = awaitingBackgroundKind(work, hints)
+  const kind = carried ? STEPS_KIND : baseKind === AWAITING_KIND ? awaitingWakeLine(items) ?? baseKind : baseKind
   // THE SNOOZE IS THE ONE THING THAT VARIES WITH THE RUNTIME, and the maintainer ruled it the only
   // thing that may (2026-09-04: "you can remove the snooze button and stuff because the interactive
   // elements obviously are no longer interactive, you should not be changing whether or not you
@@ -1503,7 +1594,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // `needs_input` rest this usually is, which waits on the reader (maintainer 2026-11-29: "The waiting
   // for an external update thing should show up a lot less").
   if (title && !prose && steps.length === 0 && !carried && unrowed.length === 0 && groups.length === 0 && !hasUnrowedWork(work) && !restVerbs) {
-    return <TranscriptCard data-awaiting-background icon={Hourglass} kind={awaitingBackgroundKind(work, hints)} label={<span className="[overflow-wrap:anywhere]">{title}</span>} ruled={false} />
+    return <TranscriptCard data-awaiting-background icon={Hourglass} kind={kind} label={<span className="[overflow-wrap:anywhere]">{title}</span>} ruled={false} />
   }
   return (
     // The SAME shell as every transcript card (TranscriptCard). This card stacks directly under an
@@ -1523,7 +1614,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
       // worker's own `title:` goes under the kind, and is left out when the worker named none: the kind
       // already says what the card is for.
       icon={steps.length > 0 || carried ? ListTodo : shellsAlone(work) ? TerminalSquare : Hourglass}
-      kind={carried ? STEPS_KIND : awaitingBackgroundKind(work, hints)}
+      kind={kind}
       // WRAPPED AT ANY CHARACTER, because this heading is WORKER-AUTHORED. Every other card in the family
       // carries a code-authored label, so the header's wrap-don't-truncate rule never had to survive an
       // unbreakable token; a `title:` naming a branch, a URL or a base64 id is one. Measured at the queue
@@ -1541,7 +1632,12 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
           wrong one INSIDE a card: a card is a narrow column wherever it is drawn, and the same fence
           then wrapped in the queue and bled past the edge in the drawer. */}
       {prose
-        ? <LinkedHtml className={`md-body ${WRAP_ANYWHERE}`} html={proseHtml} />
+        // CLAMPED TO TWO LINES on a card that lists work (ClampedProse): the kind line, the title and the
+        // rows already say what the rest is waiting on, so the worker's words open short and expand on a
+        // tap. A steps card's prose is the context for what the reader is about to do, so it stays whole.
+        ? listsWork && !carried
+          ? <ClampedProse html={proseHtml} />
+          : <LinkedHtml className={`md-body ${WRAP_ANYWHERE}`} html={proseHtml} />
         // NEITHER SHAPE MAY CARD AS BLANK. A fence whose body is empty — or is nothing but machinery
         // lines, which never reach the reader — has no handoff to open on, and if it has no rows either
         // the card would be a bare heading. That is reachable only with nothing live to row — a
