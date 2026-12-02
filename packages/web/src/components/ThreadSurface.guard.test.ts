@@ -158,3 +158,13 @@ test("nothing handed to every message changes on a push that did not move it", (
   const handed = view.slice(view.indexOf("export function ThreadMessage("), view.indexOf("// Exported for the transcripts that are not a thread's own"))
   assert.doesNotMatch(handed, /\bthread=\{/)
 })
+
+// A THREAD'S LOADING STATE IS ONE COMPONENT (FrizzLoader.tsx `ThreadLoader`). The pane, the drawer, the
+// full-screen page, the transcript and the lazy chunk's fallback each drew a spinner of their own until
+// 2026-12-01, and a change to "the thread's loader" reached three of the five.
+test("every thread surface draws ThreadLoader while it loads, and no spinner of its own", () => {
+  const surfaces = ["components/StandaloneThreadPage.tsx", "components/ThreadPane.tsx", "components/ThreadSheet.tsx", "components/lazySurfaces.tsx"]
+  for (const file of [...surfaces, "components/ChatView.tsx"]) assert.match(sources.get(file)!, /<ThreadLoader\b/, `${file} draws ThreadLoader while it loads`)
+  // ChatView spins elsewhere (a running tool), so only the surfaces' own components are held to no ring at all.
+  for (const file of surfaces) assert.doesNotMatch(sources.get(file)!, /animate-spin/, `${file} draws ThreadLoader, not a ring`)
+})

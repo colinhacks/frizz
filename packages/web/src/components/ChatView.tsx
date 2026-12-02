@@ -146,6 +146,7 @@ import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
+import { ThreadLoader } from "./FrizzLoader.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
 // Answer types moved to lib/questionBlocks.ts (shared by the thread view and the answering
@@ -463,7 +464,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         <div className="flex-1 flex items-center justify-center text-sm text-muted">
           {/* Which of the six, and why in that order: lib/emptyTranscript.ts. */}
           {empty === "loading" ? (
-            <span className="flex items-center gap-2"><Dots /> Loading…</span>
+            <ColumnCenteredThreadLoader />
           ) : empty === "failed" ? (
             <TranscriptReadFailed error={q.error} retry={() => q.refetch()} />
           ) : empty === "starting" ? (
@@ -635,6 +636,40 @@ export function TranscriptSyncFallbackBanner({ fallback, isFetching, onRefresh, 
       <button type="button" onClick={onRetryLive} className="shrink-0 rounded-md border border-border px-2 py-1 text-[11px] text-fg/90 transition-colors hover:bg-panel">
         Retry live
       </button>
+    </div>
+  )
+}
+/**
+ * The transcript's loader, held on the CENTER OF THE THREAD'S COLUMN rather than of the transcript between
+ * the header and the prompt box. Every loader before it on a cold landing (the board's, the thread chunk's,
+ * the route's) stands at the column's center, because the header and the prompt box are not drawn yet; this
+ * one mounts with both around it, and centered on the space between them it stood 8px (phone) to 31px
+ * (desktop pane) higher, so the mark jumped as the thread arrived. Measured off the column, not off the
+ * header's and footer's heights, which differ by surface and by width.
+ */
+function ColumnCenteredThreadLoader() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [offset, setOffset] = useState(0)
+  useLayoutEffect(() => {
+    const own = ref.current
+    // The loader's untransformed center is its parent's, a flex box that centers it.
+    const area = own?.parentElement
+    const column = own?.closest<HTMLElement>("[data-thread-surface]")
+    if (!own || !area || !column) return
+    const measure = () => {
+      const c = column.getBoundingClientRect()
+      const a = area.getBoundingClientRect()
+      setOffset(c.top + c.height / 2 - (a.top + a.height / 2))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(column)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div ref={ref} style={offset ? { transform: `translateY(${offset}px)` } : undefined}>
+      <ThreadLoader />
     </div>
   )
 }

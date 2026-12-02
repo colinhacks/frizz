@@ -123,7 +123,8 @@ export const DOCUMENT_ISOLATION_HEADERS = {
  * each attempt is a `securitypolicyviolation` the browser reports instead.
  *
  * Scripts and nothing else, on purpose. The built app loads one module graph from `/assets`, writes no
- * inline script but the theme bootstrap in index.html, calls no `eval` and starts no worker, so this
+ * inline script but index.html's own (the theme bootstrap, the boot watchdog and the phone's boot mark),
+ * calls no `eval` and starts no worker, so this
  * costs it nothing. Styles, images, frames and connections are left as they were: Mermaid and the
  * highlighter write inline styles, and how a browser matches a WebSocket against `'self'` has differed
  * between them. Not sent by the Vite dev server, whose own inline scripts change with every edit.
