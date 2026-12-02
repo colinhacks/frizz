@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
-import { carriedHandoff, restatedByRestingCard, restatesFence, type FenceLike } from "./restatedFences.ts"
+import { carriedHandoff, restatedByRestingCard, restatesFence, restingStatement, type FenceLike } from "./restatedFences.ts"
 
 const fence = (body: string) => `\`\`\`awaiting\n${body}\n\`\`\``
 // The fence the resting card draws, parsed the way the transcript parses a message's.
@@ -99,4 +99,12 @@ test("a new wait between them stops the walk", () => {
   const other = "status: needs_input\ntitle: Something else\n---\nA different wait."
   const messages = [human("Go."), kept(fence(SIGN_OFF)), wake("CI passed"), say(fence(other)), wake("ping"), say(fence(RE_REST))]
   assert.equal(carriedHandoff(messages, 5, parsed(RE_REST)), undefined)
+})
+
+test("the handoff is carried only while the resting card takes the slot", () => {
+  const messages = [human("Ship the phone approval bar."), kept(`Opened #160.\n\n${fence(SIGN_OFF)}`), wake("CI passed"), say(fence(RE_REST))]
+  assert.deepEqual(restingStatement(messages, 3, parsed(RE_REST), true), { restated: new Set([1]), handoff: parsed(SIGN_OFF).body })
+  // A snooze, a provider fault or a frozen ask in the slot instead (components/runtimeStatusRung
+  // restingCardWins): no resting card draws, so the sign-off keeps its own card and its words.
+  assert.deepEqual(restingStatement(messages, 3, parsed(RE_REST), false), { restated: new Set(), handoff: undefined })
 })

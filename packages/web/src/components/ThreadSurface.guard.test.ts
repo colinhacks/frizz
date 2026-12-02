@@ -118,7 +118,12 @@ test("the drawn transcript, the status rung, an earlier page and a thread's ops 
   for (const file of surfaces) assert.equal((sources.get(file)!.match(/useThreadMessages\(/g) ?? []).length, 1, `${file} builds its list once`)
 
   // The status rung (useRuntimeTail, RuntimeStatusSlot): derived and drawn in ChatView, mounted once per surface.
-  for (const derive of ["runtimeStatusRung(", "runtimeStatusGapFor(", "<RuntimeStatusLadder"]) assert.deepEqual(filesWith(derive), ["components/ChatView.tsx"])
+  for (const derive of ["runtimeStatusGapFor(", "<RuntimeStatusLadder"]) assert.deepEqual(filesWith(derive), ["components/ChatView.tsx"])
+  // The ladder is one function in a module of its own (2026-12-02), asked by the slot's model and by the shell,
+  // which carries a sign-off's handoff into the resting card only while that card wins (restingCardWins).
+  assert.deepEqual(filesWith("function runtimeStatusRung("), ["components/runtimeStatusRung.ts"])
+  assert.deepEqual(filesWith("runtimeStatusRung("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts"])
+  assert.deepEqual(filesWith("restingCardWins("), [SHELL, "components/runtimeStatusRung.ts"])
   const chat = sources.get("components/ChatView.tsx")!
   assert.equal((chat.match(/<RuntimeStatusLadder\b/g) ?? []).length, 1, "the ladder is drawn by the slot alone")
   for (const file of surfaces) assert.equal((sources.get(file)!.match(/<RuntimeStatusSlot\b/g) ?? []).length, 1, `${file} mounts one status slot`)

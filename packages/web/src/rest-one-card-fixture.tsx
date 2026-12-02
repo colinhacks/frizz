@@ -13,6 +13,8 @@ import "./styles.css"
 //
 //   ?rest=body   the re-rest carries words of its own: a new sign-off, so the earlier one keeps its prose
 //   ?rest=title  the re-rest names a different wait: two cards, as before
+//   &snooze=1    the human snoozed the thread until a time: the snooze card takes the slot, so nothing is
+//                carried and the sign-off keeps its own card (components/runtimeStatusRung restingCardWins)
 //   &drawer=1    the drawer, the phone's thread page
 
 const SLUG = "rest-one-card"
@@ -74,6 +76,7 @@ const thread = {
   }],
   questions: [],
   lastFence: { kind: "awaiting", body: RE_BODY, hints },
+  ...(PARAMS.has("snooze") ? { snoozedUntil: new Date(Date.now() + 3 * 3_600_000).toISOString() } : {}),
   lastActivityAt: ago(19),
   spawnedAt: ago(91),
 } as unknown as ThreadViewModel

@@ -126,8 +126,9 @@ import { settledAskView } from "../lib/interactionQuestion.ts"
 import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
 // The resting card (see its module header for the actions each surface hands it).
 import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, showsRestingCard, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
-import { SnoozeCard, showsSnoozeCard } from "./SnoozeCard.tsx"
-import { drawsWorking, frozenPendingAsk } from "../lib/operatorBlock.ts"
+import { SnoozeCard } from "./SnoozeCard.tsx"
+import { frozenPendingAsk } from "../lib/operatorBlock.ts"
+import { runtimeStatusRung, type RuntimeStatusRung, type RuntimeStatusState } from "./runtimeStatusRung.ts"
 // Re-exported from their new homes so existing importers (the fixtures) keep one import path while
 // the definitions live where both question producers can reach them.
 export { CARD_BODY, CARD_PRIMARY_BUTTON, CardActions, TranscriptCard } from "./TranscriptCard.tsx"
@@ -838,63 +839,9 @@ function rowGapUnder(above: VirtualThreadRow | undefined, gap: number): number {
   return endsInBlock(above) ? Math.max(gap, STEP) : gap
 }
 
-// THE RUNTIME-STATUS LADDER — ONE slot at the transcript's end, nine mutually exclusive rungs, hardest
-// reading first, and ONE renderer for all of it.
-//
-// Every surface draws this slot as the thread view's `runtime-status` row, RuntimeStatusSlot, off one
-// model (useRuntimeTail, below). The queue card (the board's surface until 2026-11-09) kept a seventh,
-// hand-rolled copy until 2026-10-09,
-// and it had drifted exactly the way this comment predicts: no provider-failure cards at all (so a
-// failed Codex thread sat in the queue reading as an ordinary rest), several rungs able to draw at once,
-// and the policy-denial card on the other side of the ending card.
-// Both drew their own copy of the ladder, and each ALSO carried its own copy of two derived facts — is
-// any rung showing (the slot's gate), and is `working` the rung that won (the spacing above it, which is
-// a quiet meta line for that rung and a card's STEP for every other). Six hand-mirrored copies of one
-// ladder, and the rung order repeated inside four of them.
-//
-// That is the awaiting card's own bug (2026-09-04: "it'll re-render the awaiting card in a totally
-// different fucking way") one level up: the SAME slot, drawn by more than one piece of code, so which
-// one you get depends on the thread's state rather than on anything the reader did. Nothing had drifted
-// yet — the copies still agreed, rung for rung — but every one of them had to be edited in lockstep
-// forever, and that is not a property to rely on. So the ladder is stated ONCE, here: `runtimeStatusRung`
-// decides which rung wins, and everything else is derived from that answer rather than re-deriving it.
-export type RuntimeStatusRung = "provider-fault" | "provider-error" | "limit-pause" | "pending-ask" | "working" | "snooze" | "resting" | "registered-done" | "rested"
-
-/** What each caller knows that the ladder cannot work out for itself. `registeredDone`/`restedCard` are
- *  keyed on the final assistant message, which each path computes off its own list. */
-export interface RuntimeStatusState {
-  thread: ThreadViewData | undefined
-  showWorking: boolean
-  registeredDone: boolean
-  restedCard: boolean
-  errorVisible?: boolean
-  /** The handoff a title-only resting fence stands on, which the resting card opens on
-   *  (ThreadTranscript.restingHandoff). */
-  restingHandoff?: string
-}
-
-/** WHICH RUNG WINS, or null when the slot draws nothing at all. The order is the ladder: a provider auth
- *  fault outranks everything (nothing in the thread can make progress until the credential is restored),
- *  a foreign session's frozen ask outranks the Working… spinner, the human's own park outranks the benign
- *  resting card, and `rested` is the residual. Background sub-agents and shells are NOT here: they live
- *  in the anchored ops strip, which stays visible mid-turn. There is no permission-prompt rung: a prompt
- *  is the ask row's own card, and what this slot may say around one is lib/operatorBlock.ts. */
-export function runtimeStatusRung({ thread, showWorking, registeredDone, restedCard, errorVisible }: RuntimeStatusState): RuntimeStatusRung | null {
-  if (thread?.providerError?.retrying) return "provider-error"
-  if (thread?.providerFault && !thread.foreign) return "provider-fault"
-  if (thread?.limitPause && !thread.foreign) return "limit-pause"
-  if (frozenPendingAsk(thread)) return "pending-ask"
-  if (drawsWorking(thread, showWorking)) return "working"
-  if (thread?.providerError) return errorVisible ? null : "provider-error"
-  if (showsSnoozeCard(thread)) return "snooze"
-  // showsRestingCard, NOT the raw awaitingBackground flag: gating on the bare flag opened the slot for a
-  // bg-snoozed thread, every rung then drew null, and the slot was an empty gap at the transcript's end
-  // (the gate-vs-renderer mismatch of 2026-08-25 — which is exactly what one predicate for both prevents).
-  if (showsRestingCard(thread)) return "resting"
-  if (registeredDone) return "registered-done"
-  if (restedCard) return "rested"
-  return null
-}
+// THE RUNTIME-STATUS LADDER is components/runtimeStatusRung.ts: `runtimeStatusRung` decides which rung
+// wins, and everything below is derived from that answer rather than re-deriving it.
+export type { RuntimeStatusRung, RuntimeStatusState }
 
 /** The SPACE above the slot. Only the Working… rung is a quiet meta line rather than a card, so only it
  *  joins the tight run under a meta tail; every card rung keeps STEP. */

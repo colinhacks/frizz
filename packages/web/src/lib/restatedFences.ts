@@ -115,3 +115,20 @@ export function carriedHandoff(
   }
   return undefined
 }
+
+/** WHAT THE RESTING CARD STATES, for the shell (ThreadSurface): the earlier messages whose fence draws nothing
+ *  because the resting card says it, and the handoff that card opens on. `restingWins` says the resting card
+ *  is the rung that takes the slot (components/runtimeStatusRung restingCardWins). The handoff is carried only
+ *  then (2026-12-02, pullfrog on colinhacks/frizz#166): a restated fence is a copy of the resting card, but a
+ *  carried one is the only copy of its words, so with a snooze, a provider fault or a frozen ask in the slot
+ *  instead, the sign-off keeps its own card. */
+export function restingStatement(
+  messages: readonly (HumanTurnLike & { text: string; keptSignOff?: "newest" | "earlier" })[],
+  cut: number,
+  resting: FenceLike | undefined,
+  restingWins: boolean,
+): { restated: ReadonlySet<number>; handoff: string | undefined } {
+  const restated = restatedByRestingCard(messages, cut, resting)
+  const carried = restingWins ? carriedHandoff(messages, cut, resting) : undefined
+  return carried ? { restated: new Set([...restated, carried.index]), handoff: carried.body } : { restated, handoff: undefined }
+}

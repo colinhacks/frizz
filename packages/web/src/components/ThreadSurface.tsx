@@ -15,7 +15,7 @@ import { placeQuestions, registeredStandingAt, type QuestionPlacement } from "..
 import { sameItems, shareLists, shareMap, useSameWhileEqual, useShared } from "../lib/sameWhileEqual.ts"
 import { useTranscriptHeldForBoard } from "../lib/restAhead.ts"
 import { queuedRunOf, type QueuedRun } from "../lib/restReply.ts"
-import { carriedHandoff, restatedByRestingCard } from "../lib/restatedFences.ts"
+import { restingStatement } from "../lib/restatedFences.ts"
 import { useSendNowKey } from "../lib/sendNowKey.ts"
 import { ComposerSendContext, SendScopeContext, useComposerSendHandle, useComposerSendPresent, useSendScope, type SendScope } from "../lib/sendScope.tsx"
 import { settledQuestionPositions, type SettledPlacement } from "../lib/settledQuestions.ts"
@@ -25,6 +25,7 @@ import { replaceEqualDeep } from "@tanstack/react-query"
 import { QueueDismissContext, QueuedRunContext, RestSnoozeInBarContext, ThreadSlugContext, type RestSnoozeInBar, type SurfaceExit } from "../lib/threadContexts.ts"
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
 import { showsRestingCard } from "./AwaitingBackgroundCard.tsx"
+import { restingCardWins } from "./runtimeStatusRung.ts"
 import { TranscriptCommentLayer, TranscriptCommentsProvider, useTranscriptCommentsController, type TranscriptComments } from "./TranscriptComments.tsx"
 import { useThreadPageZone } from "./ThreadPageZone.tsx"
 import { RegisteredAnsweringProvider, openQuestionsOf, useArrivedQuestions, useFenceQuestions, useQuestionOwners, useRefusedFences, useClosedQuestionSpecs, useSettledQuestions, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
@@ -316,12 +317,10 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   const restingFence = restingShown && thread?.lastFence?.kind === "awaiting" ? thread.lastFence : undefined
   // One card for one wait: a re-rest on the same title with no words of its own carries the sign-off's body
   // down into the resting card, and the sign-off joins the fences the card restates (lib/restatedFences).
-  const carried = useMemo(() => carriedHandoff(messages, awaitingCut, restingFence), [messages, awaitingCut, restingFence])
-  const restated = useMemo(() => {
-    const out = restatedByRestingCard(messages, awaitingCut, restingFence)
-    return carried ? new Set([...out, carried.index]) : out
-  }, [messages, awaitingCut, restingFence, carried])
-  const restingHandoff = carried?.body
+  // Only while the resting card is the rung that takes the slot (runtimeStatusRung restingCardWins): under a
+  // snooze, a fault or a frozen ask, the words would go with a card nobody draws.
+  const restingWins = restingCardWins(thread, running)
+  const { restated, handoff: restingHandoff } = useMemo(() => restingStatement(messages, awaitingCut, restingFence, restingWins), [messages, awaitingCut, restingFence, restingWins])
   const doneIdx = useMemo(() => (running ? -1 : restingDoneIndex(messages, lastAgentIdx, lastHumanTurnIndex(messages))), [running, messages, lastAgentIdx])
   const fencesLive = questionFencesLive(thread?.spawnedAt)
   const closedSpecs = useClosedQuestionSpecs(thread)
