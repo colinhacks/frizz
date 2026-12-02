@@ -119,7 +119,19 @@ test("the drawn transcript, the status rung, an earlier page and a thread's ops 
   for (const file of surfaces) assert.equal((sources.get(file)!.match(/useThreadMessages\(/g) ?? []).length, 1, `${file} builds its list once`)
 
   // The status rung (useRuntimeTail, RuntimeStatusSlot): derived and drawn in ChatView, mounted once per surface.
-  for (const derive of ["runtimeStatusRung(", "runtimeStatusGapFor(", "<RuntimeStatusLadder"]) assert.deepEqual(filesWith(derive), ["components/ChatView.tsx"])
+  for (const derive of ["runtimeStatusGapFor(", "<RuntimeStatusLadder"]) assert.deepEqual(filesWith(derive), ["components/ChatView.tsx"])
+  // The ladder is one function in a module of its own (2026-12-02), asked by the slot's model and, through
+  // restingCardWins, by every "the resting card states this fence" decision: the shell's `restingShown` and
+  // the fences it restates or carries (lib/restatedFences restOf), and FenceCard's fallback null.
+  assert.deepEqual(filesWith("function runtimeStatusRung("), ["components/runtimeStatusRung.ts"])
+  assert.deepEqual(filesWith("runtimeStatusRung("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts"])
+  assert.deepEqual(filesWith("restingCardWins("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts", "lib/restatedFences.ts"])
+  // …and neither the shell nor the transcript decides that by `showsRestingCard`, which says the thread is at
+  // rest on a fence, not that the card takes the slot. Elsewhere it stays what it is, the card's own
+  // eligibility: the card's verbs (AwaitingBackgroundCard), the ladder, and restOf, which asks it only for the
+  // fence the thread rests on. Pinned as an absence from the transcript path rather than a list of the files
+  // allowed it, so a new reader of the card's eligibility elsewhere does not trip it.
+  for (const file of [SHELL, "components/ChatView.tsx"]) assert.equal(sources.get(file)!.includes("showsRestingCard("), false, `${file} decides "the resting card states this" through restingCardWins, never showsRestingCard`)
   const chat = sources.get("components/ChatView.tsx")!
   assert.equal((chat.match(/<RuntimeStatusLadder\b/g) ?? []).length, 1, "the ladder is drawn by the slot alone")
   for (const file of surfaces) assert.equal((sources.get(file)!.match(/<RuntimeStatusSlot\b/g) ?? []).length, 1, `${file} mounts one status slot`)

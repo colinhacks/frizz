@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 
 const chat = readFileSync(new URL("./ChatView.tsx", import.meta.url), "utf8")
+// The ladder itself, in a module of its own since 2026-12-02 so the shell can ask it too (restingCardWins).
+const rungs = readFileSync(new URL("./runtimeStatusRung.ts", import.meta.url), "utf8")
 
 // A completion registered with `mcp__frizz__done` is in no message, so the transcript's fence parser
 // never draws it — and until 2026-08-27 nothing else did either: the thread rested on a prose handoff
@@ -27,7 +29,7 @@ test("the slot's model computes the predicate once, off the final assistant mess
 })
 
 test("the card is the last rung of the one ladder, after the resting card", () => {
-  const ladder = chat.match(/function runtimeStatusRung\([\s\S]*?\n}/)?.[0]
+  const ladder = rungs.match(/function runtimeStatusRung\([\s\S]*?\n}/)?.[0]
   assert.ok(ladder, "runtimeStatusRung must exist")
   assert.match(
     ladder,
@@ -52,7 +54,8 @@ test("every gate is the ladder's own answer, so the slot opens exactly when a ru
   // The spacing is the same answer again: only the Working… rung is a meta line rather than a card.
   assert.match(chat, /runtimeStatusRung\(state\) === "working" \? workingIndicatorGap\(messages\) : STEP/)
   // Nothing may re-derive the ladder by hand beside it. Three calls decide it, and no fourth spelling.
-  assert.equal(chat.match(/showsSnoozeCard\(thread\)/g)?.length, 1, "the ladder is the only place a rung is tested")
+  assert.equal(rungs.match(/showsSnoozeCard\(thread\)/g)?.length, 1, "the ladder is the only place a rung is tested")
+  assert.equal(chat.match(/showsSnoozeCard\(thread\)/g), null, "and the transcript tests none of its own")
 })
 
 // The queue card drew its own copy of this chain until 2026-10-09, and fed the same model into the same

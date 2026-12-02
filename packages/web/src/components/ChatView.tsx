@@ -127,9 +127,10 @@ import { settledAskView } from "../lib/interactionQuestion.ts"
 // header for why it spans the message width rather than shrink-wrapping each picture.
 import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
 // The resting card (see its module header for the actions each surface hands it).
-import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, showsRestingCard, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
-import { SnoozeCard, showsSnoozeCard } from "./SnoozeCard.tsx"
-import { drawsWorking, frozenPendingAsk } from "../lib/operatorBlock.ts"
+import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
+import { SnoozeCard } from "./SnoozeCard.tsx"
+import { frozenPendingAsk } from "../lib/operatorBlock.ts"
+import { restingCardWins, runtimeStatusRung, type RuntimeStatusRung, type RuntimeStatusState } from "./runtimeStatusRung.ts"
 // Re-exported from their new homes so existing importers (the fixtures) keep one import path while
 // the definitions live where both question producers can reach them.
 export { CARD_BODY, CARD_PRIMARY_BUTTON, CardActions, TranscriptCard } from "./TranscriptCard.tsx"
@@ -855,60 +856,9 @@ function rowGapUnder(above: VirtualThreadRow | undefined, gap: number): number {
   return endsInBlock(above) ? Math.max(gap, STEP) : gap
 }
 
-// THE RUNTIME-STATUS LADDER — ONE slot at the transcript's end, nine mutually exclusive rungs, hardest
-// reading first, and ONE renderer for all of it.
-//
-// Every surface draws this slot as the thread view's `runtime-status` row, RuntimeStatusSlot, off one
-// model (useRuntimeTail, below). The queue card (the board's surface until 2026-11-09) kept a seventh,
-// hand-rolled copy until 2026-10-09,
-// and it had drifted exactly the way this comment predicts: no provider-failure cards at all (so a
-// failed Codex thread sat in the queue reading as an ordinary rest), several rungs able to draw at once,
-// and the policy-denial card on the other side of the ending card.
-// Both drew their own copy of the ladder, and each ALSO carried its own copy of two derived facts — is
-// any rung showing (the slot's gate), and is `working` the rung that won (the spacing above it, which is
-// a quiet meta line for that rung and a card's STEP for every other). Six hand-mirrored copies of one
-// ladder, and the rung order repeated inside four of them.
-//
-// That is the awaiting card's own bug (2026-09-04: "it'll re-render the awaiting card in a totally
-// different fucking way") one level up: the SAME slot, drawn by more than one piece of code, so which
-// one you get depends on the thread's state rather than on anything the reader did. Nothing had drifted
-// yet — the copies still agreed, rung for rung — but every one of them had to be edited in lockstep
-// forever, and that is not a property to rely on. So the ladder is stated ONCE, here: `runtimeStatusRung`
-// decides which rung wins, and everything else is derived from that answer rather than re-deriving it.
-export type RuntimeStatusRung = "provider-fault" | "provider-error" | "limit-pause" | "pending-ask" | "working" | "snooze" | "resting" | "registered-done" | "rested"
-
-/** What each caller knows that the ladder cannot work out for itself. `registeredDone`/`restedCard` are
- *  keyed on the final assistant message, which each path computes off its own list. */
-export interface RuntimeStatusState {
-  thread: ThreadViewData | undefined
-  showWorking: boolean
-  registeredDone: boolean
-  restedCard: boolean
-  errorVisible?: boolean
-}
-
-/** WHICH RUNG WINS, or null when the slot draws nothing at all. The order is the ladder: a provider auth
- *  fault outranks everything (nothing in the thread can make progress until the credential is restored),
- *  a foreign session's frozen ask outranks the Working… spinner, the human's own park outranks the benign
- *  resting card, and `rested` is the residual. Background sub-agents and shells are NOT here: they live
- *  in the anchored ops strip, which stays visible mid-turn. There is no permission-prompt rung: a prompt
- *  is the ask row's own card, and what this slot may say around one is lib/operatorBlock.ts. */
-export function runtimeStatusRung({ thread, showWorking, registeredDone, restedCard, errorVisible }: RuntimeStatusState): RuntimeStatusRung | null {
-  if (thread?.providerError?.retrying) return "provider-error"
-  if (thread?.providerFault && !thread.foreign) return "provider-fault"
-  if (thread?.limitPause && !thread.foreign) return "limit-pause"
-  if (frozenPendingAsk(thread)) return "pending-ask"
-  if (drawsWorking(thread, showWorking)) return "working"
-  if (thread?.providerError) return errorVisible ? null : "provider-error"
-  if (showsSnoozeCard(thread)) return "snooze"
-  // showsRestingCard, NOT the raw awaitingBackground flag: gating on the bare flag opened the slot for a
-  // bg-snoozed thread, every rung then drew null, and the slot was an empty gap at the transcript's end
-  // (the gate-vs-renderer mismatch of 2026-08-25 — which is exactly what one predicate for both prevents).
-  if (showsRestingCard(thread)) return "resting"
-  if (registeredDone) return "registered-done"
-  if (restedCard) return "rested"
-  return null
-}
+// THE RUNTIME-STATUS LADDER is components/runtimeStatusRung.ts: `runtimeStatusRung` decides which rung
+// wins, and everything below is derived from that answer rather than re-deriving it.
+export type { RuntimeStatusRung, RuntimeStatusState }
 
 /** The SPACE above the slot. Only the Working… rung is a quiet meta line rather than a card, so only it
  *  joins the tight run under a meta tail; every card rung keeps STEP. */
@@ -957,7 +907,7 @@ export function RuntimeStatusLadder({
     case "snooze":
       return <SnoozeCard thread={thread!} />
     case "resting":
-      return <AwaitingBackgroundCard thread={thread!} onSnooze={onRestingExit} onSnoozeFailed={onRestingExitFailed} onReplied={onRestingReplied ?? onRestingExit} onReplyFailed={onRestingExitFailed} />
+      return <AwaitingBackgroundCard thread={thread!} handoff={state.restingHandoff} onSnooze={onRestingExit} onSnoozeFailed={onRestingExitFailed} onReplied={onRestingReplied ?? onRestingExit} onReplyFailed={onRestingExitFailed} />
     // THE THREAD'S OWN ENDING, for a sign-off that came in as a tool call rather than a fence: the same
     // card the fence draws, in the slot the fence would have occupied at the transcript's end. Below
     // everything because `done` refuses while anything above could still be true — an open question or an
@@ -1009,7 +959,7 @@ export function useRuntimeTail(
   drawn: readonly ToolActivityMessage[],
   steerSince?: string,
 ): RuntimeTail {
-  const { thread, messages, running, lastAgentIdx } = transcript
+  const { thread, messages, running, lastAgentIdx, restingHandoff } = transcript
   const projectDir = useProjectDir()
   const lastAskIdx = useMemo(() => lastAskIndex(messages), [messages])
   return useMemo(() => {
@@ -1026,6 +976,7 @@ export function useRuntimeTail(
       registeredDone: showsRegisteredDoneCard(thread, last?.text),
       restedCard: showsRestedCard(thread, last?.text, last?.refusedFences),
       errorVisible: providerErrorVisible(coalesced.map((entry) => entry.message), thread?.providerError),
+      restingHandoff,
     }
     const rung = runtimeStatusRung(state)
     // The run the shimmer stands for, and its newest call (the one it NAMES): the run is what expanding
@@ -1042,7 +993,7 @@ export function useRuntimeTail(
       liveActivityLabel: liveToolActivity ? toolActivityLabel(liveToolActivity, projectDir) : undefined,
       liveToolRun: running ? liveToolActivityRun(coalesced) : undefined,
     }
-  }, [thread, messages, running, lastAgentIdx, lastAskIdx, coalesced, drawn, steerSince, projectDir])
+  }, [thread, messages, running, lastAgentIdx, restingHandoff, lastAskIdx, coalesced, drawn, steerSince, projectDir])
 }
 
 /** THE SLOT, as every surface draws it: the space above it, the one rung that won, and the policy-denial
@@ -3022,13 +2973,14 @@ function laterInstant(a: string | undefined, b: string | undefined): string | un
 // stable only within one coalesced list, while the entry's `messageIndex` still points at the original.
 //
 // `restingCardShown` is the same cut from the other side: when the resting card at the tail states the
-// LAST message's wait (showsRestingCard), that message's fence draws nothing either — the card owns it —
+// LAST message's wait (restingCardWins: the card takes the slot), that message's fence draws nothing either — the card owns it —
 // so a fence-only last message is as empty as a settled one. Its own set rather than one more member of
 // `stale`, because the two differ on one shape: a settled steps fence keeps its card, a stated one does not.
 //
 // `awaitingCut` is the index a fence goes stale BELOW — past every message while the thread is running,
-// else the last assistant message (ChatView's `awaitingCut`). `restated` names the earlier messages whose
-// fence the resting card restates (lib/restatedFences), which it states as surely as the last one's.
+// else the last assistant message (ChatView's `awaitingCut`). `restated` names the messages whose fence another
+// card states (lib/restatedFences restingStatement): the resting card, or, when a rung above it takes the
+// slot, the sign-off a title-only re-rest folds into. Read as the transcript's own `hidesAwaiting` reads it.
 export function rendersNothingIn<T extends { message: ChatMessage; messageIndex: number }>(
   entries: readonly T[],
   awaitingCut: number,
@@ -3039,7 +2991,7 @@ export function rendersNothingIn<T extends { message: ChatMessage; messageIndex:
   const stale = new WeakSet<ChatMessage>()
   const stated = new WeakSet<ChatMessage>()
   if (awaitingCut >= 0) for (const entry of entries) if (entry.messageIndex < awaitingCut && entry.messageIndex !== heldIdx) stale.add(entry.message)
-  if (awaitingCut >= 0 && restingCardShown) for (const entry of entries) if (entry.messageIndex === awaitingCut || restated.has(entry.messageIndex)) stated.add(entry.message)
+  if (awaitingCut >= 0) for (const entry of entries) if ((restingCardShown && entry.messageIndex === awaitingCut) || restated.has(entry.messageIndex)) stated.add(entry.message)
   return (message) => messageRendersNothing(message, stale.has(message), stated.has(message))
 }
 const NONE_RESTATED: ReadonlySet<number> = new Set()
@@ -4790,7 +4742,7 @@ export function ThreadMessage({ m, index, showSendButton }: { m: ChatMessage; in
 // the one the human answers, because answering it settles the row. Undefined for every message at a rest
 // with no registration, which keeps the memo boundary intact.
 // `restingCardShown` — the resting card at the transcript's tail is stating THIS message's ```awaiting
-// fence (showsRestingCard on the owning thread), so the fence block is skipped here exactly as a settled
+// fence (restingCardWins on the owning thread: the card takes the slot), so the fence block is skipped here exactly as a settled
 // one is. It has to be a skip at this level and not a null from FenceCard: the block list is interleaved
 // with explicit spacers, and a card that renders null still spent one — a 14px gap dangling under the
 // prose, above the resting card (maintainer 2026-08-28, with a screenshot of the gap). Only the last
@@ -4999,7 +4951,10 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
         // awaiting card. A fence that names questions keeps only its prose, which is all it draws when it
         // is live, and so does a quiet park, kept since 2026-11-17 for its words alone (server sign-offs.ts).
         // So does a fence whose card would have nothing to say without its thread: no prose, title, steps or
-        // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30).
+        // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30). And a newest sign-off
+        // whose title the resting fence repeats with no words of its own never reaches here: it is one wait,
+        // so the resting card opens on this fence's body and this fence is `restingCardShown` (lib/restatedFences
+        // restingCardFence, 2026-12-02).
         if (fseg.fenceKind === "awaiting" && staleAwaiting && !m.fenceRefused && !restingCardShown && m.keptSignOff) {
           if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingBareWithoutThread(fseg)) {
             const prose = awaitingProseBlock(fseg.body)
@@ -5598,8 +5553,11 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   // the flag — and it must stay a null rather than a second card, or the tail's card and this one draw
   // the same wait twice. Only the fence the resting card STATES is that wait: a held handoff
   // (ThreadView.heldHandoff) is an earlier fence, drawn above the resting card of the quiet park that
-  // could not take it back, so it gets its own card.
-  if (fenceThread && showsRestingCard(fenceThread) && statesFence(fenceThread.lastFence, body, hints)) return null
+  // could not take it back, so it gets its own card. And only while the resting card TAKES THE SLOT
+  // (runtimeStatusRung restingCardWins, 2026-12-02): under a snooze, a fault or a frozen ask nothing at the
+  // tail states this fence, so it draws here. `running` is false because the answer cannot depend on it: the
+  // resting card needs a thread at `turn-idle`, which is never running.
+  if (fenceThread && restingCardWins(fenceThread, false) && statesFence(fenceThread.lastFence, body, hints)) return null
   return <AwaitingBackgroundCard thread={fenceThread} fence={{ body, hints }} />
 }
 
