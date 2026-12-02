@@ -29,19 +29,9 @@ const settingsWrites: Record<string, unknown>[] = []
 function params() {
   return new URL(window.location.href).searchParams
 }
-// THE PHONE PAGE'S FACTS (phoneNewThreadFacts.e2e.test.ts). `?quota` answers a quota reading for both providers,
-// signed in, so the gauge after the model chip draws; without it the read 404s and the gauge draws nothing, as
-// it does for a machine with no reading. `?remaining=N` sets what every window has left. `?github` puts the
+// THE PHONE PAGE'S PERMISSION LINE (phoneNewThreadFacts.e2e.test.ts). `?github` puts the
 // project in a GitHub repo, so the tool row carries its "Issue or PR" chip. `?project=<name>` names the project,
 // with its square, in the page's header; `?project=long` names it something that has to truncate.
-const quotaRemaining = Number(params().get("remaining") ?? 62)
-const quotaWindows = () => {
-  const now = Math.floor(Date.now() / 1000)
-  return [
-    { key: "5h", label: "5h", usedPercent: 100 - quotaRemaining, resetsAt: now + 2 * 3600 },
-    { key: "weekly", label: "Weekly", usedPercent: Math.min(100, 100 - quotaRemaining + 20), resetsAt: now + 3 * 86400 },
-  ]
-}
 const projectParam = params().get("project")
 const projectName = projectParam === "long" ? "a-project-with-a-name-long-enough-to-truncate" : projectParam
 const fixtureProject = projectName
@@ -77,12 +67,6 @@ window.fetch = async (input, init) => {
     return json(preferences)
   }
   if (url.pathname === "/_frizz/rpc/settingsGet") return json(settings)
-  if (params().has("quota") && url.pathname === "/_frizz/rpc/quota") {
-    return json({ claude: { status: "ok", planType: "max", windows: quotaWindows() }, codex: { status: "ok", planType: "pro", windows: quotaWindows() } })
-  }
-  if (params().has("quota") && url.pathname === "/_frizz/rpc/authStatus") {
-    return json({ claude: "authed", codex: "authed", emails: { claude: "someone@example.com", codex: "someone@example.com" } })
-  }
   if (url.pathname === "/_frizz/rpc/githubStatus") return json({ inRepo: params().has("github"), authed: true })
   if (url.pathname === "/_frizz/rpc/projectsList") return json(fixtureProject ? [fixtureProject] : [])
   if (url.pathname === "/_frizz/rpc/settingsSet") {

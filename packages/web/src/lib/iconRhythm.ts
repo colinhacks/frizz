@@ -145,25 +145,6 @@ const AGENT_MARK = `icon-focus-outline relative flex ${RAIL_MARK_SQUARE} shrink-
 export const GAUGE_MARK = `-mx-[6.2px] ${AGENT_MARK}`
 export const PLUG_MARK = `-mx-[6.5px] ${AGENT_MARK}`
 
-/** THE PHONE'S GAUGE, in the new-thread page's tool row (components/PhoneNewThreadFacts.tsx), after the model chip
- *  and before the "Issue or PR" chip. The row's chips are bordered pills on a `gap-2`, so their ink stands 8px apart;
- *  the gauge is a bare dial in a 24px box, trimmed onto its ink so it keeps that same 8px. Measured in sans at a
- *  real 4x on a 390px page (scripts/ink-gaps.mjs --touch, 2026-12-01), the dial at 62%: chip → dial 8.02px, dial →
- *  chip 8.00px. The dial's ink is not symmetric in its box (the needle swings), hence the two trims; a full or an
- *  empty tank moves either reading by about 0.2px.
- *
- *  Drawn at 18px, where the desktop's is 14px: the phone's row is set at 13.5px with 13–17px glyphs, and at 16px
- *  the dial read as a speck beside the pills. 13.4 x 11.4px of ink, its pen the desktop's scaled with it (1.5px,
- *  near the chevron's 1.3px and the + mark's 1.6px). Vertically its ink box is centered on the chips' boxes (0.04px
- *  off), which puts the hub 0.36px above the center of the chips' cap band: a dial is a shape, so it centers on
- *  the shapes beside it, and its hub, where the eye lands, still sits on the words.
- *
- *  Muted at rest, like the chips' chevrons and GitHub mark, and the foreground while its panel is open. No fill:
- *  a lit square would collide with the pills its trims bring it close to. Its tap target reaches 3.5px past each
- *  side, short of the neighbors' boxes, and 6px up and down to the row's 44px. */
-export const PHONE_GAUGE_SIZE = 18
-export const PHONE_GAUGE_MARK = "relative -ml-[4.3px] -mr-[4.5px] flex h-[32px] w-[24px] shrink-0 items-center justify-center text-muted outline-none after:absolute after:-inset-x-[3.5px] after:-inset-y-[6px] after:content-[''] aria-expanded:text-fg active:text-fg"
-
 /** THE RAIL, right to left: send, the microphone (only where on-device dictation exists — see
  *  lib/dictation.ts), the paperclip, and the lead (the thread composer's Goal). Each is a 24px square
  *  (RAIL_MARK_SQUARE); any of the middle marks may be absent, and the marks to its left close up.

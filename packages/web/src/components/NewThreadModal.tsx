@@ -10,14 +10,14 @@ import { showToast, store } from "../store.ts"
 import { Composer } from "./Composer.tsx"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { NewThreadAgentMarks } from "./AgentMarks.tsx"
-import { PhonePermissionNote, PhoneQuotaGauge } from "./PhoneNewThreadFacts.tsx"
+import { PhonePermissionNote } from "./PhoneNewThreadFacts.tsx"
 import { ProfileGridSelector } from "./ProfileGridSelector.tsx"
 import { SETTINGS_WRITE_KEY, settingsQuery, useSettingsAutosave } from "../hooks/useSettingsAutosave.tsx"
 import { LogoutConfirmModal, SignInModal } from "./SignInModal.tsx"
 import { Select } from "./ui/Select.tsx"
 import { PromptControlGroup } from "./ui/PromptControlGroup.tsx"
 import { dispatchProfileGroups, dispatchProfileUpdate, dispatchProfileValue } from "../lib/dispatchPreferences.ts"
-import { CLAUDE_DISPATCH_PERMISSION_OPTIONS } from "../lib/options.ts"
+import { CLAUDE_DISPATCH_PERMISSION_OPTIONS, CLAUDE_LAUNCH_PERMISSION_HELP } from "../lib/options.ts"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
@@ -276,8 +276,8 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
       // line below, and the Console's project chip stands inline at the start of the text (LocalDispatchForm).
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {/* The dropdowns and the marks that answer to them hold ONE line, on which the model name truncates,
-            so a long one in a 272px sidebar never strands them on a row of their own. A phone's page draws its
-            gauge itself, after this strip, in its tool row (LocalPhoneNewThreadPage). */}
+            so a long one in a 272px sidebar never strands them on a row of their own. A phone's tool row has
+            no marks to keep, and its chips still wrap. */}
         <div className={agentMarks ? "flex min-w-0 max-w-full items-center gap-x-1.5" : "contents"}>
           <PromptControlGroup>
             <ProfileGridSelector
@@ -305,9 +305,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
                 onValueChange={(mode) => changePermission(mode as PermissionMode)}
                 options={CLAUDE_DISPATCH_PERMISSION_OPTIONS}
                 ariaLabel="New thread permission mode"
-                title={permissionMode === "bypassPermissions"
-                  ? "New Claude threads in this project start in Bypass: nothing is checked."
-                  : "New Claude threads in this project start in Auto: a classifier reviews each action, and what it won't decide becomes an approval card."}
+                title={CLAUDE_LAUNCH_PERMISSION_HELP[permissionMode]}
                 className="shrink-0"
               />
             )}
@@ -356,13 +354,13 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
     pendingDispatch,
     accountModals,
     slashSuggest,
+    // The draft's key, which the box keeps its caret under as well (Composer `draftKey`): a box reopened
+    // over a kept draft comes back with the selection it was left with, or the caret at the end.
+    promptKey,
     // What the phone's page reads back instead of drawing the selector: the mode a new Claude thread starts in
     // (PhonePermissionNote), and the agent, since only Claude's threads start in it. Null and undefined until loaded.
     permissionMode,
     backend: resolved?.backend,
-    // The draft's key, which the box keeps its caret under as well (Composer `draftKey`): a box reopened
-    // over a kept draft comes back with the selection it was left with, or the caret at the end.
-    promptKey,
   }
 }
 
@@ -436,8 +434,9 @@ function PendingDispatch({ prompt, className = "" }: { prompt: string; className
 // THE PHONE'S NEW-THREAD PAGE (approved phone design, 2026-09-30, "New thread"). Full screen, because a
 // new-thread screen never appears without the keyboard, and a card at the top of a blurred board left
 // the prompt a third of the screen. × closes; "Start" in the header sends, disabled until there is text;
-// the prompt fills the page at 17px; the tool row — attach, the model chip and its quota gauge, the GitHub
-// picker — rides on the keyboard. Start returns to the board when the server has the thread, as the dialog does.
+// the prompt fills the page at 17px; the tool row — attach, the model chip, the GitHub picker — rides
+// on the keyboard. Start returns to the board when the server has the thread, as the dialog does. It draws
+// no quota gauge: the maintainer rejected one between the chips (2026-12-01).
 // Under the project's name, a Claude thread's page says which permission mode it starts in (PhoneNewThreadFacts.tsx).
 //
 // The header's title is the project the thread will run in (PhoneProjectTitle). On All projects it is also
@@ -557,14 +556,11 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
             layout: "page",
             // `[&>:first-child]:flex-initial`: the shared footer strip is `flex-1` for the desktop box, which
             // here would shove "Issue or PR" to the far edge instead of beside the model chip. The footer alone:
-            // set on every child, it also undid the gauge's and the GitHub chip's `shrink-0`, so on a 375px
+            // set on every child, it also undid the GitHub chip's `shrink-0`, so on a 375px
             // screen a Codex model's name squeezed "Issue or PR" onto two lines instead of truncating.
             tools: (
               <div className="flex min-w-0 items-center gap-2 [&>:first-child]:flex-initial">
                 {form.footer}
-                {/* The selected model's quota, after its chip, as the desktop box draws it (PhoneNewThreadFacts.tsx).
-                    It takes no width the model name needs: the chip is what truncates. */}
-                <PhoneQuotaGauge />
                 <GithubTrigger variant="phoneChip" />
               </div>
             ),

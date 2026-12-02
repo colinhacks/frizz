@@ -11,9 +11,8 @@ import { QuotaGauge, useSelectedModel, type GaugeModel } from "./QuotaBar.tsx"
 // answer for whichever model the chip has selected, so they read as subordinate to it. They were split until
 // then, the gauge in the status row above the box and the plug in the row or the rail depending on the box.
 //
-// A phone's thread bar has neither: its model chip shares a tool row with the box's other tools, and its Settings
-// sheet carries the account's quota. The phone's new-thread page draws the gauge alone after its chip
-// (PhoneNewThreadFacts.tsx), where a tap opens its breakdown; the plug stays on the desktop.
+// A phone has neither: its model chip shares a tool row with the box's other tools, and its Settings sheet
+// carries the account's quota.
 //
 // ONE OPEN AT A TIME, SO ONE LIT AT A TIME (maintainer 2026-11-09: "it shouldn't be possible to hover in the middle
 // of them and have them both show up at once"). The two tap targets overlap a little (lib/iconRhythm.ts) and each stays

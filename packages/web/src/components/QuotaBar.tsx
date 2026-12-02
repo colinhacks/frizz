@@ -8,7 +8,7 @@ import type { MarkPanel } from "./AgentMarks.tsx"
 import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 import { PROVIDER_LABEL } from "../lib/signIn.ts"
 import { CLAUDE_MODELS } from "../lib/options.ts"
-import { GAUGE_GLYPH, GAUGE_MARK, PHONE_GAUGE_MARK, PHONE_GAUGE_SIZE } from "../lib/iconRhythm.ts"
+import { GAUGE_GLYPH, GAUGE_MARK } from "../lib/iconRhythm.ts"
 import { GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, modelFamily, remainingPercent, windowsMetering } from "../lib/quotaGauge.ts"
 import { useGlide } from "../lib/glide.ts"
 import { antigravityQuery, authQuery, deadline, keepAntigravity, keepOpencode, keepQuota, opencodeQuery, quotaQuery } from "../lib/usage.ts"
@@ -102,14 +102,7 @@ function modelWords(backend: GaugeBackend, model: string | undefined): string {
   return model
 }
 
-export function QuotaGauge({ selected, side, panel, phone = false }: {
-  selected: GaugeModel
-  side: "top" | "bottom"
-  panel: MarkPanel
-  /** The phone's new-thread tool row (PhoneNewThreadFacts.tsx): a tap opens and shuts the usage card, which is
-   *  drawn at the phone's scale, and never takes the prompt's focus. See the click handler below. */
-  phone?: boolean
-}) {
+export function QuotaGauge({ selected, side, panel }: { selected: GaugeModel; side: "top" | "bottom"; panel: MarkPanel }) {
   const { backend, model } = selected
   const antigravity = backend === "antigravity"
   const opencode = backend === "opencode"
@@ -230,20 +223,8 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
           onPointerLeave={(event) => { if (event.pointerType !== "touch") closeSoon() }}
           // Keyboard reaches the same panel the pointer does: tab to the gauge and the breakdown shows.
           onFocus={openNow}
-          // THE PHONE'S TAP KEEPS THE KEYBOARD UP: a press that moved focus here would blur the prompt, iOS
-          // would drop the keyboard, and the page would reflow under the panel as it opened. The model chip
-          // and Start hold the caret the same way.
-          onMouseDown={phone ? (event) => event.preventDefault() : undefined}
           onClick={() => {
             clearTimeout(closeTimer.current)
-            // A phone has no hover, so its tap is the hover's LOOK, not the desktop click's recheck: it shows
-            // the reading the poll already holds and spends no forced read, which would cost the usage
-            // endpoint's per-token budget (or a `codex app-server`) every time someone glanced at the gauge. A
-            // second tap shuts the panel, as a tap outside it does.
-            if (phone) {
-              setOpen(!open)
-              return
-            }
             setOpen(true)
             // The CLICK is the recheck — a true server-side cache bypass, not a replay of the last cached
             // failure with a decorative spinner. The hover is not: it shows the reading the 30s poll
@@ -253,11 +234,11 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
             // must not cost either.
             recheck()
           }}
-          className={phone ? PHONE_GAUGE_MARK : GAUGE_MARK}
+          className={GAUGE_MARK}
         >
           {remaining === undefined
-            ? <CircleDollarSign {...GAUGE_GLYPH} size={phone ? PHONE_GAUGE_SIZE : GAUGE_GLYPH.size} aria-hidden data-spend-mark="" />
-            : <FuelGauge remaining={remaining} identity={`${backend}:${auth.data?.emails?.[backend as AccountBackend] ?? ""}:${window!.key}`} size={phone ? PHONE_GAUGE_SIZE : undefined} />}
+            ? <CircleDollarSign {...GAUGE_GLYPH} aria-hidden data-spend-mark="" />
+            : <FuelGauge remaining={remaining} identity={`${backend}:${auth.data?.emails?.[backend as AccountBackend] ?? ""}:${window!.key}`} />}
         </button>
       </PopoverAnchor>
       {/* Hangs from the gauge's left edge: the gauge sits at the left of the box's footer, so the panel
@@ -274,14 +255,10 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
         // Hover opened it, so focus stays where the operator left it: pulling focus into the panel would
         // steal the caret from the prompt box the pointer merely passed over on its way up.
         onOpenAutoFocus={(event) => event.preventDefault()}
-        // On a phone no press inside the card takes the prompt's focus either: its "Also signed in" fold is a
-        // button, and a tap that blurred the prompt would drop the keyboard and reflow the page under the card.
-        onMouseDown={phone ? (event) => event.preventDefault() : undefined}
-        // The account helper's list puts addresses beside a reading, which needs the wider panel (#156). A
-        // phone draws the card at its own type scale (UsageCard's PHONE), which needs the room as well.
-        className={`${phone || reading?.helperAccounts?.accounts.length ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(17rem,calc(100vw-1.5rem))]"} overflow-hidden p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border`}
+        // The account helper's list puts addresses beside a reading, which needs the wider panel (#156).
+        className={`${reading?.helperAccounts?.accounts.length ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(17rem,calc(100vw-1.5rem))]"} overflow-hidden p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border`}
       >
-        <UsageCard phone={phone} lead={backend} reading={window?.key} rechecking={rechecking ? backend : undefined} />
+        <UsageCard phone={false} lead={backend} reading={window?.key} rechecking={rechecking ? backend : undefined} />
       </PopoverContent>
     </Popover>
   )
@@ -293,10 +270,8 @@ export function QuotaGauge({ selected, side, panel, phone = false }: {
  * chip spent it — amber in the warn zone, the danger colour when nearly empty — and a healthy tank takes
  * the mark's own icon tone from the button around it, so it hovers to full fg like its neighbours.
  */
-export function FuelGauge({ remaining: reading, identity, size = GAUGE_GLYPH.size }: {
+export function FuelGauge({ remaining: reading, identity }: {
   remaining: number
-  /** The drawn box: the phone's tool row draws it at PHONE_GAUGE_SIZE. */
-  size?: number
   /** Whose reading on which window: a change of either swings the needle at once, rather than gliding
    *  from another reading's level (lib/glide.ts). */
   identity: string
@@ -312,8 +287,8 @@ export function FuelGauge({ remaining: reading, identity, size = GAUGE_GLYPH.siz
     // inside an even box.
     <svg
       viewBox={GAUGE_GLYPH.viewBox}
-      width={size}
-      height={size}
+      width={GAUGE_GLYPH.size}
+      height={GAUGE_GLYPH.size}
       fill="none"
       stroke="currentColor"
       strokeWidth={GAUGE_GLYPH.strokeWidth}

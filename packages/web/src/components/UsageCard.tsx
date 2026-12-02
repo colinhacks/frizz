@@ -243,8 +243,8 @@ const ACCOUNT_STATE_WORDS: Record<Exclude<HelperAccount["state"], "ok">, string>
 /**
  * THE ACCOUNT HELPER'S ACCOUNTS (docs/account-helper.md): every account the operator's helper can sign this
  * provider in as, each read on ONE window, so the column answers "which account has the most of what I am
- * about to spend". Under a gauge (the desktop's, or the phone's new-thread page) that is the window the gauge
- * reads; the phone's Settings has no gauge, so it is the window the gauge would pick. The one in use is in full foreground with its own marker, and the helper's
+ * about to spend". On the desktop that is the window the gauge reads; the phone has no gauge, so it is the
+ * window the gauge would pick. The one in use is in full foreground with its own marker, and the helper's
  * reason for an account it cannot use rides the address's title.
  */
 function AccountsBlock({ list, window, scale }: { list: AccountList; window: QuotaWindow | undefined; scale: Scale }) {
