@@ -12,25 +12,29 @@ type ApprovalPayload = Extract<InteractionPayload, {
 
 const h = createElement
 
-export function ApprovalDetails({ payload }: { payload: ApprovalPayload }) {
+// `large` is the phone's reading size (lib/phoneApprovals): the card there is read, and answered from the
+// bottom bar, so what has to be read to decide (the label, the command, the path) steps up to the phone's
+// prose sizes. Footnotes keep theirs.
+export function ApprovalDetails({ payload, large = false }: { payload: ApprovalPayload; large?: boolean }) {
+  const label = large ? "text-[13px]" : "text-[12px]"
   if (payload.kind === "command-approval") {
     return h(Fragment, null,
-      h("div", { className: "text-[12px] text-muted" }, "Command"),
-      h("div", { className: "mt-0.5 break-words text-[13px] font-medium text-fg" }, payload.command.summary),
+      h("div", { className: `${label} text-muted` }, "Command"),
+      h("div", { className: `mt-0.5 break-words font-medium text-fg ${large ? "text-[15px]" : "text-[13px]"}` }, payload.command.summary),
       payload.command.workingDirectoryLabel
         ? h("div", { className: "mt-1 break-all text-[10.5px] text-muted-70" }, "Working directory: ", payload.command.workingDirectoryLabel)
         : null,
-      h(PreviewDisclosure, { label: "Redacted command preview", text: payload.command.preview }),
+      h(PreviewDisclosure, { label: "Redacted command preview", text: payload.command.preview, large }),
       payload.command.actions ? h(CommandActionList, { actions: payload.command.actions }) : null,
       payload.capabilities ? h(CapabilityList, { capabilities: payload.capabilities }) : null,
     )
   }
   if (payload.kind === "file-approval") {
     return h(Fragment, null,
-      h("div", { className: "text-[12px] text-muted" }, fileOperationLabel(payload.operation)),
-      h("div", { className: "mt-0.5 break-all font-mono-keep text-[12px] text-fg" }, payload.pathLabel),
+      h("div", { className: `${label} text-muted` }, fileOperationLabel(payload.operation)),
+      h("div", { className: `mt-0.5 break-all font-mono-keep text-fg ${large ? "text-[13.5px]" : "text-[12px]"}` }, payload.pathLabel),
       payload.destinationLabel
-        ? h("div", { className: "mt-1 break-all font-mono-keep text-[11px] text-muted" }, "→ ", payload.destinationLabel)
+        ? h("div", { className: `mt-1 break-all font-mono-keep text-muted ${large ? "text-[12.5px]" : "text-[11px]"}` }, "→ ", payload.destinationLabel)
         : null,
       payload.grantRootLabel
         ? h("section", { "aria-label": "Requested session write root", className: "mt-2.5 min-w-0 rounded-md border border-attention/35 bg-attention-fill/[0.06] px-2.5 py-2" },
@@ -41,7 +45,7 @@ export function ApprovalDetails({ payload }: { payload: ApprovalPayload }) {
               : null,
           )
         : null,
-      payload.diffPreview ? h(PreviewDisclosure, { label: "Plain-text diff preview", text: payload.diffPreview }) : null,
+      payload.diffPreview ? h(PreviewDisclosure, { label: "Plain-text diff preview", text: payload.diffPreview, large }) : null,
       payload.changes ? h(FileChangeList, { changes: payload.changes }) : null,
     )
   }
@@ -52,35 +56,35 @@ export function ApprovalDetails({ payload }: { payload: ApprovalPayload }) {
   return h(Fragment, null,
     payload.preview
       ? h("pre", {
-          className: "max-h-64 max-w-full min-w-0 overflow-auto rounded-md border border-border/70 bg-bg/40 px-2.5 py-2 whitespace-pre-wrap break-words font-mono-keep text-[11.5px] leading-relaxed text-fg/90",
+          className: `max-h-64 max-w-full min-w-0 overflow-auto rounded-md border border-border/70 bg-bg/40 whitespace-pre-wrap break-words font-mono-keep leading-relaxed text-fg/90 ${large ? "px-3 py-2.5 text-[13px]" : "px-2.5 py-2 text-[11.5px]"}`,
         },
         payload.promptLabel ? h("span", { className: "text-shell/90" }, payload.promptLabel) : null,
         payload.promptLabel ? h("span", { className: "text-accent" }, " ❯ ") : null,
         payload.preview)
       : null,
     payload.resourceLabel
-      ? h("div", { className: "mt-1 break-all text-[11px] text-muted" }, "Resource: ", payload.resourceLabel)
+      ? h("div", { className: `mt-1 break-all text-muted ${large ? "text-[12.5px]" : "text-[11px]"}` }, "Resource: ", payload.resourceLabel)
       : null,
     payload.workingDirectoryLabel
       ? h("div", { className: "mt-1.5 break-all text-[10.5px] text-muted-70" }, "Working directory: ", payload.workingDirectoryLabel)
       : null,
     payload.scopeLabel
-      ? h("div", { className: "mt-2 whitespace-pre-wrap break-words text-[11px] leading-snug text-muted" }, payload.scopeLabel)
+      ? h("div", { className: `mt-2 whitespace-pre-wrap break-words leading-snug text-muted ${large ? "text-[12.5px]" : "text-[11px]"}` }, payload.scopeLabel)
       : null,
     payload.capabilities ? h(CapabilityList, { capabilities: payload.capabilities }) : null,
   )
 }
 
-function PreviewDisclosure({ label, text }: { label: string; text: string }) {
+function PreviewDisclosure({ label, text, large = false }: { label: string; text: string; large?: boolean }) {
   return h("details", {
     className: "mt-2.5 min-w-0 rounded-md border border-border/70 bg-bg/35",
     open: text.length < 1_200,
   },
   h("summary", {
-    className: "cursor-pointer px-2.5 py-2 text-[10.5px] text-muted outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-50",
+    className: `cursor-pointer px-2.5 text-muted outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-50 ${large ? "py-2.5 text-[12.5px]" : "py-2 text-[10.5px]"}`,
   }, label),
   h("pre", {
-    className: "max-h-64 max-w-full min-w-0 overflow-auto border-t border-border/60 px-2.5 py-2 whitespace-pre-wrap break-words font-mono-keep text-[11px] leading-relaxed text-fg/80",
+    className: `max-h-64 max-w-full min-w-0 overflow-auto border-t border-border/60 px-2.5 py-2 whitespace-pre-wrap break-words font-mono-keep leading-relaxed text-fg/80 ${large ? "text-[12.5px]" : "text-[11px]"}`,
   }, text))
 }
 
