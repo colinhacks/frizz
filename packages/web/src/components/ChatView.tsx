@@ -4342,7 +4342,7 @@ function SendMessageCard({ to, summary, body, type, status, durationMs }: { to?:
                   13px) so a peer message reads like prose, not a code dump — through LinkedHtml, so a gallery
                   or a diagram in it is drawn as one. The clamp caps a long body at ~320px until "Show all"
                   expands it. */}
-              <div className={`px-2.5 py-2${long && !expanded ? " frizz-bash-clamp" : ""}`}>
+              <div className={`px-2.5 py-2 ${long && !expanded ? "frizz-bash-clamp" : ""}`}>
                 <LinkedHtml className="md-body" html={html} />
               </div>
               {long && (

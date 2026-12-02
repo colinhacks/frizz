@@ -1,7 +1,8 @@
 // What a restart, an update or an update's download is doing, as the launcher's status carries it to
 // the recovery page and to the board (`progress` on /_frizz/control/status). The launcher derives it
 // (packages/server/src/boot-view.ts); every surface only lays it out, so the words and numbers on the
-// recovery page, the restart overlay and the update button are always the same ones.
+// recovery page, the restart overlay and the update button are always the same ones. The words that the
+// board also writes itself, for the frames around the launcher's, are defined below.
 
 /** `start` is a launcher's first boot; `prepare` an update downloading while the old release serves. */
 export type BootViewKind = "start" | "restart" | "update" | "prepare"
@@ -45,6 +46,53 @@ export interface BootView {
    * sentence after it. Composed by the launcher so the recovery page and the board say the same thing.
    */
   callout?: { lead?: string; text: string }
+}
+
+// THE CHECKLIST'S WORDS, ONE COPY (2026-12-02). The launcher writes every view (server/src/boot-view.ts),
+// but the board draws a restart's first frame itself before the launcher has said anything, and its last
+// frame once the new server answers (web/src/lib/restartCardView.ts). When the launcher's view arrives it
+// replaces the page's in place, so a word that differs between the two makes the card change under the
+// reader mid-restart. Both take the titles and the step names from here.
+
+/** The runtimes a boot may fetch, by the names every surface gives them. */
+export const BOOT_RUNTIME_NAMES = { claude: "Claude Code", codex: "Codex" } as const
+
+/** The server's own steps, by their keys, in each state the checklist draws them. */
+export const BOOT_STEP_LABELS = {
+  stop: { live: "Stopping the server", done: "Stopped the server" },
+  start: { live: "Starting the server", done: "Started the server" },
+  threads: { todo: "Load threads", live: "Loading threads", done: "Loaded threads" },
+} as const
+
+/** A view's title. `build` is frizz-dev's source build, whose `version` is the commit it builds. */
+export function bootViewTitle(kind: BootViewKind, version?: string, build = false): string {
+  switch (kind) {
+    case "prepare":
+      if (build) return version ? `Building ${version}` : "Building the update"
+      return version ? `Getting ${version} ready` : "Getting the update ready"
+    case "update":
+      return version ? `Updating Frizz to ${version}` : "Updating Frizz"
+    case "start":
+      return "Starting Frizz"
+    case "restart":
+      return "Restarting Frizz"
+  }
+}
+
+/**
+ * What a prepare view's title names, read back through bootViewTitle itself so the two cannot drift: the
+ * release it gets ready (or the commit it builds) and whether it is a build. A title neither spelling
+ * produces reads as a download with no version.
+ */
+export function preparedTarget(title: string): { build: boolean; version?: string } {
+  for (const build of [false, true]) {
+    if (title === bootViewTitle("prepare", undefined, build)) return { build }
+    const [head = "", tail = ""] = bootViewTitle("prepare", "\u0000", build).split("\u0000")
+    if (title.length > head.length + tail.length && title.startsWith(head) && title.endsWith(tail)) {
+      return { build, version: title.slice(head.length, title.length - tail.length) }
+    }
+  }
+  return { build: false }
 }
 
 /**

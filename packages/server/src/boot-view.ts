@@ -10,10 +10,13 @@
 // It is derived HERE, in TypeScript on the launcher's side, rather than in each surface, because the
 // recovery page's script is an inline string with no imports and the board is a separate bundle: one
 // derivation, two renderers that only lay out what they are given. Everything a surface shows as text
-// is decided here, house duration grammar included (`5m`, `3m 12s`).
+// is decided here, house duration grammar included (`5m`, `3m 12s`). The titles and the server's own step
+// names come from @frizz/shared/boot-view, because the board also writes them itself for the frames
+// around this view (web/src/lib/restartCardView.ts) and the two must not drift.
 import type { BootProgress, BootRuntime } from "./boot-progress.ts"
 
 import type { BootView, BootViewKind, BootViewStep, RuntimeDownloadChip } from "@frizz/shared/boot-view"
+import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle } from "@frizz/shared/boot-view"
 import type { RuntimeDownload } from "./runtimes.ts"
 
 export type { BootView, BootViewKind, BootViewStep, RuntimeDownloadChip }
@@ -53,7 +56,7 @@ export interface BootViewInput {
 /** A download expected to take longer than this is worth an "Open Frizz now". */
 const SLOW_DOWNLOAD_MS = 60_000
 
-const RUNTIME_NAMES = { claude: "Claude Code", codex: "Codex" } as const
+const RUNTIME_NAMES = BOOT_RUNTIME_NAMES
 
 /** House grammar, two units at most: `24s`, `3m 12s`, `1h 05m`. */
 export function formatElapsed(ms: number): string {
@@ -178,7 +181,7 @@ export function bootView(input: BootViewInput): BootView {
         ...(ms !== undefined && step.state === "live" ? { elapsedMs: ms } : {}),
       })
     }
-    return { kind: "prepare", title: input.version ? `Building ${input.version}` : "Building the update", elapsedMs, steps, openNow: false }
+    return { kind: "prepare", title: bootViewTitle("prepare", input.version, true), elapsedMs, steps, openNow: false }
   }
 
   if (input.kind === "prepare") {
@@ -188,16 +191,14 @@ export function bootView(input: BootViewInput): BootView {
       const step = runtime && runtimeStep(backend, runtime, platform)
       if (step) steps.push(step)
     }
-    return { kind: "prepare", title: input.version ? `Getting ${input.version} ready` : "Getting the update ready", elapsedMs, steps, openNow: false }
+    return { kind: "prepare", title: bootViewTitle("prepare", input.version), elapsedMs, steps, openNow: false }
   }
 
-  const title = input.kind === "update"
-    ? (input.version ? `Updating Frizz to ${input.version}` : "Updating Frizz")
-    : input.kind === "start" ? "Starting Frizz" : "Restarting Frizz"
+  const title = bootViewTitle(input.kind, input.version)
   if (input.stopped === "stopping") {
-    steps.push({ key: "stop", label: "Stopping the server", state: "live" })
+    steps.push({ key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" })
   } else if (input.stopped) {
-    steps.push({ key: "stop", label: input.stopped.version ? "Stopped" : "Stopped the server", ...(input.stopped.version ? { version: input.stopped.version } : {}), state: "done", note: formatStepDuration(input.stopped.ms) })
+    steps.push({ key: "stop", label: input.stopped.version ? "Stopped" : BOOT_STEP_LABELS.stop.done, ...(input.stopped.version ? { version: input.stopped.version } : {}), state: "done", note: formatStepDuration(input.stopped.ms) })
   }
 
   const progress = input.progress
@@ -234,7 +235,7 @@ export function bootView(input: BootViewInput): BootView {
 
   if (!progress) {
     // Forked, and not far enough into its boot to say anything yet (or still waiting on the stop).
-    steps.push({ key: "start", label: "Starting the server", state: input.stopped === "stopping" ? "todo" : "live" })
+    steps.push({ key: "start", label: BOOT_STEP_LABELS.start.live, state: input.stopped === "stopping" ? "todo" : "live" })
   } else {
     const threads = detail?.threads ?? (() => {
       const match = /^tailer producer (\d+)\/(\d+)$/u.exec(progress.phase)
@@ -243,7 +244,7 @@ export function bootView(input: BootViewInput): BootView {
     const pastRuntimes = !waitingOnRuntimes && progress.phase !== "launch ownership" && progress.phase !== "runtimes" && !progress.phase.startsWith("runtimes:")
     steps.push({
       key: "threads",
-      label: pastRuntimes ? "Loading threads" : "Load threads",
+      label: pastRuntimes ? BOOT_STEP_LABELS.threads.live : BOOT_STEP_LABELS.threads.todo,
       state: pastRuntimes ? "live" : "todo",
       ...(pastRuntimes && threads && threads.total > 0
         ? { note: `${count.format(threads.done)} of ${count.format(threads.total)}`, fraction: Math.min(1, threads.done / threads.total) }

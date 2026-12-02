@@ -42,7 +42,8 @@ import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { canUpdateRestart } from "../api/restart.ts"
+import { canUpdateRestart, isPreparingUpdate } from "../api/restart.ts"
+import { bootViewFraction } from "./BootProgress.tsx"
 import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
@@ -712,6 +713,41 @@ function WorkingSection({ id, label, count, children }: { id: string; label: str
 // Re-measure if the gear's size or stroke moves.
 const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[5px] rounded-full bg-accent"
 
+// THE GEAR WHILE AN UPDATE GETS READY (2026-12-02). Tapping Update in Settings starts a download that runs
+// with the sheet closed, and once the sheet was closed nothing on the board said so: the gear kept its
+// still dot until the restart overlay cut in. Now a thin ring circles the gear and fills with the
+// download, as the desktop button's ring does (RestartFrizzButton.tsx PrepareRing); with no total yet a
+// quarter arc turns instead. It circles the whole gear rather than wearing a ring on the dot, which has no
+// room in the teeth's notch (GEAR_DOT above). 30px across, so its 1.5px pen clears the gear's 19.1px of
+// ink by about 4px a side and stays inside the 44px press.
+const GEAR_RING_RADIUS = 14.25
+const GEAR_RING_CIRCUMFERENCE = 2 * Math.PI * GEAR_RING_RADIUS
+function GearPrepareRing({ fraction }: { fraction: number | undefined }) {
+  const known = typeof fraction === "number"
+  const filled = known ? Math.max(0.02, Math.min(1, fraction)) : 0.25
+  return (
+    <svg
+      aria-hidden="true"
+      data-mobile-update-ring={known ? Math.round(filled * 100) : "indeterminate"}
+      viewBox="0 0 30 30"
+      className={`pointer-events-none absolute inset-0 m-auto size-[30px] -rotate-90 ${known ? "" : "animate-spin motion-reduce:animate-none"}`}
+    >
+      <circle cx="15" cy="15" r={GEAR_RING_RADIUS} fill="none" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.5" />
+      <circle
+        cx="15"
+        cy="15"
+        r={GEAR_RING_RADIUS}
+        fill="none"
+        className="stroke-accent transition-[stroke-dashoffset] duration-[400ms]"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeDasharray={GEAR_RING_CIRCUMFERENCE}
+        strokeDashoffset={GEAR_RING_CIRCUMFERENCE * (1 - filled)}
+      />
+    </svg>
+  )
+}
+
 // THE HEADER'S MEASURE (lib/phoneHeader.ts): the header's row is drawn at HEADER_ROW_PX, the list pads its
 // top by UNDER_HEADER, and a Working section's header sticks at it, so the three cannot drift apart
 // (mobileStickySections.e2e.test.ts checks the painted edges agree).
@@ -766,6 +802,8 @@ export function MobileBoard() {
   // gear opens: the gear is the phone's only sign of an update (updateNews has the rule and its history).
   const supervisor = useSupervisorStatus().data ?? null
   const updateBadge = updateNews({ update: canUpdateRestart(supervisor), version: supervisor?.version, updateVersion: supervisor?.updateVersion }) !== "none"
+  // An update downloading ahead of its restart, from this tab or another: the gear wears its ring.
+  const preparing = isPreparingUpdate(supervisor) ? supervisor?.progress : undefined
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
@@ -1030,13 +1068,15 @@ export function MobileBoard() {
             )}
           </div>
           <button
-            aria-label={updateBadge ? "Settings, update available" : "Settings"}
+            aria-label={preparing ? `Settings, ${preparing.title}` : updateBadge ? "Settings, update available" : "Settings"}
             data-mobile-settings
             onClick={() => (store.showSettings = true)}
             className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${HEADER_HIT_Y} before:right-[-2px]`}
           >
             <SettingsIcon size={21} strokeWidth={1.9} />
-            {updateBadge ? (
+            {preparing ? (
+              <GearPrepareRing fraction={bootViewFraction(preparing)} />
+            ) : updateBadge ? (
               <span data-mobile-update-notification aria-hidden className={GEAR_DOT} />
             ) : null}
           </button>
