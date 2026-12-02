@@ -1001,14 +1001,14 @@ a[href] {
 
 /* THE PHONE BOARD'S FIRST ROWS ARRIVE rather than cutting in (MobileBoard `data-board-arriving`, set for
    a moment after the board's first snapshot lands). Each row fades and rises 6px, 35ms after the one
-   above it and no more than 245ms after the first, so a long list does not trickle in; the Working tab's
+   above it and no more than 245ms after the first, so a long list does not trickle in; a tab's
    switch or an empty list's line fades with them. Opening a tab later is not an arrival, and neither is a row the
    board adds later (lib/rowMotion.ts owns those). Reduced motion keeps the fade and moves nothing. */
 [data-board-arriving] [data-row-motion] {
   animation: board-arrive-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   animation-delay: calc(min(var(--row-i, 0), 7) * 35ms);
 }
-[data-board-arriving] [data-mobile-working-switch],
+[data-board-arriving] [data-mobile-list-switch],
 [data-board-arriving] [data-empty-band] {
   animation: board-arrive-fade 0.32s ease-out backwards;
 }

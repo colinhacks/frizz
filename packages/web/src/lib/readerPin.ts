@@ -58,7 +58,7 @@ export function readerPinIndex(spans: readonly Span[], readingTop: number, viewp
 
 /**
  * The top of what the reader can see: the fixed header's bottom, or lower when a sticky strip is stuck
- * under it (the phone's Working tab switch, MobileBoard WorkingSwitch; it was two section headers that
+ * under it (a phone tab's switch, MobileBoard ListSwitch; it was two section headers that
  * pushed each other off until 2026-12-02, which this still handles). A row half behind it is not the row
  * being read.
  */
@@ -77,14 +77,14 @@ const ITEMS: readonly { attr: string; select: string }[] = [
 
 /**
  * The item the reader is in on this page, and where its top sits now — or null when no row is on
- * screen. The phone's fixed header (and the Working tab's switch stuck under it) covers the top of its list and its
+ * screen. The phone's fixed header (and a tab's switch stuck under it) covers the top of its list and its
  * bottom bar the bottom, so what the reader sees is the band between them.
  */
 export function captureReaderPin(): ReaderPin | null {
   if (typeof document === "undefined") return null
   const readingTop = readingTopUnder(
     document.querySelector("[data-mobile-board-header]")?.getBoundingClientRect().bottom ?? 0,
-    [...document.querySelectorAll("[data-mobile-working-switch]")].map((el) => el.getBoundingClientRect()),
+    [...document.querySelectorAll("[data-mobile-list-switch]")].map((el) => el.getBoundingClientRect()),
   )
   const readingBottom = document.querySelector("[data-mobile-bottom-bar]")?.getBoundingClientRect().top ?? window.innerHeight
   for (const { attr, select } of ITEMS) {

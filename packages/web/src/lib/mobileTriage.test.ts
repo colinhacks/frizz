@@ -87,3 +87,17 @@ test("a thread marked done a moment ago, not yet echoed by the board, is not lan
   assert.equal(nextThreadNeedingYou(threads, "current", "fifo", {})?.id, "just-done", "control: without the overlay it would be next")
   assert.equal(nextThreadNeedingYou(threads, "current", "fifo", { "just-done": Date.now() })?.id, "r1")
 })
+
+// A thread opened from one of the Queue tab's lists walks on inside that list (lib/phoneLists QueueView):
+// from Needs you, Done opens the next ask, past an older handoff and past the pinned shelf.
+test("Done from a Queue list opens the next row of that list, and ends when it has none", async () => {
+  const { queueViewOf } = await import("./phoneLists.ts")
+  const pinnedAsk = row("pinned-ask", { pendingAsk, lastAssistantAt: "2026-09-30T07:00:00.000Z", pinnedAt: "2026-09-29T09:00:00Z" })
+  const threads = [pinnedAsk, rested("r1", "2026-09-30T09:00:00.000Z"), ask("a1", "2026-09-30T09:30:00.000Z"), ask("current", "2026-09-30T08:00:00.000Z")]
+  const asks = (t: ThreadView) => queueViewOf(t) === "needs-you"
+  assert.equal(nextThreadNeedingYou(threads, "current", "fifo", {}, null)?.id, "pinned-ask", "the whole walk: the Pinned tab first")
+  assert.equal(nextThreadNeedingYou(threads, "current", "fifo", {}, asks)?.id, "a1", "within Needs you: the next ask")
+  assert.equal(nextThreadNeedingYou(threads, "a1", "fifo", { current: Date.now() }, asks), undefined, "the last ask: back to the board")
+  const resting = (t: ThreadView) => queueViewOf(t) === "resting"
+  assert.equal(nextThreadNeedingYou(threads, "current", "fifo", {}, resting)?.id, "r1")
+})

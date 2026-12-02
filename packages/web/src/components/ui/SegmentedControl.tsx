@@ -20,8 +20,16 @@ import { onRadioKey, radioTabIndex } from "../../lib/radioKeys.ts"
 // - `count`: a number after the label, in the label's size and a quieter ink (one step down from the
 //   label's: muted on the chosen segment, faint on the others), tabular so a count that changes does not
 //   shift the label. The phone's Working switch reads "Running 14 · Snoozed 22 · Done 265" (MobileBoard).
+//   `countTone: "ask"` draws it in the accent instead, on either segment: the accent means "needs you",
+//   so only a count of asks takes it (the phone Queue's "Needs you 36").
 
-export type SegmentedOption<V extends string> = { value: V; label: string; count?: number; data?: Record<string, string | undefined> }
+export type SegmentedOption<V extends string> = {
+  value: V
+  label: string
+  count?: number
+  countTone?: "ask"
+  data?: Record<string, string | undefined>
+}
 
 const SIZE = {
   sm: "h-6 text-[12px]",
@@ -116,7 +124,13 @@ export function SegmentedControl<V extends string>({
           >
             {o.label}
             {o.count === undefined ? null : (
-              <span data-segment-count="" className={`ml-[5px] font-normal tabular-nums ${on ? "text-muted" : "text-faint"}`}>{o.count}</span>
+              <span
+                data-segment-count=""
+                data-segment-count-tone={o.countTone}
+                className={`ml-[5px] font-normal tabular-nums ${o.countTone === "ask" ? "text-accent" : on ? "text-muted" : "text-faint"}`}
+              >
+                {o.count}
+              </span>
             )}
           </button>
         )

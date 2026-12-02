@@ -22,7 +22,7 @@ import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
 import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
-import { firstWorkingView, phoneColumnReading, phoneLineReading, phoneLists, rowInMotion, WORKING_VIEWS, type PhoneList, type WorkingView } from "../lib/phoneLists.ts"
+import { firstQueueView, firstWorkingView, phoneColumnReading, phoneLineReading, phoneLists, QUEUE_VIEWS, queueViewOf, rowInMotion, splitQueue, WORKING_VIEWS, type PhoneList, type QueueView, type WorkingView } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
 import { landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
@@ -44,7 +44,7 @@ import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { canUpdateRestart, isPreparingUpdate } from "../api/restart.ts"
 import { bootViewFraction } from "./BootProgress.tsx"
-import { markDoneFromList } from "../lib/mobileTriage.ts"
+import { markAllDoneFromList, markDoneFromList, walkWithin } from "../lib/mobileTriage.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { Z_CHROME } from "../lib/layers.ts"
@@ -99,8 +99,15 @@ import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 // a fixed slot for each:
 //
 //   · QUEUE — the rail's Queue band, ordered by time alone as the desktop cue is (lib/mobileTriage
-//     phoneBands, which the Done button's triage loop walks too). Its badge counts its rows, in a neutral
-//     fill: the rail's Queue header carries that one number (2026-11-19).
+//     phoneBands, which the Done button's triage loop walks too). Its badge counted its rows, in a neutral
+//     fill, the rail's Queue header's one number (2026-11-19).
+//     CHANGED 2026-12-02 (the owner's pick from four mockups): A SWITCH AT THE TOP, Needs you · Finished ·
+//     Resting, each with its count, and the tab shows one of the three (lib/phoneLists QueueView): the
+//     asks, the reports that ended on a ```done fence, and every other rest, each in the Queue's own
+//     order. On a full account the asks were 36 rows scattered through 116. Finished carries "Mark all
+//     done". The badge counts Needs you only, IN THE ACCENT, so it is the one number of threads asking
+//     for you; with no asks it is gone, whatever else rests in the Queue. The aurora is still the empty
+//     QUEUE's, all three lists; one empty list says so in a line.
 //   · WORKING — what is not waiting on you: Running, then Snoozed by when each wakes, then one row that
 //     opens every Done thread. Running and Snoozed were tabs of their own (2026-11-11 split Queue from
 //     Running); Done was the fifth tab. Until 2026-11-30 a Done section above that row listed what was
@@ -142,6 +149,8 @@ const tabMemory = phoneTabMemory<Tab>(["queue", "working", "pinned", "projects"]
 // The Working tab's switch, remembered by the same rule, so Back from a thread opened from Done comes back
 // on Done, and picking another project keeps the list that was picked, as it keeps the tab.
 const workingViewMemory = phoneTabMemory<WorkingView>(WORKING_VIEWS, WORKING_VIEWS, undefined, "phoneWorkingView")
+// The Queue tab's switch, by the same rule.
+const queueViewMemory = phoneTabMemory<QueueView>(QUEUE_VIEWS, QUEUE_VIEWS, undefined, "phoneQueueView")
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
@@ -302,6 +311,8 @@ export function SwipeRow({
 /** What a row needs from the list it sits in, so every list draws its rows alike. */
 interface RowListProps {
   project: (t: ThreadView) => ProjectCard | undefined
+  /** Called as a row opens its thread, before it does: where the triage walk starts from (lib/mobileTriage walkWithin). */
+  onOpen?: () => void
   openSwipe: string | null
   setOpenSwipe: (id: string | null) => void
   openActions: (id: string) => void
@@ -329,10 +340,12 @@ function MobileThreadRow({
   openSwipe,
   onOpenSwipe,
   onLongPress,
+  onOpen,
   leaving = false,
 }: {
   t: ThreadView
   list: PhoneList
+  onOpen?: () => void
   last?: boolean
   /** The row's project, on the all-projects board alone (see the square below). */
   project?: ProjectCard
@@ -384,7 +397,10 @@ function MobileThreadRow({
         data-mobile-row-leaving={leaving ? t.id : undefined}
         data-mobile-row-list={list}
         {...press}
-        onClick={() => openThread(t.id)}
+        onClick={() => {
+          onOpen?.()
+          openThread(t.id)
+        }}
         // No callout, no text selection: a hold on a row is the actions gesture, not a copy.
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}
         className="flex w-full items-start gap-3 px-4 py-[11px] text-left active:bg-hover"
@@ -612,6 +628,7 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
             project={rowProps.project(t)}
             openSwipe={!leaving && rowProps.openSwipe === t.id}
             onOpenSwipe={(open) => { if (!leaving) rowProps.setOpenSwipe(open ? t.id : null) }}
+            onOpen={rowProps.onOpen}
             onLongPress={() => {
               rowProps.setOpenSwipe(null)
               rowProps.openActions(t.id)
@@ -692,38 +709,51 @@ function EmptyBand({ label }: { label: string }) {
 }
 
 /**
- * THE WORKING TAB'S SWITCH: Running · Snoozed · Done, each with its count, and the list below is the one
- * picked. The app's one segmented control (ui/SegmentedControl, Settings' Theme and Queue order at the
- * phone's "md" size: a 28px track with a 44px target), full width on the rows' 16px gutters, three equal
- * segments, the picked one raised in the foreground and the others muted. No accent: the accent means
- * "needs you", and nothing here does.
+ * A TAB'S SWITCH: the Working tab's Running · Snoozed · Done and the Queue tab's Needs you · Finished ·
+ * Resting, each segment with its count, and the list below is the one picked. The app's one segmented
+ * control (ui/SegmentedControl, Settings' Theme and Queue order at the phone's "md" size: a 28px track with
+ * a 44px target), full width on the rows' 16px gutters, three equal segments, the picked one raised in the
+ * foreground and the others muted. One count may take the accent, Needs you's, because the accent means
+ * "needs you"; nothing on the Working tab does.
  *
- * IT STICKS UNDER THE HEADER, which hides its own hairline on this tab (MobileBoard), so the two read as
- * one bar with one hairline under it, and the rows scroll under both. Opaque, as the header is: rows
- * passing under a translucent strip read as noise under the counts. Its row is WORKING_SWITCH_ROW_PX tall
- * (lib/phoneHeader.ts), the 44px target and nothing more, so the track has 8px above and below it. Under
- * the chrome layer (lib/layers.ts: the page's own sticky headers stay ≤ 20), so a sheet or a drawer
- * covers it. Until 2026-12-02 two sticky section headers stood here, Running and Snoozed, with a Done row
- * under both (mobileStickySections.e2e.test.ts measured those; it measures this now).
+ * IT STICKS UNDER THE HEADER, which hides its own hairline while a switch is up (MobileBoard), so the two
+ * read as one bar with one hairline under it, and the rows scroll under both. Opaque, as the header is:
+ * rows passing under a translucent strip read as noise under the counts. Its row is WORKING_SWITCH_ROW_PX
+ * tall (lib/phoneHeader.ts), the 44px target and nothing more. Under the chrome layer (lib/layers.ts: the
+ * page's own sticky headers stay ≤ 20), so a sheet or a drawer covers it. Until 2026-12-02 two sticky
+ * section headers stood on the Working tab, Running and Snoozed, with a Done row under both
+ * (mobileStickySections.e2e.test.ts measured those; it measures this now).
+ *
+ * `name` keys its attributes: `data-mobile-<name>-switch` on the strip, naming the picked list, and
+ * `data-mobile-<name>-view` on each segment; `data-mobile-list-switch` marks either (lib/readerPin).
  */
-function WorkingSwitch({ value, counts, onChange }: { value: WorkingView; counts: Record<WorkingView, number>; onChange: (view: WorkingView) => void }) {
+function ListSwitch<V extends string>({ name, label, value, options, onChange }: {
+  name: "working" | "queue"
+  label: string
+  value: V
+  options: readonly { value: V; label: string; count: number; ask?: boolean }[]
+  onChange: (view: V) => void
+}) {
   return (
     <div
-      data-mobile-working-switch={value}
+      data-mobile-list-switch={name}
+      {...{ [`data-mobile-${name}-switch`]: value }}
       className="sticky z-10 flex items-center border-b border-border/70 bg-bg px-4"
       style={{ top: UNDER_HEADER, height: WORKING_SWITCH_ROW_PX + 1 }}
     >
       <SegmentedControl
         size="md"
-        label="Working lists"
+        label={label}
         className="w-full"
         value={value}
         onChange={onChange}
-        options={[
-          { value: "running", label: "Running", count: counts.running, data: { "data-mobile-working-view": "running" } },
-          { value: "snoozed", label: "Snoozed", count: counts.snoozed, data: { "data-mobile-working-view": "snoozed" } },
-          { value: "done", label: "Done", count: counts.done, data: { "data-mobile-working-view": "done" } },
-        ]}
+        options={options.map((o) => ({
+          value: o.value,
+          label: o.label,
+          count: o.count,
+          countTone: o.ask && o.count > 0 ? "ask" : undefined,
+          data: { [`data-mobile-${name}-view`]: o.value },
+        }))}
       />
     </div>
   )
@@ -860,6 +890,11 @@ export function MobileBoard() {
   useEffect(() => {
     if (chosenWorkingView) workingViewMemory.remember(entryKey, chosenWorkingView)
   }, [chosenWorkingView, entryKey])
+  // The Queue tab's list, by the same rules: null until the tab first shows rows.
+  const [chosenQueueView, setQueueView] = useState<QueueView | null>(() => queueViewMemory.initial(entryKey))
+  useEffect(() => {
+    if (chosenQueueView) queueViewMemory.remember(entryKey, chosenQueueView)
+  }, [chosenQueueView, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
@@ -917,29 +952,51 @@ export function MobileBoard() {
   useEffect(() => {
     if (archivedRoute && boardLoaded) store.view = "todos"
   }, [archivedRoute, boardLoaded])
+  // The Queue's three lists, each in the Queue's own order. The tab opens on the first with rows, once it
+  // has any: a wholly empty Queue is the aurora's, and picks nothing. A list the reader is on that empties
+  // under them stays picked, and says it is empty: nothing moves the reader to another.
+  const queueSplit = useMemo(() => splitQueue(lists.queue), [lists.queue])
+  const queueView = chosenQueueView ?? firstQueueView(queueSplit)
+  useEffect(() => {
+    if (chosenQueueView === null && board && tab === "queue" && !statusView && lists.queue.length > 0) setQueueView(firstQueueView(queueSplit))
+  }, [chosenQueueView, board, tab, statusView, lists.queue.length, queueSplit])
   // Leaving a status list replaces its entry with the board's, as it always has.
   const leaveStatus = () => spaNavigate(queueDestination("/"), { replace: true })
-  // EACH OF THE WORKING TAB'S LISTS KEEPS ITS PLACE while the tab stays open: picking Snoozed and then
-  // Running again comes back where Running was left. A tab picked from the bar starts at its top, as every
-  // tab does, and forgets them. Picking the list already shown takes it to its top, as a tab picked again
-  // does. Not history: the switch writes no entry, as the bar does not (lib/pageViewScroll keeps the place
-  // of the list an entry showed, for Back).
-  const workingPlaces = useRef(new Map<WorkingView, number>())
-  const workingLanding = useRef<number | null>(null)
-  const selectWorkingView = (next: WorkingView) => {
+  // EACH LIST OF A TAB'S SWITCH KEEPS ITS PLACE while the tab stays open: picking Snoozed and then Running
+  // again comes back where Running was left, and the same on the Queue tab. A tab picked from the bar
+  // starts at its top, as every tab does, and forgets them. Picking the list already shown takes it to its
+  // top, as a tab picked again does. Not history: a switch writes no entry, as the bar does not
+  // (lib/pageViewScroll keeps the place of the list an entry showed, for Back).
+  const listPlaces = useRef(new Map<string, number>())
+  const listLanding = useRef<number | null>(null)
+  const switchList = (current: string, next: string, apply: () => void) => {
     setOpenSwipe(null)
-    if (next === workingView) {
+    if (next === current) {
       window.scrollTo({ top: 0, left: 0, behavior: "auto" })
       return
     }
-    workingPlaces.current.set(workingView, window.scrollY)
-    workingLanding.current = workingPlaces.current.get(next) ?? 0
-    setWorkingView(next)
+    listPlaces.current.set(current, window.scrollY)
+    listLanding.current = listPlaces.current.get(next) ?? 0
+    apply()
+  }
+  const selectWorkingView = (next: WorkingView) => switchList(`working:${workingView}`, `working:${next}`, () => setWorkingView(next))
+  const selectQueueView = (next: QueueView) => switchList(`queue:${queueView}`, `queue:${next}`, () => setQueueView(next))
+  // "Mark all done" on the Finished list: one sweep at a time.
+  const [markingAll, setMarkingAll] = useState(false)
+  const markAllFinished = async () => {
+    if (markingAll) return
+    setOpenSwipe(null)
+    setMarkingAll(true)
+    try {
+      await markAllDoneFromList(queueSplit.finished)
+    } finally {
+      setMarkingAll(false)
+    }
   }
   const selectTab = (next: Tab) => {
     setOpenSwipe(null)
     setTabState(next)
-    workingPlaces.current.clear()
+    listPlaces.current.clear()
     // A tab is a different list: it starts at its top, and so does a tab picked again. Leaving a status
     // list, the tab lands once the Back arrives (lib/pageViewScroll): scrolling here first would land while
     // the status list is still on screen, which would keep that 0 as its own place for a Forward.
@@ -949,7 +1006,7 @@ export function MobileBoard() {
     } else window.scrollTo({ top: 0, left: 0, behavior: "auto" })
   }
 
-  const rows = tab === "queue" ? lists.queue : tab === "working" ? lists[workingView] : tab === "pinned" ? lists.pinned : null
+  const rows = tab === "queue" ? queueSplit[queueView] : tab === "working" ? lists[workingView] : tab === "pinned" ? lists.pinned : null
   // Whether the Pinned tab drew rows last render: an empty shelf mounted right after them emptied while the
   // reader watched, which plays its entrance again (PinnedEmpty). Read off what the list SHOWED
   // (`listShownEmpty`, below): the last row folds away before the shelf mounts.
@@ -968,7 +1025,7 @@ export function MobileBoard() {
   // the fixed header, and put back by the layout effect below. On every change of the rows rather than
   // only of their order, because without anchoring a row above that grows a line pushes just the same.
   // A different list is a different list: switching tabs holds nothing.
-  const listKey = statusView ? `status:${statusView}` : tab === "working" ? `working:${workingView}` : tab
+  const listKey = statusView ? `status:${statusView}` : tab === "working" ? `working:${workingView}` : tab === "queue" ? `queue:${queueView}` : tab
   const committedRowsRef = useRef<{ rows: readonly ThreadView[] | null; key: string } | null>(null)
   const rowPinRef = useRef<ReaderPin | null>(null)
   const committedRows = committedRowsRef.current
@@ -981,21 +1038,25 @@ export function MobileBoard() {
   }, [rows, listKey])
   // Every list shares the window's offset, so each keeps its own: a new list opens at its top, and Back to
   // an entry puts the list it showed where the reader left it (lib/pageViewScroll). Each of the Working
-  // tab's three lists is a list of its own here. Per board, too: another project's list is a different list.
+  // and Queue tabs' three lists is a list of its own here. Per board, too: another project's list is a
+  // different list.
   usePageViewScroll(`${scope ?? ""}|${listKey}`)
-  // After usePageViewScroll's landing, which starts every new list at its top: a Working list picked from
-  // the switch goes back where it was left (selectWorkingView).
+  // After usePageViewScroll's landing, which starts every new list at its top: a list picked from a switch
+  // goes back where it was left (switchList).
   useLayoutEffect(() => {
-    const y = workingLanding.current
-    workingLanding.current = null
+    const y = listLanding.current
+    listLanding.current = null
     if (y) window.scrollTo({ top: y, left: 0, behavior: "auto" })
-  }, [workingView])
+  }, [listKey])
 
   // THE QUEUE IS EMPTY WHEN ITS LAST ROW HAS FOLDED AWAY, not when the board says so (2026-12-01). The
   // aurora and the Queue badge used to follow the board, so a swiped-away last row vanished, the badge
   // went in the same frame, and the aurora started rising a second later. Now the list says when it draws
   // nothing (ThreadRows), and the badge leaves and the aurora rises together, as the fold finishes.
   // The badge keeps its last count until then. Off the Queue tab nothing folds, so the board decides.
+  // Since the Queue's switch (2026-12-02) the list on screen is one of three: the aurora waits for the
+  // WHOLE Queue to be empty and that list to have folded, and the badge, which counts Needs you, holds
+  // its count while the Needs you list folds its last ask.
   const rowsKey = `${scope ?? ""}|${listKey}`
   const [shownEmpty, setShownEmpty] = useState<{ key: string; empty: boolean } | null>(null)
   const onShownEmptyChange = useCallback((empty: boolean | null) => {
@@ -1007,10 +1068,15 @@ export function MobileBoard() {
     pinnedHadRows.current = onPinned && !listShownEmpty
     runningHadRows.current = onRunning && !listShownEmpty
   })
-  const queueShownEmpty = tab === "queue" && !statusView && !!board ? listShownEmpty : lists.queue.length === 0
-  const lastQueueCount = useRef(0)
-  if (lists.queue.length > 0) lastQueueCount.current = lists.queue.length
-  const queueBadge = lists.queue.length > 0 ? lists.queue.length : queueShownEmpty ? 0 : lastQueueCount.current
+  const onQueueList = tab === "queue" && !statusView && !!board
+  const queueShownEmpty = lists.queue.length === 0 && (onQueueList ? listShownEmpty : true)
+  const asks = queueSplit["needs-you"].length
+  const lastAsks = useRef(0)
+  if (asks > 0) lastAsks.current = asks
+  const queueBadge = asks > 0 ? asks : onQueueList && queueView === "needs-you" && !listShownEmpty ? lastAsks.current : 0
+  // The switch is up on the Working tab, and on the Queue tab while the Queue has anything to switch
+  // between: a wholly empty Queue is the aurora alone, and the switch goes as it rises.
+  const queueSwitchShown = onQueueList && !queueShownEmpty
 
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
@@ -1051,6 +1117,12 @@ export function MobileBoard() {
     openSwipe,
     setOpenSwipe,
     openActions: setActionsFor,
+    // The triage walk from a thread opened here stays in the Queue list it was opened from (lib/mobileTriage
+    // walkWithin); from any other tab it walks the whole Queue, as it did.
+    onOpen: () => {
+      const view = queueView
+      walkWithin(tab === "queue" && !statusView ? (t) => queueViewOf(t) === view : null)
+    },
   }
   const onProjects = tab === "projects" && !statusView
   const onWorking = tab === "working" && !statusView
@@ -1088,9 +1160,9 @@ export function MobileBoard() {
       {/* The header, fixed. `env(safe-area-inset-top)`: on a notched phone the status bar sits over the
           top of the viewport, and no headless shot has that inset — so this is a defect no screenshot
           here can show and every real device would. */}
-      {/* On the Working tab the switch under the header carries the hairline (WorkingSwitch): the header's
-          stays, transparent, so the header is the same height on every tab. */}
-      <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b ${workingSwitchShown ? "border-transparent" : "border-border/70"} bg-bg pt-[env(safe-area-inset-top)]`}>
+      {/* While a tab's switch is up the switch carries the hairline (ListSwitch): the header's stays,
+          transparent, so the header is the same height on every tab. */}
+      <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b ${workingSwitchShown || queueSwitchShown ? "border-transparent" : "border-border/70"} bg-bg pt-[env(safe-area-inset-top)]`}>
         <div className="flex items-center gap-0.5 pr-0.5" style={{ height: HEADER_ROW_PX }}>
           <div className="min-w-0 flex-1 pl-[18px]">
             {/* ON A PROJECT'S BOARD THE TITLE IS A BUTTON: the project's sheet (MobileProjectActionsSheet),
@@ -1175,10 +1247,16 @@ export function MobileBoard() {
           </div>
         ) : !board ? null : onWorking ? (
           <>
-            <WorkingSwitch
+            <ListSwitch
+              name="working"
+              label="Working lists"
               value={workingView}
-              counts={{ running: lists.running.length, snoozed: lists.snoozed.length, done: lists.done.length }}
               onChange={selectWorkingView}
+              options={[
+                { value: "running", label: "Running", count: lists.running.length },
+                { value: "snoozed", label: "Snoozed", count: lists.snoozed.length },
+                { value: "done", label: "Done", count: lists.done.length },
+              ]}
             />
             {/* One list at a time, mounted while it is empty too so its last row can fold away. Keyed by the
                 list and the scope, as the Queue's: another list is drawn as it is. */}
@@ -1191,13 +1269,54 @@ export function MobileBoard() {
                 : <EmptyBand label={workingView === "snoozed" ? "Nothing snoozed." : "Nothing finished yet."} />
             ) : null}
           </>
-        ) : tab === "queue" || tab === "pinned" ? (
+        ) : tab === "queue" ? (
           <>
+            {queueSwitchShown ? (
+              <ListSwitch
+                name="queue"
+                label="Queue lists"
+                value={queueView}
+                onChange={selectQueueView}
+                options={[
+                  { value: "needs-you", label: "Needs you", count: queueSplit["needs-you"].length, ask: true },
+                  { value: "finished", label: "Finished", count: queueSplit.finished.length },
+                  { value: "resting", label: "Resting", count: queueSplit.resting.length },
+                ]}
+              />
+            ) : null}
+            {/* FINISHED'S ONE VERB, the list's own action rather than a row's: every report here marked done
+                at once, with Undo in its toast (lib/mobileTriage markAllDoneFromList). In the list, above its
+                rows, and it scrolls with them; it stays while the rows fold away, so they do not jump up
+                under the reader. */}
+            {queueSwitchShown && queueView === "finished" && !listShownEmpty ? (
+              <div data-mobile-queue-listbar className="flex items-center justify-between gap-3 pl-4 pr-1.5">
+                <span className="min-w-0 truncate text-[13px] text-muted">Acknowledge with a swipe, or all at once.</span>
+                <button
+                  type="button"
+                  data-mobile-mark-all-done
+                  disabled={markingAll || queueSplit.finished.length === 0}
+                  onClick={() => void markAllFinished()}
+                  className="h-[44px] shrink-0 rounded-md px-2.5 text-[13px] font-medium text-fg active:opacity-60 disabled:opacity-50"
+                >
+                  Mark all done
+                </button>
+              </div>
+            ) : null}
             {/* Mounted while the list is empty too, so its last row can fold away rather than vanish. Keyed
-                by the list and the scope: another list, or another project's, is drawn as it is. */}
-            <div><ThreadRows key={rowsKey} rows={rows ?? []} list={tab} rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
-            {/* The empty queue draws nothing here: QueueAurora above is its whole empty state. */}
-            {tab === "pinned" && listShownEmpty ? <EmptyStage><PinnedEmpty emptiedHere={pinnedEmptiedHere} /></EmptyStage> : null}
+                by the list and the scope: another list, or another project's, is drawn as it is. Each row
+                keeps the Queue's column, its rest age. */}
+            <div><ThreadRows key={rowsKey} rows={rows ?? []} list="queue" rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
+            {/* A wholly empty Queue draws nothing here: QueueAurora above is its whole empty state. One empty
+                list while the others have rows says so. */}
+            {queueSwitchShown && listShownEmpty ? (
+              <EmptyBand label={queueView === "needs-you" ? "Nothing needs you." : queueView === "finished" ? "Nothing finished." : "Nothing resting."} />
+            ) : null}
+          </>
+        ) : tab === "pinned" ? (
+          <>
+            {/* Mounted while the list is empty too, so its last row can fold away rather than vanish. */}
+            <div><ThreadRows key={rowsKey} rows={rows ?? []} list="pinned" rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
+            {listShownEmpty ? <EmptyStage><PinnedEmpty emptiedHere={pinnedEmptiedHere} /></EmptyStage> : null}
           </>
         ) : null}
       </div>
@@ -1229,7 +1348,7 @@ export function MobileBoard() {
         style={{ background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
       >
         <div className="flex items-stretch" style={{ height: BAR_SLOTS_PX }}>
-          <BarTab tab="queue" label="Queue" icon={Inbox} active={tab === "queue" && !statusView} badge={{ count: queueBadge, ask: false }} onClick={() => selectTab("queue")} />
+          <BarTab tab="queue" label="Queue" icon={Inbox} active={tab === "queue" && !statusView} badge={{ count: queueBadge, ask: true }} onClick={() => selectTab("queue")} />
           <BarTab tab="working" label="Working" icon={Activity} active={onWorking} badge={{ count: lists.running.length, ask: false }} onClick={() => selectTab("working")} />
           {/* NOT the accent: a permanent yellow pill would out-shout every ask in the list above it, and
               the accent means exactly one thing in this product. The app's own primary-button fill, and

@@ -1,5 +1,5 @@
 import type { ThreadView } from "@frizz/shared"
-import { doneAt, lastActiveLabelAt, restIsWorking, sessionIndicatorKind, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { doneAt, lastActiveLabelAt, needsAction, restIsWorking, sessionIndicatorKind, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { ageSpan, wakeReading } from "./activityTime.ts"
 import { wakeAt } from "./mobileBoardRow.ts"
 import { phoneBands } from "./mobileTriage.ts"
@@ -167,4 +167,36 @@ export function firstWorkingView(lists: Pick<Record<PhoneList, readonly ThreadVi
   if (lists.running.length > 0) return "running"
   if (lists.snoozed.length > 0) return "snoozed"
   return "done"
+}
+
+/**
+ * The Queue tab's three lists, each a segment of its switch (MobileBoard ListSwitch), split by what a row
+ * needs from you (2026-12-02, the owner's pick from four mockups):
+ *
+ * - `needs-you`: an ask, by the predicate the board's badges count (`needsAction`, which `boardAskThread`
+ *   reads), so the Queue tab's badge and this segment's count are one number.
+ * - `finished`: not an ask, and ended on a ```done fence ("**Fixed** — landed on main"): `sessionIndicatorKind`
+ *   reads `done`, the rail's check. A report to acknowledge, and the segment "Mark all done" clears.
+ * - `resting`: every other row in the Queue: a handoff to read, a bare rest.
+ *
+ * Each keeps the Queue's own order (fifo or lifo, prefs), so a segment is a filter, never a re-sort.
+ */
+export type QueueView = "needs-you" | "finished" | "resting"
+export const QUEUE_VIEWS: readonly QueueView[] = ["needs-you", "finished", "resting"]
+
+export function queueViewOf(t: ThreadView): QueueView {
+  if (needsAction(t)) return "needs-you"
+  return sessionIndicatorKind(t) === "done" ? "finished" : "resting"
+}
+
+/** The Queue's rows by segment, each in the Queue's order. */
+export function splitQueue(queue: readonly ThreadView[]): Record<QueueView, ThreadView[]> {
+  const split: Record<QueueView, ThreadView[]> = { "needs-you": [], finished: [], resting: [] }
+  for (const t of queue) split[queueViewOf(t)].push(t)
+  return split
+}
+
+/** The segment the Queue tab opens on when nothing remembers one: the first with rows, Needs you first. */
+export function firstQueueView(split: Record<QueueView, readonly ThreadView[]>): QueueView {
+  return QUEUE_VIEWS.find((view) => split[view].length > 0) ?? "needs-you"
 }

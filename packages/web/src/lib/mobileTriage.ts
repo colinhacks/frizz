@@ -65,6 +65,21 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
   return [...pinned, ...queue]
 }
 
+// THE WALK STAYS IN THE QUEUE SEGMENT IT STARTED FROM (2026-12-02). The phone's Queue tab shows one of
+// three lists at a time (Needs you, Finished, Resting: lib/phoneLists.ts QueueView), so a thread opened from
+// Needs you walks on to the next ask, not to whatever handoff comes next in the whole Queue, and one opened
+// from Finished walks the finished reports. MobileBoard names the segment as it opens a row from it
+// (`walkWithin`); a row opened from any other tab, or a thread reached any other way, clears it, and the
+// walk is the whole Queue as before. When the segment has nothing left the walk ends on the board, where
+// the segment says it is empty. Module state, not the store: it is the board's last word on where the
+// reader came from, read once per Done, and a reload rightly forgets it.
+let walkFilter: ((t: ThreadView) => boolean) | null = null
+
+/** The Queue segment a thread was opened from, as a predicate over a row, or null for the whole Queue. */
+export function walkWithin(filter: ((t: ThreadView) => boolean) | null): void {
+  walkFilter = filter
+}
+
 /**
  * The next thread that needs you after `fromSlug`: the first row of the phone queue holding a queue card
  * (an ask, or a rested handoff waiting to be read), other than the one being filed. A running row is in
@@ -78,9 +93,14 @@ export function nextThreadNeedingYou(
   fromSlug: string,
   direction = prefs.queueOrder,
   archivingAt: Readonly<Record<string, number>> = archivingAtNow(),
+  within: ((t: ThreadView) => boolean) | null = walkFilter,
 ): ThreadView | undefined {
   const overlaid = threads.map((t) => optimisticallyArchived(t, archivingAt[t.id]))
-  return phoneQueue(overlaid, direction).find((t) => t.id !== fromSlug && boardQueuedThread(t))
+  // Within a segment the walk is that segment's rows of the Queue tab: the Pinned tab is not one of them.
+  const rows = within
+    ? phoneBands(sectionThreads(overlaid, direction), direction).queue.filter(within)
+    : phoneQueue(overlaid, direction)
+  return rows.find((t) => t.id !== fromSlug && boardQueuedThread(t))
 }
 
 // Leave the thread just filed: open the next one that needs you, or close back to the board.
@@ -205,6 +225,66 @@ export async function markDoneFromList(thread: ThreadView): Promise<boolean> {
     showToast(error instanceof Error ? error.message.slice(0, 100) : "Could not mark as done")
     return false
   }
+}
+
+// How many completions "Mark all done" keeps on the wire at once: a Finished list of 60 is 60 requests, and
+// the server answers each with a board write.
+const MARK_ALL_CONCURRENCY = 6
+
+/**
+ * "MARK ALL DONE" ON THE QUEUE'S FINISHED SEGMENT (MobileBoard): every row, through the same completion a
+ * row's swipe sends (`completeThread`, never the legacy `markComplete`). Every row leaves at once (the
+ * optimistic overlay the swipe uses), so the list folds as one, and a toast carries Undo, the guard on a
+ * bulk act: the toast system already holds an action, so a confirm sheet would be a second tap on every
+ * sweep to protect the rare mis-tap that Undo covers. Undo puts every thread that was marked done back to
+ * open (`setThreadState`, the one Undo the triage loop's Done uses), and opens none of them: they return to
+ * the list they left. A row the server will not finish without a decision (a turn still going, a cut-off
+ * worker) comes back on its own, and the toast says how many.
+ *
+ * Resolves the number of threads marked done.
+ */
+export async function markAllDoneFromList(threads: readonly ThreadView[]): Promise<number> {
+  if (threads.length === 0) return 0
+  for (const t of threads) markArchived(t.id)
+  const done: string[] = []
+  let held = 0
+  let failed = 0
+  const queue = [...threads]
+  const worker = async () => {
+    for (let t = queue.shift(); t; t = queue.shift()) {
+      const thread = t
+      const request = rpc.completeThread({ slug: thread.id, sessionId: thread.sessionId ?? "", terminateLive: false })
+      inFlight.set(thread.id, request)
+      try {
+        const result = await request
+        if (result.needsConfirmation) {
+          clearArchived(thread.id)
+          held++
+        } else done.push(thread.id)
+      } catch {
+        clearArchived(thread.id)
+        failed++
+      } finally {
+        if (inFlight.get(thread.id) === request) inFlight.delete(thread.id)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(MARK_ALL_CONCURRENCY, threads.length) }, worker))
+  const left = held + failed
+  const text = done.length === 0
+    ? "Couldn’t mark any done"
+    : `Marked ${done.length} ${done.length === 1 ? "thread" : "threads"} done${left ? ` · ${left} still open` : ""}`
+  showToast(text, done.length ? { action: { label: "Undo", run: () => void undoMarkAllDone(done) } } : undefined)
+  return done.length
+}
+
+async function undoMarkAllDone(slugs: readonly string[]): Promise<void> {
+  const results = await Promise.allSettled(slugs.map(async (slug) => {
+    await rpc.setThreadState({ slug, state: "open" })
+    clearArchived(slug)
+  }))
+  const failed = results.filter((r) => r.status === "rejected").length
+  if (failed) showToast(`Couldn’t undo ${failed} of ${slugs.length}`)
 }
 
 /**

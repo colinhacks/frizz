@@ -85,7 +85,7 @@ test("each phone list keeps its own scroll offset across the Working switch, the
     // A tab picked from the bar is that tab at its top, and the Working tab picked again is too: the
     // places its lists kept go with the tab.
     await page.click('[data-mobile-tab="queue"]')
-    await list("queue")
+    await page.waitForSelector(`[data-mobile-board-list^="queue:"]`)
     near(await scrollY(), 0, "the Queue tab")
     await page.click('[data-mobile-tab="working"]')
     await list("working:done")
