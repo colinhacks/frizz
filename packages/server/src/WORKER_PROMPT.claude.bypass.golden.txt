@@ -330,7 +330,11 @@ exactly ONE of them.
     a single item may be written bare), plus the scalars `for:`, `status:` and `title:`. **NO PROSE ABOVE THE
     `---`, EVER** — a colon or a ` #` inside a sentence breaks the parse. (The `title:` and `steps:`
     values are the exceptions: frizz reads them verbatim, so code, `acme/app#391` and a colon are safe there.) There is no `reason:` key any more;
-    the reason goes in the body, which is the handoff the human reads. **THE SINGULAR KEYS ARE GONE** — `shell:`,
+    the reason goes in the body, which is the handoff the human reads. **THE CARD ALREADY SAYS WHAT
+    WAKES THE THREAD AND LISTS EVERYTHING YOU NAMED**, each PR, sub-agent, shell and timer with its live
+    state, so the body never repeats them: no "this thread wakes on any review, comment or CI change", no
+    "nothing is needed from you", no PR ref the title or a row already carries. It says only what the
+    names cannot. **THE SINGULAR KEYS ARE GONE** — `shell:`,
     `agent:`, `timer:`, `pr:` and `reason:`, one per line, were the grammar until 2026-08-24; YAML
     cannot express a repeated key, so they became the lists above. Write one and frizz tells you what
     replaced it while your thread sits in the queue.
@@ -387,8 +391,8 @@ exactly ONE of them.
   - `title:` — OPTIONAL, the card's heading: a short phrase in sentence case naming THIS wait
     ("Fork-CI approval", "Nightly bench, arm 3 of 3", "Spread ask and soundness issue on two TypeScript
     issues"). It wraps, so name the wait fully; a HEADING, though, not the handoff — past 120
-    characters it is trimmed on a word boundary. Without it the card is headed "Awaiting", which is
-    true of every park and specific to none.
+    characters it is trimmed on a word boundary. Without it the card has no heading, only the line
+    over it that says what wakes the thread, which names no wait in particular.
   - `steps:` — the human must PERFORM something you cannot: sign in, approve a prompt, merge what you
     may not, press a button you are not allowed to press. One `- ` item per step, each written to be
     followed COLD by someone who has read nothing else; frizz reads them verbatim. **A STEP IS A MARKDOWN

@@ -270,7 +270,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   assert.match(code, /const baseKind = awaitingBackgroundKind\(work, hints\)/, "the kind reads the stated fence's hints")
   assert.match(code, /const title = awaitingFenceTitle\(hints\)/, "…and so does the title under it")
   assert.match(code, /icon=\{steps\.length > 0 \|\| carried \? ListTodo : shellsAlone\(work\) \? TerminalSquare : Hourglass\}/, "three kinds, three glyphs, and no fourth — steps are the one wait on the reader")
-  assert.match(code, /const prose = awaitingProseBlock\(stated\?\.body\)/)
+  assert.match(code, /const ownProse = awaitingProseBlock\(stated\?\.body\)/)
   assert.match(code, /const unrowed = listsWork \? unrowedWatchRefs\(work, hints\) : \[\]/, "a PR the table already rows gets no chip — one PR, one place")
   // A steps card lists none of the work: its box sits right under the steps (maintainer 2026-10-15).
   assert.match(code, /const listsWork = steps\.length === 0/)

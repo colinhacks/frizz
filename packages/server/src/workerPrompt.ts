@@ -639,8 +639,8 @@ exactly ONE of them.
   - \`title:\` — OPTIONAL, the card's heading: a short phrase in sentence case naming THIS wait
     ("Fork-CI approval", "Nightly bench, arm 3 of 3", "Spread ask and soundness issue on two TypeScript
     issues"). It wraps, so name the wait fully; a HEADING, though, not the handoff — past 120
-    characters it is trimmed on a word boundary. Without it the card is headed "Awaiting", which is
-    true of every park and specific to none.
+    characters it is trimmed on a word boundary. Without it the card has no heading, only the line
+    over it that says what wakes the thread, which names no wait in particular.
   - \`steps:\` — the human must PERFORM something you cannot: sign in, approve a prompt, merge what you
     may not, press a button you are not allowed to press. One \`- \` item per step, each written to be
     followed COLD by someone who has read nothing else; frizz reads them verbatim. **A STEP IS A MARKDOWN

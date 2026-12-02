@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { AgentRow, AwaitingBackgroundCard, AwaitingWaitTable, BgShellRow, ChildThreadRow, WORKER_PARK_EXPLAINER, awaitingBackgroundKind, awaitingWakeLine, awaitingBackgroundSubject, hasAwaitingWaitRows, restingOnSteps, showsRestingCard } from "./AwaitingBackgroundCard.tsx"
+import { AgentRow, AwaitingBackgroundCard, AwaitingWaitTable, BgShellRow, ChildThreadRow, WORKER_PARK_EXPLAINER, awaitingBackgroundKind, awaitingWakeLine, foldsRestProse, awaitingBackgroundSubject, hasAwaitingWaitRows, restingOnSteps, showsRestingCard } from "./AwaitingBackgroundCard.tsx"
 import { CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE } from "../lib/childOps.ts"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import type { ThreadView } from "@frizz/shared"
@@ -651,4 +651,18 @@ test("a child the fence names gets a row at rest, and reads waiting while it res
   const row = (c: ThreadView) => renderToStaticMarkup(createElement(ChildThreadRow, { child: c, now: Date.now() })).replace(/<[^>]+>/g, " ")
   assert.match(row(waitingChild), /Shepherd the PR\s+waiting/)
   assert.match(row(child({ handoffToParent: true })), /Shepherd the PR\s+rested/)
+})
+
+// THE BODY OPENS AT TWO LINES only where the card already says what the body would (2026-12-03): a rest the
+// worker parked by itself. A `needs_input` rest's body is the handoff that queued the thread, and a kept
+// sign-off's (`handoff`) is drawn nowhere else, so both stay whole, as a steps card's does.
+test("the worker's body folds on a parked rest, and stays whole where the reader is there to read it", () => {
+  const status = (value: string) => [{ kind: "status" as const, value }]
+  assert.equal(foldsRestProse(status("working"), { ownProse: true, carried: false }), true)
+  assert.equal(foldsRestProse(status("watching"), { ownProse: true, carried: false }), true)
+  assert.equal(foldsRestProse([], { ownProse: true, carried: false }), true, "a fence with no status line is a park")
+  assert.equal(foldsRestProse(status("needs_input"), { ownProse: true, carried: false }), false, "the handoff that queued the thread")
+  assert.equal(foldsRestProse(status("working"), { ownProse: false, carried: false }), false, "a kept sign-off's body, drawn nowhere else")
+  assert.equal(foldsRestProse(status("working"), { ownProse: true, carried: true }), false, "a carried list's context")
+  assert.equal(foldsRestProse([{ kind: "step" as const, value: "Sign in" }], { ownProse: true, carried: false }), false, "a steps card's context")
 })

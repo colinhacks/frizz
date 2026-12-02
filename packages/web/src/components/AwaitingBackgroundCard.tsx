@@ -28,7 +28,7 @@
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X } from "lucide-react"
 import { githubReadingStale, shortCommit, type AwaitingHint, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
-import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingStatus, awaitingStepItems, awaitingSteps, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
 import { githubRefUrl } from "../lib/githubRef.ts"
 import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runVerdict, runWatchName } from "../lib/runWatch.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
@@ -1324,6 +1324,14 @@ export function offersRestSnooze(thread: RestSnoozeThread): boolean {
   return restSnoozeSlot(thread) === "snooze"
 }
 
+/** Whether the card opens the worker's body folded (ClampedProse): only on a rest the worker parked by
+ *  itself, with a body of its own. A steps card's body, a carried list's, a `status: needs_input` rest's
+ *  (the handoff that queued the thread) and a kept sign-off's the card opens on are what the reader is
+ *  there to read, so they stay whole. */
+export function foldsRestProse(hints: readonly AwaitingHint[], { ownProse, carried }: { ownProse: boolean; carried: boolean }): boolean {
+  return ownProse && !carried && awaitingSteps(hints).length === 0 && awaitingStatus(hints) !== "needs_input"
+}
+
 /** How tall the clamped prose is: two of the card's 20px lines (`.card-md .md-body`). */
 const PROSE_CLAMP_PX = 40
 
@@ -1528,7 +1536,8 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // FenceCard now renders THIS card rather than one of its own, so the prose lives here or nowhere.
   // Null for a rest with no awaiting fence (a bare sub-agent rest, a shell-only rest) or a fence with
   // no prose; the divider comes and goes with it.
-  const prose = awaitingProseBlock(stated?.body) ?? awaitingProseBlock(handoff)
+  const ownProse = awaitingProseBlock(stated?.body)
+  const prose = ownProse ?? awaitingProseBlock(handoff)
   const proseHtml = useMarkdownHtml(prose ?? "")
   // Live-ticking, so a shell's "running · 4m" keeps counting while the board sends nothing (a quiet
   // child pushes no delta). One clock read for the whole card rather than one per row.
@@ -1541,6 +1550,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // rows did (lib/queueOpsCounts), and the full-screen rail lists them all; a question rest leaves its
   // work to the same places (awaitingDefersToQuestions).
   const listsWork = steps.length === 0
+  const clampsProse = foldsRestProse(hints, { ownProse: ownProse !== null, carried })
   // THE PHONE'S BOTTOM BAR, when it carries the Snooze instead (footer below). The bar says so itself
   // (RestSnoozeInBarContext), so every page whose bar does not — a desktop, /full at a phone's width, a
   // read-and-answer session, a bar answering questions — keeps the card's.
@@ -1634,8 +1644,10 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
       {prose
         // CLAMPED TO TWO LINES on a card that lists work (ClampedProse): the kind line, the title and the
         // rows already say what the rest is waiting on, so the worker's words open short and expand on a
-        // tap. A steps card's prose is the context for what the reader is about to do, so it stays whole.
-        ? listsWork && !carried
+        // tap. Three bodies stay whole, because each is the thing the reader is there to read: a steps
+        // card's (the context for what they are about to do), a `status: needs_input` rest's (the handoff
+        // that queued the thread), and a kept sign-off's the card opens on (`handoff`, drawn nowhere else).
+        ? clampsProse
           ? <ClampedProse html={proseHtml} />
           : <LinkedHtml className={`md-body ${WRAP_ANYWHERE}`} html={proseHtml} />
         // NEITHER SHAPE MAY CARD AS BLANK. A fence whose body is empty — or is nothing but machinery
