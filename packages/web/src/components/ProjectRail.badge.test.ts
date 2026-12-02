@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
-import { ProjectSquare, RailLink } from "./ProjectRail.tsx"
+import { ProjectSquare, RailLink, railCountsLabel } from "./ProjectRail.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
 
 // THE RAIL'S BADGE IS THE ASKS, AND ONLY THE ASKS (2026-12-02): the threads that need the human, the
@@ -52,4 +52,13 @@ test("the built-in Home project renders its tilde glyph instead of a monogram, u
   const customHtml = renderToStaticMarkup(createElement(ProjectSquare, { project: custom, size: 64 }))
   assert.doesNotMatch(customHtml, /data-home-project-icon/)
   assert.match(customHtml, /<img/)
+})
+
+// The asks are a subset of the queue, so the tooltip nests them in the queue's clause: `2 need you, 5 in
+// the queue` beside each other read as seven threads (Pullfrog on colinhacks/frizz#174).
+test("the tooltip nests the asks inside the queue they belong to", () => {
+  assert.equal(railCountsLabel(5, 1, 2), "1 running, 5 in the queue (2 need you)")
+  assert.equal(railCountsLabel(5, 0, 0), "5 in the queue")
+  assert.equal(railCountsLabel(0, 3, 0), "3 running")
+  assert.equal(railCountsLabel(0, 0, 0), "")
 })

@@ -317,21 +317,23 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
 const SQUARE = 40
 
 /**
- * The tail of a square's tooltip: `2 need you, 1 running, 5 in the queue`. "Running" and "queue" are the
- * sidebar's own band headings, so the rail names what it counts the way the rows it counts are labeled,
- * and "need you" is what the badge counts (see RailLink). The badge draws the asks alone, so this is
- * where the rail still says that a project has work in flight or rows that ask nothing.
+ * The tail of a square's tooltip: `1 running, 5 in the queue (2 need you)`. "Running" and "queue" are the
+ * sidebar's own band headings, so the rail names what it counts the way the rows it counts are labeled.
+ * "Need you" is what the badge counts (see RailLink), and it is a SUBSET of the queue, so it is nested in
+ * the queue's clause rather than listed beside it, where `2 need you, 5 in the queue` read as seven
+ * threads. The badge draws the asks alone, so this is where the rail still says that a project has work
+ * in flight or rows that ask nothing.
  */
 export function railCountsLabel(queued: number, running: number, asks = 0): string {
   const parts: string[] = []
-  if (asks) parts.push(`${asks} need you`)
   if (running) parts.push(`${running} running`)
-  if (queued) parts.push(`${queued} in the queue`)
+  if (queued) parts.push(asks ? `${queued} in the queue (${asks} need you)` : `${queued} in the queue`)
+  else if (asks) parts.push(`${asks} need you`)
   return parts.join(", ")
 }
 
 /**
- * A project square's tooltip, `zod — 1 running, 2 in the queue`: the rail's, and the home screen's tile
+ * A project square's tooltip, `zod — 1 running, 2 in the queue (1 need you)`: the rail's, and the home screen's tile
  * (ProjectGrid), so the two say a project's state in one sentence.
  */
 export function projectSquareLabel(project: ProjectCard, queued: number, running: number, asks = 0): string {
