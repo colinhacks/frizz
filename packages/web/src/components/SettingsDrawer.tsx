@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { Check, Copy, Laptop } from "lucide-react"
+import { Check, ChevronLeft, Copy, Laptop, Megaphone } from "lucide-react"
 import { type Settings } from "@frizz/shared"
-import { store, type ConnectionState } from "../store.ts"
+import { pushChangelogDrawer, store, type ConnectionState } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { isThreadWidth, prefs } from "../lib/prefs.ts"
 import { getThemeSnapshot, setThemePreference, subscribeTheme, type ThemePreference } from "../lib/theme.ts"
-import { registerSettingsClose } from "../lib/overlays.ts"
+import { closeSettingsAnimated, registerSettingsClose } from "../lib/overlays.ts"
 import { SETTINGS_DESCRIPTION } from "../lib/settingsHelp.ts"
 import { SHEET_SCRIM_CLASS, prefersReducedMotion } from "../lib/sheet.ts"
 import { SETTINGS_SHEET_CLOSE_MS, useSettingsSheetMotion } from "../lib/settingsSheetMotion.ts"
@@ -27,6 +27,8 @@ import { Select } from "./ui/Select.tsx"
 import { PalettePicker } from "./PalettePicker.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
+import { ChangelogView } from "./lazySurfaces.tsx"
+import { releaseTitle, useChangelogNav } from "../lib/changelogNav.ts"
 
 export type NotifPerm = "default" | "granted" | "denied" | "unsupported"
 // A PHONE'S BROWSER CANNOT SHOW THESE, whatever `Notification.permission` says. Frizz raises a notification
@@ -171,6 +173,15 @@ export function SettingsDrawer({ offerUpdate = false }: {
 // rows are now the drawer's grouped cards at the phone's scale.
 function PhoneSettingsSheet({ shown, onClose, saveState, children }: { shown: boolean; onClose: () => void; saveState: SaveState; children: ReactNode }) {
   const { sheetRef, scrimRef, reduced } = useSettingsSheetMotion({ shown, onDismiss: onClose })
+  const changelog = useSettingsPage()
+  const nav = useChangelogNav()
+  const openChangelog = () => {
+    nav.back()
+    changelog.open()
+  }
+  // Each level of the page steps back one: a release to the changelog, the changelog to Settings.
+  const back = () => (nav.release ? nav.back() : changelog.close())
+  const title = changelog.shown ? (nav.release ? releaseTitle(nav.release) : "Changelog") : "Settings"
   return (
     <ModalSurface
       data-mobile-settings-page
@@ -192,10 +203,24 @@ function PhoneSettingsSheet({ shown, onClose, saveState, children }: { shown: bo
           <span className="h-[5px] w-9 rounded-full bg-border-strong" />
         </div>
         <header className="grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-2">
-          <span className="justify-self-start pl-2">
-            <SaveStatus state={saveState} />
+          <span className="min-w-0 justify-self-start">
+            {changelog.shown ? (
+              <button
+                type="button"
+                data-settings-back
+                onClick={back}
+                className="flex max-w-full items-center rounded-md py-2 pl-0.5 pr-2 text-[16px] text-accent outline-none focus-visible:ring-2 focus-visible:ring-focus active:opacity-60"
+              >
+                <ChevronLeft aria-hidden size={24} strokeWidth={2.2} className="-mr-0.5 shrink-0" />
+                <span className="truncate">{nav.release ? "Changelog" : "Settings"}</span>
+              </button>
+            ) : (
+              <span className="pl-2">
+                <SaveStatus state={saveState} />
+              </span>
+            )}
           </span>
-          <h1 className="m-0 text-[16.5px] font-semibold tracking-[-0.01em] text-fg">Settings</h1>
+          <h1 className="m-0 max-w-[46vw] truncate text-[16.5px] font-semibold tracking-[-0.01em] text-fg">{title}</h1>
           <button
             type="button"
             data-settings-done
@@ -205,10 +230,60 @@ function PhoneSettingsSheet({ shown, onClose, saveState, children }: { shown: bo
             Done
           </button>
         </header>
-        <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">{children}</div>
+        {/* A PAGE INSIDE SETTINGS (2026-12-03). The changelog slides in over the settings list, as a page in
+            iOS Settings does, and its way back leads to Settings. It was opened as a sheet of its own after
+            closing Settings, so the ← dropped the reader on the board, with Settings gone. The settings list
+            stays mounted under it, so it keeps its place. */}
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div
+            inert={changelog.shown}
+            className={`absolute inset-0 flex flex-col transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${changelog.shown ? "-translate-x-1/4 opacity-0" : ""}`}
+          >
+            <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">
+              <SettingsPages.Provider value={openChangelog}>{children}</SettingsPages.Provider>
+            </div>
+          </div>
+          {changelog.mounted ? (
+            <div
+              data-settings-changelog
+              inert={!changelog.shown}
+              onTransitionEnd={(e) => e.target === e.currentTarget && changelog.settled()}
+              className={`absolute inset-0 flex flex-col bg-bg pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${changelog.shown ? "translate-x-0" : "translate-x-full"}`}
+            >
+              <ChangelogView nav={nav} />
+            </div>
+          ) : null}
+        </div>
       </div>
     </ModalSurface>
   )
+}
+
+/** Opens a page inside the phone Settings sheet. Null outside it (the desktop drawer has no pages). */
+const SettingsPages = createContext<(() => void) | null>(null)
+
+/**
+ * A page pushed inside the Settings sheet: mounted off the right edge first, then slid in on the next frames,
+ * and unmounted once it has slid back out.
+ */
+function useSettingsPage() {
+  const [mounted, setMounted] = useState(false)
+  const [shown, setShown] = useState(false)
+  return {
+    mounted,
+    shown,
+    open: () => {
+      setMounted(true)
+      requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)))
+    },
+    close: () => {
+      setShown(false)
+      if (prefersReducedMotion()) setMounted(false)
+    },
+    settled: () => {
+      if (!shown) setMounted(false)
+    },
+  }
 }
 
 // ── THE BODY BOTH SURFACES DRAW ──────────────────────────────────────────────────────────────────────
@@ -454,6 +529,7 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
     <>
       <ConnectionRow />
       <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
+      <ChangelogRow />
     </>
   )
 }
@@ -486,6 +562,42 @@ function ConnectionRow() {
       description={description}
       control={connection === "closed" ? <SettingsAction phone data="data-connection-reload" onClick={() => navigate(null, { reason: "the phone's Settings asked to reconnect" })}>Reload</SettingsAction> : undefined}
     />
+  )
+}
+
+/**
+ * The release notes, under the version they describe. On the phone the changelog opens as a page inside
+ * Settings, so back returns to Settings (PhoneSettingsSheet). Phone only, with the rest of the Status group:
+ * the desktop has no version row in Settings, and opens the changelog from ⌘K and from the toast an update
+ * leaves. Without the sheet's pages it falls back to that sheet, over the page beneath.
+ */
+function ChangelogRow() {
+  const openPage = useContext(SettingsPages)
+  const open = () => {
+    if (openPage) return openPage()
+    if (!closeSettingsAnimated()) store.showSettings = false
+    pushChangelogDrawer()
+  }
+  return (
+    <SettingsRow
+      phone
+      setting="changelog"
+      leading={<ChangelogMark />}
+      label="Changelog"
+      onPress={open}
+      control={<SettingsAction phone data="data-changelog-open" onClick={open}>Open</SettingsAction>}
+    />
+  )
+}
+
+// Two ink corrections, read off 8x pixels in sans on a phone (2026-12-02): the megaphone's ink sat 0.69px low
+// in its circle, and on this one-line row the circle sat 0.375px high of the name's cap band. Within 0.125px
+// of both after.
+function ChangelogMark() {
+  return (
+    <span aria-hidden className="flex size-[30px] shrink-0 translate-y-[0.5px] items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg">
+      <Megaphone size={15} className="-translate-y-[0.7px]" />
+    </span>
   )
 }
 

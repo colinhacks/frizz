@@ -20,7 +20,7 @@ import { useProjectScope } from "../lib/projectScope.tsx"
 import { localImageUrl } from "../lib/markdownTargets.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { basename } from "../lib/paths.ts"
-import { useKeyboardInset } from "../lib/keyboardInset.ts"
+import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { attachTrayDrawn, attachTrayHeight, keyboardHeightFrom, keyboardSlot, latchKeyboard, yieldDelay, type AttachTrayState, type KeyboardLatch } from "../lib/attachTray.ts"
 import { PhoneAttachTray, type AttachTrayRow } from "./PhoneAttachTray.tsx"
 import { useFileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
@@ -71,7 +71,7 @@ async function uploadToBoard(file: File, name: string, project: string | undefin
 //   "bar"  — a thread's bottom bar (the approved phone design, 2026-09-30). At rest it is ONE row: a
 //            round + (attach), a pill field, and one verb on the right. The verb follows the draft: with
 //            text it is Send; with none it is whatever the caller passes as `idlePrimary` (the thread's
-//            Done), or a disabled ↑. Focus or text opens the field into a box whose second row carries
+//            Done, or the resting card's Snooze where the rest wakes by itself), or a disabled ↑. Focus or text opens the field into a box whose second row carries
 //            the + , the caller's `tools` (the model chip) and the verb. `override` is the seam for a
 //            bar that is not a prompt at all — see PhoneBarApi.
 //   "page" — the new-thread page: the textarea fills the space it is given, and the tool row (+ and
@@ -679,6 +679,9 @@ export function Composer({
   const [held, setHeld] = useState(false)
   const phoneRootRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(phoneRootRef, Boolean(phone))
+  // iOS pans the page to reveal the prompt as the keyboard rises, taking the header off the top; undone
+  // while the prompt has the focus, so the inset lifts the bar instead (lib/keyboardInset).
+  useUndoKeyboardPan(phoneRootRef, Boolean(phone))
   const pressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const longPressedRef = useRef(false)
   useEffect(() => () => clearTimeout(pressTimerRef.current), [])

@@ -1,6 +1,7 @@
-import type { GithubRefCard, GithubRefPreviewResult } from "@frizz/shared"
+import { isGithubCardSettling, type GithubRefCard, type GithubRefPreviewResult } from "@frizz/shared"
 import { defaultGetToken } from "./github-review.ts"
 import { rejectFrizzGithubToken } from "./github-credential.ts"
+import { checkBucket } from "./github-check-states.ts"
 
 // Hovercard data for the GitHub references the web client autolinks into rendered prose — `#123`,
 // `owner/repo#123`, a bare commit hash (web/lib/githubAutolink.ts mints those anchors).
@@ -31,6 +32,10 @@ const BODY_BUDGET = 400
 // short that scrolling a transcript re-fetches the same twenty refs. Five minutes is the compromise:
 // a card is at most that stale on FIRST hover, and a revalidating hover refreshes it under the reader.
 const MUTABLE_TTL_MS = 5 * 60_000
+// …except a PR whose checks are still running or whose mergeability GitHub has not computed yet
+// (`isGithubCardSettling`). Its next state is minutes away at most, so a page that renders it after
+// half a minute asks again rather than drawing a "running" that finished long ago.
+const SETTLING_TTL_MS = 30_000
 
 export interface ParsedRef {
   key: string
@@ -79,6 +84,15 @@ const ISSUE_FIELDS = `
     author { login avatarUrl }
     labels(first: 6) { nodes { name color } }
     comments { totalCount }
+    baseRefName headRefName isCrossRepository headRepositoryOwner { login }
+    repository { defaultBranchRef { name } }
+    reviewDecision mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt }
+    mergedAt mergedBy { login avatarUrl }
+    commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) {
+      checkRunCountsByState { state count }
+      statusContextCountsByState { state count }
+    } }
+    checkSuites(first: 50) { nodes { conclusion } } } } }
   }`
 
 const COMMIT_FIELDS = `
@@ -145,6 +159,66 @@ function labelsOf(v: unknown): { name: string; color: string }[] {
     if (name) out.push({ name, color: str((node as { color?: unknown })?.color) ?? "" })
   }
   return out
+}
+
+// The rollup's per-state counts, folded into what the card draws. `contexts(first: 1)` is only there
+// because a connection needs a bound: the counts cover every context, so no node is ever paged in.
+// What each state counts as is `github-check-states.ts`'s, the same table the PR watcher reads, so the
+// card cannot say "8/8 checks" over a rollup the watcher calls no CI. A skipped or stale check counts
+// toward nothing. A state outside the table counts as running, never quietly green: these counts fold
+// a run's status and conclusion into one word, so a new word cannot be told apart. The watcher, which
+// sees both fields, counts an unknown STATUS as running too, but an unknown CONCLUSION on a finished run
+// as passed, so on a conclusion GitHub adds later the two would differ until it joins the table.
+const CARD_BUCKET = { passed: "passing", failed: "failing", running: "pending" } as const
+
+export function checksFrom(pr: Record<string, unknown>): GithubRefCard["checks"] {
+  const nodes = (pr.commits as { nodes?: unknown } | null)?.nodes
+  const commit = Array.isArray(nodes) ? (nodes[0] as { commit?: Record<string, unknown> } | null)?.commit : undefined
+  const contexts = (commit?.statusCheckRollup as { contexts?: Record<string, unknown> } | null)?.contexts
+  const checks = { total: 0, passing: 0, failing: 0, pending: 0 }
+  for (const group of [contexts?.checkRunCountsByState, contexts?.statusContextCountsByState]) {
+    if (!Array.isArray(group)) continue
+    for (const entry of group) {
+      const state = str((entry as { state?: unknown })?.state)
+      const count = int((entry as { count?: unknown })?.count) ?? 0
+      if (!state || count === 0) continue
+      const kind = checkBucket(state) ?? "running"
+      if (kind === "skipped") continue
+      const bucket = CARD_BUCKET[kind]
+      checks[bucket] += count
+      checks.total += count
+    }
+  }
+  // WORKFLOWS HELD FOR "APPROVE AND RUN" (a fork or first-time contributor's PR). A held run produces no
+  // check run, so the rollup never mentions it, and a rollup of three green bot checks would read
+  // "3/3 checks" over CI that has not started. Its CHECK SUITE concludes ACTION_REQUIRED, which is how
+  // the PR watcher sees it too (`gatedWorkflowNames`).
+  const suites = (commit?.checkSuites as { nodes?: unknown } | null)?.nodes
+  const gated = Array.isArray(suites) ? suites.filter((s) => (s as { conclusion?: unknown } | null)?.conclusion === "ACTION_REQUIRED").length : 0
+  if (checks.total === 0 && gated === 0) return undefined
+  return gated > 0 ? { ...checks, gated } : checks
+}
+
+/** The pull-request-only fields, spread onto the card. Each one is omitted rather than defaulted. */
+function prFields(n: Record<string, unknown>): Partial<GithubRefCard> {
+  const headOwner = (n.headRepositoryOwner as { login?: unknown } | null)?.login
+  const defaultBranch = ((n.repository as { defaultBranchRef?: { name?: unknown } } | null)?.defaultBranchRef)?.name
+  const mergedBy = (n.mergedBy ?? {}) as Record<string, unknown>
+  const checks = checksFrom(n)
+  return {
+    ...(str(n.baseRefName) ? { baseRef: str(n.baseRefName)! } : {}),
+    ...(str(n.headRefName) ? { headRef: str(n.headRefName)! } : {}),
+    ...(n.isCrossRepository === true && str(headOwner) ? { headOwner: str(headOwner)! } : {}),
+    ...(str(defaultBranch) ? { defaultBranch: str(defaultBranch)! } : {}),
+    ...(checks ? { checks } : {}),
+    ...(str(n.reviewDecision) ? { reviewDecision: str(n.reviewDecision)! } : {}),
+    ...(str(n.mergeStateStatus) ? { mergeStateStatus: str(n.mergeStateStatus)! } : {}),
+    ...(n.isInMergeQueue === true ? { inMergeQueue: true } : {}),
+    ...(n.autoMergeRequest && typeof n.autoMergeRequest === "object" ? { autoMerge: true } : {}),
+    ...(str(n.mergedAt) ? { mergedAt: str(n.mergedAt)! } : {}),
+    ...(str(mergedBy.login) ? { mergedBy: str(mergedBy.login)! } : {}),
+    ...(str(mergedBy.avatarUrl) ? { mergedByAvatar: str(mergedBy.avatarUrl)! } : {}),
+  }
 }
 
 /**
@@ -216,6 +290,7 @@ export function cardFromNode(ref: ParsedRef, node: unknown, fetchedAt: number): 
     ...(int((n.comments as { totalCount?: unknown } | null)?.totalCount) !== undefined
       ? { comments: int((n.comments as { totalCount?: unknown }).totalCount)! }
       : {}),
+    ...(typename === "PullRequest" ? prFields(n) : {}),
     fetchedAt,
   }
 }
@@ -264,7 +339,8 @@ function conciseError(error: unknown): string {
  *
  * FRESHNESS, in three rules:
  *   • a COMMIT is immutable, so its card is never refetched;
- *   • an issue/PR card older than MUTABLE_TTL_MS is refetched on the next request that names it;
+ *   • an issue/PR card older than MUTABLE_TTL_MS is refetched on the next request that names it, and a
+ *     PR still settling (checks running, mergeability not computed) after only SETTLING_TTL_MS;
  *   • `refresh: true` refetches an issue/PR regardless of age. That is the hover's own revalidation —
  *     the reader already has the cached card on screen, so the request is not on the critical path
  *     and the card simply updates underneath them if anything moved.
@@ -291,7 +367,8 @@ export function createGithubHovercardService(deps: GithubHovercardDeps = {}): Gi
   const isFresh = (ref: ParsedRef, entry: CacheEntry, refresh: boolean): boolean => {
     if (isImmutableRef(ref) && entry.card) return true
     if (refresh) return false
-    return now() - entry.at < MUTABLE_TTL_MS
+    const ttl = entry.card && isGithubCardSettling(entry.card) ? SETTLING_TTL_MS : MUTABLE_TTL_MS
+    return now() - entry.at < ttl
   }
 
   const fetchChunk = async (refs: ParsedRef[]): Promise<void> => {

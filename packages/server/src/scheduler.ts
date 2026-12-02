@@ -32,6 +32,7 @@ import {
   type GithubRunSnapshot,
 } from "./github-review.ts"
 import { isNoisePrActivity } from "./pr-watch-noise.ts"
+import { checkBucket } from "./github-check-states.ts"
 import { failedJobStep, newestWorkflowRun, runAttemptStart, runCommitTarget, runTarget, type RunProbeRun } from "./github-run.ts"
 
 import { githubSignedIn, runFrizzGh } from "./github-credential.ts"
@@ -210,16 +211,9 @@ export function evalRollup(rollup: RollupEntry[]): { done: boolean; ok: boolean 
 
 // The single definition of "this check concluded badly", shared by the pass/fail verdict and by the
 // steer that NAMES the failures — so the wake can never say "CI failed" and then list nothing.
+// The words themselves are `github-check-states.ts`'s, which the hovercard reads too.
 function rollupEntryFailed(conclusion: string | undefined, state: string | undefined): boolean {
-  return (
-    conclusion === "FAILURE" ||
-    conclusion === "TIMED_OUT" ||
-    conclusion === "CANCELLED" ||
-    conclusion === "ACTION_REQUIRED" ||
-    conclusion === "STARTUP_FAILURE" ||
-    state === "FAILURE" ||
-    state === "ERROR"
-  )
+  return checkBucket(conclusion) === "failed" || checkBucket(state) === "failed"
 }
 
 // A check that reached a terminal state without asserting anything — GitHub's own `SKIPPED` (a path
@@ -228,7 +222,7 @@ function rollupEntryFailed(conclusion: string | undefined, state: string | undef
 // be counted as a pass. Both were counted as passes until 2026-09-04, which is half of how "15 checks
 // green" got said about a commit nothing had built (see below).
 function rollupEntrySkipped(conclusion: string | undefined): boolean {
-  return conclusion === "SKIPPED" || conclusion === "STALE"
+  return checkBucket(conclusion) === "skipped"
 }
 
 // WORKFLOWS HELD FOR A MAINTAINER'S APPROVAL, named. `action_required` on a workflow RUN is GitHub's

@@ -208,3 +208,141 @@ test("an unparseable ref is reported missing without costing a query slot", asyn
   assert.equal(calls(), 1)
   assert.equal(bodies[0].includes("not-a-ref"), false)
 })
+
+// ---- pull request status ----
+
+// The rollup's counts as the real API returns them: EVERY state listed, most at zero. Shape read off
+// a live vercel/next.js PR on 2026-12-02 (39 running, 1 failed, 8 skipped, 76 passed).
+const runCounts = (counts: Record<string, number>) =>
+  ["ACTION_REQUIRED", "CANCELLED", "COMPLETED", "FAILURE", "IN_PROGRESS", "NEUTRAL", "PENDING", "QUEUED", "SKIPPED", "STALE", "STARTUP_FAILURE", "SUCCESS", "TIMED_OUT", "WAITING"]
+    .map((state) => ({ state, count: counts[state] ?? 0 }))
+const contextCounts = (counts: Record<string, number>) =>
+  ["EXPECTED", "ERROR", "FAILURE", "PENDING", "SUCCESS"].map((state) => ({ state, count: counts[state] ?? 0 }))
+const rollup = (runs: Record<string, number>, contexts: Record<string, number> = {}) => ({
+  nodes: [{ commit: { statusCheckRollup: { contexts: { checkRunCountsByState: runCounts(runs), statusContextCountsByState: contextCounts(contexts) } } } }],
+})
+
+const prNode = (over: Record<string, unknown>) => ({
+  __typename: "PullRequest", number: 701, title: "resolver: keep optional paths optional", state: "OPEN", isDraft: false,
+  baseRefName: "main", headRefName: "optional-paths", isCrossRepository: false, headRepositoryOwner: { login: "nubjs" },
+  repository: { defaultBranchRef: { name: "main" } }, reviewDecision: null, mergeStateStatus: "CLEAN",
+  isInMergeQueue: false, autoMergeRequest: null, mergedAt: null, mergedBy: null, commits: { nodes: [] }, ...over,
+})
+
+test("a pull request card carries where it merges, its checks, its review and its merge state", () => {
+  const card = cardFromNode(parseRef("nubjs/nub#701")!, prNode({
+    baseRefName: "release/2.x",
+    headRefName: "optional-paths",
+    isCrossRepository: true,
+    headRepositoryOwner: { login: "octocat" },
+    reviewDecision: "CHANGES_REQUESTED",
+    mergeStateStatus: "DIRTY",
+    autoMergeRequest: { enabledAt: "2026-12-01T00:00:00Z" },
+    commits: rollup({ IN_PROGRESS: 39, FAILURE: 1, SKIPPED: 8, SUCCESS: 76, STALE: 3 }, { SUCCESS: 2, ERROR: 1, EXPECTED: 1 }),
+  }), AT)!
+  assert.equal(card.baseRef, "release/2.x")
+  assert.equal(card.defaultBranch, "main", "the default branch rides along so a stacked base can be told apart")
+  assert.equal(card.headRef, "optional-paths")
+  assert.equal(card.headOwner, "octocat", "a fork's head names its owner")
+  // An error counts as failing; a skipped or superseded (STALE) run counts as nothing, as the PR
+  // watcher reads them (github-check-states.ts).
+  assert.deepEqual(card.checks, { total: 120, passing: 78, failing: 2, pending: 40 })
+  assert.equal(card.reviewDecision, "CHANGES_REQUESTED")
+  assert.equal(card.mergeStateStatus, "DIRTY")
+  assert.equal(card.autoMerge, true)
+  assert.equal(card.inMergeQueue, undefined, "false is omitted, not stored")
+})
+
+test("a same-repo pull request has no head owner, and no checks means no checks field", () => {
+  const card = cardFromNode(parseRef("nubjs/nub#701")!, prNode({}), AT)!
+  assert.equal(card.headOwner, undefined, "the head owner is only worth showing for a fork")
+  assert.equal(card.checks, undefined)
+  const noRollup = cardFromNode(parseRef("nubjs/nub#701")!, prNode({ commits: { nodes: [{ commit: { statusCheckRollup: null } }] } }), AT)!
+  assert.equal(noRollup.checks, undefined, "a repo with no CI has no rollup at all")
+  const allZero = cardFromNode(parseRef("nubjs/nub#701")!, prNode({ commits: rollup({}) }), AT)!
+  assert.equal(allZero.checks, undefined, "every count at zero is no CI, not '0/0 checks'")
+})
+
+test("a workflow held for approval is counted, so three green bot checks never read as green CI", () => {
+  const suites = (...conclusions: (string | null)[]) => ({ checkSuites: { nodes: conclusions.map((conclusion) => ({ conclusion })) } })
+  const held = cardFromNode(parseRef("nubjs/nub#701")!, prNode({
+    commits: { nodes: [{ commit: { ...rollup({ SUCCESS: 3 }).nodes[0].commit, ...suites("SUCCESS", "ACTION_REQUIRED", "ACTION_REQUIRED", null) } }] },
+  }), AT)!
+  assert.deepEqual(held.checks, { total: 3, passing: 3, failing: 0, pending: 0, gated: 2 })
+  // Nothing in the rollup at all, because every workflow is held: still a checks field.
+  const onlyHeld = cardFromNode(parseRef("nubjs/nub#701")!, prNode({ commits: { nodes: [{ commit: { statusCheckRollup: null, ...suites("ACTION_REQUIRED") } }] } }), AT)!
+  assert.deepEqual(onlyHeld.checks, { total: 0, passing: 0, failing: 0, pending: 0, gated: 1 })
+})
+
+test("a merged pull request names who merged it", () => {
+  const card = cardFromNode(parseRef("nubjs/nub#690")!, prNode({
+    state: "MERGED",
+    mergedAt: "2026-07-31T10:00:00Z",
+    mergedBy: { login: "colinhacks", avatarUrl: "https://avatars.githubusercontent.com/u/3084745" },
+    mergeStateStatus: "UNKNOWN",
+  }), AT)!
+  assert.equal(card.mergedBy, "colinhacks")
+  assert.equal(card.mergedAt, "2026-07-31T10:00:00Z")
+  assert.equal(card.mergedByAvatar, "https://avatars.githubusercontent.com/u/3084745")
+})
+
+test("an issue never gains pull request fields", () => {
+  const card = cardFromNode(parseRef("nubjs/nub#660")!, { __typename: "Issue", number: 660, title: "t", state: "OPEN", baseRefName: "main" }, AT)!
+  assert.equal(card.baseRef, undefined)
+})
+
+test("the query asks for the branch, review, merge and check fields of a pull request", () => {
+  const { query } = buildRefQuery([parseRef("nubjs/nub#701")!])
+  for (const field of ["baseRefName", "headRefName", "isCrossRepository", "defaultBranchRef", "reviewDecision", "mergeStateStatus", "isInMergeQueue", "autoMergeRequest", "mergedBy", "checkRunCountsByState", "statusContextCountsByState", "checkSuites"]) {
+    assert.ok(query.includes(field), field)
+  }
+})
+
+test("a pull request whose checks are running is re-fetched after 30s; a settled one waits the full TTL", async () => {
+  let clock = AT
+  let calls = 0
+  let response: unknown
+  const service = createGithubHovercardService({
+    getToken: async () => "t",
+    request: (async () => {
+      calls += 1
+      return { ok: true, status: 200, headers: new Headers(), text: async () => JSON.stringify(response) } as unknown as Response
+    }) as unknown as typeof globalThis.fetch,
+    now: () => clock,
+  })
+
+  response = { data: { a0: { target: prNode({ commits: rollup({ IN_PROGRESS: 3, SUCCESS: 5 }) }) } } }
+  await service.preview(["nubjs/nub#701"])
+  clock += 20_000
+  await service.preview(["nubjs/nub#701"])
+  assert.equal(calls, 1, "still inside the settling window")
+  clock += 15_000
+  response = { data: { a0: { target: prNode({ commits: rollup({ SUCCESS: 8 }) }) } } }
+  const settled = await service.preview(["nubjs/nub#701"])
+  assert.equal(calls, 2, "35s after a 'running' answer the next render asks again")
+  assert.deepEqual(settled.cards[0].checks, { total: 8, passing: 8, failing: 0, pending: 0 })
+
+  clock += 4 * 60_000
+  await service.preview(["nubjs/nub#701"])
+  assert.equal(calls, 2, "a settled PR keeps the five-minute TTL")
+  clock += 61_000
+  await service.preview(["nubjs/nub#701"])
+  assert.equal(calls, 3)
+})
+
+test("a mergeability GitHub has not computed yet is re-asked like a running check", async () => {
+  let clock = AT
+  let calls = 0
+  const service = createGithubHovercardService({
+    getToken: async () => "t",
+    request: (async () => {
+      calls += 1
+      return { ok: true, status: 200, headers: new Headers(), text: async () => JSON.stringify({ data: { a0: { target: prNode({ mergeStateStatus: "UNKNOWN" }) } } }) } as unknown as Response
+    }) as unknown as typeof globalThis.fetch,
+    now: () => clock,
+  })
+  await service.preview(["nubjs/nub#701"])
+  clock += 31_000
+  await service.preview(["nubjs/nub#701"])
+  assert.equal(calls, 2)
+})

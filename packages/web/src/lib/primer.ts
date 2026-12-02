@@ -61,6 +61,13 @@ export const PRIMER = {
 
   /** `--fgColor-attention` — checks still running. Already worn by the in-progress spinner. */
   fgAttention: "var(--gh-fg-attention)",
+  /** `--bgColor-attention-muted` — a branch chip whose base is NOT the repo's default branch. */
+  bgAttentionMuted: "var(--gh-bg-attention-muted)",
+
+  /** `--fgColor-accent` / `--bgColor-accent-muted` — github.com's branch-name chip (`.commit-ref`), the
+   *  `base ← head` pair at the top of every pull request. Read off @primer/primitives 2026-12-02. */
+  fgAccent: "var(--gh-fg-accent)",
+  bgAccentMuted: "var(--gh-bg-accent-muted)",
 
   /** `--fgColor-neutral` — a draft PR's glyph. Near-identical to this app's own `--color-muted`
    *  (#8b8f96), so the change is invisible; it is here so one `StateIcon` speaks one palette rather

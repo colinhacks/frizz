@@ -42,6 +42,7 @@ import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
 import { CheckMark } from "./ui/CheckRow.tsx"
+import { phoneRestVerb } from "./PhoneDoneButton.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 
 // THE PHONE'S ⋯ SHEET — everything a thread can do that is not the bottom bar's one verb.
@@ -195,8 +196,10 @@ function ActionsList({ thread, title, setView, startRename, dismiss, onArchived 
       )}
       {/* A RUNNING thread's Done lives here, not in the bottom bar: finishing a turn in flight is a
           decision with a dialog behind it (mockup v2, "Working"). Same button, same confirmation path
-          as the desktop header's check — only the chrome is a row. */}
-      {running && lifecycle.archive && (
+          as the desktop header's check — only the chrome is a row. So does the Done of a rest whose bar
+          offers Snooze in its place (phoneRestVerb, 2026-12-02): filing a thread that is waiting on
+          something to wake it is the deliberate choice, not the bar's one tap. */}
+      {lifecycle.archive && (running || phoneRestVerb(thread) === "snooze") && (
         <StateButton
           thread={thread}
           iconSize={19}

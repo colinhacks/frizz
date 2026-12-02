@@ -98,6 +98,33 @@ export const CodexModel = z.object({
 })
 export type CodexModel = z.infer<typeof CodexModel>
 
+// The repository Frizz's release notes are published in: what the server reads them from, and what a bare
+// `#123` in them links to on the board. Fixed, so no caller of the `changelog` query can name another.
+export const CHANGELOG_REPO = "colinhacks/frizz"
+
+// One published release of Frizz, read from the project's GitHub releases (server/src/changelog.ts).
+// `package` says which of the two npm packages it is: the server, which the Update button installs, or
+// the `npx frizz` command, which only a restart from the terminal replaces. `body` is the release notes
+// as published, Markdown; `summary` is their opening paragraph, when they open with one.
+export const ChangelogEntry = z.object({
+  package: z.enum(["server", "shell"]),
+  version: z.string(),
+  publishedAt: z.string(),
+  url: z.string(),
+  body: z.string(),
+  summary: z.string().optional(),
+})
+export type ChangelogEntry = z.infer<typeof ChangelogEntry>
+
+// Newest first. `fetchedAt` is when GitHub last answered (epoch ms), absent before it ever has; `error`
+// says why the latest look failed, beside whatever the cache still holds.
+export const ChangelogResult = z.object({
+  entries: z.array(ChangelogEntry),
+  fetchedAt: z.number().optional(),
+  error: z.string().optional(),
+})
+export type ChangelogResult = z.infer<typeof ChangelogResult>
+
 // One selectable Claude Code model, as the pinned Claude runtime RESOLVES it (the claudeModels RPC).
 // `alias` is the `claude --model` word Frizz dispatches with and keys every preference on ("opus");
 // `label` is the resolved edition the operator should read in the picker ("Opus 5.5"), derived from
@@ -7716,11 +7743,50 @@ export const GithubRefCard = z.object({
   deletions: z.number().int().nonnegative().optional(),
   changedFiles: z.number().int().nonnegative().optional(),
   comments: z.number().int().nonnegative().optional(),
+  // PULL REQUESTS ONLY, and every one optional: a card from a server that predates them still parses,
+  // and simply draws without the branch line and status row.
+  baseRef: z.string().optional(), // the branch it merges INTO
+  headRef: z.string().optional(),
+  headOwner: z.string().optional(), // set only when the head lives in a fork, so it reads `owner:branch`
+  defaultBranch: z.string().optional(), // the base repo's, so a stacked PR's base can be told apart
+  // The head commit's check rollup, reduced to counts. `pending` is queued + running; a skipped check
+  // counts toward nothing. `gated` is the workflows held for a maintainer's "Approve and run", which
+  // produce no check run and so are in none of the other counts.
+  checks: z
+    .object({
+      total: z.number().int().nonnegative(),
+      passing: z.number().int().nonnegative(),
+      failing: z.number().int().nonnegative(),
+      pending: z.number().int().nonnegative(),
+      gated: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
+  reviewDecision: z.string().optional(), // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED
+  mergeStateStatus: z.string().optional(), // CLEAN | DIRTY | BEHIND | BLOCKED | UNSTABLE | DRAFT | UNKNOWN …
+  inMergeQueue: z.boolean().optional(),
+  autoMerge: z.boolean().optional(),
+  mergedAt: z.string().optional(),
+  mergedBy: z.string().optional(),
+  mergedByAvatar: z.string().optional(),
   // Epoch ms of the fetch this card came from. The CLIENT owns the freshness decision (render the
   // cached card instantly, then revalidate if it is old), so it has to be able to see the age.
   fetchedAt: z.number().int().nonnegative(),
 })
 export type GithubRefCard = z.infer<typeof GithubRefCard>
+
+/**
+ * Whether a card shows a PR whose state is still MOVING: checks queued or running, or a mergeability
+ * GitHub has not finished computing. GitHub computes `mergeStateStatus` lazily, so the first ask after a
+ * push routinely answers UNKNOWN and the next one, seconds later, has the verdict.
+ *
+ * Both caches give such a card a shorter life — the server's TTL and the client's hover revalidation —
+ * because a "3/18 running" served for five minutes is a wrong answer, not a slightly old one. A settled
+ * card keeps the long TTLs: nothing about it changes until someone pushes or reviews.
+ */
+export function isGithubCardSettling(card: GithubRefCard): boolean {
+  if (card.kind !== "pr" || (card.state !== "OPEN" && card.state !== "DRAFT")) return false
+  return (card.checks?.pending ?? 0) > 0 || card.mergeStateStatus === "UNKNOWN"
+}
 
 // ONE request for every reference on the page. The whole point of the batch is that a hover costs no
 // round trip at all: the client asks for a screenful of refs as the prose renders and answers the

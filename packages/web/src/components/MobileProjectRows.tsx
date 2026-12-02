@@ -5,6 +5,7 @@ import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { hasAllProjects } from "../lib/allProjects.ts"
 import { CONSOLE_SCOPE, type PhoneScope } from "../lib/phoneScope.ts"
+import { ASKS_LANDING } from "../lib/phoneTabMemory.ts"
 import { useLongPress, type PressDrag } from "../lib/longPress.ts"
 import { clampToSlots, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
 import { useProjectsReorder } from "../lib/projectsQueries.ts"
@@ -321,6 +322,7 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
     >
       <Link
         to={projectHref(project.slug)}
+        state={counts?.asks ? ASKS_LANDING : undefined}
         onClick={onClick}
         {...(onLongPress || onDrag ? press : {})}
         data-mobile-project-row={project.slug}
@@ -496,6 +498,7 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
     <li>
       <Link
         to={CONSOLE_PATH}
+        state={asks ? ASKS_LANDING : undefined}
         onClick={onClick}
         data-mobile-console-row
         aria-current={current ? "page" : undefined}
