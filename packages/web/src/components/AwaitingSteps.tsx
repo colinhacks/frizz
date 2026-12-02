@@ -15,7 +15,6 @@ import { Check, ChevronsDownUp, ChevronsUpDown } from "lucide-react"
 import type { AwaitingStep, HumanTodo } from "@frizz/shared"
 import { useRestingCardCarriesSteps, useThreadHumanTodos } from "../hooks.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
-import { draftKey, mergeIntoDraft, useDraft, useProjectDir, useThreadSessionId } from "../lib/drafts.ts"
 import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import { sameStep, tickHumanTodo, useHumanTodos, useStepsAnswer, type StepsReply } from "../lib/stepsAnswer.ts"
@@ -243,9 +242,8 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
   children: (onTicked: (event: MouseEvent<HTMLButtonElement>) => void) => ReactNode
 }) {
   const { staged } = useStepsAnswer(thread)
-  const sendScope = useContext(SendScopeContext)
   const promptBoxSends = usePromptBoxSends()
-  const sendAlone = useSendAlone(thread, onReplied, onReplyFailed)
+  const send = useStepsSend(thread, onReplied, onReplyFailed)
   const frame = useRef<HTMLDivElement>(null)
 
   // ENTER ON A TICKED BOX IS THE SURFACE'S SEND, as on a ticked option. Enter on an open box keeps the
@@ -257,7 +255,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
     if (target.closest("button[role=checkbox]")?.getAttribute("aria-checked") === "false") return
     event.preventDefault()
     event.stopPropagation()
-    if (!sendScope?.composer.run()) sendAlone()
+    send()
   }
   // A mouse tick parks focus on the list, so Enter sends right after it. Not when the box already holds
   // focus (a keyboard tick keeps its ring), and not out of a text box: a caret there is the human writing
@@ -271,7 +269,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
       <div ref={frame} data-awaiting-steps tabIndex={-1} onKeyDown={onKeyDown} className={`${LIST_FRAME} outline-none`}>
         {children(onTicked)}
       </div>
-      {!promptBoxSends && <SendBar staged={staged} send={sendAlone} />}
+      {!promptBoxSends && <SendBar staged={staged} send={send} />}
     </>
   )
 }
@@ -280,7 +278,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
 // short of the sheet's edges: this is the sheet's own submit, the one its Snooze has.
 function StepsSend({ thread }: { thread: TodoThread }) {
   const { staged } = useStepsAnswer(thread)
-  const send = useSendAlone(thread)
+  const send = useStepsSend(thread)
   return (
     <button
       type="button"
@@ -311,34 +309,35 @@ function SendBar({ staged, send }: { staged: boolean; send: () => void }) {
   )
 }
 
-/** The report with no registered prompt box to carry it. `useStepsAnswer` stops staging it the moment the
- *  send commits, which is what stops a second click sending twice.
- *
- *  THE THREAD'S DRAFT RIDES UNDER IT, as the desktop prompt box's words do (ThreadComposerBox `send`). The
- *  phone bar is that surface's prompt box but registers no send (lib/sendScope.tsx), so this is the list's
- *  Send there, and it used to send the report alone: a screenshot attached in the bar, or a line typed
- *  there, stayed behind while the "Done" went out (2026-12-02, a phone ticking a step with the requested
- *  screenshot already attached). The draft is read from the bar's own key, cleared when the send commits,
- *  and given back on a failure without clobbering anything typed since. */
+/** EVERY SEND OF THE LIST: the Enter on a ticked box, the card's Send, the phone sheet's Send. Through the
+ *  surface's prompt box whenever one is mounted (lib/sendScope `reply`), so the ticks and whatever is in
+ *  the box leave as one reply, built in one place (ThreadComposerBox `send`), on the desktop and the phone
+ *  bar alike. Until 2026-12-02 the phone's list sent a reply of its own, and a screenshot attached in the
+ *  bar for the step that asked for it stayed behind while the "Done" went out. */
+function useStepsSend(thread: TodoThread, onReplied?: () => void, onReplyFailed?: () => void): () => void {
+  const reply = useContext(SendScopeContext)?.reply
+  const sendAlone = useSendAlone(thread, onReplied, onReplyFailed)
+  return () => {
+    if (!reply?.run()) sendAlone()
+  }
+}
+
+/** The report on its own, with no prompt box to carry it. `useStepsAnswer` stops staging it the moment the
+ *  send commits, which is what stops a second click sending twice. */
 function useSendAlone(thread: TodoThread, onReplied?: () => void, onReplyFailed?: () => void): () => void {
   const { take } = useStepsAnswer(thread)
   const followUp = useEagerFollowUp(thread.id)
-  const key = draftKey.followUp(useProjectDir(), thread.id, useThreadSessionId(thread.id))
-  const [draft, , clearDraft] = useDraft(key)
   return () => {
     const report = take()
     if (!report) return
-    const note = draft.trim()
-    followUp.submit(report.compose(note), {
+    followUp.submit(report.compose(""), {
       todos: report.todos,
       onOptimistic: () => {
-        if (note) clearDraft()
         report.onOptimistic()
         onReplied?.()
       },
       onSuccess: report.onSuccess,
       onRollback: () => {
-        mergeIntoDraft(key, note)
         report.onRollback()
         onReplyFailed?.()
       },
