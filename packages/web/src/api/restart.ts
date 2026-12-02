@@ -1,4 +1,5 @@
 import type { BootView } from "@frizz/shared"
+import { evictExpiredRemoteSession } from "./signOut.ts"
 
 export interface RestartFrizzResult {
   protocol: 1
@@ -340,6 +341,10 @@ export function isDevFrizzBuild(status: FrizzSupervisorStatus | null): boolean {
 export async function getFrizzSupervisorStatus(fetcher: typeof fetch = fetch): Promise<FrizzSupervisorStatus | null> {
   try {
     const response = await fetcher("/_frizz/control/status", { headers: { "cache-control": "no-store" } })
+    if (response.status === 401) {
+      evictExpiredRemoteSession()
+      return null
+    }
     if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return null
     const status = await response.json() as Partial<FrizzSupervisorStatus>
     return status.protocol === 1 && (status.state === "ready" || status.state === "restarting" || status.state === "failed") ? status as FrizzSupervisorStatus : null
