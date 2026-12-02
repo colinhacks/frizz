@@ -18,11 +18,13 @@ export interface Prefs {
   // longest-waiting item first so the human cycles through everything; LIFO surfaces the most recently
   // active first. See groups.ts orderQueue.
   queueOrder: QueueDirection
-  // The fullscreen rail's "Edited files" group folded to its heading (maintainer 2026-09-03: "make
-  // Edited Files collapsible"). Open by default — the list is the rail's one non-wait group and the
-  // reason the page has a rail at all — and remembered here rather than in the store because a
-  // 22-file list a human folded once should stay folded on the next thread and the next reload.
+  // The fullscreen rail's collapsible file groups — each folds independently so opening Scratch files
+  // never expands a 500-file Changes tree above it (maintainer 2026-12-01). Open by default, and
+  // remembered here rather than in the store because a long list folded once stays folded across
+  // threads and reloads.
   railFilesCollapsed: boolean
+  railChangesCollapsed: boolean
+  railScratchCollapsed: boolean
   // The prompt box's on-device dictation microphone (lib/dictation.ts). On by default; off for an
   // operator who dictates with a system-wide tool and does not want a second microphone in the box
   // (maintainer 2026-10-10, using Wispr Flow).
@@ -71,6 +73,8 @@ export function parseStoredPrefs(raw: string | null): Prefs {
     snoozePreset: DEFAULT_SNOOZE_PRESET,
     queueOrder: "fifo",
     railFilesCollapsed: false,
+    railChangesCollapsed: false,
+    railScratchCollapsed: false,
     dictation: true,
     wrapCode: true,
     mcpIgnored: {},
@@ -86,6 +90,8 @@ export function parseStoredPrefs(raw: string | null): Prefs {
       snoozePreset: isSnoozePreset(stored.snoozePreset) ? stored.snoozePreset : fallback.snoozePreset,
       queueOrder: coerceQueueOrder(stored.queueOrder, fallback.queueOrder),
       railFilesCollapsed: typeof stored.railFilesCollapsed === "boolean" ? stored.railFilesCollapsed : fallback.railFilesCollapsed,
+      railChangesCollapsed: typeof stored.railChangesCollapsed === "boolean" ? stored.railChangesCollapsed : fallback.railChangesCollapsed,
+      railScratchCollapsed: typeof stored.railScratchCollapsed === "boolean" ? stored.railScratchCollapsed : fallback.railScratchCollapsed,
       dictation: typeof stored.dictation === "boolean" ? stored.dictation : fallback.dictation,
       wrapCode: typeof stored.wrapCode === "boolean" ? stored.wrapCode : fallback.wrapCode,
       mcpIgnored: stringRecord(stored.mcpIgnored),

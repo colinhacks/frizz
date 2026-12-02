@@ -1,5 +1,5 @@
 import { ExternalLink, File, FileDiff, FileMinus, FilePlus, FileText, Folder } from "lucide-react"
-import { useEffect, useMemo, useRef } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { isDirectSubAgent, type EditedFile, type ScratchFiles, type ThreadLinkView, type ThreadView, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
@@ -277,6 +277,28 @@ function useEditedFilesRefresh(slug: string, loaded: boolean, changeKey: string 
   }, [client, slug, loaded, changeKey, turnLive])
 }
 
+// Toggle one registered checkout's fold without moving any sibling checkout on the same thread.
+// When only one checkout is listed (or all checkouts end up in the same state), persist the choice to
+// `railChangesCollapsed` so folding a large worktree holds across threads and reloads.
+export function toggleChangesFold(
+  roots: readonly string[],
+  targetRoot: string,
+  overrides: Readonly<Record<string, boolean>>,
+  defaultCollapsed: boolean,
+): { overrides: Record<string, boolean>; nextDefault: boolean | undefined } {
+  const current = (root: string) => overrides[root] ?? defaultCollapsed
+  const next = !current(targetRoot)
+  if (roots.length <= 1) {
+    const cleaned = { ...overrides }
+    delete cleaned[targetRoot]
+    return { overrides: cleaned, nextDefault: next }
+  }
+  const nextOverrides: Record<string, boolean> = {}
+  for (const root of roots) nextOverrides[root] = root === targetRoot ? next : current(root)
+  const allMatch = roots.every((root) => nextOverrides[root] === next)
+  return { overrides: nextOverrides, nextDefault: allMatch ? next : undefined }
+}
+
 export function FocusRail({ thread, centred = false }: { thread: ThreadView; centred?: boolean }) {
   const now = useNowMs()
   // Shared with ChatView's own subscription (same key), so this adds no request and no poll.
@@ -306,11 +328,21 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
   // RESTED child is one whose own run ended while sub-agents it dispatched are still working (the server
   // emits it only while that fan-out runs, tailer anchorRoots), so it stands for its branch here.
   const agents = unresolved.filter(isDirectSubAgent)
-  const { railFilesCollapsed } = useSnapshot(prefs)
-  // The card's order — most-alive first — then the files, which are not a wait at all. The files are
-  // also the one group that FOLDS (maintainer 2026-09-03): a worker that touched 22 files fills the
-  // rail with them, and the wait rows above are what the reader came for. The fold is a saved view
-  // preference (lib/prefs.ts), so it holds across threads and reloads.
+  const { railFilesCollapsed, railChangesCollapsed, railScratchCollapsed } = useSnapshot(prefs)
+  const [changesOverrides, setChangesOverrides] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    setChangesOverrides({})
+  }, [thread.id])
+  const changeRoots = changes.map((c) => c.root)
+  const toggleChanges = (root: string) => {
+    const result = toggleChangesFold(changeRoots, root, changesOverrides, railChangesCollapsed)
+    setChangesOverrides(result.overrides)
+    if (result.nextDefault !== undefined) prefs.railChangesCollapsed = result.nextDefault
+  }
+  // The card's order — most-alive first — then the files, which are not a wait at all. The file groups
+  // are what FOLD (maintainer 2026-09-03): a worker that touched 22 files fills the rail with them, and
+  // the wait rows above are what the reader came for. Each group folds independently (maintainer
+  // 2026-12-01), backed by saved view preferences (lib/prefs.ts) so folds hold across reloads.
   const groups: WaitGroup[] = [
     { head: "Sub-agents", rows: agents.map((a) => <AgentRow key={a.id ?? a.label} agent={a} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, a)} />) },
     // Beside the sub-agents they resemble, as the counts over a prompt box order them (lib/queueOpsCounts).
@@ -324,15 +356,15 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
     // Saved references, not waits, so they follow every live row. Ahead of the edited files, though:
     // the worker chose these for the human to keep at hand, and the tree can run to dozens of rows.
     { head: "Files and links", rows: (thread.links ?? []).map((l) => <SavedLinkRow key={l.id} link={l} />) },
-    // One group per checkout the thread registered (frizzctl worktree), read off git. They share the
-    // edited files' fold: both are the thread's files, and a reader who folds one wants the rail for its waits.
+    // One group per checkout the thread registered (frizzctl worktree), read off git. Each checkout
+    // folds on its own so opening Scratch files or another checkout never expands a 500-file diff.
     ...changes.map((c, i) => ({
       head: changeHeads[i],
       title: c.base ? `${tildePath(c.root, homeDir)}\nCompared with ${c.base}` : tildePath(c.root, homeDir),
       rows: [<ChangesTree key={c.root} changes={c} />],
       count: c.files.length,
-      collapsed: railFilesCollapsed,
-      onToggle: () => (prefs.railFilesCollapsed = !prefs.railFilesCollapsed),
+      collapsed: changesOverrides[c.root] ?? railChangesCollapsed,
+      onToggle: () => toggleChanges(c.root),
     })),
     {
       head: "Edited files",
@@ -349,8 +381,8 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
       title: scratch ? tildePath(scratch.root, homeDir) : undefined,
       rows: scratch ? [<ScratchTree key="scratch" scratch={scratch} />] : [],
       count: scratch?.files.length ?? 0,
-      collapsed: railFilesCollapsed,
-      onToggle: () => (prefs.railFilesCollapsed = !prefs.railFilesCollapsed),
+      collapsed: railScratchCollapsed,
+      onToggle: () => (prefs.railScratchCollapsed = !prefs.railScratchCollapsed),
     },
   ].filter((g) => g.rows.length > 0)
   return (
