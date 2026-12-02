@@ -153,13 +153,20 @@ export function useBackDismiss(onDismissed: () => void): (then?: () => void) => 
     }
   }, [finish])
 
+  // ONE BACK PER LAYER. A second dismissal before the first Back has landed (a sheet whose send was
+  // accepted and whose request then left the list, in one breath) asked for a second Back, which popped
+  // the entry UNDER this layer: on a phone that closed the thread, and on a page with nothing under it,
+  // left the app (2026-12-02, the phone's approval sheet). The pending one finishes them both.
+  const backingRef = useRef(false)
   return useCallback((then?: () => void) => {
     if (doneRef.current) return
-    thenRef.current = then ?? null
+    if (then) thenRef.current = then
+    if (backingRef.current) return
     if (currentToken() !== tokenRef.current) {
       finish()
       return
     }
+    backingRef.current = true
     history.back()
     fallbackRef.current = setTimeout(finish, 400)
   }, [finish])
