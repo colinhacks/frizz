@@ -270,9 +270,9 @@ function currentSearch(): string {
  * and writing to it behind its back leaves react-router rendering the previous match — the drawer
  * would open with the address bar agreeing and the page not.
  *
- * Back/forward needs no listener any more either. The router owns popstate and re-renders the match,
- * which drives `useRouteToStore`, which calls `applyPath` — the same function the old popstate
- * handler called, reached the same way every other navigation reaches it.
+ * Back/forward needs no popstate listener of its own. The router owns popstate and re-renders the match,
+ * which drives `useRouteToStore`, which calls `applyLocation`, reached the same way every other
+ * navigation reaches it. The one pop no render shows is the router's to report (poppedTo above).
  */
 // The app's navigator lives in lib/navigation.ts, which imports nothing, so the store can reach it too.
 export { registerNavigate, spaNavigate, type SpaNavigateOptions } from "./navigation.ts"
