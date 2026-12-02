@@ -88,6 +88,17 @@ window.fetch = async (input, init) => {
       headers: { "content-type": "application/json" },
     })
   }
+  // The release notes the popover quotes under the offered version (lib/changelog.ts pendingSummaries):
+  // 0.5.0 and 0.4.3 are newer than the running 0.4.2, and 0.4.2 is installed. ?nonews answers none.
+  if (/^\/_frizz\/(?:[\w-]+\/)?rpc\/changelog$/.test(url.pathname)) {
+    const entry = (version: string, summary: string) => ({ package: "server", version, publishedAt: "2026-12-01T00:00:00Z", url: "", body: summary, summary })
+    const entries = params.has("nonews") ? [] : [
+      entry("0.5.0", "Threads open in a pane beside the queue, and the update button names the version it installs."),
+      entry("0.4.3", "Fixes a toast that stayed on screen after its thread was archived."),
+      entry("0.4.2", "Installed already."),
+    ]
+    return new Response(JSON.stringify({ result: { entries, fetchedAt: Date.now() } }), { headers: { "content-type": "application/json" } })
+  }
   if (url.pathname === "/_frizz/control/update-restart") {
     const requests = Number(window.sessionStorage.getItem("restartFixtureRequests") ?? "0") + 1
     window.sessionStorage.setItem("restartFixtureRequests", String(requests))
