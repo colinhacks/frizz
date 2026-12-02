@@ -1,6 +1,7 @@
 import { isGithubCardSettling, type GithubRefCard, type GithubRefPreviewResult } from "@frizz/shared"
 import { defaultGetToken } from "./github-review.ts"
 import { rejectFrizzGithubToken } from "./github-credential.ts"
+import { checkBucket } from "./github-check-states.ts"
 
 // Hovercard data for the GitHub references the web client autolinks into rendered prose — `#123`,
 // `owner/repo#123`, a bare commit hash (web/lib/githubAutolink.ts mints those anchors).
@@ -161,11 +162,11 @@ function labelsOf(v: unknown): { name: string; color: string }[] {
 
 // The rollup's per-state counts, folded into what the card draws. `contexts(first: 1)` is only there
 // because a connection needs a bound: the counts cover every context, so no node is ever paged in.
-// The buckets follow github.com's merge box: a cancelled, timed-out or action-required run is a
-// failure there, a skipped or neutral one counts as passing, and STALE (superseded) counts as neither.
-const CHECK_PASSING = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"])
-const CHECK_FAILING = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED"])
-const CHECK_PENDING = new Set(["PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"])
+// What each state counts as is `github-check-states.ts`'s, the same table the PR watcher reads, so the
+// card cannot say "8/8 checks" over a rollup the watcher calls no CI. A skipped or stale check counts
+// toward nothing, and a state outside the table counts as running, as the watcher reads an entry it
+// cannot classify: never quietly green.
+const CARD_BUCKET = { passed: "passing", failed: "failing", running: "pending" } as const
 
 export function checksFrom(pr: Record<string, unknown>): GithubRefCard["checks"] {
   const nodes = (pr.commits as { nodes?: unknown } | null)?.nodes
@@ -179,8 +180,9 @@ export function checksFrom(pr: Record<string, unknown>): GithubRefCard["checks"]
       const state = str((entry as { state?: unknown })?.state)
       const count = int((entry as { count?: unknown })?.count) ?? 0
       if (!state || count === 0) continue
-      const bucket = CHECK_PASSING.has(state) ? "passing" : CHECK_FAILING.has(state) ? "failing" : CHECK_PENDING.has(state) ? "pending" : null
-      if (!bucket) continue
+      const kind = checkBucket(state) ?? "running"
+      if (kind === "skipped") continue
+      const bucket = CARD_BUCKET[kind]
       checks[bucket] += count
       checks.total += count
     }

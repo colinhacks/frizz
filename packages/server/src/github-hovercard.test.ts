@@ -244,9 +244,9 @@ test("a pull request card carries where it merges, its checks, its review and it
   assert.equal(card.defaultBranch, "main", "the default branch rides along so a stacked base can be told apart")
   assert.equal(card.headRef, "optional-paths")
   assert.equal(card.headOwner, "octocat", "a fork's head names its owner")
-  // Skipped counts as passing and an error as failing, as github.com's merge box counts them; a
-  // superseded (STALE) run counts as neither.
-  assert.deepEqual(card.checks, { total: 128, passing: 86, failing: 2, pending: 40 })
+  // An error counts as failing; a skipped or superseded (STALE) run counts as nothing, as the PR
+  // watcher reads them (github-check-states.ts).
+  assert.deepEqual(card.checks, { total: 120, passing: 78, failing: 2, pending: 40 })
   assert.equal(card.reviewDecision, "CHANGES_REQUESTED")
   assert.equal(card.mergeStateStatus, "DIRTY")
   assert.equal(card.autoMerge, true)
