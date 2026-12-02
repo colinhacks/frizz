@@ -286,7 +286,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // predicate is restSnoozeSlot, which the phone's bottom bar reads too (colinhacks/frizz#162): the card
   // adds only its own exclusion, the fence handed in.
   const slotRule = cardSource.slice(cardSource.indexOf("export function restSnoozeSlot("), cardSource.indexOf("export function offersRestSnooze("))
-  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| carriesOwedSteps\(thread\) \|\| !showsRestingCard\(thread\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
+  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| carriesOwedSteps\(thread\) \|\| !restingCardWins\(thread, false\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
   assert.match(slotRule, /return thread\.waitStatus === "watching" \? "parked" : "snooze"/)
   assert.match(code, /const slot = fence === undefined \? restSnoozeSlot\(thread\) : null/)
   assert.match(code, /const parkedByWorker = slot === "parked"/)

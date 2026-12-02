@@ -5,7 +5,6 @@ import { markDoneAndAdvance, snoozeUntilActivityAndAdvance } from "../lib/mobile
 import { completionHoldCanSnooze, threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { owesSteps } from "../lib/stepsAnswer.ts"
 import { offersRestSnooze } from "./AwaitingBackgroundCard.tsx"
-import { futureSnoozedUntil } from "../groups.ts"
 import { CompletionHoldBody } from "./CompletionHoldBody.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 
@@ -123,10 +122,8 @@ export function phoneRestVerb(thread: ThreadView): "done" | "snooze" | null {
   // Not while the thread owes steps: the list is ticked to say "I did this", and a check beside it would
   // mean "archive the thread"; on a phone the two read as one.
   if (!threadLifecycleAvailability(thread).archive || turnRunning || owesSteps(thread)) return null
-  // A thread already snoozed on the clock is parked: its snooze holds the slot and the resting card is not
-  // drawn, so the bar does not offer a second Snooze that would swap that time for "until activity". The ⋯
-  // sheet's Snooze row shows the wake time and changes it.
-  if (futureSnoozedUntil(thread) !== undefined) return "done"
+  // A thread snoozed on the clock gets Done too: the snooze card holds the slot, so the card's rule offers no
+  // Snooze (restSnoozeSlot), and the ⋯ sheet's Snooze row changes the wake time.
   return offersRestSnooze(thread) ? "snooze" : "done"
 }
 
