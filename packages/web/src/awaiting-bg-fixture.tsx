@@ -109,6 +109,10 @@ const thread = {
   // `turn-idle` — the state showsRestingCard actually gates on. A plain "idle" renders the queue card
   // with NO resting card at all, which is what this fixture exists to show.
   runtime: "turn-idle",
+  // The server's reading of whether anything but a person can end a park (board.wakesOnItsOwn): true for
+  // every shape here with live work, which is what offers "Until activity" in the phone's ⋯ snooze sheet.
+  // A steps rest waits on the reader alone.
+  wakesOnItsOwn: !wantSteps,
   sessionId: "aaaaaaaa-bbbb-cccc-dddd-000000000001",
   unread: false,
   archived: false,
@@ -314,11 +318,16 @@ window.fetch = async (input, init) => {
   return originalFetch(input, init)
 }
 
+// ?phone=1 — THE PHONE'S THREAD PAGE: the thread mounted as the drawer mounts it, with an `onClose`, which
+// is what turns on the phone chrome below the phone breakpoint (ChatView's `phone`). Open it at a phone
+// viewport with touch, as the phone e2e tests do, to see the bottom bar's Snooze beside Done.
+const wantPhone = params.get("phone") === "1"
+
 function Fixture() {
   // A <main>, as the pane's column is: the panels that open off the prompt box take it as their boundary.
   return (
     <main className="mx-auto flex h-screen w-[760px] max-w-full flex-col border-x border-border bg-bg text-sm text-fg">
-      <ThreadView slug={SLUG} />
+      <ThreadView slug={SLUG} onClose={wantPhone ? () => {} : undefined} />
     </main>
   )
 }

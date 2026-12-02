@@ -12,6 +12,7 @@ import { setPinned } from "../lib/optimisticPin.ts"
 import { prefs } from "../lib/prefs.ts"
 import {
   SNOOZE_PRESETS,
+  activitySnoozeRow,
   formatSnoozeWake,
   localDateTimeInputValue,
   parseLocalSnooze,
@@ -253,6 +254,21 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
     prefs.snoozePreset = preset
     void apply(snoozePresetInstant(preset))
   }
+  // "UNTIL ACTIVITY", under the clock times as the desktop's alarm-clock menu has it (SnoozeMenu,
+  // lib/snooze activitySnoozeRow): the park with no clock, the resting card's own event-snooze. The phone
+  // has no hover to carry the desktop's tooltip, so a greyed row says why in its value instead.
+  const activity = activitySnoozeRow(thread)
+  const [activityBusy, setActivityBusy] = useState(false)
+  const snoozeUntilActivity = async () => {
+    setActivityBusy(true)
+    try {
+      await rpc.snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
+      dismiss(() => showToast("Snoozed until activity"))
+    } catch (error) {
+      showToast((error instanceof Error ? error.message : "Snooze failed").slice(0, 100))
+      setActivityBusy(false)
+    }
+  }
   return (
     <div data-thread-actions-snooze>
       <SheetPageTitle back={back}>Snooze</SheetPageTitle>
@@ -269,6 +285,15 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
           onClick={() => pick(preset.value)}
         />
       ))}
+      <ActionRow
+        data="snooze-activity"
+        disabled={busy || activityBusy || !activity.enabled}
+        icon={<AlarmClock size={19} />}
+        label="Until activity"
+        value={activity.enabled ? undefined : activity.reason}
+        trailing={<span className="w-[18px]" />}
+        onClick={() => void snoozeUntilActivity()}
+      />
       <div className="my-1 h-px bg-border" />
       <ActionRow data="snooze-custom" disabled={busy} icon={<Pencil size={19} />} label="Custom time & prompt…" chevron onClick={custom} />
       {snoozedUntil && <ActionRow data="snooze-wake" disabled={busy} icon={<RotateCcw size={19} />} label="Wake now" onClick={() => void apply(null)} />}

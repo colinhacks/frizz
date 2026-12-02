@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Check, Loader2 } from "lucide-react"
+import { Check, Hourglass, Loader2 } from "lucide-react"
 import type { CompletionHold, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
@@ -108,5 +108,45 @@ export function PhoneDoneButton({ thread, compact }: { thread: ThreadView; compa
         <CompletionHoldBody hold={hold?.hold} phone />
       </Dialog>
     </>
+  )
+}
+
+// The phone thread bar's Snooze: the resting awaiting card's own event-snooze, "until new activity"
+// (AwaitingBackgroundCard), carried by the bar beside Done on a phone instead of by the card. In the card
+// it sat mid-transcript, scrolled away with it, and left the bar under it offering only Done. The bar
+// draws it exactly where the card would (offersRestSnooze), and only in the resting row: once the field
+// opens the bar is a prompt, and its toolbar keeps the one verb.
+//
+// It leaves the thread as Done does (lib/mobileTriage leaveFiledThread), and as the desktop's Snooze
+// leaves the drawer: both take the thread off the reader's plate. The secondary chrome of the bar's round
+// + (outlined, panel fill), so Done stays the one solid verb in the row.
+export function PhoneSnoozeButton({ thread }: { thread: ThreadView }) {
+  const [pending, setPending] = useState(false)
+  async function snooze() {
+    setPending(true)
+    try {
+      await rpc.snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
+      leaveFiledThread(thread.id)
+      showToast("Snoozed until activity")
+    } catch (error) {
+      showToast(`Couldn’t snooze: ${(error instanceof Error ? error.message : String(error)).slice(0, 80)}`)
+      setPending(false)
+    }
+  }
+  return (
+    <button
+      type="button"
+      data-phone-snooze
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => void snooze()}
+      disabled={pending}
+      aria-label="Snooze until new activity"
+      className="flex h-[42px] shrink-0 items-center justify-center gap-1 rounded-full border border-border-strong bg-panel pl-[12px] pr-[15px] text-[15px] font-semibold text-fg active:bg-hover disabled:opacity-45"
+    >
+      {pending
+        ? <Loader2 aria-hidden size={16} className="animate-spin" />
+        : <Hourglass aria-hidden size={16} strokeWidth={2.2} />}
+      Snooze
+    </button>
   )
 }

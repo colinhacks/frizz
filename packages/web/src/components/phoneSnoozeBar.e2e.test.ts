@@ -1,0 +1,134 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+
+// Opt-in, like every other e2e here: start `vite` in packages/web and point this at its origin (or run
+// `nub run test:e2e`, which does both).
+//   cd packages/web && nubx vite --port 5287 --strictPort --host 127.0.0.1 &
+//   FRIZZ_PHONE_SNOOZE_BAR_E2E_URL=http://127.0.0.1:5287 nub --test src/components/phoneSnoozeBar.e2e.test.ts
+const baseUrl = process.env.FRIZZ_PHONE_SNOOZE_BAR_E2E_URL
+
+// THE RESTING CARD'S SNOOZE, ON A PHONE (PhoneSnoozeButton): the bottom bar carries it beside Done and
+// the card carries none, as the done card carries no Mark as done there. Pinned in a real browser against
+// the real thread view (awaiting-bg-fixture.html?phone=1), its own bottom bar included; only the RPC
+// answers are stubbed, in the fixture:
+//
+//   1. On a phone the bar reads [+] [Reply…] [Snooze] [Done], fits a 360px screen, and the card has no
+//      Snooze. Tapping it sends the card's own event-snooze for this thread's session.
+//   2. The Snooze is the resting row's alone: focusing the field turns the bar into a prompt without it.
+//   3. It is offered exactly where the card would offer it: not on a worker's own `watching` park (the
+//      card states that park instead), not on a steps rest, and wherever the desktop prompt box draws (a
+//      desktop, or /full at a phone's width) the card keeps its button.
+//   4. The ⋯ sheet's Snooze offers "Until activity" under the clock times, as the desktop's menu does.
+
+type Sent = { rpc: string; body: { slug?: string; sessionId?: string } }
+
+test("a phone snoozes a resting thread from its bottom bar", {
+  skip: !baseUrl,
+  timeout: 120_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("404")) errors.push(m.text()) })
+  page.on("pageerror", (e) => errors.push(String(e)))
+  const phone = (width: number) => page.setViewport({ width, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+  const open = async (query: string) => {
+    await page.goto(`${baseUrl}/awaiting-bg-fixture.html?${query}`, { waitUntil: "networkidle0" })
+    await page.waitForSelector("[data-awaiting-background]")
+    await page.evaluate(() => {
+      const w = window as unknown as { __sent: Sent[] }
+      w.__sent = []
+      window.addEventListener("fixture-rpc", (e) => w.__sent.push((e as CustomEvent<Sent>).detail))
+    })
+  }
+  const sent = () => page.evaluate(() => (window as unknown as { __sent: Sent[] }).__sent)
+  const present = (selector: string) => page.$(selector).then((handle) => handle !== null)
+  // A sheet slides up as it opens, so a row is tapped once it has stopped moving.
+  const tapSettled = async (selector: string) => {
+    await page.waitForSelector(selector)
+    await page.waitForFunction((s) => {
+      const el = document.querySelector(s) as HTMLElement & { __y?: number }
+      const y = el.getBoundingClientRect().top
+      const still = el.__y === y
+      el.__y = y
+      return still
+    }, { polling: 100 }, selector)
+    await page.tap(selector)
+  }
+
+  try {
+    // ---- 1. the bar carries the Snooze, the card does not, and a tap sends it ----
+    for (const width of [390, 360]) {
+      await phone(width)
+      await open("watch=one&phone=1")
+      await page.waitForSelector("[data-phone-snooze]")
+      assert.equal(await present("[data-awaiting-snooze]"), false, `at ${width}px the card draws no Snooze of its own`)
+      const row = await page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+        const snooze = box("[data-phone-snooze]")
+        const done = box("[data-phone-done]")
+        const field = box("[data-phone-composer] textarea")
+        return {
+          order: snooze.left > field.right && done.left > snooze.right,
+          sameRow: Math.abs(snooze.top - done.top) < 1,
+          height: snooze.height,
+          field: field.width,
+          overflow: document.documentElement.scrollWidth - innerWidth,
+        }
+      })
+      assert.ok(row.order, `at ${width}px the Snooze sits between the reply field and Done`)
+      assert.ok(row.sameRow, `at ${width}px the Snooze and Done share one row`)
+      assert.equal(row.height, 42, "the Snooze is the bar's 42px, Done's height")
+      assert.ok(row.field >= 60, `at ${width}px the reply field keeps room to read (${row.field}px)`)
+      assert.equal(row.overflow, 0, `at ${width}px nothing runs past the screen`)
+    }
+    await page.tap("[data-phone-snooze]")
+    await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "snoozeAwaitingBackground"))
+    const snoozed = (await sent()).find((s) => s.rpc === "snoozeAwaitingBackground")!
+    assert.equal(snoozed.body.slug, "awaiting-bg-demo", "the bar snoozes this thread")
+    assert.equal(snoozed.body.sessionId, "aaaaaaaa-bbbb-cccc-dddd-000000000001", "bound to the rest's session, as the card's button is")
+
+    // ---- 2. the open field is a prompt, without the Snooze ----
+    await phone(390)
+    await open("watch=one&phone=1")
+    await page.waitForSelector("[data-phone-snooze]")
+    await page.focus("[data-phone-composer] textarea")
+    await page.waitForSelector("[data-phone-composer-open]")
+    assert.equal(await present("[data-phone-snooze]"), false, "the open field's toolbar keeps the one verb")
+    assert.equal(await present("[data-phone-done]"), true, "and that verb is still Done")
+
+    // ---- 3. offered exactly where the card would offer it ----
+    await open("watching=1&phone=1")
+    await page.waitForSelector("[data-awaiting-parked]")
+    assert.equal(await present("[data-phone-snooze]"), false, "a worker's own park is not offered again")
+    await open("steps=1&phone=1")
+    await page.waitForSelector("[data-awaiting-steps]")
+    assert.equal(await present("[data-phone-snooze]"), false, "a steps rest waits on the reader, so it offers no snooze")
+    await page.setViewport({ width: 900, height: 800, deviceScaleFactor: 1 })
+    await open("watch=one")
+    await page.waitForSelector("[data-awaiting-snooze]")
+    assert.equal(await present("[data-phone-snooze]"), false, "a desktop keeps the Snooze on the card")
+    // A page that keeps the desktop prompt box at a phone's width (/full) has no bar to carry it, so the
+    // card keeps its own: the card follows the phone PAGE, not the viewport.
+    await phone(390)
+    await open("watch=one")
+    await page.waitForSelector("[data-awaiting-snooze]")
+    assert.equal(await present("[data-phone-snooze]"), false, "a narrow page with the desktop prompt box keeps the card's Snooze")
+
+    // ---- 4. the ⋯ sheet's Snooze offers "Until activity" ----
+    await phone(390)
+    await open("watch=one&phone=1")
+    await page.tap("[data-mobile-thread-more]")
+    await tapSettled("[data-thread-action='snooze']")
+    await page.waitForSelector("[data-thread-action='snooze-activity']")
+    assert.equal(await page.$eval("[data-thread-action='snooze-activity']", (b) => (b as HTMLButtonElement).disabled), false, "a thread with its own work out can be parked until activity")
+    await tapSettled("[data-thread-action='snooze-activity']")
+    await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "snoozeAwaitingBackground"))
+    await page.waitForFunction(() => !document.querySelector("[data-thread-action='snooze-activity']"))
+
+    assert.deepEqual(errors, [], "no page errors")
+  } finally {
+    await browser.close()
+  }
+})

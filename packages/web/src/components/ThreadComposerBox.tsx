@@ -21,7 +21,8 @@ import { backendFollowUps } from "@frizz/shared"
 import { canInterruptAndSend } from "../lib/composerKeyboard.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
-import { PhoneDoneButton } from "./PhoneDoneButton.tsx"
+import { PhoneDoneButton, PhoneSnoozeButton } from "./PhoneDoneButton.tsx"
+import { offersRestSnooze } from "./AwaitingBackgroundCard.tsx"
 import { RecurringPromptControl } from "./RecurringPromptControl.tsx"
 import type { PhoneBarApi } from "./Composer.tsx"
 import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
@@ -212,6 +213,9 @@ function LocalThreadComposerBox({
   // beside it would mean "archive the thread", and on a phone the two read as one.
   const stepsOpen = owesSteps(thread)
   const canComplete = thread ? threadLifecycleAvailability(thread).archive && !turnRunning && !stepsOpen : false
+  // THE RESTING CARD'S SNOOZE rides the bar beside Done on a phone (PhoneSnoozeButton), in the resting
+  // row only: once the field opens, the bar is a prompt.
+  const canSnooze = canComplete && thread ? offersRestSnooze(thread) : false
   // THE GOAL rides the rail on every desktop surface that steers a Frizz-owned session — the same
   // threads the lifecycle verbs in the header serve. The phone reaches it from the header's ⋯ sheet.
   const goal = thread && thread.kind === "session" && thread.foreign !== true ? <RecurringPromptControl thread={thread as ThreadView} /> : undefined
@@ -344,7 +348,14 @@ function LocalThreadComposerBox({
           phone={{
             layout: "bar",
             tools: controls.phoneTools,
-            idlePrimary: canComplete && thread ? (compact) => <PhoneDoneButton thread={thread as ThreadView} compact={compact} /> : undefined,
+            idlePrimary: canComplete && thread
+              ? (compact) => (
+                  <>
+                    {canSnooze && !compact && <PhoneSnoozeButton thread={thread as ThreadView} />}
+                    <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
+                  </>
+                )
+              : undefined,
             override: phoneBarOverride,
             onLongPressSend: canInterrupt ? () => send(true) : undefined,
           }}

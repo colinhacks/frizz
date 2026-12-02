@@ -25,7 +25,7 @@
 // on afterwards is CORRECT, not a bug — a child's <task-notification> lands as a re-invoking user record
 // and the parent genuinely resumes; measured 15/15 times on a live worker thread, with idle windows as
 // short as 0.13s. This card is what makes that alternation legible.)
-import { Fragment, useEffect, useState, type ReactNode } from "react"
+import { Fragment, useContext, useEffect, useState, type ReactNode } from "react"
 import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X } from "lucide-react"
 import { githubReadingStale, shortCommit, type AwaitingHint, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
@@ -50,6 +50,7 @@ import { SHELL_WATCHED_NOTE } from "../lib/threadOps.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
+import { PhoneQuestionsContext } from "./PhoneQuestionCards.tsx"
 import { LiveSteps, StepsList } from "./AwaitingSteps.tsx"
 import { CARD_ACTION_EXPLAINER, CardActions, CARD_BODY, CARD_LINK, CARD_PRIMARY_ACTION, TranscriptCard, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
 
@@ -1287,6 +1288,17 @@ export function showsRestingCard(
   return thread?.awaitingBackground === true && thread.runtime === "turn-idle" && thread.bgSnoozed !== true
 }
 
+/** Does the resting card offer its Snooze — the event-snooze, "until new activity"? The card's own rule
+ *  (see `restVerbs` in AwaitingBackgroundCard for each exclusion), read off the thread's `lastFence`, which
+ *  is the fence the resting card states. Exported for the phone's bottom bar, which carries the verb in the
+ *  card's place (PhoneSnoozeButton), so the bar offers it exactly when the card would. */
+export function offersRestSnooze(
+  thread: Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence">,
+): boolean {
+  const hints = thread.lastFence?.kind === "awaiting" ? thread.lastFence.hints : NO_HINTS
+  return awaitingSteps(hints).length === 0 && showsRestingCard(thread) && threadLifecycleAvailability(thread).snooze && thread.waitStatus !== "watching"
+}
+
 /** IT HAS TO FIT ON ONE LINE beside the button, and that is a hard constraint rather than a preference:
  *  the pair reads as one control with its caption, and a caption that wraps stops being one (maintainer
  *  2026-08-13: "I hate that the 'removes this from the queue…' label is breaking onto two lines here").
@@ -1450,6 +1462,10 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   // rows did (lib/queueOpsCounts), and the full-screen rail lists them all; a question rest leaves its
   // work to the same places (awaitingDefersToQuestions).
   const listsWork = steps.length === 0
+  // THE PHONE'S THREAD PAGE, where the bottom bar carries the Snooze instead (footer below). The context is
+  // set there and nowhere else, which is the condition the bar is drawn on: a /full page at a phone's width
+  // keeps the desktop prompt box, so a bare viewport test would leave it with no Snooze at all.
+  const phonePage = useContext(PhoneQuestionsContext) !== null
   // The fence's own `shells:` ride along at rest too. The board already rows them then, so this is
   // idle in that case — it is what keeps the card whole where the board has forgotten the fence (a
   // bg-snoozed thread, see AwaitingWaitOptions).
@@ -1600,8 +1616,13 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
           on EVERY surface the card is live on; a thread with no snooze verb draws the card without it.
           A `watching` rest draws the band around a readout of the park it is already in instead.
           A STEPS card ends on its checklist instead, and draws its own Send where no prompt box sends it
-          (AwaitingSteps). */}
-      {snoozable ? (
+          (AwaitingSteps).
+
+          ON A PHONE THE CARD CARRIES NO SNOOZE, as its done card carries no Mark as done (ChatView): the
+          bottom bar's Snooze, beside its Done, is that control (PhoneSnoozeButton). In the card it sat
+          mid-transcript and scrolled away, and the bar under it offered only Done. The worker's own park
+          is a readout, not a verb, so it stays. */}
+      {snoozable && !phonePage ? (
         <CardActions data-awaiting-snooze>
           <AwaitingSnooze thread={thread} onSnooze={onSnooze} onSnoozeFailed={onSnoozeFailed} />
         </CardActions>
