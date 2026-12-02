@@ -5,6 +5,7 @@ import { awaitingSteps, STEPS_DONE, stepsReportOf, wordsUnderAnswers } from "@fr
 import { rpc } from "../api/rpc.ts"
 import type { ChatMessage } from "../hooks.ts"
 import { showToast } from "../store.ts"
+import { restingCardCarriesSteps } from "./awaitingPresentation.ts"
 
 // THE HUMAN'S TO-DO LIST, FROM THE BROWSER'S SIDE (2026-11-09, maintainer: "The user can indicate which
 // things they've completed and which ones they haven't, and it's a single, coherent, human-facing to-do
@@ -40,10 +41,16 @@ export function restingOnSteps(thread: Omit<StepsThread, "id"> | undefined, step
 /** Does the thread still owe the human steps? Its last fence's `steps:`, or anything the to-do list has
  *  not ticked: a quiet park after a steps rest leaves the steps owed behind a last fence that names none
  *  (board heldHandoff). What the phone bar's Done reads, since a check beside a list of boxes would mean
- *  "archive the thread" (2026-11-11). */
-export function owesSteps(thread: Pick<ThreadView, "lastFence" | "humanTodos"> | undefined): boolean {
+ *  "archive the thread" (2026-11-11).
+ *
+ *  …AND SO IS A TICK NOT YET SENT, WHILE THE RESTING CARD CARRIES THE LIST (2026-12-02, lib/awaitingPresentation
+ *  restingCardCarriesSteps): the card draws its Send for it, and counting only the unticked boxes put the bar's
+ *  Done and Snooze beside that Send the moment the last box was ticked. Only there: a tick left unsent on
+ *  a thread that has since signed off has no card to send it, and must not cost the thread its Done. */
+export function owesSteps(thread: Pick<ThreadView, "lastFence" | "humanTodos" | "runtime" | "awaitingBackground" | "bgSnoozed"> | undefined): boolean {
   if (thread?.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0) return true
-  return (thread?.humanTodos ?? []).some((todo) => !todo.done)
+  if ((thread?.humanTodos ?? []).some((todo) => !todo.done)) return true
+  return restingCardCarriesSteps(thread)
 }
 
 /** Are these the same step? A step is its own text, compared as the server keys it (human-todos.ts

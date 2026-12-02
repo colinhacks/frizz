@@ -263,9 +263,11 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // The fence it STATES is a parameter, defaulting to the thread's own — that default is the at-rest
   // case, and the parameter is what lets one card also state a fence the board has already dropped.
   assert.match(code, /const stated = fence \?\? \(thread\?\.lastFence\?\.kind === "awaiting" \? thread\.lastFence : undefined\)/)
-  assert.match(code, /kind=\{awaitingBackgroundKind\(work, hints\)\}/, "the kind reads the stated fence's hints")
+  // A resting card carrying an earlier rest's owed list is a wait on the reader too (2026-12-02,
+  // lib/awaitingPresentation carriesOwedSteps), so it takes the steps' kind and glyph.
+  assert.match(code, /kind=\{carried \? STEPS_KIND : awaitingBackgroundKind\(work, hints\)\}/, "the kind reads the stated fence's hints")
   assert.match(code, /const title = awaitingFenceTitle\(hints\)/, "…and so does the title under it")
-  assert.match(code, /icon=\{steps\.length > 0 \? ListTodo : shellsAlone\(work\) \? TerminalSquare : Hourglass\}/, "three kinds, three glyphs, and no fourth — steps are the one wait on the reader")
+  assert.match(code, /icon=\{steps\.length > 0 \|\| carried \? ListTodo : shellsAlone\(work\) \? TerminalSquare : Hourglass\}/, "three kinds, three glyphs, and no fourth — steps are the one wait on the reader")
   assert.match(code, /const prose = awaitingProseBlock\(stated\?\.body\)/)
   assert.match(code, /const unrowed = listsWork \? unrowedWatchRefs\(work, hints\) : \[\]/, "a PR the table already rows gets no chip — one PR, one place")
   // A steps card lists none of the work: its box sits right under the steps (maintainer 2026-10-15).
@@ -282,7 +284,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // predicate is restSnoozeSlot, which the phone's bottom bar reads too (colinhacks/frizz#162): the card
   // adds only its own exclusion, the fence handed in.
   const slotRule = cardSource.slice(cardSource.indexOf("export function restSnoozeSlot("), cardSource.indexOf("export function offersRestSnooze("))
-  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| !showsRestingCard\(thread\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
+  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| carriesOwedSteps\(thread\) \|\| !showsRestingCard\(thread\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
   assert.match(slotRule, /return thread\.waitStatus === "watching" \? "parked" : "snooze"/)
   assert.match(code, /const slot = fence === undefined \? restSnoozeSlot\(thread\) : null/)
   assert.match(code, /const parkedByWorker = slot === "parked"/)
@@ -293,6 +295,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   assert.equal(code.match(/restSnoozeSlot\(/g)?.length, 1, "the runtime reaches the Snooze once")
   assert.doesNotMatch(code, /showsRestingCard\(/, "through the one rule")
   assert.equal(code.match(/restingOnSteps\(/g)?.length, 1, "…and the steps' box once")
+  assert.match(code, /const carried = thread !== undefined && fence === undefined && steps\.length === 0 && carriesOwedSteps\(thread\)/, "…and the list it carries, once, on the card that states the rest")
   assert.doesNotMatch(code, /\.runtime\b/, "and nothing in the card reads the runtime directly")
 })
 
