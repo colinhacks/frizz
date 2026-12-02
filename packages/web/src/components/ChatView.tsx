@@ -3,7 +3,7 @@ import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -4617,7 +4617,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // An event line (a sub-agent completion) is transcript PUNCTUATION — a quiet full-width line, not a
   // bubble or a tool band. Rendered before the role branches (its role field is nominal).
   if (m.providerError) return <ThreadProviderErrorCard error={m.providerError} />
-  if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} sourceId={m.sourceId} at={m.at} />
+  if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} humanInteraction={m.humanInteraction} sourceId={m.sourceId} at={m.at} />
   // A model-reasoning summary (Codex, and every ACP agent's coalesced turn block) — quiet punctuation
   // like an event line, but CLICKABLE to expand the full reasoning. Rendered before the role branches
   // (its role field is nominal, like an event).
@@ -5969,7 +5969,7 @@ function SendMessageLine({ to, type, dispatchId, targetLabel, sourceId, at }: { 
 // A quiet transcript annotation (a context-compaction note, an "Agent … finished" line), or — with
 // `boundary` — the wake divider a background task/shell completion emits. Muted, no bubble, no icon
 // chrome, sitting at the same message rhythm as everything around it.
-function EventLine({ text, boundary, sourceId, at }: { text: string; boundary?: TranscriptMessage["boundary"]; sourceId?: string; at?: string }) {
+function EventLine({ text, boundary, humanInteraction, sourceId, at }: { text: string; boundary?: TranscriptMessage["boundary"]; humanInteraction?: TranscriptMessage["humanInteraction"]; sourceId?: string; at?: string }) {
   // A turn BOUNDARY: a centered divider rule carrying the cause label ON it, so two consecutive
   // assistant turns don't read as one bubble. This IS the section break the plain event line
   // deliberately avoids.
@@ -5983,16 +5983,22 @@ function EventLine({ text, boundary, sourceId, at }: { text: string; boundary?: 
   // bare rule does not make (maintainer 2026-08-02, on the ellipsis this shipped with). It is far rarer
   // now that lib/restDividers.ts drops the ones that only restate their neighbours, and the bare rule is
   // still right: what survives sits directly above the human's own next message, where a glyph would
-  // compete with the bubble rather than quietly close the turn under it.
+  // compete with the bubble rather than quietly close the turn under it. A `human` lifecycle divider
+  // takes the same glyph as its header button (`AlarmClock` for Snooze, `Check` for Mark as done).
   if (boundary) {
     // `Lead «title» outcome (note)`, the shape `backgroundWakeLabel` writes. Greedy on the title, so a
     // description that itself contains a guillemet still ends at the LAST one.
     const quoted = boundary === "wake" ? /^([^«]+?) «(.+)» ([^»(]+?)(?: (\([^»]*\)))?$/.exec(text) : null
+    const icon = boundary === "wake"
+      ? TerminalSquare
+      : boundary === "human"
+      ? (humanInteraction === "snooze" ? AlarmClock : humanInteraction === "done" ? Check : undefined)
+      : undefined
     return (
       <WakeDivider
-        icon={boundary === "wake" ? TerminalSquare : undefined}
+        icon={icon}
         sourceId={sourceId}
-        marker={boundary === "rest" ? "rest" : "event"}
+        marker={boundary === "rest" ? "rest" : boundary === "human" ? "human" : "event"}
         ariaLabel={text}
         // The rest divider takes the age too, glyph-less as it is: the rests that survive
         // lib/restDividers.ts sit above a human reply, and "how long did it sit there before they

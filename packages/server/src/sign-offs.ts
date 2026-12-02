@@ -222,6 +222,11 @@ export function readRests(messages: readonly TranscriptMessage[]): Rest[] {
       if (humanCameIn(m)) {
         standing = undefined
         answering = true
+      } else if (m.kind === "event" && m.boundary === "human") {
+        // Snooze / Mark as done divides stretches without sending a prompt to the worker: clear the
+        // standing fence so a later rest is not suppressed as restating pre-action history, while
+        // leaving `answering` false so quiet-park one-liners still fold.
+        standing = undefined
       }
       if (i === at || m.role !== "assistant" || m.kind || !m.text.trim() || readingOf(m) !== "signOff") continue
       if (signalFenceAlone(m.text) || restatesSignOff(m.text, standing)) continue

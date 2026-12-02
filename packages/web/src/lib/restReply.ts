@@ -30,17 +30,23 @@ type Evidence = Pick<ChatMessage, "role" | "kind" | "boundary" | "queued" | "del
 /** The index of the queued send that answers the transcript's closing rest, or -1. */
 export function restReplyIndex(messages: readonly Evidence[]): number {
   let rest = -1
+  let after = -1
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
     if (m.role !== "assistant") continue
+    if (m.kind === "event" && m.boundary === "human") {
+      if (after < 0) after = i
+      continue
+    }
     if (m.kind === "event" && m.boundary === "rest") rest = i
     break
   }
-  const first = rest >= 0 ? messages[rest + 1] : undefined
+  const anchor = after >= 0 ? after : rest
+  const first = rest >= 0 ? messages[anchor + 1] : undefined
   if (!first?.queued || first.role !== "user") return -1
   if (first.wake || first.peerFrom || first.agentInstruction || first.sessionPeer) return -1
   if (first.deliveryState === "failed" || first.deliveryState === "unconfirmed" || first.deliveryState === "held") return -1
-  return rest + 1
+  return anchor + 1
 }
 
 /** The list with that send marked to draw inline, stamped with `sentAt` when it carries no instant of its

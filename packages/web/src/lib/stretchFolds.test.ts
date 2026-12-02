@@ -81,6 +81,35 @@ test("each stretch folds on its own", () => {
   assert.deepEqual(stretchFoldRanges(messages, { running: false }), [{ from: 2, to: 2, lead: 1 }])
 })
 
+test("Snooze and Mark as done split stretches and fold pre-action work", () => {
+  const snoozed: FoldMsg = { role: "assistant", kind: "event", boundary: "human", text: "Snoozed" }
+  const done: FoldMsg = { role: "assistant", kind: "event", boundary: "human", text: "Marked as done" }
+
+  // A stretch with no sign-off (e.g. quiet park) folds once Snooze or Mark as done closes it.
+  const quietBeforeSnooze = [human("Monitor CI."), work("Checking."), work("Still checking."), park(), rest(), snoozed]
+  assert.deepEqual(stretchFoldRanges(quietBeforeSnooze, { running: false }), [{ from: 2, to: 4, lead: 1 }])
+
+  // Two stretches separated by Mark as done: each keeps its own lead and sign-off, and folds its middle.
+  const twoRounds = [
+    human("Release v1."), work("Prep."), work("Publish."), say("v1 shipped.", true), rest(),
+    done,
+    wake("Peer steer: release v2"), work("Prep v2."), work("Publish v2."), say("v2 shipped.", true), rest(),
+  ]
+  assert.deepEqual(stretchFoldRanges(twoRounds, { running: false }), [
+    { from: 2, to: 2, lead: 1 },
+    { from: 4, to: 4 },
+    { from: 8, to: 8, lead: 7 },
+    { from: 10, to: 10 },
+  ])
+
+  // While the post-snooze stretch is running, the pre-snooze tail still folds while live work stays open.
+  const runningAfterSnooze = [...reylo, snoozed, wake("PR updated"), work("Inspecting.")]
+  assert.deepEqual(stretchFoldRanges(runningAfterSnooze, { running: true }), [
+    { from: 2, to: 3, lead: 1 },
+    { from: 5, to: 12 },
+  ])
+})
+
 test("a hairline counts the rounds begun inside it and every tool call, the lead's included", () => {
   assert.deepEqual(foldCounts(reylo, { from: 2, to: 3, lead: 1 }), { rounds: 0, calls: 9 })
   assert.deepEqual(foldCounts(reylo, { from: 5, to: 12 }), { rounds: 2, calls: 1 })

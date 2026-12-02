@@ -42,7 +42,8 @@ export function previousUserBoundary(messages: readonly TranscriptMessage[], cur
 
 function previousUser(messages: readonly TranscriptMessage[], before: number): number | null {
   for (let i = before - 1; i >= 0; i--) {
-    if (messages[i].role === "user") return i
+    const m = messages[i]
+    if (m.role === "user" || (m.kind === "event" && m.boundary === "human")) return i
   }
   return null
 }
