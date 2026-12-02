@@ -69,7 +69,7 @@ test("the ready frame shows a check, the stopped clock and the board on its way"
   assert.match(html, /aria-label="Frizz 0.5.0 is ready"/)
   assert.match(html, />19s</)
   assert.match(html, /Opening the board…/)
-  assert.match(html, /text-success/)
+  assert.match(html, /rounded-full bg-success/)
 })
 
 // The second shape of the one overlay (finding 1, audit 2026-09-11): what the hold turns into after

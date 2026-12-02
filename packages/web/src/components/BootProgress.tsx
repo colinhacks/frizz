@@ -235,12 +235,10 @@ export function BootProgressCard({
             baseline, so the 6px dot's ink centre sits 3px above the baseline; `0.5cap` is half the
             resolved font's cap height, which puts it on the cap band's centre at any size (the
             recovery page's .dot carries the same correction). */}
-        {ready ? (
-          // The svg's box bottom sits on the baseline; half its height less half the cap height puts its
-          // center on the cap band, at any size (the dot below does the same at 3px).
-          <Check aria-hidden="true" strokeWidth={3} className="block size-[0.8em] shrink-0 translate-y-[calc(0.4em_-_0.5cap)] text-success" />
-        ) : stalled ? (
-          <span aria-hidden="true" className="block h-1.5 w-1.5 shrink-0 translate-y-[calc(3px_-_0.5cap)] rounded-full bg-accent" />
+        {/* Ready turns the live dot steady green, in the same place, so the title does not move on the last
+            frame (a check mark there was wider than the dot and pushed the title along). */}
+        {ready || stalled ? (
+          <span aria-hidden="true" className={`block h-1.5 w-1.5 shrink-0 translate-y-[calc(3px_-_0.5cap)] rounded-full ${ready ? "bg-success" : "bg-accent"}`} />
         ) : (
           <LiveDot hue="agent" aria-hidden="true" style={{ transform: "translateY(calc(3px - 0.5cap))" }} />
         )}

@@ -730,7 +730,7 @@ function GearPrepareRing({ fraction }: { fraction: number | undefined }) {
       aria-hidden="true"
       data-mobile-update-ring={known ? Math.round(filled * 100) : "indeterminate"}
       viewBox="0 0 30 30"
-      className={`pointer-events-none absolute inset-0 m-auto size-[30px] -rotate-90${known ? "" : " animate-spin motion-reduce:animate-none"}`}
+      className={`pointer-events-none absolute inset-0 m-auto size-[30px] -rotate-90 ${known ? "" : "animate-spin motion-reduce:animate-none"}`}
     >
       <circle cx="15" cy="15" r={GEAR_RING_RADIUS} fill="none" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.5" />
       <circle
