@@ -1,4 +1,4 @@
-import type { GithubRefCard, GithubRefPreviewResult } from "@frizz/shared"
+import { isGithubCardSettling, type GithubRefCard, type GithubRefPreviewResult } from "@frizz/shared"
 import { defaultGetToken } from "./github-review.ts"
 import { rejectFrizzGithubToken } from "./github-credential.ts"
 
@@ -31,6 +31,10 @@ const BODY_BUDGET = 400
 // short that scrolling a transcript re-fetches the same twenty refs. Five minutes is the compromise:
 // a card is at most that stale on FIRST hover, and a revalidating hover refreshes it under the reader.
 const MUTABLE_TTL_MS = 5 * 60_000
+// …except a PR whose checks are still running or whose mergeability GitHub has not computed yet
+// (`isGithubCardSettling`). Its next state is minutes away at most, so a page that renders it after
+// half a minute asks again rather than drawing a "running" that finished long ago.
+const SETTLING_TTL_MS = 30_000
 
 export interface ParsedRef {
   key: string
@@ -79,6 +83,14 @@ const ISSUE_FIELDS = `
     author { login avatarUrl }
     labels(first: 6) { nodes { name color } }
     comments { totalCount }
+    baseRefName headRefName isCrossRepository headRepositoryOwner { login }
+    repository { defaultBranchRef { name } }
+    reviewDecision mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt }
+    mergedAt mergedBy { login avatarUrl }
+    commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) {
+      checkRunCountsByState { state count }
+      statusContextCountsByState { state count }
+    } } } } }
   }`
 
 const COMMIT_FIELDS = `
@@ -145,6 +157,57 @@ function labelsOf(v: unknown): { name: string; color: string }[] {
     if (name) out.push({ name, color: str((node as { color?: unknown })?.color) ?? "" })
   }
   return out
+}
+
+// The rollup's per-state counts, folded into what the card draws. `contexts(first: 1)` is only there
+// because a connection needs a bound: the counts cover every context, so no node is ever paged in.
+// The buckets follow github.com's merge box: a cancelled, timed-out or action-required run is a
+// failure there, a skipped or neutral one counts as passing, and STALE (superseded) counts as neither.
+const CHECK_PASSING = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"])
+const CHECK_FAILING = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED"])
+const CHECK_PENDING = new Set(["PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"])
+
+export function checksFrom(pr: Record<string, unknown>): GithubRefCard["checks"] {
+  const nodes = (pr.commits as { nodes?: unknown } | null)?.nodes
+  const commit = Array.isArray(nodes) ? (nodes[0] as { commit?: Record<string, unknown> } | null)?.commit : undefined
+  const contexts = (commit?.statusCheckRollup as { contexts?: Record<string, unknown> } | null)?.contexts
+  if (!contexts) return undefined
+  const checks = { total: 0, passing: 0, failing: 0, pending: 0 }
+  for (const group of [contexts.checkRunCountsByState, contexts.statusContextCountsByState]) {
+    if (!Array.isArray(group)) continue
+    for (const entry of group) {
+      const state = str((entry as { state?: unknown })?.state)
+      const count = int((entry as { count?: unknown })?.count) ?? 0
+      if (!state || count === 0) continue
+      const bucket = CHECK_PASSING.has(state) ? "passing" : CHECK_FAILING.has(state) ? "failing" : CHECK_PENDING.has(state) ? "pending" : null
+      if (!bucket) continue
+      checks[bucket] += count
+      checks.total += count
+    }
+  }
+  return checks.total > 0 ? checks : undefined
+}
+
+/** The pull-request-only fields, spread onto the card. Each one is omitted rather than defaulted. */
+function prFields(n: Record<string, unknown>): Partial<GithubRefCard> {
+  const headOwner = (n.headRepositoryOwner as { login?: unknown } | null)?.login
+  const defaultBranch = ((n.repository as { defaultBranchRef?: { name?: unknown } } | null)?.defaultBranchRef)?.name
+  const mergedBy = (n.mergedBy ?? {}) as Record<string, unknown>
+  const checks = checksFrom(n)
+  return {
+    ...(str(n.baseRefName) ? { baseRef: str(n.baseRefName)! } : {}),
+    ...(str(n.headRefName) ? { headRef: str(n.headRefName)! } : {}),
+    ...(n.isCrossRepository === true && str(headOwner) ? { headOwner: str(headOwner)! } : {}),
+    ...(str(defaultBranch) ? { defaultBranch: str(defaultBranch)! } : {}),
+    ...(checks ? { checks } : {}),
+    ...(str(n.reviewDecision) ? { reviewDecision: str(n.reviewDecision)! } : {}),
+    ...(str(n.mergeStateStatus) ? { mergeStateStatus: str(n.mergeStateStatus)! } : {}),
+    ...(n.isInMergeQueue === true ? { inMergeQueue: true } : {}),
+    ...(n.autoMergeRequest && typeof n.autoMergeRequest === "object" ? { autoMerge: true } : {}),
+    ...(str(n.mergedAt) ? { mergedAt: str(n.mergedAt)! } : {}),
+    ...(str(mergedBy.login) ? { mergedBy: str(mergedBy.login)! } : {}),
+    ...(str(mergedBy.avatarUrl) ? { mergedByAvatar: str(mergedBy.avatarUrl)! } : {}),
+  }
 }
 
 /**
@@ -216,6 +279,7 @@ export function cardFromNode(ref: ParsedRef, node: unknown, fetchedAt: number): 
     ...(int((n.comments as { totalCount?: unknown } | null)?.totalCount) !== undefined
       ? { comments: int((n.comments as { totalCount?: unknown }).totalCount)! }
       : {}),
+    ...(typename === "PullRequest" ? prFields(n) : {}),
     fetchedAt,
   }
 }
@@ -264,7 +328,8 @@ function conciseError(error: unknown): string {
  *
  * FRESHNESS, in three rules:
  *   • a COMMIT is immutable, so its card is never refetched;
- *   • an issue/PR card older than MUTABLE_TTL_MS is refetched on the next request that names it;
+ *   • an issue/PR card older than MUTABLE_TTL_MS is refetched on the next request that names it, and a
+ *     PR still settling (checks running, mergeability not computed) after only SETTLING_TTL_MS;
  *   • `refresh: true` refetches an issue/PR regardless of age. That is the hover's own revalidation —
  *     the reader already has the cached card on screen, so the request is not on the critical path
  *     and the card simply updates underneath them if anything moved.
@@ -291,7 +356,8 @@ export function createGithubHovercardService(deps: GithubHovercardDeps = {}): Gi
   const isFresh = (ref: ParsedRef, entry: CacheEntry, refresh: boolean): boolean => {
     if (isImmutableRef(ref) && entry.card) return true
     if (refresh) return false
-    return now() - entry.at < MUTABLE_TTL_MS
+    const ttl = entry.card && isGithubCardSettling(entry.card) ? SETTLING_TTL_MS : MUTABLE_TTL_MS
+    return now() - entry.at < ttl
   }
 
   const fetchChunk = async (refs: ParsedRef[]): Promise<void> => {

@@ -75,7 +75,7 @@ test("every reference on the page is fetched in ONE batch, before any hover", {
     // and must never have become an anchor, so it must not be asked about either.
     assert.deepEqual(
       [...requests[0]].sort(),
-      ["nubjs/nub#4242", "nubjs/nub#660", "nubjs/nub#690", "nubjs/nub#705", "nubjs/nub@92ed4cc"],
+      ["nubjs/nub#4242", "nubjs/nub#660", "nubjs/nub#690", "nubjs/nub#701", "nubjs/nub#705", "nubjs/nub#712", "nubjs/nub@92ed4cc"],
     )
     assert.deepEqual(pageErrors, [])
   } finally {
@@ -155,6 +155,35 @@ test("hovering a STALE card revalidates exactly that one reference, without blan
       () => (document.querySelector("[data-radix-popper-content-wrapper]") as HTMLElement).innerText,
     )
     assert.match(after, /A failing optionalDependency build fails/, "the card must survive its own refresh")
+  } finally {
+    await browser.close()
+  }
+})
+
+test("a PR whose checks are running revalidates on hover sooner than a settled one, and updates in place", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  // `?age=20` stamps every card 20s old: past the settling TTL, inside the ordinary one. So the ready
+  // PR (#701, checks green) is still fresh, while the stacked draft (#712, 9 of 18 running) is stale,
+  // and the fixture answers its refresh with the checks finished.
+  const { browser, page } = await openFixture("?age=20")
+  const requests = () => page.evaluate(() => (window as unknown as { __ghRefRequests?: string[][] }).__ghRefRequests ?? [])
+  try {
+    const settled = await hover(page, "nubjs/nub#701")
+    assert.match(settled.text, /18\/18 checks/)
+    await new Promise((r) => setTimeout(r, 400))
+    assert.equal((await requests()).length, 1, "a settled card 20s old is still fresh")
+    await away(page)
+
+    const running = await hover(page, "nubjs/nub#712")
+    assert.match(running.text, /9\/18 running/, "the cached card renders at once, before the refresh lands")
+    assert.match(running.text, /optional-paths/, "the base branch is drawn")
+    await page.waitForFunction(
+      () => (document.querySelector("[data-radix-popper-content-wrapper]") as HTMLElement)?.innerText.includes("18/18 checks"),
+      { timeout: 5000 },
+    )
+    assert.deepEqual((await requests())[1], ["nubjs/nub#712"], "only the running PR is revalidated")
   } finally {
     await browser.close()
   }
