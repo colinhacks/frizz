@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { AgentRow, AwaitingBackgroundCard, AwaitingWaitTable, BgShellRow, ChildThreadRow, WORKER_PARK_EXPLAINER, awaitingBackgroundKind, awaitingWakeLine, foldsRestProse, awaitingBackgroundSubject, hasAwaitingWaitRows, restingOnSteps, showsRestingCard } from "./AwaitingBackgroundCard.tsx"
+import { AgentRow, AwaitingBackgroundCard, AwaitingWaitTable, BgShellRow, ChildThreadRow, WORKER_PARK_EXPLAINER, awaitingBackgroundKind, awaitingBackgroundSubject, hasAwaitingWaitRows, restingOnSteps, showsRestingCard } from "./AwaitingBackgroundCard.tsx"
 import { CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE } from "../lib/childOps.ts"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import type { ThreadView } from "@frizz/shared"
@@ -82,7 +82,7 @@ test("the card carries its own snooze, and no surface has to hand it one", () =>
   assert.match(bare, /Snooze/, "the drawer and the full-screen page draw the verb too")
   assert.match(bare, /Hides card until new activity is detected/, "…with its caption, since an event wake is unguessable from the verb")
   // …while still saying the same thing, on the same card chrome, with the same kind header.
-  assert.match(bare, /Wakes when the sub-agent returns/)
+  assert.match(bare, /Awaiting/)
   assert.match(bare, /data-awaiting-background/)
   assert.match(bare, /data-wait-kind="agent"/)
 })
@@ -106,7 +106,7 @@ test("a thread nobody can park draws no snooze — foreign or archived", () => {
 test("the card's kind names the shape: shells running vs awaiting a dispatched result", () => {
   assert.deepEqual(head(thread([], [shell("running"), shell("running")])), { kind: "Background shells running", title: null })
   assert.doesNotMatch(text(thread([], [shell("running"), shell("running")])), /Awaiting/)
-  assert.deepEqual(head(thread([agent("running")], [shell("running")])), { kind: "Wakes when the sub-agent returns", title: null })
+  assert.deepEqual(head(thread([agent("running")], [shell("running")])), { kind: "Awaiting", title: null })
   assert.doesNotMatch(text(thread([agent("running")], [shell("running")])), /Background shells running/)
 })
 
@@ -119,17 +119,17 @@ const titled = (value: string) => ({ kind: "awaiting" as const, body: "", hints:
 
 test("a title: in the fence heads the card under its kind, on either shape", () => {
   const declared = { ...thread([agent("running")], []), lastFence: titled("Three-platform CI run") } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"]
-  assert.deepEqual(head(declared), { kind: "Wakes when the sub-agent returns", title: "Three-platform CI run" })
+  assert.deepEqual(head(declared), { kind: "Awaiting", title: "Three-platform CI run" })
   const shells = { ...thread([], [shell("running")]), lastFence: titled("Nightly bench, arm 3 of 3") } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"]
   assert.deepEqual(head(shells), { kind: "Background shells running", title: "Nightly bench, arm 3 of 3" })
 })
 
 test("an empty or absent title leaves the kind alone at the head", () => {
   const blank = { ...thread([agent("running")], []), lastFence: titled("   ") } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"]
-  assert.deepEqual(head(blank), { kind: "Wakes when the sub-agent returns", title: null })
+  assert.deepEqual(head(blank), { kind: "Awaiting", title: null })
   // A DONE fence's hints are never a heading — only a standing awaiting park may name this card.
   const done = { ...thread([agent("running")], []), lastFence: { kind: "done" as const, body: "", hints: [{ kind: "title" as const, value: "Landed" }] } } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"]
-  assert.deepEqual(head(done), { kind: "Wakes when the sub-agent returns", title: null })
+  assert.deepEqual(head(done), { kind: "Awaiting", title: null })
   assert.doesNotMatch(text(done), /Landed/)
 })
 
@@ -230,7 +230,6 @@ test("a park on a command watch alone rows the command, its cadence and its last
   assert.match(html, /data-wait-row="cmw_12f995833a5b" data-wait-kind="command"/)
   const shown = html.replace(/<[^>]+>/g, " ")
   assert.doesNotMatch(shown, /Monitors/, "one group draws no heading: the kind line says what wakes it")
-  assert.match(shown, /Wakes when the monitor fires/)
   assert.match(shown, /node others-idle\.mjs/, "the command, its long paths cut")
   assert.doesNotMatch(shown, /\.cache\/nub/, "…not the directories")
   assert.match(shown, /every 2m/)
@@ -291,7 +290,6 @@ test("an armed timer gets a row: named by its description, counting down, openin
   const t = { ...thread([], []), watches: [timerWatch()] } as NonNullable<Parameters<typeof AwaitingBackgroundCard>[0]["thread"]>
   const body = text(t)
   assert.doesNotMatch(body, /Timers/, "one group draws no heading")
-  assert.match(body, /Wakes when the timer fires/)
   assert.match(body, /Re-check: tip quiet, install green/, "no description: the prompt's first line")
   assert.match(render(t), /data-wait-status[^>]*>in 3[34]m</, "the Timers heading carries the verb")
   const rows = renderToStaticMarkup(createElement(AwaitingWaitTable, { thread: t, divider: false }))
@@ -307,11 +305,11 @@ test("an armed timer gets a row: named by its description, counting down, openin
 })
 
 // The kind-naming kind line is for background shells and NOTHING else: with a timer beside them the card
-// holds a Timers group too, and "Background shells running" would name only half the wait. The kind line
-// names both wakes instead, and the two groups keep their headings.
+// holds a Timers group too, and "Background shells running" would name only half the wait. The two groups
+// keep their headings.
 test("a timer beside running shells takes the generic kind", () => {
   const t = { ...thread([], [shell("running")]), watches: [shellWatch("bzvtnt3ig"), timerWatch()] } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"]
-  assert.deepEqual(head(t), { kind: "Wakes on a shell exiting or a timer", title: null })
+  assert.deepEqual(head(t), { kind: "Awaiting", title: null })
   assert.match(text(t), /Background shells.*Timers/)
   assert.doesNotMatch(text(t), /Background shells running/)
 })
@@ -326,23 +324,10 @@ test("a heading never appears over an empty group, nor over the only one", () =>
   assert.match(mixed, /Pull requests/)
 })
 
-// WHAT WAKES THE THREAD (2026-12-03): the kind line says it where "Awaiting" said nothing specific, so a
-// worker's body no longer has to ("…This thread wakes on any review, comment or CI change").
-test("the kind line says what wakes the thread, one sentence per lone kind and a list for several", () => {
-  const none = { prs: [], issues: [], runs: [], shells: [], agents: [], children: [], timers: [], commands: [] }
-  const one = [{}] as never[]
-  const two = [{}, {}] as never[]
-  assert.equal(awaitingWakeLine(none), null, "nothing live: the card keeps \"Awaiting\"")
-  assert.equal(awaitingWakeLine({ ...none, prs: one }), "Wakes on a review, comment, CI or merge")
-  assert.equal(awaitingWakeLine({ ...none, prs: two }), "Wakes on a review, comment, CI or merge")
-  assert.equal(awaitingWakeLine({ ...none, agents: one }), "Wakes when the sub-agent returns")
-  assert.equal(awaitingWakeLine({ ...none, agents: two }), "Wakes when a sub-agent returns")
-  assert.equal(awaitingWakeLine({ ...none, issues: one }), "Wakes on a comment, label or close")
-  assert.equal(awaitingWakeLine({ ...none, agents: one, prs: one }), "Wakes on a sub-agent returning or PR activity")
-  assert.equal(awaitingWakeLine({ ...none, agents: one, prs: one, timers: one }), "Wakes on a sub-agent returning, PR activity or a timer")
-  // A watched PR alone, as the card draws it: the wake on the kind line, the PR row with no heading over it.
+// ONE WAIT GROUP, NO HEADING (2026-12-02): a watched PR alone is its row, under the generic kind.
+test("a watched PR alone draws its row with no heading over it", () => {
   const pr = { ...thread([], []), watches: [watcher()] } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"]
-  assert.deepEqual(head(pr), { kind: "Wakes on a review, comment, CI or merge", title: null })
+  assert.deepEqual(head(pr), { kind: "Awaiting", title: null })
   assert.doesNotMatch(text(pr), /Pull requests/)
 })
 
@@ -651,18 +636,4 @@ test("a child the fence names gets a row at rest, and reads waiting while it res
   const row = (c: ThreadView) => renderToStaticMarkup(createElement(ChildThreadRow, { child: c, now: Date.now() })).replace(/<[^>]+>/g, " ")
   assert.match(row(waitingChild), /Shepherd the PR\s+waiting/)
   assert.match(row(child({ handoffToParent: true })), /Shepherd the PR\s+rested/)
-})
-
-// THE BODY OPENS AT TWO LINES only where the card already says what the body would (2026-12-03): a rest the
-// worker parked by itself. A `needs_input` rest's body is the handoff that queued the thread, and a kept
-// sign-off's (`handoff`) is drawn nowhere else, so both stay whole, as a steps card's does.
-test("the worker's body folds on a parked rest, and stays whole where the reader is there to read it", () => {
-  const status = (value: string) => [{ kind: "status" as const, value }]
-  assert.equal(foldsRestProse(status("working"), { ownProse: true, carried: false }), true)
-  assert.equal(foldsRestProse(status("watching"), { ownProse: true, carried: false }), true)
-  assert.equal(foldsRestProse([], { ownProse: true, carried: false }), true, "a fence with no status line is a park")
-  assert.equal(foldsRestProse(status("needs_input"), { ownProse: true, carried: false }), false, "the handoff that queued the thread")
-  assert.equal(foldsRestProse(status("working"), { ownProse: false, carried: false }), false, "a kept sign-off's body, drawn nowhere else")
-  assert.equal(foldsRestProse(status("working"), { ownProse: true, carried: true }), false, "a carried list's context")
-  assert.equal(foldsRestProse([{ kind: "step" as const, value: "Sign in" }], { ownProse: true, carried: false }), false, "a steps card's context")
 })
