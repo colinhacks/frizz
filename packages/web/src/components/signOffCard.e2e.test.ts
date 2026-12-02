@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { fileURLToPath } from "node:url"
 import { execFileSync } from "node:child_process"
 import test from "node:test"
 
@@ -34,7 +35,7 @@ test("every sign-off stays on screen in the pane past the quiet rounds after it,
   const first = await api.query("board") as { projectDir: string; projectSlug: string }
   const env = { ...process.env }
   delete env.NODE_COMPAT
-  execFileSync("nub", [new URL("../../../../scripts/seed-signoff-under-quiet-parks.mjs", import.meta.url).pathname, home!, first.projectDir], { env, stdio: "inherit" })
+  execFileSync("nub", [fileURLToPath(new URL("../../../../scripts/seed-signoff-under-quiet-parks.mjs", import.meta.url)), home!, first.projectDir], { env, stdio: "inherit" })
   const slugs = ["signoff-buried", "signoff-nudged"]
   let queued = false
   for (let i = 0; i < 120 && !queued; i++) {

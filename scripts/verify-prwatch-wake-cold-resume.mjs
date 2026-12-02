@@ -21,6 +21,7 @@
 // Usage: nub scripts/verify-prwatch-wake-cold-resume.mjs   (exit 0 = the bug is FIXED, exit 1 = reproduced)
 // Pass --expect-bug to invert: exit 0 when the bug reproduces (the pre-fix baseline).
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
@@ -37,7 +38,7 @@ const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? "PAS
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const root = mkdtempSync(join(tmpdir(), "verify-prwatch-cold-resume-"))
-const fixture = new URL("../packages/server/src/backend/claude-agent-sdk.fixtures/fake-claude-cli.mjs", import.meta.url).pathname
+const fixture = fileURLToPath(new URL("../packages/server/src/backend/claude-agent-sdk.fixtures/fake-claude-cli.mjs", import.meta.url))
 const capture = join(root, "capture.jsonl")
 // The stub: a real child process on the real protocol. When `--resume` is present AND the flag file
 // exists it dies the way a failed cold resume does — before initializing, before reading stdin.

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { fileURLToPath } from "node:url"
 import test from "node:test"
 import { globSync, readFileSync } from "node:fs"
 
@@ -7,7 +8,7 @@ import { globSync, readFileSync } from "node:fs"
 // else is a move nothing counts, and one of those reloaded a board every two seconds for as long as it was
 // open (2026-11-18). Another window's location (`tab.location.href = …`, a popup) is not this page's.
 
-const src = new URL(".", import.meta.url).pathname
+const src = fileURLToPath(new URL(".", import.meta.url))
 const GATED = "lib/navigation.ts"
 
 const stripComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1")

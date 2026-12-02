@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { fileURLToPath } from "node:url"
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
@@ -29,7 +30,7 @@ test("a thread the reader comes back to opens where they left it, until it moves
   const first = await api.query("board") as { projectDir: string; projectSlug: string }
   const env = { ...process.env }
   delete env.NODE_COMPAT
-  const seeded = execFileSync("nub", [new URL("../../../../scripts/seed-open-landing.mjs", import.meta.url).pathname, home!, first.projectDir, "--running"], { env, encoding: "utf8" })
+  const seeded = execFileSync("nub", [fileURLToPath(new URL("../../../../scripts/seed-open-landing.mjs", import.meta.url)), home!, first.projectDir, "--running"], { env, encoding: "utf8" })
   const daemons: number[] = JSON.parse(seeded.split("\n").find((line) => line.startsWith('{"standInDaemons"')) ?? '{"standInDaemons":[]}').standInDaemons
   const sessionOf = (slug: string) => /\((\S+)\)/.exec(seeded.split("\n").find((line) => line.startsWith(`seeded ${slug} `)) ?? "")?.[1]
 

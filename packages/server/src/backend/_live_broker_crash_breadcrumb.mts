@@ -17,13 +17,14 @@
 // FRIZZ_CLAUDE_BROKER — so the stack really does go nowhere, and asserts an attributed record lands
 // anyway. Run it with the handlers removed and the log does not even exist (verified 2026-08-02).
 import { spawn } from "node:child_process"
+import { fileURLToPath } from "node:url"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const dir = mkdtempSync(join(tmpdir(), "broker-crash-breadcrumb-"))
 const logPath = join(dir, "probe.diagnostics.log")
-const entry = new URL("./claude-agent-broker.ts", import.meta.url).pathname
+const entry = fileURLToPath(new URL("./claude-agent-broker.ts", import.meta.url))
 
 // `claudeBin` points at nothing, which is enough to drive the daemon into a startup throw on a path
 // with no handler of its own — the shape under test. What matters is only that the throw is UNCAUGHT.
