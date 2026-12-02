@@ -7,7 +7,7 @@ import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { hasAllProjects } from "../lib/allProjects.ts"
 import { CONSOLE_SCOPE, type PhoneScope } from "../lib/phoneScope.ts"
 import { useLongPress, type PressDrag } from "../lib/longPress.ts"
-import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
+import { clampToSlots, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
 import { prefersReducedMotion } from "../lib/sheet.ts"
@@ -201,10 +201,14 @@ function usePaneSwap(pane: Pane): { current: Pane; leaving: Pane | null; arrivin
  * MOVING A PROJECT ON A PHONE: hold its row, and keep the finger moving (2026-12-02). The hold opens the
  * project's sheet as it always has; a finger that then travels past the hold's slop closes the sheet and
  * picks the row up, the way an iOS home-screen icon's menu gives way once the icon is moved. The row follows
- * the finger, the rows it passes slide aside, the page scrolls when the finger nears the header or the tab
- * bar, and the lift writes the whole order (`projectsReorder`), the one the desktop rail draws from. No
- * handles or arrows: every row would wear one for a thing done rarely, and the sheet already says a hold
- * does something.
+ * the finger, the rows it passes slide aside, and the lift writes the whole order (`projectsReorder`), the
+ * one the desktop rail draws from. No handles or arrows: every row would wear one for a thing done rarely,
+ * and the sheet already says a hold does something.
+ *
+ * THE PAGE NEVER SCROLLS WHILE A ROW IS HELD (2026-12-02: "You should not be scrolling the page if I'm
+ * dragging"). Not by the finger (lib/longPress.ts cancels its moves), not by a second finger (the same), and
+ * not by an auto-scroll near the header or the tab bar, which the rail's drag has and this one dropped the
+ * same day: a row moves within the screen it was picked up on, and a farther move is a scroll and a second drag.
  *
  * It is the rail's and the sidebar's pinned band's drag (lib/railReorder.ts), measured per row as the band's
  * is. The built-in Home stays first and does not move, as on the rail; neither do the add row and All projects.
@@ -261,22 +265,15 @@ function useRowReorder(projects: readonly ProjectCard[], onPickUp: () => void): 
     })
     latest.current.onPickUp()
     navigator.vibrate?.(10)
-    const bounds = phoneChromeBounds()
-    const startScroll = window.scrollY
     let startY: number | null = null
     let fingerY = 0
     let frame = 0
-    // The finger's travel since the pick-up plus whatever the page has scrolled under it, so the row stays
-    // under the finger while the page scrolls. From the pick-up, not the hold: the hold's slop is not a jump.
-    const deltaFor = (clientY: number) => clampToSlots(slots, index, clientY - (startY ?? clientY) + (window.scrollY - startScroll))
+    // The finger's travel since the pick-up. From the pick-up, not the hold: the hold's slop is not a jump.
+    const deltaFor = (clientY: number) => clampToSlots(slots, index, clientY - (startY ?? clientY))
     const apply = () => {
       frame = 0
-      const velocity = edgeScrollVelocity(fingerY, bounds)
-      if (velocity) window.scrollBy(0, velocity)
       const deltaY = deltaFor(fingerY)
       setDrag({ fromIndex: index, toIndex: nearestSlot(slots, index, deltaY), deltaY, step: heldStep(slots, index), list })
-      // The edge keeps scrolling while the finger is held still in it, which a move-driven update never would.
-      if (velocity) frame = requestAnimationFrame(apply)
     }
     return {
       move: (clientY) => {
@@ -310,19 +307,6 @@ function useRowReorder(projects: readonly ProjectCard[], onPickUp: () => void): 
 interface RowOffset {
   y: number
   held: boolean
-}
-
-/**
- * The band of the window the list shows through: under the page's header and over the board's tab bar. The
- * drag scrolls the page when the finger comes near either edge.
- */
-function phoneChromeBounds(): { top: number; bottom: number } {
-  const header = document.querySelector("[data-mobile-board-header], [data-mobile-projects-page] > header")
-  const bar = document.querySelector("[data-mobile-bottom-bar]")
-  return {
-    top: header?.getBoundingClientRect().bottom ?? 0,
-    bottom: bar?.getBoundingClientRect().top ?? window.innerHeight,
-  }
 }
 
 /**

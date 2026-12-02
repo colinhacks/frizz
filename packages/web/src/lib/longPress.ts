@@ -22,8 +22,20 @@ const LONG_PRESS_SLOP = 8
 // cancelled, from a listener on the row itself: the touch's events go to the row it started on whatever is
 // over it now, and a listener registered before the touch began is one the browser waits on (Chrome treats a
 // touch with no blocking listener in its path as uncancelable from its start).
+//
+// AND NO OTHER FINGER SCROLLS IT EITHER (2026-12-02: a second finger scrolled the page while the first was
+// dragging a project). While a hold is live, every touchmove on the page is cancelled from the window, a
+// second finger cannot start a hold of its own, and the held row follows only the finger that held it.
 /** How far the finger travels after the hold before the row is picked up rather than just held. */
 const DRAG_SLOP = 6
+
+/** The hold that has fired and whose finger is still down, on any row: one at a time. */
+let liveHold: object | null = null
+
+/** Every touch's moves while a hold is live: registered before any other finger lands, so each is cancelable. */
+function blockTouchMove(event: TouchEvent) {
+  if (event.cancelable) event.preventDefault()
+}
 
 /** A row picked up after its hold: told where the finger is, and where it let go. */
 export interface PressDrag {
@@ -111,7 +123,9 @@ export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (st
   const fired = useRef(false)
   const hold = useRef<(() => void) | null>(null)
   /** The hold that fired, while its finger (or mouse button) is still down. */
-  const held = useRef<{ x: number; y: number; touch: boolean; drag: PressDrag | null; refused: boolean; stop: () => void } | null>(null)
+  const held = useRef<{ x: number; y: number; lastY: number; touch: boolean; drag: PressDrag | null; refused: boolean; stop: () => void } | null>(null)
+  /** The finger a touch hold on this row belongs to. */
+  const touchId = useRef<number | null>(null)
   const onDragRef = useRef(onDrag)
   onDragRef.current = onDrag
   const cancel = () => {
@@ -122,6 +136,7 @@ export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (st
   const heldMove = useRef((x: number, y: number) => {
     const h = held.current
     if (!h) return
+    h.lastY = y
     if (!h.drag) {
       if (h.refused || Math.hypot(x - h.x, y - h.y) <= DRAG_SLOP) return
       h.drag = onDragRef.current?.({ x: h.x, y: h.y }) ?? null
@@ -136,6 +151,7 @@ export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (st
     const h = held.current
     if (!h) return
     held.current = null
+    if (liveHold === h) liveHold = null
     h.stop()
     h.drag?.end(y, dropped)
   }).current
@@ -147,20 +163,28 @@ export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (st
   // The touch's own events, on the row: see DRAG_SLOP above for why here, and why registered up front.
   const ref = useCallback((el: HTMLElement | null) => {
     if (!el) return
+    // The finger that lands first on an idle page is the one a hold here belongs to.
+    const start = (event: TouchEvent) => {
+      if (!liveHold && !held.current && event.touches.length === 1) touchId.current = event.changedTouches[0]?.identifier ?? null
+    }
+    const ours = (event: TouchEvent) => touchId.current === null ? event.changedTouches[0] : [...event.changedTouches].find((touch) => touch.identifier === touchId.current)
     const move = (event: TouchEvent) => {
       if (!held.current?.touch) return
       if (event.cancelable) event.preventDefault()
-      const touch = event.changedTouches[0]
+      const touch = ours(event)
       if (touch) heldMove(touch.clientX, touch.clientY)
     }
     const end = (event: TouchEvent) => {
       if (!held.current?.touch) return
-      heldEnd(event.changedTouches[0]?.clientY ?? 0, event.type === "touchend")
+      const touch = ours(event)
+      if (touch) heldEnd(touch.clientY, event.type === "touchend")
     }
+    el.addEventListener("touchstart", start, { passive: true })
     el.addEventListener("touchmove", move, { passive: false })
     el.addEventListener("touchend", end)
     el.addEventListener("touchcancel", end)
     return () => {
+      el.removeEventListener("touchstart", start)
       el.removeEventListener("touchmove", move)
       el.removeEventListener("touchend", end)
       el.removeEventListener("touchcancel", end)
@@ -170,6 +194,8 @@ export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (st
     ref,
     onPointerDown: (e: React.PointerEvent) => {
       if (e.pointerType === "mouse" && e.button !== 0) return
+      // A second finger, on this row or another, while a hold is live: the hold keeps the page.
+      if (liveHold) return
       fired.current = false
       heldEnd(e.clientY, false)
       const touch = e.pointerType !== "mouse"
@@ -181,6 +207,12 @@ export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (st
         timer.current = null
         fired.current = true
         if (o) {
+          // A backstop, so a hold can never outlive every finger: the last one off the glass ends it, wherever
+          // its end was sent (a row taken out of the page mid-hold sends it nowhere the row can hear). On the
+          // bubble, so the row's own end, with the finger's own position, comes first.
+          const lastFinger = (event: TouchEvent) => {
+            if (event.touches.length === 0) heldEnd(held.current?.lastY ?? 0, event.type === "touchend")
+          }
           // A mouse has no touch events, so its held moves come from the window, the button's release with them.
           const mouseMove = (event: PointerEvent) => { if (event.pointerId === o.pointerId) heldMove(event.clientX, event.clientY) }
           const mouseUp = (event: PointerEvent) => { if (event.pointerId === o.pointerId) heldEnd(event.clientY, event.type === "pointerup") }
@@ -188,19 +220,29 @@ export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (st
             window.addEventListener("pointermove", mouseMove)
             window.addEventListener("pointerup", mouseUp)
             window.addEventListener("pointercancel", mouseUp)
+          } else {
+            window.addEventListener("touchmove", blockTouchMove, { passive: false, capture: true })
+            window.addEventListener("touchend", lastFinger)
+            window.addEventListener("touchcancel", lastFinger)
           }
-          held.current = {
+          const record = {
             x: o.x,
             y: o.y,
+            lastY: o.y,
             touch: o.touch,
-            drag: null,
+            drag: null as PressDrag | null,
             refused: false,
             stop: () => {
               window.removeEventListener("pointermove", mouseMove)
               window.removeEventListener("pointerup", mouseUp)
               window.removeEventListener("pointercancel", mouseUp)
+              window.removeEventListener("touchmove", blockTouchMove, { capture: true })
+              window.removeEventListener("touchend", lastFinger)
+              window.removeEventListener("touchcancel", lastFinger)
             },
           }
+          held.current = record
+          if (o.touch) liveHold = record
         }
         // A short tick where the platform offers one (Android); iOS Safari has no vibration API.
         navigator.vibrate?.(10)
