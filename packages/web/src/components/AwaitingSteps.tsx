@@ -15,6 +15,7 @@ import { Check, ChevronsDownUp, ChevronsUpDown } from "lucide-react"
 import type { AwaitingStep, HumanTodo } from "@frizz/shared"
 import { useRestingCardCarriesSteps, useThreadHumanTodos } from "../hooks.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { draftKey, mergeIntoDraft, useDraft, useProjectDir, useThreadSessionId } from "../lib/drafts.ts"
 import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import { sameStep, tickHumanTodo, useHumanTodos, useStepsAnswer, type StepsReply } from "../lib/stepsAnswer.ts"
@@ -310,22 +311,34 @@ function SendBar({ staged, send }: { staged: boolean; send: () => void }) {
   )
 }
 
-/** The report on its own, with no prompt box to carry it. `useStepsAnswer` stops staging it the moment the
- *  send commits, which is what stops a second click sending twice. */
+/** The report with no registered prompt box to carry it. `useStepsAnswer` stops staging it the moment the
+ *  send commits, which is what stops a second click sending twice.
+ *
+ *  THE THREAD'S DRAFT RIDES UNDER IT, as the desktop prompt box's words do (ThreadComposerBox `send`). The
+ *  phone bar is that surface's prompt box but registers no send (lib/sendScope.tsx), so this is the list's
+ *  Send there, and it used to send the report alone: a screenshot attached in the bar, or a line typed
+ *  there, stayed behind while the "Done" went out (2026-12-02, a phone ticking a step with the requested
+ *  screenshot already attached). The draft is read from the bar's own key, cleared when the send commits,
+ *  and given back on a failure without clobbering anything typed since. */
 function useSendAlone(thread: TodoThread, onReplied?: () => void, onReplyFailed?: () => void): () => void {
   const { take } = useStepsAnswer(thread)
   const followUp = useEagerFollowUp(thread.id)
+  const key = draftKey.followUp(useProjectDir(), thread.id, useThreadSessionId(thread.id))
+  const [draft, , clearDraft] = useDraft(key)
   return () => {
     const report = take()
     if (!report) return
-    followUp.submit(report.compose(""), {
+    const note = draft.trim()
+    followUp.submit(report.compose(note), {
       todos: report.todos,
       onOptimistic: () => {
+        if (note) clearDraft()
         report.onOptimistic()
         onReplied?.()
       },
       onSuccess: report.onSuccess,
       onRollback: () => {
+        mergeIntoDraft(key, note)
         report.onRollback()
         onReplyFailed?.()
       },
