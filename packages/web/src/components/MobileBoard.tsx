@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { useSnapshot } from "valtio"
 import { useLocation, useParams } from "react-router"
 import { type UseQueryResult, useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ProjectRailCounts, type ThreadView } from "@frizz/shared"
-import { openThread, store } from "../store.ts"
+import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
@@ -1180,7 +1181,7 @@ export function MobileBoard() {
             type="button"
             data-mobile-new-thread
             aria-label="New thread"
-            onClick={() => (store.showNewThread = true)}
+            onClick={openNewThread}
             className="flex min-w-0 flex-1 flex-col items-center justify-center gap-[3px] pt-1 text-fg active:opacity-70"
           >
             <span className="button-outline flex h-[26px] w-[44px] items-center justify-center rounded-full bg-fg text-bg">
@@ -1192,7 +1193,7 @@ export function MobileBoard() {
           <BarTab tab="projects" label="Projects" icon={LayoutGrid} active={onProjects} badge={{ count: projectsAsks, ask: true }} onClick={() => selectTab("projects")} />
         </div>
       </nav>
-      {actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}
+      <SheetPresence>{actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}</SheetPresence>
       {projectSheet.element}
     </div>
   )

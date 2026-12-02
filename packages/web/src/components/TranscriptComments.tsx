@@ -10,6 +10,7 @@ import { useBackDismiss } from "../lib/backDismiss.ts"
 import { usePresence } from "../lib/presence.ts"
 import { PresenceFrame } from "./ui/PresenceFrame.tsx"
 import { TranscriptOverlayContext } from "../lib/threadContexts.ts"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
 import {
@@ -723,28 +724,32 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     return (
       <>
         {!controller.selectionBar && <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />}
-        {draft && (
-          <CommentSheet
-            key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
-            quote={draft.quote}
-            lines={draft.diff?.lines}
-            subject={draft.diff ? linesSubject(root, draft) : undefined}
-            saved=""
-            onClose={() => controller.cancelDraft()}
-            onSave={(text) => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) })}
-          />
-        )}
-        {open && focus.pinned && (
-          <CommentSheet
-            key={open.id}
-            quote={open.quote}
-            lines={open.diff?.lines}
-            saved={open.text}
-            onClose={() => controller.setFocus(NO_FOCUS)}
-            onSave={(text) => controller.update(open.id, text)}
-            onDelete={() => controller.remove(open.id)}
-          />
-        )}
+        <SheetPresence>
+          {draft && (
+            <CommentSheet
+              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
+              quote={draft.quote}
+              lines={draft.diff?.lines}
+              subject={draft.diff ? linesSubject(root, draft) : undefined}
+              saved=""
+              onClose={() => controller.cancelDraft()}
+              onSave={(text) => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) })}
+            />
+          )}
+        </SheetPresence>
+        <SheetPresence>
+          {open && focus.pinned && (
+            <CommentSheet
+              key={open.id}
+              quote={open.quote}
+              lines={open.diff?.lines}
+              saved={open.text}
+              onClose={() => controller.setFocus(NO_FOCUS)}
+              onSave={(text) => controller.update(open.id, text)}
+              onDelete={() => controller.remove(open.id)}
+            />
+          )}
+        </SheetPresence>
       </>
     )
   }
@@ -904,7 +909,10 @@ function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onClose 
   return (
     <MobileBottomSheet
       title={isNew ? "New comment" : "Comment"}
-      onRequestClose={() => { if (!dirty.current) dismiss() }}
+      onRequestClose={() => {
+        if (dirty.current) return false
+        dismiss()
+      }}
       dataAttr="data-comment-sheet"
       scrollKey="comment"
     >
@@ -1221,7 +1229,7 @@ export function PhoneCommentsLine(): ReactElement | null {
           </button>
         </PresenceFrame>
       ))}
-      {listOpen && <PendingCommentsSheet onClose={() => setListOpen(false)} />}
+      <SheetPresence>{listOpen && <PendingCommentsSheet onClose={() => setListOpen(false)} />}</SheetPresence>
     </>
   )
 }

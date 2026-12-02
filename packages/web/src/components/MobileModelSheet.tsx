@@ -22,6 +22,7 @@ import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { CheckMark, CheckRow, onCapBand } from "./ui/CheckRow.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
+import { SheetPresence, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
 
 // THE PHONE'S MODEL AND EFFORT PICKER — a bottom sheet in place of the desktop's grid popover.
 //
@@ -145,12 +146,11 @@ export function MobileModelSheet({
     }
     return initial
   })
-  // Slide up on the next frame, as the phone's other sheets do (MobileAnswerSheet, the board's ⋯).
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setShown(true))
-    return () => cancelAnimationFrame(raf)
-  }, [])
+  // Up on the next frame, and down again while PhoneProfileSelector's <SheetPresence> holds it after the
+  // close, as the phone's other sheets do (lib/sheetMotion.tsx).
+  const { phase, onTransitionEnd } = useSheetPhase()
+  const [content, setContent] = useState<HTMLDivElement | null>(null)
+  const [scrim, setScrim] = useState<HTMLDivElement | null>(null)
 
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -158,6 +158,11 @@ export function MobileModelSheet({
   function close(selection: Partial<ProfileGridSelection> = draftRef.current) {
     if (closedRef.current) return
     closedRef.current = true
+    // The sheet leaves showing what it closed on: the effort just pressed is the checked one on the way
+    // down, while the chip under it already reads the new value.
+    setDraft(selection)
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && content?.contains(focused)) focused.blur()
     const known = profileGridSelectionKnown(groups, selection)
     const changed = !value?.model || !known || profileGridSelectionKey({ provider: selection.provider ?? "", model: selection.model ?? "", effort: selection.effort ?? "" })
       !== profileGridSelectionKey({ provider: value.provider ?? "", model: value.model, effort: value.effort ?? "" })
@@ -166,6 +171,9 @@ export function MobileModelSheet({
     }
     onClose()
   }
+  // Swipe down to close, which commits the checked row as a scrim tap does. A pull that starts in the
+  // scrolled list scrolls it instead (useSheetDrag).
+  useSheetDrag(content, scrim, () => close())
 
   const draftGroup = groups.find((group) => group.id === draft.provider)
   const shownDraftModel = draftGroup ? profileGridShownModel(draftGroup, draft.model) : draft.model
@@ -352,14 +360,20 @@ export function MobileModelSheet({
   // The popover layer (lib/layers.ts) clears every surface a model chip can sit in, the GitHub picker's
   // dialog included.
   return (
-    <RadixDialog.Root open onOpenChange={(open) => { if (!open) close() }}>
-      <RadixDialog.Portal>
+    <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) close() }}>
+      {/* Drawn through its exit, closed (lib/sheetMotion keepMovedFocus). */}
+      <RadixDialog.Portal forceMount>
         <RadixDialog.Overlay
+          ref={setScrim}
           data-mobile-model-sheet-scrim
-          className={`fixed inset-0 ${Z_POPOVER} bg-scrim-50 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"}`}
+          data-sheet-phase={phase}
+          className={`phone-sheet-scrim fixed inset-0 ${Z_POPOVER} bg-scrim-50`}
         />
         <RadixDialog.Content
+          ref={setContent}
           data-mobile-model-sheet
+          data-sheet-phase={phase}
+          onTransitionEnd={onTransitionEnd}
           aria-describedby={undefined}
           // Escape closes this sheet and not the new-thread page or drawer it opened from.
           onEscapeKeyDown={handleDialogEscape}
@@ -367,9 +381,7 @@ export function MobileModelSheet({
           // back to nobody on close: returning it to the prompt would raise the keyboard again.
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
-          className={`fixed inset-x-0 bottom-0 ${Z_POPOVER} flex max-h-[86%] flex-col overflow-hidden rounded-t-[16px] border-t border-border-strong bg-panel pb-[calc(10px+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
-            shown ? "translate-y-0" : "translate-y-full"
-          }`}
+          className={`fixed inset-x-0 bottom-0 ${Z_POPOVER} flex max-h-[86%] flex-col overflow-hidden rounded-t-[16px] border-t border-border-strong bg-panel pb-[calc(10px+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none phone-sheet`}
         >
           <div className="mx-auto mt-[10px] h-[4px] w-[36px] shrink-0 rounded-full bg-muted/35" />
           {/* Over the list, not in it, so Done stays in reach however far down the list is scrolled. */}
@@ -593,15 +605,17 @@ export function PhoneProfileSelector({
           ? <Loader2 aria-hidden size={13} className="shrink-0 animate-spin text-muted" />
           : <ChevronDown aria-hidden size={13} strokeWidth={2.4} className="shrink-0 text-muted" />}
       </button>
-      {open && (
-        <MobileModelSheet
-          groups={groups}
-          value={value}
-          onValueChange={onValueChange}
-          onClose={() => setOpen(false)}
-          upgrade={upgrade}
-        />
-      )}
+      <SheetPresence>
+        {open && (
+          <MobileModelSheet
+            groups={groups}
+            value={value}
+            onValueChange={onValueChange}
+            onClose={() => setOpen(false)}
+            upgrade={upgrade}
+          />
+        )}
+      </SheetPresence>
     </>
   )
 }

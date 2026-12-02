@@ -1,0 +1,309 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type TransitionEvent } from "react"
+import { prefersReducedMotion } from "./sheet.ts"
+
+// THE PHONE'S SHEETS AND ITS NEW-THREAD PAGE LEAVE AS THEY ARRIVED. Until 2026-12-01 each slid up and then
+// vanished in one frame, because each was drawn only while its owner's flag was set (`{open && <Sheet/>}`):
+// the close removed it before anything could move. Now the owner wraps the same line in <SheetPresence>,
+// which keeps the last thing it drew on screen while it leaves, and the sheet reads that from
+// useSheetPhase. Every close goes through it, whoever started it — a scrim tap, Escape, Back, a pick, an
+// action that finishes the sheet — because it is the owner's flag turning off that starts the exit, not a
+// path inside the sheet. `sheetPresence.guard.test.ts` fails on a phone sheet mounted without one.
+//
+// The motion itself is CSS (styles.css, "phone sheets"): `data-sheet-phase` on the panel and its scrim is
+// "entering" for the first frame, "open", then "leaving".
+//
+// Swipe down to close (useSheetGesture) moves the panel by hand, and hands it to the same exit. It is the
+// one drag every phone layer that rises from the bottom closes on, the Settings sheet included
+// (lib/settingsSheetMotion), with the one set of timings below: two copies of it, with a quarter and 30%
+// for the same release, were on main for an afternoon (2026-12-01).
+
+/** The curve every phone layer rises and falls on, the one iOS sheets settle on. */
+export const SHEET_EASE = "cubic-bezier(0.32, 0.72, 0, 1)"
+/** A bottom sheet: in, and out about a third faster, since it is going somewhere nobody asked to watch. */
+export const SHEET_IN_MS = 380
+export const SHEET_OUT_MS = 260
+/** A layer the size of the screen (the new-thread page, Settings), slower to match its size. */
+export const PAGE_IN_MS = 420
+export const PAGE_OUT_MS = 300
+/** Under reduced motion nothing moves by itself: every layer cross-fades in this long. */
+export const SHEET_FADE_MS = 160
+// styles.css spells the same numbers ("phone sheets"), and sheetMotion.test.ts holds the two together.
+
+export type SheetPhase = "entering" | "open" | "leaving"
+
+interface SheetExit {
+  leaving: boolean
+  exited: () => void
+}
+
+const SheetExitContext = createContext<SheetExit | null>(null)
+
+/** Longest exit (PAGE_OUT_MS) with room to spare: a transition that never ends — the tab hidden mid-exit,
+ *  a style that does not move — still lets the sheet go. */
+const EXIT_FALLBACK_MS = PAGE_OUT_MS + 150
+
+const isShown = (node: ReactNode) => node !== null && node !== undefined && node !== false
+
+/**
+ * `{open && <Sheet/>}` → `<SheetPresence>{open && <Sheet/>}</SheetPresence>`: the sheet stays drawn,
+ * leaving, until its exit ends.
+ *
+ * EACH OPENING IS A FRESH MOUNT. A sheet opened again before its exit ended does not get the leaving one
+ * back: that one has already closed (its history entry popped, its close latched, its focus handed on), and
+ * reused it would draw as open while every close path inside it was spent, so a scrim tap did nothing. The
+ * leaving one goes at once and the new one rises. A modal sheet's own layer takes every tap meanwhile, so a
+ * finger cannot get here; a key or a notification can.
+ */
+export function SheetPresence({ children }: { children: ReactNode }) {
+  const shown = isShown(children)
+  const [opening, setOpening] = useState(0)
+  const [wasShown, setWasShown] = useState(shown)
+  const [gone, setGone] = useState(shown ? -1 : 0)
+  if (shown !== wasShown) {
+    setWasShown(shown)
+    if (shown) setOpening(opening + 1)
+  }
+  const lastRef = useRef<ReactNode>(null)
+  if (shown) lastRef.current = children
+  // The exit that ends is this opening's: a later one is a different mount, keyed apart.
+  const exit = useMemo<SheetExit>(() => ({ leaving: !shown, exited: () => setGone(opening) }), [shown, opening])
+  if (!shown && gone === opening) return null
+  return <SheetExitContext.Provider key={opening} value={exit}>{shown ? children : lastRef.current}</SheetExitContext.Provider>
+}
+
+/**
+ * The phase a sheet draws as `data-sheet-phase`, and the handler its panel calls when a transition ends.
+ * `animated: false` (the desktop's new-thread dialog, which does not move) leaves at once.
+ */
+export function useSheetPhase({ animated = true }: { animated?: boolean } = {}): {
+  phase: SheetPhase
+  /** The entrance has finished: the panel is where it rests, and what is measured or focused in it is
+   *  where it will stay. */
+  settled: boolean
+  onTransitionEnd: (event: TransitionEvent<HTMLElement>) => void
+} {
+  const exit = useContext(SheetExitContext)
+  const leaving = exit?.leaving ?? false
+  // Open on the next frame: a sheet mounted already open would skip its entrance.
+  const [entered, setEntered] = useState(false)
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setEntered(true))
+    return () => cancelAnimationFrame(raf)
+  }, [])
+  // Settled on the panel's own transition ending, or, for one that does not move or whose transition never
+  // reports, a beat after the longest entrance.
+  const [settled, setSettled] = useState(!animated)
+  useEffect(() => {
+    if (!entered || settled) return
+    const timer = setTimeout(() => setSettled(true), EXIT_FALLBACK_MS + 50)
+    return () => clearTimeout(timer)
+  }, [entered, settled])
+  const exitedRef = useRef(exit?.exited)
+  exitedRef.current = exit?.exited
+  useEffect(() => {
+    if (!leaving) return
+    if (!animated) {
+      exitedRef.current?.()
+      return
+    }
+    const timer = setTimeout(() => exitedRef.current?.(), EXIT_FALLBACK_MS)
+    return () => clearTimeout(timer)
+  }, [leaving, animated])
+  const onTransitionEnd = useCallback((event: TransitionEvent<HTMLElement>) => {
+    // The panel's own move, not a row's hover fade inside it.
+    if (event.target !== event.currentTarget) return
+    if (leaving) exitedRef.current?.()
+    else if (entered) setSettled(true)
+  }, [leaving, entered])
+  return { phase: leaving ? "leaving" : entered ? "open" : "entering", settled, onTransitionEnd }
+}
+
+/**
+ * A LEAVING SHEET LETS GO OF THE PAGE. It is still drawn while it slides away, but it is closed: its Radix
+ * root gets `open={phase !== "leaving"}`, with the portal force-mounted so it stays drawn, and Radix drops
+ * its focus trap and its block on taps outside. A tap that closes a sheet and focuses a field at once (Take
+ * back to edit, lib/focusInTap) leaves the caret in the field, where a trap still up for the exit pulled it
+ * back into the sheet.
+ *
+ * Radix hands the focus back to the sheet's opener as the sheet unmounts, which is now the end of its exit.
+ * By then a tap may have put it in a field, and iOS's keyboard with it, so this leaves a focus that has gone
+ * somewhere: pass it as the content's `onCloseAutoFocus`. A focus that was in the sheet went to <body> with
+ * it, and goes back to the opener as before.
+ */
+export function keepMovedFocus(event: Event): void {
+  const active = document.activeElement
+  if (active && active !== document.body) event.preventDefault()
+}
+
+// ── Swipe down to close ──────────────────────────────────────────────────────────────────────────────
+
+/** Past this share of the panel's height, a release closes it. */
+const DISMISS_FRACTION = 0.25
+/** A flick this fast (px/ms) closes it from any distance. */
+const DISMISS_VELOCITY = 0.5
+/** Movement before the gesture picks an axis: under it a tap is still a tap. */
+const SLOP_PX = 6
+/** A finger held still this long (ms) before it lifts has no flick left in it. */
+const FLICK_STALE_MS = 80
+
+/** Whether letting go `offset` px down a panel `height` tall, at `velocity` px/ms, closes it. Pure. */
+export function releaseDismisses(offset: number, height: number, velocity: number): boolean {
+  return offset > height * DISMISS_FRACTION || (velocity > DISMISS_VELOCITY && offset > SLOP_PX)
+}
+
+/** The nearest ancestor of `from`, up to `panel`, that scrolls vertically. */
+function scrollerOf(from: Element | null, panel: HTMLElement): HTMLElement | null {
+  for (let el = from; el && el !== panel; el = el.parentElement) {
+    if (!(el instanceof HTMLElement)) continue
+    const overflow = getComputedStyle(el).overflowY
+    if ((overflow === "auto" || overflow === "scroll") && el.scrollHeight > el.clientHeight) return el
+  }
+  return null
+}
+
+export interface SheetGesture {
+  /** Asked as a touch starts: false leaves it alone (the panel still moving, a close that would be refused). */
+  canStart: () => boolean
+  /** The finger has the panel `offset` px below where it rests. */
+  onDrag: (offset: number) => void
+  /** The finger let go, or the browser took the touch (`dismiss` false); `dismiss` says whether it closes. */
+  onRelease: (release: { dismiss: boolean; offset: number; velocity: number }) => void
+}
+
+/**
+ * THE DRAG DOWN THAT CLOSES A PHONE LAYER. A pull starts anywhere on the panel except inside a list that is
+ * not scrolled to its top (there the finger scrolls the list, as it always has), in a text field (where
+ * it selects text) and on a slider (which moves its value). A sideways move is left to a sideways strip, and to the browser's edge swipe
+ * (lib/edgeSwipe). Once it is a pull, the list under the finger does not rubber-band, and the layer is told
+ * where the finger has it and, on release, whether that closes it (releaseDismisses). The drawing is the
+ * layer's: a bottom sheet moves itself and its scrim (useSheetDrag), Settings moves the page behind it too.
+ *
+ * Where a list is scrolled is read once, as the touch starts, to decide whose the drag is. Nothing ever
+ * moves from a scroll position.
+ */
+export function useSheetGesture(panel: HTMLElement | null, gesture: SheetGesture): void {
+  const gestureRef = useRef(gesture)
+  gestureRef.current = gesture
+  useEffect(() => {
+    if (!panel) return
+    let startY = 0
+    let startX = 0
+    let mode: "idle" | "deciding" | "dragging" | "ignored" = "idle"
+    let offset = 0
+    // The last few moves, for the release velocity.
+    let samples: { y: number; t: number }[] = []
+
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || !gestureRef.current.canStart()) {
+        mode = "ignored"
+        return
+      }
+      const target = e.target instanceof Element ? e.target : null
+      // A field selects, and a slider (a range input, or anything with role="slider") drags its own value.
+      const field = target?.closest("input, textarea, select, [contenteditable='true'], [role='slider']")
+      const scroller = scrollerOf(target, panel)
+      mode = field || (scroller && scroller.scrollTop > 0) ? "ignored" : "deciding"
+      startY = e.touches[0].clientY
+      startX = e.touches[0].clientX
+      offset = 0
+      samples = [{ y: startY, t: e.timeStamp }]
+    }
+    const onMove = (e: TouchEvent) => {
+      if (mode === "idle" || mode === "ignored") return
+      const y = e.touches[0].clientY
+      const dy = y - startY
+      if (mode === "deciding") {
+        const dx = e.touches[0].clientX - startX
+        if (Math.abs(dx) < SLOP_PX && Math.abs(dy) < SLOP_PX) return
+        // Sideways (the recent strip, a segmented control) or upward (the list scrolling down): not a close.
+        if (Math.abs(dx) > Math.abs(dy) || dy < 0) {
+          mode = "ignored"
+          return
+        }
+        mode = "dragging"
+      }
+      // The list under the finger must not rubber-band while the panel moves.
+      e.preventDefault()
+      offset = Math.max(0, dy)
+      gestureRef.current.onDrag(offset)
+      samples.push({ y, t: e.timeStamp })
+      if (samples.length > 5) samples.shift()
+    }
+    const release = (e: TouchEvent, cancelled: boolean) => {
+      const was = mode
+      mode = "idle"
+      if (was !== "dragging") return
+      const first = samples[0]
+      const last = samples[samples.length - 1]
+      // The moves' own speed, unless the finger stopped before it lifted: a pull that pauses and lets go
+      // is a release, not a flick.
+      const velocity = last.t > first.t && e.timeStamp - last.t < FLICK_STALE_MS ? (last.y - first.y) / (last.t - first.t) : 0
+      gestureRef.current.onRelease({ dismiss: !cancelled && releaseDismisses(offset, panel.offsetHeight, velocity), offset, velocity })
+    }
+    const onEnd = (e: TouchEvent) => release(e, false)
+    // A touch the browser took over (a system gesture, a scroll it claimed) is no decision to close.
+    const onCancel = (e: TouchEvent) => release(e, true)
+    panel.addEventListener("touchstart", onStart, { passive: true })
+    panel.addEventListener("touchmove", onMove, { passive: false })
+    panel.addEventListener("touchend", onEnd)
+    panel.addEventListener("touchcancel", onCancel)
+    return () => {
+      panel.removeEventListener("touchstart", onStart)
+      panel.removeEventListener("touchmove", onMove)
+      panel.removeEventListener("touchend", onEnd)
+      panel.removeEventListener("touchcancel", onCancel)
+    }
+  }, [panel])
+}
+
+/**
+ * A bottom sheet's swipe down: the panel follows the finger and its scrim fades with it. Let go to close
+ * (releaseDismisses), `onDismiss` closes the sheet as a scrim tap would and the panel slides out at the
+ * finger's own speed; short of that it springs back up on its entrance curve. `onDismiss` returning `false`
+ * is the owner refusing the close (a comment with unsaved words, a removal in flight), and the sheet springs
+ * back as if the pull had fallen short. It is asked before the exit starts: one that slid out first and
+ * then asked left a refused sheet off screen, open, modal and invisible.
+ */
+export function useSheetDrag(panel: HTMLElement | null, scrim: HTMLElement | null, onDismiss: () => boolean | void): void {
+  const reset = () => {
+    if (!panel) return
+    // Back up on the sheet's own entrance curve (styles.css): dropping the inline values hands the panel
+    // back to its class, and the class's transition carries it there.
+    panel.style.transition = ""
+    panel.style.transform = ""
+    if (scrim) {
+      scrim.style.transition = ""
+      scrim.style.opacity = ""
+    }
+  }
+  useSheetGesture(panel, {
+    canStart: () => panel?.dataset.sheetPhase === "open",
+    onDrag: (offset) => {
+      if (!panel) return
+      panel.style.transition = "none"
+      panel.style.transform = `translateY(${offset}px)`
+      if (scrim) {
+        scrim.style.transition = "none"
+        scrim.style.opacity = String(1 - offset / panel.offsetHeight)
+      }
+    },
+    onRelease: ({ dismiss, offset, velocity }) => {
+      if (!panel) return
+      if (!dismiss || onDismiss() === false) {
+        reset()
+        return
+      }
+      // Out at the finger's own speed, never slower than the sheet's own exit and never a snap.
+      const remaining = panel.offsetHeight - offset
+      const ms = prefersReducedMotion() ? SHEET_FADE_MS : Math.round(Math.min(SHEET_OUT_MS, Math.max(140, remaining / Math.max(velocity, 0.01))))
+      // Opacity too: under reduced motion the class fades the panel as it leaves, and an inline transition
+      // naming transform alone would cut that fade to a snap.
+      panel.style.transition = `transform ${ms}ms ${SHEET_EASE}, opacity ${ms}ms ease-out`
+      panel.style.transform = "translateY(100%)"
+      if (scrim) {
+        scrim.style.transition = `opacity ${ms}ms ease-out`
+        scrim.style.opacity = "0"
+      }
+    },
+  })
+}

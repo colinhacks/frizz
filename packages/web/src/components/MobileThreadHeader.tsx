@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { ArrowLeft, MoreHorizontal } from "lucide-react"
 import { useThreadSnapshot, useTranscript } from "../hooks.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -134,7 +135,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
       </button>
       {/* Mark as done from the sheet leaves the thread the way the bottom bar's Done does — the next
           thread that needs you, or back to the board — not the desktop close (lib/mobileTriage). */}
-      {sheetOpen && <ThreadActionsSheet slug={slug} onClose={() => setSheetOpen(false)} onArchived={() => leaveFiledThread(slug)} />}
+      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} onClose={() => setSheetOpen(false)} onArchived={() => leaveFiledThread(slug)} />}</SheetPresence>
     </header>
   )
 }

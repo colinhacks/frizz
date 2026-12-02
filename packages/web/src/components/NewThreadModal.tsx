@@ -38,6 +38,8 @@ import { pickConsoleDispatchProject } from "../lib/consoleDispatchProject.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
+import { useSheetPhase } from "../lib/sheetMotion.tsx"
+import { handKeyboardTo } from "../lib/focusInTap.ts"
 
 // One element for every desktop form, so it never invalidates the footer's memo below.
 const NEW_THREAD_MARKS = <NewThreadAgentMarks />
@@ -541,7 +543,8 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
         {form.pendingDispatch && <PendingDispatch prompt={form.pendingDispatch} className="mx-3 mt-3 shrink-0" />}
         <Composer
           surface="newComposer"
-          autoFocus
+          // Not on mount: the page is still below the screen then. NewThreadDialog focuses the prompt once
+          // the page has arrived, taking the keyboard the tap raised (lib/focusInTap.ts holdKeyboard).
           value={form.prompt}
           onChange={form.setPrompt}
           onSubmit={form.submit}
@@ -585,6 +588,25 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   const onConsole = isConsolePath()
   const target = useConsoleDispatchTarget(onConsole)
   const contentRef = useRef<HTMLDivElement>(null)
+  // A PHONE'S PAGE SLIDES UP OVER THE BOARD AND BACK DOWN (lib/sheetMotion.tsx), as an iOS modal page
+  // does; App.tsx holds it in <SheetPresence> while it leaves, whatever closed it: ×, Escape, or Start.
+  // The prompt lets go of its focus as the exit starts, so the keyboard goes down WITH the page rather
+  // than after it, over the board. The desktop's dialog does not move, and goes at once.
+  const { phase, settled, onTransitionEnd } = useSheetPhase({ animated: isMobile })
+  // A PHONE'S PROMPT IS FOCUSED ONCE THE PAGE HAS ARRIVED, never on mount. Focused while the page still sat
+  // a screen below the viewport, iOS scrolled the view down to it, and the page came to rest with its
+  // header and prompt off the top. The tap that opened it raised the keyboard on a stand-in at the top of
+  // the screen (openNewThread), and the prompt takes it from there.
+  useEffect(() => {
+    if (!isMobile || !settled || phase === "leaving") return
+    handKeyboardTo(contentRef.current?.querySelector<HTMLTextAreaElement>("textarea"))
+    // Not keyed on `phase`: once per opening, and the exit going to "leaving" must not focus it again.
+  }, [isMobile, settled])
+  useEffect(() => {
+    if (phase !== "leaving") return
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && contentRef.current?.contains(focused)) focused.blur()
+  }, [phase])
   // A panel the phone's page draws inside itself (its project list) closes before the page does. Its
   // Escape comes through this dialog's handler and not a listener of its own, because Radix runs the
   // handler only while this dialog is the top layer: with the sign-in modal open over the page, the
@@ -612,20 +634,27 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
       <DispatchForm autoFocus onDispatched={onClose} projectPicker={target.chip} pendingCard={false} />
     </>
   )
-  useEffect(() => () => {
-    const opener = openerRef.current
-    window.setTimeout(() => {
-      if (opener?.isConnected) opener.focus({ preventScroll: true })
-    }, 0)
-  }, [])
+  // The opener comes back in onCloseAutoFocus alone, which Radix runs as the dialog unmounts. An unmount
+  // effect restored it too until 2026-12-02, without that handler's check: once a phone's page unmounted at
+  // the end of its slide, it took the focus (and on iOS the keyboard) from a field tapped as the page left.
   return (
-    <RadixDialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
-      <RadixDialog.Portal>
+    <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) onClose() }}>
+      {/* Drawn through a phone's exit, closed (lib/sheetMotion keepMovedFocus). */}
+      <RadixDialog.Portal forceMount>
         {/* Frosted glass: heavy blur + saturation over a light black wash, so the board reads as a
             texture behind the dialog rather than going fully dark. */}
-        <RadixDialog.Overlay className={`fixed inset-0 ${Z_MODAL} bg-scrim-30 backdrop-blur-md backdrop-saturate-150`} />
+        {/* On a phone the page covers the board, so its scrim is only ever seen while the page moves: a plain
+            dim, without the desktop's blur, which would cost a full-screen filter on every frame of the slide. */}
+        <RadixDialog.Overlay
+          data-sheet-phase={phase}
+          className={isMobile
+            ? `phone-page-scrim fixed inset-0 ${Z_MODAL} bg-scrim-40`
+            : `fixed inset-0 ${Z_MODAL} bg-scrim-30 backdrop-blur-md backdrop-saturate-150`}
+        />
         <RadixDialog.Content
           ref={contentRef}
+          data-sheet-phase={phase}
+          onTransitionEnd={onTransitionEnd}
           aria-modal="true"
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => {
@@ -637,17 +666,21 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
+            // Not over a focus that went somewhere while a phone's page slid away (lib/sheetMotion).
+            const active = document.activeElement
+            if (active && active !== document.body) return
             const opener = openerRef.current
             if (opener?.isConnected) opener.focus({ preventScroll: true })
           }}
           onOpenAutoFocus={(event) => {
             event.preventDefault()
-            contentRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true })
+            // The phone's page focuses its prompt once it has arrived (above).
+            if (!isMobile) contentRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true })
           }}
           // A PAGE ON A PHONE: full screen, under the device's top inset (PhoneNewThreadPage). Above the
           // phone breakpoint nothing changes.
           className={isMobile
-            ? `fixed inset-0 ${Z_MODAL} flex flex-col bg-bg pt-[env(safe-area-inset-top)] outline-none`
+            ? `phone-page fixed inset-0 ${Z_MODAL} flex flex-col bg-bg pt-[env(safe-area-inset-top)] outline-none`
             : `fixed left-1/2 top-1/2 ${Z_MODAL} w-[640px] max-w-[86vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none phone:top-[calc(env(safe-area-inset-top)+56px)] phone:w-[calc(100vw-24px)] phone:max-w-none phone:translate-y-0`}
         >
           {onConsole ? <ProjectScope project={target.project?.slug}>{form}</ProjectScope> : form}
