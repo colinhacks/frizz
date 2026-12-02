@@ -29,6 +29,8 @@ import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
+import { PinnedEmpty } from "./PinnedEmpty.tsx"
+import { WorkingEmpty } from "./WorkingEmpty.tsx"
 import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_LABEL, THREAD_LOADER_LABEL, THREAD_LOADER_SIZE } from "./FrizzLoader.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
@@ -629,8 +631,8 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
 
 /**
  * WHERE AN EMPTY LIST STANDS: fixed to the screen between the header and the bar, lifted 96px off its
- * center, and never in the list's flow. Every empty state on the phone board draws here (EmptyBand), and
- * phonePageFits.guard.test.ts fails on one that centers itself in the list instead.
+ * center, and never in the list's flow. Every empty state on the phone board draws here (EmptyBand,
+ * PinnedEmpty), and phonePageFits.guard.test.ts fails on one that centers itself in the list instead.
  *
  * A PHONE PAGE IS AS TALL AS WHAT IS IN IT, AND NO TALLER (2026-12-01). The board, its list and the page
  * frame around them used to stretch to the screen (`min-height: 100dvh`, `100svh`, `100vh`) so an empty
@@ -642,12 +644,15 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
  * units resolve to, and an empty state stands here, fixed, where nothing has to stretch to place it.
  * phonePageFits.guard.test.ts fails on a viewport height coming back. Inside the list, so it paints under
  * the fixed header and bar.
+ *
+ * IT NEVER TAKES A TAP: the empty Working tab stands it over the Done row (WorkingEmpty), and nothing an
+ * empty state draws is a control.
  */
 function EmptyStage({ children }: { children: React.ReactNode }) {
   return (
     <div
       data-empty-stage
-      className="fixed inset-x-0 flex flex-col items-center justify-center px-10 pb-24 text-center"
+      className="fixed inset-x-0 pointer-events-none flex flex-col items-center justify-center px-10 pb-24 text-center"
       style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
     >
       {children}
@@ -869,6 +874,19 @@ export function MobileBoard() {
 
   const workingRows = useMemo(() => [...lists.running, ...lists.snoozed], [lists.running, lists.snoozed])
   const rows = allDone ? lists.done : tab === "queue" ? lists.queue : tab === "working" ? workingRows : tab === "pinned" ? lists.pinned : null
+  // Whether the Pinned tab drew rows last render: an empty shelf mounted right after them emptied while the
+  // reader watched, which plays its entrance again (PinnedEmpty). Read off what the list SHOWED
+  // (`listShownEmpty`, below): the last row folds away before the shelf mounts.
+  const onPinned = tab === "pinned" && !statusView
+  const pinnedHadRows = useRef(false)
+  const pinnedEmptiedHere = onPinned && pinnedHadRows.current
+  // The same for the Working tab: the last running or snoozed row leaving while the tab is open plays its
+  // empty state's entrance again (WorkingEmpty).
+  const workingHadRows = useRef(false)
+  const workingEmptiedHere = tab === "working" && !statusView && workingHadRows.current
+  useEffect(() => {
+    workingHadRows.current = tab === "working" && !statusView && workingRows.length > 0
+  })
 
   // A ROW ARRIVING, MOVING OR CHANGING HEIGHT ABOVE THE READER NEVER MOVES THEM (lib/readerPin). A thread
   // that rests can move into the Queue, and iOS Safari has no scroll anchoring at all, so the list holds
@@ -904,6 +922,9 @@ export function MobileBoard() {
     else setShownEmpty({ key: rowsKey, empty })
   }, [rowsKey])
   const listShownEmpty = shownEmpty?.key === rowsKey ? shownEmpty.empty : (rows?.length ?? 0) === 0
+  useEffect(() => {
+    pinnedHadRows.current = onPinned && !listShownEmpty
+  })
   const queueShownEmpty = tab === "queue" && !statusView && !!board ? listShownEmpty : lists.queue.length === 0
   const lastQueueCount = useRef(0)
   if (lists.queue.length > 0) lastQueueCount.current = lists.queue.length
@@ -1084,9 +1105,10 @@ export function MobileBoard() {
         ) : !board ? null : allDone ? (
           lists.done.length === 0 ? <EmptyBand label="Nothing finished yet." /> : <div><ThreadRows rows={lists.done} list="done" rowProps={rowProps} /></div>
         ) : tab === "working" ? (
-          workingRows.length === 0 && lists.done.length === 0 ? (
-            <EmptyBand label="Nothing running or snoozed." />
-          ) : (
+          <>
+            {/* NOTHING RUNNING OR SNOOZED draws WorkingEmpty on the stage, whether or not anything has finished:
+                the Done row stays in the list above it, the way to every finished thread. */}
+            {workingRows.length === 0 ? <EmptyStage><WorkingEmpty emptiedHere={workingEmptiedHere} /></EmptyStage> : null}
             <div>
               {lists.running.length > 0 ? (
                 <WorkingSection id="running" label="Running" count={lists.running.length}>
@@ -1131,14 +1153,14 @@ export function MobileBoard() {
                 </button>
               ) : null}
             </div>
-          )
+          </>
         ) : tab === "queue" || tab === "pinned" ? (
           <>
             {/* Mounted while the list is empty too, so its last row can fold away rather than vanish. Keyed
                 by the list and the scope: another list, or another project's, is drawn as it is. */}
             <div><ThreadRows key={rowsKey} rows={rows ?? []} list={tab} rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
             {/* The empty queue draws nothing here: QueueAurora above is its whole empty state. */}
-            {tab === "pinned" && listShownEmpty ? <EmptyBand label="Nothing pinned. Hold a thread to pin it." /> : null}
+            {tab === "pinned" && listShownEmpty ? <EmptyStage><PinnedEmpty emptiedHere={pinnedEmptiedHere} /></EmptyStage> : null}
           </>
         ) : null}
       </div>

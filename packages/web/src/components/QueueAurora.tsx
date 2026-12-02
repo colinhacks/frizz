@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
 import { useMediaQuery } from "../lib/mediaQuery.ts"
+import { EmptyPicture, EmptyWords } from "./EmptyCard.tsx"
 import { auroraAtRest, auroraSettled, COPY_LAYER, copyProgress, drawAurora, driftSpeed, hexRgb, stepAurora, type Rgb } from "../lib/queueAurora.ts"
 
 /** The canvas is drawn at half the CSS size and stretched: the aurora is soft anyway, and a phone at dpr 3
@@ -180,15 +181,14 @@ export function QueueAurora({ empty, covered, boardLoaded = true, headerPx, barP
     >
       <canvas ref={canvasRef} className="absolute inset-0 size-full" />
       {/* THE PINNED TAB'S EMPTY STATE, WORD FOR WORD IN SHAPE (2026-12-01): a heading and a muted line under
-          it, standing where the board's EmptyStage stands its empty states (centered, lifted 96px), behind a
-          160px slot where the Pinned tab draws its demo card and the 26px under it (PinnedEmpty). The aurora
+          it, standing where the board's EmptyStage stands its empty states (centered, lifted 96px), behind the
+          picture slot where the Pinned and Working tabs draw their demo cards (EmptyCard). The aurora
           is this tab's picture, so the slot stays empty, and the two headings land on one line: they stood
           35px apart, and "All clear" alone under the aurora read as a caption rather than a heading. */}
       <div className="absolute inset-0 flex flex-col items-center justify-center px-10 pb-24 text-center">
-        <div aria-hidden className="h-[160px] shrink-0" />
+        <EmptyPicture />
         <div ref={copyRef} data-queue-clear style={{ opacity: startShown ? 1 : 0 }}>
-          <p className="m-0 text-[19px] font-[650] leading-[25px] tracking-[-0.015em] text-fg">All clear</p>
-          <p className="m-0 mt-1.5 max-w-[270px] text-balance text-[15px] leading-[21px] text-muted">Nothing needs you right now.</p>
+          <EmptyWords title="All clear" line="Nothing needs you right now." />
         </div>
       </div>
     </div>
