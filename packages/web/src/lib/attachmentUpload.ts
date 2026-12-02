@@ -9,6 +9,11 @@ import { ATTACHMENT_PIECE_BYTES } from "@frizz/shared"
 /** The stored file's path, or a short reason a person can act on. */
 export type AttachmentUploadResult = { path: string } | { error: string }
 
+/** The reasons this module writes itself, after "Could not attach <name>: ". The board's own reasons pass through. */
+export const UPLOAD_TOO_LARGE = "too large to send"
+export const UPLOAD_UNREACHABLE = "board unreachable"
+export const uploadStatusReason = (status: number) => `HTTP ${status}`
+
 /** Pieces in flight at once: enough to hide the relay's round trip, few enough not to crowd out the board's feed. */
 const PIECES_AT_ONCE = 3
 
@@ -21,23 +26,23 @@ export async function uploadAttachment(
   base: string,
   send: AttachmentFetch = (url, init) => fetch(url, init)
 ): Promise<AttachmentUploadResult> {
+  // `route` is relative to `base`, the project's API root the caller resolved through apiBase().
   const post = async (route: string, body: Record<string, unknown>) => {
     try {
-      return await send(`${base}${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      return await send(`${base}/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
     } catch {
       return null
     }
   }
 
-  if (file.size <= ATTACHMENT_PIECE_BYTES) {
-    const res = await post("/attach", { name, data: await base64Of(file) })
-    return answerOf(res)
-  }
+  const whole = async () => answerOf(await post("attach", { name, data: await base64Of(file) }))
+  if (file.size <= ATTACHMENT_PIECE_BYTES) return whole()
 
   const upload = uploadId()
   const parts = Math.ceil(file.size / ATTACHMENT_PIECE_BYTES)
   let next = 0
   let failure: AttachmentUploadResult | undefined
+  let unknownRoute = false
   const worker = async () => {
     while (!failure && next < parts) {
       const part = next++
@@ -46,17 +51,22 @@ export async function uploadAttachment(
       // A piece that got no answer at all is sent once more: a phone's connection drops one request in many,
       // and a piece is safe to resend (the board overwrites it). A refusal is an answer, and fails at once.
       // The commit is not resent: one whose answer was lost has already removed the pieces it joined.
-      const res = (await post("/attach/piece", body)) ?? (await post("/attach/piece", body))
-      if (!res?.ok) failure ??= await answerOf(res)
+      const res = (await post("attach/piece", body)) ?? (await post("attach/piece", body))
+      if (res?.ok) continue
+      if (res?.status === 404 || res?.status === 405) unknownRoute = true
+      failure ??= await answerOf(res)
     }
   }
   await Promise.all(Array.from({ length: Math.min(PIECES_AT_ONCE, parts) }, worker))
+  // A server older than the piece routes: a tab kept open across an undone update, or a dev page ahead of its
+  // server. It takes a whole file, as it always did, which fits anywhere but through the relay.
+  if (unknownRoute) return whole()
   if (failure) return failure
-  return answerOf(await post("/attach/commit", { upload, parts, name }))
+  return answerOf(await post("attach/commit", { upload, parts, name }))
 }
 
 async function answerOf(res: Response | null): Promise<AttachmentUploadResult> {
-  if (!res) return { error: "the board could not be reached" }
+  if (!res) return { error: UPLOAD_UNREACHABLE }
   const text = await res.text().catch(() => "")
   let json: { path?: unknown; error?: unknown } = {}
   try {
@@ -66,8 +76,9 @@ async function answerOf(res: Response | null): Promise<AttachmentUploadResult> {
   }
   if (res.ok && typeof json.path === "string") return { path: json.path }
   if (typeof json.error === "string" && json.error) return { error: json.error }
-  if (res.status === 413) return { error: "too large to send" }
-  return { error: `the board answered ${res.status}` }
+  if (res.status === 413) return { error: UPLOAD_TOO_LARGE }
+  // A status the board did not explain: often the relay's or a proxy's, not the board's own.
+  return { error: uploadStatusReason(res.status) }
 }
 
 async function base64Of(blob: Blob): Promise<string> {

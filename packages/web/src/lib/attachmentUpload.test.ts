@@ -1,10 +1,10 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { ATTACHMENT_PIECE_BYTES } from "@frizz/shared"
-import { uploadAttachment, type AttachmentFetch } from "./attachmentUpload.ts"
+import { ATTACHMENT_PIECE_BYTES, RELAY_MAX_VISITOR_BODY } from "@frizz/shared"
+import { UPLOAD_TOO_LARGE, UPLOAD_UNREACHABLE, uploadAttachment, uploadStatusReason, type AttachmentFetch } from "./attachmentUpload.ts"
 
-// The frizz.sh relay's cap on a request body (packages/relay/src/worker.ts RELAY_MAX_VISITOR_BODY), and its answer.
-const RELAY_CAP = 700 * 1024
+// The frizz.sh relay's cap on a request body, the value the relay itself enforces, and its answer.
+const RELAY_CAP = RELAY_MAX_VISITOR_BODY
 const tooLarge = () => new Response("That request is larger than a Frizz board accepts.", { status: 413 })
 
 /** A board behind the relay: keeps what each route is sent, and joins pieces the way attachment-intake.ts does. */
@@ -72,9 +72,27 @@ test("a refusal says why: the board's own reason, the relay's 413, or no answer 
   const blob = new Blob([screenshot(10)])
   const answer = (response: Response): AttachmentFetch => async () => response
   assert.deepEqual(await uploadAttachment(blob, "a.png", BASE, answer(Response.json({ error: "unsupported file type" }, { status: 400 }))), { error: "unsupported file type" })
-  assert.deepEqual(await uploadAttachment(blob, "a.png", BASE, answer(tooLarge())), { error: "too large to send" })
-  assert.deepEqual(await uploadAttachment(blob, "a.png", BASE, answer(new Response("<html>bad gateway</html>", { status: 502 }))), { error: "the board answered 502" })
-  assert.deepEqual(await uploadAttachment(blob, "a.png", BASE, async () => { throw new TypeError("Load failed") }), { error: "the board could not be reached" })
+  assert.deepEqual(await uploadAttachment(blob, "a.png", BASE, answer(tooLarge())), { error: UPLOAD_TOO_LARGE })
+  assert.deepEqual(await uploadAttachment(blob, "a.png", BASE, answer(new Response("<html>bad gateway</html>", { status: 502 }))), { error: uploadStatusReason(502) })
+  assert.deepEqual(await uploadAttachment(blob, "a.png", BASE, async () => { throw new TypeError("Load failed") }), { error: UPLOAD_UNREACHABLE })
+})
+
+test("a server with no piece route takes the file whole, as it did before pieces", async () => {
+  const routes: string[] = []
+  const bytes = screenshot(ATTACHMENT_PIECE_BYTES * 2)
+  let stored: Buffer | undefined
+  const send: AttachmentFetch = async (url, init) => {
+    const route = url.slice(BASE.length)
+    routes.push(route)
+    if (route !== "/attach") return new Response("404 Not Found", { status: 404 })
+    const body = JSON.parse(init.body) as { name: string; data: string }
+    stored = Buffer.from(body.data, "base64")
+    return Response.json({ path: `/state/attachments/1/${body.name}` })
+  }
+  assert.deepEqual(await uploadAttachment(new Blob([bytes]), "IMG_7630.PNG", BASE, send), { path: "/state/attachments/1/IMG_7630.PNG" })
+  assert.equal(routes.filter((route) => route === "/attach").length, 1)
+  assert.ok(!routes.includes("/attach/commit"))
+  assert.ok(stored?.equals(Buffer.from(bytes)))
 })
 
 test("a piece that gets no answer is sent once more, and a second silence fails the upload", async () => {
@@ -92,7 +110,7 @@ test("a piece that gets no answer is sent once more, and a second silence fails 
   assert.deepEqual(await uploadAttachment(new Blob([bytes]), "IMG_7631.PNG", BASE, flaky(1)), { path: "/state/attachments/2/IMG_7631.PNG" })
   assert.ok(board.joined()!.equals(Buffer.from(bytes)))
   dropped.clear()
-  assert.deepEqual(await uploadAttachment(new Blob([bytes]), "IMG_7632.PNG", BASE, flaky(2)), { error: "the board could not be reached" })
+  assert.deepEqual(await uploadAttachment(new Blob([bytes]), "IMG_7632.PNG", BASE, flaky(2)), { error: UPLOAD_UNREACHABLE })
 })
 
 test("a piece the board refuses stops the upload, with no commit sent", async () => {

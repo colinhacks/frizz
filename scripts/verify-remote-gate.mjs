@@ -44,6 +44,7 @@ import { cloudConfigPath, writeCloudConfig } from "../src/cloud.ts"
 import { serveRelayRequest, serveRelayWebSocket } from "../src/relay-agent.ts"
 import { connectRelay } from "../src/relay-connection.ts"
 import { launchHeadless } from "./lib/headless-browser.mjs"
+import { uploadAttachment } from "../packages/web/src/lib/attachmentUpload.ts"
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const flag = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -1214,7 +1215,9 @@ try {
     check("the relay Worker runs on workerd", true, `127.0.0.1:${WORKERD}`)
 
     const relayedBoardProxy = new RestartSupervisorProxy({
-      port: PROXY + 3, publicOrigin: relayOrigin, childPort: () => CHILD,
+      // The sandbox's registry, so an upload on a project's path is this launcher's to answer, as on a real
+      // machine, and never names a project in the real HOME's.
+      port: PROXY + 3, publicOrigin: relayOrigin, childPort: () => CHILD, registryHome: home,
       ...restartCounters,
       sessionKey: again.key, rotateSessionKey: again.rotateKey, sessionDirectory: again.directory,
       audit: fileAuditLog(auditPath),
@@ -1232,6 +1235,20 @@ try {
     check("a code redeems through the relay", relayCookie.startsWith("__Host-frizz_session="), `HTTP ${relayRedeem.status}`)
     const levelThroughRelay = async () => jsonOf(await viaWorkerd("/_frizz/control/status", { cookie: relayCookie }))?.remoteAccess
     check("a board that never answered the question is at full control", await levelThroughRelay() === "full")
+
+    // A phone's full-screen screenshot, larger than one request through the relay may carry. Sent whole, it meets
+    // the relay's 413. The prompt box's own uploader sends it in pieces (packages/web/src/lib/attachmentUpload.ts),
+    // on the project's path, which the launcher answers, and the unprefixed one, which the child does.
+    const screenshot = Buffer.alloc(2_400_000)
+    for (let i = 0; i < screenshot.length; i++) screenshot[i] = (i * 31 + 7) % 256
+    const relayedWhole = await viaWorkerd("/_frizz/attach", { cookie: relayCookie, method: "POST", body: { name: "IMG_7630.PNG", data: screenshot.toString("base64") } })
+    check("a 2.4 MB screenshot sent whole meets the relay's 413", relayedWhole.status === 413, said(relayedWhole))
+    const throughRelay = (url, init) => fetch(url, { ...init, headers: { ...init.headers, origin: relayOrigin, cookie: relayCookie } })
+    for (const [name, base] of [["the project's path", `/_frizz/${stack.launcher.slug}`], ["the unprefixed path", "/_frizz"]]) {
+      const sent = await uploadAttachment(new Blob([screenshot]), "IMG_7630.PNG", `${relayOrigin}${base}`, throughRelay)
+      const stored = "path" in sent && existsSync(sent.path) ? readFileSync(sent.path) : undefined
+      check(`the prompt box sends it in pieces through the relay, on ${name}, and the file is the same bytes`, Boolean(stored?.equals(screenshot)), JSON.stringify(sent))
+    }
 
     const beforeRelayed = workersStarted()
     const relayedDispatch = await viaWorkerd("/_frizz/rpc/dispatch", { cookie: relayCookie, method: "POST", body: dispatchBody })

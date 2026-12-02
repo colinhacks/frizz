@@ -62,7 +62,7 @@ export const ATTACHMENT_MAX_BASE64_CHARS = 25_000_000
 export const ATTACHMENT_MAX_BYTES = Math.floor(ATTACHMENT_MAX_BASE64_CHARS / 4) * 3
 
 // A file larger than one piece goes up in PIECES, each its own request, and a last request joins them. The
-// frizz.sh relay refuses any request body past 700 KiB (packages/relay/src/worker.ts RELAY_MAX_VISITOR_BODY),
+// frizz.sh relay refuses any request body past 700 KiB (RELAY_MAX_VISITOR_BODY in relay-protocol.ts),
 // and an upload is base64 inside JSON, so one request could carry only ~537 KB of file: a phone's full-screen
 // screenshot, 1–3 MB of PNG, was refused with a 413. 384 KiB of file is 512 KiB of base64, which leaves the
 // envelope (the upload id and the piece's number) ~188 KiB of room under that cap.
