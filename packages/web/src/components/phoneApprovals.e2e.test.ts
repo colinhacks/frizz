@@ -2,10 +2,13 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // A PHONE ANSWERS AN APPROVAL FROM ITS BOTTOM BAR (lib/phoneApprovals): the bar's pills send through the
-// card's own responder, the bar steps to the next request, a persistent approval goes out only from the
-// sheet and only once acknowledged, and a tap on a card opens the sheet at that card. With a draft in the
-// prompt the card still opens the sheet, and a failed send keeps its error where the request is. Drives
-// phone-approval-fixture.html, whose fake RPC records every response. Opt-in, like every e2e here:
+// card's own responder, the bar names and steps to the next request, a persistent approval goes out only
+// from the sheet and only once acknowledged, and a tap on a card opens the sheet at that card. And no tap
+// meant for one request lands on another (lib/steadyPress): not one already on its way when the bar steps
+// forward, when the request it showed is answered elsewhere, when a sheet rises under it or when a sheet
+// over the bar goes away. With a draft in the prompt the card still opens the sheet, and a failed send keeps
+// its error where the request is. Drives phone-approval-fixture.html, whose fake RPC records every response.
+// Opt-in, like every e2e here:
 //   FRIZZ_PHONE_APPROVALS_E2E_URL=http://127.0.0.1:5233 nub --test src/components/phoneApprovals.e2e.test.ts
 // (or `nub run test:e2e`, which starts the vite and sets it).
 const baseUrl = process.env.FRIZZ_PHONE_APPROVALS_E2E_URL
@@ -22,7 +25,7 @@ async function sheetOpen(page: import("puppeteer").Page) {
   }, { timeout: 5_000 })
 }
 
-test("the bar answers the oldest request, the sheet the rest", { skip: !baseUrl, timeout: 90_000 }, async () => {
+test("the bar answers the oldest request, the sheet the rest, and a tap never lands on a request it was not aimed at", { skip: !baseUrl, timeout: 90_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   const errors: string[] = []
@@ -33,33 +36,59 @@ test("the bar answers the oldest request, the sheet the rest", { skip: !baseUrl,
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
     await page.goto(`${baseUrl}/phone-approval-fixture.html`, { waitUntil: "networkidle0" })
     const resolved = () => page.evaluate(() => (window as unknown as { phoneApprovalFixture: { resolved: Resolved } }).phoneApprovalFixture.resolved.map((r) => ({ ...r })))
+    const answerElsewhere = (id: string) => page.evaluate((id) => (window as unknown as { phoneApprovalFixture: { answerElsewhere: (id: string) => void } }).phoneApprovalFixture.answerElsewhere(id), id)
     const barFor = (id: string) => page.waitForSelector(`[data-phone-approval-bar="${id}"]`, { timeout: 5_000 })
+    // Steady: the bar's request has been on screen, uncovered, long enough for its pills to count.
+    const armed = (id: string) => page.waitForSelector(`[data-phone-approval-bar="${id}"][data-armed]`, { timeout: 5_000 })
+    const subject = () => page.$eval("[data-phone-approval-subject]", (b) => b.textContent)
 
     await barFor("bash")
     // The cards are for reading: no decision buttons of their own, each numbered among the waiting requests.
     assert.equal(await page.$$eval("article [data-interaction-decision]", (b) => b.length), 0, "no decision buttons inside the cards")
-    assert.deepEqual(await page.$$eval("article[data-phone-approval] h3 + span", (s) => s.map((x) => x.textContent)), ["1 of 3", "2 of 3", "3 of 3"])
-    // A finger's target: every control on the bar is at least the bar's 42px.
-    const heights = await page.$$eval("[data-phone-approval-bar] button", (b) => b.map((x) => x.getBoundingClientRect().height))
+    assert.deepEqual(await page.$$eval("article[data-phone-approval] h3 + span", (s) => s.map((x) => x.textContent)), ["1 of 4", "2 of 4", "3 of 4", "4 of 4"])
+    // The bar names what it answers, which is not always the card on screen.
+    assert.match(await subject() ?? "", /gh pr list.*1 of 4$/)
+    // A finger's target: every pill on the bar is at least the bar's 42px.
+    const heights = await page.$$eval("[data-phone-approval-bar] button:not([data-phone-approval-subject])", (b) => b.map((x) => x.getBoundingClientRect().height))
     assert.ok(heights.length >= 3 && heights.every((h) => h >= 42), `bar controls are 42px or taller: ${heights}`)
     assert.equal(await page.$('[data-phone-approval-bar] [data-phone-approval-more]'), null, "a request with two choices has nothing more to show")
 
     // The bar's approval is the card's: the oldest request, its one-off grant.
+    await armed("bash")
     await page.tap('[data-phone-approval-bar] [data-interaction-decision="grant-turn"]')
+    // THE BAR STEPS FORWARD: a tap already on its way lands on the next request's pills, and does nothing.
     await barFor("tests")
-    assert.deepEqual(await resolved(), [{ id: "bash", decisionId: "grant-turn" }])
+    await page.tap('[data-phone-approval-bar] [data-interaction-decision="accept"]').catch(() => {})
+    assert.deepEqual(await resolved(), [{ id: "bash", decisionId: "grant-turn" }], "a tap within the settle time of a new request is refused")
+    assert.match(await subject() ?? "", /nub run test.*1 of 3$/)
 
     // A persistent approval is never on the bar; the sheet asks for the acknowledgement first.
     assert.equal(await page.$('[data-phone-approval-bar] [data-interaction-decision="acceptForSession"]'), null)
+    await armed("tests")
+    // A DOUBLE TAP ON ⌃: the second lands where the rising sheet's Send now is, and sends nothing.
+    const more = await page.$eval("[data-phone-approval-more]", (b) => { const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+    await page.tap("[data-phone-approval-more]")
+    await new Promise((r) => setTimeout(r, 80))
+    await page.touchscreen.tap(more.x, more.y)
+    assert.equal((await resolved()).length, 1, "the second tap of a double tap does not send from the sheet")
+    // Wherever it landed (a row it picked, the scrim), start the sheet over.
+    if (await page.$("[data-approval-sheet]")) {
+      await sheetOpen(page)
+      const close = await page.evaluateHandle(() => [...document.querySelectorAll("[data-approval-sheet] button")].find((b) => b.textContent === "Cancel")!)
+      await (close as unknown as { tap: () => Promise<void> }).tap()
+      await page.waitForSelector("[data-approval-sheet]", { hidden: true, timeout: 5_000 })
+    }
+    await armed("tests")
     await page.tap("[data-phone-approval-more]")
     await sheetOpen(page)
     assert.equal(await page.$eval('[data-approval-choice="accept"]', (b) => b.getAttribute("aria-checked")), "true", "the sheet opens on the one-off approval")
+    assert.match(await page.$eval("[data-approval-sheet-request]", (d) => d.textContent ?? ""), /nub run test/, "the sheet shows the request it decides")
     const rowHeights = await page.$$eval("[data-approval-choice]", (b) => b.map((x) => x.getBoundingClientRect().height))
     assert.ok(rowHeights.every((h) => h >= 56), `sheet rows are 56px or taller: ${rowHeights}`)
     await page.tap('[data-approval-choice="acceptForSession"]')
     assert.equal(await page.$eval("[data-approval-sheet-send]", (b) => (b as HTMLButtonElement).disabled), true, "held until acknowledged")
     await page.tap("[data-approval-acknowledge]")
-    assert.equal(await page.$eval("[data-approval-sheet-send]", (b) => (b as HTMLButtonElement).disabled), false)
+    await page.waitForFunction(() => !(document.querySelector("[data-approval-sheet-send]") as HTMLButtonElement).disabled, { timeout: 5_000 })
     await page.tap("[data-approval-sheet-send]")
     await page.waitForSelector("[data-approval-sheet]", { hidden: true, timeout: 5_000 })
     // Still this page: the accepted send and the request leaving the list both close the sheet, and two
@@ -68,18 +97,30 @@ test("the bar answers the oldest request, the sheet the rest", { skip: !baseUrl,
     assert.deepEqual((await resolved())[1], { id: "tests", decisionId: "acceptForSession" })
 
     // A tap on a card opens the sheet at that card; Cancel sends nothing.
+    await armed("write")
     await page.tap('article[data-interaction-id="write"] h3')
     await sheetOpen(page)
     assert.equal(await page.$eval("[data-approval-sheet] [data-approval-choice]", (b) => b.getAttribute("data-approval-choice")), "grant-turn")
     const cancel = await page.evaluateHandle(() => [...document.querySelectorAll("[data-approval-sheet] button")].find((b) => b.textContent === "Cancel")!)
     await (cancel as unknown as { tap: () => Promise<void> }).tap()
     await page.waitForSelector("[data-approval-sheet]", { hidden: true, timeout: 5_000 })
-    assert.equal((await resolved()).length, 2)
+    // A SHEET OVER THE BAR GOES AWAY: the bar it uncovers holds the same request, but a tap aimed at the
+    // sheet's footer lands on its pills, and does nothing.
+    await page.tap('[data-phone-approval-bar] [data-interaction-decision="grant-turn"]').catch(() => {})
+    assert.equal((await resolved()).length, 2, "a tap within the settle time of a sheet leaving is refused")
+
+    // ANSWERED ELSEWHERE: the request the bar showed leaves the list, and a tap on its way lands on the next one's pills.
+    await armed("write")
+    await answerElsewhere("write")
+    await barFor("read")
+    await page.tap('[data-phone-approval-bar] [data-interaction-decision="deny"]').catch(() => {})
+    assert.equal((await resolved()).length, 2, "a tap within the settle time of the bar changing request is refused")
 
     // The last one denied, the bar is the prompt again.
+    await armed("read")
     await page.tap('[data-phone-approval-bar] [data-interaction-decision="deny"]')
     await page.waitForSelector("[data-phone-approval-bar]", { hidden: true, timeout: 5_000 })
-    assert.deepEqual((await resolved())[2], { id: "write", decisionId: "deny" })
+    assert.deepEqual((await resolved())[2], { id: "read", decisionId: "deny" })
     assert.equal(await page.$("[data-phone-bar-override]"), null, "no override once nothing is waiting")
     assert.deepEqual(errors, [])
   } finally {
@@ -120,6 +161,8 @@ test("with a draft in the prompt, the bar gives way and the card's own control s
     await page.waitForSelector('article[data-interaction-id="bash"] [data-phone-approval-open]', { visible: true })
     await page.tap('article[data-interaction-id="bash"] [data-phone-approval-open]')
     await sheetOpen(page)
+    // The sheet's Send counts once the sheet has been up long enough to read (lib/steadyPress).
+    await page.waitForFunction(() => !(document.querySelector("[data-approval-sheet-send]") as HTMLButtonElement).disabled, { timeout: 5_000 })
     await page.tap("[data-approval-sheet-send]")
     await page.waitForSelector('article[data-interaction-id="bash"]', { hidden: true, timeout: 5_000 })
     assert.deepEqual(await resolvedOn(page), [{ id: "bash", decisionId: "grant-turn" }])
@@ -128,7 +171,7 @@ test("with a draft in the prompt, the bar gives way and the card's own control s
 
 test("a send from the bar that fails keeps its error where the request is drawn", { skip: !baseUrl, timeout: 90_000 }, async () => {
   await onFixture("?fail=bash", async (page) => {
-    await page.waitForSelector('[data-phone-approval-bar="bash"]')
+    await page.waitForSelector('[data-phone-approval-bar="bash"][data-armed]')
     await page.tap('[data-phone-approval-bar] [data-interaction-decision="grant-turn"]')
     // The failure marks the request unanswerable until it is re-read, and the bar moves off it. The card
     // still says why, and once the re-read finds it waiting, the bar is back on it saying the same.
@@ -140,7 +183,9 @@ test("a send from the bar that fails keeps its error where the request is drawn"
     await alertOn('article[data-interaction-id="bash"]')
     await alertOn('[data-phone-approval-bar="bash"]')
     assert.deepEqual(await resolvedOn(page), [])
-    // A retry from the bar goes through and moves on.
+    // A retry from the bar goes through and moves on, once the bar has settled back on it: it went to the
+    // next request and back while the failed send was re-read, and a tap through that is not counted.
+    await page.waitForSelector('[data-phone-approval-bar="bash"][data-armed]', { timeout: 5_000 })
     await page.tap('[data-phone-approval-bar="bash"] [data-interaction-decision="grant-turn"]')
     await page.waitForSelector('[data-phone-approval-bar="tests"]', { timeout: 5_000 })
     assert.deepEqual(await resolvedOn(page), [{ id: "bash", decisionId: "grant-turn" }])

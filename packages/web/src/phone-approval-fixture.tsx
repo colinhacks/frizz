@@ -39,12 +39,22 @@ let pending: InteractionRecord[] = [
   { ...base, id: "write", createdAt: "2026-12-02T12:02:00.000Z", provider: { kind: "claude", name: "Claude session broker" }, source: { kind: "tool", id: "Write", label: "Write" },
     allowedDecisions: [{ id: "grant-turn", semantic: "approve", label: "Grant for turn" }, { id: "deny", semantic: "deny", label: "Deny" }],
     payload: { kind: "permission-approval", title: "Approve Write?", permission: "Write", preview: "forge/notes/ci-status.md", workingDirectoryLabel: "~/git/forge" } },
+  { ...base, id: "read", createdAt: "2026-12-02T12:03:00.000Z", provider: { kind: "claude", name: "Claude session broker" }, source: { kind: "tool", id: "Read", label: "Read" },
+    allowedDecisions: [{ id: "grant-turn", semantic: "approve", label: "Grant for turn" }, { id: "deny", semantic: "deny", label: "Deny" }],
+    payload: { kind: "permission-approval", title: "Approve Read?", permission: "Read", preview: "~/.ssh/config", workingDirectoryLabel: "~/git/forge" } },
 ] as unknown as InteractionRecord[]
 if (params.get("only") === "claude") pending = pending.slice(0, 1)
 
 const resolved: { id: string; decisionId: string }[] = []
 let failing = params.get("fail")
-;(window as unknown as { phoneApprovalFixture: unknown }).phoneApprovalFixture = { resolved }
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+// `answerElsewhere` is another client (the desktop, another tab) answering a request: it leaves the list
+// on the next read, which the e2e forces at once.
+const answerElsewhere = (id: string) => {
+  pending = pending.filter((r) => r.id !== id)
+  void queryClient.invalidateQueries()
+}
+;(window as unknown as { phoneApprovalFixture: unknown }).phoneApprovalFixture = { resolved, answerElsewhere }
 const json = (result: unknown) => new Response(JSON.stringify({ result }), { headers: { "content-type": "application/json" } })
 const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
@@ -104,7 +114,7 @@ function Page() {
             phone={{
               layout: "bar",
               override: bar
-                ? (api) => <PhoneApprovalBar key={bar.id} record={bar} siblings={interactions ?? []} onMore={() => setSheetId(bar.id)} onReply={api.editReply} />
+                ? (api) => <PhoneApprovalBar key={bar.id} record={bar} siblings={interactions ?? []} position={ctx?.positionOf(bar.id)} onMore={() => setSheetId(bar.id)} onReply={api.editReply} />
                 : undefined,
             }}
           />
@@ -118,7 +128,7 @@ function Page() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+  <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Page />
     </TooltipProvider>

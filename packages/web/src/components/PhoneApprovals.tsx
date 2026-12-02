@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react"
-import { ChevronUp, Keyboard } from "lucide-react"
+import { useEffect, useState, type MouseEvent } from "react"
+import { ChevronUp, Keyboard, ShieldCheck } from "lucide-react"
 import type { InteractionRecord } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
-import { phoneApprovalBarChoices, phoneApprovalDecisions } from "../lib/phoneApprovals.ts"
+import { phoneApprovalBarChoices, phoneApprovalDecisions, phoneApprovalSubject } from "../lib/phoneApprovals.ts"
+import { useSteadyPress } from "../lib/steadyPress.ts"
+import { ApprovalDetails, type ApprovalPayload } from "./ApprovalDetails.ts"
 import type { CanonicalInteractionDecision } from "../lib/typedInteractions.ts"
 import { useInteractionResponder } from "./InteractionCards.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
@@ -14,25 +16,45 @@ import { Mark, ROW } from "./RegisteredAnswerSheet.tsx"
 // same turn release, the same recovery when a response is lost.
 
 // The bar's pills: the 42px of the bar's Answer (PhoneQuestionCards), at its 15px.
-const PILL = "flex h-[42px] shrink-0 items-center justify-center rounded-full px-4 text-[15px] font-semibold outline-none disabled:opacity-40"
+const PILL = "flex h-[42px] shrink-0 items-center justify-center rounded-full px-4 text-[15px] font-semibold outline-none transition-opacity duration-150 disabled:opacity-40"
 const ROUND = "flex size-[42px] shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel text-fg active:bg-hover"
 
 /** THE BOTTOM BAR'S APPROVAL STATE: [keyboard] [Deny] [the one-off approval] [more]. Rendered through
  *  ThreadComposerBox's `phoneBarOverride`, like PhoneAnswerBar, so the keyboard button switches the bar
  *  back to the prompt for a reply instead. Keyed by the request it answers, so the next one starts clean. */
-export function PhoneApprovalBar({ record, siblings, onMore, onReply }: {
+export function PhoneApprovalBar({ record, siblings, position, onMore, onReply }: {
   record: InteractionRecord
   siblings: readonly InteractionRecord[]
+  // Its place among the waiting requests, when there is more than one.
+  position?: { index: number; count: number }
   onMore: () => void
   onReply?: () => void
 }) {
   const respond = useInteractionResponder(record, siblings)
   const { deny, allow, more } = phoneApprovalBarChoices(phoneApprovalDecisions(record))
+  const { label: subjectLabel, subject } = phoneApprovalSubject(record)
+  // The pills act on whichever request is oldest, which changes with nobody touching them (lib/steadyPress).
+  const steady = useSteadyPress(record.id)
   const busy = respond.pending || respond.responseAccepted
   const label = (decision: CanonicalInteractionDecision) => (respond.pendingDecisionId === decision.id ? "Sending…" : decision.label)
+  const send = (decision: CanonicalInteractionDecision) => (event: MouseEvent) => {
+    if (steady.counts(event)) respond.submitDecision(decision)
+  }
   return (
-    <div data-phone-approval-bar={record.id} className="flex min-w-0 flex-1 flex-col gap-2">
+    <div data-phone-approval-bar={record.id} data-armed={steady.armed ? "" : undefined} className="flex min-w-0 flex-1 flex-col gap-1.5">
       {respond.error && <div role="alert" className="break-words px-1 text-[13px] leading-snug text-danger-soft">{respond.error}</div>}
+      {/* What the pills answer: the oldest request is not always the card on screen. A tap opens the sheet. */}
+      <button
+        type="button"
+        data-phone-approval-subject
+        onClick={onMore}
+        className="flex min-h-7 min-w-0 items-center gap-2 rounded-md px-1 text-left text-[13px] leading-[18px] outline-none active:bg-hover"
+      >
+        <ShieldCheck aria-hidden size={14} strokeWidth={2} className="shrink-0 text-accent" />
+        {subjectLabel && <span className="shrink-0 text-muted">{subjectLabel}</span>}
+        <span className="min-w-0 flex-1 truncate font-mono-keep text-[12.5px] text-fg">{subject}</span>
+        {position && position.count > 1 && <span className="shrink-0 tabular-nums text-muted">{position.index} of {position.count}</span>}
+      </button>
       <div className="flex min-w-0 items-center gap-2">
         {onReply && (
           <button type="button" onClick={onReply} aria-label="Write a reply instead" title="Write a reply instead" className={ROUND}>
@@ -43,8 +65,8 @@ export function PhoneApprovalBar({ record, siblings, onMore, onReply }: {
           <button
             type="button"
             data-interaction-decision={deny.id}
-            disabled={busy}
-            onClick={() => respond.submitDecision(deny)}
+            disabled={busy || !steady.armed}
+            onClick={send(deny)}
             className={`${PILL} border border-danger/40 bg-danger-fill/[0.08] text-danger-faint active:bg-danger-fill/15`}
           >
             {label(deny)}
@@ -54,8 +76,8 @@ export function PhoneApprovalBar({ record, siblings, onMore, onReply }: {
           <button
             type="button"
             data-interaction-decision={allow.id}
-            disabled={busy}
-            onClick={() => respond.submitDecision(allow)}
+            disabled={busy || !steady.armed}
+            onClick={send(allow)}
             className={`${PILL} min-w-0 flex-1 bg-fg text-bg active:opacity-90`}
           >
             <span className="truncate">{label(allow)}</span>
@@ -105,8 +127,11 @@ function ApprovalSheetBody({ record, siblings, onDone }: { record: InteractionRe
   useEffect(() => {
     if (accepted) onDone()
   }, [accepted, onDone])
+  // Its request is fixed, but the sheet itself rises under a finger: the second tap of a double tap on the
+  // bar's ⌃ lands where this Send now is.
+  const steady = useSteadyPress(record.id)
   const blocked = !respond.delivery.actionsEnabled
-  const ready = picked !== undefined && !blocked && !respond.pending && (!picked.durable || acknowledged)
+  const ready = picked !== undefined && !blocked && !respond.pending && steady.armed && (!picked.durable || acknowledged)
   return (
     <MobileBottomSheet
       title={record.payload.title}
@@ -121,7 +146,7 @@ function ApprovalSheetBody({ record, siblings, onDone }: { record: InteractionRe
             data-approval-sheet-send
             disabled={!ready}
             // The acknowledgement row IS the card's confirmation, so the decision goes out confirmed.
-            onClick={() => picked && respond.submitDecision(picked, true)}
+            onClick={(event) => picked && steady.counts(event) && respond.submitDecision(picked, true)}
             className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} min-w-0 flex-1 px-4 disabled:opacity-40`}
           >
             <span className="truncate">{respond.pending ? "Sending…" : picked?.label ?? "Choose"}</span>
@@ -130,6 +155,14 @@ function ApprovalSheetBody({ record, siblings, onDone }: { record: InteractionRe
       }
     >
       <div className="px-[18px] pb-3 text-[16px] font-semibold leading-snug text-fg">{record.payload.title}</div>
+      {/* The request itself, as its card shows it: the sheet opens from the bar too, with the card scrolled
+          away, and "Approve for session" is decided here. */}
+      <div data-approval-sheet-request className="min-w-0 px-[18px] pb-4">
+        {"message" in record.payload && record.payload.message && (
+          <div className="mb-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[14px] leading-relaxed text-fg/80">{record.payload.message}</div>
+        )}
+        <ApprovalDetails payload={record.payload as ApprovalPayload} large />
+      </div>
       <div role="radiogroup" aria-label="Choices">
         {decisions.map((decision) => {
           const on = decision.id === pickedId

@@ -2,6 +2,7 @@ import { createContext, useContext } from "react"
 import type { InteractionRecord } from "@frizz/shared"
 import { interactionQuestions } from "./interactionQuestion.ts"
 import { canonicalInteractionDecisions, interactionDeliveryPresentation, type CanonicalInteractionDecision } from "./typedInteractions.ts"
+import { fileOperationLabel } from "../components/ApprovalDetails.ts"
 
 // ON A PHONE AN APPROVAL IS ANSWERED FROM THE BOTTOM BAR, the way a registered question is (PhoneQuestionCards).
 // The card in the transcript was the only control: 31px buttons with 11px labels in the middle of the
@@ -50,6 +51,24 @@ export function phoneApprovalBarChoices(decisions: readonly CanonicalInteraction
   const deny = decisions.find((decision) => decision.semantic === "deny" || decision.semantic === "decline")
   const shown = [allow, deny].filter(Boolean).length
   return { allow, deny, more: decisions.length > shown }
+}
+
+/** WHAT THE BAR SAYS IT IS ANSWERING, in one line: the tool or operation, and the command or path itself.
+ *  The bar answers the OLDEST request, which need not be the card on screen: with three waiting and the
+ *  transcript at the newest, "Grant for turn" under "Approve Write?" granted the Bash command scrolled away
+ *  above it, both offering the same two labels (2026-12-02, review of colinhacks/frizz#160). So the bar
+ *  names its target, and its sheet shows the whole request. */
+export function phoneApprovalSubject(record: InteractionRecord): { label: string; subject: string } {
+  const payload = record.payload
+  const firstLine = (text: string | undefined) => text?.split("\n").map((line) => line.trim()).find(Boolean)
+  if (payload.kind === "command-approval") {
+    return { label: payload.command.summary, subject: firstLine(payload.command.preview) ?? payload.title }
+  }
+  if (payload.kind === "file-approval") return { label: fileOperationLabel(payload.operation), subject: payload.pathLabel }
+  if (payload.kind === "permission-approval") {
+    return { label: payload.permission, subject: firstLine(payload.preview) ?? payload.resourceLabel ?? firstLine(payload.message) ?? payload.title }
+  }
+  return { label: "", subject: payload.title }
 }
 
 export interface PhoneApprovals {

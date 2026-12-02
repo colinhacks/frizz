@@ -4,6 +4,7 @@ import { ChevronLeft } from "lucide-react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
+import { noteLayerLeft } from "../lib/steadyPress.ts"
 
 // THE PHONE'S BOTTOM SHEET, on Radix Dialog rather than a hand-rolled fixed div, for one reason that
 // decides it: the thread page it opens over IS a modal Radix dialog (ThreadSheet, `modal` below 700px).
@@ -52,7 +53,11 @@ export function MobileBottomSheet({
   // Slide up on the next frame — mounting already-open would skip the transition and read as a jump cut.
   useEffect(() => {
     const raf = requestAnimationFrame(() => setShown(true))
-    return () => cancelAnimationFrame(raf)
+    return () => {
+      cancelAnimationFrame(raf)
+      // Leaving uncovers the bar under it, where a finger aimed at this footer now lands (lib/steadyPress).
+      noteLayerLeft()
+    }
   }, [])
   const dataProps = dataAttr ? { [dataAttr]: "" } : {}
   return (

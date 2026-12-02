@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { InteractionRecord } from "@frizz/shared"
-import { phoneApprovalBarChoices, phoneApprovalDecisions, phoneApprovalForBar, phoneApprovalRecords } from "./phoneApprovals.ts"
+import { phoneApprovalBarChoices, phoneApprovalDecisions, phoneApprovalForBar, phoneApprovalRecords, phoneApprovalSubject } from "./phoneApprovals.ts"
 
 function record(over: Partial<InteractionRecord> = {}): InteractionRecord {
   return {
@@ -72,4 +72,15 @@ test("the bar skips a request that is already sending and answers the next", () 
   const next = record({ id: "next", createdAt: "2026-12-02T12:03:00.000Z" })
   assert.equal(phoneApprovalForBar([sending, next])?.id, "next")
   assert.equal(phoneApprovalForBar([sending]), undefined)
+})
+
+test("the bar names its request by what it would run or touch, not by its title", () => {
+  assert.deepEqual(phoneApprovalSubject(claude({ payload: { kind: "permission-approval", title: "Run a command?", permission: "Bash", preview: "\n  git push --force\n  # and more" } })), { label: "Bash", subject: "git push --force" })
+  assert.deepEqual(phoneApprovalSubject(record()), { label: "Tests", subject: "nub run test" })
+  assert.deepEqual(
+    phoneApprovalSubject(record({ payload: { kind: "file-approval", title: "Edit?", operation: "delete", pathLabel: "src/a.ts" } } as Partial<InteractionRecord>)),
+    { label: "Delete file", subject: "src/a.ts" },
+  )
+  // Nothing to quote: the request's own message, then its title.
+  assert.equal(phoneApprovalSubject(claude({ payload: { kind: "permission-approval", title: "More access?", permission: "network", message: "Codex wants the network." } })).subject, "Codex wants the network.")
 })

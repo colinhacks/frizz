@@ -558,7 +558,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           above={phone || !thread ? undefined : <QueueOpsSummary thread={thread} transcriptShells={transcriptShells} only={railBeside ? TODO_ONLY : undefined} />}
           // An approval comes before the questions: the turn is blocked on it, and a question waits for a rest.
           phoneBarOverride={phone && barApproval
-            ? (api) => <PhoneApprovalBar key={barApproval.id} record={barApproval} siblings={pendingInteractions ?? []} onMore={() => setApprovalSheetId(barApproval.id)} onReply={api.editReply} />
+            ? (api) => <PhoneApprovalBar key={barApproval.id} record={barApproval} siblings={pendingInteractions ?? []} position={phoneApprovals?.positionOf(barApproval.id)} onMore={() => setApprovalSheetId(barApproval.id)} onReply={api.editReply} />
             : phone && sheetQuestions.length > 0
             ? (api) => <PhoneAnswerBar count={sheetQuestions.length} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
             : undefined}
