@@ -174,7 +174,7 @@ function QuestionStep({ a, step, writing, onWrite, onPick }: {
   )
 }
 
-const ROW = "flex w-full items-start gap-3 border-t border-border px-[18px] py-3 outline-none active:bg-hover focus-visible:bg-hover"
+export const ROW = "flex w-full items-start gap-3 border-t border-border px-[18px] py-3 outline-none active:bg-hover focus-visible:bg-hover"
 
 function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi: boolean; on: boolean; onClick: () => void }) {
   const line = oneLineDescription(option.description)
@@ -213,7 +213,7 @@ function OptionBody({ md }: { md: string }) {
  *  CENTRED ON THE LABEL'S CAP BAND, by measurement (sans, 15.5px on a 21px line, dsf 8, 2026-09-30): at
  *  `mt-px` the 20px mark's centre sat 0.50px below the centre of the first line's cap ink; `mt-[0.5px]`
  *  measures 0.00 in both themes. The row is `items-start`, so this offset is the whole placement. */
-function Mark({ multi, on, dashed = false }: { multi: boolean; on: boolean; dashed?: boolean }) {
+export function Mark({ multi, on, dashed = false }: { multi: boolean; on: boolean; dashed?: boolean }) {
   const shape = multi ? "rounded-[5px]" : "rounded-full"
   return (
     <span

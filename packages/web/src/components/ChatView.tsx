@@ -8,7 +8,7 @@ import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
-import { useBackgroundShellLines, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
+import { useBackgroundShellLines, usePendingInteractions, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
 import { rpc } from "../api/rpc.ts"
 import { stripFrontmatter } from "../lib/markdown.ts"
 import { useMarkdownHtml, useInlineMarkdownHtml } from "../lib/useMarkdown.ts"
@@ -51,6 +51,8 @@ import { MobileAnswerSheet } from "./MobileAnswerSheet.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { questionNeedsMachine } from "../lib/registeredQuestion.ts"
 import { PhoneAnswerBar, PhoneQuestionsContext, type PhoneQuestions } from "./PhoneQuestionCards.tsx"
+import { PhoneApprovalBar, PhoneApprovalSheet } from "./PhoneApprovals.tsx"
+import { PhoneApprovalsContext, phoneApprovalForBar, phoneApprovalRecords, type PhoneApprovals } from "../lib/phoneApprovals.ts"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { limitResumeWhen, limitWindowName } from "../lib/stopReason.ts"
@@ -326,6 +328,30 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   // (lib/steering.ts useTurnHeldForTranscript).
   const thread = useTurnHeldForTranscript(steered, presentationMessages)
   const running = thread?.runtime === "running" || thread?.runtime === "spawning"
+  // ON A PHONE AN APPROVAL IS ANSWERED FROM THE BOTTOM BAR (lib/phoneApprovals): the bar answers the oldest
+  // waiting request, a tap on a card or the bar's ⌃ opens a sheet of every choice, and the cards drop their
+  // buttons. The list is the one InteractionStack reads (the same query key), and all of it is the siblings
+  // that decide whether a response releases the turn. A read-and-answer session cannot answer one at all, so
+  // its cards keep saying where to.
+  const pendingInteractions = usePendingInteractions(phone ? thread : undefined).data?.interactions
+  const phoneApprovalList = useMemo(
+    () => (phone && !readAndAnswerHost ? phoneApprovalRecords(pendingInteractions ?? []) : []),
+    [phone, readAndAnswerHost, pendingInteractions],
+  )
+  const barApproval = phoneApprovalForBar(phoneApprovalList)
+  const [approvalSheetId, setApprovalSheetId] = useState<string | undefined>(undefined)
+  const phoneApprovals = useMemo<PhoneApprovals | null>(
+    () => (phoneApprovalList.length > 0
+      ? {
+          positionOf: (id) => {
+            const index = phoneApprovalList.findIndex((record) => record.id === id)
+            return index === -1 ? undefined : { index: index + 1, count: phoneApprovalList.length }
+          },
+          open: setApprovalSheetId,
+        }
+      : null),
+    [phoneApprovalList],
+  )
   // …and the Working line's clock starts at that send. Until the turn lands, the newest landed message
   // is the rest's own, which would caption the fresh run with the hours since the agent last spoke.
   const steerSince = steered !== boardThread ? steered?.lastUserAt : undefined
@@ -387,6 +413,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
     <ThreadSurface surface={surface} className="flex-1 min-h-0 flex flex-col">
     {header}
     <PhoneQuestionsContext.Provider value={phoneQuestions}>
+    <PhoneApprovalsContext.Provider value={phoneApprovals}>
     <div
       data-drawer-scroll-ready={q.isPending ? "false" : "true"}
       className="flex-1 min-h-0 flex flex-col overflow-clip outline-none"
@@ -531,7 +558,10 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           // (maintainer 2026-11-11: "I don't think it makes sense to put the human facing todos in the
           // artifact sidebar at all").
           above={phone || !thread ? undefined : <QueueOpsSummary thread={thread} transcriptShells={transcriptShells} only={railBeside ? TODO_ONLY : undefined} />}
-          phoneBarOverride={phone && sheetQuestions.length > 0
+          // An approval comes before the questions: the turn is blocked on it, and a question waits for a rest.
+          phoneBarOverride={phone && barApproval
+            ? (api) => <PhoneApprovalBar key={barApproval.id} record={barApproval} siblings={pendingInteractions ?? []} position={phoneApprovals?.positionOf(barApproval.id)} onMore={() => setApprovalSheetId(barApproval.id)} onReply={api.editReply} />
+            : phone && sheetQuestions.length > 0
             ? (api) => <PhoneAnswerBar count={sheetQuestions.length} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
             : undefined}
           // The box matches the header above it: the phone bar under the phone's chrome, the desktop box
@@ -541,7 +571,17 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         </TranscriptOverlayContext.Provider>
       </div>
       <SheetPresence>{phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}</SheetPresence>
+      <SheetPresence>
+        {phone && approvalSheetId !== undefined && (
+          <PhoneApprovalSheet
+            record={phoneApprovalList.find((record) => record.id === approvalSheetId)}
+            siblings={pendingInteractions ?? []}
+            onClose={() => setApprovalSheetId(undefined)}
+          />
+        )}
+      </SheetPresence>
     </div>
+    </PhoneApprovalsContext.Provider>
     </PhoneQuestionsContext.Provider>
     </ThreadSurface>
   )
