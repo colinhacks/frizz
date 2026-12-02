@@ -77,6 +77,24 @@ test("a refusal says why: the board's own reason, the relay's 413, or no answer 
   assert.deepEqual(await uploadAttachment(blob, "a.png", BASE, async () => { throw new TypeError("Load failed") }), { error: "the board could not be reached" })
 })
 
+test("a piece that gets no answer is sent once more, and a second silence fails the upload", async () => {
+  const board = relayedBoard()
+  const dropped = new Map<number, number>()
+  const flaky = (drops: number): AttachmentFetch => async (url, init) => {
+    const { part } = JSON.parse(init.body) as { part?: number }
+    if (part === 1 && (dropped.get(part) ?? 0) < drops) {
+      dropped.set(part, (dropped.get(part) ?? 0) + 1)
+      throw new TypeError("Load failed")
+    }
+    return board.send(url, init)
+  }
+  const bytes = screenshot(ATTACHMENT_PIECE_BYTES * 3)
+  assert.deepEqual(await uploadAttachment(new Blob([bytes]), "IMG_7631.PNG", BASE, flaky(1)), { path: "/state/attachments/2/IMG_7631.PNG" })
+  assert.ok(board.joined()!.equals(Buffer.from(bytes)))
+  dropped.clear()
+  assert.deepEqual(await uploadAttachment(new Blob([bytes]), "IMG_7632.PNG", BASE, flaky(2)), { error: "the board could not be reached" })
+})
+
 test("a piece the board refuses stops the upload, with no commit sent", async () => {
   const routes: string[] = []
   const send: AttachmentFetch = async (url) => {

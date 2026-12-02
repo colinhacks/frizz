@@ -42,7 +42,11 @@ export async function uploadAttachment(
     while (!failure && next < parts) {
       const part = next++
       const piece = file.slice(part * ATTACHMENT_PIECE_BYTES, (part + 1) * ATTACHMENT_PIECE_BYTES)
-      const res = await post("/attach/piece", { upload, part, data: await base64Of(piece) })
+      const body = { upload, part, data: await base64Of(piece) }
+      // A piece that got no answer at all is sent once more: a phone's connection drops one request in many,
+      // and a piece is safe to resend (the board overwrites it). A refusal is an answer, and fails at once.
+      // The commit is not resent: one whose answer was lost has already removed the pieces it joined.
+      const res = (await post("/attach/piece", body)) ?? (await post("/attach/piece", body))
       if (!res?.ok) failure ??= await answerOf(res)
     }
   }
