@@ -1,7 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { githubRefFromUrl } from "./githubAutolink.ts"
-import { githubRefsInHtml } from "./githubHovercards.ts"
+import type { GithubRefCard } from "@frizz/shared"
+import { githubRefsInHtml, isGithubCardStale } from "./githubHovercards.ts"
 
 // The hovercard's HANDLE: every anchor in rendered prose gets its canonical `owner/repo#N` /
 // `owner/repo@sha` key stamped on it from its HREF (lib/markdown.ts's sanitizer), and the render hook
@@ -48,4 +49,20 @@ test("every stamped reference in one block of prose is harvested, deduplicated",
 test("prose with no references costs one substring search and returns nothing", () => {
   assert.deepEqual(githubRefsInHtml("<p>Just words, and a <a href=\"https://example.com\">link</a>.</p>"), [])
   assert.deepEqual(githubRefsInHtml(""), [])
+})
+
+test("a PR whose checks are running or whose mergeability is uncomputed revalidates on hover sooner", () => {
+  const now = 1_700_000_000_000
+  const pr = (over: Partial<GithubRefCard>): GithubRefCard => ({
+    ref: "a/b#1", kind: "pr", repo: "a/b", url: "", title: "t", body: "", state: "OPEN", labels: [], fetchedAt: now - 20_000, ...over,
+  })
+  const running = { total: 18, passing: 9, failing: 0, pending: 9 }
+  const passed = { total: 18, passing: 18, failing: 0, pending: 0 }
+  assert.equal(isGithubCardStale({ card: pr({ checks: running }) }, now), true, "a 20s-old 'running' is worth re-asking")
+  assert.equal(isGithubCardStale({ card: pr({ mergeStateStatus: "UNKNOWN" }) }, now), true)
+  assert.equal(isGithubCardStale({ card: pr({ checks: passed, mergeStateStatus: "CLEAN" }) }, now), false, "a settled PR keeps the minute")
+  assert.equal(isGithubCardStale({ card: pr({ checks: passed, fetchedAt: now - 61_000 }) }, now), true)
+  // A merged PR's last check run is history, not motion.
+  assert.equal(isGithubCardStale({ card: pr({ state: "MERGED", checks: running, mergeStateStatus: "UNKNOWN" }) }, now), false)
+  assert.equal(isGithubCardStale({ card: pr({ state: "DRAFT", checks: running }) }, now), true)
 })

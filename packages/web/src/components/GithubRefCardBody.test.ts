@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { GithubRefCard } from "@frizz/shared"
-import { coarseAgo, diffBlocks, renderExcerpt, shortDate, stateKey } from "./GithubRefCardBody.tsx"
+import { coarseAgo, diffBlocks, renderExcerpt, shortDate, stateKey, statusChips } from "./GithubRefCardBody.tsx"
 
 const card = (over: Partial<GithubRefCard>): GithubRefCard => ({
   ref: "a/b#1", kind: "issue", repo: "a/b", url: "", title: "t", body: "", state: "OPEN", labels: [], fetchedAt: 0, ...over,
@@ -86,4 +86,34 @@ test("the excerpt renderer never loses or duplicates the author's text", () => {
   ]) {
     assert.equal(rejoin(renderExcerpt(text, true)), text, text)
   }
+})
+
+const chips = (over: Partial<GithubRefCard>) => statusChips(card({ kind: "pr", state: "OPEN", ...over })).map((chip) => chip.text)
+
+test("the status row says what CI, review and mergeability would each make a reader click through for", () => {
+  assert.deepEqual(chips({ checks: { total: 18, passing: 18, failing: 0, pending: 0 }, reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" }), ["18/18 checks", "Approved"])
+  assert.deepEqual(chips({ checks: { total: 18, passing: 9, failing: 0, pending: 9 }, reviewDecision: "REVIEW_REQUIRED", mergeStateStatus: "BLOCKED" }), ["9 running", "Review required"])
+  // A workflow held for "Approve and run" keeps three green bot checks from reading as green CI.
+  assert.deepEqual(chips({ checks: { total: 3, passing: 3, failing: 0, pending: 0, gated: 2 } }), ["Awaiting approval"])
+  assert.deepEqual(chips({ checks: { total: 0, passing: 0, failing: 0, pending: 0, gated: 1 } }), ["Awaiting approval"])
+  assert.deepEqual(chips({ checks: { total: 4, passing: 3, failing: 0, pending: 1, gated: 2 } }), ["1 running"])
+  // A failure outranks whatever is still running: the verdict is already red.
+  assert.deepEqual(chips({ checks: { total: 18, passing: 10, failing: 2, pending: 6 }, reviewDecision: "CHANGES_REQUESTED", mergeStateStatus: "DIRTY" }), ["2 failing", "Changes requested", "Conflicts"])
+  assert.deepEqual(chips({ mergeStateStatus: "BEHIND" }), ["Behind base"])
+  // In the queue says more than any merge state behind it.
+  assert.deepEqual(chips({ inMergeQueue: true, mergeStateStatus: "BEHIND" }), ["In merge queue"])
+  assert.deepEqual(chips({ autoMerge: true, mergeStateStatus: "BLOCKED" }), ["Auto-merge"])
+  assert.deepEqual(chips({ state: "DRAFT", checks: { total: 3, passing: 3, failing: 0, pending: 0 } }), ["3/3 checks"])
+})
+
+test("a chip with nothing to say is not drawn, and a finished PR has no status row at all", () => {
+  // No CI, no review policy, merges cleanly: nothing to report, so nothing drawn.
+  assert.deepEqual(chips({ mergeStateStatus: "CLEAN" }), [])
+  assert.deepEqual(chips({ mergeStateStatus: "UNKNOWN" }), [], "an uncomputed mergeability is not news")
+  assert.deepEqual(chips({ checks: { total: 0, passing: 0, failing: 0, pending: 0 } }), [])
+  for (const state of ["MERGED", "CLOSED"]) {
+    assert.deepEqual(chips({ state, checks: { total: 2, passing: 0, failing: 2, pending: 0 }, reviewDecision: "CHANGES_REQUESTED", mergeStateStatus: "DIRTY" }), [], state)
+  }
+  // An issue never draws one, whatever a malformed card claims.
+  assert.deepEqual(statusChips(card({ kind: "issue", reviewDecision: "APPROVED" })), [])
 })
