@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, Check, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
+import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
 import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
@@ -39,6 +39,7 @@ import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFoote
 import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
+import { CheckMark } from "./ui/CheckRow.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 
 // THE PHONE'S ⋯ SHEET — everything a thread can do that is not the bottom bar's one verb.
@@ -276,7 +277,7 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
           icon={<AlarmClock size={19} />}
           label={preset.label}
           value={preset.detail}
-          trailing={preset.value === selected ? <Check size={16} className="text-fg/80" /> : <span className="w-4" />}
+          trailing={preset.value === selected ? <CheckMark beside className="text-fg" /> : <span className="w-[18px]" />}
           onClick={() => pick(preset.value)}
         />
       ))}
@@ -579,12 +580,13 @@ function ActionRow({ icon, label, value, chevron, trailing, onClick, disabled, d
       {/* A value and its chevron sit on the value's cap band by the browser's arithmetic, as the phone board's
           Done row does (MobileBoard): `self-baseline` puts the 15px glyph's box bottom on the baseline and
           `7.5px − 0.5cap` centres it on the band, so it stays level wherever the row lands as the text snaps
-          to whole pixels. Box-centred, it read ±0.5px as the row moved (2026-11-30). A chevron alone, or one
-          beside a trailing control, has no text to sit on and stays centred. */}
+          to whole pixels. Box-centred, it read ±0.5px as the row moved (2026-11-30). A trailing mark beside a
+          value sits on the same band (the snooze presets' check is `CheckMark beside`). A chevron alone has no
+          text to sit on and stays centred. */}
       {(value || chevron || trailing) && (
-        <span className={`ml-auto flex shrink-0 gap-1 text-[14px] text-muted ${value && !trailing ? "items-baseline" : "items-center"}`}>
+        <span className={`ml-auto flex shrink-0 gap-1 text-[14px] text-muted ${value ? "items-baseline" : "items-center"}`}>
           {value}
-          {chevron && <ChevronRight size={15} className={value && !trailing ? "shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" : "text-muted-70"} />}
+          {chevron && <ChevronRight size={15} className={value ? "shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" : "text-muted-70"} />}
           {trailing}
         </span>
       )}
