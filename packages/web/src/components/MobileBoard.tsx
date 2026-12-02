@@ -24,7 +24,7 @@ import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
-import { phoneTabMemory } from "../lib/phoneTabMemory.ts"
+import { landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { keptProjectCard } from "../lib/projectCardKept.ts"
@@ -818,8 +818,8 @@ export function MobileBoard() {
   // phone asks for them, and the first Codex read can start a server.
   const queryClient = useQueryClient()
   useEffect(() => prefetchUsage(queryClient), [queryClient])
-  const { key: entryKey } = useLocation()
-  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey) ?? "queue")
+  const { key: entryKey, state: entryState } = useLocation()
+  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, landsOnAsks(entryState) ? "queue" : null) ?? "queue")
   useEffect(() => tabMemory.remember(entryKey, tab), [tab, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)

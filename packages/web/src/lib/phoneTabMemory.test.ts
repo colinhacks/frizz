@@ -94,3 +94,13 @@ test("the entries are trimmed to the 100 most recently used", () => {
   assert.equal(after.initial("e1"), "working")
   assert.equal(after.initial("last"), "projects")
 })
+
+test("a board opened from a row showing asks lands on the Queue, once", () => {
+  const memory = phoneTabMemory(TABS, LISTS, () => fakeStorage())
+  memory.remember("a-board", "working")
+  // The landing outranks the last list tab on a new entry, but never an entry's own tab.
+  assert.equal(memory.initial("b-board", "queue"), "queue")
+  memory.remember("b-board", "queue")
+  memory.remember("b-board", "working")
+  assert.equal(memory.initial("b-board", "queue"), "working")
+})
