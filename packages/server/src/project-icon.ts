@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, extname, join, relative, sep } from "node:path"
 import { imageDimensions, MEASURABLE_IMAGE_EXTENSIONS, svgDeclaresColour, type ImageDimensions } from "./image-header.ts"
@@ -375,20 +375,37 @@ function listEntries(directory: string): { directories: string[]; files: string[
  * below where it starts, and never into dependency or build output.
  */
 function appleIconSets(bases: string[]): string[] {
-  const sets: string[] = []
-  const visited = new Set<string>()
+  const sets = new Set<string>()
+  /**
+   * How each directory was reached. A directory is listed again only when a later route reaches it
+   * with MORE licence to descend — shallower, or as an Apple root — so the answer does not depend on
+   * which base came first: a root `project.yml` reaching `ios/` as an ordinary child must not stop
+   * `ios/` being searched as the Apple root it is.
+   */
+  const reached = new Map<string, { depth: number; appleRoot: boolean }>()
+  /** Directories actually listed. A path that does not exist costs a failed `readdir` and no budget. */
+  let listed = 0
   const visit = (directory: string, depth: number, appleRoot: boolean) => {
-    if (visited.has(directory) || visited.size >= MAX_NATIVE_DIRECTORIES) return
-    visited.add(directory)
-    const { directories, files } = listEntries(directory)
+    const before = reached.get(directory)
+    if (before && before.depth <= depth && (before.appleRoot || !appleRoot)) return
+    if (listed >= MAX_NATIVE_DIRECTORIES) return
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(directory, { withFileTypes: true })
+    } catch {
+      return
+    }
+    listed++
+    reached.set(directory, { depth: Math.min(depth, before?.depth ?? depth), appleRoot: appleRoot || !!before?.appleRoot })
+    const directories = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
     for (const name of directories) {
       if (!name.endsWith(".xcassets")) continue
       for (const set of listEntries(join(directory, name)).directories) {
-        if (set.endsWith(".appiconset")) sets.push(join(directory, name, set))
+        if (set.endsWith(".appiconset")) sets.add(join(directory, name, set))
       }
     }
     const xcodeProject = directories.some((name) => /\.(xcodeproj|xcworkspace)$/u.test(name))
-      || files.includes("project.yml")
+      || entries.some((entry) => entry.name === "project.yml" && !entry.isDirectory())
     if (!(appleRoot || xcodeProject) || depth >= 2) return
     for (const name of directories) {
       if (name.startsWith(".") || NATIVE_SKIP.has(name) || /\.(xcassets|xcodeproj|xcworkspace|lproj)$/u.test(name)) continue
@@ -396,10 +413,10 @@ function appleIconSets(bases: string[]): string[] {
     }
   }
   for (const base of bases) {
-    visit(base, 0, false)
     for (const name of APPLE_ROOTS) visit(join(base, name), 0, true)
+    visit(base, 0, false)
   }
-  return sets
+  return [...sets]
 }
 
 /**
@@ -446,9 +463,16 @@ function androidLauncherIcons(bases: string[]): { path: string; round: boolean; 
       if (!name.startsWith(".") && !NATIVE_SKIP.has(name)) modules.add(join(base, ANDROID_ROOT, name))
     }
   }
-  for (const module of [...modules].slice(0, MAX_NATIVE_DIRECTORIES)) {
+  // As for the Xcode search, only a module that really has a `src/main/` counts against the budget:
+  // every monorepo member is probed for an `app/`, and most have none.
+  let listed = 0
+  for (const module of modules) {
+    if (listed >= MAX_NATIVE_DIRECTORIES) break
     const main = join(module, "src", "main")
-    for (const name of listFiles(main)) {
+    const mainFiles = listEntries(main)
+    if (mainFiles.directories.length === 0 && mainFiles.files.length === 0) continue
+    listed++
+    for (const name of mainFiles.files) {
       if (/^ic_launcher-playstore\.(png|webp)$/u.test(name)) icons.push({ path: join(main, name), round: false, store: true })
     }
     const res = join(main, "res")

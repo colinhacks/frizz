@@ -477,3 +477,27 @@ test("a native app inside a monorepo member is found as a web app there is", (t)
   })
   assert.equal(picked(root), join("apps", "mobile", "ios", "Mobile", "Images.xcassets", "AppIcon.appiconset", "App-Icon-1024x1024@1x.png"))
 })
+
+test("a native app in a large monorepo is found, however many members have no ios/ (pullfrog review)", (t) => {
+  // Missing paths used to spend the directory budget: each member cost five probes whether or not
+  // they existed, so past about 40 members the scan ran out before reaching the app.
+  const files: Record<string, string | Buffer> = {}
+  for (let index = 0; index < 120; index++) files[`packages/lib-${String(index).padStart(3, "0")}/package.json`] = "{}"
+  files["packages/zz-mobile/ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"] = png(1024, 1024)
+  files["packages/zz-mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"] = png(192, 192)
+  const root = project(t, "big", files)
+  const found = projectIconCandidates(root).map((candidate) => relative(root, candidate.path))
+  assert.equal(found[0], join("packages", "zz-mobile", "ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
+  assert.ok(found.includes(join("packages", "zz-mobile", "android", "app", "src", "main", "res", "mipmap-xxxhdpi", "ic_launcher.png")))
+})
+
+test("an Xcode marker at the root does not hide the nested app under ios/ (pullfrog review)", (t) => {
+  // Reached first as the root's ordinary child, `ios/` used to be marked visited and never searched
+  // as the Apple root it is, so Capacitor's `ios/App/App/` was lost once a root `project.yml` existed.
+  const root = project(t, "capacitor", {
+    "project.yml": "name: Capacitor",
+    "ios/App/App.xcodeproj/project.pbxproj": "",
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png": png(1024, 1024),
+  })
+  assert.equal(picked(root), join("ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon-512@2x.png"))
+})
