@@ -26,6 +26,7 @@ interface CloudflareEnvelope<T> {
 async function call<T>(config: CloudflareConfig, path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API}${path}`, {
     ...init,
+    signal: init.signal ?? AbortSignal.timeout(10_000),
     headers: {
       authorization: `Bearer ${config.token}`,
       "content-type": "application/json",
