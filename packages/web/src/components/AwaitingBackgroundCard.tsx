@@ -1381,7 +1381,7 @@ function AwaitingParkedReadout() {
   )
 }
 
-export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed, onReplied, onReplyFailed, stepsDone }: {
+export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSnoozeFailed, onReplied, onReplyFailed, stepsDone }: {
   // `id` joins the Pick because the rows OPEN things now: a shell's output drawer and a sub-agent's
   // transcript are both addressed by the parent thread's slug. `lastFence` joined on 2026-08-24: the
   // fence's prose is this card's opening stratum, so the card reads it directly off the thread.
@@ -1406,6 +1406,10 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
    *  any more — the tailer clears `lastFence` on the very user record that bumps it — so the caller that
    *  parsed it out of the message hands it in here instead of a second renderer growing around it. */
   fence?: { body: string; hints: readonly AwaitingHint[] }
+  /** THE HANDOFF A TITLE-ONLY RE-REST STANDS ON (2026-12-02, lib/restatedFences restingCardFence): the body of
+   *  the kept sign-off whose title the resting fence repeats with no words of its own. The card opens on it
+   *  when its own fence has no prose, and that sign-off draws nothing, so one wait is one card. */
+  handoff?: string
   // The QUEUE's optimistic card exit, and queue-only: the drawer and the full-screen page have no card
   // to fade. Their absence no longer decides whether the Snooze RENDERS — see AwaitingSnooze.
   onSnooze?: () => void
@@ -1441,7 +1445,7 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   // FenceCard now renders THIS card rather than one of its own, so the prose lives here or nowhere.
   // Null for a rest with no awaiting fence (a bare sub-agent rest, a shell-only rest) or a fence with
   // no prose; the divider comes and goes with it.
-  const prose = awaitingProseBlock(stated?.body)
+  const prose = awaitingProseBlock(stated?.body) ?? awaitingProseBlock(handoff)
   const proseHtml = useMarkdownHtml(prose ?? "")
   // Live-ticking, so a shell's "running · 4m" keeps counting while the board sends nothing (a quiet
   // child pushes no delta). One clock read for the whole card rather than one per row.
