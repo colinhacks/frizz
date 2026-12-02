@@ -163,9 +163,10 @@ export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (st
   // The touch's own events, on the row: see DRAG_SLOP above for why here, and why registered up front.
   const ref = useCallback((el: HTMLElement | null) => {
     if (!el) return
-    // The finger that lands first on an idle page is the one a hold here belongs to.
+    // The finger that lands while no hold is live is the one the timer is armed for (onPointerDown re-arms for
+    // each such finger, before its touchstart), whatever other fingers are already resting on the glass.
     const start = (event: TouchEvent) => {
-      if (!liveHold && !held.current && event.touches.length === 1) touchId.current = event.changedTouches[0]?.identifier ?? null
+      if (!liveHold && !held.current) touchId.current = event.changedTouches[0]?.identifier ?? null
     }
     const ours = (event: TouchEvent) => touchId.current === null ? event.changedTouches[0] : [...event.changedTouches].find((touch) => touch.identifier === touchId.current)
     const move = (event: TouchEvent) => {

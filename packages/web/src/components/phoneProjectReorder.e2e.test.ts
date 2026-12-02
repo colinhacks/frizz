@@ -95,6 +95,27 @@ test("holding a phone Projects row and moving reorders the projects, and the pag
     assert.deepEqual(drawn, expected.map((p) => p.slug))
     assert.equal(await page.evaluate(() => window.scrollY), scrolled, "nor after the lift")
 
+    // A thumb already resting on the header does not take the hold from the finger that holds the row, even on
+    // a row an earlier finger held (each row remembers the finger its last hold was for).
+    const header = (await (await page.$("[data-mobile-board-header]"))!.boundingBox())!
+    const thumb = await page.touchscreen.touchStart(header.x + 30, header.y + header.height / 2)
+    const again = (await (await page.$(`[data-mobile-project-row="${held.slug}"]`))!.boundingBox())!
+    const holder = await page.touchscreen.touchStart(again.x + again.width / 2, again.y + again.height / 2)
+    await new Promise((r) => setTimeout(r, 450))
+    for (let step = 1; step <= 6; step++) {
+      await holder.move(again.x + again.width / 2, again.y + again.height / 2 + step * 11)
+      await new Promise((r) => setTimeout(r, 16))
+    }
+    await holder.end()
+    await thumb.end()
+    const at = expected.indexOf(held)
+    expected.splice(at, 1)
+    expected.splice(at + 1, 0, held)
+    const thumbDeadline = Date.now() + 5_000
+    while ((await movable()).map((p) => p.id).join() !== expected.map((p) => p.id).join() && Date.now() < thumbDeadline) await new Promise((r) => setTimeout(r, 100))
+    assert.deepEqual((await movable()).map((p) => p.slug), expected.map((p) => p.slug), "a hold beside a resting thumb still drags")
+    await page.waitForFunction(() => !document.querySelector("[data-mobile-project-sheet]"), { timeout: 3_000 })
+
     // A plain hold-and-lift still leaves the sheet up and the order alone.
     const other = expected[1]!
     const otherBox = (await (await page.$(`[data-mobile-project-row="${other.slug}"]`))!.boundingBox())!
