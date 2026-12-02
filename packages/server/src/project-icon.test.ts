@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { test, type TestContext } from "node:test"
-import { detectProjectIcon, iconMediaType, projectIconCandidates } from "./project-icon.ts"
+import { detectProjectIcon, gitBlobHash, iconMediaType, projectIconCandidates } from "./project-icon.ts"
 
 // EVERY RULE HERE WAS DERIVED FROM REAL REPOSITORIES, not invented. The scan was run across 116 git
 // checkouts on the author's machine (2026-08-06) and each of these tests pins a case it got WRONG on
@@ -450,7 +450,10 @@ test("a native app's declared icon beats the web favicon set beside it (Capacito
   // framework's starter icons (Ionic's, Vite's) that nobody replaced because nobody sees them.
   // A hand-made SVG mark in the favicon's own directory scores just under it, and a root `logo.svg`
   // too, so the one case this gives up is a project whose web logo differs from its app icon on
-  // purpose — rare enough that the operator's upload covers it.
+  // purpose — rare enough that the operator's upload covers it. The native side has starter icons as
+  // well: Capacitor writes its own logo into both platforms, and an app that never regenerated them
+  // would wear it over its own web mark. Those are matched by hash and never offered
+  // (`STARTER_ICON_BLOBS`; the hash itself is pinned to git's below).
   const root = project(t, "hybrid", {
     "public/favicon.ico": png(48, 48),
     "public/apple-touch-icon.png": png(180, 180),
@@ -480,9 +483,10 @@ test("a native app inside a monorepo member is found as a web app there is", (t)
 
 test("a native app in a large monorepo is found, however many members have no ios/ (pullfrog review)", (t) => {
   // Missing paths used to spend the directory budget: each member cost five probes whether or not
-  // they existed, so past about 40 members the scan ran out before reaching the app.
+  // they existed, so past about 40 members the scan ran out before reaching the app. Then each
+  // member's own listing did, past about 195. Only a native directory is charged now.
   const files: Record<string, string | Buffer> = {}
-  for (let index = 0; index < 120; index++) files[`packages/lib-${String(index).padStart(3, "0")}/package.json`] = "{}"
+  for (let index = 0; index < 300; index++) files[`packages/lib-${String(index).padStart(3, "0")}/package.json`] = "{}"
   files["packages/zz-mobile/ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"] = png(1024, 1024)
   files["packages/zz-mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"] = png(192, 192)
   const root = project(t, "big", files)
@@ -500,4 +504,11 @@ test("an Xcode marker at the root does not hide the nested app under ios/ (pullf
     "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png": png(1024, 1024),
   })
   assert.equal(picked(root), join("ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon-512@2x.png"))
+})
+
+test("a starter icon is recognized by the hash git gives it", () => {
+  // STARTER_ICON_BLOBS holds blob hashes read off GitHub, so the hash here must be git's exactly:
+  // these two are what `git hash-object` prints for an empty file and for "hello\n".
+  assert.equal(gitBlobHash(Buffer.alloc(0)), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+  assert.equal(gitBlobHash(Buffer.from("hello\n")), "ce013625030ba8dba906f756967f9e9ca394464a")
 })

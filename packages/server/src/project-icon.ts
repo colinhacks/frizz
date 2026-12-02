@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, extname, join, relative, sep } from "node:path"
@@ -126,6 +127,46 @@ interface NativeIcon {
   reason: string
   /** Points off for a second cut of the same icon: an `AppIcon-Beta` set, or the round launcher. */
   penalty: number
+}
+
+/**
+ * Starter icons a framework writes into a new native project, by git blob hash (`git hash-object`).
+ *
+ * A declared icon is vouched for by being declared, and a template declares one too. `npx cap add ios`
+ * and `add android` write Capacitor's logo into the appiconset and every launcher mipmap, and a hybrid
+ * app whose author made their own favicon and `logo.svg` but never regenerated the native assets
+ * would wear Capacitor's logo, since a declared icon outranks the web side. A starter icon is
+ * therefore never a candidate. Capacitor is listed because it is the template whose web side competes:
+ * the hashes are `ionic-team/capacitor`'s `ios-pods-template`, `ios-spm-template` and
+ * `android-template` icons, unchanged since 2018 (read 2026-12-03). Blob hashes rather than content
+ * hashes so the next check is one `gh api …/contents/<path>` away, with no download.
+ */
+const STARTER_ICON_BLOBS = new Set([
+  "adf6ba01dbe256605c5152ac1fd78ae99aaa2a8d", // ios AppIcon-512@2x.png
+  "72905b854cb4d39e8717090424302e370239a08e", // mipmap-mdpi ic_launcher.png
+  "9502e47a2c575c50c925b987f397bc5244c57b90", // mipmap-mdpi ic_launcher_round.png
+  "c023e50595074292c7361183a64de08cf9686c9c", // mipmap-hdpi ic_launcher.png
+  "b441f37d6a2a58cfdda841fbc8148a474a4ece3f", // mipmap-hdpi ic_launcher_round.png
+  "4d1e077104cd61e6a4c3707e87363b523077245a", // mipmap-xhdpi ic_launcher.png
+  "853db043d8a21a3f2429bb521e373e8b1d39cacd", // mipmap-xhdpi ic_launcher_round.png
+  "6cdf97c1196d48e9833487ff6de7c4cfc4e1232d", // mipmap-xxhdpi ic_launcher.png
+  "8e3093a86fffb4d02383785a46189822142d5607", // mipmap-xxhdpi ic_launcher_round.png
+  "46de6e255a95abb68a915d7cb45776d890768922", // mipmap-xxxhdpi ic_launcher.png
+  "a40d73e9c68ea638c28c7b13e4bcd1e179a3a102", // mipmap-xxxhdpi ic_launcher_round.png
+])
+
+/** What `git hash-object` prints for these bytes. Exported for the test that pins it to git's answer. */
+export function gitBlobHash(body: Buffer): string {
+  return createHash("sha1").update(`blob ${body.length}\0`).update(body).digest("hex")
+}
+
+/** Whether this file is byte-for-byte a framework's starter icon. Unreadable is simply "no". */
+function isStarterIcon(path: string): boolean {
+  try {
+    return STARTER_ICON_BLOBS.has(gitBlobHash(readFileSync(path)))
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -383,7 +424,13 @@ function appleIconSets(bases: string[]): string[] {
    * `ios/` being searched as the Apple root it is.
    */
   const reached = new Map<string, { depth: number; appleRoot: boolean }>()
-  /** Directories actually listed. A path that does not exist costs a failed `readdir` and no budget. */
+  /**
+   * NATIVE directories listed: an Apple root, an Xcode project directory, or one holding a catalog.
+   * A path that does not exist costs a failed `readdir`, and an ordinary directory one listing, and
+   * neither spends budget, so a monorepo of 500 web packages cannot run the search dry before it
+   * reaches the one that is an app. What else gets listed is bounded anyway: the bases come from the
+   * layout, and only a native directory is descended.
+   */
   let listed = 0
   const visit = (directory: string, depth: number, appleRoot: boolean) => {
     const before = reached.get(directory)
@@ -395,17 +442,17 @@ function appleIconSets(bases: string[]): string[] {
     } catch {
       return
     }
-    listed++
     reached.set(directory, { depth: Math.min(depth, before?.depth ?? depth), appleRoot: appleRoot || !!before?.appleRoot })
     const directories = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+    const xcodeProject = directories.some((name) => /\.(xcodeproj|xcworkspace)$/u.test(name))
+      || entries.some((entry) => entry.name === "project.yml" && !entry.isDirectory())
+    if (appleRoot || xcodeProject || directories.some((name) => name.endsWith(".xcassets"))) listed++
     for (const name of directories) {
       if (!name.endsWith(".xcassets")) continue
       for (const set of listEntries(join(directory, name)).directories) {
         if (set.endsWith(".appiconset")) sets.add(join(directory, name, set))
       }
     }
-    const xcodeProject = directories.some((name) => /\.(xcodeproj|xcworkspace)$/u.test(name))
-      || entries.some((entry) => entry.name === "project.yml" && !entry.isDirectory())
     if (!(appleRoot || xcodeProject) || depth >= 2) return
     for (const name of directories) {
       if (name.startsWith(".") || NATIVE_SKIP.has(name) || /\.(xcassets|xcodeproj|xcworkspace|lproj)$/u.test(name)) continue
@@ -504,11 +551,11 @@ function nativeIcons(root: string): Map<string, NativeIcon> {
     // the like are alternates a build configuration switches to.
     const variant = basename(set, ".appiconset").toLowerCase() === "appicon" ? 0 : 3
     for (const path of appIconSetImages(set)) {
-      if (!icons.has(path)) icons.set(path, { reason: "the app icon in its Xcode asset catalog", penalty: variant })
+      if (!icons.has(path) && !isStarterIcon(path)) icons.set(path, { reason: "the app icon in its Xcode asset catalog", penalty: variant })
     }
   }
   for (const { path, round, store } of androidLauncherIcons(bases)) {
-    if (icons.has(path)) continue
+    if (icons.has(path) || isStarterIcon(path)) continue
     // The round launcher is the same icon cut to a disc, and a disc in a square tile is the Pullfrog
     // miss again: offered, but below the square one at any density.
     icons.set(path, {
