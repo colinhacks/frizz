@@ -1,5 +1,5 @@
-import { useLayoutEffect, useMemo, useRef } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRight } from "lucide-react"
 import type { ChangelogEntry } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -50,7 +50,20 @@ const PRODUCT_OPTIONS = [
 
 /** The changelog's own scroll: the list, or one release. It fills the rest of its host's column. */
 export function ChangelogView({ nav }: { nav: ChangelogNav }) {
-  const changelog = useQuery({ queryKey: changelogQueryKey, queryFn: () => rpc.changelog(), staleTime: 60_000 })
+  const listed = useQuery({ queryKey: changelogQueryKey, queryFn: () => rpc.changelog(), staleTime: 60_000 })
+  // The update toast opens the release it landed on, and the notes are published after npm serves it: an
+  // update taken at once can land before the server's hour-fresh cache knows that release. Asking for it by
+  // name (`want`) refetches early, throttled on the server, as the update popover's line does.
+  const missing = nav.release?.startsWith("server@") && listed.data && !listed.data.entries.some((candidate) => entryKey(candidate) === nav.release)
+    ? nav.release.slice("server@".length)
+    : undefined
+  const wanted = useQuery({ queryKey: [...changelogQueryKey, { want: missing }], queryFn: () => rpc.changelog({ want: missing }), enabled: missing !== undefined, retry: false })
+  // What that look found becomes the list's answer too, so the release stays listed after its page closes.
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    if (wanted.data) queryClient.setQueryData(changelogQueryKey, wanted.data)
+  }, [queryClient, wanted.data])
+  const changelog = listed
   const status = useSupervisorStatus().data
   const entries = changelog.data?.entries ?? []
   const entry = nav.release ? entries.find((candidate) => entryKey(candidate) === nav.release) : undefined

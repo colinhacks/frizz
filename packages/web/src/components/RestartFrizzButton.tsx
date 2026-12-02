@@ -338,13 +338,15 @@ function UpdateNews({ news }: { news: readonly { version: string; summary: strin
 /**
  * The release notes between the running server and the one the update installs, for the popover. Asked
  * only while an update is offered; `want` makes the server refetch when the newest release is not in its
- * cache yet (server/src/changelog.ts), so a release published minutes ago still has its line.
+ * cache yet (server/src/changelog.ts), so a release published minutes ago still has its line. Summaries
+ * only (`bodies: false`): the popover quotes two lines, and every release's full notes are hundreds of KB,
+ * which a phone on a remote session would download again every five minutes an update sits unclaimed.
  */
 function usePendingNews(control: { update: boolean; version?: string; updateVersion?: string }): readonly { version: string; summary: string }[] {
   const want = control.update ? control.updateVersion : undefined
   const changelog = useQuery({
-    queryKey: [...changelogQueryKey, { want }],
-    queryFn: () => rpc.changelog({ want }),
+    queryKey: [...changelogQueryKey, { want, bodies: false }],
+    queryFn: () => rpc.changelog({ want, bodies: false }),
     enabled: want !== undefined,
     staleTime: 5 * 60_000,
     retry: false,

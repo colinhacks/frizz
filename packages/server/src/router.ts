@@ -5854,12 +5854,17 @@ export function createRouter(ctx: AppContext) {
     }),
 
     // Frizz's release notes, from its GitHub releases (changelog.ts). Machine-wide: every project's router
-    // answers from the one cache. `want` is the server version an update would install, so the popover's
-    // summary of it does not wait out the hour the cache is otherwise fresh for.
+    // answers from the one cache. `want` is a server version the caller needs (the update on offer, the
+    // release the update toast opens), so its notes do not wait out the hour the cache is fresh for; the
+    // reader throttles it, and nothing here skips that. `bodies: false` leaves the notes out and keeps the
+    // summaries: the update popover quotes two lines, and the full history is hundreds of KB.
     changelog: query({
-      input: z.object({ refresh: z.boolean().optional(), want: z.string().max(64).optional() }).optional(),
+      input: z.object({ want: z.string().max(64).optional(), bodies: z.boolean().optional() }).optional(),
       output: ChangelogResult,
-      handler: async ({ input }) => sharedChangelogReader().read(input ?? {}),
+      handler: async ({ input }) => {
+        const result = await sharedChangelogReader().read({ want: input?.want })
+        return input?.bodies === false ? { ...result, entries: result.entries.map((entry) => ({ ...entry, body: "" })) } : result
+      },
     }),
 
     // The Claude aliases with the EDITION the pinned runtime resolves each to ("Opus 5.5"), asked of the

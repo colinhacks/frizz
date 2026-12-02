@@ -14,7 +14,9 @@ import { frizzRoots } from "./frizz-paths.ts"
  * - Two tag families: `frizz-server-vX.Y.Z` is the server the Update button installs, `vX.Y.Z` the
  *   `npx frizz` command. Anything else (a draft, a prerelease, a tag of another shape) is skipped.
  * - The first fetch walks every page; each later one reads page 1 only, with the stored ETag, and merges
- *   it in. A 304 is free against GitHub's rate limit, so a signed-out machine (60 an hour) is fine.
+ *   it in. A 304 is free against the rate limit only when the request is authorized, so a signed-out
+ *   machine pays for every look. The throttles below keep that to about 13 an hour (the hourly look, plus
+ *   one `want` look every five minutes), under the 60 GitHub allows it.
  * - Fresh for an hour. A caller that names a version the cache lacks (`want`: the update the launcher
  *   just found) refetches sooner, at most once every five minutes.
  * - Offline or refused, it answers with what the cache holds and says why in `error`. Nothing throws.
@@ -202,19 +204,18 @@ export function createChangelogReader(deps: ChangelogDeps = {}) {
 
   return {
     /**
-     * The changelog, fetched when the cache is older than an hour, when `refresh` asks, or when `want`
-     * names a server version the cache does not hold yet (throttled).
+     * The changelog, fetched when the cache is older than an hour, or when `want` names a server version
+     * the cache does not hold yet (throttled). Nothing a caller passes skips the throttles: the RPC is open
+     * to remote sessions, and GitHub's budget is the machine's.
      */
-    async read(options: { refresh?: boolean; want?: string } = {}): Promise<ChangelogResult> {
+    async read(options: { want?: string } = {}): Promise<ChangelogResult> {
       const cache = load()
       const age = cache.fetchedAt === undefined ? Number.POSITIVE_INFINITY : now() - cache.fetchedAt
       const sinceAsked = cache.askedAt === undefined ? Number.POSITIVE_INFINITY : now() - cache.askedAt
       const missing = options.want !== undefined && !cache.entries.some((entry) => entry.package === "server" && entry.version === options.want)
-      if (!options.refresh) {
-        if (age < FRESH_MS && !missing) return answer(cache)
-        // Stale or missing, but asked within five minutes: a failed look is not retried on every render.
-        if (sinceAsked < WANT_RETRY_MS) return answer(cache)
-      }
+      if (age < FRESH_MS && !missing) return answer(cache)
+      // Stale or missing, but asked within five minutes: a failed look is not retried on every render.
+      if (sinceAsked < WANT_RETRY_MS) return answer(cache)
       return await (inflight ??= fetchFresh().finally(() => { inflight = undefined }))
     },
   }
