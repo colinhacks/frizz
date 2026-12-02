@@ -125,10 +125,12 @@ test("the drawn transcript, the status rung, an earlier page and a thread's ops 
   assert.deepEqual(filesWith("function runtimeStatusRung("), ["components/runtimeStatusRung.ts"])
   assert.deepEqual(filesWith("runtimeStatusRung("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts"])
   assert.deepEqual(filesWith("restingCardWins("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts", "lib/restatedFences.ts"])
-  // …and nothing in the transcript path decides that by `showsRestingCard`, which says the thread is at rest
-  // on a fence, not that the card takes the slot. It is kept by the card's own verbs (AwaitingBackgroundCard),
-  // the ladder, and restOf, which asks it only for the fence the thread rests on.
-  assert.deepEqual(filesWith("showsRestingCard("), ["components/AwaitingBackgroundCard.tsx", "components/runtimeStatusRung.ts", "lib/restatedFences.ts"])
+  // …and neither the shell nor the transcript decides that by `showsRestingCard`, which says the thread is at
+  // rest on a fence, not that the card takes the slot. Elsewhere it stays what it is, the card's own
+  // eligibility: the card's verbs (AwaitingBackgroundCard), the ladder, and restOf, which asks it only for the
+  // fence the thread rests on. Pinned as an absence from the transcript path rather than a list of the files
+  // allowed it, so a new reader of the card's eligibility elsewhere does not trip it.
+  for (const file of [SHELL, "components/ChatView.tsx"]) assert.equal(sources.get(file)!.includes("showsRestingCard("), false, `${file} decides "the resting card states this" through restingCardWins, never showsRestingCard`)
   const chat = sources.get("components/ChatView.tsx")!
   assert.equal((chat.match(/<RuntimeStatusLadder\b/g) ?? []).length, 1, "the ladder is drawn by the slot alone")
   for (const file of surfaces) assert.equal((sources.get(file)!.match(/<RuntimeStatusSlot\b/g) ?? []).length, 1, `${file} mounts one status slot`)
