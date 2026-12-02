@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { test, type TestContext } from "node:test"
+import { Worker } from "node:worker_threads"
 import { detectProjectIcon, gitBlobHash, iconMediaType, projectIconCandidates } from "./project-icon.ts"
 
 // EVERY RULE HERE WAS DERIVED FROM REAL REPOSITORIES, not invented. The scan was run across 116 git
@@ -511,4 +513,35 @@ test("a starter icon is recognized by the hash git gives it", () => {
   // these two are what `git hash-object` prints for an empty file and for "hello\n".
   assert.equal(gitBlobHash(Buffer.alloc(0)), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
   assert.equal(gitBlobHash(Buffer.from("hello\n")), "ce013625030ba8dba906f756967f9e9ca394464a")
+})
+
+test("a FIFO where a manifest or Contents.json should be never hangs the scan", async (t) => {
+  // The scan runs synchronously on the server's request path, and a repo is untrusted. On 2026-12-02 a
+  // FIFO named `Contents.json`, or a `manifest.json` symlinked to one, blocked it in `open()` forever,
+  // which is the whole server. Scanned in a worker, so a regression fails here instead of hanging the
+  // suite: the main thread opens each FIFO for writing, which releases a reader stuck on it.
+  const root = project(t, "fifo", {
+    "ios/App/App.xcodeproj/project.pbxproj": "",
+    "ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png": png(1024, 1024),
+    "public/icon.png": png(512, 512),
+  })
+  const fifos = [join(root, "ios/App/Assets.xcassets/AppIcon.appiconset/Contents.json"), join(root, "pipe")]
+  for (const fifo of fifos) execFileSync("mkfifo", [fifo])
+  symlinkSync("../pipe", join(root, "public/manifest.json"))
+
+  const source = `
+    const { parentPort, workerData } = require("node:worker_threads")
+    import(workerData.module).then((m) => parentPort.postMessage(m.detectProjectIcon(workerData.root)?.path ?? null))`
+  const worker = new Worker(source, { eval: true, workerData: { module: new URL("./project-icon.ts", import.meta.url).href, root } })
+  const result = new Promise<string | null>((resolve, reject) => {
+    worker.once("message", resolve)
+    worker.once("error", reject)
+  })
+  const finished = await Promise.race([result.then(() => true), new Promise<false>((resolve) => setTimeout(resolve, 5000, false))])
+  if (!finished) for (const fifo of fifos) closeSync(openSync(fifo, "w"))
+  const path = await result
+  await worker.terminate()
+  assert.ok(finished, "the scan blocked on a FIFO")
+  // The set with an unreadable manifest falls back to the images in its folder.
+  assert.equal(path && relative(root, path), join("ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
 })

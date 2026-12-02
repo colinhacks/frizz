@@ -160,12 +160,34 @@ export function gitBlobHash(body: Buffer): string {
   return createHash("sha1").update(`blob ${body.length}\0`).update(body).digest("hex")
 }
 
+/** The largest starter icon is Capacitor's 110,522-byte `AppIcon-512@2x.png`; a bigger file is not one. */
+const STARTER_ICON_MAX_BYTES = 256 * 1024
+
 /** Whether this file is byte-for-byte a framework's starter icon. Unreadable is simply "no". */
 function isStarterIcon(path: string): boolean {
+  const body = readRepoFile(path, STARTER_ICON_MAX_BYTES)
+  return !!body && STARTER_ICON_BLOBS.has(gitBlobHash(body))
+}
+
+/** Generous for a web manifest or an `.appiconset`'s `Contents.json`, both a few hundred bytes. */
+const MANIFEST_MAX_BYTES = 1024 * 1024
+
+/**
+ * A whole file out of the project, or undefined. EVERY whole-file read in the scan goes through here.
+ *
+ * A repo is untrusted, the scan runs on the server's request path synchronously, and a name is no
+ * promise of what sits behind it: a `manifest.json` that was a symlink to a FIFO hung the scan, and so
+ * the whole server, forever (2026-12-02), and a multi-gigabyte `AppIcon.png` would be read into memory
+ * just to be hashed. So a read is of a regular file only, after a `stat` that follows the link, and
+ * only up to `maxBytes`.
+ */
+function readRepoFile(path: string, maxBytes: number): Buffer | undefined {
   try {
-    return STARTER_ICON_BLOBS.has(gitBlobHash(readFileSync(path)))
+    const stat = statSync(path)
+    if (!stat.isFile() || stat.size > maxBytes) return undefined
+    return readFileSync(path)
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -479,7 +501,7 @@ function appIconSetImages(set: string): string[] {
   type Image = { filename?: unknown; appearances?: unknown }
   let images: Image[] | undefined
   try {
-    const parsed = JSON.parse(readFileSync(join(set, "Contents.json"), "utf8")) as { images?: unknown }
+    const parsed = JSON.parse(readRepoFile(join(set, "Contents.json"), MANIFEST_MAX_BYTES)?.toString("utf8") ?? "") as { images?: unknown }
     if (Array.isArray(parsed?.images)) images = parsed.images as Image[]
   } catch {
     images = undefined
@@ -570,7 +592,7 @@ function nativeIcons(root: string): Map<string, NativeIcon> {
 function manifestIcons(manifestPath: string): string[] {
   let parsed: { icons?: { src?: unknown }[] }
   try {
-    parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as typeof parsed
+    parsed = JSON.parse(readRepoFile(manifestPath, MANIFEST_MAX_BYTES)?.toString("utf8") ?? "") as typeof parsed
   } catch {
     return []
   }
