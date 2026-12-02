@@ -8,7 +8,7 @@ import test from "node:test"
 //     badge is the Needs you count, read as asks ("N need you").
 //   · Finished's "Mark all done" empties Finished: every one of its threads leaves the Queue and is in the
 //     Working tab's Done list. Undo in its toast puts them all back.
-//   · The picked segment survives a reload.
+//   · The picked segment survives a reload, and a project row showing asks opens its board on Needs you.
 //   · An empty segment never stays picked while another has rows (lib/phoneLists settledView): Finished,
 //     emptied by "Mark all done", gives way to Needs you once its rows have folded; a reload on an emptied
 //     pick lands on Needs you; and a segment tapped while already empty stays until the reader leaves.
@@ -119,6 +119,20 @@ test("the Queue splits into Needs you, Finished and Resting, and Finished clears
     await page.reload({ waitUntil: "networkidle2" })
     await page.waitForSelector('[data-mobile-board-list="queue:resting"]')
       .catch(() => assert.fail("a reload did not keep Resting"))
+
+    // A project row showing asks opens its board on the Queue's Needs you, where those asks are, not on the
+    // Resting the reader last picked (lib/phoneTabMemory ASKS_LANDING). A project with rows in Resting, or
+    // settledView would leave an empty Resting for Needs you anyway and the check would prove nothing.
+    const resting = await page.evaluate(() => [...new Set([...document.querySelectorAll<HTMLElement>("[data-mobile-board-list] [data-mobile-row-project]")]
+      .map((el) => el.dataset.mobileRowProject!))])
+    await page.tap('[data-mobile-tab="projects"]')
+    const withAsks = await page.waitForFunction((slugs) => slugs.find((slug) => document.querySelector(`[data-mobile-project-row="${CSS.escape(slug)}"] [data-mobile-project-counts]`)), {}, resting)
+      .then((handle) => handle.jsonValue() as Promise<string>)
+      .catch(() => assert.fail(`no project with rests also shows asks (${resting.join(", ")}); seed more`))
+    await page.tap(`[data-mobile-project-row="${withAsks}"]`)
+    await page.waitForFunction((slug) => location.pathname === `/project/${slug}`, {}, withAsks)
+    await page.waitForSelector('[data-mobile-board-list="queue:needs-you"]')
+      .catch(() => assert.fail(`${withAsks}'s row showed asks, and its board did not open on Needs you`))
 
     assert.deepEqual(errors, [])
   } finally {

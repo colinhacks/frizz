@@ -890,8 +890,9 @@ export function MobileBoard() {
   useEffect(() => {
     if (chosenWorkingView) workingViewMemory.remember(entryKey, chosenWorkingView)
   }, [chosenWorkingView, entryKey])
-  // The Queue tab's list, by the same rules: null until the tab first shows rows.
-  const [chosenQueueView, setQueueView] = useState<QueueView | null>(() => queueViewMemory.initial(entryKey))
+  // The Queue tab's list, by the same rules: null until the tab first shows rows. A row showing asks lands
+  // on Needs you, where the asks are; settledView moves off it if it is empty once the board loads.
+  const [chosenQueueView, setQueueView] = useState<QueueView | null>(() => queueViewMemory.initial(entryKey, landsOnAsks(entryState) ? "needs-you" : null))
   useEffect(() => {
     if (chosenQueueView) queueViewMemory.remember(entryKey, chosenQueueView)
   }, [chosenQueueView, entryKey])
