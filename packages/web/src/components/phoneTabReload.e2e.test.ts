@@ -11,6 +11,16 @@ import test from "node:test"
 //   FRIZZ_PHONE_TAB_RELOAD_E2E_URL=http://127.0.0.1:<port>/project/<slug> nub run test <this file>
 const url = process.env.FRIZZ_PHONE_TAB_RELOAD_E2E_URL
 
+// The address bar names a thread by its number and current title, `?thread=<number>-<title>`, and an
+// old slug link still opens it (lib/threadHandle.ts). Both seeded threads share a title, so each is told
+// apart by its number, read off the board.
+async function threadNumbers(boardUrl: string): Promise<Record<string, number | undefined>> {
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const project = new URL(boardUrl).pathname.split("/")[2]
+  const board = await createRpcClient(boardUrl, project).query("board") as { threads: { id: string; number?: number }[] }
+  return Object.fromEntries(board.threads.map(t => [t.id, t.number]))
+}
+
 test("the phone board keeps its open tab across a reload, under a thread too", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
@@ -20,6 +30,7 @@ test("the phone board keeps its open tab across a reload, under a thread too", {
     page.on("pageerror", error => errors.push(String(error)))
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     const boardPath = new URL(url!).pathname
+    const numbers = await threadNumbers(url!)
     const activeTab = () => page.$eval("[data-mobile-board]", board => {
       // The open tab is the one marked as the current page.
       const tabs = [...board.querySelectorAll<HTMLElement>("[data-mobile-tab]")]
@@ -50,7 +61,10 @@ test("the phone board keeps its open tab across a reload, under a thread too", {
     }, `${boardPath}/thread/open-thread`)
     // Clicked in the DOM: appended at the board's foot, the link sits under the bottom bar.
     await page.$eval("[data-e2e-thread-link]", a => (a as HTMLElement).click())
-    await page.waitForFunction(() => new URLSearchParams(location.search).get("thread") === "open-thread")
+    await page.waitForFunction(n => {
+      const t = new URLSearchParams(location.search).get("thread")
+      return t === "open-thread" || (n != null && t?.split("-")[0] === String(n))
+    }, {}, numbers["open-thread"])
     await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
     await page.reload({ waitUntil: "networkidle2" })
     await page.waitForSelector("[data-mobile-thread-back]", { visible: true })

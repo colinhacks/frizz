@@ -12,6 +12,16 @@ import test from "node:test"
 const url = process.env.FRIZZ_MOBILE_THREAD_BACK_E2E_URL
 const recordingDir = process.env.FRIZZ_MOBILE_THREAD_BACK_RECORD_DIR
 
+// The address bar names a thread by its number and current title, `?thread=<number>-<title>`, and an
+// old slug link still opens it (lib/threadHandle.ts). Both seeded threads share a title, so each is told
+// apart by its number, read off the board.
+async function threadNumbers(boardUrl: string): Promise<Record<string, number | undefined>> {
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const project = new URL(boardUrl).pathname.split("/")[2]
+  const board = await createRpcClient(boardUrl, project).query("board") as { threads: { id: string; number?: number }[] }
+  return Object.fromEntries(board.threads.map(t => [t.id, t.number]))
+}
+
 test("mobile thread Back returns direct/reloaded links to their project and pops live navigation", { skip: !url, timeout: 240_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
@@ -21,10 +31,14 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     page.on("pageerror", error => errors.push(String(error)))
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     const boardPath = new URL(url!).pathname
+    const numbers = await threadNumbers(url!)
     const threadUrl = `${url}?thread=open-thread`
     const outside = "data:text/html,<h1>Outside Frizz</h1>"
     const waitForThread = async (slug = "open-thread") => {
-      await page.waitForFunction(s => new URLSearchParams(location.search).get("thread") === s, {}, slug)
+      await page.waitForFunction((s, n) => {
+        const t = new URLSearchParams(location.search).get("thread")
+        return t === s || (n != null && t?.split("-")[0] === String(n))
+      }, {}, slug, numbers[slug])
       await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
       await page.waitForFunction(() => {
         const panel = document.querySelector("[data-mobile-thread-back]")?.closest("[role='dialog']")
