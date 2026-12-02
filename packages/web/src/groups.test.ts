@@ -1397,6 +1397,9 @@ test("a rest on steps the human still owes is an ask: the [?] mark, and counted 
   assert.equal(needsAction(steps), true)
   assert.equal(boardAskThread(steps), true)
   assert.equal(sessionIndicatorKind(steps), "needs-input")
+  // Every box ticked on this screen but not yet sent: nothing has told the worker, so it still waits.
+  const staged = thread({ ...steps, humanTodos: [{ id: "a", text: "Open the sign-in page and approve it.", done: true, staged: true }] })
+  assert.equal(needsAction(staged), true)
   // Every step ticked and sent: nothing is owed, so it is no longer an ask.
   const ticked = thread({ ...steps, humanTodos: [{ id: "a", text: "Open the sign-in page and approve it.", done: true, staged: false }] })
   assert.equal(needsAction(ticked), false)
