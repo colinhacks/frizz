@@ -3,9 +3,10 @@ import test from "node:test"
 
 // Picking a project in the phone's Projects tab opens it on the list tab that was open before the
 // Projects tab (lib/phoneTabMemory.ts, the carried tab), and picking the checked project returns to that
-// list. Real server, two real projects, real history.
+// list. Real server, two real projects, real history. Neither project may have asks: a row showing asks
+// opens its board on the Queue instead (lib/phoneTabMemory.ts ASKS_LANDING).
 //
-// An isolated adhoc-stack with two projects. Never point at a live board:
+// An isolated, unseeded adhoc-stack with two projects. Never point at a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<abs a> --also-project=<abs b>
 //   FRIZZ_PHONE_CARRY_TAB_E2E_URL=http://127.0.0.1:<port> FRIZZ_PHONE_CARRY_TAB_E2E_SLUGS=<a>,<b> nub run test <this file>
 const baseUrl = process.env.FRIZZ_PHONE_CARRY_TAB_E2E_URL
