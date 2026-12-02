@@ -66,7 +66,7 @@ async function tapEffort(page: Page, effort: string) {
   await page.waitForFunction((level) => {
     const button = document.querySelector(level)
     const shell = button?.closest<HTMLElement>(".grid")
-    return Boolean(button && shell && getComputedStyle(shell).opacity === "1" && button.getBoundingClientRect().height >= 40)
+    return Boolean(button && shell && getComputedStyle(shell).opacity === "1" && button.getBoundingClientRect().height >= 30)
   }, {}, level)
   await page.$eval(level, (el) => el.scrollIntoView({ block: "nearest" }))
   await page.tap(level)

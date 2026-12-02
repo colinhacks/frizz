@@ -20,7 +20,6 @@ import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { CheckMark, CheckRow, onCapBand } from "./ui/CheckRow.tsx"
-import { ChoiceMark } from "./ui/ChoiceMark.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 
@@ -37,10 +36,10 @@ import { handleDialogEscape } from "../lib/selectOverlay.ts"
 // checked, and with OpenCode's list open that model was off screen: the control and the model it changed
 // were never in view together. On the row, the levels move with their model.
 //
-// RADIO ROWS, one level a line, not a slider or a tab switcher (maintainer 2026-12-01). A slider named only
-// the level it sat on. Tabs need every level on one row, and no width can be promised: an OpenCode model
-// names its own variants, and Codex and Antigravity list what their servers send. A column of rows takes
-// any count and any length.
+// SMALL CHIPS THAT WRAP, each as wide as its label (maintainer 2026-12-01). A slider named only the level it
+// sat on; tabs need every level on one row, and no width can be promised there: an OpenCode model names its
+// own variants, and Codex and Antigravity list what their servers send. Radio rows took any count but cost a
+// 42px line per level. Chips take any count and any length in a line or two.
 //
 // NO PROVIDER COLUMN. The provider heads its group on a line of its own, and the model names sit at the
 // row's own inset: a 78px column the names aligned past pushed every name, and the levels under it, 108px
@@ -291,7 +290,7 @@ export function MobileModelSheet({
               role="radiogroup"
               aria-label={`Effort for ${option.label}`}
               data-mobile-effort-levels={open ? option.model : undefined}
-              className="pb-1.5"
+              className="flex flex-wrap gap-2 px-[18px] pb-3.5 pt-0.5"
             >
               {levels.map((level) => {
                 const on = level === effort
@@ -304,13 +303,15 @@ export function MobileModelSheet({
                     data-mobile-effort={level}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => setDraft((previous) => ({ ...previous, effort: on && clears ? "" : level }))}
-                    className="flex min-h-[42px] w-full items-center px-[18px] text-left active:bg-hover"
+                    className={`relative inline-grid h-8 place-items-center rounded-full border px-3.5 text-[13.5px] after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] ${
+                      on ? "border-fg bg-fg text-bg" : "border-border-strong text-fg/85 active:bg-hover"
+                    }`}
                   >
-                    {/* The ring on the level's cap band (onCapBand), its 15px text a step under the name's. */}
-                    <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[15px] text-fg">
-                      <ChoiceMark on={on} style={onCapBand(20)} />
-                      <span className="min-w-0 flex-1 truncate">{effortLabel(level)}</span>
-                    </span>
+                    {/* The checked chip's label is medium; an invisible medium copy holds every chip at that width,
+                        so a pick never moves the chips after it. Petite caps sit on the baseline, under the line box's
+                        center: lifted 0.06em, as they read 0.83px low without it (sans, 13.5px, dsf 2 and 3, 2026-12-01). */}
+                    <span aria-hidden className="invisible col-start-1 row-start-1 font-medium">{effortLabel(level)}</span>
+                    <span className={`col-start-1 row-start-1 -translate-y-[0.06em] ${on ? "font-medium" : ""}`}>{effortLabel(level)}</span>
                   </button>
                 )
               })}
