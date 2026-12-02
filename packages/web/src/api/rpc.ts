@@ -121,9 +121,9 @@ export const PROJECT_SCOPED_PROCEDURES: ReadonlySet<string> = new Set([
   "acpAgentModels",
   "opencodeModels",
   "antigravityModels",
-  // Names its threads in a list, not by a keyed `slug`, so the key cannot route it: the Console makes
-  // one call per project through `rpcFor` (lib/consoleBoard.ts reorderConsolePins).
-  "reorderConsolePinnedThreads",
+  // Names its threads in a list, not by a keyed `slug`, so the key cannot route it: All projects makes
+  // one call per project through `rpcFor` (ConsoleSidebar.tsx useConsolePinReorder).
+  "placePinnedThreads",
 ])
 
 /** Machine-wide procedures whose input carries a REAL slug that is not this page's thread. */

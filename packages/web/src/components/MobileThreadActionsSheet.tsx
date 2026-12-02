@@ -204,16 +204,15 @@ function ActionsList({ thread, title, setView, startRename, dismiss, onArchived 
         />
       )}
       <div className="my-1 h-px bg-border" />
-      {/* The project board's shelf, the one the phone's Pinned tab draws, on the Console too: the desktop
-          Console's own "By status" shelf (setThreadConsolePinned) is a desktop arrangement the phone does
-          not show. The row moves at once (lib/optimisticPin), so the sheet closes onto the list it went to. */}
+      {/* One pin per thread, shared across project boards, All projects and the phone. The row moves at once
+          (lib/optimisticPin), so the sheet closes onto the list it went to. */}
       {pinnable && (
         <ActionRow
           data={pinned ? "unpin" : "pin"}
           icon={pinned ? <PinOff size={19} /> : <Pin size={19} />}
           label={pinned ? "Unpin" : "Pin"}
           onClick={() => dismiss(() => {
-            setPinned(thread, "board", !pinned)
+            setPinned(thread, !pinned)
               .then(() => showToast(pinned ? "Unpinned" : "Pinned"))
               .catch((error: unknown) => showToast(`${pinned ? "Unpin" : "Pin"} failed: ${String(error instanceof Error ? error.message : error).slice(0, 80)}`))
           })}

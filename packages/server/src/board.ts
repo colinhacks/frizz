@@ -2413,7 +2413,6 @@ function sessionThreadView(
     // already-delivered (or superseded) bump the row has not been swept clean of yet.
     snoozePrompt: snoozedUntil ? row.snooze_prompt ?? undefined : undefined,
     pinnedAt: row.pinned_at ?? undefined,
-    consolePinnedAt: row.console_pinned_at ?? undefined,
     leavePinned: row.leave_pinned_at ? true as const : undefined,
     parentSlug,
     handoffToParent: handoffToParent ? true as const : undefined,

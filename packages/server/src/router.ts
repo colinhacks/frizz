@@ -72,8 +72,7 @@ import {
   type ThreadTimerView,
   SetThreadPinnedInput,
   ReorderPinnedThreadsInput,
-  SetThreadConsolePinnedInput,
-  ReorderConsolePinnedThreadsInput,
+  PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
   GithubStatus,
   GithubAccount,
@@ -4360,27 +4359,13 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
-    // The CONSOLE's pin — the "By status" view's own shelf, kept apart from the project board's pin
-    // above (ThreadView.consolePinnedAt). Same gate as the project pin: a session Frizz owns, in any
-    // state, so the Console's pin outranks Done as the board's does.
-    setThreadConsolePinned: mutation({
-      input: SetThreadConsolePinnedInput,
-      handler: async ({ input }) => {
-        currentOwnedSession(input.slug, input.sessionId)
-        const thread = (await ctx.board.snapshot()).threads.find((candidate) => candidate.id === input.slug)
-        if (!thread || thread.kind !== "session" || thread.foreign) throw new Error(`thread ${input.slug} is not editable`)
-        ctx.storage.setConsolePinnedAt(input.slug, input.pinned ? new Date().toISOString() : null)
-        ctx.board.refresh()
-      },
-    }),
-
-    // A drag in the Console's pinned band, as THIS project's share of it: the new instants of its own
+    // A drag in All projects' pinned band, as THIS project's share of it: the new instants of its own
     // threads that moved. The browser deals them, because the band spans every project and no one
-    // project's storage holds the whole shelf (shared ReorderConsolePinnedThreadsInput).
-    reorderConsolePinnedThreads: mutation({
-      input: ReorderConsolePinnedThreadsInput,
+    // project's storage holds the whole shelf (shared PlacePinnedThreadsInput).
+    placePinnedThreads: mutation({
+      input: PlacePinnedThreadsInput,
       handler: async ({ input }) => {
-        ctx.storage.placeConsolePins(input.pins)
+        ctx.storage.placePins(input.pins)
         ctx.board.refresh()
       },
     }),

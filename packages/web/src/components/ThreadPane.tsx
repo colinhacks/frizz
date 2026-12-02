@@ -66,7 +66,7 @@ export function usePaneQueue(): readonly ThreadRow[] {
   const projects = useConsoleProjectList(onConsole)
   const order = useSnapshot(prefs).queueOrder
   // What had a card, not everything queued: a pinned thread's plain report is read off its pinned row and
-  // never queues (lib/consoleBoard holdsCardHere), so the pane neither counts it as waiting nor steps onto it.
+  // never queues (shared boardQueuedThread), so the pane neither counts it as waiting nor steps onto it.
   const overlaid = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useQueueCards())))
   const slugs = projects.projects.map((p) => p.slug).join("\n")
   return useMemo(() => {

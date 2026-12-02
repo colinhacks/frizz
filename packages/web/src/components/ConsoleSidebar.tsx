@@ -3,7 +3,7 @@ import { useSnapshot } from "valtio"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
 import { useBoardThreads } from "../hooks.ts"
-import { isConsolePinned, type PinShelf } from "../groups.ts"
+import { isPinned } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
@@ -54,8 +54,8 @@ import { StatusRow } from "./StatusRow.tsx"
 //     operator now;
 //   · a chip choosing between the two groupings, "By status" and "By project", in front of the queue
 //     order's chip that every board has (RailViewChips.tsx);
-//   · "By status" keeps a pin shelf of its own, apart from every project board's (lib/consoleBoard.ts
-//     PINS): a Pinned band above Queue, drawn and dragged like a board's.
+//   · BOTH groupings lift every pinned thread into a collapsible Pinned band at the top (lib/consoleBoard.ts
+//     PINS), drawn and dragged like a project board's, each row wearing its project square.
 //
 // It sits where a project's does, centred in the window by the one-thread pane (ThreadPane.tsx). It opened
 // 70px down instead while a Projects | Console pill stood above it, until 2026-11-10.
@@ -87,18 +87,17 @@ export function ConsoleSidebar() {
   const all = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useBoardThreads())))
   const direction = useSnapshot(prefs).queueOrder
   const group = useConsoleGroup()
-  // "By status"'s Running fold, remembered for the Console like a project's own (lib/sidebarBands.ts).
+  // Pinned and Running folds, remembered for All projects like a project's own (lib/sidebarBands.ts).
   const folds = useBandFolds()
   const { projects, bySlug } = useConsoleProjectList()
   const order = useMemo(() => projects.map((project) => project.slug), [projects])
-  const waiting = consoleCardOrder(consoleQueue(all, direction, group), group, order)
+  const waiting = consoleCardOrder(consoleQueue(all, direction), group, order)
   const running = consoleRunning(all)
-  // "By status" lifts the Console's own pins out of Queue and Running into the Pinned band above them.
-  // The card order already leads with the pinned rows' cards (consoleCardOrder), so `waiting` stays the
-  // scroll marker's order whole.
-  const pinned = useMemo(() => (group === "status" ? consolePinned(all) : []), [group, all])
-  const queueRows = group === "status" ? waiting.filter((t) => !isConsolePinned(t)) : waiting
-  const runningRows = group === "status" ? running.filter((t) => !isConsolePinned(t)) : running
+  // Both groupings lift pinned threads out of Queue, Running and project blocks into the Pinned band at
+  // the top. The card order already leads with pinned asks (consoleCardOrder).
+  const pinned = useMemo(() => consolePinned(all), [all])
+  const queueRows = waiting.filter((t) => !isPinned(t))
+  const runningRows = running.filter((t) => !isPinned(t))
   const reorderPins = useConsolePinReorder(pinned)
   // A dispatch from the prompt box above, drawn as the Running row it is about to become — the project
   // sidebar's own treatment (Sidebar.tsx StartingRow). With the "Starting thread…" card that stood under
@@ -109,6 +108,10 @@ export function ConsoleSidebar() {
   const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, new Set(all.map((t) => t.id)))), [pending, all])
   const runningCount = runningRows.length + starting.length
   const nothingOpen = pinned.length === 0 && queueRows.length === 0 && runningCount === 0
+  const blocks = useMemo(
+    () => (group === "project" ? projectBlocks(queueRows, runningRows, order, starting) : []),
+    [group, queueRows, runningRows, order, starting],
+  )
   // "By status" only. Done is asked once per settled list, not once per delta (consoleBoard.ts consoleDone).
   const snoozed = useMemo(() => (group === "status" ? consoleSnoozed(all) : []), [group, all])
   const done = useMemo(() => (group === "status" ? consoleDone(all) : []), [group, all])
@@ -120,12 +123,10 @@ export function ConsoleSidebar() {
   }, [group, railRef])
 
   const square = (t: ThreadView) => <RowSquare project={bySlug.get(keyProject(t.id) ?? "")} />
-  // By status the rows speak for the Console's shelf; by project, for each project board's own.
-  const shelf: PinShelf = group === "status" ? "console" : "board"
   // `dated`: the row carries the rest-time column. Waiting rows do, and Snoozed rows too, as on a project's
   // board (Sidebar.tsx): a parked row says nothing else on the rail. Running and Done rows do not.
   // `dot`: the yellow queue dot, for a waiting row with no Queue label over it — By project's blocks, which
-  // draw each project's waiting rows straight above its running ones. By status's Pinned band draws its own.
+  // draw each project's waiting rows straight above its running ones. The Pinned band draws its own.
   // Either way the row draws it only until the thread is opened (ThreadRow).
   const row = (t: ThreadView, opts: { square: boolean; waiting: boolean; dated?: boolean; dot?: boolean }) => (
     <div key={t.id}>
@@ -138,7 +139,6 @@ export function ConsoleSidebar() {
         // A pinned row keeps its rest time too: its pin shows only on hover, as the unpin (ThreadRow).
         restedAge={opts.dated ?? opts.waiting}
         leading={opts.square ? square(t) : undefined}
-        shelf={shelf}
         queueDot={opts.dot}
       />
       <SubAgentRows t={t} />
@@ -166,31 +166,41 @@ export function ConsoleSidebar() {
           <RailViewChips group={group} queued={queueRows.length > 0} />
           {/* The rows keep the column's measure, out of the scrollbar's gutter (above). */}
           <div className="mr-[var(--sbw)] max-columns:mr-0">
+            {/* PINNED — every pinned thread across every project, in any state, ordered by its pin instant
+                and dragged to rearrange. Collapsible here (and remembered for All projects, lib/sidebarBands)
+                because every project's pins gather in one band (maintainer 2026-12-01). Shown in both
+                groupings above the rest of the list; in By status, Snoozed and Done draw their own rules
+                above themselves when Queue and Running are empty. */}
+            {pinned.length > 0 && (
+              <section aria-label="Pinned" data-console-pinned>
+                <SectionHeader
+                  label="Pinned"
+                  count={pinned.length}
+                  collapsed={folds.pinned}
+                  onToggle={() => toggleBandFold("pinned")}
+                />
+                {!folds.pinned && (
+                  <PinnedBand
+                    threads={pinned}
+                    railRef={railRef}
+                    activeId={activeId}
+                    leading={square}
+                    onReorder={reorderPins}
+                  />
+                )}
+                {(group === "status" ? queueRows.length + runningCount > 0 : blocks.length > 0) && (
+                  <hr className="my-3 border-border/50" />
+                )}
+              </section>
+            )}
             {group === "status" ? (
               <>
-                {!nothingOpen && (
+                {queueRows.length + runningCount > 0 && (
                   <>
-                    {/* PINNED — the Console's own shelf, the project board's band in every respect but whose it
-                        is: out of Queue and Running whatever its rows' state, ordered by the pins, dragged to
-                        rearrange. Its waiting rows' cards lead the cards, so the marker reaches them first. */}
-                    {pinned.length > 0 && (
-                      <section aria-label="Pinned" data-console-pinned>
-                        <SectionHeader label="Pinned" count={pinned.length} />
-                        <PinnedBand
-                          threads={pinned}
-                          railRef={railRef}
-                          activeId={activeId}
-                          shelf="console"
-                          leading={square}
-                          onReorder={reorderPins}
-                        />
-                        {queueRows.length + runningCount > 0 && <hr className="my-3 border-border/50" />}
-                      </section>
-                    )}
                     {queueRows.length > 0 && <SectionHeader label="Queue" count={queueRows.length} />}
                     {queueRows.map((t) => row(t, { square: true, waiting: true }))}
                     {runningCount > 0 && queueRows.length > 0 && <hr className="my-3 border-border/50" />}
-                    {/* Collapsible, open by default, and remembered for the Console as a project board's
+                    {/* Collapsible, open by default, and remembered for All projects as a project board's
                         Running fold is for its project (lib/sidebarBands.ts). "By project" has no Running
                         label to fold: each block caps its own running rows behind "Show more" (RunningRows). */}
                     {runningCount > 0 && (
@@ -217,7 +227,7 @@ export function ConsoleSidebar() {
                 <FoldedBand band="done" label="Done" rule={!nothingOpen || snoozed.length > 0} threads={done} render={(t) => row(t, { square: true, waiting: false })} />
               </>
             ) : (
-              projectBlocks(waiting, running, order, starting).map((block, i) => (
+              blocks.map((block, i) => (
                 <section key={block.project} aria-label={bySlug.get(block.project)?.name ?? block.project} data-console-project={block.project}>
                   {i > 0 && <hr className="my-3 border-border/50" />}
                   <ProjectHeader project={bySlug.get(block.project)} slug={block.project} />
@@ -240,7 +250,7 @@ export function ConsoleSidebar() {
 }
 
 /**
- * How a drag in the Console's Pinned band is written. The band spans projects, so the browser works out
+ * How a drag in All projects' Pinned band is written. The band spans projects, so the browser works out
  * the new instants (lib/consoleBoard.ts consolePinPlacements) — usually one row's — and sends each project
  * its own share. Instants it has sent and the board has not shown yet stand in for the board's, so a
  * second drag made before the first lands is placed against the order on screen, not the one before it.
@@ -252,11 +262,11 @@ function useConsolePinReorder(pinned: readonly ThreadView[]): (ids: readonly str
   return useCallback((ids: readonly string[]) => {
     for (const [id, at] of sent.current) {
       const t = pinnedRef.current.find((x) => x.id === id)
-      if (!t || t.consolePinnedAt === at) sent.current.delete(id)
+      if (!t || t.pinnedAt === at) sent.current.delete(id)
     }
     const shelf = pinnedRef.current
-      .map((t) => (sent.current.has(t.id) ? { ...t, consolePinnedAt: sent.current.get(t.id) } : t))
-      .sort((a, b) => (a.consolePinnedAt ?? "").localeCompare(b.consolePinnedAt ?? "") || a.id.localeCompare(b.id))
+      .map((t) => (sent.current.has(t.id) ? { ...t, pinnedAt: sent.current.get(t.id) } : t))
+      .sort((a, b) => (a.pinnedAt ?? "").localeCompare(b.pinnedAt ?? "") || a.id.localeCompare(b.id))
     const writes = consolePinPlacements(shelf, ids)
     const byProject = new Map<string, { slug: string; at: string }[]>()
     for (const write of writes) {
@@ -268,7 +278,7 @@ function useConsolePinReorder(pinned: readonly ThreadView[]): (ids: readonly str
       pins.push({ slug: bareSlug(write.id), at: write.at })
     }
     const calls = [...byProject].map(([project, pins]) =>
-      rpcFor(project).reorderConsolePinnedThreads({ pins }).catch((error: unknown) => {
+      rpcFor(project).placePinnedThreads({ pins }).catch((error: unknown) => {
         for (const pin of pins) sent.current.delete(threadKey(project, pin.slug))
         throw error
       }),

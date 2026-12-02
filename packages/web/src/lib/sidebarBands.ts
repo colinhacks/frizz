@@ -4,13 +4,14 @@ import { isConsolePath, projectSlug } from "./base-path.ts"
 // WHICH SIDEBAR BANDS ARE FOLDED, remembered per project in this browser (maintainer 2026-11-14: "we need
 // to remember persistently per project which rails are collapsed. running should be default open").
 //
-// Each band header in the rail is a fold toggle — Running, Snoozed, Done and External; Pinned and Queue
-// never fold. Until 2026-11-14 the folds lived in the store and every load started over from the
-// defaults, so a band opened on a project closed again at the next reload.
+// Each band header in the rail is a fold toggle — Running, Snoozed, Done and External, plus Pinned on
+// All projects (a project board's Pinned and every board's Queue never fold). Until 2026-11-14 the folds
+// lived in the store and every load started over from the defaults, so a band opened on a project closed
+// again at the next reload.
 //
 // PER PROJECT, because what a reader keeps open is a fact about the board: a project with forty
 // terminals open folds External, a quiet one leaves it open. Keyed by the project the page names — the
-// slug, "" for the unprefixed launching project, and "@console" for the Console's "By status" view —
+// slug, "" for the unprefixed launching project, and "@console" for All projects —
 // the same scopes lib/queryKeyScope.ts and lib/sidebarPresence.ts use. That key is in the URL, so the
 // first frame of a reload already has the right folds, before the board arrives. App remounts per
 // project (routes.tsx keys it by slug), so a switch re-reads the scope with nothing to reset.
@@ -21,13 +22,14 @@ import { isConsolePath, projectSlug } from "./base-path.ts"
 // localStorage, not the server's per-project Settings: this is how one browser draws its rail, like the
 // rest of lib/prefs.ts, and only a desktop browser has the rail at all (the phone's board has no bands).
 
-export type FoldingBand = "running" | "snoozed" | "inactive" | "external"
+export type FoldingBand = "pinned" | "running" | "snoozed" | "inactive" | "external"
 export type BandFolds = Record<FoldingBand, boolean>
 
-// true = folded. RUNNING OPENS: its rows are the work in flight, and a folded Running hid exactly what a
-// reader looks for after a dispatch (it opened folded from 2026-11-11 to 2026-11-14). Snoozed, Done and
-// External open folded: nothing in them waits on the reader, so each header's count is the glance.
-export const DEFAULT_BAND_FOLDS: Readonly<BandFolds> = Object.freeze({ running: false, snoozed: true, inactive: true, external: true })
+// true = folded. PINNED AND RUNNING OPEN: Pinned holds the threads the operator kept at the top (folded
+// only on All projects when they want it out of the way), and Running holds work in flight (it opened
+// folded from 2026-11-11 to 2026-11-14). Snoozed, Done and External open folded: nothing in them waits on
+// the reader, so each header's count is the glance.
+export const DEFAULT_BAND_FOLDS: Readonly<BandFolds> = Object.freeze({ pinned: false, running: false, snoozed: true, inactive: true, external: true })
 
 const BANDS = Object.keys(DEFAULT_BAND_FOLDS) as FoldingBand[]
 const PREFIX = "frizz.sidebarBands.v1:"

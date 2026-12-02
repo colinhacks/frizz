@@ -4794,13 +4794,8 @@ export const ThreadView = z.object({
   // this instant's order. Lifecycle metadata like the snooze: written only by the pin/unpin verb, and
   // it outranks every derived state (a pinned thread that finishes stays pinned).
   pinnedAt: z.string().optional(),
-  // The instant the human pinned this thread on the CONSOLE's "By status" view (absent = not pinned
-  // there). A second shelf, independent of `pinnedAt`: pinning on the Console does not pin on the
-  // project's board, nor the other way round. The instant is the Console's pinned band's order across
-  // every project, and like the project pin it outranks every derived state.
-  consolePinnedAt: z.string().optional(),
   // The human answered "Leave pinned" to Mark as done's pin question once, so Done on this thread keeps
-  // its pin without asking again, whichever shelf it is on (absent = ask).
+  // its pin without asking again (absent = ask).
   leavePinned: z.literal(true).optional(),
   /** CHILD THREADS (Settings.childThreads): the thread that spawned this one with `frizzctl spawn-child`.
    *  Present only while that thread still exists. A child is never a row of its own on the board — not in
@@ -4979,8 +4974,8 @@ export function queuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou"
  * shelf at the top of the rail, so a report waits there, unmarked, rather than taking a turn in the queue.
  * Its asks and its failures still card (board.derivePlainReport says which is which).
  *
- * The board's pin only. The Console's "By status" has a shelf of its own and asks its own question
- * (lib/consoleBoard holdsCardOnConsole), because a report loses its card only where a pinned row shows it.
+ * Applies on every board and on All projects alike: every view lifts pinned threads into a Pinned band or
+ * tab, so a report is always shown there rather than taking a turn in the queue.
  */
 export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou" | "state" | "plainReport" | "pinnedAt">): boolean {
   return queuedThread(t) && !(t.plainReport === true && typeof t.pinnedAt === "string")
@@ -6167,24 +6162,15 @@ export const ReorderPinnedThreadsInput = z.object({
 }).strict()
 export type ReorderPinnedThreadsInput = z.infer<typeof ReorderPinnedThreadsInput>
 
-// Pin/unpin a thread on the CONSOLE's "By status" view — its own shelf, separate from the project
-// board's (ThreadView.consolePinnedAt). Session-guarded like the project pin.
-export const SetThreadConsolePinnedInput = z.object({
-  slug: ThreadSlug,
-  sessionId: z.string().min(1),
-  pinned: z.boolean(),
-}).strict()
-export type SetThreadConsolePinnedInput = z.infer<typeof SetThreadConsolePinnedInput>
-
-// A drag in the Console's pinned band. That band spans every project, so no one project can re-deal
+// A drag in the All projects Pinned band. That band spans every project, so no one project can re-deal
 // its order the way reorderPinnedThreads does: the browser deals the shelf's instants back out in the
 // new order and sends each project the new instants of ITS threads that moved. Pins and unpins
-// nothing — a slug that is not pinned on the Console is left alone. Each instant is the canonical UTC
-// form a snooze is (`Date#toISOString`), hence its validator.
-export const ReorderConsolePinnedThreadsInput = z.object({
+// nothing — a slug that is not pinned is left alone. Each instant is the canonical UTC form a snooze
+// is (`Date#toISOString`), hence its validator.
+export const PlacePinnedThreadsInput = z.object({
   pins: z.array(z.object({ slug: ThreadSlug, at: SnoozeUntil }).strict()).max(500),
 }).strict()
-export type ReorderConsolePinnedThreadsInput = z.infer<typeof ReorderConsolePinnedThreadsInput>
+export type PlacePinnedThreadsInput = z.infer<typeof PlacePinnedThreadsInput>
 
 // The recurring prompt's OPERATOR half — the Goal panel, arming and disarming in ONE call. The
 // text, the two triggers and the cadence are all views of one row, and splitting them into separate

@@ -90,8 +90,8 @@ export interface SessionRow {
   // and the instant doubles as the pinned band's order. It survives every state change (a pinned thread
   // that finishes stays pinned); only the unpin verb clears it.
   pinned_at?: string | null
-  // The same, for the CONSOLE's "By status" view — a second shelf, independent of `pinned_at`, whose
-  // instants order the Console's pinned band across every project (ThreadView.consolePinnedAt).
+  // Retired Console-only pin column (2026-10-19 → 2026-12-01): folded into `pinned_at` on open by
+  // ensureStorageSchema and kept in the table DDL for schema compatibility.
   console_pinned_at?: string | null
   // When the human answered "Leave pinned" to Mark as done's pin question (null/absent = never). Once
   // set, Done on this thread keeps its pin without asking, for good (maintainer 2026-11-24: "after
@@ -819,15 +819,13 @@ export interface Storage {
   // reorderPinnedStmts below. Pins and unpins nothing: a slug not on the shelf is ignored, and a pinned
   // thread the caller did not list keeps its place after the ones it did.
   reorderPinned(slugs: readonly string[]): void
-  // The Console's pin, the same way: the instant orders the Console's pinned band, null clears it.
-  setConsolePinnedAt(slug: string, at: string | null): void
   // Remember that Done on this thread leaves its pin alone (SessionRow.leave_pinned_at). Unguarded: the
   // completion RPC resolves the owning session first.
   setLeavePinnedAt(slug: string, at: string): void
-  // Write the instants a drag in the Console's pinned band dealt out (the browser deals them, since the
-  // band spans projects — shared ReorderConsolePinnedThreadsInput). Only a slug already pinned on the
-  // Console is written, so a reorder can never pin anything.
-  placeConsolePins(pins: readonly { slug: string; at: string }[]): void
+  // Write the instants a drag in All projects' pinned band dealt out (the browser deals them, since the
+  // band spans projects — shared PlacePinnedThreadsInput). Only a slug already pinned is written, so a
+  // reorder can never pin anything.
+  placePins(pins: readonly { slug: string; at: string }[]): void
   // Arm/clear the awaiting-background event-snooze. Session-guarded like the park above. `restedAt` is
   // the rest instant the card is snoozed FOR; the board re-surfaces it once rested_at moves past this.
   setBgSnoozeRestedAtIfCurrent(slug: string, sessionId: string, generation: number, restedAt: string | null): boolean
@@ -1652,6 +1650,11 @@ export function ensureStorageSchema(db: Database): void {
       // duplicate column — the file already has it
     }
   }
+  // Pins unified across project boards and All projects (2026-12-01): fold any thread that was pinned
+  // only on the retired Console shelf into `pinned_at` once, and clear `console_pinned_at` so unpinning
+  // it later stays unpinned.
+  db.exec("UPDATE session SET pinned_at = console_pinned_at WHERE pinned_at IS NULL AND console_pinned_at IS NOT NULL")
+  db.exec("UPDATE session SET console_pinned_at = NULL WHERE console_pinned_at IS NOT NULL")
 }
 
 /**
@@ -2079,13 +2082,12 @@ export function createStorage(source: string | Database, projectId: string): Sto
       pinnedAtStmt.run(new Date(previous).toISOString(), slug)
     })
   })
-  const consolePinnedAtStmt = scope.prepare("UPDATE session SET console_pinned_at = ? WHERE project_id = @project_id AND slug = ?")
   const leavePinnedAtStmt = scope.prepare("UPDATE session SET leave_pinned_at = ? WHERE project_id = @project_id AND slug = ?")
-  const placeConsolePinStmt = scope.prepare(
-    "UPDATE session SET console_pinned_at = ? WHERE project_id = @project_id AND slug = ? AND console_pinned_at IS NOT NULL",
+  const placePinStmt = scope.prepare(
+    "UPDATE session SET pinned_at = ? WHERE project_id = @project_id AND slug = ? AND pinned_at IS NOT NULL",
   )
-  const placeConsolePins = db.transaction((pins: readonly { slug: string; at: string }[]) => {
-    for (const pin of pins) placeConsolePinStmt.run(pin.at, pin.slug)
+  const placePins = db.transaction((pins: readonly { slug: string; at: string }[]) => {
+    for (const pin of pins) placePinStmt.run(pin.at, pin.slug)
   })
   // The session-guarded park. Deliberately leaves snooze_prompt alone: it parks an instant without
   // arming a scheduled bump, so a caller that wants both writes both.
@@ -3158,9 +3160,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setPinnedAt: (slug, at) => void pinnedAtStmt.run(at, slug),
     setRunningSince: (slug, at) => void runningSinceStmt.run(at, slug),
     reorderPinned: (slugs) => reorderPinned(slugs),
-    setConsolePinnedAt: (slug, at) => void consolePinnedAtStmt.run(at, slug),
     setLeavePinnedAt: (slug, at) => void leavePinnedAtStmt.run(at, slug),
-    placeConsolePins: (pins) => placeConsolePins(pins),
+    placePins: (pins) => placePins(pins),
     setBgSnoozeRestedAtIfCurrent: (slug, sessionId, generation, restedAt) =>
       bgSnoozeRestedAtIfCurrentStmt.run(restedAt, slug, sessionId, generation).changes === 1,
     setRecurringPromptIfCurrent: (slug, sessionId, generation, write) =>

@@ -24,7 +24,6 @@ type BoardThread = {
   needsYou?: boolean
   plainReport?: boolean
   pinnedAt?: string
-  consolePinnedAt?: string
   seenAt?: string
   lastAssistantAt?: string
 }
@@ -245,25 +244,24 @@ test("a pinned thread queues only its asks, and its report waits on the row unma
       return Boolean(t?.seenAt && t.lastAssistantAt && t.seenAt > t.lastAssistantAt)
     })
 
-    // 9. THE CONSOLE. By status knows nothing of a board's pin, so the report stays in its queue there, its
-    // row in no shelf. Pinned on the Console's own shelf, it leaves that view's queue for its row there.
+    // 9. ALL PROJECTS. One pin across boards and All projects: the pinned plain report sits in the Pinned
+    // band and stays out of the queue in BOTH By status and By project, while unpinned waiting rows keep
+    // queuing (and wear the dot in By project once unread).
     // The grouping is set once, not on every document, so the walks' reloads keep the pick made below.
-    await send(report, "One for the Console")
+    await send(report, "One for All projects")
     const k = (slug: string) => `${projectSlug}~${slug}`
     const consoleUrl = `${baseUrl}/console`
     await page.evaluate(() => localStorage.setItem("frizz:console-group", "status"))
     await page.goto(consoleUrl, { waitUntil: "networkidle2" })
-    await page.waitForSelector(`[data-sidebar-item="${k(report)}"]`, { timeout: 20_000 })
-    await waitQueue(consoleUrl, everyone.map(k), "By status, a board pin plays no part")
-    await api.mutate("setThreadConsolePinned", { slug: report, sessionId: (await thread(report))?.sessionId ?? "", pinned: true })
-    await waitQueue(consoleUrl, everyone.filter((s) => s !== report).map(k), "By status, its own pin takes the report out of the queue")
-    await page.waitForSelector(`[data-console-pinned] [data-sidebar-item="${k(report)}"]`, { timeout: 10_000 })
-    await waitDots([], "By status, the report on the Console's shelf is not queued, and the rest row in its Queue band")
+    await page.waitForSelector(`[data-console-pinned] [data-sidebar-item="${k(report)}"]`, { timeout: 20_000 })
+    await waitQueue(consoleUrl, asks.map(k), "By status, the pinned plain report stays out of the queue")
+    await waitDots([], "By status, the pinned plain report wears no queue dot")
     await page.click("[data-console-sidebar] [data-sidebar-rail] [data-rail-view-chip=\"group\"]")
     await page.waitForSelector('[data-rail-view-option="project"]')
     await page.click('[data-rail-view-option="project"]')
-    await waitQueue(consoleUrl, everyone.map(k), "By project lifts nothing, so a report stays in the queue")
-    // By project has no Queue label, so a waiting row wears the dot there, once a rest lands unread.
+    await page.waitForSelector(`[data-console-pinned] [data-sidebar-item="${k(report)}"]`, { timeout: 10_000 })
+    await waitQueue(consoleUrl, asks.map(k), "By project lifts pinned threads too, so a pinned plain report stays out of the queue")
+    // Pinned asks wear the dot in the Pinned band once a rest lands unread.
     const beforeConsole = (await thread(question))?.lastAssistantAt ?? ""
     await send(question, "One for By project, with nobody looking")
     await until("the question rested again", async () => {
@@ -271,7 +269,6 @@ test("a pinned thread queues only its asks, and its report waits on the row unma
       return t?.needsYou === true && t.runtime === "turn-idle" && (t.lastAssistantAt ?? "") > beforeConsole
     })
     await waitDots([k(question)], "By project, the unread waiting row wears the dot, and the ones the walk read do not")
-    await api.mutate("setThreadConsolePinned", { slug: report, sessionId: (await thread(report))?.sessionId ?? "", pinned: false })
 
     assert.deepEqual(errors, [])
   } finally {

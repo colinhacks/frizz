@@ -95,8 +95,7 @@ export const REMOTE_ACCESS = {
   snoozeAwaitingBackground: "allow",
   setThreadPinned: "allow",
   reorderPinnedThreads: "allow",
-  setThreadConsolePinned: "allow",
-  reorderConsolePinnedThreads: "allow",
+  placePinnedThreads: "allow",
   projectsReorder: "allow",
   // A snooze with a prompt is a message to the worker, sent later: the scheduler resumes the thread with
   // it when the snooze ends, in whatever permission mode that thread runs.
