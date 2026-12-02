@@ -76,23 +76,23 @@ export function AnswersCard({ answers, queued, sourceId }: { answers: PairedAnsw
   )
 }
 
-/** The answered card a reply answers, if one is on the page: the one carrying a reply row's own id, else
- *  the nearest answered card ABOVE this reply with no other reply between them. A card further up than
- *  the previous reply belongs to that one, so a reply never claims a card it did not answer. */
+/** The answered card a reply answers, if one is on the page. A reply can only claim a card ABOVE it, in
+ *  its own thread, and below the previous reply, which answered whatever is further up. Of those, the
+ *  nearest one carrying one of the reply's own question ids, else the nearest one. Nearest, because a
+ *  worker may ask an id again once it is answered (question-fences.ts), so an older card can carry the
+ *  same id with different picks; and in the reply's own thread, because another surface on the page can
+ *  hold the same thread's cards, or another thread's with the same id. */
 export function answeredCardFor(reply: HTMLElement, answers: readonly PairedAnswer[]): HTMLElement | null {
-  const doc = reply.ownerDocument
-  for (const a of answers) {
-    if (!a.handle) continue
-    const named = doc.querySelector<HTMLElement>(`[data-settled-question][data-question-handle="${CSS.escape(a.handle)}"]`)
-    if (named) return named.closest<HTMLElement>("[data-question-settled]") ?? named
-  }
-  const marks = [...doc.querySelectorAll<HTMLElement>("[data-question-settled], [data-answers-card]")]
+  const scope: ParentNode = reply.closest("[data-thread-surface]") ?? reply.ownerDocument
+  const marks = [...scope.querySelectorAll<HTMLElement>("[data-question-settled], [data-answers-card]")]
   const at = marks.indexOf(reply)
-  for (let i = at - 1; i >= 0; i--) {
-    if (marks[i].hasAttribute("data-answers-card")) return null
-    return marks[i]
-  }
-  return null
+  let from = at - 1
+  while (from >= 0 && !marks[from].hasAttribute("data-answers-card")) from--
+  const claimable = marks.slice(from + 1, Math.max(at, 0))
+  const handles = new Set(answers.flatMap((a) => (a.handle ? [a.handle] : [])))
+  const named = claimable.findLast((card) =>
+    [card, ...card.querySelectorAll("[data-settled-question]")].some((n) => handles.has(n.getAttribute("data-question-handle") ?? "")))
+  return named ?? claimable.at(-1) ?? null
 }
 
 /** The frame of a reply the human answered a card with, on their side of the conversation: the to-do
