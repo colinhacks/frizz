@@ -105,9 +105,10 @@ export interface GithubPrSnapshot {
   head?: string
   rollup: unknown[]
   checkSuites: { status?: string; conclusion?: string; workflowName?: string }[]
-  labels: string[]
-  /** Reviewers with a request outstanding — a user's login, or a team's name. */
-  reviewRequests: string[]
+  /** Absent when the response did not carry the list (see `stringsIfRead`). */
+  labels?: string[]
+  /** Reviewers with a request outstanding — a user's login, or a team's name. Absent when unread. */
+  reviewRequests?: string[]
   /** Absent when the response did not say. A PR turned back into a draft cannot merge. */
   isDraft?: boolean
   /** Whether the PR sits in a merge queue right now, and where. Absent when the response did not say. */
@@ -153,8 +154,9 @@ export interface GithubIssueSnapshot {
   state: string
   stateReason?: string
   title?: string
-  labels: string[]
-  assignees: string[]
+  /** Both absent when the response did not carry them (see `stringsIfRead`). */
+  labels?: string[]
+  assignees?: string[]
   /** GitHub's own comment count, for the card — the activity list below is capped at the last 50. */
   comments: number
 }
@@ -191,7 +193,9 @@ export interface GithubRunSnapshot {
   jobs: GithubRunJob[]
   /** GitHub's count of this attempt's jobs, which can exceed `jobs` past the first page. */
   jobTotal: number
-  deployments: GithubRunDeployment[]
+  /** Absent when the response did not carry the pending requests, or a request's reviewers: the run
+   *  watcher then keeps the holds it last knew rather than reading every one as approved. */
+  deployments?: GithubRunDeployment[]
 }
 
 export type GithubReviewFetchResult =
@@ -291,6 +295,17 @@ const strings = (nodes: unknown, pick: (n: Record<string, unknown>) => unknown):
     return typeof value === "string" && value ? [value] : []
   })
 
+/** `strings`, for a list the watchers compare poll to poll: ABSENT when the connection did not come back
+ *  (a field GitHub nulled beside a partial error), never an empty list. An empty list there is a reading
+ *  that every label was removed, and the next real one then announces them all as added. */
+const stringsIfRead = (connection: unknown, pick: (n: Record<string, unknown>) => unknown): string[] | undefined => {
+  const nodes = (connection as { nodes?: unknown } | null | undefined)?.nodes
+  return Array.isArray(nodes) ? strings(nodes, pick) : undefined
+}
+
+const optionalList = <K extends string>(key: K, list: string[] | undefined): { [P in K]?: string[] } =>
+  (list ? { [key]: list } : {}) as { [P in K]?: string[] }
+
 /** One page of `statusCheckRollup.contexts` nodes, as rollup entries — shared by the batched query's
  *  first page and every page fetched after it, so a paged-in entry is indistinguishable from the rest. */
 function rollupEntries(nodes: unknown): unknown[] {
@@ -348,12 +363,12 @@ export function parseGithubPrSnapshot(pr: unknown): GithubPrSnapshot | undefined
           ...(typeof workflowName === "string" && workflowName ? { workflowName } : {}),
         }]
       }),
-    labels: strings(p.labels?.nodes, (n) => n.name),
+    ...optionalList("labels", stringsIfRead(p.labels, (n) => n.name)),
     // A User or a Bot answers to `login` and a Team to `name`; the row is the reviewer either way.
-    reviewRequests: strings(p.reviewRequests?.nodes, (n) => {
+    ...optionalList("reviewRequests", stringsIfRead(p.reviewRequests, (n) => {
       const r = n.requestedReviewer as Record<string, unknown> | undefined
       return r?.login ?? r?.name
-    }),
+    })),
     ...(typeof p.isDraft === "boolean" ? { isDraft: p.isDraft } : {}),
     ...("mergeQueueEntry" in p
       ? { queued: p.mergeQueueEntry && typeof p.mergeQueueEntry === "object"
@@ -416,8 +431,8 @@ export function parseGithubIssueSnapshot(issue: unknown): GithubIssueSnapshot | 
     state: i.state,
     ...(typeof i.stateReason === "string" && i.stateReason ? { stateReason: i.stateReason } : {}),
     ...(typeof i.title === "string" && i.title ? { title: i.title.slice(0, 200) } : {}),
-    labels: strings(i.labels?.nodes, (n) => n.name),
-    assignees: strings(i.assignees?.nodes, (n) => n.login),
+    ...optionalList("labels", stringsIfRead(i.labels, (n) => n.name)),
+    ...optionalList("assignees", stringsIfRead(i.assignees, (n) => n.login)),
     comments: Number.isFinite(comments) && comments >= 0 ? comments : 0,
   }
 }
@@ -445,7 +460,9 @@ export function parseGithubRunSnapshot(node: unknown): GithubRunSnapshot | undef
     }]
   })
   const total = Number(runs?.totalCount)
-  const deployments = (Array.isArray(n.pendingDeploymentRequests?.nodes) ? n.pendingDeploymentRequests.nodes : [])
+  const requests: unknown[] | undefined = Array.isArray(n.pendingDeploymentRequests?.nodes) ? n.pendingDeploymentRequests.nodes : undefined
+  const reviewersUnread = requests?.some((d) => !!d && typeof d === "object" && !Array.isArray((d as Record<string, any>).reviewers?.nodes))
+  const deployments = requests && !reviewersUnread ? requests
     .flatMap((d: unknown): GithubRunDeployment[] => {
       if (!d || typeof d !== "object") return []
       const r = d as Record<string, any>
@@ -459,7 +476,7 @@ export function parseGithubRunSnapshot(node: unknown): GithubRunSnapshot | undef
         canApprove: r.currentUserCanApprove === true,
         waitTimer: Number.isFinite(r.waitTimer) ? r.waitTimer as number : 0,
       }]
-    })
+    }) : undefined
   return {
     status: suite.status,
     ...(typeof suite.conclusion === "string" && suite.conclusion ? { conclusion: suite.conclusion as string } : {}),
@@ -472,7 +489,7 @@ export function parseGithubRunSnapshot(node: unknown): GithubRunSnapshot | undef
     ...(typeof suite.commit?.oid === "string" && suite.commit.oid ? { head: suite.commit.oid as string } : {}),
     jobs,
     jobTotal: Number.isFinite(total) && total >= jobs.length ? total : jobs.length,
-    deployments,
+    ...(deployments ? { deployments } : {}),
   }
 }
 
