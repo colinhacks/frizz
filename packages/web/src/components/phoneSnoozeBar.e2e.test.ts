@@ -29,6 +29,10 @@ const baseUrl = process.env.FRIZZ_PHONE_SNOOZE_BAR_E2E_URL
 
 type Sent = { rpc: string; body: { slug?: string; sessionId?: string } }
 
+// The Snooze's fill, read in section 1 and compared with Done's on the `watching` rest in section 3: the
+// one verb wears Done's solid chrome, not the outlined pill it had beside Done.
+let snoozeFill = ""
+
 test("a phone snoozes a resting thread from its bottom bar", {
   skip: !baseUrl,
   timeout: 120_000,
@@ -88,7 +92,7 @@ test("a phone snoozes a resting thread from its bottom bar", {
       assert.ok(row.order, `at ${width}px the Snooze sits after the reply field`)
       assert.equal(row.done, false, `at ${width}px the bar draws no Done beside it`)
       assert.equal(row.height, 42, "the Snooze is the bar's 42px, Done's height")
-      assert.notEqual(row.bg, "rgba(0, 0, 0, 0)", "and it is the row's solid verb, as Done is")
+      snoozeFill = row.bg
       assert.ok(row.field >= 60, `at ${width}px the reply field keeps room to read (${row.field}px)`)
       assert.equal(row.overflow, 0, `at ${width}px nothing runs past the screen`)
     }
@@ -119,6 +123,8 @@ test("a phone snoozes a resting thread from its bottom bar", {
     await page.waitForSelector("[data-awaiting-parked]")
     assert.equal(await present("[data-phone-snooze]"), false, "a worker's own park is not offered again")
     assert.equal(await present("[data-phone-done]"), true, "so its bar's verb is Done")
+    const doneFill = await page.$eval("[data-phone-done]", (b) => getComputedStyle(b).backgroundColor)
+    assert.equal(snoozeFill, doneFill, "and the Snooze, where it is the verb, wears Done's solid fill")
     await open("steps=1&phone=1")
     await page.waitForSelector("[data-awaiting-steps]")
     assert.equal(await present("[data-phone-snooze]"), false, "a steps rest waits on the reader, so it offers no snooze")

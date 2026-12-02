@@ -200,8 +200,8 @@ function LocalThreadComposerBox({
   // preempted — `runtime === "running"` is exactly "process alive, turn in flight". The backend policy
   // (Claude only; Codex steers, ACP queues) lives in canInterruptAndSend, pinned by its test.
   const canInterrupt = canInterruptAndSend(thread)
-  // THE PHONE BAR — the drawer's composer below the phone breakpoint. Its right-hand verb follows the thread: Done while it rests and can be completed,
-  // Send once there is text, a dimmed ↑ while a turn runs.
+  // THE PHONE BAR — the drawer's composer below the phone breakpoint. Its right-hand verb follows the thread: while it rests, Done or
+  // Snooze (phoneRestVerb), Send once there is text, a dimmed ↑ while a turn runs.
   const isMobile = useIsMobile()
   // NOT on /full at a narrow width: that page keeps the desktop header, so its box is the desktop box
   // too — the Goal rides this rail and nowhere else on desktop chrome, and the phone bar has no rail.
