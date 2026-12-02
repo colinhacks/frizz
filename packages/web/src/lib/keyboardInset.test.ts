@@ -1,9 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { keyboardInsetFrom } from "./keyboardInset.ts"
+import { keyboardInsetFrom, strayPan } from "./keyboardInset.ts"
 
 // A 390×844 phone. The bar's panel is pinned to the bottom of the layout viewport (844).
 const visual = (height: number, offsetTop = 0, scale = 1) => ({ height, offsetTop, scale })
+// A phone page one screen tall: the document has no scroll range of its own.
+const oneScreen = { scrollHeight: 844, clientHeight: 844 }
 
 test("no keyboard: the visual viewport reaches the panel's bottom, so the bar stays put", () => {
   assert.equal(keyboardInsetFrom({ pinnedBottom: 844, visual: visual(844) }), 0)
@@ -30,4 +32,19 @@ test("a toolbar-sized sliver is noise, never a keyboard; and no visual viewport 
 
 test("a browser that shrinks the layout itself (resizes-content) reads 0 — the panel already moved", () => {
   assert.equal(keyboardInsetFrom({ pinnedBottom: 508, visual: visual(508) }), 0)
+})
+
+test("an iOS pan left while the prompt has the focus is stray: the page scrolls back to its top", () => {
+  // The visual viewport panned 120px down, or the document scrolled, to reveal the bar.
+  assert.equal(strayPan({ scrollY: 0, visual: visual(508, 120), page: oneScreen }), true)
+  assert.equal(strayPan({ scrollY: 57, visual: visual(508, 57), page: oneScreen }), true)
+})
+
+test("an unpanned page, a zoomed page, a page the reader can scroll and a sub-pixel offset are left alone", () => {
+  assert.equal(strayPan({ scrollY: 0, visual: visual(508), page: oneScreen }), false)
+  assert.equal(strayPan({ scrollY: 200, visual: visual(422, 200, 2), page: oneScreen }), false)
+  // Taller than the layout viewport: the offset may be the reader's own scroll.
+  assert.equal(strayPan({ scrollY: 300, visual: visual(508, 300), page: { scrollHeight: 2171, clientHeight: 844 } }), false)
+  assert.equal(strayPan({ scrollY: 0.3, visual: visual(508, 0.3), page: oneScreen }), false)
+  assert.equal(strayPan({ scrollY: 0, visual: null, page: oneScreen }), false)
 })

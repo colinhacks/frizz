@@ -149,9 +149,18 @@ test("what the worker said after the reply was sent never takes it, and what it 
 test("owesSteps: the last fence's steps, or anything the to-do list has not ticked", () => {
   const park = { kind: "awaiting" as const, body: "", hints: [{ kind: "status" as const, value: "watching" }] }
   const steps = { kind: "awaiting" as const, body: "", hints: [{ kind: "step" as const, value: "Sign in" }] }
-  assert.equal(owesSteps({ lastFence: steps }), true)
-  assert.equal(owesSteps({ lastFence: park, humanTodos: [{ id: "a", text: "Sign in", done: false, staged: false }] }), true)
-  assert.equal(owesSteps({ lastFence: park, humanTodos: [{ id: "a", text: "Sign in", done: true, staged: false }] }), false)
-  assert.equal(owesSteps({ lastFence: park }), false)
+  const resting = { runtime: "turn-idle" as const, awaitingBackground: true }
+  assert.equal(owesSteps({ ...resting, lastFence: steps }), true)
+  assert.equal(owesSteps({ ...resting, lastFence: park, humanTodos: [{ id: "a", text: "Sign in", done: false, staged: false }] }), true)
+  assert.equal(owesSteps({ ...resting, lastFence: park, humanTodos: [{ id: "a", text: "Sign in", done: true, staged: false }] }), false)
+  // A tick the worker has not been sent yet is still owed while the resting card carries the list: the
+  // card's Send stands for it, not the bar's Done. Anywhere else it has no Send on a card, so it costs
+  // the thread nothing (a thread signed off `done` with a tick left unsent; a running thread).
+  const staged = [{ id: "a", text: "Sign in", done: true, staged: true }]
+  assert.equal(owesSteps({ ...resting, lastFence: park, humanTodos: staged }), true)
+  assert.equal(owesSteps({ ...resting, lastFence: { kind: "done" as const, body: "", hints: [] }, humanTodos: staged }), false)
+  assert.equal(owesSteps({ ...resting, runtime: "running", lastFence: park, humanTodos: staged }), false)
+  assert.equal(owesSteps({ ...resting, bgSnoozed: true, lastFence: park, humanTodos: staged }), false)
+  assert.equal(owesSteps({ ...resting, lastFence: park }), false)
   assert.equal(owesSteps(undefined), false)
 })

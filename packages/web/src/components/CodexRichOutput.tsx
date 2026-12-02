@@ -58,7 +58,7 @@ function Card({ directive, icon, title, meta, children }: { directive: CodexHost
 }
 
 function Detail({ children, mono = false }: { children: ReactNode; mono?: boolean }) {
-  return <div className={`ml-6 mt-1 break-words text-[11px] leading-4 text-muted${mono ? " font-mono-keep" : ""}`}>{children}</div>
+  return <div className={`ml-6 mt-1 break-words text-[11px] leading-4 text-muted ${mono ? "font-mono-keep" : ""}`}>{children}</div>
 }
 
 function TemplateCard({ directive }: { directive: CodexHostDirective }) {
