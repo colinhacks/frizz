@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual, createHmac } from "node:crypto"
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 /**
@@ -284,17 +284,14 @@ export class AccessStore {
     // (the attacker supplied the key), but the compare keeps the code path uniform for stored secrets.
     const stored = this.codes.get(code)
     if (!stored || !secretsMatch(stored.code, code)) return { ok: false, reason: "unknown" }
+    // Check host binding BEFORE consumedAt/expiresAt so probing a code minted for another host reveals nothing.
+    if (stored.host !== this.host) return { ok: false, reason: "unknown" }
     const now = this.options.now()
     if (stored.consumedAt !== undefined) return { ok: false, reason: "already-used" }
     if (now >= stored.expiresAt) {
       this.sweep()
       return { ok: false, reason: "expired" }
     }
-    // ONLY ON THE NAME IT WAS MINTED FOR (2026-11-12), as a session verifies only on the host it was issued
-    // under. A link printed for one name and opened after the board moved to another would sign a device in
-    // under the new name, and so would a code someone copied while they served the old one. Not consumed,
-    // so the link still works if the board comes back to that name within its five minutes.
-    if (stored.host !== this.host) return { ok: false, reason: "unknown" }
     stored.consumedAt = now
     this.sweep()
     this.options.onConsumed?.(code)
@@ -381,7 +378,7 @@ export class AccessStore {
   /** The id inside a session payload, or null for a shape this code never minted. */
   private static idOf(payload: string): string | null {
     const parts = payload.split(".")
-    return parts.length >= 3 ? (parts[1] ?? null) : null
+    return parts.length === 3 ? (parts[1] ?? null) : null
   }
 
   private sign(payload: string): string {
@@ -501,8 +498,7 @@ export function fileSessionDirectory(stateDir: string, now: () => number = Date.
   const inner = memorySessionDirectory(records)
   const flush = () => {
     try {
-      mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, JSON.stringify(inner.list()), { mode: 0o600 })
+      writePrivateAtomic(path, JSON.stringify(inner.list()))
     } catch (error) {
       // Best effort. A new session whose record never reached the disk is a device asked to sign in again
       // at the next start, which fails closed. A sign-out that never reached it comes back at that start,
@@ -523,15 +519,18 @@ const SESSION_KEY_FILE = "session-key"
 const SESSION_EPOCH_FILE = "session-epoch"
 const SESSION_DIRECTORY_FILE = "sessions.json"
 
-function writeSessionKey(path: string, key: Buffer): void {
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, key, { mode: 0o600 })
+function writePrivateAtomic(path: string, data: string | Buffer): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
+  writeFileSync(tmp, data, { mode: 0o600 })
   try {
-    // writeFileSync's mode is ignored when the file already exists, so state it again.
-    chmodSync(path, 0o600)
-  } catch {
-    // Best effort: a key readable only by this user is the goal, not a hard gate.
-  }
+    chmodSync(tmp, 0o600)
+  } catch {}
+  renameSync(tmp, path)
+}
+
+function writeSessionKey(path: string, key: Buffer): void {
+  writePrivateAtomic(path, key)
 }
 
 /**
@@ -647,11 +646,9 @@ export function advanceSessionEpoch(stateDir: string, epoch: number = SESSION_EP
   const keyPath = join(stateDir, SESSION_KEY_FILE)
   const rotatedKey = existsSync(keyPath)
   if (rotatedKey) rotateSessionKey(stateDir)
-  mkdirSync(stateDir, { recursive: true })
-  writeFileSync(
+  writePrivateAtomic(
     join(stateDir, SESSION_EPOCH_FILE),
     JSON.stringify({ epoch, advancedAt: new Date().toISOString() }),
-    { mode: 0o600 },
   )
   return { advanced: true, from, to: epoch, rotatedKey }
 }

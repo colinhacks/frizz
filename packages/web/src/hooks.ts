@@ -2,11 +2,11 @@ import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { subscribe, useSnapshot } from "valtio"
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { BoardSnapshot, InteractionRecord, ThreadView, TranscriptMessage } from "@frizz/shared"
+import { boardQueuedThread } from "@frizz/shared"
 import { boardThreadsNow, store, threadBySlug, threadSnapshotBySlug } from "./store.ts"
 import { queued } from "./groups.ts"
 import { partitionBoard } from "./lib/boardPartition.ts"
 import { childThreadsOf } from "./lib/childThreads.ts"
-import { holdsCardHere, useConsoleGroup } from "./lib/consoleBoard.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
 import { mergeOptimistic, preserveMessageIdentity, isTranscriptStale, newestRenderedAt } from "./lib/transcript-sync.ts"
@@ -137,12 +137,11 @@ export function useQueuedThreads(): readonly ThreadView[] {
 }
 
 /** The threads the pane steps through on the page on screen (they drew a queue card each until
- *  2026-11-09): the queue, less the pinned reports a shelf on this page shows instead (lib/consoleBoard
- *  holdsCardHere). Stable until the queue or the grouping moves. */
+ *  2026-11-09): the queue, less a pinned thread's plain report (`boardQueuedThread`), which waits on the
+ *  Pinned band on every board and on All projects alike. Stable until the queue moves. */
 export function useQueueCards(): readonly ThreadView[] {
   const queuedThreads = useQueuedThreads()
-  const group = useConsoleGroup()
-  return useMemo(() => queuedThreads.filter((t) => holdsCardHere(t, group)), [queuedThreads, group])
+  return useMemo(() => queuedThreads.filter(boardQueuedThread), [queuedThreads])
 }
 
 // A THREAD'S CHILD THREADS (lib/childThreads), untracked like the queue above. The SAME array until one

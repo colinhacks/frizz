@@ -153,3 +153,63 @@ test("a file beside the thread gets the thread's width before the sidebar grows"
     }
   })
 })
+
+test("only the sidebar and chat transcript scroll: the page, pane and header stay anchored even at 701-799px", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  await withPage(async (page) => {
+    for (const [label, query] of [["project sidebar", "many=1"], ["console sidebar", "many=1&console=1"]] as const) {
+      for (const width of [756, 1440]) {
+        await open(page, width, query)
+        await page.waitForSelector("[data-thread-header]")
+        const got = await page.evaluate(() => {
+          const pane = document.querySelector<HTMLElement>("[data-pane-layout]")!
+          const thread = document.querySelector<HTMLElement>("[data-pane-thread]")!
+          const rail = document.querySelector<HTMLElement>("[data-sidebar-rail]")!
+          const header = document.querySelector<HTMLElement>("[data-thread-header]")!
+          window.scrollTo(0, 500)
+          pane.scrollTop = 500
+          thread.scrollTop = 500
+          return {
+            docOverflowY: document.documentElement.scrollHeight - window.innerHeight,
+            winY: window.scrollY,
+            paneOverflowY: pane.scrollHeight - pane.clientHeight,
+            paneST: pane.scrollTop,
+            threadST: thread.scrollTop,
+            headerTop: Math.round(header.getBoundingClientRect().top),
+            railScrollable: rail.scrollHeight > rail.clientHeight,
+            railST: rail.scrollTop,
+          }
+        })
+        const at = `${label} at ${width}px`
+        assert.equal(got.docOverflowY, 0, `${at}: document does not overflow vertically`)
+        assert.equal(got.winY, 0, `${at}: window cannot scroll`)
+        assert.equal(got.paneOverflowY, 0, `${at}: pane layout does not overflow vertically`)
+        assert.equal(got.paneST, 0, `${at}: pane layout cannot scroll programmatically`)
+        assert.equal(got.threadST, 0, `${at}: thread column cannot scroll programmatically`)
+        assert.equal(got.headerTop, 0, `${at}: thread header stays pinned at top of viewport`)
+        assert.equal(got.railScrollable, true, `${at}: sidebar rail scrolls internally`)
+        assert.ok(got.railST > 0, `${at}: scrollIntoView scrolls the sidebar rail itself to the active row`)
+      }
+    }
+    // Folded peek sidebar keeps a sane width and scrolls internally at 756px too.
+    await open(page, 756, "many=1&console=1&folded=1")
+    await page.mouse.move(2, 400)
+    await page.waitForSelector("[data-pane-sidebar-peek]")
+    const peek = await page.evaluate(() => {
+      const box = document.querySelector<HTMLElement>("[data-pane-sidebar-peek]")!.getBoundingClientRect()
+      const rail = document.querySelector<HTMLElement>("[data-sidebar-rail]")!
+      return { width: Math.round(box.width), height: Math.round(box.height), railScrollable: rail.scrollHeight > rail.clientHeight, docOverflowY: document.documentElement.scrollHeight - window.innerHeight }
+    })
+    assert.ok(peek.width >= 272 && peek.width <= 400, `folded peek width at 756px: ${JSON.stringify(peek)}`)
+    assert.equal(peek.height, 900, `folded peek fills viewport height: ${JSON.stringify(peek)}`)
+    assert.equal(peek.railScrollable, true, `folded peek sidebar scrolls internally: ${JSON.stringify(peek)}`)
+    assert.equal(peek.docOverflowY, 0, `folded peek adds no page scroll: ${JSON.stringify(peek)}`)
+
+    // Short sidebar stays vertically centered inside the pane.
+    await open(page, 1440, "width=standard")
+    const centered = await page.evaluate(() => {
+      const inner = document.querySelector<HTMLElement>("[data-pane-sidebar] aside > div")!.getBoundingClientRect()
+      return { top: Math.round(inner.top), bottomGap: Math.round(window.innerHeight - inner.bottom) }
+    })
+    assert.ok(centered.top > 100 && Math.abs(centered.top - centered.bottomGap) <= 2, `short sidebar stays vertically centered: ${JSON.stringify(centered)}`)
+  })
+})

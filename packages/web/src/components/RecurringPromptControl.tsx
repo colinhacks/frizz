@@ -9,6 +9,7 @@ import { formatAgo } from "../lib/durationLabels.ts"
 import { GOAL_GLYPH, RAIL_MARK_SQUARE } from "../lib/iconRhythm.ts"
 import { showToast } from "../store.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
+import { focusInTap } from "../lib/focusInTap.ts"
 import { panelWidthOn } from "../lib/overlaySurface.ts"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING as COLLISION_MARGIN } from "./ui/Popover.tsx"
 import { useSlashTypeahead } from "./SlashTypeahead.tsx"
@@ -742,7 +743,9 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
           checked={stopHook}
           onChange={(next) => {
             setStopHook(next)
-            if (next && !text.trim()) requestAnimationFrame(() => textarea.current?.focus())
+            // An empty Goal's box takes the caret inside the tap, so a phone raises its keyboard for it
+            // (lib/focusInTap.ts). A frame later, it took a second tap on the box.
+            if (next && !text.trim()) focusInTap(() => textarea.current)
           }}
         />
         <span className={`font-medium ${stopHook ? "text-fg" : "text-muted"}`}>Stop hook</span>
@@ -767,7 +770,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
           checked={heartbeat}
           onChange={(next) => {
             setHeartbeat(next)
-            if (next && !text.trim()) requestAnimationFrame(() => textarea.current?.focus())
+            if (next && !text.trim()) focusInTap(() => textarea.current)
           }}
         />
         <span className={`font-medium ${heartbeat ? "text-fg" : "text-muted"}`}>Heartbeat</span>
@@ -821,7 +824,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
           checked={postCompaction}
           onChange={(next) => {
             setPostCompaction(next)
-            if (next && !text.trim()) requestAnimationFrame(() => textarea.current?.focus())
+            if (next && !text.trim()) focusInTap(() => textarea.current)
           }}
         />
         <span className={`font-medium ${postCompaction ? "text-fg" : "text-muted"}`}>Compaction</span>

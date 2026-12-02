@@ -488,6 +488,9 @@ export function createRemotePane(options: RemotePaneOptions): Pane {
         ...wrap(
           `Frizz claims a random frizz.sh address that reaches every project on this machine, and serves it on every launch until Off is chosen here. A device gets past its sign-in page only with a single-use link from this terminal, and then has ${access.title.toLowerCase()}: ${access.blurb}.`,
         ),
+        ...(options.sandbox
+          ? ["", ...wrap("This is a sandbox, but a claim uses this machine's real identity key: a first claim mints that key in your real home. Only the setup saved here is thrown away.")]
+          : []),
       ],
       then: () => void claimPrivate(relayAccess),
       back,
@@ -749,8 +752,9 @@ export function createRemotePane(options: RemotePaneOptions): Pane {
       } else if (key === TAB || key === DOWN) s.focus = (s.focus + 1) % s.fields.length;
       else if (key === SHIFT_TAB || key === UP) s.focus = (s.focus + s.fields.length - 1) % s.fields.length;
       else if (BACKSPACE.has(key)) field.value = field.value.slice(0, -1);
-      else if (key.length === 1 && key >= " ") field.value += key;
-      else if (!key.startsWith(ESC)) field.value += key.replace(/[\r\n\t]/g, "");
+      else if (key.length === 1 && key >= " " && key !== "\x7f") field.value += key;
+      // eslint-disable-next-line no-control-regex
+      else if (!key.startsWith(ESC)) field.value += key.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
       paint();
       return "keep";
     },

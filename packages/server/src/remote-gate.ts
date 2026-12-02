@@ -80,6 +80,8 @@ export const REMOTE_ACCESS = {
   codexModels: "allow",
   acpAgents: "allow",
   quota: (input: { force?: unknown } | undefined) => input?.force ? onThisMachine("Refreshing the quota") : null,
+  // Like `quota`: it runs `opencode stats`, which only reads the ledger OpenCode already keeps.
+  opencodeUsage: (input: { force?: unknown } | undefined) => input?.force ? onThisMachine("Refreshing the usage") : null,
   authStatus: (input: { fresh?: unknown } | undefined) => input?.fresh ? onThisMachine("Checking the sign-in again") : null,
 
   // Files, confined to what remote-reads.ts allows.
@@ -93,8 +95,7 @@ export const REMOTE_ACCESS = {
   snoozeAwaitingBackground: "allow",
   setThreadPinned: "allow",
   reorderPinnedThreads: "allow",
-  setThreadConsolePinned: "allow",
-  reorderConsolePinnedThreads: "allow",
+  placePinnedThreads: "allow",
   projectsReorder: "allow",
   // A snooze with a prompt is a message to the worker, sent later: the scheduler resumes the thread with
   // it when the snooze ends, in whatever permission mode that thread runs.
@@ -172,7 +173,10 @@ export const REMOTE_ACCESS = {
   projectIconClear: "full",
   settingsSet: "full",
   dispatchPreferenceSet: "full",
+  // Kept `"full"` so the REMOTE_ACCESS invariant holds (the web client references both); router.ts refuses
+  // launching host desktop apps / osascript when `pickerOnAnotherScreen()` is true (public/network caller).
   openLocalFile: "full",
+  localFileApps: "full",
 
   // WHAT NO PAGE CALLS. A worker's own surface, which it reaches over its direct path, and a few procedures
   // only scripts use. Refused because a page has no reason to ask, and because several act out of sight: a

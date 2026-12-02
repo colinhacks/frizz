@@ -6,6 +6,7 @@ import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { CONSOLE_LABEL, projectSlug } from "../lib/base-path.ts"
 import { projectIdentity } from "./Sidebar.tsx"
 import { projectDisplayName } from "../lib/projectName.ts"
+import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
 import { ProjectCrumb } from "./ProjectCrumb.tsx"
@@ -149,7 +150,10 @@ function useProjectName(): { name: string | null; identity: ReturnType<typeof pr
   const identity = projectIdentity(board)
   // The project's own name, never owner/repo, which names the repository (the rail crumb's link and the
   // crumb menu's last row). The crumb's menu puts the list's card over it once that answers (ProjectCrumb).
-  const name = projectDisplayName(undefined, board)
+  // Before the first keyframe, the name this device last read for the address's project
+  // (lib/projectCardKept.ts), so a reload names it in its first frame rather than after a skeleton; the
+  // phone's header does the same. The board's own takes over the moment it lands.
+  const name = board ? projectDisplayName(undefined, board) : (keptProjectCard(projectSlug())?.name ?? null)
   return { name, identity }
 }
 
@@ -170,7 +174,9 @@ function RailCrumb({ onConsole }: { onConsole: boolean }) {
   const board = useBoard()
   const { name, identity } = useProjectName()
   // Host-STRICT, as Breadcrumb's: only a github.com origin is a right destination for a link to github.com.
-  const githubRepo = board?.githubRepo ?? null
+  // The card's carries the same rule (ProjectCard.githubRepo), so the kept one draws the arrow from the first
+  // frame with the kept name, instead of adding it beside the name when the board lands.
+  const githubRepo = board ? (board.githubRepo ?? null) : (keptProjectCard(projectSlug())?.githubRepo ?? null)
   if (onConsole) {
     return <span data-rail-crumb="" className="min-w-0 truncate font-semibold text-fg/90">{CONSOLE_LABEL}</span>
   }

@@ -153,6 +153,31 @@ test("deactivate stops one project's resources in the barrier's order, leaving t
   assert.equal(await tenants.deactivate("p1"), false, "idempotent")
 })
 
+// Every runtime the project holds lets go before its storage closes. A stop and a deactivation shut down
+// the Codex bridge alone until 2026-12-01, so the Claude, ACP, OpenCode and Antigravity bridges never
+// ran the shutdown their restart handling was written against.
+test("deactivate shuts down every runtime bridge the project holds, before its storage", async () => {
+  const stopped: string[] = []
+  const mark = (n: string) => () => { stopped.push(n) }
+  const tenants = createTenantMap({
+    createContext: async () => ({
+      ...fakeContext(stopped),
+      acpBridge: { shutdown: mark("acp") },
+      opencodeBridge: { shutdown: mark("opencode") },
+      antigravityBridge: { shutdown: mark("antigravity") },
+      claudeBroker: { shutdown: mark("claude") },
+      claudeRuntimeIngest: { close: mark("claude ingest") },
+    }) as unknown as AppContext,
+  })
+  await tenants.activate(project("p1"))
+  await tenants.deactivate("p1")
+  const storage = stopped.indexOf("storage")
+  for (const bridge of ["bridge", "acp", "opencode", "antigravity", "claude", "claude ingest"]) {
+    assert.ok(stopped.includes(bridge) && stopped.indexOf(bridge) < storage, `${bridge} shut down before storage: ${stopped.join(", ")}`)
+  }
+  assert.ok(stopped.indexOf("claude ingest") > stopped.indexOf("claude"), "the ingest outlives the reads that feed it")
+})
+
 // The server gives up its claim on a project here, and a second server may open it the moment it does,
 // so it has to come after the scheduler and storage — never while this one could still fire a timer.
 test("afterDeactivate runs once the project's subsystems are closed, and a throw in it is reported", async () => {
@@ -264,7 +289,7 @@ async function slowCloseCase() {
     assert.equal(said().length, 2)
     // The stuck step leads, slowest first. On a loaded machine another step can cross the 1ms it takes to
     // be listed at all (`board 43ms, transports 3ms`, in a whole-suite run at load 44), so any that
-    // follow are allowed, whatever they are called (`Codex app-server bridge 2ms`).
+    // follow are allowed, whatever they are called (`runtime bridges 2ms`).
     assert.match(said()[1]!.message, /^project slow-one took \d+ms to close: board \d+ms(, [^,]+ \d+ms)*$/)
     assert.ok(!log.messages().some((message) => message.includes("quick-one")), "a project that closed at once is not mentioned")
   } finally {

@@ -15,7 +15,7 @@ import { createStorage, type SessionRow, type Storage } from "./storage.ts"
 import { createScheduler, MID_TURN_HOLD_MAX_MS } from "./scheduler.ts"
 import { WAKE_QUIET_WINDOW_MS } from "./wake-store.ts"
 import { deriveAwaitingBackground, deriveNeedsYou, deriveWaitStatus } from "./board.ts"
-import { parkForMaxMs, readAwaitingPark } from "./awaiting.ts"
+import { PARK_CORRECTION_HOLD_MS, parkForMaxMs, readAwaitingPark } from "./awaiting.ts"
 import type { CommandRunResult, CommandWatchService } from "./command-watch.ts"
 import type { FenceView, SessionTelemetry, Tailer, TurnState } from "./tailer.ts"
 
@@ -420,9 +420,12 @@ test("the board: `status: watching` on an armed command watch keeps the thread o
   assert.equal(background, true, "the resting card states the wait")
   assert.equal(deriveWaitStatus(parked, "turn-idle", needsYou, background, false, now), "watching")
 
-  // The same fence after the watch settled names nothing armed: back in the queue.
-  assert.equal(deriveNeedsYou(r, parked, "turn-idle", false, now, undefined, true, false, {}, new Set(), new Set()), true)
+  // The same fence after the watch settled names nothing armed: refused, so it is held while Frizz corrects
+  // the worker (awaiting.refusedParkInCorrection), and back in the queue once that hold runs out.
+  const later = now + PARK_CORRECTION_HOLD_MS
+  assert.equal(deriveNeedsYou(r, parked, "turn-idle", false, now, undefined, true, false, {}, new Set(), new Set()), false)
+  assert.equal(deriveNeedsYou(r, parked, "turn-idle", false, later, undefined, true, false, {}, new Set(), new Set()), true)
   // And a `timers:` line cannot borrow a command watch's id — the kinds are checked apart.
   const wrongKey = parkedOn([{ kind: "timer", value: "cmw_0123456789ab" }, { kind: "status", value: "watching" }, { kind: "for", value: "6h" }], restedAt)
-  assert.equal(deriveNeedsYou(r, wrongKey, "turn-idle", false, now, undefined, true, false, {}, new Set(), armed), true)
+  assert.equal(deriveNeedsYou(r, wrongKey, "turn-idle", false, later, undefined, true, false, {}, new Set(), armed), true)
 })

@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
 import { claimNameIsValid, exportClaimPublicKey, isAnonymousClaimName, normalizeClaimName, pickAnonymousClaimName } from "@frizz/shared/claim";
 import { type RelayAccess } from "@frizz/shared/relay-protocol";
@@ -232,6 +233,18 @@ export function readCloudConfig(home = homedir()): CloudConfig | null {
   }
 }
 
+/** RFC 1123 hostname (at least two labels, no controls, userinfo, port, path, query, or fragment). */
+export function isValidHostname(host: string): boolean {
+  if (!host || host.length > 253 || !host.includes(".")) return false;
+  return host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
+
+/** Tunnel names cannot begin with `-` (cloudflared flag injection) or carry control characters. */
+function isValidTunnelName(name: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return name.length > 0 && name.length <= 256 && !name.startsWith("-") && !/[\u0000-\u001f\u007f-\u009f]/.test(name);
+}
+
 /**
  * A setup as `cloud.json` holds it, or null when the value is not one: what the file says, and what the
  * server's R menu asks the launcher to serve (remote-setup-client.ts), which is read the same way.
@@ -239,7 +252,8 @@ export function readCloudConfig(home = homedir()): CloudConfig | null {
 export function parseCloudConfig(value: unknown): CloudConfig | null {
   if (typeof value !== "object" || value === null) return null;
   const parsed = value as Partial<CloudConfig>;
-  if (typeof parsed.hostname !== "string" || !parsed.hostname) return null;
+  if (typeof parsed.hostname !== "string" || !isValidHostname(parsed.hostname)) return null;
+  const hostname = parsed.hostname.toLowerCase();
   // Exactly one of the two shapes must be present. A config naming NEITHER a tunnel nor a claim
   // describes a hostname nothing can serve, which is worse than having no config at all — the
   // launcher would arm the origin gate for an address with no tunnel behind it.
@@ -247,8 +261,12 @@ export function parseCloudConfig(value: unknown): CloudConfig | null {
   const named = typeof parsed.tunnel === "string" && parsed.tunnel.length > 0;
   const external = parsed.serve === "external";
   if (!claimed && !named && !external) return null;
+  if (named && !isValidTunnelName(parsed.tunnel!)) return null;
+  if (claimed && parsed.serve === "relay" && !process.env.FRIZZ_REGISTRAR) {
+    if (hostname !== `${parsed.claim!.toLowerCase()}.${CLAIM_ZONE}`) return null;
+  }
   return {
-    hostname: parsed.hostname,
+    hostname,
     ...(named ? { tunnel: parsed.tunnel } : {}),
     ...(claimed ? { claim: parsed.claim } : {}),
     ...(parsed.serve === "relay" || parsed.serve === "tunnel" || external ? { serve: parsed.serve } : {}),
@@ -282,8 +300,9 @@ export function readTunnelToken(home = homedir()): string | null {
 
 export function writeTunnelToken(token: string, home = homedir()): void {
   const path = tunnelTokenPath(home);
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, `${token}\n`, { mode: 0o600 });
+  try { chmodSync(path, 0o600); } catch { /* Windows */ }
 }
 
 /** Forget the saved setup: the next launch is loopback-only. Nothing else to undo — a claim lapses on its own. */
@@ -293,15 +312,18 @@ export function deleteCloudConfig(home = homedir()): void {
 
 export function writeCloudConfig(config: CloudConfig, home = homedir()): void {
   const path = cloudConfigPath(home);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  try { chmodSync(path, 0o600); } catch { /* Windows */ }
 }
 
 /** Strip a scheme, path or trailing dot someone pastes in, so `https://x.dev/` and `x.dev` both work. */
 export function normalizeHostname(raw: string): string {
-  const trimmed = raw.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").replace(/\.$/, "");
-  if (!trimmed || !trimmed.includes(".")) {
-    throw new Error(`invalid hostname: ${raw} (expected something like colin.frizz.sh)`);
+  // eslint-disable-next-line no-control-regex
+  const safe = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+  const trimmed = safe.replace(/^https?:\/\//i, "").replace(/\/.*$/, "").replace(/\.$/, "");
+  if (!isValidHostname(trimmed)) {
+    throw new Error(`invalid hostname: ${safe} (expected something like colin.frizz.sh)`);
   }
   return trimmed.toLowerCase();
 }
@@ -594,17 +616,25 @@ export function startTunnel(
   // A claimed name runs a REMOTELY-MANAGED tunnel: its ingress lives in Cloudflare, so there is
   // nothing local to configure and the token is the whole identity. A hand-made tunnel keeps the
   // original form — a name, and a config file holding its ingress rules.
+  if (!runToken && (!config.tunnel || !isValidTunnelName(config.tunnel))) {
+    throw new Error(`invalid cloudflared tunnel name: ${config.tunnel ?? "(empty)"}`);
+  }
   const configPath = runToken ? null : resolveTunnelConfigPath(config, home);
   const args = runToken
-    ? ["tunnel", "--no-autoupdate", "run", "--token", runToken]
+    ? ["tunnel", "--no-autoupdate", "run"]
     : [
         "tunnel",
         ...(configPath ? ["--config", configPath] : []),
         "--no-autoupdate",
         "run",
+        "--",
         config.tunnel!,
       ];
-  const child = spawn("cloudflared", args, { stdio: ["ignore", "pipe", "pipe"] });
+  const binary = findOnPath("cloudflared") ?? "cloudflared";
+  const child = spawn(binary, args, {
+    stdio: "ignore",
+    ...(runToken ? { env: { ...process.env, TUNNEL_TOKEN: runToken } } : {}),
+  });
   // ENOENT arrives as an 'error' event, and an unhandled one on a ChildProcess THROWS — so without
   // this, `frizz up` on a machine without cloudflared crashed with a stack trace instead of saying
   // which program to install. That is the first thing a new user hits, so it is the last thing that

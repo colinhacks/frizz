@@ -1,24 +1,30 @@
-import { useEffect, useRef, useState } from "react"
+import type { ThreadView } from "@frizz/shared"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
-import { Check } from "lucide-react"
+import { Check, CheckCheck, FileText, Inbox, Keyboard, Plus, Search, Settings } from "lucide-react"
 import { useNavigate } from "react-router"
 import { store, openThread, openNewThread, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
-import { useBoard, asThreads } from "../hooks.ts"
-import { sortThreads, displayTitle } from "../groups.ts"
+import { useBoard, useBoardThreads } from "../hooks.ts"
+import { sortThreads, displayTitle, isActivelyRunning, lastActiveLabelAt, queued } from "../groups.ts"
 import { Z_PALETTE } from "../lib/layers.ts"
+import { ageSpan } from "../lib/activityTime.ts"
+import { useNowMs } from "../lib/liveClock.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { KeyHint } from "./Tooltip.tsx"
 import { projectHref, projectSlug } from "../lib/base-path.ts"
 import { railOrder } from "../lib/projectRail.ts"
+import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 
-// Cmd+K palette: fuzzy-jump to any thread (over title + slug, grouped like the sidebar), to any project,
-// plus the common actions. cmdk owns the filtering; we set each item's `value` to the text we want matched.
+// Cmd+K palette: fuzzy-jump to any thread (matching title + slug, displaying title + status mark + age),
+// to any project, plus the common actions. cmdk owns the filtering; we set each item's `value` to the
+// text we want matched so slugs stay searchable without ever being printed on screen.
 //
 // IT IS THE KEYBOARD'S WAY EVERYWHERE THE BROWSER KEEPS A CHORD (2026-11-30). In a tab ⌘1–⌘9 switch the
 // browser's tabs and ⌘, opens its settings, so Frizz binds neither there (lib/shortcuts.ts); "Settings" and
@@ -26,6 +32,8 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 export function CommandPalette() {
   const snap = useSnapshot(store)
   const board = useBoard()
+  const boardThreads = useBoardThreads()
+  const now = useNowMs()
   const [search, setSearch] = useState("")
   const navigate = useNavigate()
   const keys = useShortcutContext()
@@ -49,12 +57,13 @@ export function CommandPalette() {
     ranCommand.current = false
   }, [snap.showPalette])
 
+  const threads = useMemo(() => (snap.showPalette ? sortThreads(boardThreads) : []), [snap.showPalette, boardThreads])
+
   if (!snap.showPalette) return null
 
-  const threads = sortThreads(asThreads(board?.threads ?? []))
   // "Current thread" = the topmost open thread drawer (there is no nav selection anymore).
   const topSlug = snap.drawers.length ? [...snap.drawers].reverse().find((d) => d.kind === "thread")?.slug : undefined
-  const selected = board?.threads.find((t) => t.id === topSlug)
+  const selected = boardThreads.find((t) => t.id === topSlug)
 
   function close() {
     store.showPalette = false
@@ -77,43 +86,56 @@ export function CommandPalette() {
       label="Command palette"
       returnsFocus={() => !ranCommand.current}
       // `text-sm`: the app frame's type (App.tsx), which a portal to <body> leaves behind.
-      className={`fixed inset-0 ${Z_PALETTE} flex items-start justify-center bg-scrim-50 pt-[12vh] text-sm`}
+      className={`fixed inset-0 ${Z_PALETTE} flex items-start justify-center bg-scrim-55 pt-[12vh] text-sm backdrop-blur-[1px]`}
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
       <Command
         label="Command palette"
-        className="w-[560px] max-w-[92vw] rounded-lg border border-border bg-panel shadow-2xl overflow-hidden"
+        className="pop-in w-[560px] max-w-[92vw] overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50"
         // cmdk defaults to matching the DOM text; we drive matching via each item's `value` instead.
         filter={(value: string, query: string, _keywords?: string[]) => (value.toLowerCase().includes(query.toLowerCase()) ? 1 : 0)}
       >
-        <Command.Input
-          autoFocus
-          // ModalSurface's own focus on open: over a modal phone drawer `autoFocus` alone loses the
-          // focus back to the drawer.
-          data-autofocus
-          value={search}
-          onValueChange={setSearch}
-          placeholder="Jump to a thread or run a command…"
-          className="w-full px-4 h-12 bg-transparent outline-none border-b border-border text-sm placeholder:text-muted"
-        />
-        <Command.List data-scroll-view="one" className="max-h-[52vh] overflow-y-auto py-1.5">
-          <Command.Empty className="px-4 py-6 text-center text-sm text-muted">No matches.</Command.Empty>
+        {/* Every group — search, Actions, Projects, Threads — shares one 16px left icon rail (16px from
+            the modal's inner edge) and one label rail 10px past it, so the whole palette scans as one column. */}
+        <div className="flex h-12 items-center gap-2.5 border-b border-border px-4">
+          {/* Half a pixel down onto the 14px input placeholder's cap band (measured 2026-12-01 with ink-align.mjs:
+              -0.69px before, within ±0.25px after). */}
+          <span aria-hidden="true" className="flex h-4 w-4 shrink-0 translate-y-[0.5px] items-center justify-center text-muted-70">
+            <Search size={15} />
+          </span>
+          <Command.Input
+            autoFocus
+            // ModalSurface's own focus on open: over a modal phone drawer `autoFocus` alone loses the
+            // focus back to the drawer.
+            data-autofocus
+            value={search}
+            onValueChange={setSearch}
+            placeholder="Jump to a thread or run a command…"
+            className="h-full min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-muted-70"
+          />
+        </div>
+        <Command.List data-scroll-view="one" className="max-h-[52vh] overflow-y-auto px-2 py-2">
+          <Command.Empty className="px-4 py-8 text-center text-[13px] text-muted">No matches.</Command.Empty>
 
           <Command.Group heading="Actions" className="cmdk-group">
             {/* "Home" died with the Home view (the dispatch box is always visible on the queue);
                 "New thread" opens the anywhere-modal. Queue remains as the way back from a status list. */}
             <Item value="new thread create home" onSelect={() => run(() => openNewThread())}>
-              New thread
+              <ActionIcon><Plus size={14} /></ActionIcon>
+              <span className="min-w-0 flex-1 truncate">New thread</span>
             </Item>
             <Item value="queue todos inbox pending" onSelect={() => run(() => { closeDrawersById(store.drawers.map((d) => d.id)); store.view = "todos" })}>
-              Queue
+              <ActionIcon><Inbox size={14} /></ActionIcon>
+              <span className="min-w-0 flex-1 truncate">Queue</span>
             </Item>
             <Item value="settings preferences open" onSelect={() => run(() => (store.showSettings = true))}>
-              Settings
+              <ActionIcon><Settings size={14} /></ActionIcon>
+              <span className="min-w-0 flex-1 truncate">Settings</span>
               <PaletteHint keys={shortcutHint("settings", keys)} />
             </Item>
             <Item value="keyboard shortcuts keys help hotkeys" onSelect={() => run(() => (store.showShortcuts = true))}>
-              Keyboard shortcuts
+              <ActionIcon><Keyboard size={14} /></ActionIcon>
+              <span className="min-w-0 flex-1 truncate">Keyboard shortcuts</span>
               <PaletteHint keys={shortcutHint("shortcuts", keys)} />
             </Item>
             {selected && (
@@ -122,20 +144,25 @@ export function CommandPalette() {
                   value={`open details drawer doc ${displayTitle(selected)}`}
                   onSelect={() => run(() => { const t = topThreadSlug(); if (t) pushDrawer("doc", t) })}
                 >
+                  <ActionIcon><FileText size={14} /></ActionIcon>
                   {/* "Open", honestly — closing the palette-pushed layer is Esc's job, not a toggle. */}
-                  Open thread details
+                  <span className="min-w-0 flex-1 truncate">Open thread details</span>
                 </Item>
                 <Item
-                  value={`mark complete done ${displayTitle(selected)}`}
-                  onSelect={() => run(() => rpc.markComplete({ slug: selected.id }).catch(() => {}))}
+                  value={`mark as done complete ${displayTitle(selected)}`}
+                  // The list completion the phone's swipe uses (lib/mobileTriage.ts): the legacy
+                  // `markComplete` this called did nothing on a session thread, and said nothing.
+                  onSelect={() => run(() => void markDoneFromList(selected))}
                 >
-                  Mark “{displayTitle(selected)}” complete
+                  <ActionIcon><Check size={14} /></ActionIcon>
+                  <span className="min-w-0 flex-1 truncate">Mark “{displayTitle(selected)}” as done</span>
                 </Item>
                 <Item
                   value={`mark read ${displayTitle(selected)}`}
                   onSelect={() => run(() => rpc.markRead({ slug: selected.id }).catch(() => {}))}
                 >
-                  Mark “{displayTitle(selected)}” read
+                  <ActionIcon><CheckCheck size={14} /></ActionIcon>
+                  <span className="min-w-0 flex-1 truncate">Mark “{displayTitle(selected)}” read</span>
                 </Item>
               </>
             )}
@@ -152,7 +179,7 @@ export function CommandPalette() {
                   current={project.slug === currentProject}
                 >
                   <ProjectSquare project={project} size={16} />
-                  <span className="truncate">{project.name}</span>
+                  <span className="min-w-0 truncate">{project.name}</span>
                   {/* The project this page shows, as the crumb's menu marks it. */}
                   {project.slug === currentProject ? <Check aria-label="Current project" size={13} className="shrink-0 text-fg/70" /> : null}
                   {/* Its position in the rail, which is the chord: ⌘1 for the first square. */}
@@ -165,9 +192,14 @@ export function CommandPalette() {
           {threads.length > 0 && (
             <Command.Group heading="Threads" className="cmdk-group">
               {threads.map((t) => (
-                <Item key={t.id} value={`${displayTitle(t)} ${t.id}`} onSelect={() => run(() => jump(t.id))}>
-                  <span className="truncate">{displayTitle(t)}</span>
-                  <span className="ml-auto shrink-0 text-[11px] text-muted-70">{t.id}</span>
+                <Item
+                  key={t.id}
+                  value={`${displayTitle(t)} ${t.id}`}
+                  onSelect={() => run(() => jump(t.id))}
+                  dimmed={t.state === "archived"}
+                  data-palette-thread={t.id}
+                >
+                  <PaletteThreadBody t={t} now={now} />
                 </Item>
               ))}
             </Command.Group>
@@ -178,19 +210,62 @@ export function CommandPalette() {
   )
 }
 
+/** The body of a thread row in ⌘K: sidebar status mark, truncating title, and compact rest age — never the raw slug. */
+export function PaletteThreadBody({ t, now }: { t: ThreadView; now: number }) {
+  // Match Sidebar's rest-age rule: spinning threads omit the timestamp because the spinner
+  // is the reading; rested and queued threads carry the compact relative span.
+  const age = !isActivelyRunning(t) || queued(t) ? ageSpan(lastActiveLabelAt(t), now) : null
+  return (
+    <>
+      <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">
+        {sessionIndicatorFor(t).node}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{displayTitle(t)}</span>
+      {age && <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-muted-60">{age}</span>}
+    </>
+  )
+}
+
+function ActionIcon({ children }: { children: React.ReactNode }) {
+  return (
+    /* Half a pixel down onto the 13px/18px label's cap band (measured 2026-12-01 with ink-align.mjs:
+       14px lucide icons sat 0.38–0.44px high in an h-8 row; +0.06 to +0.13px after). */
+    <span aria-hidden="true" className="flex h-4 w-4 shrink-0 translate-y-[0.5px] items-center justify-center text-muted transition-colors group-data-[selected=true]:text-fg/80">
+      {children}
+    </span>
+  )
+}
+
 /** A row's chord, at its right end; nothing where the chord does not work in this window. */
 function PaletteHint({ keys }: { keys: string | null }) {
   return keys ? <KeyHint keys={keys} className="ml-auto shrink-0 pl-2 text-[11px]" /> : null
 }
 
-function Item({ value, onSelect, children, current, ...data }: { value: string; onSelect: () => void; children: React.ReactNode; current?: boolean; "data-palette-project"?: string }) {
+function Item({
+  value,
+  onSelect,
+  children,
+  current,
+  dimmed,
+  ...data
+}: {
+  value: string
+  onSelect: () => void
+  children: React.ReactNode
+  current?: boolean
+  dimmed?: boolean
+  "data-palette-project"?: string
+  "data-palette-thread"?: string
+}) {
   return (
     <Command.Item
       value={value}
       onSelect={onSelect}
       aria-current={current ? "page" : undefined}
       {...data}
-      className="mx-1.5 px-2.5 py-1.5 rounded flex items-center gap-2 text-sm cursor-pointer data-[selected=true]:bg-panel-2 data-[selected=true]:text-fg text-muted"
+      className={`group flex h-8 cursor-pointer select-none items-center gap-2.5 rounded-md px-2 text-[13px] leading-[18px] transition-colors data-[selected=true]:bg-hover-strong data-[selected=true]:text-fg ${
+        dimmed ? "text-muted" : "text-fg/90"
+      }`}
     >
       {children}
     </Command.Item>

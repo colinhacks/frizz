@@ -89,3 +89,23 @@ test("a project at the home folder still reads no secret", (t) => {
     assert.equal(remoteReadablePath(path, [home]), null, path)
   }
 })
+
+test("expanded secret patterns, narrowed .frizz carve-out, and case-insensitive paths are refused", (t) => {
+  const { put, project } = sandbox(t)
+  for (const path of [
+    put("work/repo/prod.env"),
+    put("work/repo/app.env.local"),
+    put("work/repo/infra/prod.tfvars"),
+    put("work/repo/infra/terraform.tfstate.backup"),
+    put("work/repo/config/gcp-credentials.json"),
+    put("work/repo/config/client_secret_123.json"),
+    put("work/repo/config/my-firebase-adminsdk-abc.json"),
+    put("work/repo/keys/AuthKey.p8"),
+    put("work/repo/vpn/corp.ovpn"),
+    put("work/repo/kubeconfig"),
+    put("work/repo/.frizz/server.lock"),
+    put("work/repo/nested/.frizz/threads/x/notes.md"),
+  ]) {
+    assert.equal(remoteReadablePath(path, [project]), null, path)
+  }
+})

@@ -77,6 +77,8 @@ function parkRecord(at: string, target?: string): string {
       // The answer every park owes since 2026-10-01 (NEEDS_INPUT_REQUIRED_AT) — without it the park is
       // corrected for that, which is not what these cases are about.
       "needs_input: false",
+      // …and a `for:`, without which the park is corrected for that (2026-12-01).
+      "for: 2h",
       "Waiting on the test run.",
       "```",
     ].join("\n")
@@ -180,7 +182,7 @@ test("a park on a LIVE shell stays parked, then wakes on the shell's own retirem
     const parked = h.tele()
     assert.equal(parked?.bgShells.some((sh) => sh.taskId === TASK_ID && sh.state === "running"), true, "the shell folded as live")
     assert.equal(parked?.lastFence?.kind, "awaiting", "the fence folded")
-    assert.deepEqual(parked?.lastFence?.hints, [{ kind: "shell", value: TASK_ID }, { kind: "needs_input", value: "false" }], "…carrying the watch hint and the answer")
+    assert.deepEqual(parked?.lastFence?.hints, [{ kind: "shell", value: TASK_ID }, { kind: "needs_input", value: "false" }, { kind: "for", value: "2h" }], "…carrying the watch hint, the answer and the duration")
 
     await h.s.tick()
     assert.deepEqual(h.delivered, [], "the shell is still running — nothing to say")

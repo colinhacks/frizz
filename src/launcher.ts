@@ -150,25 +150,29 @@ export const LAUNCH_HARD_TIMEOUT_MS = BOOT_HARD_TIMEOUT_MS;
 export const FIRST_ARTIFACT_LAUNCH_LOCK_TIMEOUT_MS = 120_000;
 
 /**
- * The argv the durable launcher re-execs itself with on Update & Restart.
+ * The argv the durable launcher re-execs itself with: on Update & Restart, and on `--dev`'s reload
+ * after a launcher-source edit.
  *
- * Update & Restart replaces this launcher in place with the newly promoted artifact, and it rebuilds
- * the command line from scratch — so anything not named here is SILENTLY LOST across an update. That
- * bit a live board: it was launched with `up`, an update re-execed it as a plain `--port` launch, and
- * the board came back with its origin gate disarmed and no tunnel. The public hostname answered
- * "Forbidden", then "Cloudflare error 1033" once cloudflared went too, and nothing in the readout said
- * why — the successor genuinely did not know it was ever meant to be public.
+ * Both replace this launcher in place, as an internal launch, and the command line is rebuilt from
+ * scratch — so anything not named here is SILENTLY LOST across a re-exec. That bit a live board: it was
+ * launched with `up`, an update re-execed it as a plain `--port` launch, and the board came back with
+ * its origin gate disarmed and no tunnel. The public hostname answered "Forbidden", then "Cloudflare
+ * error 1033" once cloudflared went too, and nothing in the readout said why — the successor genuinely
+ * did not know it was ever meant to be public. `--dev` reused its own argv instead until 2026-12-01,
+ * and an interactive `frizz-dev --dev` has no `--port`, which every internal launch requires: its first
+ * launcher-source edit exited the board.
  *
- * How the board is reached travels in the saved setup (`cloud.json` in the data root), which the successor
- * reads for itself — so nothing about it needs to survive in argv any more.
+ * How the board is reached travels in the saved setup (`cloud.json` in the data root), a sandbox in
+ * FRIZZ_SANDBOX_OWNER and `--debug` in FRIZZ_DEBUG, which the successor reads for itself.
  */
-export function durableReexecArgs(options: { entry: string; port: number }): string[] {
+export function durableReexecArgs(options: { entry: string; port: number; dev?: boolean }): string[] {
   // No workspace argument: an internal launch reads its pinned project out of the environment
   // (`projectLaunchTargetFromEnvironment`), and never consults a path at all.
   return [
     options.entry,
     "--port",
     String(options.port),
+    ...(options.dev ? ["--dev"] : []),
   ];
 }
 
@@ -417,10 +421,23 @@ function shareCredentials(realHome: string, home: string, realEnv: NodeJS.Proces
     const sandboxGithub = join(frizzPaths({ home, env: sandboxEnv }).data, "github");
     mkdirSync(dirname(sandboxGithub), { recursive: true });
     link(realGithub, sandboxGithub);
-    // The credential is encrypted with a key in the real login keychain, which a sandbox HOME can't find
-    // on its own. Named by path, so nothing ever looks for a keychain under the sandbox HOME.
+    // Prevent destructive sign-out or re-authentication inside a sandbox from wiping or replacing the
+    // operator's real GitHub credential.
+    sandboxEnv.FRIZZ_GITHUB_SANDBOX_SHARED = "1";
+    // The credential is encrypted with a key in the real login keychain on macOS, or a 0600 file in
+    // the real state root on Linux/Windows. Link whichever backs it so an App token refresh inside the
+    // sandbox never re-encrypts the real credential under a throwaway sandbox key.
     const keychain = join(realHome, "Library", "Keychains", "login.keychain-db");
-    if (process.platform === "darwin" && existsSync(keychain)) sandboxEnv.FRIZZ_GITHUB_KEYCHAIN = keychain;
+    if (process.platform === "darwin" && existsSync(keychain)) {
+      sandboxEnv.FRIZZ_GITHUB_KEYCHAIN = keychain;
+    } else {
+      const realGithubKey = join(frizzPaths({ home: realHome, env: realEnv }).state, "github-credential.key");
+      const sandboxGithubKey = join(frizzPaths({ home, env: sandboxEnv }).state, "github-credential.key");
+      if (existsSync(realGithubKey)) {
+        mkdirSync(dirname(sandboxGithubKey), { recursive: true, mode: 0o700 });
+        link(realGithubKey, sandboxGithubKey);
+      }
+    }
   }
   const cloudflared = join(realHome, ".cloudflared");
   if (existsSync(cloudflared)) {

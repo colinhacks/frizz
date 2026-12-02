@@ -168,8 +168,9 @@ export function LogoutConfirmModal({ backend, onClose }: { backend: AccountBacke
         >
           <RadixDialog.Title className="mb-1 text-[14px] font-medium">Sign out of {label}?</RadixDialog.Title>
           <p className="mb-4 text-[12.5px] leading-relaxed text-muted">
-            New {label} threads will be blocked until you sign in again. Running {label} threads are
-            left untouched — sign-out is refused while any are active.
+            {/* The CLI's own logout (account-actions.ts runProviderLogout), so it reaches past Frizz. */}
+            Signs {label} out on this machine, including in your terminal, and blocks new threads until you
+            sign in again. Running {label} threads are left untouched — sign-out is refused while any are active.
           </p>
           <div className="flex items-center justify-end gap-2">
             <button

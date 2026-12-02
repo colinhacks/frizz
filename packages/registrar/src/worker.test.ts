@@ -74,15 +74,20 @@ test("only POST /claim is routed", async () => {
   assert.equal(wrongMethod.headers.get("allow"), "POST")
 })
 
-test("GET /claim/<name> says who owns a name, and nothing else about it", async () => {
-  const row = { pubkey: "owner-key", tunnelId: "", port: 9393, claimedAt: 1, renewedAt: 2, githubId: 77 }
+test("GET /claim/<name> says who owns a name via pubkeyHash without leaking the raw pubkey", async () => {
+  const { createHash } = await import("node:crypto")
+  const row = { pubkey: "owner-key", tunnelId: "", port: 9393, claimedAt: 1, renewedAt: 7_200_123, githubId: 77 }
   const kv = fakeKv({ "claim:colin": JSON.stringify(row) })
   const owned = await worker.fetch(new Request("https://r.frizz.sh/claim/colin"), env(kv))
   assert.equal(owned.status, 200)
-  assert.deepEqual(await owned.json(), { pubkey: "owner-key", renewedAt: 2 })
+  const expectedHash = createHash("sha256").update("owner-key").digest("hex")
+  assert.deepEqual(await owned.json(), { pubkeyHash: expectedHash, renewedAt: 7_200_000 })
 
   const free = await worker.fetch(new Request("https://r.frizz.sh/claim/free"), env(kv))
   assert.equal(free.status, 404)
+
+  const tooLong = await worker.fetch(new Request(`https://r.frizz.sh/claim/${"a".repeat(64)}`), env(kv))
+  assert.equal(tooLong.status, 404)
 
   const writing = await worker.fetch(new Request("https://r.frizz.sh/claim/colin", { method: "POST" }), env(kv))
   assert.equal(writing.status, 405)
@@ -678,5 +683,51 @@ test("the Worker's module exports nothing workerd cannot run as an entry point",
   const exported = await import("./worker.ts")
   for (const [name, value] of Object.entries(exported)) {
     assert.ok(typeof value === "function" || (name === "default" && typeof value === "object" && value !== null), `${name} is a ${typeof value}`)
+  }
+})
+
+test("tokenless custom claim is rejected in pre-flight without acquiring the global D1 lock", async () => {
+  const kv = fakeKv()
+  const db = fakeD1()
+  const { ensureSchema } = await import("./claim-db.ts")
+  await ensureSchema(db)
+  db.sqlite.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('kv-imported', '1')").run()
+  // Hold the lock so any attempt to acquire it would block/503.
+  db.sqlite.prepare("UPDATE lock SET holder = 'other', expires_at = ? WHERE id = 1").run(Date.now() + 60_000)
+
+  const identity = await generateClaimIdentity()
+  const res = await worker.fetch(
+    new Request("https://r.frizz.sh/claim", {
+      method: "POST",
+      headers: JSON_TYPE,
+      body: JSON.stringify(await signClaim({ name: "colinhacks", port: 9393, issuedAt: Date.now() }, identity)),
+    }),
+    env(kv, db),
+  )
+  assert.equal(res.status, 400)
+  assert.equal(((await res.json()) as { error: string }).error, "github-required")
+})
+
+test("20-char [a-z2-7] GitHub username carrying a GitHub token claims as a custom name", async () => {
+  const kv = fakeKv()
+  const db = fakeD1()
+  const identity = await generateClaimIdentity()
+  const login = "abcdefghijklmnopqrst" // 20 chars of [a-z2-7]
+  const realFetch = globalThis.fetch
+  const api = fakeGithubApi(APP, "", { id: 9999, login, created_at: "2020-01-01T00:00:00Z" })
+  globalThis.fetch = api.fetchImpl
+  try {
+    const res = await worker.fetch(
+      new Request("https://r.frizz.sh/claim", {
+        method: "POST",
+        headers: JSON_TYPE,
+        body: JSON.stringify(await signClaim({ name: login, port: 9393, issuedAt: Date.now(), github: "ghu_validtoken" }, identity)),
+      }),
+      env(kv, db),
+    )
+    assert.equal(res.status, 200)
+    assert.equal(((await res.json()) as { hostname: string }).hostname, `${login}.frizz.sh`)
+  } finally {
+    globalThis.fetch = realFetch
   }
 })

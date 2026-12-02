@@ -1,5 +1,7 @@
-import { readFileSync, statSync } from "node:fs"
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs"
 import { parseCodexLine } from "./backend/codex.ts"
+
+const MAX_SUBAGENT_TRANSCRIPT_BYTES = 64 * 1024 * 1024
 
 // THE FACTS A SUB-AGENT'S DRAWER HEADER STATES about the child itself — how full its own context is and
 // when it last wrote anything — read off the child's OWN transcript, the file the drawer already
@@ -24,10 +26,18 @@ export interface SubAgentContextUsage {
 
 export function readSubAgentContextUsage(absPath: string, format?: "codex" | "opencode"): SubAgentContextUsage | undefined {
   let text: string
+  let fd: number | undefined
   try {
-    text = readFileSync(absPath, "utf8")
+    // Reject FIFOs, symlinks, devices, and huge files before reading so an untrusted path can never
+    // spend a one-time secret pipe, block on a device, or OOM the server.
+    fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    const stat = fstatSync(fd)
+    if (!stat.isFile() || stat.size > MAX_SUBAGENT_TRANSCRIPT_BYTES) return undefined
+    text = readFileSync(fd, "utf8")
   } catch {
     return undefined
+  } finally {
+    if (fd !== undefined) try { closeSync(fd) } catch {}
   }
   if (format === "opencode") return writtenContextUsage(text)
   return format === "codex" ? codexContextUsage(text) : claudeContextUsage(text)
@@ -36,7 +46,8 @@ export function readSubAgentContextUsage(absPath: string, format?: "codex" | "op
 /** When the child last wrote to its transcript — the same signal the board's sub-agent row reads. */
 export function readSubAgentLastActivityAt(absPath: string): string | undefined {
   try {
-    return statSync(absPath).mtime.toISOString()
+    const stat = lstatSync(absPath)
+    return stat.isFile() ? stat.mtime.toISOString() : undefined
   } catch {
     return undefined
   }

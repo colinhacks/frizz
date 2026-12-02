@@ -317,3 +317,23 @@ test("public origins are validated at launch, where the message can say what is 
   assert.throws(() => normalizePublicOrigin("https://frizz.example.com/board"), /no path/)
   assert.throws(() => normalizePublicOrigin("https://u:p@frizz.example.com"), /no credentials/)
 })
+
+test("safeSameOriginTarget blocks protocol-relative, backslash-relative, and control-char redirects", async () => {
+  const { safeSameOriginTarget } = await import("./local-origin.ts")
+  assert.equal(safeSameOriginTarget("/thread/abc?x=1"), "/thread/abc?x=1")
+  assert.equal(safeSameOriginTarget("//evil.example/x"), "/")
+  assert.equal(safeSameOriginTarget("/\\evil.example/x"), "/")
+  assert.equal(safeSameOriginTarget("https://evil.example/"), "/")
+  assert.equal(safeSameOriginTarget("/ok\r\nLocation: https://evil.example"), "/")
+  // Non-default public port must not match omitted Host port, and x-real-ip/cf-connecting-ip fail on loopback.
+  assert.equal(parseLocalHost("frizz.example.com", PORT, { publicOrigin: "https://frizz.example.com:8443" }), null)
+  assert.equal(parseLocalHost("frizz.example.com:8443", PORT, { publicOrigin: "https://frizz.example.com:8443" })?.port, 8443)
+  assert.equal(
+    isTrustedLocalHttpRequest({ host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}`, "x-real-ip": "1.2.3.4" }, PORT, false, TUNNELLED),
+    false,
+  )
+  assert.equal(
+    isTrustedLocalHttpRequest({ host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}`, "cf-connecting-ip": "1.2.3.4" }, PORT, false, TUNNELLED),
+    false,
+  )
+})

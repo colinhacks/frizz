@@ -262,6 +262,9 @@ export async function checkWorker(script, { cf, gh, repo, expectedAuthors = [], 
       if (Date.parse(item.metadata?.created_on) >= since) await checkVersion(item.id, "uploaded recently")
     }
     if (items.length < 50) break
+    if (page === 20) {
+      problems.push(`${script}: /versions reached page 20 (1000 versions), so recent uploads could be past the end of it`)
+    }
   }
 
   return problems
@@ -284,11 +287,25 @@ const TOKEN_EVENTS = new Set(["token_create", "token_revoke"])
 export function auditLogProblems(events, { mintedTokens = [] } = {}) {
   const problems = []
   if (events.length >= AUDIT_PAGE) problems.push(`the audit log's page is full at ${AUDIT_PAGE} events, so a change could be past the end of it`)
-  // Who uploaded to which Worker in this window, by the audit log's own actor id. Each such upload is
-  // judged by its version in checkWorker, so its settings write rides on that judgment.
-  const uploaders = new Set(
-    events.filter((e) => JUDGED_BY_VERSION.has(e.action?.type) && e.actor?.type === "token").map((e) => `${e.actor.id} ${e.resource?.id}`),
-  )
+  // Who uploaded to which Worker in this window and WHEN, by the audit log's own actor id. Each
+  // `patch_settings` is excused only when it lands beside a judged upload by the same actor on the
+  // same script (within SKEW_MS), never across the whole 2-hour lookback.
+  const uploadTimes = new Map()
+  for (const e of events) {
+    if (!JUDGED_BY_VERSION.has(e.action?.type) || e.actor?.type !== "token") continue
+    const key = `${e.actor.id} ${e.resource?.id}`
+    const when = Date.parse(e.when)
+    if (!Number.isFinite(when)) continue
+    if (!uploadTimes.has(key)) uploadTimes.set(key, [])
+    uploadTimes.get(key).push(when)
+  }
+  const nearUpload = (actorId, scriptId, whenRaw) => {
+    const times = uploadTimes.get(`${actorId} ${scriptId}`)
+    if (!times) return false
+    const at = Date.parse(whenRaw)
+    if (!Number.isFinite(at)) return false
+    return times.some((t) => Math.abs(at - t) <= SKEW_MS)
+  }
   for (const event of events) {
     const type = event.action?.type
     if (event.actor?.type === "system" || JUDGED_BY_VERSION.has(type)) continue
@@ -300,8 +317,8 @@ export function auditLogProblems(events, { mintedTokens = [] } = {}) {
     if (TOKEN_EVENTS.has(type) && mintedTokens.includes(event.metadata?.token_tag)) continue
     // `wrangler versions deploy` writes the Worker's settings beside each upload, under the same token.
     // The settings themselves are read by checkAccount (no tail consumer, no Logpush, no observability,
-    // the expected bindings), so this event says nothing a settings read does not.
-    if (type === "patch_settings" && event.resource?.type === "script" && event.actor?.type === "token" && uploaders.has(`${event.actor.id} ${event.resource.id}`)) continue
+    // the expected bindings), so this event says nothing a settings read does not when timed to the upload.
+    if (type === "patch_settings" && event.resource?.type === "script" && event.actor?.type === "token" && nearUpload(event.actor.id, event.resource.id, event.when)) continue
     const on = `${event.resource?.type ?? "unknown"} ${event.resource?.id ?? "-"}`
     if (type === "tail_logs_start") problems.push(`a tail was started on ${on} at ${event.when}, and a tail reads every request's cookies`)
     else problems.push(`the audit log shows ${type} on ${on} at ${event.when}, which CI does not do`)
@@ -309,17 +326,46 @@ export function auditLogProblems(events, { mintedTokens = [] } = {}) {
   return problems
 }
 
-// A Durable Object binding is named by its class, because its namespace id belongs to Cloudflare. A D1
-// binding by its database's id, so a Worker bound to another database fails the check.
-const bindingKey = (b) => [b.type, b.name, b.class_name ?? b.namespace_id ?? b.id ?? b.database_id ?? b.text].filter(Boolean).join(" ")
+// A Durable Object binding is named by its class (and external script_name when cross-Worker), because
+// its namespace id belongs to Cloudflare. A D1 binding by its database's id, so a Worker bound to
+// another database fails the check.
+const bindingKey = (b) => [b.type, b.name, b.class_name ?? b.namespace_id ?? b.id ?? b.database_id ?? b.text, b.type === "durable_object_namespace" ? b.script_name : undefined].filter(Boolean).join(" ")
+
+/** Read all pages of a paginated Cloudflare list endpoint (`per_page` items per page). */
+async function readAllPages(cf, basePath, perPage, maxPages = 20) {
+  const all = []
+  for (let page = 1; page <= maxPages; page++) {
+    const path = page === 1 ? `${basePath}?per_page=${perPage}` : `${basePath}?per_page=${perPage}&page=${page}`
+    const items = await cf(path)
+    all.push(...items)
+    if (items.length < perPage) break
+  }
+  return all
+}
 
 /**
  * Every way the account differs from `baseline`, as sentences; an empty list means it matches. A read
  * Cloudflare refuses throws, so a token that cannot see something fails the run instead of passing it.
+ *
+ * Newly-added audit surfaces (Zaraz, Page Rules, Account Rulesets, Tunnels, Pages, Workers Builds, SSL)
+ * gracefully warn if an older `CLOUDFLARE_READ_TOKEN` returns HTTP 403/401 before being rotated with
+ * `cloudflare-tokens.mjs --only=drift`.
  */
-export async function checkAccount({ cf, baseline = BASELINE, accountId = ACCOUNT_ID, now = Date.now(), lookbackMs = LOOKBACK_MS, mintedTokens = [] }) {
+export async function checkAccount({ cf, baseline = BASELINE, accountId = ACCOUNT_ID, now = Date.now(), lookbackMs = LOOKBACK_MS, mintedTokens = [], warn = () => {} }) {
   const problems = []
   const account = `/accounts/${accountId}`
+
+  const readExpanded = async (path, label) => {
+    try {
+      return await cf(path)
+    } catch (error) {
+      if (/\bHTTP (?:401|403)\b/.test(String(error?.message ?? ""))) {
+        warn(`${label}: skipped because CLOUDFLARE_READ_TOKEN lacks permission (${error.message}); rotate with scripts/cloudflare-tokens.mjs --only=drift`)
+        return undefined
+      }
+      throw error
+    }
+  }
 
   const since = new Date(now - lookbackMs).toISOString().replace(/\.\d{3}Z$/, "Z")
   problems.push(...auditLogProblems(await cf(`${account}/audit_logs?since=${since}&direction=desc&per_page=${AUDIT_PAGE}`), { mintedTokens }))
@@ -330,11 +376,12 @@ export async function checkAccount({ cf, baseline = BASELINE, accountId = ACCOUN
   }
   const pairs = (map) => Object.entries(map).map(([from, to]) => `${from} -> ${to}`)
 
+  const listedWorkers = await cf(`${account}/workers/scripts`)
   const workers = Object.keys(baseline.workers)
-  sameSet("Workers", (await cf(`${account}/workers/scripts`)).map((w) => w.id), workers)
+  sameSet("Workers", listedWorkers.map((w) => w.id), workers)
   sameSet("custom domains", (await cf(`${account}/workers/domains`)).map((d) => `${d.hostname} -> ${d.service}`), pairs(baseline.domains))
 
-  const members = await cf(`${account}/members?per_page=50`)
+  const members = await readAllPages(cf, `${account}/members`, 50)
   const unexpected = members.map((m) => m.user?.email ?? m.email ?? "").filter((email) => !baseline.members.includes(hashEmail(email)))
   for (const email of unexpected) problems.push(`members: unexpected ${maskEmail(email)}`)
   if (members.length - unexpected.length !== baseline.members.length) problems.push(`members: ${members.length - unexpected.length} of the ${baseline.members.length} expected`)
@@ -346,11 +393,58 @@ export async function checkAccount({ cf, baseline = BASELINE, accountId = ACCOUN
   if (zones[0].plan?.name !== baseline.plan) problems.push(`${baseline.zone} is on plan ${zones[0].plan?.name}, not ${baseline.plan}`)
   sameSet("routes", (await cf(`${zone}/workers/routes`)).map((r) => `${r.pattern} -> ${r.script}`), pairs(baseline.routes))
   // Certificate renewals add and remove these TXT records by themselves, and a TXT record re-points nothing.
-  const records = (await cf(`${zone}/dns_records?per_page=100`)).filter((r) => !(r.type === "TXT" && r.name.startsWith("_acme-challenge.")))
+  const allRecords = await readAllPages(cf, `${zone}/dns_records`, 100)
+  const records = allRecords.filter((r) => !(r.type === "TXT" && r.name.startsWith("_acme-challenge.")))
   sameSet("DNS", records.map((r) => `${r.type} ${r.name} ${r.content}`), baseline.dns)
+  for (const r of records) {
+    if ((r.name === `*.${baseline.zone}` || r.name === `registrar.${baseline.zone}`) && r.proxied === false) {
+      problems.push(`DNS: ${r.type} ${r.name} must be proxied (orange-clouded) so traffic reaches the Worker`)
+    }
+  }
   for (const ruleset of await cf(`${zone}/rulesets`)) {
     if (ruleset.kind === "managed") continue
     problems.push(`rulesets: unexpected ${ruleset.kind} ruleset ${JSON.stringify(ruleset.name)} in phase ${ruleset.phase}`)
+  }
+
+  // Expanded attack-surface checks (H10): Zaraz script injection, Page Rules, Account Rulesets,
+  // Cloudflare Tunnels, Pages projects, Workers Builds Git triggers, and SSL/TLS mode.
+  const accountRulesets = await readExpanded(`${account}/rulesets`, "account rulesets")
+  if (Array.isArray(accountRulesets)) {
+    for (const ruleset of accountRulesets) {
+      if (ruleset.kind === "managed") continue
+      problems.push(`account rulesets: unexpected ${ruleset.kind} ruleset ${JSON.stringify(ruleset.name)} in phase ${ruleset.phase}`)
+    }
+  }
+  const tunnels = await readExpanded(`${account}/cfd_tunnel?is_deleted=false`, "tunnels")
+  if (Array.isArray(tunnels) && tunnels.length > 0) {
+    problems.push(`tunnels: unexpected active Cloudflare tunnel(s): ${tunnels.map((t) => t.name ?? t.id).join(", ")}`)
+  }
+  const pages = await readExpanded(`${account}/pages/projects`, "Pages projects")
+  if (Array.isArray(pages) && pages.length > 0) {
+    problems.push(`Pages projects: unexpected project(s): ${pages.map((p) => p.name ?? p.id).join(", ")}`)
+  }
+  const pageRules = await readExpanded(`${zone}/pagerules`, "Page Rules")
+  if (Array.isArray(pageRules) && pageRules.length > 0) {
+    problems.push(`Page Rules: unexpected rule(s) (${pageRules.length}) on ${baseline.zone}`)
+  }
+  const zaraz = await readExpanded(`${zone}/settings/zaraz/config`, "Zaraz")
+  if (zaraz && typeof zaraz === "object") {
+    const tools = Object.values(zaraz.tools ?? {}).filter((t) => t && t.enabled !== false)
+    const triggers = Object.keys(zaraz.triggers ?? {}).filter((k) => k !== "Pageview")
+    if (tools.length > 0 || triggers.length > 0) {
+      problems.push(`Zaraz: unexpected active third-party tool(s) or trigger(s) on ${baseline.zone} (can inject JS into every board)`)
+    }
+  }
+  const ssl = await readExpanded(`${zone}/settings/ssl`, "SSL mode")
+  if (ssl && typeof ssl.value === "string" && (ssl.value === "off" || ssl.value === "flexible")) {
+    problems.push(`SSL mode: ${baseline.zone} is set to ${JSON.stringify(ssl.value)}, which weakens transport security`)
+  }
+  for (const w of listedWorkers) {
+    if (!w.tag) continue
+    const triggers = await readExpanded(`${account}/builds/workers/${w.tag}/triggers`, `${w.id} Workers Builds`)
+    if (Array.isArray(triggers) && triggers.length > 0) {
+      problems.push(`${w.id}: unexpected Workers Builds trigger(s) (${triggers.length}), which bypasses the deploy workflow`)
+    }
   }
 
   for (const [script, expected] of Object.entries(baseline.workers)) {
@@ -359,7 +453,9 @@ export async function checkAccount({ cf, baseline = BASELINE, accountId = ACCOUN
     sameSet(`${script} bindings`, (settings.bindings ?? []).map(bindingKey), expected.bindings)
     if ((settings.tail_consumers ?? []).length) problems.push(`${script}: a tail consumer is attached: ${JSON.stringify(settings.tail_consumers)}`)
     if (settings.logpush) problems.push(`${script}: Logpush is on`)
-    if (settings.observability?.enabled) problems.push(`${script}: observability is on, and it can record requests`)
+    if (settings.observability?.enabled || settings.observability?.logs?.enabled || settings.observability?.traces?.enabled) {
+      problems.push(`${script}: observability is on, and it can record requests`)
+    }
     sameSet(`${script} secrets`, (await cf(`${base}/secrets`)).map((s) => s.name), [])
     sameSet(`${script} crons`, ((await cf(`${base}/schedules`)).schedules ?? []).map((c) => c.cron), expected.crons)
     const subdomain = await cf(`${base}/subdomain`)
@@ -375,10 +471,15 @@ export async function checkClaims({ read, pins = BASELINE.claims, now = Date.now
     const record = await read(name)
     if (!record) {
       problems.push(`${name}.${BASELINE.zone} has no row in the registry, so anyone can claim it`)
-    } else if (record.pubkey !== pubkey) {
-      problems.push(`${name}.${BASELINE.zone} is owned by key ${record.pubkey}, not ${pubkey}, so another board can serve it`)
-    } else if (!(now - record.renewedAt < CLAIM_RENEWAL_ALARM_MS)) {
-      problems.push(`${name}.${BASELINE.zone} was last renewed on ${new Date(Number(record.renewedAt) || 0).toISOString()} and lapses 30 days after that. Restarting Frizz renews it`)
+    } else {
+      const expectedHash = createHash("sha256").update(pubkey).digest("hex")
+      const matches = typeof record.pubkeyHash === "string" ? record.pubkeyHash === expectedHash : record.pubkey === pubkey
+      if (!matches) {
+        const actual = typeof record.pubkeyHash === "string" ? `hash ${record.pubkeyHash}` : `key ${record.pubkey}`
+        problems.push(`${name}.${BASELINE.zone} is owned by ${actual}, not ${pubkey}, so another board can serve it`)
+      } else if (!(now - record.renewedAt < CLAIM_RENEWAL_ALARM_MS)) {
+        problems.push(`${name}.${BASELINE.zone} was last renewed on ${new Date(Number(record.renewedAt) || 0).toISOString()} and lapses 30 days after that. Restarting Frizz renews it`)
+      }
     }
   }
   return problems
@@ -397,7 +498,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const gh = githubClient(GITHUB_TOKEN)
   let failed = false
   try {
-    const problems = await checkAccount({ cf, mintedTokens: parseAuthors(process.env[MINTED_VARIABLE]) })
+    const problems = await checkAccount({
+      cf,
+      mintedTokens: parseAuthors(process.env[MINTED_VARIABLE]),
+      warn: (message) => console.warn(`::warning::${message}`),
+    })
     if (problems.length === 0) console.log("✓ the account matches its baseline")
     for (const problem of problems) console.error(`::error::${problem}`)
     failed ||= problems.length > 0

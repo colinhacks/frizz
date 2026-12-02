@@ -836,11 +836,21 @@ a[href] {
    With `pathLength=1` and a dash pattern of `1 1`, an offset of 1 shows none of the stroke, 0 all of it,
    and -1 none again with the pen gone off the far end; the pattern repeats every 2, so -1 and 1 are the
    same frame and the loop has no seam. The write takes 55% of the cycle and the lift the last 32%, so it
-   writes deliberately and clears briskly. It fades in after 150ms, so a fast load never flashes it. */
+   writes deliberately and clears briskly. It waits 250ms before it fades in, so a fast load never
+   shows it (it waited 150ms until 2026-12-01, which let the first frames of the fade through on a
+   reload that landed a beat later). The fade takes 400ms, so a board landing just after the
+   delay catches the mark barely visible, and `.frizz-loader-exit` fades it out from there. */
 .frizz-loader {
   opacity: 0;
-  animation: frizz-loader-in 0.4s ease-out 0.15s forwards;
+  animation: frizz-loader-in 0.4s ease-out 0.25s forwards;
 }
+/* FrizzLoaderExit: the loader fades out over 160ms once what it waited for lands, rather than vanishing
+   under the content arriving in its place. Kept in step with LOADER_EXIT_MS. */
+.frizz-loader-exit { transition: opacity 0.16s ease-out; }
+.frizz-loader-exit[data-frizz-loader-exit="leaving"] { opacity: 0; }
+/* …and its own fade-in stops where it got to, so a board that lands mid-fade never shows the mark brighter
+   on its way out than when it landed. */
+.frizz-loader-exit[data-frizz-loader-exit="leaving"] .frizz-loader { animation-play-state: paused; }
 .frizz-loader path {
   fill: none;
   stroke: var(--frizz-brand);
@@ -868,6 +878,108 @@ a[href] {
   .frizz-loader-pen { stroke-dasharray: none; animation: frizz-loader-breathe 2.8s ease-in-out infinite; }
 }
 
+/* THE PHONE'S EMPTY PINNED TAB (PinnedEmpty.tsx). WITHOUT `data-pinned-entrance` the card is drawn settled:
+   the pin on the middle row and that row's title inked like a real one. That is every return to the tab,
+   when it is not an arrival (PinnedEmpty's header has the rule). WITH it, the entrance plays once and fills
+   `both`, so it ends on that same frame: the card and the words come into focus (a 10px rise, a slight
+   growth and a blur that clears), then from 0.45s, over 2.4s, a fingertip lands on the
+   middle row and presses (14–46%), the row darkens under it, and the pin springs onto the row (44–58%) as
+   the fingertip lifts. Reduced motion keeps the settled frame and fades the words in. */
+/* The placeholder rows' ink: the muted ink thinned in place, NOT the `muted-20`/`muted-15` tokens, which
+   light mode makes opaque grays (theme.css: its secondary ink is opaque for contrast) and which drew the
+   ghost bars darker than the pinned row's inked title there. */
+.pinned-demo-ghost { background: color-mix(in oklab, var(--color-muted) 24%, transparent); }
+.pinned-demo-ghost-faint { background: color-mix(in oklab, var(--color-muted) 15%, transparent); }
+[data-pinned-demo-held] [data-pinned-demo-title] { background: color-mix(in oklab, var(--color-fg) 55%, transparent); }
+[data-pinned-demo-finger] {
+  opacity: 0;
+  background: color-mix(in oklab, var(--color-fg) 16%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--color-fg) 35%, transparent);
+  pointer-events: none;
+}
+[data-pinned-entrance] .pinned-demo,
+[data-pinned-entrance] [data-empty-words] {
+  animation: pinned-empty-focus 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+[data-pinned-entrance] [data-empty-words] { animation-delay: 0.06s; }
+[data-pinned-entrance] [data-empty-words] + [data-empty-words] { animation-delay: 0.12s; }
+[data-pinned-entrance] [data-pinned-demo-finger] { animation: pinned-demo-finger 2.4s cubic-bezier(0.4, 0, 0.2, 1) 0.45s both; }
+[data-pinned-entrance] [data-pinned-demo-held] { animation: pinned-demo-held 2.4s ease 0.45s both; }
+[data-pinned-entrance] [data-pinned-demo-held] [data-pinned-demo-title] { animation: pinned-demo-title 2.4s ease 0.45s both; }
+[data-pinned-entrance] [data-pinned-demo-pin] { animation: pinned-demo-pin 2.4s cubic-bezier(0.34, 1.56, 0.64, 1) 0.45s both; }
+@keyframes pinned-empty-focus { from { opacity: 0; transform: translateY(10px) scale(0.96); filter: blur(6px); } }
+@keyframes pinned-demo-finger {
+  0% { opacity: 0; transform: scale(1.35); }
+  14%, 22% { opacity: 1; transform: scale(1); }
+  46% { opacity: 1; transform: scale(0.78); }
+  58%, 100% { opacity: 0; transform: scale(0.78); }
+}
+@keyframes pinned-demo-held {
+  0%, 18% { background: transparent; }
+  30%, 52% { background: var(--color-hover-strong); }
+  70%, 100% { background: transparent; }
+}
+@keyframes pinned-demo-title {
+  0%, 44% { background: color-mix(in oklab, var(--color-muted) 24%, transparent); }
+  60%, 100% { background: color-mix(in oklab, var(--color-fg) 55%, transparent); }
+}
+@keyframes pinned-demo-pin {
+  0%, 44% { opacity: 0; transform: scale(0.4) rotate(-20deg); }
+  58%, 100% { opacity: 1; transform: none; }
+}
+@keyframes pinned-empty-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-pinned-entrance] .pinned-demo,
+  [data-pinned-entrance] [data-empty-words] { animation-name: pinned-empty-fade; }
+  [data-pinned-entrance] [data-pinned-demo-finger],
+  [data-pinned-entrance] [data-pinned-demo-held],
+  [data-pinned-entrance] [data-pinned-demo-held] [data-pinned-demo-title],
+  [data-pinned-entrance] [data-pinned-demo-pin] { animation: none; }
+}
+
+/* THE PHONE'S EMPTY WORKING TAB (WorkingEmpty.tsx), the Pinned tab's card with a different ending. WITHOUT
+   `data-working-entrance` the card is drawn settled: three finished rows, a check on each and every title in
+   the ghost ink. WITH it, the entrance plays once and fills `both`, so it ends on that same frame: the card
+   and the words come into focus on the Pinned tab's beat, then from 0.45s, over 2.4s, the middle row's
+   spinner turns with its title inked like a live row's (0–50%), and settles into a check (52–66%) as the
+   title fades to the others' ink. Reduced motion keeps the settled frame and fades the words in. The checks
+   take the ghost bars' thinned ink, for the reason above. */
+.working-demo-check { color: color-mix(in oklab, var(--color-muted) 55%, transparent); }
+[data-working-demo-spinner] { opacity: 0; }
+[data-working-entrance] .working-demo,
+[data-working-entrance] [data-empty-words] {
+  animation: pinned-empty-focus 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+[data-working-entrance] [data-empty-words] { animation-delay: 0.06s; }
+[data-working-entrance] [data-empty-words] + [data-empty-words] { animation-delay: 0.12s; }
+[data-working-entrance] [data-working-demo-spinner] {
+  /* Two turns, not infinite: the spinner is gone by 1.84s (58% of 2.4s, from 0.45s), and a turn left running would tick on an invisible element for as long as the tab stays open. */
+  animation: working-demo-turn 1s linear 2, working-demo-spinner 2.4s ease 0.45s both;
+}
+[data-working-entrance] [data-working-demo-check] { animation: working-demo-check 2.4s cubic-bezier(0.34, 1.56, 0.64, 1) 0.45s both; }
+[data-working-entrance] [data-working-demo-title] { animation: working-demo-title 2.4s ease 0.45s both; }
+/* Its own turn, Tailwind's `spin` at the rail spinner's 1s: Tailwind emits `spin` only for a page that uses `animate-spin`. */
+@keyframes working-demo-turn { to { transform: rotate(1turn); } }
+@keyframes working-demo-spinner {
+  0%, 50% { opacity: 1; }
+  58%, 100% { opacity: 0; }
+}
+@keyframes working-demo-check {
+  0%, 52% { opacity: 0; transform: scale(0.4); }
+  66%, 100% { opacity: 1; transform: none; }
+}
+@keyframes working-demo-title {
+  0%, 50% { background: color-mix(in oklab, var(--color-fg) 45%, transparent); }
+  74%, 100% { background: color-mix(in oklab, var(--color-muted) 24%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-working-entrance] .working-demo,
+  [data-working-entrance] [data-empty-words] { animation-name: pinned-empty-fade; }
+  [data-working-entrance] [data-working-demo-spinner],
+  [data-working-entrance] [data-working-demo-check],
+  [data-working-entrance] [data-working-demo-title] { animation: none; }
+}
+
 /* THE PHONE PROJECTS LIST'S TWO PANES (MobileProjectRows usePaneSwap): the projects, and the folder browser that
    takes their place while "Add a project" is open. The one leaving, laid over the other, is gone in 110ms;
    the one arriving waits 90ms of that and then rises 6px into place, so two lists of text are never
@@ -881,6 +993,33 @@ a[href] {
 .frizz-list-pane-out { animation: frizz-list-pane-out 110ms ease-out forwards; }
 @media (prefers-reduced-motion: reduce) {
   .frizz-list-pane-in, .frizz-list-pane-out { animation: none; }
+}
+
+/* THE PHONE BOARD'S FIRST ROWS ARRIVE rather than cutting in (MobileBoard `data-board-arriving`, set for
+   a moment after the board's first snapshot lands). Each row fades and rises 6px, 35ms after the one
+   above it and no more than 245ms after the first, so a long list does not trickle in; a section header
+   or an empty list's line fades with them. Opening a tab later is not an arrival, and neither is a row the
+   board adds later (lib/rowMotion.ts owns those). Reduced motion keeps the fade and moves nothing. */
+[data-board-arriving] [data-row-motion] {
+  animation: board-arrive-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(min(var(--row-i, 0), 7) * 35ms);
+}
+[data-board-arriving] [data-mobile-section-header],
+[data-board-arriving] [data-empty-band] {
+  animation: board-arrive-fade 0.32s ease-out backwards;
+}
+/* The empty Queue's aurora arrives with the rows too, crossing the loader's 160ms fade-out instead of cutting
+   in at full strength after it (the empty Pinned and Working tabs' line fades as `[data-empty-band]` above).
+   Not the whole `[data-empty-stage]`: the Projects tab's loader stands on it too, and a mark already on
+   screen must not drop and fade back. Not an aurora MobileBoard drew before the board, when the counts said
+   the Queue was empty (`data-queue-aurora-early`): it is already on screen, and fading it again would flash it. */
+[data-board-arriving] [data-queue-aurora]:not([data-queue-aurora-early]) {
+  animation: board-arrive-fade 0.32s ease-out backwards;
+}
+@keyframes board-arrive-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes board-arrive-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-board-arriving] [data-row-motion] { animation-name: board-arrive-fade; }
 }
 
 /* Radix popover/dropdown/dialog enter animations. Kept subtle — a short fade + tiny rise. */
@@ -2738,13 +2877,22 @@ html[data-code-wrap="off"] {
   font-weight: 600;
 }
 
-/* cmdk group headings in the command palette. */
+/* cmdk group headings and dividers in the command palette. */
 .cmdk-group [cmdk-group-heading] {
-  padding: 0.4em 1.1em 0.2em;
+  padding: 4px 8px 5px;
   font-size: 10.5px;
+  font-weight: 500;
+  line-height: 14px;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--color-muted);
+  letter-spacing: 0.06em;
+  color: var(--color-muted-70);
+  user-select: none;
+}
+
+.cmdk-group:not([hidden]) ~ .cmdk-group:not([hidden]) {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
 }
 
 @layer components {

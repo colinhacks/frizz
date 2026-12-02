@@ -13,6 +13,7 @@ import { isUnreachableRpcError } from "./api/rpc.ts"
 import { initConsoleFeed } from "./api/consoleFeed.ts"
 import { initTranscriptLive } from "./api/transcript-live.ts"
 import { initSupervisorStatus } from "./api/supervisorStatus.ts"
+import { installSignOutListener } from "./api/signOut.ts"
 import { initFont } from "./lib/font.ts"
 import { initCodeWrap } from "./lib/codeWrap.ts"
 import { initTheme } from "./lib/theme.ts"
@@ -26,6 +27,7 @@ import { installDisclosureInterceptor } from "./lib/toggle-disclosure.ts"
 import { installThreadLinkInterceptor } from "./lib/thread-links.ts"
 import { primeRoute, threadParam } from "./lib/router.ts"
 import { loadThreadSurfaces } from "./components/lazySurfaces.tsx"
+import { adoptBootMark } from "./components/FrizzLoader.tsx"
 import { store } from "./store.ts"
 import { stepOffStaleLayerEntries } from "./lib/backDismiss.ts"
 import { innerPath } from "./lib/base-path.ts"
@@ -103,6 +105,7 @@ if (!settingsFixture) {
   // The ONE listener for the control-action wake event, so an accepted restart costs one status read
   // rather than one per surface reading the supervisor — see api/supervisorStatus.ts.
   initSupervisorStatus(queryClient)
+  installSignOutListener()
   // The transcripts no surface shows are held to the few most recently seen (lib/transcriptCacheBound.ts).
   boundTranscriptCache(queryClient)
   initFont()
@@ -118,6 +121,8 @@ if (!settingsFixture) {
 
 // No StrictMode: it double-mounts effects, which would open each live socket twice in dev.
 if (!settingsFixture) {
+  // The mark index.html drew on a phone, which the first FrizzLoader takes over in place.
+  adoptBootMark()
   createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       {/* The last-resort catch. App wraps its own surfaces far more finely (sidebar / queue / each

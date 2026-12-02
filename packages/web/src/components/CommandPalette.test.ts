@@ -1,0 +1,42 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import test from "node:test"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import type { ThreadView } from "@frizz/shared"
+import { PaletteThreadBody } from "./CommandPalette.tsx"
+
+const source = readFileSync(new URL("./CommandPalette.tsx", import.meta.url), "utf8")
+
+const NOW = Date.parse("2026-12-01T20:00:00Z")
+
+function thread(overrides: Partial<ThreadView>): ThreadView {
+  return {
+    id: "pr-colinhacks-frizz-123-the-acp-daemon-queues-what-the-agent-says-while-a-runtime-detaches",
+    kind: "session",
+    title: "Review colinhacks/frizz#123: ACP daemon queues agent output",
+    status: "active",
+    state: "active",
+    runtime: "turn-idle",
+    spawnedAt: "2026-12-01T18:00:00Z",
+    lastAssistantAt: "2026-12-01T19:45:00Z",
+    ...overrides,
+  } as ThreadView
+}
+
+test("command palette thread rows show title, status mark and age — never the raw slug", () => {
+  const t = thread({})
+  const html = renderToStaticMarkup(createElement(PaletteThreadBody, { t, now: NOW }))
+  assert.ok(html.includes(t.title!), "renders the display title")
+  assert.ok(html.includes("15m"), "renders the compact relative age")
+  assert.ok(!html.includes(t.id), "never renders the raw slug visibly in the row")
+  // Slugs remain searchable via cmdk's value prop.
+  assert.match(source, /value=\{`\$\{displayTitle\(t\)\} \$\{t\.id\}`\}/)
+})
+
+test("spinning threads omit the rest age in the command palette", () => {
+  const t = thread({ runtime: "running", needsYou: false })
+  const html = renderToStaticMarkup(createElement(PaletteThreadBody, { t, now: NOW }))
+  assert.ok(html.includes(t.title!))
+  assert.ok(!html.includes("15m"), "running threads omit the age span")
+})

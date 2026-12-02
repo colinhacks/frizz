@@ -109,6 +109,18 @@ test("a message without a time never joins a burst", () => {
   assert.equal(previousUserBoundary(messages, 3), 2)
 })
 
+test("previousUserBoundary stops at a Snooze or Mark as done divider", () => {
+  const messages: TranscriptMessage[] = [
+    timed("user", "ask", "00:00"),
+    timed("assistant", "work", "10:00"),
+    { ...timed("assistant", "Snoozed", "20:00"), kind: "event", boundary: "human", humanInteraction: "snooze" },
+    timed("assistant", "reply", "35:00"),
+    timed("user", "steer", "50:00"),
+  ]
+  assert.equal(previousUserBoundary(messages, 4), 2)
+  assert.equal(previousUserBoundary(messages, 2), 0)
+})
+
 test("client prepend is gap-free/idempotent across a repeated response", () => {
   const current = { ...page([["user", "u2"], ["assistant", "a2"]], { beforeCursor: "cursor-2", hasEarlier: true }) }
   const earlier = page([["user", "u1"], ["assistant", "a1"]], { beforeCursor: "cursor-1", hasEarlier: true })

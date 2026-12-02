@@ -14,13 +14,14 @@ import { SaveStatus, useSettingsDraft, type SaveState } from "../hooks/useSettin
 import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { QuotaMeters } from "./QuotaBar.tsx"
+import { UsageCard } from "./UsageCard.tsx"
 import { navigate } from "../lib/navigation.ts"
 import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountRow } from "./GithubAccountField.tsx"
-import { PhonePickerControl, SettingsAction, SettingsGroup, SettingsRow, SettingsSegmented, SettingsSwitch } from "./SettingsParts.tsx"
+import { PhonePickerControl, SettingsAction, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
+import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
 import { PalettePicker } from "./PalettePicker.tsx"
@@ -249,13 +250,18 @@ export function SettingsBody({
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
   return (
     <>
-      {/* PHONE ONLY: the readings. The desktop's status row under the prompt box carries the connection,
-          the quota and the version; the phone has no such row, and these are what it opens Settings to
-          check, so they lead. */}
+      {/* PHONE ONLY: the readings. The desktop's status row under the prompt box carries the connection and
+          the version, and its gauge beside the model chip opens the same usage card; the phone has neither,
+          and these are what it opens Settings to check, so they lead. */}
       {phone ? (
-        <SettingsGroup label="Status" phone>
-          <StatusRows offerUpdate={offerUpdate} />
-        </SettingsGroup>
+        <>
+          <SettingsGroup label="Status" phone>
+            <StatusRows offerUpdate={offerUpdate} />
+          </SettingsGroup>
+          <SettingsGroup label="Usage" phone>
+            <UsageCard phone />
+          </SettingsGroup>
+        </>
       ) : null}
 
       {/* FIRST of the settings, on purpose: the one row that is an account rather than a preference, and
@@ -269,7 +275,7 @@ export function SettingsBody({
       </SettingsGroup>
 
       <SettingsGroup label="Appearance" phone={phone}>
-        <SettingsRow phone={phone} setting="theme" label="Theme" control={<SettingsSegmented phone={phone} label="Theme" value={theme.preference} options={THEME_OPTIONS} onChange={setThemePreference} />} />
+        <SettingsRow phone={phone} setting="theme" label="Theme" control={<SegmentedControl size={phone ? "md" : "sm"} label="Theme" value={theme.preference} options={THEME_OPTIONS} onChange={setThemePreference} />} />
         <SettingsRow phone={phone} setting="palette" label="Palette" description={SETTINGS_DESCRIPTION.palette} below={<PalettePicker touch={phone} />} />
         {/* DESKTOP ONLY: a phone's thread is narrower than the narrowest width, and a phone has no rail. */}
         {phone ? null : (
@@ -322,7 +328,7 @@ export function SettingsBody({
           setting="queue-order"
           label="Order"
           description={SETTINGS_DESCRIPTION.queueOrder}
-          control={<SettingsSegmented phone={phone} label="Queue order" value={queueOrder} options={ORDER_OPTIONS} onChange={(v) => (prefs.queueOrder = v)} />}
+          control={<SegmentedControl size={phone ? "md" : "sm"} label="Queue order" value={queueOrder} options={ORDER_OPTIONS} onChange={(v) => (prefs.queueOrder = v)} />}
         />
         {/* PHONE ONLY: the length the board's swipe and the ⋯ sheet snooze for. The desktop asks for a
             length on every snooze, so this would set nothing there. */}
@@ -429,7 +435,7 @@ const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = 
   closed: { dot: "bg-danger-fill", word: "Disconnected" },
 }
 
-/** The phone's Status group: the connection, Frizz's version and its update, then the quota left. */
+/** The phone's Status group: the connection, then Frizz's version and its update. Quota is its own Usage group. */
 function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
   const supervisor = useSupervisorStatus()
   const version = supervisor.data?.version
@@ -448,7 +454,6 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
     <>
       <ConnectionRow />
       <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
-      <QuotaMeters />
     </>
   )
 }

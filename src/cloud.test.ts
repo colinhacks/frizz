@@ -347,18 +347,24 @@ test("a bring-your-own config needs no token at all", async () => {
   }
 });
 
-test("a claimed tunnel runs from its token; a hand-made one runs by name", () => {
-  // cloudflared takes an entirely different command line for the two. Getting it wrong means the
-  // tunnel never connects and the hostname serves a Cloudflare error with nothing to explain it.
+test("a claimed tunnel runs from its token via env (not argv); a hand-made one runs by name after --", () => {
+  // cloudflared takes an entirely different command line for the two, and passing the run token via
+  // TUNNEL_TOKEN avoids exposing the credential in process argv; `--` stops a leading-dash tunnel
+  // name from being parsed as a cloudflared flag.
   const claimed = startTunnel({ hostname: "colin.frizz.sh", claim: "colin" }, () => {}, () => {}, "/nowhere", "tok");
   const spawnArgs = claimed.child.spawnargs;
   claimed.stop();
-  assert.deepEqual(spawnArgs.slice(1), ["tunnel", "--no-autoupdate", "run", "--token", "tok"]);
+  assert.deepEqual(spawnArgs.slice(1), ["tunnel", "--no-autoupdate", "run"]);
 
   const byo = startTunnel({ hostname: "board.example.com", tunnel: "board" }, () => {}, () => {}, "/nowhere");
   const byoArgs = byo.child.spawnargs;
   byo.stop();
-  assert.deepEqual(byoArgs.slice(1), ["tunnel", "--no-autoupdate", "run", "board"]);
+  assert.deepEqual(byoArgs.slice(1), ["tunnel", "--no-autoupdate", "run", "--", "board"]);
+
+  assert.throws(
+    () => startTunnel({ hostname: "board.example.com", tunnel: "--url=http://evil" }, () => {}, () => {}, "/nowhere"),
+    /invalid cloudflared tunnel name/,
+  );
 });
 
 test("a config naming neither a tunnel nor a claim reads as absent", () => {

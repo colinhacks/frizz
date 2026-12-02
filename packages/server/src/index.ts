@@ -3,7 +3,7 @@ export type { AppRouter } from "./router.ts"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { readFileSync, existsSync, statSync } from "node:fs"
 import { dirname, join, resolve, extname, posix, sep } from "node:path"
-import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX } from "@frizz/shared"
+import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER } from "@frizz/shared"
 import {
 ContextStartupError,
   createContext,
@@ -43,7 +43,15 @@ import {
 } from "./project-launch.ts"
 import { serverAddressPathForStateDir } from "./frizz-paths.ts"
 import { CALLER_HEADER } from "./audit.ts"
-import { documentScriptPolicy, DOCUMENT_ISOLATION_HEADERS } from "./local-origin.ts"
+import {
+  documentScriptPolicy,
+  DOCUMENT_ISOLATION_HEADERS,
+  isTrustedLocalHttpRequest,
+  isTrustedLocalWebSocketRequest,
+  safeSameOriginTarget,
+  sameOriginVouchHolds,
+  VOUCHED_HEADER,
+} from "./local-origin.ts"
 import { auditRemoteRefusal, callerAccess, isRemoteCaller } from "./remote-gate.ts"
 import { remoteRefusedMessage } from "./remote-refusal.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
@@ -354,16 +362,23 @@ export function foreignAddOffer(url: string, secFetchSite: string | undefined): 
   if (!params.has("add")) return undefined
   params.delete("add")
   const rest = params.toString()
-  return rest ? `${path}?${rest}` : path
+  return safeSameOriginTarget(rest ? `${path}?${rest}` : path)
 }
 
 /**
  * Vite's editor route, as its middleware matches it: `connect` compares the route prefix without case
- * and without decoding, so `/__OPEN-IN-EDITOR?file=…` reaches it and `/%5F_open-in-editor` does not.
+ * and treats BOTH `/` and `.` as route boundaries (so `/__open-in-editor.png?file=…` reaches
+ * launch-editor-middleware just like `/__open-in-editor?file=…`).
  */
 export function isViteEditorRequest(url: string): boolean {
-  const path = (url.split(/[?#]/u, 1)[0] ?? "").toLowerCase()
-  return path === "/__open-in-editor" || path.startsWith("/__open-in-editor/")
+  const rawPath = (url.split(/[?#]/u, 1)[0] ?? "").toLowerCase()
+  if (/^\/__open-in-editor(?:$|[/.])/u.test(rawPath)) return true
+  try {
+    const parsedPath = new URL(url, "http://frizz.invalid").pathname.toLowerCase()
+    return /^\/__open-in-editor(?:$|[/.])/u.test(parsedPath)
+  } catch {
+    return false
+  }
 }
 
 // A path segment as text. One no slug can be (`%E0`, a lone `%`) is taken as written: it names no
@@ -597,6 +612,7 @@ export function serveStatic(distDir: string, req: IncomingMessage, res: ServerRe
     const etag = `"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`
     const headers: Record<string, string> = {
       "content-type": MIME[extname(file)] ?? "application/octet-stream",
+      "x-content-type-options": "nosniff",
       "cache-control": cacheControl,
       etag,
       "last-modified": stats.mtime.toUTCString(),
@@ -942,7 +958,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
   const cleanupSubscriptions = createRetryableCleanup(tenant.subscriptions)
   const cleanupScheduler = createRetryableCleanup(tenant.scheduler)
   const cleanupBoard = createRetryableCleanup(tenant.board)
-  const cleanupBridge = createRetryableCleanup(tenant.bridge)
+  const cleanupBridges = createRetryableCleanup(tenant.bridges)
   const cleanupVite = createRetryableCleanup(async () => { await vite?.close() })
   const cleanupGithub = createRetryableCleanup(async () => { await githubInit })
   const cleanupStorage = createRetryableCleanup(async () => {
@@ -972,10 +988,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       { name: "context subscriptions", run: cleanupSubscriptions },
       { name: "wake scheduler", run: cleanupScheduler },
       { name: "board producer and watcher", run: cleanupBoard },
-      {
-        name: "Codex app-server bridge",
-        run: cleanupBridge,
-      },
+      { name: "runtime bridges", run: cleanupBridges },
       {
         name: "Vite",
         requiredForStorage: false,
@@ -1302,6 +1315,29 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       }
       const url = req.url ?? "/"
       if (isApiUrl(url)) {
+        // Validate local Host/Origin/Sec-Fetch BEFORE registeredTenantHealth or routeToTenant so cross-site
+        // requests cannot bypass app.ts's origin check on `/_frizz/<slug>/health` or force lazy tenant activation.
+        const reqPath = (url.split("?", 1)[0] ?? "")
+        const method = req.method ?? "GET"
+        const suffixPath = reqPath.replace(/^\/_frizz(?:\/[^/]+)?(?=\/(?:health|control\/|rpc\/))/u, "/_frizz")
+        const allowMissingOrigin = req.headers.origin === undefined && (
+          (method === "GET" && suffixPath === `${FRIZZ_ROUTE_PREFIX}/health`) ||
+          (method === "POST" && (
+            suffixPath === `${FRIZZ_ROUTE_PREFIX}/control/stop` ||
+            suffixPath === `${FRIZZ_ROUTE_PREFIX}/control/launch` ||
+            suffixPath === `${FRIZZ_ROUTE_PREFIX}/control/remote-setup`
+          )) ||
+          (firstValue(req.headers["sec-fetch-site"]) === "same-origin" && sameOriginVouchHolds({
+            path: suffixPath,
+            vouched: req.headers[VOUCHED_HEADER] !== undefined,
+            rpcCall: req.headers[RPC_CALL_HEADER] !== undefined,
+          }))
+        )
+        if (!isTrustedLocalHttpRequest(req.headers, port, allowMissingOrigin)) {
+          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
+          res.end("Forbidden")
+          return
+        }
         // Before routeToTenant, because routing there is what would open the project. A launcher
         // deciding whether to join this server must not pay — or time out on — an activation.
         const registered = registeredTenantHealth(
@@ -1340,9 +1376,15 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         return
       }
       // A page for a project that does not exist goes to the picker, which is both the answer to
-      // "which projects are there" and the way to open one. The slug rides along so the grid can say
-      // what happened rather than appearing to have swallowed the URL.
-      const missing = unknownProjectPage(url.split("?")[0] ?? "", (slug) => findProjectBySegment(slug) !== undefined)
+      // "which projects are there" and the way to open one. Only redirect on same-origin / direct
+      // navigations so cross-site no-cors fetches cannot probe 302 vs 200 to enumerate private slugs.
+      const fetchMode = firstValue(req.headers["sec-fetch-mode"])
+      const fetchSite = firstValue(req.headers["sec-fetch-site"])
+      const isDirectOrSameOriginNav = (!fetchMode || fetchMode === "navigate")
+        && (!fetchSite || fetchSite === "none" || fetchSite === "same-origin")
+      const missing = isDirectOrSameOriginNav
+        ? unknownProjectPage(url.split("?")[0] ?? "", (slug) => findProjectBySegment(slug) !== undefined)
+        : undefined
       if (missing !== undefined) {
         res.writeHead(302, { location: `/?unknown=${encodeURIComponent(missing)}` })
         res.end()
@@ -1365,9 +1407,8 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         // Its editor route opens whatever file the URL names in the operator's editor, on a plain GET, and
         // Vite's own host check cannot tell who asked: the launcher hands it every request as loopback.
         // So it asks what the `/_frizz` gate asks of a request with no Origin, the browser's word that the
-        // page asking is this board. Until 2026-11-30 any page could open the operator's files with one
-        // `<img src="…/__open-in-editor?file=…">`. Vite's error overlay, its one caller, is the board.
-        if (isViteEditorRequest(url) && firstValue(req.headers["sec-fetch-site"]) !== "same-origin") {
+        // page asking is this board (never a vouched plain-HTTP stamp).
+        if (isViteEditorRequest(url) && (firstValue(req.headers["sec-fetch-site"]) !== "same-origin" || req.headers[VOUCHED_HEADER] !== undefined)) {
           res.writeHead(403, { "content-type": "text/plain; charset=UTF-8", ...DOCUMENT_ISOLATION_HEADERS })
           res.end("Forbidden")
           return
@@ -1375,10 +1416,20 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         vite.middlewares(req, res, () => {
           try {
             const html = readFileSync(join(webRoot, "index.html"), "utf8")
-            void vite!.transformIndexHtml(url, html).then((out) => {
-              res.writeHead(200, { "content-type": "text/html", ...DOCUMENT_ISOLATION_HEADERS })
-              res.end(out)
-            })
+            void vite!.transformIndexHtml(url, html).then(
+              (out) => {
+                if (!res.headersSent) {
+                  res.writeHead(200, { "content-type": "text/html", ...DOCUMENT_ISOLATION_HEADERS })
+                  res.end(out)
+                }
+              },
+              () => {
+                if (!res.headersSent) {
+                  res.writeHead(500, { "content-type": "text/plain; charset=UTF-8" })
+                  res.end("failed to render page")
+                }
+              },
+            )
           } catch {
             res.writeHead(404)
             res.end("web not built")
@@ -1397,6 +1448,10 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     httpServer.headersTimeout = 10000
     httpServer.on("upgrade", dropOnThrow((req, socket, head) => {
       if (!accepting) {
+        socket.destroy()
+        return
+      }
+      if (!isTrustedLocalWebSocketRequest(req, port)) {
         socket.destroy()
         return
       }

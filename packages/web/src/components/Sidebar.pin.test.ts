@@ -25,13 +25,13 @@ const base = {
 
 // Retry (on the stalled rows) is an eager send and wants the app's query client; the harness supplies
 // it exactly as Sidebar.retry.test.ts does.
-function row(extra: Partial<ThreadView>, props: { shelf?: "board" | "console" } = {}) {
+function row(extra: Partial<ThreadView>) {
   const t = { ...base, id: "thread", ...extra } as ThreadView
   return renderToStaticMarkup(
     createElement(
       QueryClientProvider,
       { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-      createElement(TooltipProvider, null, createElement(ThreadRow, { t, ...props })),
+      createElement(TooltipProvider, null, createElement(ThreadRow, { t })),
     ),
   )
 }
@@ -111,19 +111,4 @@ test("a foreign (read-only) row offers no pin verb in either position", () => {
   const html = row({ foreign: true })
   assert.doesNotMatch(html, /data-sidebar-pin=/)
   assert.match(html, /data-expand-thread=/, "the door is still there")
-})
-
-// THE CONSOLE'S "BY STATUS" SHELF is a second pin, and a row shows exactly one of the two: there, its
-// verb reads and writes the Console's pin, and its project board's pin is not offered at all.
-test("on the Console's shelf a row speaks for the Console's pin alone", () => {
-  const CONSOLE = { consolePinnedAt: "2026-10-19T10:00:00.000Z" } as Partial<ThreadView>
-  const consolePinned = row(CONSOLE, { shelf: "console" })
-  assert.match(pinIcon(consolePinned), /aria-label="Unpin thread from All projects"/)
-  assert.match(pinIcon(consolePinned), /data-pin-shelf="console"/)
-
-  const boardPinned = row(PINNED, { shelf: "console" })
-  assert.match(pinIcon(boardPinned), /aria-label="Pin thread to All projects"/)
-
-  // And the board's rows never read the Console's pin.
-  assert.match(pinIcon(row(CONSOLE)), /aria-label="Pin thread"/)
 })

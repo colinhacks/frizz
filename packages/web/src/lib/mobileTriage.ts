@@ -8,6 +8,7 @@ import { displayTitle, needsAction, orderQueue, partitionActive, sectionThreads,
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
+import { settleCompletion } from "./completionPins.ts"
 
 // THE PHONE'S TRIAGE LOOP: open the top row, read, answer or Done, repeat — without the board in
 // between (the approved phone design, 2026-09-30). Done files the thread and opens the next one that
@@ -174,6 +175,35 @@ export async function markDoneAndAdvance(thread: ThreadView, opts: { terminateLi
     return { kind: "failed" }
   } finally {
     if (inFlight.get(slug) === request) inFlight.delete(slug)
+  }
+}
+
+/**
+ * Mark `thread` done from a LIST, where nothing can ask the operator a question: the phone board's swipe
+ * and the command palette. The session-first completion, as the header's check (never the legacy
+ * `markComplete`, which 500s on a session thread with no `.frizz/<slug>.md` and stops no worker: the
+ * palette's "complete" called it until 2026-12-01 and swallowed the error, so it did nothing at all).
+ *
+ * A turn still running, or one cut off, is a decision with a dialog behind it, which a list cannot hold:
+ * the row goes back and a toast hands the decision to the thread.
+ */
+export async function markDoneFromList(thread: ThreadView): Promise<boolean> {
+  markArchived(thread.id) // the same optimism the desktop's check runs on, so the row leaves the Queue at once
+  try {
+    const result = await rpc.completeThread({ slug: thread.id, sessionId: thread.sessionId ?? "", terminateLive: false })
+    if (result.needsConfirmation) {
+      clearArchived(thread.id)
+      showToast(result.hold?.cutOff
+        ? "Cut off mid-turn — open the thread to retry it, or to mark it done anyway"
+        : "Still running — open the thread to finish it", { link: { label: "Open", slug: thread.id } })
+      return false
+    }
+    settleCompletion("Marked as done", thread) // keeps a pin, with "Unpin" on offer (lib/completionPins.ts)
+    return true
+  } catch (error) {
+    clearArchived(thread.id)
+    showToast(error instanceof Error ? error.message.slice(0, 100) : "Could not mark as done")
+    return false
   }
 }
 

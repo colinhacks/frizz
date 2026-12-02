@@ -19,6 +19,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 //     is gone by the time the caller unmounts. `dismiss(then)` runs `then` only after the pop has
 //     landed: an action that itself navigates (Mark as done closes the thread, which REPLACES the
 //     current entry) must replace the thread's entry, not the sheet's, or Back would reopen the thread.
+//     By then the tap is over, so `then` never brings up a field: iOS raises its keyboard only for a focus
+//     made inside the tap (lib/focusInTap.ts). An act that needs typing is a page of the sheet instead.
 //   · NEVER POP AN ENTRY THAT IS NOT OURS. Every `back()` is guarded on the tag still being on top, so a
 //     navigation that already replaced it (the thread closing under the sheet) is not answered with a
 //     second, wrong step back.

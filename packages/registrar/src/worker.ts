@@ -9,7 +9,7 @@ import {
 } from "./claim-handler.ts"
 import { createCloudflareApi } from "./cloudflare.ts"
 import { d1ClaimStore, d1HourlyBudget, dropSpentBudgets, ensureSchema, importFromKv, recountClaims, RegistrarBusy, withClaimLock, type D1Database } from "./claim-db.ts"
-import { FRIZZ_GITHUB_APP_CLIENT_ID, verifyClaim } from "@frizz/shared"
+import { claimLeaseExpired, FRIZZ_GITHUB_APP_CLIENT_ID, isAnonymousClaimName, isKeysOwnAnonymousName, verifyClaim } from "@frizz/shared"
 
 /**
  * The registration Worker for `<name>.frizz.sh`.
@@ -99,6 +99,21 @@ const GITHUB_TIMEOUT_MS = 10_000
 
 /** A real token is far shorter (a `ghu_` token is 40 characters). Keeps an absurd value out of a header. */
 const MAX_GITHUB_TOKEN_LENGTH = 512
+
+const isPlausibleGithubToken = (token: string): boolean => token.length > 0 && token.length <= MAX_GITHUB_TOKEN_LENGTH && /^[A-Za-z0-9_]+$/.test(token)
+
+/** SHA-256 hex digest of a public key, so `GET /claim/<name>` verifies ownership without leaking the raw key. */
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+/** Parse a positive integer env override, failing safely to `fallback` if absent or non-numeric. */
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback
+}
 
 /** A claim is a few hundred bytes. Anything far past that is refused before it is parsed. */
 const MAX_CLAIM_BODY_BYTES = 8_192
@@ -191,6 +206,9 @@ const ANONYMOUS_CLAIMS_PER_HOUR = 10
  */
 const GITHUB_LOOKUPS_PER_HOUR = 10
 
+/** Global hourly ceiling on outbound GitHub `/user` lookups across all networks (blunts IPv6 /48 rotation). */
+const GLOBAL_GITHUB_LOOKUPS_PER_HOUR = 600
+
 /**
  * New names of any kind, across every network, per hour.
  *
@@ -201,12 +219,13 @@ const GITHUB_LOOKUPS_PER_HOUR = 10
  */
 const NEW_NAMES_PER_HOUR = 300
 
-/** The three hourly budgets a claim can spend, counted exactly in D1 (claim-db.ts). */
+/** The hourly budgets a claim can spend, counted exactly in D1 (claim-db.ts). */
 export function claimBudgets(db: D1Database, address: string, env: Pick<RegistrarEnv, "NEW_NAMES_PER_HOUR"> = {}, now: () => number = Date.now) {
   return {
     anonymousBudget: d1HourlyBudget(db, `anonrl:${address}`, ANONYMOUS_CLAIMS_PER_HOUR, now),
     githubBudget: d1HourlyBudget(db, `ghrl:${address}`, GITHUB_LOOKUPS_PER_HOUR, now),
-    newNameBudget: d1HourlyBudget(db, "new-names", env.NEW_NAMES_PER_HOUR ? Number(env.NEW_NAMES_PER_HOUR) : NEW_NAMES_PER_HOUR, now),
+    globalGithubBudget: d1HourlyBudget(db, "ghrl:global", GLOBAL_GITHUB_LOOKUPS_PER_HOUR, now),
+    newNameBudget: d1HourlyBudget(db, "new-names", parsePositiveInt(env.NEW_NAMES_PER_HOUR, NEW_NAMES_PER_HOUR), now),
   }
 }
 
@@ -232,10 +251,11 @@ const MAX_NAMES = 180
 const MAX_NAMES_RELAY = 1_000_000
 
 /**
- * Names one sweep releases. Each release is about seven D1 queries, and a Worker invocation may make a
- * thousand, so this leaves the sweep's own reads room.
+ * Names one sweep releases, and how many are released per D1 lock acquisition so the 30s lock lease
+ * never expires mid-sweep and live claims are not starved behind a full batch.
  */
 const SWEEP_LIMIT = 100
+const SWEEP_BATCH = 10
 
 /**
  * The registry as KV held it until 2026-11-12: one small JSON row per name, plus its indexes. Still how
@@ -332,7 +352,7 @@ function claimDeps(
     zone: env.FRIZZ_ZONE,
     now: () => Date.now(),
     // ON unless explicitly disabled. A gate that defaults off is a gate that ships off by accident.
-    maxNames: env.MAX_NAMES ? Number(env.MAX_NAMES) : env.CLOUD_MODE === "tunnel" ? MAX_NAMES : MAX_NAMES_RELAY,
+    maxNames: parsePositiveInt(env.MAX_NAMES, env.CLOUD_MODE === "tunnel" ? MAX_NAMES : MAX_NAMES_RELAY),
     ...(env.REQUIRE_GITHUB === "0" ? {} : { github, minAccountAgeMs: MIN_GITHUB_ACCOUNT_AGE_MS }),
   }
 }
@@ -361,13 +381,26 @@ export default {
   async scheduled(_event: unknown, env: RegistrarEnv): Promise<void> {
     if (!env.CLAIMS_DB) throw new Error("the registrar has no CLAIMS_DB binding, so it cannot sweep")
     const db = env.CLAIMS_DB
-    const { taken, result, deps } = await underLock({ ...env, CLAIMS_DB: db }, async () => {
-      const deps = claimDeps(env, db)
-      const result = await sweepExpiredClaims(deps, SWEEP_LIMIT)
+    const released: string[] = []
+    const failed: string[] = []
+    let remaining = 0
+    const deps = claimDeps(env, db)
+    // Sweep in small locked batches so the 30s D1 lock lease never expires mid-sweep and concurrent
+    // claims/renewals can interleave cleanly between batches.
+    for (let swept = 0; swept < SWEEP_LIMIT; swept += SWEEP_BATCH) {
+      const batchSize = Math.min(SWEEP_BATCH, SWEEP_LIMIT - swept)
+      const step = await underLock({ ...env, CLAIMS_DB: db }, () => sweepExpiredClaims(deps, batchSize))
+      released.push(...step.released)
+      failed.push(...step.failed)
+      remaining = step.remaining
+      if (step.released.length === 0 || remaining === 0) break
+    }
+    const taken = await underLock({ ...env, CLAIMS_DB: db }, async () => {
       await dropSpentBudgets(db, Date.now())
       // Counted afresh once a day, so the number new claims read can never drift for long.
-      return { taken: await recountClaims(db), result, deps }
+      return recountClaims(db)
     })
+    const result = { released, failed, remaining }
     // The only regular look at how full the namespace is. Nothing else would notice it filling until
     // a claim failed, which is exactly the surprise the ceiling should never be.
     const ceiling = deps.maxNames ?? Infinity
@@ -385,14 +418,18 @@ export default {
 
   async fetch(request: Request, env: RegistrarEnv, ctx?: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url)
-    // Who owns a name, for workers-drift, which holds nothing that can read KV. Public on purpose: a
-    // public key and a date give a visitor nothing to use, and asking takes knowing the name already.
-    const lookup = /^\/claim\/([a-z0-9-]+)$/.exec(url.pathname)
+    // Who owns a name, for workers-drift, which holds nothing that can read KV. Returns a SHA-256 hash
+    // of the owning public key (never the raw key, from which a board's 64 derived random names could be
+    // precomputed) and an hour-rounded renewal timestamp.
+    const lookup = /^\/claim\/([a-z0-9-]{3,63})$/.exec(url.pathname)
     if (lookup) {
       if (request.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } })
       const record = await kvClaimStore(env.CLAIMS).read(lookup[1]!)
       if (!record) return json(404, { error: "not-found" })
-      return json(200, { pubkey: record.pubkey, renewedAt: record.renewedAt })
+      return json(200, {
+        pubkeyHash: await sha256Hex(record.pubkey),
+        renewedAt: Math.floor(record.renewedAt / 3_600_000) * 3_600_000,
+      })
     }
     if (url.pathname !== "/claim") return json(404, { error: "not-found" })
     if (request.method !== "POST") {
@@ -425,25 +462,68 @@ export default {
     // the answer is handed in. Asked inside, a stream of made-up tokens from many networks would have kept
     // the lock busy with GitHub's round trips, and renewals behind it would have been told the registrar
     // was busy.
-    const verdict = await verifyClaim(body, Date.now())
+    const now = Date.now()
+    const verdict = await verifyClaim(body, now)
     if (!verdict.ok) {
       const refused = reject(verdict.reason)
       return json(refused.status, refused.body)
+    }
+
+    // Read-only D1 pre-flight BEFORE acquiring the global write lock: an unauthenticated caller sending
+    // validly signed tokenless custom claims (or non-derived anonymous names) must be rejected here without
+    // starving the single D1 lock row or burning D1 write quota.
+    await ensureSchema(db)
+    const token = verdict.payload.github
+    const imported = (await db.prepare("SELECT value FROM meta WHERE key = 'kv-imported'").first<{ value: string }>()) !== null
+    if (imported && token === undefined) {
+      const { name, pubkey } = verdict.payload
+      const rowRaw = (await db.prepare("SELECT record FROM claims WHERE name = ?1").bind(name).first<{ record: string }>())?.record
+      let existing: ClaimRecord | null = null
+      if (rowRaw) {
+        try { existing = JSON.parse(rowRaw) as ClaimRecord } catch {}
+      }
+      const anonymous = isAnonymousClaimName(name) && existing?.githubId === undefined
+      if (!anonymous && env.REQUIRE_GITHUB !== "0") {
+        if (!existing) {
+          const refused = reject("github-required")
+          return json(refused.status, refused.body)
+        }
+        if (existing.pubkey !== pubkey) {
+          const refused = existing.githubId === undefined && !claimLeaseExpired(existing.renewedAt, now)
+            ? reject("name-taken", 409)
+            : reject("github-required")
+          return json(refused.status, refused.body)
+        }
+      } else if (anonymous) {
+        const retiredHolder = existing ? null : (await db.prepare("SELECT pubkey FROM retired WHERE name = ?1").bind(name).first<{ pubkey: string }>())?.pubkey ?? null
+        const holder = existing?.pubkey ?? retiredHolder
+        if (holder && holder !== pubkey) {
+          const refused = reject("name-taken", 409)
+          return json(refused.status, refused.body)
+        }
+        if (!holder && !(await isKeysOwnAnonymousName(pubkey, name))) {
+          const refused = reject("bad-version")
+          return json(refused.status, refused.body)
+        }
+      }
     }
 
     // The budget key is the connecting address, which Cloudflare stamps on every request it fronts.
     // Absent (a direct hit on the Worker in a test) the budget still exists under one shared key,
     // because an absent header must never mean an absent limit.
     const address = budgetAddress(request.headers.get("cf-connecting-ip") ?? "unknown")
-    const { githubBudget, ...budgets } = claimBudgets(db, address, env)
+    const { githubBudget, globalGithubBudget, ...budgets } = claimBudgets(db, address, env)
     const ask = githubVerifier()
     let github: GithubVerifier = ask
-    const token = verdict.payload.github
     if (token !== undefined && env.REQUIRE_GITHUB !== "0") {
-      await ensureSchema(db)
+      // Reject syntactically impossible tokens before touching D1 budgets or GitHub.
+      if (!isPlausibleGithubToken(token)) {
+        const refused = reject("github-rejected")
+        return json(refused.status, refused.body)
+      }
       // Spent here rather than when the handler finds it needs GitHub: the lookup happens here. Only a
       // first claim of a custom name, or taking one back, carries a token at all (claimName, src/registrar-client.ts).
-      if (!(await githubBudget())) {
+      if (!(await githubBudget()) || !(await globalGithubBudget())) {
         const refused = reject("too-many-claims", 429)
         return json(refused.status, refused.body)
       }
