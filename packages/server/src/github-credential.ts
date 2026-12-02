@@ -158,7 +158,17 @@ export function writeGithubCredential(credential: StoredGithubCredential): void 
   syncWorkerGhConfig()
 }
 
+function assertNotSandboxShared(): void {
+  if (process.env.FRIZZ_GITHUB_SANDBOX_SHARED === "1") {
+    throw new GithubCredentialError(
+      "This sandbox shares the real board's GitHub sign-in — sign in or out from the real board instead.",
+      "sandbox-shared",
+    )
+  }
+}
+
 export function clearGithubCredential(): void {
+  assertNotSandboxShared()
   rmSync(githubCredentialPath(), { force: true })
   memo = { credential: null, problem: undefined }
   syncWorkerGhConfig()
@@ -407,6 +417,7 @@ export function githubSignInState(): SignInState {
 /** Ask GitHub for a device code, then poll for the token in the background. A second start replaces
  *  the first. Resolves with the code to show; the sign-in itself lands through githubSignInState(). */
 export async function startGithubSignIn(deps: TokenDeps & { clientId?: string; sleep?: (ms: number) => Promise<void> } = {}): Promise<GithubDeviceSignIn> {
+  assertNotSandboxShared()
   const clientId = deps.clientId ?? githubAppClientId()
   if (!clientId) throw new Error("Frizz's GitHub App is not registered yet, so there is nothing to sign in to.")
   const now = deps.now ?? Date.now
@@ -472,6 +483,7 @@ export function cancelGithubSignIn(): void {
 
 /** Store a pasted token (the stopgap), after checking GitHub accepts it. Returns the account login. */
 export async function saveGithubToken(token: string, deps: TokenDeps = {}): Promise<string | null> {
+  assertNotSandboxShared()
   const trimmed = token.trim()
   if (!trimmed) throw new Error("The token is empty.")
   const login = await fetchLogin(trimmed, deps)
@@ -646,5 +658,6 @@ export async function runFrizzGh(
     token = null
   }
   ensureDir(frizzGhConfigDir())
-  return await pexec("gh", args, { cwd: opts.cwd, timeout: opts.timeout, maxBuffer: opts.maxBuffer, env: frizzGhEnv(token) })
+  const ghBin = findOnPath("gh") ?? "gh"
+  return await pexec(ghBin, args, { cwd: opts.cwd ?? homedir(), timeout: opts.timeout, maxBuffer: opts.maxBuffer, env: frizzGhEnv(token) })
 }

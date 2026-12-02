@@ -45,13 +45,31 @@ function quoteTextOf(button: HTMLElement): string | null {
   return quote ? quote.innerText.trim() : null
 }
 
+function codeTextOf(button: HTMLElement): string | undefined {
+  const code = codeOf(button)
+  if (!code) return undefined
+  // Genuine `language-ansi` fences intentionally wrap SGR escape sequences in `.ansi-esc` so the Copy
+  // button copies the raw ANSI source (ansiFence.e2e.test.ts). Everywhere else, strip `.ansi-esc`
+  // too, and ALWAYS strip `.ansi-hidden` / `[hidden]` so invisible text can never be pastejacked.
+  const isAnsi = code.classList.contains("language-ansi")
+  const skipSelector = isAnsi ? ".ansi-hidden, [hidden]" : ".ansi-esc, .ansi-hidden, [hidden]"
+  const raw = code.querySelector(skipSelector)
+    ? (() => {
+        const clone = code.cloneNode(true) as HTMLElement
+        for (const el of Array.from(clone.querySelectorAll(skipSelector))) el.remove()
+        return clone.textContent ?? ""
+      })()
+    : (code.textContent ?? "")
+  return raw.replace(/\n$/, "")
+}
+
 async function copy(button: HTMLElement) {
   const quote = button.classList.contains(QUOTE_COPY_CLASS)
   // `textContent`, so highlight.js's own `<span>`s contribute nothing: what lands on the clipboard is the
   // author's source, byte for byte. The renderer appends exactly one trailing LF (it is what keeps a
   // still-streaming fence's selection behaving); strip it, because a shell command pasted into a terminal
   // with a trailing newline RUNS instead of waiting to be read.
-  const text = quote ? quoteTextOf(button) : codeOf(button)?.textContent?.replace(/\n$/, "")
+  const text = quote ? quoteTextOf(button) : codeTextOf(button)
   if (!text) return
   try {
     await copyTextToClipboard(text)

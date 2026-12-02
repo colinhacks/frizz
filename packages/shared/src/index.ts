@@ -7491,16 +7491,36 @@ const WAKE_MORE = /^- …and (\d+) more not listed — check .+ for the rest$/
 // line and is wrong until it is; dropping what it does not recognize is right in advance. Structural
 // integrity rides on the header's own COUNT instead (below), which is what actually catches a
 // misread — a truncated or padded burst still returns null.
+/** Validate a GitHub wake item URL: must be `https://github.com/<owner>/<repo>/...` for `ref`. */
+export function safeGithubWakeUrl(url: string | undefined, ref: string): string | undefined {
+  if (!url) return undefined
+  const hash = ref.indexOf("#")
+  if (hash <= 0) return undefined
+  const repoPrefix = `/${ref.slice(0, hash).toLowerCase()}/`
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== "https:" || parsed.hostname.toLowerCase() !== "github.com") return undefined
+    if (parsed.username || parsed.password) return undefined
+    if (!parsed.pathname.toLowerCase().startsWith(repoPrefix)) return undefined
+    return url
+  } catch {
+    return undefined
+  }
+}
+
 export function parseGithubWakeSteer(text: string): GithubWakeSteer | null {
   // Absent fields are OMITTED rather than set to undefined, so a parsed steer is deep-equal to the one
   // the formatter was handed — which is what makes the round-trip test a real contract.
-  const item = (label: string, actor: string, bot: boolean, at?: string, url?: string): GithubWakeItem => ({
-    label,
-    actor,
-    bot,
-    ...(at ? { at } : {}),
-    ...(url ? { url } : {}),
-  })
+  const item = (ref: string, label: string, actor: string, bot: boolean, at?: string, url?: string): GithubWakeItem => {
+    const safeUrl = safeGithubWakeUrl(url, ref)
+    return {
+      label,
+      actor,
+      bot,
+      ...(at ? { at } : {}),
+      ...(safeUrl ? { url: safeUrl } : {}),
+    }
+  }
   const lines = text
     .trim()
     .split("\n")
@@ -7511,7 +7531,7 @@ export function parseGithubWakeSteer(text: string): GithubWakeSteer | null {
   // has nothing to render from it, so it never gets a say in whether the card renders at all.
   const single = WAKE_SINGLE.exec(lines[0] ?? "")
   if (single) {
-    return { ref: single[3], omitted: 0, items: [item(single[2], single[4], single[1] === "🤖", single[5], single[6])] }
+    return { ref: single[3], omitted: 0, items: [item(single[3], single[2], single[4], single[1] === "🤖", single[5], single[6])] }
   }
   const head = WAKE_MULTI_HEAD.exec(lines[0] ?? "")
   if (!head) return null
@@ -7525,7 +7545,7 @@ export function parseGithubWakeSteer(text: string): GithubWakeSteer | null {
     }
     const m = WAKE_ITEM.exec(line)
     if (!m) continue // prose below the burst, not an item — see the header-count check below
-    items.push(item(m[2], m[3], m[1] === "🤖", m[4], m[5]))
+    items.push(item(head[3], m[2], m[3], m[1] === "🤖", m[4], m[5]))
   }
   // The header's own count is the authority on how many landed; disagreeing with it means we misread.
   // Now that an unrecognized line is skipped rather than refused, this is the WHOLE integrity check —

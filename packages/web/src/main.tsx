@@ -13,6 +13,7 @@ import { isUnreachableRpcError } from "./api/rpc.ts"
 import { initConsoleFeed } from "./api/consoleFeed.ts"
 import { initTranscriptLive } from "./api/transcript-live.ts"
 import { initSupervisorStatus } from "./api/supervisorStatus.ts"
+import { installSignOutListener } from "./api/signOut.ts"
 import { initFont } from "./lib/font.ts"
 import { initCodeWrap } from "./lib/codeWrap.ts"
 import { initTheme } from "./lib/theme.ts"
@@ -104,6 +105,7 @@ if (!settingsFixture) {
   // The ONE listener for the control-action wake event, so an accepted restart costs one status read
   // rather than one per surface reading the supervisor — see api/supervisorStatus.ts.
   initSupervisorStatus(queryClient)
+  installSignOutListener()
   // The transcripts no surface shows are held to the few most recently seen (lib/transcriptCacheBound.ts).
   boundTranscriptCache(queryClient)
   initFont()

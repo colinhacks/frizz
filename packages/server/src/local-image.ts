@@ -64,15 +64,18 @@ export function resolveLocalImage(rawPath: string | undefined, range?: string | 
 
   let real: string
   try {
-    real = realpathSync(rawPath)
+    real = (realpathSync.native ?? realpathSync)(rawPath)
   } catch {
     if (!restore?.(rawPath)) return { status: 404 }
     try {
-      real = realpathSync(rawPath)
+      real = (realpathSync.native ?? realpathSync)(rawPath)
     } catch {
       return { status: 404 }
     }
   }
+  // Both the requested path AND the resolved target must carry an allowed image/video extension,
+  // preventing a symlink named `x.png` pointing at an arbitrary non-image file from being served.
+  if (!CONTENT_TYPE[extname(real).toLowerCase()]) return { status: 400 }
 
   let size: number
   try {
@@ -118,6 +121,7 @@ export function localImageHeaders(result: LocalImageFile): Record<string, string
     "content-type": result.contentType,
     "content-length": String(result.end - result.start + 1),
     "accept-ranges": "bytes",
+    "x-content-type-options": "nosniff",
     "cache-control": "private, max-age=60",
     ...(result.status === 206 ? { "content-range": `bytes ${result.start}-${result.end}/${result.size}` } : {}),
   }

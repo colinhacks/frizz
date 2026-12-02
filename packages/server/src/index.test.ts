@@ -109,6 +109,7 @@ test("isViteEditorRequest names Vite's editor route the way its middleware match
   assert.equal(isViteEditorRequest("/__open-in-editor"), true)
   assert.equal(isViteEditorRequest("/__OPEN-IN-EDITOR?file=x"), true, "connect matches without case")
   assert.equal(isViteEditorRequest("/__open-in-editor/x"), true)
+  assert.equal(isViteEditorRequest("/__open-in-editor.png?file=/etc/hosts"), true, "connect treats `.` as a route boundary too")
   assert.equal(isViteEditorRequest("/%5F_open-in-editor?file=x"), false, "connect does not decode")
   assert.equal(isViteEditorRequest("/__open-in-editorial"), false)
   assert.equal(isViteEditorRequest("/project/nub/__open-in-editor"), false)
@@ -118,6 +119,8 @@ test("isViteEditorRequest names Vite's editor route the way its middleware match
 test("foreignAddOffer keeps the launcher's ?add= only on a page the visitor opened themselves", () => {
   const offer = "/?add=%2FUsers%2Fme%2Fcode%2Fapp"
   assert.equal(foreignAddOffer(offer, "none"), undefined, "the launcher's open, a pasted URL, a bookmark")
+  assert.equal(foreignAddOffer("//evil.example/?add=1", "cross-site"), "/", "protocol-relative open redirect collapsed")
+  assert.equal(foreignAddOffer("/\\evil.example/?add=1", "cross-site"), "/", "backslash-relative open redirect collapsed")
   assert.equal(foreignAddOffer(offer, "cross-site"), "/", "a link or redirect from another site")
   assert.equal(foreignAddOffer(offer, "same-site"), "/", "another *.frizz.sh board")
   assert.equal(foreignAddOffer(offer, "same-origin"), "/", "what a LAN board's vouch says, and the board never links it")

@@ -735,7 +735,16 @@ redirect work, respond to a steer, contain live-server instability, or hurry com
 can leave partially applied edits, tests, and owned processes behind, making the state unsound. Send
 changed direction through the message/follow-up path and reconcile conflicting results after it
 returns. Contain an unstable service by restarting only the affected service, never by stopping
-a writer. Only an explicit user instruction naming the interruption permits it.
+a writer.
+
+Those rules protect a WRITER. Stop a sub-agent at once with TaskStop, no message first, when the human
+tells you to in any words ("kill them", "stop the agents", "are you going to kill your sub-agents?"),
+or when the work it was doing is called off and it has only read and reasoned so far. An agent that has
+written nothing leaves nothing half-applied, and asking it to wind down politely only spends the
+human's tokens on work they no longer want (maintainer 2026-12-01, of three agents 17 seconds old that
+were messaged to "stop at a safe point" instead of being stopped). If it may have edited files or
+started a build or a VM, still stop it when the human says so, then check its worktree and processes
+and report what it left behind.
 
 ## Showing the human pictures and video
 

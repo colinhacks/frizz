@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import {
@@ -56,9 +56,10 @@ export async function loadOrCreateClaimIdentity(home = homedir()): Promise<Crypt
     )
   }
   const identity = await generateClaimIdentity()
-  mkdirSync(dirname(path), { recursive: true })
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   // 0600 before anything is written: a world-readable identity is a name anyone on the box can take.
   writeFileSync(path, await exportClaimPrivateKey(identity.privateKey), { mode: 0o600 })
+  try { chmodSync(path, 0o600) } catch { /* Windows */ }
   return identity
 }
 
@@ -69,8 +70,9 @@ export function tunnelTokenPath(home = homedir()): string {
 
 function writeTunnelToken(token: string, home = homedir()): void {
   const path = tunnelTokenPath(home)
-  mkdirSync(dirname(path), { recursive: true })
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   writeFileSync(path, `${token}\n`, { mode: 0o600 })
+  try { chmodSync(path, 0o600) } catch { /* Windows */ }
 }
 
 /**
@@ -96,8 +98,9 @@ export function freshClaims(home = homedir()): Set<string> {
 
 function writeFreshClaims(names: Set<string>, home: string): void {
   const path = freshClaimsPath(home)
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, `${JSON.stringify([...names])}\n`)
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  writeFileSync(path, `${JSON.stringify([...names])}\n`, { mode: 0o600 })
+  try { chmodSync(path, 0o600) } catch { /* Windows */ }
 }
 
 export function rememberFreshClaim(hostname: string, home = homedir()): void {
@@ -224,13 +227,26 @@ export async function claimName(options: ClaimOptions): Promise<ClaimResult> {
   // THE ANSWER IS CHECKED, NOT TRUSTED (src/registrar-client.ts says what a forged one could do): from
   // Frizz's own registrar the hostname must be the name asked for in its zone, and a token is ignored.
   const name = normalizeClaimName(options.name)
-  const official = origin === DEFAULT_REGISTRAR
+  let official = false
+  try {
+    official = new URL(origin).origin === new URL(DEFAULT_REGISTRAR).origin
+  } catch {
+    official = false
+  }
   const hostname = body.hostname
-  if (official ? hostname !== `${name}.${CLAIM_ZONE}` : !hostname.startsWith(`${name}.`) || !/^[a-z0-9.-]+$/.test(hostname)) throw malformed()
+  const validHost =
+    hostname.length <= 253 &&
+    hostname.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  if (official ? hostname !== `${name}.${CLAIM_ZONE}` : !hostname.startsWith(`${name}.`) || !validHost) throw malformed()
+
+  const token =
+    !official && typeof body.token === "string" && body.token && carriesSecretsSafely(origin)
+      ? body.token
+      : undefined
 
   return {
     hostname,
-    ...(!official && typeof body.token === "string" && body.token ? { token: body.token } : {}),
+    ...(token ? { token } : {}),
     leaseExpiresAt: typeof body.leaseExpiresAt === "number" ? body.leaseExpiresAt : 0,
     renewed: body.renewed === true,
   }

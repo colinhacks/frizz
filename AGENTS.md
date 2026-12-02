@@ -316,4 +316,8 @@ then reconcile obsolete or conflicting results after it returns. Mid-turn interr
 partially applied edits, tests, and owned processes behind, making the resulting repository state
 unsound. Isolate or restart only the affected unstable service; never stop a writer to stabilize it.
 If an agent appears hung or continuing would be dangerous, use the interactive question path to ask the
-user. The sole exception is an explicit user instruction that names the interruption.
+user. These rules protect a writer. Stop an agent at once when the user asks in any words ("kill them",
+"stop the agents", "are you going to kill your sub-agents?"), or when its work is called off and it has
+only read and reasoned so far: it leaves nothing half-applied, and winding it down politely only spends
+tokens on unwanted work (maintainer 2026-12-01). One that may have edited files or started processes is
+still stopped when the user says so; then check what it left behind and report it.

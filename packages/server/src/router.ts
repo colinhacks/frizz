@@ -1,6 +1,5 @@
 import { readFileSync, realpathSync, statSync, type Stats } from "node:fs"
-
-import { join, resolve } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
@@ -5564,12 +5563,16 @@ export function createRouter(ctx: AppContext) {
         app: z.string().max(4096).optional(),
       }).strict(),
       output: z.object({ action: z.enum(["opened", "copy"]), path: z.string(), revealed: z.boolean().optional() }),
-      handler: async ({ input }) => openLocalFile(
-        input.path,
-        ctx.getSettings().localFileOpener ?? "system",
-        openRoots(),
-        { forceSystem: input.image === true || input.with === "system", reveal: input.with === "reveal", app: input.app },
-      ),
+      handler: async ({ input }) => {
+        const anotherScreen = pickerOnAnotherScreen()
+        if (anotherScreen) throw new RpcRefusal(anotherScreen)
+        return openLocalFile(
+          input.path,
+          ctx.getSettings().localFileOpener ?? "system",
+          openRoots(),
+          { forceSystem: input.image === true || input.with === "system", reveal: input.with === "reveal", app: input.app },
+        )
+      },
     }),
 
     // The apps the OS says can open a file, for the reader's Open menu, under the same gate as opening
@@ -5581,7 +5584,11 @@ export function createRouter(ctx: AppContext) {
         defaultApp: z.string().nullable(),
         reveal: z.object({ label: z.string(), icon: z.string().optional() }),
       }),
-      handler: async ({ input }) => localFileApps(input.path, openRoots()),
+      handler: async ({ input }) => {
+        const anotherScreen = pickerOnAnotherScreen()
+        if (anotherScreen) throw new RpcRefusal(anotherScreen)
+        return localFileApps(input.path, openRoots())
+      },
     }),
 
     // A local Markdown file's source, for the built-in reader. Same openable-root gate as openLocalFile
@@ -5620,7 +5627,19 @@ export function createRouter(ctx: AppContext) {
         const resolved = input.paths.map((raw) => {
           if (!memo.has(raw)) {
             const path = resolveOpenableFile(raw, ctx.project.dir, roots)
-            memo.set(raw, path && (!confined || remoteReadablePath(path, dirs)) ? path : null)
+            if (!path) {
+              memo.set(raw, null)
+            } else if (!confined) {
+              memo.set(raw, path)
+            } else {
+              // Check BOTH the pre-realpath expanded path (so symlinks named `.env` are refused) and the canonical target.
+              const trimmed = raw.trim().replace(/:\d+(?::\d+)?$/, "")
+              const expanded = trimmed === "~" ? homedir()
+                : /^~[\/\\]/.test(trimmed) ? join(homedir(), trimmed.slice(2))
+                  : isAbsolute(trimmed) ? trimmed
+                    : resolve(ctx.project.dir, trimmed)
+              memo.set(raw, remoteReadablePath(expanded, dirs) && remoteReadablePath(path, dirs) ? path : null)
+            }
           }
           return { input: raw, path: memo.get(raw) ?? null }
         })
