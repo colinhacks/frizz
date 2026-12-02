@@ -102,7 +102,7 @@ export function WakeDividerLabel({ icon: Icon, children, at, trailing }: { icon?
     // rigid parts outgrow the room is cut at its own edge rather than painted across the rule. `clip`
     // and not `hidden`, which would make the other axis scroll and shave the focus ring off a link.
     // A trailing control ends the label, so `pr-px` keeps its 1px focus ring inside that clip.
-    <span className={`petite-caps flex min-w-0 items-center gap-1 overflow-x-clip break-words text-center text-[12px] text-muted-70 transition-colors group-hover/wake:text-fg${trailing ? " pr-px" : ""}`}>
+    <span className={`petite-caps flex min-w-0 items-center gap-1 overflow-x-clip break-words text-center text-[12px] text-muted-70 transition-colors group-hover/wake:text-fg ${trailing ? "pr-px" : ""}`}>
       {Icon && <Icon aria-hidden="true" size={12} className={WAKE_DIVIDER_GLYPH} />}
       {children}
       <DividerAge at={at} />

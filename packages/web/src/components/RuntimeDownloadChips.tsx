@@ -65,7 +65,7 @@ function MiniRing({ chip }: { chip: RuntimeDownloadChip }) {
   const known = typeof chip.fraction === "number"
   const filled = known ? Math.max(0.04, Math.min(1, chip.fraction!)) : 0.25
   return (
-    <svg aria-hidden="true" viewBox="0 0 12 12" className={`h-3 w-3 shrink-0 -rotate-90${known || chip.state === "stalled" ? "" : " animate-spin"}`}>
+    <svg aria-hidden="true" viewBox="0 0 12 12" className={`h-3 w-3 shrink-0 -rotate-90 ${known || chip.state === "stalled" ? "" : "animate-spin"}`}>
       <circle cx="6" cy="6" r={RADIUS} fill="none" stroke="currentColor" strokeOpacity="0.15" strokeWidth="1.75" />
       <circle
         cx="6"
