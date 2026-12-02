@@ -58,7 +58,7 @@ try {
     await load('github-picker-range', 'rows=8')
     await page.waitForSelector('[data-row-number]')
     await shot('github-picker')
-    const tabs = await page.$$eval('button[aria-pressed]', buttons => buttons.map(el => ({ border: getComputedStyle(el).borderTopWidth, ring: getComputedStyle(el).getPropertyValue('--tw-inset-ring-shadow') })))
+    const tabs = await page.$$eval('[data-segmented-control] [data-segment]', buttons => buttons.map(el => ({ border: getComputedStyle(el).borderTopWidth, ring: getComputedStyle(el).getPropertyValue('--tw-inset-ring-shadow') })))
     assert.equal(tabs.length, 4, 'Both the Issues/PRs and Recent/Reactions segmented groups are present')
     for (const tab of tabs) {
       assert.equal(tab.border, '0px', 'GitHub tabs share the group frame')
@@ -69,7 +69,17 @@ try {
     await page.click('[aria-label="Investigation settings"]')
     await page.waitForSelector('[data-github-prompt-menu] textarea')
     await shot('github-prompt')
-    assert.equal(await page.$eval('[data-github-prompt-menu] textarea', el => getComputedStyle(el.parentElement).borderTopColor), await page.$eval('button[aria-pressed]', el => getComputedStyle(el.parentElement).borderTopColor), 'Triage prompt and tab group share one border tone')
+    // The segmented control draws its frame as an inset ring (ui/SegmentedControl.tsx), so its tone is the
+    // ring's color, resolved through a probe to the same rgb() form a border color reads in.
+    const groupFrame = await page.$eval('[data-segmented-control]', el => {
+      const probe = document.createElement('span')
+      probe.style.color = getComputedStyle(el).getPropertyValue('--tw-inset-ring-color')
+      document.body.append(probe)
+      const color = getComputedStyle(probe).color
+      probe.remove()
+      return color
+    })
+    assert.equal(await page.$eval('[data-github-prompt-menu] textarea', el => getComputedStyle(el.parentElement).borderTopColor), groupFrame, 'Triage prompt and tab group share one border tone')
     await load('first-run')
     await page.waitForSelector('[data-quota-gauge]')
     await shot('first-run')
