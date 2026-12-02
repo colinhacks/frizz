@@ -50,7 +50,8 @@ export function PhoneApprovalBar({ record, siblings, position, onMore, onReply }
         onClick={onMore}
         className="flex min-h-7 min-w-0 items-center gap-2 rounded-md px-1 text-left text-[13px] leading-[18px] outline-none active:bg-hover"
       >
-        <ShieldCheck aria-hidden size={14} strokeWidth={2} className="shrink-0 text-accent" />
+        {/* +0.38px onto the label's cap band (sans 13px, ink-align, dark and light, 2026-12-02). */}
+        <ShieldCheck aria-hidden size={14} strokeWidth={2} className="shrink-0 translate-y-[0.375px] text-accent" />
         {subjectLabel && <span className="shrink-0 text-muted">{subjectLabel}</span>}
         <span className="min-w-0 flex-1 truncate font-mono-keep text-[12.5px] text-fg">{subject}</span>
         {position && position.count > 1 && <span className="shrink-0 tabular-nums text-muted">{position.index} of {position.count}</span>}
@@ -159,7 +160,8 @@ function ApprovalSheetBody({ record, siblings, onDone }: { record: InteractionRe
           away, and "Approve for session" is decided here. */}
       <div data-approval-sheet-request className="min-w-0 px-[18px] pb-4">
         {"message" in record.payload && record.payload.message && (
-          <div className="mb-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[14px] leading-relaxed text-fg/80">{record.payload.message}</div>
+          // One request per mount: the body is keyed on it (PhoneApprovalSheet).
+          <div data-scroll-view="one" className="mb-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[14px] leading-relaxed text-fg/80">{record.payload.message}</div>
         )}
         <ApprovalDetails payload={record.payload as ApprovalPayload} large />
       </div>
