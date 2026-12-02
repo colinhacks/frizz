@@ -1484,9 +1484,10 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
             patchSockets.add(ws)
             patchSocketCount++
           }
-          const stamp = req.headers[CALLER_HEADER]
-          const access = typeof stamp === "string" ? callerAccess(stamp) : "local"
-          if (access !== "local") remoteSockets.set(ws, { stamp: stamp as string, userAgent: req.headers["user-agent"], access })
+          const rawStamp = req.headers[CALLER_HEADER]
+          const stamp = typeof rawStamp === "string" ? rawStamp : Array.isArray(rawStamp) ? "" : undefined
+          const access = stamp !== undefined ? callerAccess(stamp) : "local"
+          if (access !== "local") remoteSockets.set(ws, { stamp: stamp ?? "", userAgent: req.headers["user-agent"], access })
           wss.emit("connection", ws, req)
         })
       } catch {
