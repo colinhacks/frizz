@@ -138,9 +138,11 @@ export function restOf(thread: ThreadView | undefined, running: boolean): { fenc
  *  While the resting card takes the slot, it states the earlier copies it restates (restatedByRestingCard) and
  *  carries the sign-off a title-only re-rest stands on (carriedHandoff), whose fence then draws nothing.
  *
- *  While it does not, nothing at the tail states anything: every earlier fence keeps its card, and the last
- *  message's fence draws in place (FenceCard). Except the title-only re-rest: it is still one wait with the
- *  sign-off above it, so it folds into THAT card instead, and the pair stays one card either way. */
+ *  While it does not, the last message's fence draws in place (FenceCard), and that card states the same
+ *  earlier copies the resting card would have, so they go just the same: a to-do fence pasted back after a
+ *  wake still draws once under a wall-clock snooze (pullfrog on colinhacks/frizz#166). Except the title-only
+ *  re-rest: it is still one wait with the sign-off above it, so it folds into THAT card instead, and the pair
+ *  stays one card either way. */
 export function restingStatement(
   messages: readonly (HumanTurnLike & { text: string; keptSignOff?: "newest" | "earlier" })[],
   cut: number,
@@ -148,8 +150,7 @@ export function restingStatement(
   cardWins: boolean,
 ): { restated: ReadonlySet<number>; handoff: string | undefined } {
   const carried = carriedHandoff(messages, cut, fence)
-  if (!cardWins) return { restated: carried ? new Set([cut]) : NOTHING, handoff: undefined }
+  if (!cardWins) return { restated: carried ? new Set([cut]) : restatedByRestingCard(messages, cut, fence), handoff: undefined }
   const restated = restatedByRestingCard(messages, cut, fence)
   return carried ? { restated: new Set([...restated, carried.index]), handoff: carried.body } : { restated, handoff: undefined }
 }
-const NOTHING: ReadonlySet<number> = new Set()

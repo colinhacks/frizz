@@ -127,15 +127,16 @@ test("the handoff is carried only while the resting card takes the slot", () => 
   assert.deepEqual(hides([...messages.slice(0, 3), say(fence(other))], restingOn(other, snoozed)), { restated: new Set(), handoff: undefined })
 })
 
-test("a snoozed thread keeps a fence the resting card would have restated", () => {
+test("a snoozed thread draws a pasted-back fence once, in place of the resting card", () => {
   // The pullfrog-app shape: the same to-do fence pasted back after a wake. At rest, the resting card states it
-  // and the earlier copy goes; with a wall-clock snooze in the slot, nothing at the tail states it, so it stays.
+  // and the earlier copy goes. With a wall-clock snooze in the slot, the last fence draws in place (FenceCard)
+  // and states the same thing, so the earlier copy goes too: one card either way (pullfrog on #166).
   const messages = [wake("Answers to earlier questions:\n1. `keep-justworks` → Stay on Justworks"), say(`Justworks stays.\n\n${fence(STEPS)}`), { role: "user", text: "Done, from the Tommy contract thread.", peerFrom: "tommy" }, say(fence(STEPS))]
   assert.deepEqual([...hides(messages, restingOn(STEPS)).restated], [1])
-  assert.deepEqual([...hides(messages, restingOn(STEPS, snoozed)).restated], [])
+  assert.deepEqual([...hides(messages, restingOn(STEPS, snoozed)).restated], [1])
   // …and so does any rung above the resting card: a frozen ask on a foreign session, a provider fault.
-  assert.deepEqual([...hides(messages, restingOn(STEPS, { foreign: true, pendingAsk: { questions: [] } })).restated], [])
-  assert.deepEqual([...hides(messages, restingOn(STEPS, { providerFault: { backend: "claude", category: "authentication_required" } })).restated], [])
+  assert.deepEqual([...hides(messages, restingOn(STEPS, { foreign: true, pendingAsk: { questions: [] } })).restated], [1])
+  assert.deepEqual([...hides(messages, restingOn(STEPS, { providerFault: { backend: "claude", category: "authentication_required" } })).restated], [1])
   // The fence the thread rests on is the same either way; only who states it differs.
   assert.deepEqual(restOf(restingOn(STEPS, snoozed), false).fence, restOf(restingOn(STEPS), false).fence)
 })
