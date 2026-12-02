@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import type { AccountBackend, ThreadView } from "@frizz/shared"
 import { hasStandingQuestion, questionAnswerMessage, withAnswersNote } from "@frizz/shared"
@@ -21,14 +21,15 @@ import { backendFollowUps } from "@frizz/shared"
 import { canInterruptAndSend } from "../lib/composerKeyboard.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
-import { PhoneDoneButton } from "./PhoneDoneButton.tsx"
+import { PhoneDoneButton, PhoneSnoozeButton } from "./PhoneDoneButton.tsx"
+import { offersRestSnooze } from "./AwaitingBackgroundCard.tsx"
 import { RecurringPromptControl } from "./RecurringPromptControl.tsx"
 import type { PhoneBarApi } from "./Composer.tsx"
 import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
 import { SendScopeContext } from "../lib/sendScope.tsx"
 import { owesSteps, useStepsAnswer } from "../lib/stepsAnswer.ts"
 import { sendPlaceholder, setSendMode, useSendMode } from "../lib/sendMode.ts"
-import { QueueDismissContext } from "../lib/threadContexts.ts"
+import { QueueDismissContext, RestSnoozeInBarContext } from "../lib/threadContexts.ts"
 import { QueuedRunContext } from "../lib/threadContexts.ts"
 import { useThreadSurfaceBox } from "./ThreadSurface.tsx"
 import { PhoneCommentsLine, useTranscriptComments } from "./TranscriptComments.tsx"
@@ -212,6 +213,20 @@ function LocalThreadComposerBox({
   // beside it would mean "archive the thread", and on a phone the two read as one.
   const stepsOpen = owesSteps(thread)
   const canComplete = thread ? threadLifecycleAvailability(thread).archive && !turnRunning && !stepsOpen : false
+  // THE RESTING CARD'S SNOOZE rides the bar beside Done on a phone (PhoneSnoozeButton), in the resting
+  // row only: once the field opens, the bar is a prompt.
+  const canSnooze = canComplete && thread ? offersRestSnooze(thread) : false
+  // …and the card drops its own button while it does (RestSnoozeInBarContext). Not while a `phoneBarOverride`
+  // ("Answer N questions", an approval) takes the resting row: the bar draws no Snooze then, so the card's
+  // stays. A layout effect, so the card never paints a frame with both. Focusing the field hides the bar's
+  // for as long as the reply is being written, without handing it back to the card.
+  const setSnoozeInBar = useContext(RestSnoozeInBarContext)?.setCarried
+  const barSnooze = phoneBar && canSnooze && !phoneBarOverride
+  useLayoutEffect(() => {
+    if (!setSnoozeInBar || !barSnooze) return
+    setSnoozeInBar(true)
+    return () => setSnoozeInBar(false)
+  }, [setSnoozeInBar, barSnooze])
   // THE GOAL rides the rail on every desktop surface that steers a Frizz-owned session — the same
   // threads the lifecycle verbs in the header serve. The phone reaches it from the header's ⋯ sheet.
   const goal = thread && thread.kind === "session" && thread.foreign !== true ? <RecurringPromptControl thread={thread as ThreadView} /> : undefined
@@ -344,7 +359,14 @@ function LocalThreadComposerBox({
           phone={{
             layout: "bar",
             tools: controls.phoneTools,
-            idlePrimary: canComplete && thread ? (compact) => <PhoneDoneButton thread={thread as ThreadView} compact={compact} /> : undefined,
+            idlePrimary: canComplete && thread
+              ? (compact) => (
+                  <>
+                    {barSnooze && !compact && <PhoneSnoozeButton thread={thread as ThreadView} />}
+                    <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
+                  </>
+                )
+              : undefined,
             override: phoneBarOverride,
             onLongPressSend: canInterrupt ? () => send(true) : undefined,
           }}

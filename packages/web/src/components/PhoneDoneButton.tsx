@@ -1,9 +1,7 @@
 import { useState } from "react"
-import { Check, Loader2 } from "lucide-react"
+import { Check, Hourglass, Loader2 } from "lucide-react"
 import type { CompletionHold, ThreadView } from "@frizz/shared"
-import { rpc } from "../api/rpc.ts"
-import { showToast } from "../store.ts"
-import { leaveFiledThread, markDoneAndAdvance } from "../lib/mobileTriage.ts"
+import { markDoneAndAdvance, snoozeUntilActivityAndAdvance } from "../lib/mobileTriage.ts"
 import { completionHoldCanSnooze } from "../lib/threadLifecycle.ts"
 import { CompletionHoldBody } from "./CompletionHoldBody.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
@@ -37,15 +35,8 @@ export function PhoneDoneButton({ thread, compact }: { thread: ThreadView; compa
   const canSnooze = completionHoldCanSnooze(hold?.hold, thread)
   async function snoozeUntilActivity() {
     setPending(true)
-    try {
-      await rpc.snoozeAwaitingBackground({ slug: thread.id, sessionId: thread.sessionId ?? "" })
-      setHold(null)
-      leaveFiledThread(thread.id)
-      showToast("Snoozed until activity")
-    } catch (error) {
-      showToast(`Couldn’t snooze: ${(error instanceof Error ? error.message : String(error)).slice(0, 80)}`)
-      setPending(false)
-    }
+    if (await snoozeUntilActivityAndAdvance(thread)) setHold(null)
+    else setPending(false)
   }
 
   return (
@@ -108,5 +99,42 @@ export function PhoneDoneButton({ thread, compact }: { thread: ThreadView; compa
         <CompletionHoldBody hold={hold?.hold} phone />
       </Dialog>
     </>
+  )
+}
+
+// The phone thread bar's Snooze: the resting awaiting card's own event-snooze, "until new activity"
+// (AwaitingBackgroundCard), carried by the bar beside Done on a phone instead of by the card. In the card
+// it sat mid-transcript, scrolled away with it, and left the bar under it offering only Done. The bar
+// draws it exactly where the card would (offersRestSnooze), and only in the resting row: once the field
+// opens the bar is a prompt, and its toolbar keeps the one verb.
+//
+// It leaves the thread as Done does, with the same Undo in its toast (lib/mobileTriage
+// snoozeUntilActivityAndAdvance), and as the desktop's Snooze leaves the drawer: both take the thread off
+// the reader's plate. The secondary chrome of the bar's round
+// + (outlined, panel fill), so Done stays the one solid verb in the row.
+export function PhoneSnoozeButton({ thread }: { thread: ThreadView }) {
+  const [pending, setPending] = useState(false)
+  async function snooze() {
+    setPending(true)
+    // Left set on success, as Done's is: the thread is on its way out.
+    if (!(await snoozeUntilActivityAndAdvance(thread))) setPending(false)
+  }
+  return (
+    <button
+      type="button"
+      data-phone-snooze
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => void snooze()}
+      disabled={pending}
+      aria-label="Snooze until new activity"
+      className="flex h-[42px] shrink-0 items-center justify-center gap-1 rounded-full border border-border-strong bg-panel pl-[12px] pr-[15px] text-[15px] font-semibold text-fg active:bg-hover disabled:opacity-45"
+    >
+      {pending
+        ? <Loader2 aria-hidden size={16} className="animate-spin" />
+        // Centered as a box, the hourglass's ink sat 0.31px below the cap band of "Snooze" in sans at 15px
+        // (ink-align, 2026-12-02); 0.02em lifts it onto the band.
+        : <Hourglass aria-hidden size={16} strokeWidth={2.2} className="-translate-y-[0.02em]" />}
+      Snooze
+    </button>
   )
 }
