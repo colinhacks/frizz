@@ -30,7 +30,7 @@ const WAKE = "frizz:supervisor-status-wake"
 const ARMED = "frizz:reload-after-update-restart"
 
 type Page = import("puppeteer").Page
-type Shell = { name: string; url: string; root: string }
+type Shell = { name: string; url: string; root: string; slug?: string }
 type Answer = { state: "ready" | "restarting"; artifactDigest: string }
 type AppStore = typeof import("../store.ts")
 type PageGlobals = {
@@ -60,7 +60,7 @@ function prepare() {
       api,
       projectSlug,
       shells: [
-        { name: "the full-screen thread page", url: `${board}/thread/${slug}`, root: "[data-standalone-thread]" },
+        { name: "the full-screen thread page", url: `${board}/thread/${slug}`, root: "[data-standalone-thread]", slug },
         { name: "the board", url: board, root: "[data-pane-layout]" },
       ],
     }
@@ -140,7 +140,7 @@ async function supervisorFor(page: Page, name: string) {
 }
 
 test("the board and the full-screen thread page both follow a restart: the overlay, inert content, and a reload onto a new build", { skip: !baseUrl, timeout: 240_000 }, async () => {
-  const { shells } = await prepare()
+  const { projectSlug, shells } = await prepare()
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -208,7 +208,11 @@ test("the board and the full-screen thread page both follow a restart: the overl
         .catch((error) => { throw new Error(`${shell.name}: a "ready" naming another build did not reload the tab`, { cause: error }) })
       await loaded()
       assert.equal(reloads(), 1, `${shell.name}: one reload`)
-      assert.equal(page.url(), shell.url, `${shell.name}: reloaded in place`)
+      // The address names the thread by its number and title (lib/threadHandle.ts), so the full-screen
+      // page's URL is read back with the dispatched slug in its place.
+      const { threadNumbers, withThreadSlug } = await import("../../../../scripts/lib/thread-address.mjs")
+      const reloaded = shell.slug ? withThreadSlug(page.url(), shell.slug, (await threadNumbers(baseUrl!, projectSlug, [shell.slug]))[shell.slug]) : page.url()
+      assert.equal(reloaded, shell.url, `${shell.name}: reloaded in place`)
       for (let i = 0; i < 2; i++) await poll()
       assert.deepEqual(await read(), atRest, `${shell.name}: after the reload`)
       assert.equal(reloads(), 1, `${shell.name}: the new page takes the new build as its own and does not reload again`)

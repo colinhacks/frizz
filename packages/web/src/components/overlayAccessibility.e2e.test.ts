@@ -72,7 +72,7 @@ test("Escape unwinds nested subagent drawers without dismissing their session, o
   // The address names the thread by its number and title (lib/threadHandle.ts), read off the board.
   const { threadNumbers, addressNames } = await import("../../../../scripts/lib/thread-address.mjs")
   const board = new URL(baseUrl!)
-  const nestedNumber = (await threadNumbers(board.origin, board.pathname.split("/")[2]))[nestedThreadSlug!]
+  const nestedNumber = (await threadNumbers(board.origin, board.pathname.split("/")[2], [nestedThreadSlug!]))[nestedThreadSlug!]
   const browser = await launchHeadless()
   try {
     const page = await browser.newPage()
@@ -153,6 +153,11 @@ test("dialog portals, nested Select Escape, and thread sheets keep their keyboar
   timeout: 90_000,
 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  // The address names the thread by its number and title (lib/threadHandle.ts); the sheet's path is read
+  // back with the seeded slug in its place, so the assertions below still compare whole paths.
+  const { threadNumbers, withThreadSlug } = await import("../../../../scripts/lib/thread-address.mjs")
+  const boardUrl = new URL(baseUrl!)
+  const threadNumber = (await threadNumbers(boardUrl.origin, boardUrl.pathname.split("/")[2], [threadSlug]))[threadSlug]
   const browser = await launchHeadless()
   const page = await browser.newPage()
   await page.evaluateOnNewDocument(installStoreHandle)
@@ -204,11 +209,12 @@ test("dialog portals, nested Select Escape, and thread sheets keep their keyboar
   // the bare slug, which would race the label assertion.
   async function threadSheet(): Promise<{ label?: string; modal: string | null; path: string }> {
     await page.waitForSelector("[role=dialog] [data-thread-header]")
-    return page.$eval("[role=dialog]", (dialog) => ({
+    const sheet = await page.$eval("[role=dialog]", (dialog) => ({
       label: document.getElementById(dialog.getAttribute("aria-labelledby") ?? "")?.textContent?.trim(),
       modal: dialog.getAttribute("aria-modal"),
       path: `${location.pathname}${location.search}`,
     }))
+    return { ...sheet, path: withThreadSlug(sheet.path, threadSlug, threadNumber) }
   }
 
   try {
