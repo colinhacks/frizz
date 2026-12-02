@@ -836,11 +836,21 @@ a[href] {
    With `pathLength=1` and a dash pattern of `1 1`, an offset of 1 shows none of the stroke, 0 all of it,
    and -1 none again with the pen gone off the far end; the pattern repeats every 2, so -1 and 1 are the
    same frame and the loop has no seam. The write takes 55% of the cycle and the lift the last 32%, so it
-   writes deliberately and clears briskly. It fades in after 150ms, so a fast load never flashes it. */
+   writes deliberately and clears briskly. It waits 250ms before it fades in, so a fast load never
+   shows it (it waited 150ms until 2026-12-01, which let the first frames of the fade through on a
+   reload that landed a beat later). The fade takes 400ms, so a board landing just after the
+   delay catches the mark barely visible, and `.frizz-loader-exit` fades it out from there. */
 .frizz-loader {
   opacity: 0;
-  animation: frizz-loader-in 0.4s ease-out 0.15s forwards;
+  animation: frizz-loader-in 0.4s ease-out 0.25s forwards;
 }
+/* FrizzLoaderExit: the loader fades out over 160ms once what it waited for lands, rather than vanishing
+   under the content arriving in its place. Kept in step with LOADER_EXIT_MS. */
+.frizz-loader-exit { transition: opacity 0.16s ease-out; }
+.frizz-loader-exit[data-frizz-loader-exit="leaving"] { opacity: 0; }
+/* …and its own fade-in stops where it got to, so a board that lands mid-fade never shows the mark brighter
+   on its way out than when it landed. */
+.frizz-loader-exit[data-frizz-loader-exit="leaving"] .frizz-loader { animation-play-state: paused; }
 .frizz-loader path {
   fill: none;
   stroke: var(--frizz-brand);
@@ -881,6 +891,33 @@ a[href] {
 .frizz-list-pane-out { animation: frizz-list-pane-out 110ms ease-out forwards; }
 @media (prefers-reduced-motion: reduce) {
   .frizz-list-pane-in, .frizz-list-pane-out { animation: none; }
+}
+
+/* THE PHONE BOARD'S FIRST ROWS ARRIVE rather than cutting in (MobileBoard `data-board-arriving`, set for
+   a moment after the board's first snapshot lands). Each row fades and rises 6px, 35ms after the one
+   above it and no more than 245ms after the first, so a long list does not trickle in; a section header
+   or an empty list's line fades with them. Opening a tab later is not an arrival, and neither is a row the
+   board adds later (lib/rowMotion.ts owns those). Reduced motion keeps the fade and moves nothing. */
+[data-board-arriving] [data-row-motion] {
+  animation: board-arrive-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(min(var(--row-i, 0), 7) * 35ms);
+}
+[data-board-arriving] [data-mobile-section-header],
+[data-board-arriving] [data-empty-band] {
+  animation: board-arrive-fade 0.32s ease-out backwards;
+}
+/* The empty Queue's aurora arrives with the rows too, crossing the loader's 160ms fade-out instead of cutting
+   in at full strength after it (the empty Pinned and Working tabs' line fades as `[data-empty-band]` above).
+   Not the whole `[data-empty-stage]`: the Projects tab's loader stands on it too, and a mark already on
+   screen must not drop and fade back. Not an aurora MobileBoard drew before the board, when the counts said
+   the Queue was empty (`data-queue-aurora-early`): it is already on screen, and fading it again would flash it. */
+[data-board-arriving] [data-queue-aurora]:not([data-queue-aurora-early]) {
+  animation: board-arrive-fade 0.32s ease-out backwards;
+}
+@keyframes board-arrive-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes board-arrive-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-board-arriving] [data-row-motion] { animation-name: board-arrive-fade; }
 }
 
 /* Radix popover/dropdown/dialog enter animations. Kept subtle — a short fade + tiny rise. */
