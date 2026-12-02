@@ -119,11 +119,16 @@ test("the drawn transcript, the status rung, an earlier page and a thread's ops 
 
   // The status rung (useRuntimeTail, RuntimeStatusSlot): derived and drawn in ChatView, mounted once per surface.
   for (const derive of ["runtimeStatusGapFor(", "<RuntimeStatusLadder"]) assert.deepEqual(filesWith(derive), ["components/ChatView.tsx"])
-  // The ladder is one function in a module of its own (2026-12-02), asked by the slot's model and by the shell,
-  // which carries a sign-off's handoff into the resting card only while that card wins (restingCardWins).
+  // The ladder is one function in a module of its own (2026-12-02), asked by the slot's model and, through
+  // restingCardWins, by every "the resting card states this fence" decision: the shell's `restingShown` and
+  // the fences it restates or carries (lib/restatedFences restOf), and FenceCard's fallback null.
   assert.deepEqual(filesWith("function runtimeStatusRung("), ["components/runtimeStatusRung.ts"])
   assert.deepEqual(filesWith("runtimeStatusRung("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts"])
-  assert.deepEqual(filesWith("restingCardWins("), [SHELL, "components/runtimeStatusRung.ts"])
+  assert.deepEqual(filesWith("restingCardWins("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts", "lib/restatedFences.ts"])
+  // …and nothing in the transcript path decides that by `showsRestingCard`, which says the thread is at rest
+  // on a fence, not that the card takes the slot. It is kept by the card's own verbs (AwaitingBackgroundCard),
+  // the ladder, and restOf, which asks it only for the fence the thread rests on.
+  assert.deepEqual(filesWith("showsRestingCard("), ["components/AwaitingBackgroundCard.tsx", "components/runtimeStatusRung.ts", "lib/restatedFences.ts"])
   const chat = sources.get("components/ChatView.tsx")!
   assert.equal((chat.match(/<RuntimeStatusLadder\b/g) ?? []).length, 1, "the ladder is drawn by the slot alone")
   for (const file of surfaces) assert.equal((sources.get(file)!.match(/<RuntimeStatusSlot\b/g) ?? []).length, 1, `${file} mounts one status slot`)

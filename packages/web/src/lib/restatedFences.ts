@@ -19,7 +19,9 @@
 // Only since the human last came in. Before that, an earlier card answers an earlier message, and a step
 // handed again later is a second attempt, not a copy.
 
-import { awaitingFenceTitle, awaitingSteps, type AwaitingHint } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingSteps, type AwaitingHint, type ThreadView } from "@frizz/shared"
+import { showsRestingCard } from "../components/AwaitingBackgroundCard.tsx"
+import { restingCardWins } from "../components/runtimeStatusRung.ts"
 import { awaitingDefersToQuestions, awaitingProseBlock } from "./awaitingPresentation.ts"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn, type HumanTurnLike } from "./messagePresentation.ts"
@@ -116,19 +118,38 @@ export function carriedHandoff(
   return undefined
 }
 
-/** WHAT THE RESTING CARD STATES, for the shell (ThreadSurface): the earlier messages whose fence draws nothing
- *  because the resting card says it, and the handoff that card opens on. `restingWins` says the resting card
- *  is the rung that takes the slot (components/runtimeStatusRung restingCardWins). The handoff is carried only
- *  then (2026-12-02, pullfrog on colinhacks/frizz#166): a restated fence is a copy of the resting card, but a
- *  carried one is the only copy of its words, so with a snooze, a provider fault or a frozen ask in the slot
- *  instead, the sign-off keeps its own card. */
+/** THE REST THE TRANSCRIPT ENDS ON: the fence the thread rests on (`showsRestingCard`: at rest, on a fence that
+ *  is the worker's last word), and whether the resting card takes the slot to state it (`cardWins`, the
+ *  ladder's own answer, components/runtimeStatusRung restingCardWins).
+ *
+ *  EVERY "the resting card says this" decision reads `cardWins`, never `showsRestingCard`: the last message's
+ *  fence drawing nothing (ThreadSurface `restingShown`), an earlier copy the card restates, a sign-off whose
+ *  words it carries, and FenceCard's fallback null. A thread can be at rest on a fence while a rung above the
+ *  resting card takes the slot (a wall-clock snooze, a provider fault or error, a limit pause, a frozen ask),
+ *  and each of those fences then went with a card nobody drew (pullfrog on colinhacks/frizz#166, 2026-12-02). */
+export function restOf(thread: ThreadView | undefined, running: boolean): { fence: FenceLike | undefined; cardWins: boolean } {
+  return { fence: showsRestingCard(thread) && thread?.lastFence?.kind === "awaiting" ? thread.lastFence : undefined, cardWins: restingCardWins(thread, running) }
+}
+
+/** WHAT THE TRANSCRIPT'S REST HIDES, for the shell (ThreadSurface): the messages whose ```awaiting fence draws
+ *  nothing because another card states it, and the handoff the resting card opens on. `fence` and `cardWins`
+ *  are restOf's.
+ *
+ *  While the resting card takes the slot, it states the earlier copies it restates (restatedByRestingCard) and
+ *  carries the sign-off a title-only re-rest stands on (carriedHandoff), whose fence then draws nothing.
+ *
+ *  While it does not, nothing at the tail states anything: every earlier fence keeps its card, and the last
+ *  message's fence draws in place (FenceCard). Except the title-only re-rest: it is still one wait with the
+ *  sign-off above it, so it folds into THAT card instead, and the pair stays one card either way. */
 export function restingStatement(
   messages: readonly (HumanTurnLike & { text: string; keptSignOff?: "newest" | "earlier" })[],
   cut: number,
-  resting: FenceLike | undefined,
-  restingWins: boolean,
+  fence: FenceLike | undefined,
+  cardWins: boolean,
 ): { restated: ReadonlySet<number>; handoff: string | undefined } {
-  const restated = restatedByRestingCard(messages, cut, resting)
-  const carried = restingWins ? carriedHandoff(messages, cut, resting) : undefined
+  const carried = carriedHandoff(messages, cut, fence)
+  if (!cardWins) return { restated: carried ? new Set([cut]) : NOTHING, handoff: undefined }
+  const restated = restatedByRestingCard(messages, cut, fence)
   return carried ? { restated: new Set([...restated, carried.index]), handoff: carried.body } : { restated, handoff: undefined }
 }
+const NOTHING: ReadonlySet<number> = new Set()

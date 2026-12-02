@@ -125,10 +125,10 @@ import { settledAskView } from "../lib/interactionQuestion.ts"
 // header for why it spans the message width rather than shrink-wrapping each picture.
 import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
 // The resting card (see its module header for the actions each surface hands it).
-import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, showsRestingCard, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
+import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
 import { SnoozeCard } from "./SnoozeCard.tsx"
 import { frozenPendingAsk } from "../lib/operatorBlock.ts"
-import { runtimeStatusRung, type RuntimeStatusRung, type RuntimeStatusState } from "./runtimeStatusRung.ts"
+import { restingCardWins, runtimeStatusRung, type RuntimeStatusRung, type RuntimeStatusState } from "./runtimeStatusRung.ts"
 // Re-exported from their new homes so existing importers (the fixtures) keep one import path while
 // the definitions live where both question producers can reach them.
 export { CARD_BODY, CARD_PRIMARY_BUTTON, CardActions, TranscriptCard } from "./TranscriptCard.tsx"
@@ -2785,13 +2785,14 @@ function laterInstant(a: string | undefined, b: string | undefined): string | un
 // stable only within one coalesced list, while the entry's `messageIndex` still points at the original.
 //
 // `restingCardShown` is the same cut from the other side: when the resting card at the tail states the
-// LAST message's wait (showsRestingCard), that message's fence draws nothing either — the card owns it —
+// LAST message's wait (restingCardWins: the card takes the slot), that message's fence draws nothing either — the card owns it —
 // so a fence-only last message is as empty as a settled one. Its own set rather than one more member of
 // `stale`, because the two differ on one shape: a settled steps fence keeps its card, a stated one does not.
 //
 // `awaitingCut` is the index a fence goes stale BELOW — past every message while the thread is running,
-// else the last assistant message (ChatView's `awaitingCut`). `restated` names the earlier messages whose
-// fence the resting card restates (lib/restatedFences), which it states as surely as the last one's.
+// else the last assistant message (ChatView's `awaitingCut`). `restated` names the messages whose fence another
+// card states (lib/restatedFences restingStatement): the resting card, or, when a rung above it takes the
+// slot, the sign-off a title-only re-rest folds into. Read as the transcript's own `hidesAwaiting` reads it.
 export function rendersNothingIn<T extends { message: ChatMessage; messageIndex: number }>(
   entries: readonly T[],
   awaitingCut: number,
@@ -2802,7 +2803,7 @@ export function rendersNothingIn<T extends { message: ChatMessage; messageIndex:
   const stale = new WeakSet<ChatMessage>()
   const stated = new WeakSet<ChatMessage>()
   if (awaitingCut >= 0) for (const entry of entries) if (entry.messageIndex < awaitingCut && entry.messageIndex !== heldIdx) stale.add(entry.message)
-  if (awaitingCut >= 0 && restingCardShown) for (const entry of entries) if (entry.messageIndex === awaitingCut || restated.has(entry.messageIndex)) stated.add(entry.message)
+  if (awaitingCut >= 0) for (const entry of entries) if ((restingCardShown && entry.messageIndex === awaitingCut) || restated.has(entry.messageIndex)) stated.add(entry.message)
   return (message) => messageRendersNothing(message, stale.has(message), stated.has(message))
 }
 const NONE_RESTATED: ReadonlySet<number> = new Set()
@@ -4553,7 +4554,7 @@ export function ThreadMessage({ m, index, showSendButton }: { m: ChatMessage; in
 // the one the human answers, because answering it settles the row. Undefined for every message at a rest
 // with no registration, which keeps the memo boundary intact.
 // `restingCardShown` — the resting card at the transcript's tail is stating THIS message's ```awaiting
-// fence (showsRestingCard on the owning thread), so the fence block is skipped here exactly as a settled
+// fence (restingCardWins on the owning thread: the card takes the slot), so the fence block is skipped here exactly as a settled
 // one is. It has to be a skip at this level and not a null from FenceCard: the block list is interleaved
 // with explicit spacers, and a card that renders null still spent one — a 14px gap dangling under the
 // prose, above the resting card (maintainer 2026-08-28, with a screenshot of the gap). Only the last
@@ -5364,8 +5365,11 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   // the flag — and it must stay a null rather than a second card, or the tail's card and this one draw
   // the same wait twice. Only the fence the resting card STATES is that wait: a held handoff
   // (ThreadView.heldHandoff) is an earlier fence, drawn above the resting card of the quiet park that
-  // could not take it back, so it gets its own card.
-  if (fenceThread && showsRestingCard(fenceThread) && statesFence(fenceThread.lastFence, body, hints)) return null
+  // could not take it back, so it gets its own card. And only while the resting card TAKES THE SLOT
+  // (runtimeStatusRung restingCardWins, 2026-12-02): under a snooze, a fault or a frozen ask nothing at the
+  // tail states this fence, so it draws here. `running` is false because the answer cannot depend on it: the
+  // resting card needs a thread at `turn-idle`, which is never running.
+  if (fenceThread && restingCardWins(fenceThread, false) && statesFence(fenceThread.lastFence, body, hints)) return null
   return <AwaitingBackgroundCard thread={fenceThread} fence={{ body, hints }} />
 }
 

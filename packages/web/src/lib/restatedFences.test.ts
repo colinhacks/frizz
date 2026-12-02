@@ -1,7 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
-import { carriedHandoff, restatedByRestingCard, restatesFence, restingStatement, type FenceLike } from "./restatedFences.ts"
+import type { ThreadView } from "@frizz/shared"
+import { carriedHandoff, restatedByRestingCard, restatesFence, restingStatement, restOf, type FenceLike } from "./restatedFences.ts"
 
 const fence = (body: string) => `\`\`\`awaiting\n${body}\n\`\`\``
 // The fence the resting card draws, parsed the way the transcript parses a message's.
@@ -101,10 +102,40 @@ test("a new wait between them stops the walk", () => {
   assert.equal(carriedHandoff(messages, 5, parsed(RE_REST)), undefined)
 })
 
+// The thread the transcript is at rest on, its resting fence the re-rest's or the pasted-back copy's.
+const restingOn = (body: string, patch: Record<string, unknown> = {}) =>
+  ({ id: "t", kind: "session", foreign: false, runtime: "turn-idle", awaitingBackground: true, lastFence: { kind: "awaiting", ...parsed(body) }, ...patch }) as unknown as ThreadView
+const snoozed = { snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }
+
+// What the shell hides for the thread at rest, as ThreadSurface asks it.
+const hides = (messages: Parameters<typeof restingStatement>[0], thread: ThreadView) => {
+  const rest = restOf(thread, false)
+  return restingStatement(messages, messages.length - 1, rest.fence, rest.cardWins)
+}
+
 test("the handoff is carried only while the resting card takes the slot", () => {
   const messages = [human("Ship the phone approval bar."), kept(`Opened #160.\n\n${fence(SIGN_OFF)}`), wake("CI passed"), say(fence(RE_REST))]
-  assert.deepEqual(restingStatement(messages, 3, parsed(RE_REST), true), { restated: new Set([1]), handoff: parsed(SIGN_OFF).body })
-  // A snooze, a provider fault or a frozen ask in the slot instead (components/runtimeStatusRung
-  // restingCardWins): no resting card draws, so the sign-off keeps its own card and its words.
-  assert.deepEqual(restingStatement(messages, 3, parsed(RE_REST), false), { restated: new Set(), handoff: undefined })
+  assert.deepEqual(restOf(restingOn(RE_REST), false).cardWins, true)
+  assert.deepEqual(hides(messages, restingOn(RE_REST)), { restated: new Set([1]), handoff: parsed(SIGN_OFF).body })
+  // A snooze in the slot instead (components/runtimeStatusRung restingCardWins): no resting card draws, so
+  // nothing is carried and the sign-off keeps its own card and its words. The re-rest is still the same wait
+  // with nothing new, so it folds into the sign-off's card rather than drawing a second one in place.
+  assert.deepEqual(restOf(restingOn(RE_REST, snoozed), false).cardWins, false)
+  assert.deepEqual(hides(messages, restingOn(RE_REST, snoozed)), { restated: new Set([3]), handoff: undefined })
+  // A re-rest with a different title is a new wait: it draws in place, beside the sign-off's card.
+  const other = RE_REST.replace("waits on Colin's merge", "needs a rebase")
+  assert.deepEqual(hides([...messages.slice(0, 3), say(fence(other))], restingOn(other, snoozed)), { restated: new Set(), handoff: undefined })
+})
+
+test("a snoozed thread keeps a fence the resting card would have restated", () => {
+  // The pullfrog-app shape: the same to-do fence pasted back after a wake. At rest, the resting card states it
+  // and the earlier copy goes; with a wall-clock snooze in the slot, nothing at the tail states it, so it stays.
+  const messages = [wake("Answers to earlier questions:\n1. `keep-justworks` → Stay on Justworks"), say(`Justworks stays.\n\n${fence(STEPS)}`), { role: "user", text: "Done, from the Tommy contract thread.", peerFrom: "tommy" }, say(fence(STEPS))]
+  assert.deepEqual([...hides(messages, restingOn(STEPS)).restated], [1])
+  assert.deepEqual([...hides(messages, restingOn(STEPS, snoozed)).restated], [])
+  // …and so does any rung above the resting card: a frozen ask on a foreign session, a provider fault.
+  assert.deepEqual([...hides(messages, restingOn(STEPS, { foreign: true, pendingAsk: { questions: [] } })).restated], [])
+  assert.deepEqual([...hides(messages, restingOn(STEPS, { providerFault: { backend: "claude", category: "authentication_required" } })).restated], [])
+  // The fence the thread rests on is the same either way; only who states it differs.
+  assert.deepEqual(restOf(restingOn(STEPS, snoozed), false).fence, restOf(restingOn(STEPS), false).fence)
 })

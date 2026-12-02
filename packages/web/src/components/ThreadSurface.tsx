@@ -15,7 +15,7 @@ import { placeQuestions, registeredStandingAt, type QuestionPlacement } from "..
 import { sameItems, shareLists, shareMap, useSameWhileEqual, useShared } from "../lib/sameWhileEqual.ts"
 import { useTranscriptHeldForBoard } from "../lib/restAhead.ts"
 import { queuedRunOf, type QueuedRun } from "../lib/restReply.ts"
-import { restingStatement } from "../lib/restatedFences.ts"
+import { restOf, restingStatement } from "../lib/restatedFences.ts"
 import { useSendNowKey } from "../lib/sendNowKey.ts"
 import { ComposerSendContext, SendScopeContext, useComposerSendHandle, useComposerSendPresent, useSendScope, type SendScope } from "../lib/sendScope.tsx"
 import { settledQuestionPositions, type SettledPlacement } from "../lib/settledQuestions.ts"
@@ -24,8 +24,6 @@ import { stepsDoneReplies, type StepsReply } from "../lib/stepsAnswer.ts"
 import { replaceEqualDeep } from "@tanstack/react-query"
 import { QueueDismissContext, QueuedRunContext, RestSnoozeInBarContext, ThreadSlugContext, type RestSnoozeInBar, type SurfaceExit } from "../lib/threadContexts.ts"
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
-import { showsRestingCard } from "./AwaitingBackgroundCard.tsx"
-import { restingCardWins } from "./runtimeStatusRung.ts"
 import { TranscriptCommentLayer, TranscriptCommentsProvider, useTranscriptCommentsController, type TranscriptComments } from "./TranscriptComments.tsx"
 import { useThreadPageZone } from "./ThreadPageZone.tsx"
 import { RegisteredAnsweringProvider, openQuestionsOf, useArrivedQuestions, useFenceQuestions, useQuestionOwners, useRefusedFences, useClosedQuestionSpecs, useSettledQuestions, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
@@ -313,14 +311,13 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   // A handoff the board is holding the thread in the queue for stays drawn above the quiet park that
   // could not take it back (lib/fenceBlocks heldHandoffIndex); every other fence before the cut settles.
   const heldIdx = useMemo(() => (thread?.heldHandoff ? heldHandoffIndex(messages, awaitingCut) : -1), [thread?.heldHandoff, messages, awaitingCut])
-  const restingShown = showsRestingCard(thread)
-  const restingFence = restingShown && thread?.lastFence?.kind === "awaiting" ? thread.lastFence : undefined
+  // THE RESTING CARD STATES A FENCE ONLY WHILE IT TAKES THE SLOT (lib/restatedFences restOf): the ladder's
+  // own answer, so under a snooze, a fault or a frozen ask every fence keeps a card of its own.
+  const rest = useMemo(() => restOf(thread, running), [thread, running])
+  const restingShown = rest.cardWins
   // One card for one wait: a re-rest on the same title with no words of its own carries the sign-off's body
   // down into the resting card, and the sign-off joins the fences the card restates (lib/restatedFences).
-  // Only while the resting card is the rung that takes the slot (runtimeStatusRung restingCardWins): under a
-  // snooze, a fault or a frozen ask, the words would go with a card nobody draws.
-  const restingWins = restingCardWins(thread, running)
-  const { restated, handoff: restingHandoff } = useMemo(() => restingStatement(messages, awaitingCut, restingFence, restingWins), [messages, awaitingCut, restingFence, restingWins])
+  const { restated, handoff: restingHandoff } = useMemo(() => restingStatement(messages, awaitingCut, rest.fence, rest.cardWins), [messages, awaitingCut, rest.fence, rest.cardWins])
   const doneIdx = useMemo(() => (running ? -1 : restingDoneIndex(messages, lastAgentIdx, lastHumanTurnIndex(messages))), [running, messages, lastAgentIdx])
   const fencesLive = questionFencesLive(thread?.spawnedAt)
   const closedSpecs = useClosedQuestionSpecs(thread)
