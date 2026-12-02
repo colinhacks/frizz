@@ -69,12 +69,18 @@ const VISUAL_PREF_KEYS = new Set([
   "frizz:codeWrap",
 ])
 
+const AUTO_NAV_LEDGER_KEY = "frizz-auto-navigations"
+
 /**
  * Remove all sensitive Frizz client state from localStorage and sessionStorage: cached project icons,
  * seen-icon maps, usage readings, unsent prompt/question drafts, preferences/paths, and session state.
  * Preserves only non-sensitive visual appearance keys (theme, font, code-wrap).
+ *
+ * Automatic eviction (`evictExpiredRemoteSession`) keeps `frizz-auto-navigations` so index.html's
+ * reload loop-breaker still counts repeated 401 redirects; explicit sign-out clears it so an
+ * intentional user click is never blocked by earlier automatic reloads.
  */
-export function clearSensitiveStorage(): void {
+export function clearSensitiveStorage(options?: { preserveAutoNavLedger?: boolean }): void {
   forgetProjectIcons()
   forgetUsage()
   try {
@@ -93,7 +99,11 @@ export function clearSensitiveStorage(): void {
     // Storage unavailable.
   }
   try {
-    if (typeof sessionStorage !== "undefined") sessionStorage.clear()
+    if (typeof sessionStorage !== "undefined") {
+      const ledger = options?.preserveAutoNavLedger ? sessionStorage.getItem(AUTO_NAV_LEDGER_KEY) : null
+      sessionStorage.clear()
+      if (ledger !== null) sessionStorage.setItem(AUTO_NAV_LEDGER_KEY, ledger)
+    }
   } catch {
     // Storage unavailable.
   }
@@ -119,38 +129,33 @@ function broadcastSignOut(): void {
   }
 }
 
-function directReplaceRoot(): void {
-  if (typeof window !== "undefined" && window.location) {
-    window.location.replace("/")
-  }
-}
-
 let evicting = false
 
 /**
  * Evict an expired or revoked remote session automatically when a 401 arrives: wipes client caches
- * and replaces the page with `/` (the supervisor's sign-in gate). No-op on loopback origins.
+ * and replaces the page with `/` (the supervisor's sign-in gate) through `navigate()`. No-op on
+ * loopback origins.
  */
-export function evictExpiredRemoteSession(): void {
+export function evictExpiredRemoteSession(go: typeof navigate = navigate): void {
   if (evicting || typeof window === "undefined" || !window.location) return
   if (isLoopbackUrl(window.location.href)) return
   evicting = true
-  clearSensitiveStorage()
+  clearSensitiveStorage({ preserveAutoNavLedger: true })
   broadcastSignOut()
-  directReplaceRoot()
+  go("/", { replace: true, reason: "remote session expired" })
 }
 
 let listening = false
 
 /** Listen for sign-out broadcasts from sibling tabs so every open tab clears and leaves together. */
-export function installSignOutListener(): void {
+export function installSignOutListener(go: typeof navigate = navigate): void {
   if (listening || typeof window === "undefined") return
   listening = true
   const onSignOut = () => {
     if (evicting) return
     evicting = true
     clearSensitiveStorage()
-    directReplaceRoot()
+    go("/", { replace: true, reason: "signed out in another tab" })
   }
   try {
     if (typeof BroadcastChannel !== "undefined") {
@@ -172,15 +177,11 @@ export function installSignOutListener(): void {
  * "needs a current access link" page any visitor without a session gets. `replace`, so Back cannot
  * return to a board this browser can no longer load.
  *
- * Uses direct `window.location.replace("/")` when no custom navigator is injected, so the auto-nav
- * rate limiter in `index.html` can never block an explicit user sign-out.
+ * Clears `sessionStorage` (including `frizz-auto-navigations`) before calling `navigate()`, so an
+ * explicit user sign-out goes through the navigation gate without being blocked by prior auto-navs.
  */
-export function leaveAfterSignOut(go?: typeof navigate): void {
+export function leaveAfterSignOut(go: typeof navigate = navigate): void {
   clearSensitiveStorage()
   broadcastSignOut()
-  if (go) {
-    go("/", { replace: true, reason: "this device signed out" })
-    return
-  }
-  directReplaceRoot()
+  go("/", { replace: true, reason: "this device signed out" })
 }
