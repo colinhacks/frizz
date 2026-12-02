@@ -165,8 +165,11 @@ test("a project switch sends none of the old project's thread slugs to the new p
       // The precondition: the old project's thread is mounted and talking to its own project.
       const opened = new URL(`${baseUrl}${shape.start}`).searchParams.get("thread")
       await page.waitForSelector(shape.mounted, { timeout: 15_000 })
-      assert.equal(await page.evaluate(() => new URLSearchParams(location.search).get("thread")), opened,
-        `${shape.name}: the thread is open through ?thread= before the switch`)
+      // The address names the thread by its number and title (lib/threadHandle.ts), read off the board.
+      const { threadNumbers, addressNames } = await import("../../../../scripts/lib/thread-address.mjs")
+      const addressed = await page.evaluate(() => new URLSearchParams(location.search).get("thread"))
+      assert.ok(addressNames(addressed, opened!, (await threadNumbers(baseUrl!, a.slug))[opened!]),
+        `${shape.name}: the thread is open through ?thread= before the switch (${addressed})`)
       await page.waitForFunction(() => document.body.innerText.includes("switch-only-a"), { timeout: 15_000 })
         .catch(() => assert.fail(`${shape.name}: ${a.slug}'s board never rendered its threads`))
 

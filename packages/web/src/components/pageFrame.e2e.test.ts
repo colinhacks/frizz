@@ -240,9 +240,14 @@ test("Escape does nothing while the restart overlay blocks, on the full-screen p
   // A thread that keeps WORKING, so nothing it does moves the pane or the drawer on while the test runs.
   const { slug: working } = await api.mutate("dispatch", { prompt: "[script ending=done paras=2 tools=40 toolms=3000] Keep working", backend: "claude", model: "haiku", effort: "low" }) as { slug: string }
   let running = false
+  // The address names the thread by its number and title (lib/threadHandle.ts), so the drawer's address
+  // below is matched on the number.
+  let workingNumber: number | undefined
   for (let i = 0; i < 120 && !running; i++) {
-    const snapshot = await api.query("board") as { threads: { id: string; runtime: string }[] }
-    running = snapshot.threads.find((t) => t.id === working)?.runtime === "running"
+    const snapshot = await api.query("board") as { threads: { id: string; runtime: string; number?: number }[] }
+    const thread = snapshot.threads.find((t) => t.id === working)
+    running = thread?.runtime === "running"
+    workingNumber = thread?.number
     if (!running) await settle(250)
   }
   assert.ok(running, "a scripted thread is working")
@@ -344,7 +349,10 @@ test("Escape does nothing while the restart overlay blocks, on the full-screen p
       const { page, errors, supervisor } = await open(name)
       const listPath = `${new URL(board.url).pathname}/status/archived`
       const drawer = `.frizz-sheet-panel [data-thread-surface="${working}"]`
-      const drawerOpen = () => page.evaluate((selector, path) => ({ drawer: document.querySelector(selector) !== null, path: `${location.pathname}${location.search}` === path }), drawer, `${listPath}?thread=${working}`)
+      const drawerOpen = () => page.evaluate((selector, path, slug, n) => {
+        const t = new URLSearchParams(location.search).get("thread")
+        return { drawer: document.querySelector(selector) !== null, path: location.pathname === path && (t === slug || (n != null && t?.split("-")[0] === String(n))) }
+      }, drawer, listPath, working, workingNumber)
 
       await page.goto(`${baseUrl}${listPath}?thread=${working}`, { waitUntil: "domcontentloaded" })
       await page.waitForSelector(drawer, { visible: true })

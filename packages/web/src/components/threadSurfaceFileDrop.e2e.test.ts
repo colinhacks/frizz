@@ -228,7 +228,11 @@ test("a file dropped anywhere on a thread's pane, drawer or full-screen page att
     await page.click("[data-e2e-thread-link]")
     const linked = `[data-standalone-thread] [data-thread-surface="${working}"]`
     await page.waitForSelector(`${linked} [data-composer-box]`, { timeout: 30_000 })
-    assert.equal(new URL(page.url()).pathname, `/project/${projectSlug}/thread/${working}`, "the linked thread, full screen, at its own path")
+    // The address names the thread by its number and title (lib/threadHandle.ts), read off the board.
+    const { threadNumbers, addressNames } = await import("../../../../scripts/lib/thread-address.mjs")
+    const linkedPath = new URL(page.url()).pathname
+    assert.ok(linkedPath.startsWith(`/project/${projectSlug}/thread/`), `the linked thread, full screen, at its own path: ${linkedPath}`)
+    assert.ok(addressNames(linkedPath.split("/").pop(), working, (await threadNumbers(baseUrl!, projectSlug))[working]), `the linked thread, full screen, at its own path: ${linkedPath}`)
     assert.equal(await page.$(".frizz-sheet-panel"), null, "in the pane, not a drawer")
     await waitForChips(linked, 2)
     await dropAt(await point(`${linked} [data-drawer-transcript-scroll]`, (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 3 })), linked, onDrawerOverFull)

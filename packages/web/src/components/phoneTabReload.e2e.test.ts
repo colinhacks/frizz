@@ -15,10 +15,9 @@ const url = process.env.FRIZZ_PHONE_TAB_RELOAD_E2E_URL
 // old slug link still opens it (lib/threadHandle.ts). Both seeded threads share a title, so each is told
 // apart by its number, read off the board.
 async function threadNumbers(boardUrl: string): Promise<Record<string, number | undefined>> {
-  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
-  const project = new URL(boardUrl).pathname.split("/")[2]
-  const board = await createRpcClient(boardUrl, project).query("board") as { threads: { id: string; number?: number }[] }
-  return Object.fromEntries(board.threads.map(t => [t.id, t.number]))
+  const { threadNumbers: numbersOf } = await import("../../../../scripts/lib/thread-address.mjs")
+  const board = new URL(boardUrl)
+  return numbersOf(board.origin, board.pathname.split("/")[2])
 }
 
 test("the phone board keeps its open tab across a reload, under a thread too", { skip: !url, timeout: 120_000 }, async () => {

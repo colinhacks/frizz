@@ -69,6 +69,10 @@ test("Escape unwinds nested subagent drawers without dismissing their session, o
   timeout: 90_000,
 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  // The address names the thread by its number and title (lib/threadHandle.ts), read off the board.
+  const { threadNumbers, addressNames } = await import("../../../../scripts/lib/thread-address.mjs")
+  const board = new URL(baseUrl!)
+  const nestedNumber = (await threadNumbers(board.origin, board.pathname.split("/")[2]))[nestedThreadSlug!]
   const browser = await launchHeadless()
   try {
     const page = await browser.newPage()
@@ -105,7 +109,7 @@ test("Escape unwinds nested subagent drawers without dismissing their session, o
         await drawerCount(0)
         await page.waitForFunction(() => !document.querySelector(".frizz-sheet-panel"))
         assert.ok(await page.$(`[data-pane-thread] [data-thread-surface="${nestedThreadSlug}"]`), "Escape left the pane's thread open")
-        assert.equal(new URL(page.url()).searchParams.get("thread"), nestedThreadSlug)
+        assert.ok(addressNames(new URL(page.url()).searchParams.get("thread"), nestedThreadSlug!, nestedNumber), page.url())
       }
       // THE SHEET: on a desktop over a status list, on the phone over its board.
       const sheetRoute = desktop ? `${baseUrl}/status/active` : baseUrl
@@ -129,7 +133,7 @@ test("Escape unwinds nested subagent drawers without dismissing their session, o
       })
       assert.deepEqual(await drawers(), [{ kind: "thread", closing: false }], "one Escape leaves the session drawer open")
       assert.ok(await page.$('[role="dialog"]'))
-      assert.equal(new URL(page.url()).searchParams.get("thread"), nestedThreadSlug)
+      assert.ok(addressNames(new URL(page.url()).searchParams.get("thread"), nestedThreadSlug!, nestedNumber), page.url())
       if (process.env.FRIZZ_OVERLAY_E2E_SHOTS) {
         await page.screenshot({ path: `${process.env.FRIZZ_OVERLAY_E2E_SHOTS}/escape-${width}-${font}.png` })
       }
