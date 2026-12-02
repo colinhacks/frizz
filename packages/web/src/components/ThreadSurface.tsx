@@ -22,7 +22,7 @@ import { settledQuestionPositions, type SettledPlacement } from "../lib/settledQ
 import { latestSignOffs, restingDoneIndex, stretchSignOffs } from "../lib/signOffs.ts"
 import { stepsDoneReplies, type StepsReply } from "../lib/stepsAnswer.ts"
 import { replaceEqualDeep } from "@tanstack/react-query"
-import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, type SurfaceExit } from "../lib/threadContexts.ts"
+import { QueueDismissContext, QueuedRunContext, RestSnoozeInBarContext, ThreadSlugContext, type RestSnoozeInBar, type SurfaceExit } from "../lib/threadContexts.ts"
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
 import { showsRestingCard } from "./AwaitingBackgroundCard.tsx"
 import { TranscriptCommentLayer, TranscriptCommentsProvider, useTranscriptCommentsController, type TranscriptComments } from "./TranscriptComments.tsx"
@@ -395,6 +395,9 @@ export function ThreadSurface({
   // The comment layer reads the surface's own element: the selection it takes a comment on, and the
   // passages it paints, are this surface's and no other's.
   const [element, setElement] = useState<HTMLDivElement | null>(null)
+  // Set by the phone bar while it carries the resting card's Snooze (RestSnoozeInBarContext).
+  const [snoozeInBar, setSnoozeInBar] = useState(false)
+  const restSnooze = useMemo<RestSnoozeInBar>(() => ({ carried: snoozeInBar, setCarried: setSnoozeInBar }), [snoozeInBar])
   const forwarded = root.ref
   const ref = useCallback((node: HTMLDivElement | null) => {
     setElement(node)
@@ -417,6 +420,7 @@ export function ThreadSurface({
           <RegisteredAnsweringProvider thread={surface.transcript.thread}>
             <ThreadTranscriptContext.Provider value={surface.transcript}>
               <QueuedRunContext.Provider value={surface.queuedRun}>
+                <RestSnoozeInBarContext.Provider value={restSnooze}>
                 <ThreadSurfaceBoxContext.Provider value={surface.box}>
                   <TranscriptCommentsProvider value={surface.comments}>
                     <QuestionNavProvider value={surface.questionNav}>
@@ -427,6 +431,7 @@ export function ThreadSurface({
                     </QuestionNavProvider>
                   </TranscriptCommentsProvider>
                 </ThreadSurfaceBoxContext.Provider>
+                </RestSnoozeInBarContext.Provider>
               </QueuedRunContext.Provider>
             </ThreadTranscriptContext.Provider>
           </RegisteredAnsweringProvider>

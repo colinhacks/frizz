@@ -31,6 +31,17 @@ export interface SurfaceExit {
 // is no queue to scroll — there the fence buttons behave as before (archive/snooze, no scroll).
 export const QueueDismissContext = createContext<SurfaceExit | null>(null)
 
+// WHETHER THE PHONE'S BOTTOM BAR CARRIES THE RESTING CARD'S SNOOZE right now (PhoneSnoozeButton). The bar
+// says so (ThreadComposerBox) and the card reads it (AwaitingBackgroundCard), so the card drops its own
+// button exactly while the bar has one: never both, and never neither. A test for "the phone page" alone
+// left neither where the bar is not the ordinary prompt box: a read-and-answer session's, or one replaced by
+// "Answer N questions" (pullfrog on colinhacks/frizz#162). Null outside a surface, where the card keeps it.
+export interface RestSnoozeInBar {
+  carried: boolean
+  setCarried: (carried: boolean) => void
+}
+export const RestSnoozeInBarContext = createContext<RestSnoozeInBar | null>(null)
+
 // The surface's queued tail, as the one Send now under it reads it (lib/restReply queuedRunOf). Its own
 // context, with a value that changes only when the counts do, so the control does not re-render on
 // every message the transcript's context carries. Null outside a surface.
