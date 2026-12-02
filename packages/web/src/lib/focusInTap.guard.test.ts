@@ -75,7 +75,6 @@ const NOT_A_FIELD: Record<string, { focuses: number; why: string }> = {
   "components/ContextMeter.tsx": { focuses: 1, why: "Enter on the dial moves focus to a button in its panel" },
   "components/FileViewerPanel.tsx": { focuses: 1, why: "⌘I, a desktop key, puts the caret after the new reference" },
   "components/InteractionCards.tsx": { focuses: 2, why: "a question card takes focus as a card, not as a field" },
-  "components/NewThreadModal.tsx": { focuses: 1, why: "focus goes back to the button that opened the modal" },
   "components/ProjectGrid.tsx": { focuses: 1, why: "Alt+arrow moves a tile, and focus follows it" },
   "components/ProjectRail.tsx": { focuses: 1, why: "Alt+arrow moves a square, and focus follows it" },
   "components/QueueOpsSummary.tsx": { focuses: 1, why: "Enter on a count moves focus to a button in its panel" },
