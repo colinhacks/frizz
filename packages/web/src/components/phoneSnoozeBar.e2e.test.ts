@@ -7,24 +7,32 @@ import test from "node:test"
 //   FRIZZ_PHONE_SNOOZE_BAR_E2E_URL=http://127.0.0.1:5287 nub --test src/components/phoneSnoozeBar.e2e.test.ts
 const baseUrl = process.env.FRIZZ_PHONE_SNOOZE_BAR_E2E_URL
 
-// THE RESTING CARD'S SNOOZE, ON A PHONE (PhoneSnoozeButton): the bottom bar carries it beside Done and
-// the card carries none, as the done card carries no Mark as done there. Pinned in a real browser against
+// THE RESTING CARD'S SNOOZE, ON A PHONE (PhoneSnoozeButton): the bottom bar carries it IN PLACE OF Done
+// (phoneRestVerb: one verb per rest, never both) and the card carries none, as the done card carries no Mark as done there. Pinned in a real browser against
 // the real thread view (awaiting-bg-fixture.html?phone=1), its own bottom bar included; only the RPC
 // answers are stubbed, in the fixture:
 //
-//   1. On a phone the bar reads [+] [Reply…] [Snooze] [Done], fits a 360px screen, and the card has no
-//      Snooze. Tapping it sends the card's own event-snooze for this thread's session.
-//   2. The Snooze is the resting row's alone: focusing the field turns the bar into a prompt without it.
+//   1. On a phone the bar reads [+] [Reply…] [Snooze], with no Done, fits a 360px screen, and the card has
+//      no Snooze. Tapping it sends the card's own event-snooze for this thread's session.
+//   2. The Snooze is the resting row's alone: focusing the field turns the bar into a prompt without it,
+//      and without a Done.
 //   3. It is offered exactly where the card would offer it: not on a worker's own `watching` park (the
-//      card states that park instead), not on a steps rest, and wherever the desktop prompt box draws (a
-//      desktop, or /full at a phone's width) the card keeps its button.
+//      card states that park instead, and the bar's verb is Done), not on a thread already snoozed on the
+//      clock (Done there too), not on a steps rest, and wherever the
+//      desktop prompt box draws (a desktop, or /full at a phone's width) the card keeps its button.
 //      The card drops its button only while the bar carries one, so a read-and-answer session's phone,
 //      whose prompt box has no bar verbs, keeps the card's (pullfrog on colinhacks/frizz#162).
 //   4. The ⋯ sheet's Snooze offers "Until activity" under the clock times, as the desktop's menu does, and a
 //      thread parked that way reads as parked there, with the Wake now that clears it. Where nothing can
 //      wake the thread, the row is absent.
+//   5. The ⋯ sheet carries Mark as done for a rest whose bar shows Snooze in its place, and not for one
+//      whose bar shows Done.
 
 type Sent = { rpc: string; body: { slug?: string; sessionId?: string } }
+
+// The Snooze's fill, read in section 1 and compared with Done's on the `watching` rest in section 3: the
+// one verb wears Done's solid chrome, not the outlined pill it had beside Done.
+let snoozeFill = ""
 
 test("a phone snoozes a resting thread from its bottom bar", {
   skip: !baseUrl,
@@ -72,19 +80,20 @@ test("a phone snoozes a resting thread from its bottom bar", {
       const row = await page.evaluate(() => {
         const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
         const snooze = box("[data-phone-snooze]")
-        const done = box("[data-phone-done]")
         const field = box("[data-phone-composer] textarea")
         return {
-          order: snooze.left > field.right && done.left > snooze.right,
-          sameRow: Math.abs(snooze.top - done.top) < 1,
+          order: snooze.left > field.right,
+          done: document.querySelector("[data-phone-done]") !== null,
           height: snooze.height,
+          bg: getComputedStyle(document.querySelector("[data-phone-snooze]")!).backgroundColor,
           field: field.width,
           overflow: document.documentElement.scrollWidth - innerWidth,
         }
       })
-      assert.ok(row.order, `at ${width}px the Snooze sits between the reply field and Done`)
-      assert.ok(row.sameRow, `at ${width}px the Snooze and Done share one row`)
+      assert.ok(row.order, `at ${width}px the Snooze sits after the reply field`)
+      assert.equal(row.done, false, `at ${width}px the bar draws no Done beside it`)
       assert.equal(row.height, 42, "the Snooze is the bar's 42px, Done's height")
+      snoozeFill = row.bg
       assert.ok(row.field >= 60, `at ${width}px the reply field keeps room to read (${row.field}px)`)
       assert.equal(row.overflow, 0, `at ${width}px nothing runs past the screen`)
     }
@@ -93,7 +102,7 @@ test("a phone snoozes a resting thread from its bottom bar", {
     const snoozed = (await sent()).find((s) => s.rpc === "snoozeAwaitingBackground")!
     assert.equal(snoozed.body.slug, "awaiting-bg-demo", "the bar snoozes this thread")
     assert.equal(snoozed.body.sessionId, "aaaaaaaa-bbbb-cccc-dddd-000000000001", "bound to the rest's session, as the card's button is")
-    // A mis-tap beside Done is undone from the toast, as Done is: Undo is Wake now for this thread.
+    // A mis-tap is undone from the toast, as Done's is: Undo is Wake now for this thread.
     await page.waitForSelector("[data-toast-action]")
     await page.tap("[data-toast-action]")
     await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "setThreadSnooze"))
@@ -107,16 +116,24 @@ test("a phone snoozes a resting thread from its bottom bar", {
     await page.waitForSelector("[data-phone-snooze]")
     await page.focus("[data-phone-composer] textarea")
     await page.waitForSelector("[data-phone-composer-open]")
-    assert.equal(await present("[data-phone-snooze]"), false, "the open field's toolbar keeps the one verb")
-    assert.equal(await present("[data-phone-done]"), true, "and that verb is still Done")
+    assert.equal(await present("[data-phone-snooze]"), false, "the open field's toolbar is a prompt")
+    assert.equal(await present("[data-phone-done]"), false, "and it does not bring Done back")
 
     // ---- 3. offered exactly where the card would offer it ----
     await open("watching=1&phone=1")
     await page.waitForSelector("[data-awaiting-parked]")
     assert.equal(await present("[data-phone-snooze]"), false, "a worker's own park is not offered again")
+    assert.equal(await present("[data-phone-done]"), true, "so its bar's verb is Done")
+    const doneFill = await page.$eval("[data-phone-done]", (b) => getComputedStyle(b).backgroundColor)
+    assert.equal(snoozeFill, doneFill, "and the Snooze, where it is the verb, wears Done's solid fill")
+    // A thread already snoozed on the clock is parked: no second Snooze to swap that time away, so Done.
+    await open("watch=one&phone=1&until=1", "[data-mobile-thread-more]")
+    await page.waitForSelector("[data-phone-done]")
+    assert.equal(await present("[data-phone-snooze]"), false, "a clock-snoozed thread offers no bar Snooze")
     await open("steps=1&phone=1")
     await page.waitForSelector("[data-awaiting-steps]")
     assert.equal(await present("[data-phone-snooze]"), false, "a steps rest waits on the reader, so it offers no snooze")
+    assert.equal(await present("[data-phone-done]"), false, "nor a Done beside its to-do list")
     await page.setViewport({ width: 900, height: 800, deviceScaleFactor: 1 })
     await open("watch=one")
     await page.waitForSelector("[data-awaiting-snooze]")
@@ -163,6 +180,19 @@ test("a phone snoozes a resting thread from its bottom bar", {
     const woke = (await sent()).find((s) => s.rpc === "setThreadSnooze")! as unknown as { body: { slug: string; until: string | null } }
     assert.equal(woke.body.slug, "awaiting-bg-demo", "Wake now wakes this thread")
     assert.equal(woke.body.until, null, "with the null instant that clears either park")
+
+    // ---- 5. Done moves to the ⋯ sheet where the bar shows Snooze in its place ----
+    const sheetDone = () => page.$$eval("[data-thread-actions-list] button", (bs) => bs.some((b) => b.getAttribute("aria-label") === "Mark as done"))
+    // Wake now above is still moving the page (it reopens the thread), so leave it before the next load.
+    await page.goto("about:blank")
+    await open("watch=one&phone=1")
+    await page.tap("[data-mobile-thread-more]")
+    await page.waitForSelector("[data-thread-actions-list]")
+    assert.equal(await sheetDone(), true, "a snoozing rest's sheet carries Mark as done")
+    await open("watching=1&phone=1", "[data-awaiting-parked]")
+    await page.tap("[data-mobile-thread-more]")
+    await page.waitForSelector("[data-thread-actions-list]")
+    assert.equal(await sheetDone(), false, "a rest whose bar shows Done does not repeat it in the sheet")
 
     assert.deepEqual(errors, [], "no page errors")
   } finally {
