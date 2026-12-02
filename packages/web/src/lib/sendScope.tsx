@@ -57,6 +57,12 @@ export class ComposerSendHandle {
 
 export interface SendScope {
   composer: ComposerSendHandle
+  /** The prompt box's send for the to-do list (AwaitingSteps), registered on EVERY surface, the phone bar's
+   *  included. On the desktop it is the same send as `composer`; the phone bar registers it alone, since
+   *  its cards' answers keep their own sheet. So a tick report and the words in the box always leave as
+   *  one reply, through the one function that builds it (ThreadComposerBox `send`): until 2026-12-02 the
+   *  list's Send on a phone built a reply of its own and left the bar's words and attachment behind. */
+  reply: ComposerSendHandle
   /** How many fenced question blocks carry an answer. */
   fencedCount: number
   takeFenced: () => FencedTake | null
@@ -79,7 +85,8 @@ export function useComposerSendHandle(): ComposerSendHandle {
 
 export function useSendScope(composer: ComposerSendHandle, fenced: { stagedCount: number; takeAnswers: () => FencedTake | null }): SendScope {
   const { stagedCount, takeAnswers } = fenced
-  return useMemo(() => ({ composer, fencedCount: stagedCount, takeFenced: takeAnswers }), [composer, stagedCount, takeAnswers])
+  const reply = useComposerSendHandle()
+  return useMemo(() => ({ composer, reply, fencedCount: stagedCount, takeFenced: takeAnswers }), [composer, reply, stagedCount, takeAnswers])
 }
 
 /** Is a prompt box registered on this handle? For the component that OWNS the scope, which sits above
