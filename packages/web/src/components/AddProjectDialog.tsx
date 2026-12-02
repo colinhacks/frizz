@@ -453,9 +453,9 @@ function FolderBrowserBody({ b, formId, inline, stickyTop }: { b: FolderBrowser;
   if (inline) {
     return (
       <form ref={b.form} onSubmit={b.submit} style={{ scrollMarginTop: stickyTop }}>
-        {/* The page's own fill, solid, and a hairline. Not a stuck Working header's 92% under a blur
-            (MobileBoard WorkingSection): over a block this tall, the folder names passing under it read through
-            as ghost text (2026-12-01). */}
+        {/* The page's own fill, solid, and a hairline. Not the 92% under a blur the phone's Working section
+            headers had (MobileBoard, until 2026-12-02; its switch is solid too now): over a block this tall,
+            the folder names passing under it read through as ghost text (2026-12-01). */}
         <div
           data-folder-browser-head
           className="sticky z-10 border-b border-border/70 bg-bg"

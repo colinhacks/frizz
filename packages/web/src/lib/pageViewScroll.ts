@@ -1,10 +1,10 @@
 // EACH VIEW THE PHONE'S PAGE SHOWS KEEPS ITS OWN PLACE IN IT.
 //
-// The phone board scrolls the window, and every list it draws shares that one offset: the Working tab,
-// the Done list its "Done" row opens (`/status/archived`), a status list. Nothing moved the offset when
-// the view changed, so the Done row, tapped from far down the Working tab, opened the Done list already
-// that far down; and Back from the Done list brought the Working tab back wherever the Done list had
-// been left, not where the reader left it.
+// The phone board scrolls the window, and every list it draws shares that one offset: each tab, each of
+// the Working tab's lists (Running, Snoozed, Done; a page of its own at `/status/archived` until
+// 2026-12-02), a status list. Nothing moved the offset when the view changed, so the Done row, tapped from
+// far down the Working tab, opened the Done list already that far down; and Back from the Done list
+// brought the Working tab back wherever the Done list had been left, not where the reader left it.
 //
 // So the page's offset is remembered per history entry, together with the view the entry showed. A view
 // reached by Back or Forward lands where it was left, when the entry it returns to still showed that view

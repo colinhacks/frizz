@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import type { ThreadView } from "@frizz/shared"
 import { orderByInteraction, sectionThreads, type QueueDirection } from "../groups.ts"
-import { PHONE_COLUMNS, phoneColumnOrder, phoneLists, rowInMotion, type PhoneList } from "./phoneLists.ts"
+import { PHONE_COLUMNS, firstWorkingView, phoneColumnOrder, phoneColumnReading, phoneLineReading, phoneLists, rowInMotion, type PhoneList } from "./phoneLists.ts"
 
 // EVERY PHONE LIST'S COLUMN READS IN ITS LIST'S ORDER. A list sorted by one instant and showing another in
 // its right-hand column reads out of order, and the phone did that twice (lib/phoneLists.ts has the two
@@ -95,4 +95,25 @@ test("MobileBoard reads its rows' column only through PHONE_COLUMNS", () => {
   for (const reading of ["ageSpan(", "spanUntil(", "wakeReading(", "lastActiveLabelAt("]) {
     assert.ok(!source.includes(reading), `MobileBoard calls ${reading}…) itself; read the column through phoneColumnReading`)
   }
+})
+
+// THE WAKE IS ON THE LINE, NOT IN THE COLUMN (2026-12-02): the title takes the row's width, and the order
+// still follows the instant the rows read.
+test("Snoozed reads its wake on the row's line and leaves the column empty", () => {
+  const lists = phoneLists(sectionThreads(board, "fifo"), "fifo", now)
+  for (const t of lists.snoozed) assert.equal(phoneColumnReading("snoozed", t, now, false), null, `${t.id}: no right-hand column`)
+  assert.equal(phoneLineReading("snoozed", lists.snoozed[0]!, now, false), "wakes in 40m")
+  assert.match(phoneLineReading("snoozed", lists.snoozed[2]!, now, false)!, /^wakes \S/, "past a day, a wall clock")
+  assert.equal(phoneLineReading("snoozed", lists.snoozed.at(-1)!, now, false), null, "a park with no clock reads nothing")
+  // Every other list keeps its column, and puts nothing on the line.
+  const ask = lists.queue[0]!
+  assert.equal(phoneLineReading("queue", ask, now, false), null)
+  assert.notEqual(phoneColumnReading("queue", ask, now, false), null)
+})
+
+test("the Working tab opens on the first of its lists with rows", () => {
+  const t = row("x")
+  assert.equal(firstWorkingView({ running: [t], snoozed: [t] }), "running")
+  assert.equal(firstWorkingView({ running: [], snoozed: [t] }), "snoozed")
+  assert.equal(firstWorkingView({ running: [], snoozed: [] }), "done")
 })

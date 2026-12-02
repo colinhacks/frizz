@@ -104,3 +104,17 @@ test("a board opened from a row showing asks lands on the Queue, once", () => {
   memory.remember("b-board", "working")
   assert.equal(memory.initial("b-board", "queue"), "working")
 })
+
+test("two memories under different names keep their own answers in one storage", () => {
+  const storage = fakeStorage()
+  const VIEWS = ["running", "snoozed", "done"] as const
+  const tabs = phoneTabMemory(TABS, LISTS, () => storage)
+  const views = phoneTabMemory(VIEWS, VIEWS, () => storage, "phoneWorkingView")
+  tabs.remember("board", "working")
+  views.remember("board", "done")
+  assert.equal(phoneTabMemory(TABS, LISTS, () => storage).initial("board"), "working")
+  assert.equal(phoneTabMemory(VIEWS, VIEWS, () => storage, "phoneWorkingView").initial("board"), "done")
+  // Each carries its own: another project opens on the Working tab, with Done picked.
+  assert.equal(phoneTabMemory(TABS, LISTS, () => storage).initial("new-entry"), "working")
+  assert.equal(phoneTabMemory(VIEWS, VIEWS, () => storage, "phoneWorkingView").initial("new-entry"), "done")
+})

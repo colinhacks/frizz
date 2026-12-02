@@ -17,8 +17,11 @@ import { onRadioKey, radioTabIndex } from "../../lib/radioKeys.ts"
 //   a color named `inset`, so `ring-inset` would also set the ring's COLOR to the track's own fill.
 // - `size`: "sm" is the desktop's 24px segment at 12px, "md" the phone's 28px at 13px with a 44px target,
 //   and "auto" is "sm" under a fine pointer and "md" under a touch one.
+// - `count`: a number after the label, in the label's size and a quieter ink (one step down from the
+//   label's: muted on the chosen segment, faint on the others), tabular so a count that changes does not
+//   shift the label. The phone's Working switch reads "Running 14 · Snoozed 22 · Done 265" (MobileBoard).
 
-export type SegmentedOption<V extends string> = { value: V; label: string; data?: Record<string, string | undefined> }
+export type SegmentedOption<V extends string> = { value: V; label: string; count?: number; data?: Record<string, string | undefined> }
 
 const SIZE = {
   sm: "h-6 text-[12px]",
@@ -97,6 +100,8 @@ export function SegmentedControl<V extends string>({
             data-segment=""
             data-on={on ? "" : undefined}
             {...o.data}
+            // The count is its own span, so without this the name would run the two together: "Running14".
+            aria-label={o.count === undefined ? undefined : `${o.label} ${o.count}`}
             onClick={() => onChange(o.value)}
             onKeyDown={(event) =>
               onRadioKey(event, i, {
@@ -110,6 +115,9 @@ export function SegmentedControl<V extends string>({
             } ${on ? "text-fg" : "text-muted hover:text-fg"} ${SIZE[size]} ${PAD[layout][size]}`}
           >
             {o.label}
+            {o.count === undefined ? null : (
+              <span data-segment-count="" className={`ml-[5px] font-normal tabular-nums ${on ? "text-muted" : "text-faint"}`}>{o.count}</span>
+            )}
           </button>
         )
       })}

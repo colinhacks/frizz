@@ -20,8 +20,9 @@ import { limitResumeWhen, limitWindowName, stallReason } from "./stopReason.ts"
 // approximates the line by stopping where the next block (a bullet, a fence, a heading) would have
 // begun, because the preview's newlines are already spaces.
 
-/** One line of text, with an optional leading verdict the row draws in the foreground weight. */
-export type RowLine = { lead?: string; text: string }
+/** One line of text, with an optional leading verdict the row draws in the foreground weight, and an
+ *  optional tail the row keeps whole after it (the text ellipsizes first): a Snoozed row's wake. */
+export type RowLine = { lead?: string; text: string; tail?: string }
 
 /** Inline markdown removed, so a preview reads as prose: `**x**` → x, `` `x` `` → x, `[x](url)` → x. */
 function plain(text: string): string {
@@ -161,11 +162,18 @@ export function agentSuffix(count: number, childThreads = 0): string {
   return parts.join(" · ")
 }
 
+const capitalized = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+
 /**
  * The row's second line.
  *
  * `inMotion` is the row's own reading of "still going" (the same one that suppresses its rest age), so
  * a row that shows no age shows its activity and a row that shows an age shows its handoff.
+ *
+ * `wake` is the list's reading of when the row wakes, when its list reads it on this line (lib/phoneLists
+ * `phoneLineReading`: the Snoozed list, `wakes Sat 10:42 PM`). It IS the line of a thread the human
+ * snoozed, in place of the "Snoozed by you" every such row read until 2026-12-02, and it follows any
+ * other line as its tail: a timer's or a monitor's wait keeps its words ("Waiting on a timer · wakes in 3h").
  */
 export function rowSecondLine(
   t: ThreadView,
@@ -173,6 +181,20 @@ export function rowSecondLine(
   inMotion: boolean,
   nowMs = Date.now(),
   projectDir?: string,
+  wake?: string | null,
+): RowLine | null {
+  if (!wake) return ownLine(t, kind, inMotion, nowMs, projectDir)
+  if (kind === "snoozed" && !inMotion && futureSnoozedUntil(t, nowMs) !== undefined) return { text: capitalized(wake) }
+  const line = ownLine(t, kind, inMotion, nowMs, projectDir)
+  return line ? { ...line, tail: wake } : { text: capitalized(wake) }
+}
+
+function ownLine(
+  t: ThreadView,
+  kind: SessionIndicatorKind,
+  inMotion: boolean,
+  nowMs: number,
+  projectDir: string | undefined,
 ): RowLine | null {
   // The real first line when the server sent one; a line that is only a fence opener or a bare heading
   // mark strips to nothing, and then the preview's approximation is still better than no line.

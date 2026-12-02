@@ -25,6 +25,10 @@
 //
 // Not in history.state: the last list tab belongs to no one entry, and an entry's state is only written
 // by navigating, which a tab switch does not.
+//
+// The Working tab's switch (Running · Snoozed · Done) is kept by the same rule, under its own `name`
+// (2026-12-02): Back from a thread opened from the Done list comes back on the Done list, and picking
+// another project keeps the list that was picked, as it keeps the tab.
 
 import { sessionMap } from "./sessionMap.ts"
 
@@ -52,11 +56,17 @@ export type PhoneTabMemory<T extends string> = {
 }
 
 /** `lists` are the tabs a board on a new entry opens on: every tab but the Projects tab. */
-export function phoneTabMemory<T extends string>(tabs: readonly T[], lists: readonly T[], storage?: () => Storage | undefined): PhoneTabMemory<T> {
+export function phoneTabMemory<T extends string>(
+  tabs: readonly T[],
+  lists: readonly T[],
+  storage?: () => Storage | undefined,
+  /** The storage keys' name: two memories under one name would overwrite each other. */
+  name = "phoneTab",
+): PhoneTabMemory<T> {
   const isTab = (value: unknown): value is T => typeof value === "string" && (tabs as readonly string[]).includes(value)
   const isList = (value: unknown): value is T => isTab(value) && lists.includes(value)
-  const byEntry = sessionMap("frizz.phoneTab.entries", MAX_ENTRIES, isTab, storage)
-  const last = sessionMap("frizz.phoneTab.lastList", 1, isList, storage)
+  const byEntry = sessionMap(`frizz.${name}.entries`, MAX_ENTRIES, isTab, storage)
+  const last = sessionMap(`frizz.${name}.lastList`, 1, isList, storage)
   return {
     initial: (entryKey, landing = null) => byEntry.get(entryKey) ?? landing ?? last.get(LAST_LIST) ?? null,
     remember(entryKey, tab) {

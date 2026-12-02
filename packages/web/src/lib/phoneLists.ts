@@ -15,6 +15,13 @@ import { phoneBands } from "./mobileTriage.ts"
 // its order here, and phoneListOrder.test.ts walks every list and fails on a column that reads out of
 // order.
 //
+// A LIST MAY READ ITS INSTANT ON THE ROW'S SECOND LINE INSTEAD (`place: "line"`, 2026-12-02). Snoozed's
+// wake was the right-hand column, `wakes Sat 10:42 PM`, which left the title about 20 characters on a 390pt
+// screen while every row's second line said only "Snoozed by you". The wake is that line now (`Wakes Sat
+// 10:42 PM`, or after a wait the line already names: "Waiting on a timer · wakes in 3h"), the column is
+// empty, and the order is unchanged: the list is still sorted by the instant its rows read, wherever they
+// read it.
+//
 // The desktop rail is not a list here: its Snoozed band is ordered by rest time ON PURPOSE, because its
 // column is the rest time (colinhacks/frizz#66, Sidebar.tsx), and its Done band draws no column at all.
 
@@ -35,12 +42,15 @@ export type PhoneList = "pinned" | "queue" | "running" | "snoozed" | "done"
 type ColumnOrder = "soonest" | "newest" | "queue" | "own"
 
 interface PhoneColumn {
-  /** The instant the right-hand column reads for `t`, in ms, or undefined when the row shows none. A row
-   *  still going (`inMotion`, the row's own reading) has no rest to date. */
+  /** The instant the row reads for `t`, in ms, or undefined when the row shows none. A row still going
+   *  (`inMotion`, the row's own reading) has no rest to date. */
   at(t: ThreadView, nowMs: number, inMotion: boolean): number | undefined
   /** The reading for that instant. */
   label(atMs: number, nowMs: number): string | null
   order: ColumnOrder
+  /** Where the row draws the reading: its right-hand column, or its second line (lib/mobileBoardRow
+   *  rowSecondLine's `wake`). */
+  place: "column" | "line"
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -54,32 +64,46 @@ const restColumn = (order: ColumnOrder): PhoneColumn => ({
   at: (t, _now, inMotion) => (inMotion ? undefined : parsed(lastActiveLabelAt(t))),
   label: (atMs, nowMs) => ageSpan(iso(atMs), nowMs),
   order,
+  place: "column",
 })
 
 export const PHONE_COLUMNS: Record<PhoneList, PhoneColumn> = {
   pinned: restColumn("own"),
   queue: restColumn("queue"),
   running: restColumn("own"),
-  // When the thread wakes: the user's snooze or the earliest armed timer. A park with no clock behind it
-  // (a PR or CI wait) shows nothing, and its second line already names what it waits on.
+  // When the thread wakes: the user's snooze or the earliest armed timer, on the row's second line, so
+  // the title has the row's whole width. A park with no clock behind it (a PR or CI wait) reads nothing,
+  // and its second line already names what it waits on.
   snoozed: {
     at: (t, nowMs) => parsed(wakeAt(t, nowMs)),
     label: (atMs, nowMs) => wakeReading(iso(atMs), nowMs),
     order: "soonest",
+    place: "line",
   },
   // How long ago the thread was marked done: the instant the Done band is sorted by.
   done: {
     at: (t) => doneAt(t),
     label: (atMs, nowMs) => ageSpan(iso(atMs), nowMs),
     order: "newest",
+    place: "column",
   },
+}
+
+function reading(list: PhoneList, place: PhoneColumn["place"], t: ThreadView, nowMs: number, inMotion: boolean): string | null {
+  const column = PHONE_COLUMNS[list]
+  if (column.place !== place) return null
+  const at = column.at(t, nowMs, inMotion)
+  return at === undefined ? null : column.label(at, nowMs)
 }
 
 /** A row's right-hand reading in `list`, or null for none. */
 export function phoneColumnReading(list: PhoneList, t: ThreadView, nowMs: number, inMotion: boolean): string | null {
-  const column = PHONE_COLUMNS[list]
-  const at = column.at(t, nowMs, inMotion)
-  return at === undefined ? null : column.label(at, nowMs)
+  return reading(list, "column", t, nowMs, inMotion)
+}
+
+/** The reading a list puts on its rows' second line (Snoozed's wake), or null for none. */
+export function phoneLineReading(list: PhoneList, t: ThreadView, nowMs: number, inMotion: boolean): string | null {
+  return reading(list, "line", t, nowMs, inMotion)
 }
 
 /**
@@ -127,4 +151,20 @@ export function phoneLists(sections: SectionedThreads, direction: QueueDirection
 /** The order a list's column claims, for the test that holds every list to it. */
 export function phoneColumnOrder(list: PhoneList): ColumnOrder {
   return PHONE_COLUMNS[list].order
+}
+
+/** The Working tab's three lists, each a segment of its switch (MobileBoard WorkingSwitch). */
+export type WorkingView = "running" | "snoozed" | "done"
+export const WORKING_VIEWS: readonly WorkingView[] = ["running", "snoozed", "done"]
+
+/**
+ * The segment the Working tab opens on when nothing remembers one: Running when anything runs, else
+ * Snoozed when anything is parked, else Done, so a first visit never opens on an empty list while another
+ * one has rows. Chosen once, when the tab is first shown with the board loaded, and remembered from then on
+ * (lib/phoneTabMemory), so a list emptying under the reader does not move them to another.
+ */
+export function firstWorkingView(lists: Pick<Record<PhoneList, readonly ThreadView[]>, "running" | "snoozed">): WorkingView {
+  if (lists.running.length > 0) return "running"
+  if (lists.snoozed.length > 0) return "snoozed"
+  return "done"
 }
