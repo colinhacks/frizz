@@ -14,15 +14,15 @@
 // An earlier fence goes when the resting fence lists every one of its steps, which is the to-do list the
 // earlier card was there to show (the more common restatement keeps the steps and rewords the rest: 118
 // of 231 consecutive steps fences in one stretch over 12 days, against 39 verbatim), or, for a fence with
-// no steps, when the two say the same thing: the same title and the same prose.
+// no steps, when the two say the same thing: the same title and the same prose, or the same title where
+// the earlier one had no prose.
 //
 // Only since the human last came in. Before that, an earlier card answers an earlier message, and a step
 // handed again later is a second attempt, not a copy.
 
 import { awaitingFenceTitle, awaitingSteps, type AwaitingHint, type ThreadView } from "@frizz/shared"
-import { showsRestingCard } from "../components/AwaitingBackgroundCard.tsx"
 import { restingCardWins } from "../components/runtimeStatusRung.ts"
-import { awaitingDefersToQuestions, awaitingProseBlock } from "./awaitingPresentation.ts"
+import { awaitingDefersToQuestions, awaitingProseBlock, showsRestingCard } from "./awaitingPresentation.ts"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn, type HumanTurnLike } from "./messagePresentation.ts"
 
@@ -45,7 +45,8 @@ export function restatesFence(resting: FenceLike, earlier: FenceLike): boolean {
   const title = fold(awaitingFenceTitle(earlier.hints))
   const prose = fold(awaitingProseBlock(earlier.body))
   if (!title && !prose) return false
-  return title === fold(awaitingFenceTitle(resting.hints)) && prose === fold(awaitingProseBlock(resting.body))
+  // A title with no words is restated by the same title over any words: the card says all it said.
+  return title === fold(awaitingFenceTitle(resting.hints)) && (prose === "" || prose === fold(awaitingProseBlock(resting.body)))
 }
 
 /** The messages before `cut` (the newest agent message, whose fence the resting card draws already) and
@@ -68,54 +69,50 @@ export function restatedByRestingCard(
   return out
 }
 
-// …AND A RE-REST ON THE TITLE ALONE CARRIES THE HANDOFF IT STANDS ON (2026-12-02). A worker that signs off
-// `needs_input` with a title and a body under `---`, and is then woken by a PR watch with nothing new ("CI
-// passed"), rests again as its contract asks: the same fence, title and all, with no body. The server reads
-// that rest as the fence alone and leaves the sign-off before it standing (server sign-offs.ts), so the
-// sign-off keeps its card (ChatView renderText, `keptSignOff: "newest"`), and the resting card at the tail
-// drew the same title a second time under the one wake between them: two full awaiting cards for one wait,
-// which on a phone reads as a plain duplicate. `restatesFence` did not catch it, because the two do not say
-// the same thing: the earlier one has words and the resting one has none.
+// …AND THE CARD STATES THE HANDOFF A TITLE-ALONE RE-REST STANDS ON (2026-12-02, colinhacks/frizz#166). A
+// worker that signs off `needs_input` with a title and a body under `---`, and is then woken by something
+// that changes nothing ("CI passed"), rests again as its contract asks: the same fence, title and all, with
+// no body. The server leaves the sign-off before it standing (server sign-offs.ts), so it kept its card
+// (ChatView renderText, `keptSignOff: "newest"`) and the resting card drew the same title a second time under
+// the one wake between them: two awaiting cards for one wait. `restatesFence` alone did not catch it, because
+// the earlier fence has words and the resting one has none.
 //
-// They are one wait, though: the same title, and nothing new. So they draw as ONE card, the resting one,
-// since it carries the live rows and the Snooze. It opens on the earlier fence's body, the handoff the
-// worker is still standing on, and the earlier fence draws nothing. Moving the words down to the card rather
-// than leaving them as free-standing prose above the wake keeps the reading the maintainer chose on
-// 2026-08-24 (AwaitingBackgroundCard): the handoff opens the card that states the wait, and a paragraph left
-// on its own mid-transcript reads as an orphan.
+// It is ONE rule, not a second one beside the first: the fence the resting card draws is the live fence with
+// the standing handoff's words carried in (`restingCardFence`), and `restatedByRestingCard` then hides every
+// earlier fence that one restates, the sign-off included. The card opens on those words rather than leaving
+// them as a paragraph above the wake, which keeps the reading chosen on 2026-08-24 (AwaitingBackgroundCard):
+// the handoff opens the card that states the wait.
 //
-// Only that shape. The resting fence has a title, no prose and no steps; the earlier one is the NEWEST kept
-// sign-off (so the resting message itself signed nothing off: it said nothing outside its fence either, and
-// a re-rest with words of its own is a new sign-off that leaves the earlier one its prose); its one
-// ```awaiting fence has the same title, a body, no steps, and names no questions (their cards are its
-// ending, lib/awaitingPresentation awaitingDefersToQuestions). A different title is a new wait and keeps its
-// own card. The quiet re-rests between them, which repeat the title with no words, are restated already.
+// The words carry only in that shape. The live fence has a title, no prose and no steps. The handoff is the
+// NEWEST kept sign-off since the human last came in (so the resting message signed nothing off itself; a
+// re-rest with words of its own is a new sign-off), and its one ```awaiting fence has the same title, a body,
+// no steps (the to-do list keeps its own rule, above) and names no questions (their cards are its ending,
+// lib/awaitingPresentation awaitingDefersToQuestions). Quiet re-rests between the two, the title again and
+// nothing else, are stepped over. A different title is a new wait, and keeps its own card.
 
-/** The kept sign-off whose fence a title-only resting fence stands on: its index (it draws nothing, as a
- *  restated one does) and its fence's body, which the resting card opens on. Undefined unless the shape
- *  above holds. */
-export function carriedHandoff(
+/** The fence the resting card draws: `resting` itself, or, in the shape above, `resting`'s hints under the
+ *  body of the handoff it stands on. Undefined with no resting fence. */
+export function restingCardFence(
   messages: readonly (HumanTurnLike & { text: string; keptSignOff?: "newest" | "earlier" })[],
   cut: number,
   resting: FenceLike | undefined,
-): { index: number; body: string } | undefined {
+): FenceLike | undefined {
   if (!resting) return undefined
   const title = fold(awaitingFenceTitle(resting.hints))
-  if (!title || awaitingProseBlock(resting.body) !== null || awaitingSteps(resting.hints).length > 0) return undefined
+  if (!title || awaitingProseBlock(resting.body) !== null || awaitingSteps(resting.hints).length > 0) return resting
   for (let i = Math.min(cut, messages.length) - 1; i >= 0; i--) {
     const m = messages[i]
-    if (isHumanTurn(m)) return undefined
+    if (isHumanTurn(m)) return resting
     if (m.role !== "assistant" || m.kind || !m.text.includes("```awaiting")) continue
     const fences = splitFenceBlocks(m.text).flatMap((s) => (s.kind === "fence" && s.fenceKind === "awaiting" ? [s] : []))
     if (fences.length === 0) continue
-    // A quiet re-rest between the two, the title again and nothing else: restated, so step over it.
     if (fences.every((f) => restatesFence(resting, f))) continue
-    if (m.keptSignOff !== "newest" || fences.length !== 1) return undefined
-    const [earlier] = fences
-    const sameWait = fold(awaitingFenceTitle(earlier.hints)) === title && awaitingSteps(earlier.hints).length === 0 && !awaitingDefersToQuestions(earlier.hints)
-    return sameWait && awaitingProseBlock(earlier.body) !== null ? { index: i, body: earlier.body } : undefined
+    if (m.keptSignOff !== "newest" || fences.length !== 1) return resting
+    const [handoff] = fences
+    const sameWait = fold(awaitingFenceTitle(handoff.hints)) === title && awaitingSteps(handoff.hints).length === 0 && !awaitingDefersToQuestions(handoff.hints)
+    return sameWait && awaitingProseBlock(handoff.body) !== null ? { body: handoff.body, hints: resting.hints } : resting
   }
-  return undefined
+  return resting
 }
 
 /** THE REST THE TRANSCRIPT ENDS ON: the fence the thread rests on (`showsRestingCard`: at rest, on a fence that
@@ -135,8 +132,8 @@ export function restOf(thread: ThreadView | undefined, running: boolean): { fenc
  *  nothing because another card states it, and the handoff the resting card opens on. `fence` and `cardWins`
  *  are restOf's.
  *
- *  While the resting card takes the slot, it states the earlier copies it restates (restatedByRestingCard) and
- *  carries the sign-off a title-only re-rest stands on (carriedHandoff), whose fence then draws nothing.
+ *  While the resting card takes the slot, it draws restingCardFence, carrying the sign-off a title-only re-rest
+ *  stands on, and states every earlier copy that fence restates (restatedByRestingCard), the sign-off included.
  *
  *  While it does not, the last message's fence draws in place (FenceCard), and that card states the same
  *  earlier copies the resting card would have, so they go just the same: a to-do fence pasted back after a
@@ -149,8 +146,9 @@ export function restingStatement(
   fence: FenceLike | undefined,
   cardWins: boolean,
 ): { restated: ReadonlySet<number>; handoff: string | undefined } {
-  const carried = carriedHandoff(messages, cut, fence)
+  const card = restingCardFence(messages, cut, fence)
+  const carried = card !== fence
   if (!cardWins) return { restated: carried ? new Set([cut]) : restatedByRestingCard(messages, cut, fence), handoff: undefined }
-  const restated = restatedByRestingCard(messages, cut, fence)
-  return carried ? { restated: new Set([...restated, carried.index]), handoff: carried.body } : { restated, handoff: undefined }
+  return { restated: restatedByRestingCard(messages, cut, card), handoff: carried ? card?.body : undefined }
 }
+

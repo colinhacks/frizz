@@ -171,7 +171,7 @@ export interface ThreadTranscript {
   /** The earlier messages, since the human last came in, whose ```awaiting card the resting card restates
    *  (lib/restatedFences): their fences draw nothing either, as the last message's does. */
   restated: ReadonlySet<number>
-  /** The body of the kept sign-off a title-only resting fence stands on (lib/restatedFences carriedHandoff):
+  /** The body of the kept sign-off a title-only resting fence stands on (lib/restatedFences restingCardFence):
    *  the resting card opens on it, and that sign-off, which is in `restated`, draws nothing. */
   restingHandoff: string | undefined
   /** The two reasons the awaiting fence in the message at `index` draws nothing: the worker has spoken

@@ -4766,7 +4766,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
         // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30). And a newest sign-off
         // whose title the resting fence repeats with no words of its own never reaches here: it is one wait,
         // so the resting card opens on this fence's body and this fence is `restingCardShown` (lib/restatedFences
-        // carriedHandoff, 2026-12-02).
+        // restingCardFence, 2026-12-02).
         if (fseg.fenceKind === "awaiting" && staleAwaiting && !m.fenceRefused && !restingCardShown && m.keptSignOff) {
           if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingBareWithoutThread(fseg)) {
             const prose = awaitingProseBlock(fseg.body)

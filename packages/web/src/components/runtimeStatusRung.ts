@@ -67,7 +67,7 @@ export function runtimeStatusRung({ thread, showWorking, registeredDone, restedC
 }
 
 /** IS THE RESTING CARD THE RUNG THAT WINS? The shell's question (ThreadSurface): it moves a kept sign-off's
- *  words into the resting card (lib/restatedFences carriedHandoff), and those words must not go with the
+ *  words into the resting card (lib/restatedFences restingCardFence), and those words must not go with the
  *  card when a rung above it takes the slot instead: a wall-clock snooze, a provider fault or error, a
  *  limit pause, a frozen ask, a turn running. Then the sign-off keeps its own card (pullfrog on
  *  colinhacks/frizz#166, 2026-12-02: "its body appears nowhere in the transcript").

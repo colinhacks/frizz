@@ -6,7 +6,7 @@ import { TooltipProvider } from "./components/Tooltip.tsx"
 import { store } from "./store.ts"
 import "./styles.css"
 
-// Browser QA for ONE WAIT, ONE CARD (2026-12-02, lib/restatedFences carriedHandoff). A worker signs off
+// Browser QA for ONE WAIT, ONE CARD (2026-12-02, lib/restatedFences restingCardFence). A worker signs off
 // `needs_input` with a title and a body, a PR watch wakes it with "CI passed" and nothing new, and it rests
 // again on the same fence with no body. The transcript drew two awaiting cards with one title; it draws one,
 // the resting card at the tail, opening on the sign-off's body over its live PR row.

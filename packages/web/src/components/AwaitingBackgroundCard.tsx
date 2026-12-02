@@ -1406,7 +1406,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
    *  any more — the tailer clears `lastFence` on the very user record that bumps it — so the caller that
    *  parsed it out of the message hands it in here instead of a second renderer growing around it. */
   fence?: { body: string; hints: readonly AwaitingHint[] }
-  /** THE HANDOFF A TITLE-ONLY RE-REST STANDS ON (2026-12-02, lib/restatedFences carriedHandoff): the body of
+  /** THE HANDOFF A TITLE-ONLY RE-REST STANDS ON (2026-12-02, lib/restatedFences restingCardFence): the body of
    *  the kept sign-off whose title the resting fence repeats with no words of its own. The card opens on it
    *  when its own fence has no prose, and that sign-off draws nothing, so one wait is one card. */
   handoff?: string
