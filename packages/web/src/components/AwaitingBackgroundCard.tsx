@@ -1288,15 +1288,22 @@ export function showsRestingCard(
   return thread?.awaitingBackground === true && thread.runtime === "turn-idle" && thread.bgSnoozed !== true
 }
 
-/** Does the resting card offer its Snooze — the event-snooze, "until new activity"? The card's own rule
- *  (see `restVerbs` in AwaitingBackgroundCard for each exclusion), read off the thread's `lastFence`, which
- *  is the fence the resting card states. Exported for the phone's bottom bar, which carries the verb in the
- *  card's place (PhoneSnoozeButton), so the bar offers it exactly when the card would. */
-export function offersRestSnooze(
-  thread: Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence">,
-): boolean {
+type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence">
+
+/** What the resting card's snooze slot holds for this rest: its Snooze (the event-snooze, "until new
+ *  activity"), the readout of a park the worker already made (`watching`), or nothing. ONE rule, read by
+ *  the card and by the phone's bottom bar, which carries the verb in the card's place (PhoneSnoozeButton):
+ *  the bar used to restate the card's conditions, which is how two doors drift. Read off the thread's
+ *  `lastFence`, the fence the resting card states; the card's comment on `slot` gives each exclusion. */
+export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" | "parked" | null {
+  if (!thread) return null
   const hints = thread.lastFence?.kind === "awaiting" ? thread.lastFence.hints : NO_HINTS
-  return awaitingSteps(hints).length === 0 && showsRestingCard(thread) && threadLifecycleAvailability(thread).snooze && thread.waitStatus !== "watching"
+  if (awaitingSteps(hints).length > 0 || !showsRestingCard(thread) || !threadLifecycleAvailability(thread).snooze) return null
+  return thread.waitStatus === "watching" ? "parked" : "snooze"
+}
+
+export function offersRestSnooze(thread: RestSnoozeThread): boolean {
+  return restSnoozeSlot(thread) === "snooze"
 }
 
 /** IT HAS TO FIT ON ONE LINE beside the button, and that is a hard constraint rather than a preference:
@@ -1495,9 +1502,13 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   //
   // AND ONLY ON THE CARD THAT STATES THE REST (`fence` absent). A fence handed in is an earlier one: a held
   // handoff drawn above the resting card would otherwise grow a second Snooze for the same rest.
-  const restVerbs = thread !== undefined && fence === undefined && steps.length === 0 && showsRestingCard(thread) && threadLifecycleAvailability(thread).snooze
-  const parkedByWorker = restVerbs && thread.waitStatus === "watching"
-  const snoozable = restVerbs && !parkedByWorker
+  //
+  // Every exclusion above is restSnoozeSlot's, which the phone's bottom bar reads too; only this last one
+  // is the card's own.
+  const slot = fence === undefined ? restSnoozeSlot(thread) : null
+  const restVerbs = slot !== null
+  const parkedByWorker = slot === "parked"
+  const snoozable = slot === "snooze"
   // A CARD WHOSE `title:` IS ALL IT HAS DRAWS THAT HEADING ALONE, as a Done card with no body does: the
   // title already says what the rest is, so AWAITING_NO_PROSE under it said less, and wrongly for the
   // `needs_input` rest this usually is, which waits on the reader (maintainer 2026-11-29: "The waiting
@@ -1622,7 +1633,7 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
           bottom bar's Snooze, beside its Done, is that control wherever the bar draws it (PhoneSnoozeButton). In the card it sat
           mid-transcript and scrolled away, and the bar under it offered only Done. The worker's own park
           is a readout, not a verb, so it stays. */}
-      {snoozable && !snoozeInBar ? (
+      {snoozable && thread && !snoozeInBar ? (
         <CardActions data-awaiting-snooze>
           <AwaitingSnooze thread={thread} onSnooze={onSnooze} onSnoozeFailed={onSnoozeFailed} />
         </CardActions>

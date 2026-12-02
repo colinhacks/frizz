@@ -21,7 +21,8 @@ const baseUrl = process.env.FRIZZ_PHONE_SNOOZE_BAR_E2E_URL
 //      The card drops its button only while the bar carries one, so a read-and-answer session's phone,
 //      whose prompt box has no bar verbs, keeps the card's (pullfrog on colinhacks/frizz#162).
 //   4. The ⋯ sheet's Snooze offers "Until activity" under the clock times, as the desktop's menu does, and a
-//      thread parked that way reads as parked there, with the Wake now that clears it.
+//      thread parked that way reads as parked there, with the Wake now that clears it. Where nothing can
+//      wake the thread, the row is absent.
 
 type Sent = { rpc: string; body: { slug?: string; sessionId?: string } }
 
@@ -92,6 +93,13 @@ test("a phone snoozes a resting thread from its bottom bar", {
     const snoozed = (await sent()).find((s) => s.rpc === "snoozeAwaitingBackground")!
     assert.equal(snoozed.body.slug, "awaiting-bg-demo", "the bar snoozes this thread")
     assert.equal(snoozed.body.sessionId, "aaaaaaaa-bbbb-cccc-dddd-000000000001", "bound to the rest's session, as the card's button is")
+    // A mis-tap beside Done is undone from the toast, as Done is: Undo is Wake now for this thread.
+    await page.waitForSelector("[data-toast-action]")
+    await page.tap("[data-toast-action]")
+    await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "setThreadSnooze"))
+    const woken = (await sent()).find((s) => s.rpc === "setThreadSnooze")!.body as Sent["body"] & { until?: string | null }
+    assert.equal(woken.slug, "awaiting-bg-demo", "Undo wakes the thread it snoozed")
+    assert.equal(woken.until, null, "with no time, which clears the event-snooze too")
 
     // ---- 2. the open field is a prompt, without the Snooze ----
     await phone(390)
@@ -136,6 +144,12 @@ test("a phone snoozes a resting thread from its bottom bar", {
     await tapSettled("[data-thread-action='snooze-activity']")
     await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "snoozeAwaitingBackground"))
     await page.waitForFunction(() => !document.querySelector("[data-thread-action='snooze-activity']"))
+    // Where nothing but the reader can end the park (a steps rest), the row is absent, not greyed.
+    await open("steps=1&phone=1")
+    await page.tap("[data-mobile-thread-more]")
+    await tapSettled("[data-thread-action='snooze']")
+    await page.waitForSelector("[data-thread-action='snooze-custom']")
+    assert.equal(await present("[data-thread-action='snooze-activity']"), false, "nothing can wake it, so the sheet offers no such park")
 
     // A thread parked until activity reads as parked in the sheet, and Wake now clears it.
     // Parked, the thread draws no resting card (showsRestingCard), so the page is up once its header is.

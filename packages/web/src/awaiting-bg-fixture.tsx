@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router"
 import type { BoardSnapshot, ThreadView as ThreadViewModel, TranscriptMessage } from "@frizz/shared"
 import type { GithubRefCard } from "@frizz/shared"
 import { GithubHovercards } from "./components/GithubHovercards.tsx"
+import { Toaster } from "./components/Toaster.tsx"
 import { ThreadView } from "./components/ChatView.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { store } from "./store.ts"
@@ -357,6 +358,8 @@ createRoot(document.getElementById("root")!).render(
       <MemoryRouter>
         <Fixture />
         <GithubHovercards />
+        {/* The phone's Snooze and Done answer with a toast carrying Undo, which the phone e2e taps. */}
+        {wantPhone && <Toaster />}
       </MemoryRouter>
     </TooltipProvider>
   </QueryClientProvider>,
