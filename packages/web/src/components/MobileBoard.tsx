@@ -24,7 +24,7 @@ import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
-import { phoneTabMemory } from "../lib/phoneTabMemory.ts"
+import { landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { keptProjectCard } from "../lib/projectCardKept.ts"
@@ -124,12 +124,11 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 type Tab = "queue" | "working" | "pinned" | "projects"
 
 // THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT, AND A RELOAD. A thread's full-screen page replaces the board,
-// and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. Kept
-// per scope, so picking another project in the Projects tab opens that project's Queue, and per history
-// entry, so Back from the board the Projects tab opened comes back on the Projects tab it was picked from.
-// In sessionStorage, so a reload on a thread opened from the Working tab still has Working under it
-// (lib/phoneTabMemory.ts).
-const tabMemory = phoneTabMemory<Tab>(["queue", "working", "pinned", "projects"])
+// and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. An
+// entry opens on the tab it showed, any other board on the last list tab shown, so picking another project
+// in the Projects tab opens it on the list that was open before (changed 2026-12-02; it opened the Queue).
+// In sessionStorage, so a reload keeps both (lib/phoneTabMemory.ts has the rule and every way it is met).
+const tabMemory = phoneTabMemory<Tab>(["queue", "working", "pinned", "projects"], ["queue", "working", "pinned"])
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
@@ -819,9 +818,9 @@ export function MobileBoard() {
   // phone asks for them, and the first Codex read can start a server.
   const queryClient = useQueryClient()
   useEffect(() => prefetchUsage(queryClient), [queryClient])
-  const { key: entryKey } = useLocation()
-  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, scope) ?? "queue")
-  useEffect(() => tabMemory.remember(entryKey, scope, tab), [scope, tab, entryKey])
+  const { key: entryKey, state: entryState } = useLocation()
+  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, landsOnAsks(entryState) ? "queue" : null) ?? "queue")
+  useEffect(() => tabMemory.remember(entryKey, tab), [tab, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
@@ -1112,7 +1111,7 @@ export function MobileBoard() {
             icons this device kept (lib/projectIconSeen.ts). */}
         {projectsShown.current ? (
           <div className={onProjects ? "contents" : "hidden"}>
-            <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
+            <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab(tabMemory.lastList() ?? "queue")} />
           </div>
         ) : null}
         {onProjects ? null : statusView && !allDone ? (
@@ -1241,8 +1240,8 @@ export function MobileBoard() {
 
 /**
  * The Projects tab: the Projects page's rows (MobileProjectRows), the scope in view checked. A row opens
- * that project's board on its Queue, All projects the Console's; the checked one goes back to this
- * board's Queue rather than reloading it.
+ * that project's board, All projects the Console's, on the list tab open before the Projects tab; the
+ * checked one goes back to that list on this board rather than reloading it.
  */
 function ProjectsTab({ registry, counts, current, onPickCurrent }: {
   registry: UseQueryResult<ProjectCard[]>
