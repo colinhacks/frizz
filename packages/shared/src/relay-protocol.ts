@@ -16,6 +16,9 @@
 
 export const RELAY_PROTOCOL_VERSION = 1
 
+// The page drawn when a page load cannot be served; its own module because it is mostly markup.
+export { RELAY_UNAVAILABLE_CSP, relayUnavailablePage, type RelayUnavailableKind } from "./relay-unavailable-page.ts"
+
 /** Frames the relay sends DOWN to the board. */
 export type RelayDownFrame =
   /** A visitor request. `body` is base64; absent means no body. */
@@ -327,36 +330,4 @@ export function isNavigation(method: string, headers: Iterable<[string, string]>
     if (lower === "accept") accept = value
   }
   return accept.includes("text/html")
-}
-
-const escapeHtml = (text: string): string =>
-  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
-
-/**
- * The page a browser gets instead of the board when a page load fails at the relay or on the board's way to
- * it, and which loads the board again by itself.
- *
- * A failed load used to be a line of plain text. Nothing on it ran, and a board opened from the home screen
- * has no reload button, so the phone stayed on "The board did not answer" until the app was killed. This
- * reloads on a backoff (1s, doubling, to 30s, for about five minutes of failures in a row), at once when the
- * page comes back into view or the network returns, and on the button.
- */
-export function relayUnavailablePage(headline: string, detail: string): string {
-  const script =
-    `(()=>{const k="frizz-relay-retry",now=Date.now();let s=null;try{s=JSON.parse(sessionStorage.getItem(k)||"null")}catch{}` +
-    `const n=s&&now-s.at<120000?s.n+1:0;try{sessionStorage.setItem(k,JSON.stringify({n,at:now}))}catch{}` +
-    `const go=()=>location.reload();let t=n<12?setTimeout(go,Math.min(30000,1000*2**n)*(0.75+Math.random()/2)):0;` +
-    `document.getElementById("retry").addEventListener("click",go);addEventListener("online",go);` +
-    `document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){clearTimeout(t);t=setTimeout(go,300)}})})()`
-  return (
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
-    `<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">` +
-    `<title>Frizz</title><style>` +
-    `body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box;` +
-    `font:15px/1.5 system-ui,-apple-system,sans-serif;background:Canvas;color:CanvasText}` +
-    `main{max-width:28rem}p{margin:0 0 12px}.detail{opacity:.65;font-size:13px}` +
-    `button{font:inherit;font-size:14px;padding:6px 14px;border-radius:6px;border:1px solid;background:none;color:inherit}` +
-    `</style></head><body><main><p>${escapeHtml(headline)}</p><p class="detail">${escapeHtml(detail)}</p>` +
-    `<button type="button" id="retry">Try again</button></main><script>${script}</script></body></html>`
-  )
 }

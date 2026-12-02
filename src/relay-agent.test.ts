@@ -152,6 +152,21 @@ test("a board that is down answers 502 rather than leaving the visitor to time o
   assert.match(text(out.frames), /Frizz is not answering on this machine/);
 });
 
+test("a page load that meets a board that is down gets the not-answering page for this address, under its policy", async () => {
+  const out = collect();
+  await serveToEnd(
+    { t: "req", id: "1", method: "GET", url: "http://127.0.0.1:1/", headers: [["sec-fetch-mode", "navigate"]] },
+    { origin: "http://127.0.0.1:1", send: out.send, publicOrigin: "https://ada.frizz.sh" },
+  );
+  const head = out.frames[0] as Extract<RelayUpFrame, { t: "res" }>;
+  assert.equal(head.status, 502);
+  assert.ok(head.headers.some(([n, v]) => n === "content-security-policy" && v.includes("default-src 'none'")));
+  const html = text(out.frames);
+  assert.match(html, /<h1>Not answering<\/h1>/);
+  assert.match(html, /ada\.frizz\.sh/);
+  assert.doesNotMatch(html, /ECONNREFUSED/, "the page printed the local error");
+});
+
 test("hop-by-hop headers are not replayed onto the local connection", async () => {
   let seen: string[] = [];
   const b = await board((req, res) => { seen = Object.keys(req.headers); res.writeHead(200); res.end(); });

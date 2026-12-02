@@ -330,11 +330,37 @@ test("a page load the relay cannot serve gets a page that loads the board again 
   assert.equal(page.status, 502)
   assert.match(page.headers.get("content-type") ?? "", /text\/html/)
   assert.equal(page.headers.get("cache-control"), "no-store")
-  assert.match(await page.text(), /location\.reload\(\)/)
+  assert.match(page.headers.get("content-security-policy") ?? "", /default-src .none./)
+  const html = await page.text()
+  assert.match(html, /<h1>Offline right now<\/h1>/)
+  assert.match(html, /ada\.frizz\.sh/)
+  assert.match(html, /location\.reload\(\)/)
 
   const read = await board.fetch(new Request("https://ada.frizz.sh/_frizz/rpc/boardState", { headers: { [OWNER_HEADER]: "key-a", "sec-fetch-mode": "cors" } }))
   assert.equal(read.status, 502)
   assert.equal(await read.text(), "This Frizz board is not running right now.")
+})
+
+test("an unclaimed name gets a page saying so for a page load, and the same text as before for anything else", async () => {
+  const workerDefault = (await import("./worker.ts")).default
+  const env = {
+    FRIZZ_ZONE: "frizz.sh",
+    CLAIMS: { get: async () => null },
+    BOARD: { idFromName: () => "id", get: () => assert.fail("an unclaimed name reached the Durable Object") },
+  } as unknown as RelayEnv
+
+  const page = await workerDefault.fetch(new Request("https://nobody.frizz.sh/", { headers: { "sec-fetch-mode": "navigate" } }), env)
+  assert.equal(page.status, 404)
+  assert.match(page.headers.get("content-type") ?? "", /text\/html/)
+  assert.match(page.headers.get("content-security-policy") ?? "", /default-src .none./)
+  const html = await page.text()
+  assert.match(html, /<h1>No one has claimed this address<\/h1>/)
+  assert.match(html, /nobody\.frizz\.sh/)
+  assert.doesNotMatch(html, /id="retry"/)
+
+  const read = await workerDefault.fetch(new Request("https://nobody.frizz.sh/_frizz/rpc/boardState", { headers: { "sec-fetch-mode": "cors" } }), env)
+  assert.equal(read.status, 404)
+  assert.equal(await read.text(), "No Frizz board has claimed this name.")
 })
 
 test("a woken relay tells the board to close every terminal whose visitor it just closed", async () => {

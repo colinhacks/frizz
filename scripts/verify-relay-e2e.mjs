@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocket as WsClient, WebSocketServer } from "ws";
 import { exportClaimPublicKey, generateClaimIdentity } from "@frizz/shared";
 import { connectRelay } from "../src/relay-connection.ts";
+import { launchHeadless } from "./lib/headless-browser.mjs";
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const DEV_PORT = Number(process.env.RELAY_PORT ?? 47461);
@@ -63,6 +64,7 @@ const wait = async (label, fn, ms = 90_000) => {
 let dev = null;
 let boardServer = null;
 let connection = null;
+let browser = null;
 let slowHits = 0;
 const state = mkdtempSync(join(tmpdir(), "frizz-relay-e2e-"));
 
@@ -158,6 +160,46 @@ try {
   check("a page load with no board gets a page that tries again by itself",
     offlinePage.status === 502 && offlinePage.type.startsWith("text/html") && offlinePage.html.includes("location.reload()"),
     `HTTP ${offlinePage.status} ${offlinePage.type}`);
+
+  // THE SAME PAGE IN A REAL BROWSER, which is the only thing that enforces its Content-Security-Policy: a
+  // hash that no longer matches leaves it unstyled and never checking, and every assertion above still
+  // passes. It stays open while the board connects below, and must open the board by itself.
+  // RELAY_E2E_SHOTS=<dir> saves what it showed, in both color schemes.
+  browser = await launchHeadless();
+  const page = await browser.newPage();
+  await page.setViewport({ width: 390, height: 760, deviceScaleFactor: 2 });
+  const blocked = [];
+  page.on("console", (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) blocked.push(m.text()); });
+  page.on("pageerror", (e) => blocked.push(String(e)));
+  const offlineNav = await page.goto(at("ada"), { waitUntil: "load" });
+  await page.waitForFunction(() => /Checking again in \d+s/.test(document.body.innerText), { timeout: 10_000 }).catch(() => {});
+  const shown = await page.evaluate(() => ({
+    headline: document.querySelector("h1")?.textContent,
+    host: document.querySelector(".host")?.textContent,
+    background: getComputedStyle(document.body).backgroundColor,
+    logo: document.querySelector("img.mark")?.naturalWidth ?? 0,
+    tick: document.getElementById("tick-text")?.textContent,
+  }));
+  check("the offline page renders in a browser with its policy enforced",
+    offlineNav?.status() === 502 && shown.headline === "Offline right now" && shown.host === "ada.localhost" &&
+      shown.background === "rgb(13, 14, 16)" && shown.logo > 0 && blocked.length === 0,
+    JSON.stringify({ ...shown, blocked }));
+  check("it counts down to its next check", /^Checking again in \d+s$/.test(shown.tick ?? ""), String(shown.tick));
+  if (process.env.RELAY_E2E_SHOTS) {
+    await page.screenshot({ path: join(process.env.RELAY_E2E_SHOTS, "offline-dark.png") });
+    const light = await browser.newPage();
+    await light.setViewport({ width: 390, height: 760, deviceScaleFactor: 2 });
+    await light.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+    await light.goto(at("ada"), { waitUntil: "load" });
+    await light.evaluate(() => document.querySelector("details")?.setAttribute("open", ""));
+    await light.screenshot({ path: join(process.env.RELAY_E2E_SHOTS, "offline-light.png") });
+    await light.close();
+    const nobody = await browser.newPage();
+    await nobody.setViewport({ width: 390, height: 760, deviceScaleFactor: 2 });
+    await nobody.goto(at("nobody"), { waitUntil: "load" });
+    await nobody.screenshot({ path: join(process.env.RELAY_E2E_SHOTS, "unclaimed-dark.png") });
+    await nobody.close();
+  }
 
   // A real board on loopback.
   boardServer = createServer((req, res) => {
@@ -264,6 +306,12 @@ try {
   check("a visitor reaches the board THROUGH the relay", true, `HTTP ${served.status}`);
   check("the body is the board's own", (await served.text()) === "BOARD-REACHED");
   check("the board's headers survive the hop", served.headers.get("x-board") === "yes");
+  // The page left open above checks in the background, and reloads into the board once it answers.
+  const opened = await page.waitForFunction(() => document.body.innerText.includes("BOARD-REACHED"), { timeout: 60_000 })
+    .then(() => true, () => false);
+  check("the offline page opens the board by itself once it connects", opened, await page.evaluate(() => document.body.innerText.slice(0, 60)));
+  await browser.close();
+  browser = null;
 
   // A body the board ALREADY ENCODED. Workers compress a constructed Response to match its
   // content-encoding header unless told the body already is, so a brotli page went out brotli twice
@@ -442,6 +490,7 @@ try {
 } catch (error) {
   check("harness completed", false, error instanceof Error ? error.message : String(error));
 } finally {
+  await browser?.close().catch(() => {});
   connection?.stop();
   boardServer?.close();
   if (dev) {

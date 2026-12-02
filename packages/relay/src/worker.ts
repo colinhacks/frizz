@@ -1,7 +1,9 @@
 import {
   importClaimPublicKey,
   isNavigation,
+  RELAY_UNAVAILABLE_CSP,
   relayUnavailablePage,
+  type RelayUnavailableKind,
   RELAY_KEEPALIVE_PING,
   RELAY_KEEPALIVE_PONG,
   relayHandshakeInput,
@@ -160,13 +162,17 @@ export function visitorResponseInit(status: number, headers: Array<[string, stri
 }
 
 /**
- * The relay's own answer when it cannot serve a request: a page that loads the board again by itself for a
- * page load (relayUnavailablePage), plain text for anything else, which the app reads as a failed request.
+ * The relay's own answer when it cannot serve a request: for a page load, a page that says which and, unless
+ * the name is unclaimed, loads the board again by itself (relayUnavailablePage); plain text for anything else,
+ * which the app reads as a failed request.
  */
-function unavailable(request: Request, status: number, text: string, page: { headline: string; detail: string }): Response {
+function unavailable(request: Request, status: number, text: string, kind: RelayUnavailableKind): Response {
   const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" }
   if (isNavigation(request.method, request.headers)) {
-    return new Response(relayUnavailablePage(page.headline, page.detail), { status, headers: { ...headers, "content-type": "text/html; charset=utf-8" } })
+    return new Response(relayUnavailablePage(kind, new URL(request.url).hostname), {
+      status,
+      headers: { ...headers, "content-type": "text/html; charset=utf-8", "content-security-policy": RELAY_UNAVAILABLE_CSP, "referrer-policy": "no-referrer" },
+    })
   }
   return new Response(text, { status, headers: { ...headers, "content-type": "text/plain; charset=utf-8" } })
 }
@@ -404,10 +410,7 @@ export class Board {
         if (url.pathname === "/_relay/connect" && isUpgrade) {
           return new Response("handshake rejected: stale claim", { status: 401, headers: { "x-content-type-options": "nosniff" } })
         }
-        return unavailable(request, 503, "This board recently changed ownership; please retry.", {
-          headline: "Reconnecting to this Frizz board.",
-          detail: "This page tries again on its own.",
-        })
+        return unavailable(request, 503, "This board recently changed ownership; please retry.", "not-answering")
       }
       if (!stored || claimedAt > stored.claimedAt || (claimedAt === stored.claimedAt && stored.pubkey !== owner)) {
         await this.state.storage.put(OWNER_EPOCH_KEY, { pubkey: owner, claimedAt })
@@ -484,10 +487,7 @@ export class Board {
     if (!boardHere) {
       // The name exists but nothing is serving it. Said plainly, because "this board is offline" is a
       // different problem from "no such board" and the visitor can act on one of them.
-      return unavailable(request, 502, "This Frizz board is not running right now.", {
-        headline: "This Frizz board is not running right now.",
-        detail: "This page tries again on its own.",
-      })
+      return unavailable(request, 502, "This Frizz board is not running right now.", "offline")
     }
 
     const body = await readAtMost(request, RELAY_MAX_VISITOR_BODY)
@@ -563,10 +563,8 @@ export class Board {
     } catch (error) {
       void writer.close().catch(() => {})
       const reason = error instanceof Error ? error.message : String(error)
-      return unavailable(request, 504, `The board did not answer: ${reason}`, {
-        headline: "The board did not answer.",
-        detail: `${reason.charAt(0).toUpperCase()}${reason.slice(1)}. This page tries again on its own.`,
-      })
+      // The reason goes to the app, which reads the text; the page leaves it out (relayUnavailablePage).
+      return unavailable(request, 504, `The board did not answer: ${reason}`, "not-answering")
     }
   }
 }
@@ -597,12 +595,7 @@ export default {
     if (Number(request.headers.get("content-length") ?? "0") > RELAY_MAX_VISITOR_BODY) return tooLarge()
 
     const ownerRecord = await ownerRecordFor(env, name)
-    if (!ownerRecord) {
-      return new Response("No Frizz board has claimed this name.", {
-        status: 404,
-        headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff" },
-      })
-    }
+    if (!ownerRecord) return unavailable(request, 404, "No Frizz board has claimed this name.", "unclaimed")
     const { pubkey: owner, claimedAt } = ownerRecord
     // The owner and its claim epoch ride to the Durable Object on every request, so it can drop a board
     // whose key it no longer is (Board.board) without letting a stale KV PoP kick a newer owner.
