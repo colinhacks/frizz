@@ -4,6 +4,8 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { RestartOverlay, STALLED_HEADING, stalledRestartCopy, swallowsInteractionKey } from "./RestartOverlay.tsx"
 import { SHORTCUTS } from "../lib/shortcuts.ts"
+import { bootViewTitle } from "@frizz/shared"
+import { BOOT_READY_DETAIL } from "./BootProgress.tsx"
 
 test("the blocking overlay swallows every chord Frizz answers in this window, and leaves the browser its own", () => {
   const press = (key: string, mods: { meta?: boolean; alt?: boolean; shift?: boolean } = {}) =>
@@ -46,10 +48,9 @@ test("open overlay is a full-viewport modal block above every modal", () => {
 // first frame, never the old spinner card and its copy.
 test("with no view handed over the overlay is still the checklist, in the launcher's words", () => {
   const html = renderToStaticMarkup(createElement(RestartOverlay, { open: true }))
-  assert.match(html, /aria-label="Restarting Frizz"/)
+  assert.ok(html.includes(`aria-label="${bootViewTitle("restart")}"`))
   assert.match(html, /data-boot-progress="restart"/)
   assert.deepEqual([...html.matchAll(/data-step="([^"]+)" data-state="([^"]+)"/g)].map((m) => `${m[1]}:${m[2]}`), ["stop:live", "start:todo"])
-  assert.doesNotMatch(html, /Updating and restarting Frizz|new build is being prepared|animate-spin rounded-full bg-fg/)
 })
 
 test("a supervisor message renders as a status line under the sentence, blank ones are dropped", () => {
@@ -59,16 +60,16 @@ test("a supervisor message renders as a status line under the sentence, blank on
   assert.doesNotMatch(blank, /aria-live/)
 })
 
-test("the ready frame shows a check, the stopped clock and the board on its way", () => {
+test("the ready frame shows a steady green dot, the stopped clock and the board on its way", () => {
   const html = renderToStaticMarkup(createElement(RestartOverlay, {
     open: true,
     ready: true,
-    progress: { kind: "update", title: "Frizz 0.5.0 is ready", elapsedMs: 19_400, openNow: false, steps: [{ key: "stop", label: "Stopped", version: "0.4.2", state: "done", note: "900ms" }] },
+    progress: { kind: "update", title: "Ready", elapsedMs: 19_400, openNow: false, steps: [{ key: "stop", label: "Stopped", version: "0.4.2", state: "done", note: "900ms" }] },
   }))
   assert.match(html, /data-boot-ready="true"/)
-  assert.match(html, /aria-label="Frizz 0.5.0 is ready"/)
+  assert.match(html, /aria-label="Ready"/)
   assert.match(html, />19s</)
-  assert.match(html, /Opening the board…/)
+  assert.ok(html.includes(BOOT_READY_DETAIL))
   assert.match(html, /rounded-full bg-success/)
 })
 

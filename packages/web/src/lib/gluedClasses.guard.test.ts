@@ -10,16 +10,17 @@ import test from "node:test"
 // brightened its label (both found 2026-12-02). A glued class still lands in the DOM, so nothing looks
 // wrong in the markup; only the stylesheet is missing it.
 //
-// It bites only a class written nowhere else: one the scanner also sees unglued is generated anyway, and
-// a class of a hand-written sheet (styles.css, lib/diff/diff.css) needs no generating. A token ending in `-` builds a name
-// (`ftk-${kind}`) and is not a class on its own. Anything else glued fails here: leave a space before `${`.
+// A glued class that the scanner happens to see unglued somewhere else is generated anyway, but only for as
+// long as that other copy lives, so it fails here too. A class of a hand-written sheet (styles.css,
+// lib/diff/diff.css) needs no generating, and a token ending in `-` builds a name (`ftk-${kind}`) and is
+// not a class on its own. Anything else glued fails: leave a space before `${`.
 const src = fileURLToPath(new URL("../", import.meta.url))
 const files = globSync("**/*.tsx", { cwd: src }).filter((file) => !/\.test\.tsx$/.test(file))
 const texts = files.map((file) => [file, readFileSync(`${src}/${file}`, "utf8")] as const)
 const sheet = globSync("**/*.css", { cwd: src }).map((file) => readFileSync(`${src}/${file}`, "utf8")).join("\n")
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
 
-test("no Tailwind class is glued to a template expression where the scanner would miss it", () => {
+test("no Tailwind class is glued to a template expression", () => {
   const missed: string[] = []
   for (const [file, text] of texts) {
     for (const match of text.matchAll(/className=\{`[^`]*`\}/g)) {
@@ -27,8 +28,6 @@ test("no Tailwind class is glued to a template expression where the scanner woul
         const token = hit[1]!
         if (token.endsWith("-")) continue
         if (new RegExp(`\\.${escape(token.replace(/[:/[\]]/g, "\\$&"))}\\b`).test(sheet)) continue
-        const unglued = new RegExp(`(?<=[\\s"'\`])${escape(token)}(?=[\\s"'\`])`)
-        if (texts.some(([, other]) => unglued.test(other))) continue
         missed.push(`${file}: ${token}`)
       }
     }

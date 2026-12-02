@@ -123,7 +123,9 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
     const finish = (then: () => void) => {
       const last = lastView.current
       if (!wasRestarting || !last) return then()
-      setReadyView(readyCardView(last, status?.version))
+      // The clock stops where the card's own clock reads now: the last view's reading is a poll behind it.
+      const startedAt = record.current?.startedAt
+      setReadyView(readyCardView(startedAt === undefined ? last : { ...last, elapsedMs: Math.max(last.elapsedMs, Date.now() - startedAt) }, status?.version))
       beat.current = window.setTimeout(then, READY_BEAT_MS)
     }
     // The reloaded page says the update worked (useUpdatedNotice). Only an update, and only once the

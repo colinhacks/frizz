@@ -1,4 +1,4 @@
-import type { BootView, BootViewStep } from "@frizz/shared"
+import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "@frizz/shared"
 import { formatBootElapsed } from "../components/BootProgress.tsx"
 
 // ONE CARD FOR THE WHOLE RESTART (2026-12-02). The overlay drew two cards for one restart: a plain one
@@ -9,9 +9,10 @@ import { formatBootElapsed } from "../components/BootProgress.tsx"
 // wrong there too: nothing was being prepared any more, and a plain Restart read "Updating".
 //
 // Now the page builds the checklist's first frame itself, from what it knew when the restart began, in
-// the launcher's own words (server/src/boot-view.ts): the same title, "Stopping the server" and
-// "Starting the server". The launcher's view replaces those steps when it arrives, and the title, the
-// sentence and the clock stay where they were. Everything here is pure, so the tests pin it.
+// the launcher's own words: the title and step names come from @frizz/shared/boot-view, the module
+// server/src/boot-view.ts takes them from too, so the two cannot drift apart. The launcher's view
+// replaces those steps when it arrives, and the title, the sentence and the clock stay where they were.
+// Everything here is pure, so the tests pin it.
 
 /** What the page knew when the restart began. */
 export interface RestartRecord {
@@ -42,14 +43,10 @@ export const PREPARE_SIGHTING_MS = 60_000
 /** A later implied start than this is a new attempt, not a slow answer about the old one. */
 const SAME_DOWNLOAD_TOLERANCE_MS = 5_000
 
-/** The prepare view's own words say which it is: "Building …" for frizz-dev's source build. */
+/** The prepare view's title says which it is, read back through the launcher's own spelling of it. */
 export function sightPrepare(held: PrepareSighting | null, view: BootView, now: number): PrepareSighting {
   const startedAt = now - view.elapsedMs
-  const build = view.title.startsWith("Building")
-  // "Getting 0.5.0 ready" / "Building a1b2c3d"; the versionless spellings name "the update".
-  const named = /^(?:Getting (.+) ready|Building (.+))$/u.exec(view.title)
-  const raw = named?.[1] ?? named?.[2]
-  const version = raw && raw !== "the update" ? raw : undefined
+  const { build, version } = preparedTarget(view.title)
   // The same download as the one held, or a new one? A download abandoned and retried, or retargeted to a
   // newer version, starts its own count, or the lead row would read "Downloaded 0.5.1 · 14m 30s" with the
   // idle gap inside it (pullfrog on #164). The launcher's elapsed reading tells them apart: a retry starts it
@@ -85,12 +82,6 @@ export function startRestartRecord(input: {
   }
 }
 
-/** The title boot-view.ts gives the same restart, so the card does not retitle when the launcher speaks. */
-export function restartTitle(record: Pick<RestartRecord, "kind" | "to">): string {
-  if (record.kind === "restart") return "Restarting Frizz"
-  return record.to ? `Updating Frizz to ${record.to}` : "Updating Frizz"
-}
-
 function preparedStep(record: RestartRecord): BootViewStep | null {
   if (!record.prepared) return null
   return {
@@ -117,27 +108,28 @@ export function restartCardView(record: RestartRecord, launcher: BootView | unde
   if (launcher) return { ...launcher, elapsedMs, steps: lead ? [lead, ...launcher.steps] : launcher.steps }
   return {
     kind: record.kind,
-    title: restartTitle(record),
+    // The title the launcher gives the same restart, so the card does not retitle when it speaks.
+    title: bootViewTitle(record.kind, record.to),
     elapsedMs,
     openNow: false,
     steps: [
       ...(lead ? [lead] : []),
-      { key: "stop", label: "Stopping the server", state: "live" },
-      { key: "start", label: "Starting the server", state: "todo" },
+      { key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" },
+      { key: "start", label: BOOT_STEP_LABELS.start.live, state: "todo" },
     ],
   }
 }
 
-/** A step's label once it is done: boot-view.ts names a running step by what it is doing. */
-export function pastTense(label: string): string {
-  return label
-    .replace(/^Stopping\b/u, "Stopped")
-    .replace(/^Starting\b/u, "Started")
-    .replace(/^Loading\b/u, "Loaded")
-    .replace(/^Load\b/u, "Loaded")
-    .replace(/^Downloading\b/u, "Downloaded")
-    .replace(/^Unpacking\b/u, "Unpacked")
-    .replace(/^Building\b/u, "Built")
+/**
+ * A step's label once it is done. The launcher names a running step by what it is doing ("Loading
+ * threads", "Downloading Codex"), so the server's own steps take their done names from the shared
+ * vocabulary and a runtime its bare name, as the launcher writes one that is on disk. Any other step (a
+ * source build's) keeps its label.
+ */
+export function doneLabel(step: Pick<BootViewStep, "key" | "label">): string {
+  if (step.key in BOOT_STEP_LABELS) return BOOT_STEP_LABELS[step.key as keyof typeof BOOT_STEP_LABELS].done
+  if (step.key in BOOT_RUNTIME_NAMES) return BOOT_RUNTIME_NAMES[step.key as keyof typeof BOOT_RUNTIME_NAMES]
+  return step.label
 }
 
 /**
@@ -154,7 +146,7 @@ export function readyCardView(last: BootView, version: string | undefined): Boot
     steps: last.steps.map((step) =>
       step.state === "done"
         ? step
-        : { key: step.key, label: pastTense(step.label), ...(step.version ? { version: step.version } : {}), state: "done" as const },
+        : { key: step.key, label: doneLabel(step), ...(step.version ? { version: step.version } : {}), state: "done" as const },
     ),
   }
 }

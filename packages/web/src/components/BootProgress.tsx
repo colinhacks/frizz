@@ -227,8 +227,10 @@ export function BootProgressCard({
       // `restart-card-in` lifts the card as the overlay fades in (styles.css).
       className="restart-card-in w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-border-strong bg-elevated p-5 text-left text-[12.5px] leading-[1.55] text-fg shadow-2xl shadow-shadow-ink/60 outline-none pointer-coarse:text-[15px]"
     >
-      {/* The card slides to its new height as rows arrive and leave, instead of jumping. */}
-      <div style={contentHeight === undefined ? undefined : { height: contentHeight }} className="overflow-hidden transition-[height] duration-200 ease-out motion-reduce:transition-none">
+      {/* The card slides to its new height as rows arrive and leave, instead of jumping. The clip that
+          hides a growing row until the height catches up stands 4px out to each side (`-mx-1 px-1`), so
+          the title's live dot keeps the 2px halo it pulses at the content's left edge. */}
+      <div style={contentHeight === undefined ? undefined : { height: contentHeight }} className="-mx-1 overflow-hidden px-1 transition-[height] duration-200 ease-out motion-reduce:transition-none">
       <div ref={contentRef}>
       <h2 className="flex items-baseline gap-2.5 text-[15px] font-semibold tracking-[-0.01em] text-fg pointer-coarse:text-[17px]">
         {/* A baseline-aligned item with no text of its own contributes its border-box BOTTOM as its
