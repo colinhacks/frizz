@@ -138,6 +138,8 @@ const initialProfile = params.get("selected") === "gemini"
       ? { provider: "antigravity", model: "antigravity:gemini-pro-orchestrator-neon", effort: "" }
       : params.get("selected") === "unset-effort"
         ? { provider: "antigravity", model: "antigravity:gemini-4-hydrogen", effort: "" }
+      : params.get("selected") === "default-effort"
+        ? { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "" }
       : params.get("selected") === "opencode"
         ? { provider: "opencode", model: "opencode:opencode-go/gpt-6-luna", effort: "high" }
         : { provider: "claude", model: "opus", effort: "high" }

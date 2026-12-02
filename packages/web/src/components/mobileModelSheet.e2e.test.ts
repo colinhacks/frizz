@@ -216,6 +216,24 @@ test("an effort that is none of the model's levels checks no level, and its firs
   }
 })
 
+test("a tap on the checked chip of a model saved on its own default writes nothing", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  // Antigravity's Neon lists no "" level and names High its default, so a saved "" checks High. Tapping it
+  // changes nothing on screen and must hand nothing off.
+  const { page, errors, close } = await openPage("view=dispatch&antigravity=ultra&selected=default-effort")
+  try {
+    await openSheet(page)
+    await page.waitForSelector("[data-mobile-effort-levels='antigravity:gemini-4-neon']")
+    assert.deepEqual(await checkedLevels(page), ["high"])
+    await tapEffort(page, "high")
+    assert.deepEqual(await checkedLevels(page), ["high"])
+    await done(page)
+    assert.deepEqual(await profile(page), { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "" })
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
 test("a level picked with a tap commits on Escape, as on Done", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors, close } = await openPage(LARGE)
   try {

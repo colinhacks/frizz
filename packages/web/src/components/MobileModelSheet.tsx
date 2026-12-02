@@ -302,7 +302,13 @@ export function MobileModelSheet({
                     aria-checked={on}
                     data-mobile-effort={level}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => setDraft((previous) => ({ ...previous, effort: on && clears ? "" : level }))}
+                    // A tap on the checked chip clears it where the model has a default to return to, and is
+                    // nothing otherwise: a checked chip can stand for a saved "" (shownEffort), and writing its
+                    // level would hand a live thread off for a tap that changed nothing on screen.
+                    onClick={() => {
+                      if (on && !clears) return
+                      setDraft((previous) => ({ ...previous, effort: on ? "" : level }))
+                    }}
                     className={`relative inline-grid h-8 place-items-center rounded-full border px-3.5 text-[13.5px] after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] ${
                       on ? "border-fg bg-fg text-bg" : "border-border-strong text-fg/85 active:bg-hover"
                     }`}
