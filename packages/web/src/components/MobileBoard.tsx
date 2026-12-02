@@ -979,9 +979,9 @@ export function MobileBoard() {
     committedRowsRef.current = { rows, key: listKey }
     if (pin) restoreReaderPin(pin)
   }, [rows, listKey])
-  // Every list shares the window's offset, so each keeps its own: the Done list opens at its top, and Back
-  // from it puts the Working tab where the reader left it (lib/pageViewScroll). Per board, too: another
-  // project's list is a different list.
+  // Every list shares the window's offset, so each keeps its own: a new list opens at its top, and Back to
+  // an entry puts the list it showed where the reader left it (lib/pageViewScroll). Each of the Working
+  // tab's three lists is a list of its own here. Per board, too: another project's list is a different list.
   usePageViewScroll(`${scope ?? ""}|${listKey}`)
   // After usePageViewScroll's landing, which starts every new list at its top: a Working list picked from
   // the switch goes back where it was left (selectWorkingView).
