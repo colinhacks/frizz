@@ -20,7 +20,7 @@ import { useProjectScope } from "../lib/projectScope.tsx"
 import { localImageUrl } from "../lib/markdownTargets.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { basename } from "../lib/paths.ts"
-import { useKeyboardInset } from "../lib/keyboardInset.ts"
+import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { attachTrayDrawn, attachTrayHeight, keyboardHeightFrom, keyboardSlot, latchKeyboard, yieldDelay, type AttachTrayState, type KeyboardLatch } from "../lib/attachTray.ts"
 import { PhoneAttachTray, type AttachTrayRow } from "./PhoneAttachTray.tsx"
 import { useFileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
@@ -679,6 +679,9 @@ export function Composer({
   const [held, setHeld] = useState(false)
   const phoneRootRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(phoneRootRef, Boolean(phone))
+  // iOS pans the page to reveal the prompt as the keyboard rises, taking the header off the top; undone
+  // while the prompt has the focus, so the inset lifts the bar instead (lib/keyboardInset).
+  useUndoKeyboardPan(phoneRootRef, Boolean(phone))
   const pressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const longPressedRef = useRef(false)
   useEffect(() => () => clearTimeout(pressTimerRef.current), [])
