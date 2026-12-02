@@ -39,7 +39,7 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
 import { useSheetPhase } from "../lib/sheetMotion.tsx"
-import { handKeyboardTo } from "../lib/keyboardHold.ts"
+import { handKeyboardTo } from "../lib/focusInTap.ts"
 
 // One element for every desktop form, so it never invalidates the footer's memo below.
 const NEW_THREAD_MARKS = <NewThreadAgentMarks />
@@ -544,7 +544,7 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
         <Composer
           surface="newComposer"
           // Not on mount: the page is still below the screen then. NewThreadDialog focuses the prompt once
-          // the page has arrived, taking the keyboard the tap raised (lib/keyboardHold.ts).
+          // the page has arrived, taking the keyboard the tap raised (lib/focusInTap.ts holdKeyboard).
           value={form.prompt}
           onChange={form.setPrompt}
           onSubmit={form.submit}

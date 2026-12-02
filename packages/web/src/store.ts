@@ -11,7 +11,7 @@ import { navigate, spaNavigate } from "./lib/navigation.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { innerPath, isConsolePath, projectHref, projectSlug } from "./lib/base-path.ts"
 import { isMobileViewport } from "./lib/mobile.ts"
-import { holdKeyboard } from "./lib/keyboardHold.ts"
+import { holdKeyboard } from "./lib/focusInTap.ts"
 import { bareSlug, splitThreadKey } from "./lib/threadKey.ts"
 import { setGithubRepo } from "./lib/githubAutolink.ts"
 import { resetGithubCards } from "./lib/githubHovercards.ts"
@@ -149,7 +149,7 @@ export const store = proxy({
 
 export function openNewThread(): void {
   // A phone's page slides up from below the screen, and its prompt takes the focus once it has arrived:
-  // until then a stand-in on screen holds the keyboard this tap raises (lib/keyboardHold.ts).
+  // until then a stand-in on screen holds the keyboard this tap raises (lib/focusInTap.ts holdKeyboard).
   if (isMobileViewport()) holdKeyboard()
   store.showNewThread = true
 }
