@@ -1096,7 +1096,7 @@ export function PendingCommentsCount(): ReactElement | null {
   }, [n])
   if (!controller || n === 0) return null
   return (
-    <span data-pending-comments={n} className="mr-auto flex min-w-0 items-baseline text-[11.5px] text-attention">
+    <span data-pending-comments={n} className="flex min-w-0 items-baseline text-[11.5px] text-attention">
       <button
         type="button"
         onClick={() => controller.nav(1)}

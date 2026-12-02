@@ -84,6 +84,8 @@ import { THREAD_HEADER_CLASS, THREAD_HEADER_CONTROLS_CLASS, THREAD_HEADER_TITLE_
 import { SheetClose } from "./ui/SheetHeader.tsx"
 import { ThreadActionBar } from "./ThreadActionBar.tsx"
 import { QueueOpsSummary } from "./QueueOpsSummary.tsx"
+import { useQuestionNav } from "./OpenQuestionsCount.tsx"
+import { questionCardScrollTop } from "../lib/openQuestionNav.ts"
 import type { QueueOpsKind } from "../lib/queueOpsCounts.ts"
 import { SHELL_WATCHED_NOTE, shellWatched, threadOps } from "../lib/threadOps.ts"
 import { MobileThreadHeader } from "./MobileThreadHeader.tsx"
@@ -334,7 +336,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   // message carries, which answers it pairs with. This component decides only how the drawer and the
   // full-screen page lay those out. `messages` and `presentationMessages` share their indices, so the
   // model's answers address the rows below directly.
-  const surface = useThreadSurface({ slug, thread, messages, openQuestions, settledQuestions }, pane ? { exit: pane.exit } : undefined)
+  const surface = useThreadSurface({ slug, thread, messages, openQuestions, settledQuestions, windowStart }, pane ? { exit: pane.exit } : undefined)
   const { inFlightAnswers } = surface.transcript
   // Question-block interactivity in the thread view: EVERY ask stays answerable, wherever it sits —
   // scroll back to a question a sub-agent return / the agent's own continuation buried and answer it in
@@ -2477,6 +2479,107 @@ function VirtualizedThreadTranscript({
     scroller?.addEventListener(TRANSCRIPT_TOP_EVENT, jumpToTop)
     return () => scroller?.removeEventListener(TRANSCRIPT_TOP_EVENT, jumpToTop)
   }, [jumpToTop, transcriptRef])
+
+  // JUMP TO AN OPEN QUESTION (OpenQuestionsCount): scroll the target question's home card into view,
+  // centering it (or top-aligning a tall card so its heading stays visible) and pulsing its outline once.
+  // Mounted cards smooth-scroll directly; virtualized-out rows claim the scroller, jump to the row's
+  // estimated offset so it mounts, and hold its centered position through ANCHOR_RESTORE_MS while
+  // surrounding rows measure.
+  const questionNav = useQuestionNav()
+  const questionReveal = questionNav?.reveal
+  const placementRef = useRef(placement)
+  useLayoutEffect(() => { placementRef.current = placement })
+  const questionGroupsRef = useRef(questionGroups)
+  useLayoutEffect(() => { questionGroupsRef.current = questionGroups })
+  useEffect(() => {
+    if (!questionReveal) return
+    const scroller = transcriptRef.current
+    if (!scroller) return
+    const { id } = questionReveal
+    const rowOfQuestion = () => rowsRef.current.findIndex((row) => {
+      if (row.kind === "questions") return row.questions.some((q) => q.id === id)
+      if (row.kind === "interactions") return questionGroupsRef.current.tail.some((q) => q.id === id)
+      if (row.kind === "message") return placementRef.current.placed.get(row.messageIndex)?.some((q) => q.id === id) ?? false
+      return false
+    })
+    const findCard = (rowKey?: string): HTMLElement | null => {
+      const escaped = CSS.escape(id)
+      if (rowKey) {
+        const scoped = scroller.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(rowKey)}"] [data-question-id="${escaped}"]`)
+        if (scoped) return scoped
+      }
+      return scroller.querySelector<HTMLElement>(`[data-question-id="${escaped}"]`)
+    }
+    const flashCard = (card: HTMLElement) => {
+      card.removeAttribute("data-question-flash")
+      void card.offsetWidth
+      card.setAttribute("data-question-flash", "")
+      const onEnd = (event: AnimationEvent) => {
+        if (event.animationName !== "frizz-question-flash") return
+        card.removeAttribute("data-question-flash")
+        card.removeEventListener("animationend", onEnd)
+      }
+      card.addEventListener("animationend", onEnd)
+    }
+    const targetTopFor = (card: HTMLElement) => {
+      const rect = card.getBoundingClientRect()
+      const scrollerRect = scroller.getBoundingClientRect()
+      return questionCardScrollTop({
+        scrollTop: scroller.scrollTop,
+        scrollerTop: scrollerRect.top,
+        viewportHeight: scroller.clientHeight,
+        cardTop: rect.top,
+        cardHeight: rect.height,
+      })
+    }
+
+    readerMovedRef.current = true
+    followingTailRef.current = false
+    virtualizer.options.scrollEndThreshold = -1
+    const startedAt = performance.now()
+    readerInputAtRef.current = startedAt
+
+    const initialIdx = rowOfQuestion()
+    const initialKey = initialIdx >= 0 ? rowsRef.current[initialIdx]?.key : undefined
+    const mounted = findCard(initialKey)
+    if (mounted) {
+      releaseClaim(claimRef.current)
+      const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      scroller.scrollTo({ top: targetTopFor(mounted), behavior: reduced ? "instant" : "smooth" })
+      flashCard(mounted)
+      if (reduced) syncTailFollow()
+      return
+    }
+    if (initialIdx < 0) return
+
+    const until = startedAt + ANCHOR_RESTORE_MS
+    let flashed = false
+    const claim = claimScroller({ tail: "aside" })
+    const step = () => {
+      if (!aliveRef.current || performance.now() >= until || readerInputAtRef.current > startedAt) {
+        releaseClaim(claim)
+        syncTailFollow()
+        return
+      }
+      const idx = rowOfQuestion()
+      const key = idx >= 0 ? rowsRef.current[idx]?.key : undefined
+      const card = findCard(key)
+      if (card) {
+        const nextTop = targetTopFor(card)
+        if (Math.abs(scroller.scrollTop - nextTop) >= 0.5) scroller.scrollTop = nextTop
+        if (!flashed) {
+          flashed = true
+          flashCard(card)
+        }
+      } else if (idx >= 0) {
+        const offset = virtualizer.getOffsetForIndex(idx, "start")?.[0]
+        if (offset !== undefined) scroller.scrollTop = offset
+      }
+      claim.frame(step)
+    }
+    step()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one jump per reveal seq
+  }, [questionReveal?.seq])
 
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()

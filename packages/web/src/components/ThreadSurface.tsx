@@ -26,6 +26,7 @@ import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, type SurfaceE
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
 import { showsRestingCard } from "./AwaitingBackgroundCard.tsx"
 import { TranscriptCommentLayer, TranscriptCommentsProvider, useTranscriptCommentsController, type TranscriptComments } from "./TranscriptComments.tsx"
+import { QuestionNavProvider, useQuestionNavController, type QuestionNav } from "./OpenQuestionsCount.tsx"
 import { useThreadPageZone } from "./ThreadPageZone.tsx"
 import { RegisteredAnsweringProvider, openQuestionsOf, useArrivedQuestions, useFenceQuestions, useQuestionOwners, useRefusedFences, useClosedQuestionSpecs, useSettledQuestions, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
 
@@ -75,6 +76,8 @@ export interface ThreadSurfaceSource {
   openQuestions: readonly RegisteredQuestionView[]
   /** …and the answered ones it keeps where their cards stood (useSettledQuestions). */
   settledQuestions: readonly SettledQuestion[]
+  /** Optional first message index drawn (the one-thread pane's queue window); defaults to 0. */
+  windowStart?: number
 }
 
 /** WHAT A SURFACE DRAWS OF THE TRANSCRIPT IT LOADED — the `messages`, `openQuestions` and
@@ -229,6 +232,8 @@ export interface ThreadSurfaceState {
   queuedRun: QueuedRun
   /** The pending inline comments on this thread's transcript, which the prompt box's send carries. */
   comments: TranscriptComments
+  /** Navigation over this surface's open questions, from the line above the prompt box. */
+  questionNav: QuestionNav
   /** The rest is `<ThreadSurface>`'s wiring, not a caller's. */
   exit: SurfaceExit | null
   sendScope: SendScope
@@ -331,6 +336,7 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   const run = useMemo(() => queuedRunOf(messages), [messages])
   const queuedRun = useMemo<QueuedRun>(() => ({ held: run.held, steered: run.steered }), [run.held, run.steered])
   const comments = useTranscriptCommentsController(slug, messages)
+  const questionNav = useQuestionNavController(messages, openQuestions, placement, source.windowStart)
   const transcript = useMemo<ThreadTranscript>(
     () => ({
       thread,
@@ -368,7 +374,7 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   // Stable while the two callbacks are, so the fence buttons reading it do not re-render every frame.
   const sent = exit?.sent
   const stableExit = useMemo<SurfaceExit | null>(() => (dismiss && cancel ? { dismiss, cancel, sent } : null), [dismiss, cancel, sent])
-  return { slug, answering, transcript, promptBoxSends, fileOver: drop.over, queuedRun, comments, exit: stableExit, sendScope, zone: drop.handlers, box }
+  return { slug, answering, transcript, promptBoxSends, fileOver: drop.over, queuedRun, comments, questionNav, exit: stableExit, sendScope, zone: drop.handlers, box }
 }
 
 /** The surface's root element, inside everything the shell provides. Every other prop is the root
@@ -413,10 +419,12 @@ export function ThreadSurface({
               <QueuedRunContext.Provider value={surface.queuedRun}>
                 <ThreadSurfaceBoxContext.Provider value={surface.box}>
                   <TranscriptCommentsProvider value={surface.comments}>
-                    <div {...root} {...(pageZone ? null : zone)} data-thread-surface={surface.slug} ref={ref} onKeyDown={(e) => { root.onKeyDown?.(e); sendNowKey(e) }}>
-                      {children}
-                      <TranscriptCommentLayer root={element} />
-                    </div>
+                    <QuestionNavProvider value={surface.questionNav}>
+                      <div {...root} {...(pageZone ? null : zone)} data-thread-surface={surface.slug} ref={ref} onKeyDown={(e) => { root.onKeyDown?.(e); sendNowKey(e) }}>
+                        {children}
+                        <TranscriptCommentLayer root={element} />
+                      </div>
+                    </QuestionNavProvider>
                   </TranscriptCommentsProvider>
                 </ThreadSurfaceBoxContext.Provider>
               </QueuedRunContext.Provider>
