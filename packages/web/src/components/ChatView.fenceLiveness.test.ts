@@ -282,11 +282,11 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // rest has one Snooze, on the card that states it. The `watching` rest takes the same gates and STATES
   // its park where the Snooze would be (2026-11-13), so the two branches share one predicate. That
   // predicate is restSnoozeSlot, which the phone's bottom bar reads too (colinhacks/frizz#162): the card
-  // adds only its own exclusions, the fence handed in and the to-do list it carries.
+  // adds only its own exclusion, the fence handed in.
   const slotRule = cardSource.slice(cardSource.indexOf("export function restSnoozeSlot("), cardSource.indexOf("export function offersRestSnooze("))
-  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| !showsRestingCard\(thread\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
+  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| carriesOwedSteps\(thread\) \|\| !showsRestingCard\(thread\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
   assert.match(slotRule, /return thread\.waitStatus === "watching" \? "parked" : "snooze"/)
-  assert.match(code, /const slot = fence === undefined && !carried \? restSnoozeSlot\(thread\) : null/)
+  assert.match(code, /const slot = fence === undefined \? restSnoozeSlot\(thread\) : null/)
   assert.match(code, /const parkedByWorker = slot === "parked"/)
   assert.match(code, /const snoozable = slot === "snooze"/)
   assert.match(code, /const stepsLive = thread !== undefined && restingOnSteps\(thread, steps\)/)

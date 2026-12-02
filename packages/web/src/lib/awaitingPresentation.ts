@@ -345,3 +345,13 @@ export function carriesOwedSteps(
   if (thread?.runtime !== "turn-idle" || thread.lastFence?.kind !== "awaiting" || awaitingSteps(thread.lastFence.hints).length > 0) return false
   return (thread.humanTodos ?? []).some((todo) => !todo.done || todo.staged)
 }
+
+/** Is the to-do list on the RESTING CARD right now: the card is drawn (showsRestingCard) and carries the
+ *  owed list (carriesOwedSteps)? The one reading for everything that gives way to that card, the to-do
+ *  count over the prompt box (queueOpsCounts) and the earlier steps card's boxes (AwaitingSteps StepsList),
+ *  so neither can disagree with the card about where the live list is. */
+export function restingCardCarriesSteps(
+  thread: Pick<ThreadView, "awaitingBackground" | "runtime" | "bgSnoozed" | "lastFence" | "humanTodos"> | undefined,
+): boolean {
+  return showsRestingCard(thread) && carriesOwedSteps(thread)
+}

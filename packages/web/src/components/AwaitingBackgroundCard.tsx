@@ -1267,7 +1267,7 @@ export function AwaitingWaitTable({ thread, divider, hints }: {
 // too (queueOpsCounts): a to-do list the card carries is not counted a second time over the box.
 export { showsRestingCard }
 
-type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence">
+type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence" | "humanTodos">
 
 /** What the resting card's snooze slot holds for this rest: its Snooze (the event-snooze, "until new
  *  activity"), the readout of a park the worker already made (`watching`), or nothing. ONE rule, read by
@@ -1277,7 +1277,9 @@ type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archive
 export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" | "parked" | null {
   if (!thread) return null
   const hints = thread.lastFence?.kind === "awaiting" ? thread.lastFence.hints : NO_HINTS
-  if (awaitingSteps(hints).length > 0 || !showsRestingCard(thread) || !threadLifecycleAvailability(thread).snooze) return null
+  // A rest that names steps, or carries the list an earlier one left owed (carriesOwedSteps), waits on the
+  // reader, so it takes no Snooze: parking it would hide what the thread is queued on.
+  if (awaitingSteps(hints).length > 0 || carriesOwedSteps(thread) || !showsRestingCard(thread) || !threadLifecycleAvailability(thread).snooze) return null
   return thread.waitStatus === "watching" ? "parked" : "snooze"
 }
 
@@ -1485,12 +1487,10 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   //
   // AND ONLY ON THE CARD THAT STATES THE REST (`fence` absent). A fence handed in is an earlier one: a held
   // handoff drawn above the resting card would otherwise grow a second Snooze for the same rest.
-  // A card carrying the list is a steps card for this purpose too: the reader owes the thread a reply.
   //
-  // Every exclusion above is restSnoozeSlot's, which the phone's bottom bar reads too; only the last two,
-  // the fence handed in and the list carried, are the card's own. (The bar's Done and Snooze already stand
-  // down while steps are owed, an unsent tick included: ThreadComposerBox's owesSteps.)
-  const slot = fence === undefined && !carried ? restSnoozeSlot(thread) : null
+  // Every exclusion above is restSnoozeSlot's, which the phone's bottom bar reads too; only this last one
+  // is the card's own.
+  const slot = fence === undefined ? restSnoozeSlot(thread) : null
   const restVerbs = slot !== null
   const parkedByWorker = slot === "parked"
   const snoozable = slot === "snooze"
