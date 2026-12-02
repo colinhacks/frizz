@@ -241,9 +241,21 @@ export async function markDoneFromList(thread: ThreadView): Promise<boolean> {
   }
 }
 
-// How many completions "Mark all done" keeps on the wire at once: a Finished list of 60 is 60 requests, and
-// the server answers each with a board write.
+// How many requests "Mark all done" and its Undo keep on the wire at once: a Finished list of 60 is 60
+// requests either way, and the server answers each with a board write.
 const MARK_ALL_CONCURRENCY = 6
+
+/**
+ * Run `run` over every item, at most `limit` at a time, in order; resolves when all have settled. `run`
+ * handles its own failure: one that throws stops nothing but its own item.
+ */
+export async function eachAtMost<T>(items: readonly T[], limit: number, run: (item: T) => Promise<void>): Promise<void> {
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) await run(items[next++]!).catch(() => undefined)
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+}
 
 /**
  * "MARK ALL DONE" ON THE QUEUE'S FINISHED SEGMENT (MobileBoard): every row, through the same completion a
@@ -263,27 +275,22 @@ export async function markAllDoneFromList(threads: readonly ThreadView[]): Promi
   const done: string[] = []
   let held = 0
   let failed = 0
-  const queue = [...threads]
-  const worker = async () => {
-    for (let t = queue.shift(); t; t = queue.shift()) {
-      const thread = t
-      const request = rpc.completeThread({ slug: thread.id, sessionId: thread.sessionId ?? "", terminateLive: false })
-      inFlight.set(thread.id, request)
-      try {
-        const result = await request
-        if (result.needsConfirmation) {
-          clearArchived(thread.id)
-          held++
-        } else done.push(thread.id)
-      } catch {
+  await eachAtMost(threads, MARK_ALL_CONCURRENCY, async (thread) => {
+    const request = rpc.completeThread({ slug: thread.id, sessionId: thread.sessionId ?? "", terminateLive: false })
+    inFlight.set(thread.id, request)
+    try {
+      const result = await request
+      if (result.needsConfirmation) {
         clearArchived(thread.id)
-        failed++
-      } finally {
-        if (inFlight.get(thread.id) === request) inFlight.delete(thread.id)
-      }
+        held++
+      } else done.push(thread.id)
+    } catch {
+      clearArchived(thread.id)
+      failed++
+    } finally {
+      if (inFlight.get(thread.id) === request) inFlight.delete(thread.id)
     }
-  }
-  await Promise.all(Array.from({ length: Math.min(MARK_ALL_CONCURRENCY, threads.length) }, worker))
+  })
   const text = markAllDoneText(done.length, held, failed)
   showToast(text, done.length ? { action: { label: "Undo", run: () => void undoMarkAllDone(done) } } : undefined)
   return done.length
@@ -300,12 +307,17 @@ export function markAllDoneText(done: number, held: number, failed: number): str
   return `Marked ${done} ${done === 1 ? "thread" : "threads"} done${left ? ` · ${left} still open` : ""}`
 }
 
+// Capped like the sweep it undoes (eachAtMost): each reopen is a board write too.
 async function undoMarkAllDone(slugs: readonly string[]): Promise<void> {
-  const results = await Promise.allSettled(slugs.map(async (slug) => {
-    await rpc.setThreadState({ slug, state: "open" })
-    clearArchived(slug)
-  }))
-  const failed = results.filter((r) => r.status === "rejected").length
+  let failed = 0
+  await eachAtMost(slugs, MARK_ALL_CONCURRENCY, async (slug) => {
+    try {
+      await rpc.setThreadState({ slug, state: "open" })
+      clearArchived(slug)
+    } catch {
+      failed++
+    }
+  })
   if (failed) showToast(`Couldn’t undo ${failed} of ${slugs.length}`)
 }
 

@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ThreadView } from "@frizz/shared"
 import { sectionThreads } from "../groups.ts"
-import { carryWalk, markAllDoneText, nextThreadNeedingYou, phoneBands, phoneQueue, walkWithin } from "./mobileTriage.ts"
+import { carryWalk, eachAtMost, markAllDoneText, nextThreadNeedingYou, phoneBands, phoneQueue, walkWithin } from "./mobileTriage.ts"
 
 // Rows the way the board sends them: `needsYou` means a queue card; `pendingAsk` also covers native asks.
 const row = (id: string, over: Partial<ThreadView> = {}) => ({
@@ -134,4 +134,27 @@ test("Mark all done names held rows apart from failed ones", () => {
   assert.equal(markAllDoneText(0, 2, 1), "Couldn’t mark any done")
   assert.equal(markAllDoneText(4, 1, 1), "Marked 4 threads done · 2 still open")
   assert.equal(markAllDoneText(1, 0, 0), "Marked 1 thread done")
+})
+
+// "Mark all done" and its Undo each send one request per row, and each is a board write on the server, so
+// both go through one pool that keeps at most N on the wire (review of #176: Undo sent all 60 at once).
+test("the Mark all done pool keeps at most N requests in flight, runs every item once, and survives a failure", async () => {
+  let inFlight = 0
+  let peak = 0
+  const ran: number[] = []
+  const items = Array.from({ length: 20 }, (_, i) => i)
+  await eachAtMost(items, 6, async (i) => {
+    inFlight++
+    peak = Math.max(peak, inFlight)
+    await new Promise((resolve) => setTimeout(resolve, (i * 7) % 5))
+    inFlight--
+    ran.push(i)
+    if (i === 3) throw new Error("one request failed")
+  })
+  assert.equal(peak, 6, "six at a time, never more")
+  assert.deepEqual([...ran].sort((a, b) => a - b), items, "every item ran once, past the one that failed")
+  let few = 0
+  await eachAtMost(["a", "b"], 6, async () => { few++ })
+  assert.equal(few, 2)
+  await eachAtMost([], 6, async () => assert.fail("nothing to run"))
 })
