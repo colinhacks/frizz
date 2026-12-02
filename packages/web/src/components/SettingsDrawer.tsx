@@ -20,7 +20,8 @@ import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } fr
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
 import { GithubAccountRow } from "./GithubAccountField.tsx"
-import { PhonePickerControl, SettingsAction, SettingsGroup, SettingsRow, SettingsSegmented, SettingsSwitch } from "./SettingsParts.tsx"
+import { PhonePickerControl, SettingsAction, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
+import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
 import { PalettePicker } from "./PalettePicker.tsx"
@@ -274,7 +275,7 @@ export function SettingsBody({
       </SettingsGroup>
 
       <SettingsGroup label="Appearance" phone={phone}>
-        <SettingsRow phone={phone} setting="theme" label="Theme" control={<SettingsSegmented phone={phone} label="Theme" value={theme.preference} options={THEME_OPTIONS} onChange={setThemePreference} />} />
+        <SettingsRow phone={phone} setting="theme" label="Theme" control={<SegmentedControl size={phone ? "md" : "sm"} label="Theme" value={theme.preference} options={THEME_OPTIONS} onChange={setThemePreference} />} />
         <SettingsRow phone={phone} setting="palette" label="Palette" description={SETTINGS_DESCRIPTION.palette} below={<PalettePicker touch={phone} />} />
         {/* DESKTOP ONLY: a phone's thread is narrower than the narrowest width, and a phone has no rail. */}
         {phone ? null : (
@@ -327,7 +328,7 @@ export function SettingsBody({
           setting="queue-order"
           label="Order"
           description={SETTINGS_DESCRIPTION.queueOrder}
-          control={<SettingsSegmented phone={phone} label="Queue order" value={queueOrder} options={ORDER_OPTIONS} onChange={(v) => (prefs.queueOrder = v)} />}
+          control={<SegmentedControl size={phone ? "md" : "sm"} label="Queue order" value={queueOrder} options={ORDER_OPTIONS} onChange={(v) => (prefs.queueOrder = v)} />}
         />
         {/* PHONE ONLY: the length the board's swipe and the ⋯ sheet snooze for. The desktop asks for a
             length on every snooze, so this would set nothing there. */}

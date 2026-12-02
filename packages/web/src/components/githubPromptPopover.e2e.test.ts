@@ -302,8 +302,8 @@ test("on a phone the header and the controls stay inside the picker's content ed
     }, { timeout: 5000 })
     const edges = await page.evaluate(() => {
       const list = document.querySelector("[data-row-number]")!.parentElement!.getBoundingClientRect()
-      const pressed = [...document.querySelectorAll('button[aria-pressed]')].filter((b) => !(b as HTMLElement).dataset.rowNumber)
-      const sort = pressed.find((b) => b.textContent?.trim() === "Recent")!.parentElement!.getBoundingClientRect()
+      const segments = [...document.querySelectorAll("[data-segmented-control] [data-segment]")]
+      const sort = segments.find((b) => b.textContent?.trim() === "Recent")!.parentElement!.getBoundingClientRect()
       const link = document.querySelector("a.github-repo-link")!.getBoundingClientRect()
       return { listRight: list.right, sortRight: sort.right, linkRight: link.right }
     })
