@@ -103,6 +103,7 @@ import type {
   GithubBatchResult,
   GithubRefPreviewResult,
   ClaudeModel,
+  ChangelogResult,
   CodexModel,
   AcpAgent,
   OpencodeModels,
@@ -419,6 +420,7 @@ export interface Api {
   // ~/.codex/models_cache.json (never a hand-maintained list). The model picker's Codex section and its
   // effort dropdown are driven by this; a tiny client fallback covers the loading/no-cache state.
   codexModels(): Promise<CodexModel[]>
+  changelog(input?: { refresh?: boolean; want?: string }): Promise<ChangelogResult>
   // The Claude aliases with the edition the pinned runtime resolves each to ("Opus 5.5"). The picker's
   // Claude rows take their labels from this; the bare family words cover loading and an older server.
   claudeModels(): Promise<ClaudeModel[]>
@@ -624,6 +626,7 @@ export const PROCEDURES = {
   renameThread: "mutation",
   aiRenameThread: "mutation",
   codexModels: "query",
+  changelog: "query",
   claudeModels: "query",
   acpAgents: "query",
   acpAgentModels: "query",

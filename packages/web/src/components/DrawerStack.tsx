@@ -6,7 +6,7 @@ import { displayTitle } from "../groups.ts"
 import { closeDrawerAnimated, closeSettingsAnimated } from "../lib/overlays.ts"
 import { dismissOpenSelect } from "../lib/selectOverlay.ts"
 import { ThreadSheet } from "./ThreadSheet.tsx"
-import { BackgroundShellSheet, MarkdownDrawer, MonitorSheet, SubAgentSheet, ThreadDrawer, TimerSheet } from "./lazySurfaces.tsx"
+import { BackgroundShellSheet, ChangelogDrawer, MarkdownDrawer, MonitorSheet, SubAgentSheet, ThreadDrawer, TimerSheet } from "./lazySurfaces.tsx"
 import { ErrorBoundary, DrawerErrorSheet } from "./ErrorBoundary.tsx"
 import { ProjectScope } from "../lib/projectScope.tsx"
 import { keyProject } from "../lib/threadKey.ts"
@@ -131,6 +131,8 @@ export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } 
             depth={i}
             widthDepth={widthDepth}
           />
+        ) : d.kind === "changelog" ? (
+          <ChangelogDrawer key={d.id} id={d.id} at={d.subId} depth={i} widthDepth={widthDepth} />
         ) : d.kind === "markdown" ? (
           <MarkdownDrawer key={d.id} id={d.id} path={d.path ?? d.slug} title={d.label ?? d.slug} depth={i} widthDepth={widthDepth} />
         ) : (
@@ -158,7 +160,7 @@ export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } 
           >
             {/* A Console drawer belongs to its thread's project (lib/projectScope.tsx); a file drawer
                 is named by its path, not a key, and asks by path (lib/consoleProjects.ts fileRpc). */}
-            <ProjectScope project={d.kind === "markdown" ? undefined : keyProject(d.slug)}>{layer}</ProjectScope>
+            <ProjectScope project={d.kind === "markdown" || d.kind === "changelog" ? undefined : keyProject(d.slug)}>{layer}</ProjectScope>
           </ErrorBoundary>
         )
       })}

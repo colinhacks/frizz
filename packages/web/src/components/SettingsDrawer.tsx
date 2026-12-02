@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { Check, Copy, Laptop } from "lucide-react"
+import { Check, Copy, Laptop, Megaphone } from "lucide-react"
 import { type Settings } from "@frizz/shared"
-import { store, type ConnectionState } from "../store.ts"
+import { pushChangelogDrawer, store, type ConnectionState } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { isThreadWidth, prefs } from "../lib/prefs.ts"
 import { getThemeSnapshot, setThemePreference, subscribeTheme, type ThemePreference } from "../lib/theme.ts"
-import { registerSettingsClose } from "../lib/overlays.ts"
+import { closeSettingsAnimated, registerSettingsClose } from "../lib/overlays.ts"
 import { SETTINGS_DESCRIPTION } from "../lib/settingsHelp.ts"
 import { SHEET_SCRIM_CLASS, prefersReducedMotion } from "../lib/sheet.ts"
 import { SETTINGS_SHEET_CLOSE_MS, useSettingsSheetMotion } from "../lib/settingsSheetMotion.ts"
@@ -454,6 +454,7 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
     <>
       <ConnectionRow />
       <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
+      <ChangelogRow />
     </>
   )
 }
@@ -486,6 +487,38 @@ function ConnectionRow() {
       description={description}
       control={connection === "closed" ? <SettingsAction phone data="data-connection-reload" onClick={() => navigate(null, { reason: "the phone's Settings asked to reconnect" })}>Reload</SettingsAction> : undefined}
     />
+  )
+}
+
+/**
+ * The release notes, under the version they describe. Settings is a modal over every drawer, so the row
+ * closes it first and the changelog opens on the page beneath (ChangelogDrawer.tsx). Phone only, with the
+ * rest of the Status group: the desktop has no version row in Settings, and opens the changelog from ⌘K
+ * and from the toast an update leaves.
+ */
+function ChangelogRow() {
+  const open = () => {
+    if (!closeSettingsAnimated()) store.showSettings = false
+    pushChangelogDrawer()
+  }
+  return (
+    <SettingsRow
+      phone
+      setting="changelog"
+      leading={<ChangelogMark />}
+      label="Changelog"
+      description="What changed in each release"
+      onPress={open}
+      control={<SettingsAction phone data="data-changelog-open" onClick={open}>Open</SettingsAction>}
+    />
+  )
+}
+
+function ChangelogMark() {
+  return (
+    <span aria-hidden className="flex size-[30px] shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg">
+      <Megaphone size={15} />
+    </span>
   )
 }
 

@@ -86,6 +86,7 @@ import {
   TranscriptPage,
   TranscriptEarlierInput,
   ClaudeModel,
+  ChangelogResult,
   CodexModel,
   ProviderQuota,
   OpencodeUsage,
@@ -258,6 +259,7 @@ import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
 import { slugify, resolveSlug, resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
+import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { deliverableInputText } from "./backend/claude-agent-sdk-protocol.ts"
 import { claudeModelStanding, claudeModelUpgradeBlock, claudeModelUpgradeDue, claudeModelUpgradeRefusal, claudeUpgradeCandidate, SERVER_STARTED_AT_MS } from "./backend/claude-model-upgrade.ts"
@@ -5849,6 +5851,15 @@ export function createRouter(ctx: AppContext) {
     codexModels: query({
       output: z.array(CodexModel),
       handler: async () => readCodexModels(undefined, ctx.codexVersion),
+    }),
+
+    // Frizz's release notes, from its GitHub releases (changelog.ts). Machine-wide: every project's router
+    // answers from the one cache. `want` is the server version an update would install, so the popover's
+    // summary of it does not wait out the hour the cache is otherwise fresh for.
+    changelog: query({
+      input: z.object({ refresh: z.boolean().optional(), want: z.string().max(64).optional() }).optional(),
+      output: ChangelogResult,
+      handler: async ({ input }) => sharedChangelogReader().read(input ?? {}),
     }),
 
     // The Claude aliases with the EDITION the pinned runtime resolves each to ("Opus 5.5"), asked of the

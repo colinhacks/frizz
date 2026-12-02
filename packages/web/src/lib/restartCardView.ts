@@ -159,10 +159,16 @@ export const READY_BEAT_MS = 500
 export const UPDATED_NOTICE = "frizz:updated-notice"
 
 export function updatedNoticeText(raw: string | null): string | null {
+  const to = updatedNoticeVersion(raw)
+  return to ? `Updated Frizz to ${to}` : null
+}
+
+/** The version the update landed on, which the toast's "What's new" opens the changelog at. */
+export function updatedNoticeVersion(raw: string | null): string | null {
   if (!raw) return null
   try {
     const notice = JSON.parse(raw) as { to?: unknown }
-    return typeof notice.to === "string" && notice.to ? `Updated Frizz to ${notice.to}` : null
+    return typeof notice.to === "string" && notice.to ? notice.to : null
   } catch {
     return null
   }
