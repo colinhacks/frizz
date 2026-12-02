@@ -223,7 +223,7 @@ export function primeRoute(path = location.pathname, search = currentSearch()): 
 // (a board delta, a transcript arriving) ran the sync below against a store still showing the thread
 // Back had just closed, read the address bar's missing `?thread=` as that thread OPENING, and pushed it
 // back: Back from a thread on the All projects board reopened it a second later, on a phone and in the
-// desktop's pane alike (2026-12-03; poppedTo below is the other half). So the sync writes only from an
+// desktop's pane alike (2026-12-03; routerSettled below is the other half). So the sync writes only from an
 // address the store has seen, one applied to it or one the sync wrote from it; past that it waits for
 // the store to catch up, and asks again once it has.
 let appliedAddress: string | null = null
@@ -232,15 +232,18 @@ let landedAddress: string | null = null
 let resync: (() => void) | null = null
 
 /**
- * The router took a Back or Forward to this address. Usually the route tree renders it and applies it
- * (applyLocation), and nothing is done here. Except when it is the address the page is ALREADY drawn
- * at: react-router renders a location in a transition, so a Back pressed before the thread it pops
- * had rendered its `?thread=` folds both into one render of the address the page already showed. Its
- * path and query did not change, so the route tree applies nothing, and the store (which opened the
- * thread before the address bar named it) kept it open over a page whose address had closed it. No
- * render follows, so the store catches up here.
+ * The router came to rest at this address, by Back, Forward, a push or a replace. Usually the route tree
+ * renders it and applies it (applyLocation), and nothing is done here. Except when it is the address the
+ * page is ALREADY drawn at: react-router renders a location in a transition, so a Back pressed before
+ * the thread it pops had rendered its `?thread=` folds both into one render of the address the page
+ * already showed. Its path and query did not change, so the route tree applies nothing, and the store
+ * (which opened the thread before the address bar named it) kept it open over a page whose address had
+ * closed it. No render follows, so the store catches up here. A push or a replace to the page's own
+ * address in that frame folds the same way (a tab tap, MobileBoard's leaveStatus), and left unapplied
+ * it would hold the sync on the unrendered `?thread=` until some later address rendered (Pullfrog on
+ * colinhacks/frizz#177). The sync's own write is the address it applied, so it is left alone.
  */
-export function poppedTo(pathname: string, search: string): void {
+export function routerSettled(pathname: string, search: string): void {
   const address = `${pathname}${search}`
   if (address === appliedAddress || address !== landedAddress) return
   applyLocation(pathname, search)
@@ -272,7 +275,7 @@ function currentSearch(): string {
  *
  * Back/forward needs no popstate listener of its own. The router owns popstate and re-renders the match,
  * which drives `useRouteToStore`, which calls `applyLocation`, reached the same way every other
- * navigation reaches it. The one pop no render shows is the router's to report (poppedTo above).
+ * navigation reaches it. The one landing no render shows is the router's to report (routerSettled above).
  */
 // The app's navigator lives in lib/navigation.ts, which imports nothing, so the store can reach it too.
 export { registerNavigate, spaNavigate, type SpaNavigateOptions } from "./navigation.ts"

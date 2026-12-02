@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, store } from "../store.ts"
-import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, poppedTo, primeRoute, queueDestination, startRouter, threadParam, withThreadParam } from "./router.ts"
+import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, primeRoute, queueDestination, routerSettled, startRouter, threadParam, withThreadParam } from "./router.ts"
 import { paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 
 // A stubbed address bar for a URL the router wrote: its path and its query, as the browser splits them.
@@ -345,7 +345,7 @@ for (const where of [{ name: "a phone's drawer", phone: true }, { name: "a deskt
 // A BACK THAT NO RENDER SHOWS. react-router renders a location in a transition, so Back pressed before a
 // thread's `?thread=` had rendered folds both into one render of the address the page already showed: the
 // route tree sees no new path or query and applies nothing, while the store, which opened the thread
-// before the address named it, still has it open. poppedTo is the router telling the store anyway.
+// before the address named it, still has it open. routerSettled is the router telling the store anyway.
 test("Back that lands on the address the page already showed closes the thread the store opened", async () => {
   resetStore()
   const globals = globalThis as typeof globalThis & { location?: Location }
@@ -363,19 +363,22 @@ test("Back that lands on the address the page already showed closes the thread t
     store.drawers = [{ id: 1, kind: "thread", slug: "alpha~done" } as never]
     await settle()
     assert.deepEqual(writes, ["/console/status/archived?thread=alpha~done"])
+    // The router settling on the sync's own write is the address the store already shows: left alone.
+    routerSettled("/console/status/archived", "?thread=alpha~done")
+    assert.equal(store.drawers.length, 1, "the sync's own push changes nothing")
 
     // Back, before the route tree rendered `?thread=`: the router is back on the page's own address.
     globals.location = at("/console/status/archived")
-    poppedTo("/console/status/archived", "")
+    routerSettled("/console/status/archived", "")
     await settle()
     assert.deepEqual(store.drawers, [], "the thread Back closed is closed")
     assert.deepEqual(writes, ["/console/status/archived?thread=alpha~done"], "and nothing pushed it back")
 
-    // A pop to a NEW address is the route tree's to apply when it renders it: poppedTo leaves it alone.
+    // A landing on a NEW address is the route tree's to apply when it renders it: routerSettled leaves it alone.
     store.drawers = [{ id: 2, kind: "thread", slug: "alpha~next" } as never]
     await settle()
     globals.location = at("/console")
-    poppedTo("/console", "")
+    routerSettled("/console", "")
     assert.equal(store.drawers.length, 1, "left for the render that will show /console")
   } finally {
     stop()
