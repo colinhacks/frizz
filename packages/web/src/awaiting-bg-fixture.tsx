@@ -65,6 +65,12 @@ const LONG_STEPS = [
   "Keep the two new tokens whose names end in `-2026-10-12`, and leave every other token alone. Tick the box when the three are gone.",
 ]
 const wantSteps = stepsMode !== null
+// ?remote=1 — A READ-AND-ANSWER SESSION (the supervisor's `remoteAccess`): its prompt box is the read-only
+// one, with no Done and no bar Snooze, so the card keeps its own Snooze on a phone too.
+const wantRemote = params.get("remote") === "1"
+// ?activity=1 — the thread already parked UNTIL ACTIVITY (the card's event-snooze), so the ⋯ sheet's Snooze
+// states that park and offers Wake now.
+const wantActivityPark = params.get("activity") === "1"
 // Shells are the DEFAULT shape; ?agents=1 swaps them for sub-agents, and ?watch=1 for a lone watcher.
 // ?watching=1 — A WORKER'S OWN PARK (2026-11-13): a quiet `status: watching` fence on two timers, so the
 // thread already sits in Snoozed and the card's footer states that park instead of offering a Snooze.
@@ -99,6 +105,7 @@ const thread = {
   humanBlocked: false,
   needsYou: !wantWatching,
   awaitingBackground: true,
+  bgSnoozed: wantActivityPark,
   ...(wantWatching ? { waitStatus: "watching" } : {}),
   ready: false,
   dependsOn: [],
@@ -311,6 +318,14 @@ window.fetch = async (input, init) => {
   if (url.pathname === "/_frizz/rpc/followUp") {
     window.dispatchEvent(new CustomEvent("fixture-rpc", { detail: { rpc: "followUp", body: JSON.parse(String(init?.body ?? "{}")) } }))
     return new Response(JSON.stringify({ result: {} }), { headers: { "content-type": "application/json" } })
+  }
+  if (url.pathname === "/_frizz/control/status" && wantRemote) {
+    const status = { protocol: 1, state: "ready", remoteAccess: "read-and-answer", remoteHost: "studio.local" }
+    return new Response(JSON.stringify(status), { headers: { "content-type": "application/json" } })
+  }
+  if (url.pathname === "/_frizz/rpc/setThreadSnooze") {
+    window.dispatchEvent(new CustomEvent("fixture-rpc", { detail: { rpc: "setThreadSnooze", body: JSON.parse(String(init?.body ?? "{}")) } }))
+    return new Response(JSON.stringify({ result: null }), { headers: { "content-type": "application/json" } })
   }
   if (url.pathname.startsWith("/_frizz/rpc/")) {
     return new Response(JSON.stringify({ result: null }), { headers: { "content-type": "application/json" } })

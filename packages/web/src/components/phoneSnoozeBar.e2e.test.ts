@@ -18,7 +18,10 @@ const baseUrl = process.env.FRIZZ_PHONE_SNOOZE_BAR_E2E_URL
 //   3. It is offered exactly where the card would offer it: not on a worker's own `watching` park (the
 //      card states that park instead), not on a steps rest, and wherever the desktop prompt box draws (a
 //      desktop, or /full at a phone's width) the card keeps its button.
-//   4. The ⋯ sheet's Snooze offers "Until activity" under the clock times, as the desktop's menu does.
+//      The card drops its button only while the bar carries one, so a read-and-answer session's phone,
+//      whose prompt box has no bar verbs, keeps the card's (pullfrog on colinhacks/frizz#162).
+//   4. The ⋯ sheet's Snooze offers "Until activity" under the clock times, as the desktop's menu does, and a
+//      thread parked that way reads as parked there, with the Wake now that clears it.
 
 type Sent = { rpc: string; body: { slug?: string; sessionId?: string } }
 
@@ -33,9 +36,10 @@ test("a phone snoozes a resting thread from its bottom bar", {
   page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("404")) errors.push(m.text()) })
   page.on("pageerror", (e) => errors.push(String(e)))
   const phone = (width: number) => page.setViewport({ width, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
-  const open = async (query: string) => {
+  // `ready` is what the page has drawn once it is up: the resting card, unless the thread is already parked.
+  const open = async (query: string, ready = "[data-awaiting-background]") => {
     await page.goto(`${baseUrl}/awaiting-bg-fixture.html?${query}`, { waitUntil: "networkidle0" })
-    await page.waitForSelector("[data-awaiting-background]")
+    await page.waitForSelector(ready)
     await page.evaluate(() => {
       const w = window as unknown as { __sent: Sent[] }
       w.__sent = []
@@ -115,6 +119,12 @@ test("a phone snoozes a resting thread from its bottom bar", {
     await open("watch=one")
     await page.waitForSelector("[data-awaiting-snooze]")
     assert.equal(await present("[data-phone-snooze]"), false, "a narrow page with the desktop prompt box keeps the card's Snooze")
+    // A read-and-answer session's phone page: its prompt box draws neither Done nor the bar's Snooze, so the
+    // card keeps its own, which the server lets that session use.
+    await open("watch=one&phone=1&remote=1")
+    await page.waitForSelector("[data-awaiting-snooze]")
+    assert.equal(await present("[data-phone-snooze]"), false, "a read-and-answer bar carries no Snooze")
+    assert.equal(await present("[data-phone-done]"), false, "nor a Done")
 
     // ---- 4. the ⋯ sheet's Snooze offers "Until activity" ----
     await phone(390)
@@ -126,6 +136,19 @@ test("a phone snoozes a resting thread from its bottom bar", {
     await tapSettled("[data-thread-action='snooze-activity']")
     await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "snoozeAwaitingBackground"))
     await page.waitForFunction(() => !document.querySelector("[data-thread-action='snooze-activity']"))
+
+    // A thread parked until activity reads as parked in the sheet, and Wake now clears it.
+    // Parked, the thread draws no resting card (showsRestingCard), so the page is up once its header is.
+    await open("watch=one&phone=1&activity=1", "[data-mobile-thread-more]")
+    await page.tap("[data-mobile-thread-more]")
+    await page.waitForFunction(() => /Until activity/.test((document.querySelector("[data-thread-action='snooze']") as HTMLElement | null)?.innerText ?? ""))
+    await tapSettled("[data-thread-action='snooze']")
+    await page.waitForSelector("[data-thread-actions-snoozed-activity]")
+    await tapSettled("[data-thread-action='snooze-wake']")
+    await page.waitForFunction(() => (window as unknown as { __sent: Sent[] }).__sent.some((s) => s.rpc === "setThreadSnooze"))
+    const woke = (await sent()).find((s) => s.rpc === "setThreadSnooze")! as unknown as { body: { slug: string; until: string | null } }
+    assert.equal(woke.body.slug, "awaiting-bg-demo", "Wake now wakes this thread")
+    assert.equal(woke.body.until, null, "with the null instant that clears either park")
 
     assert.deepEqual(errors, [], "no page errors")
   } finally {

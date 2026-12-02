@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import type { AccountBackend, ThreadView } from "@frizz/shared"
 import { hasStandingQuestion, questionAnswerMessage, withAnswersNote } from "@frizz/shared"
@@ -29,7 +29,7 @@ import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
 import { SendScopeContext } from "../lib/sendScope.tsx"
 import { owesSteps, useStepsAnswer } from "../lib/stepsAnswer.ts"
 import { sendPlaceholder, setSendMode, useSendMode } from "../lib/sendMode.ts"
-import { QueueDismissContext } from "../lib/threadContexts.ts"
+import { QueueDismissContext, RestSnoozeInBarContext } from "../lib/threadContexts.ts"
 import { QueuedRunContext } from "../lib/threadContexts.ts"
 import { useThreadSurfaceBox } from "./ThreadSurface.tsx"
 import { PhoneCommentsLine, useTranscriptComments } from "./TranscriptComments.tsx"
@@ -216,6 +216,17 @@ function LocalThreadComposerBox({
   // THE RESTING CARD'S SNOOZE rides the bar beside Done on a phone (PhoneSnoozeButton), in the resting
   // row only: once the field opens, the bar is a prompt.
   const canSnooze = canComplete && thread ? offersRestSnooze(thread) : false
+  // …and the card drops its own button while it does (RestSnoozeInBarContext). Not while a `phoneBarOverride`
+  // ("Answer N questions", an approval) takes the resting row: the bar draws no Snooze then, so the card's
+  // stays. A layout effect, so the card never paints a frame with both. Focusing the field hides the bar's
+  // for as long as the reply is being written, without handing it back to the card.
+  const setSnoozeInBar = useContext(RestSnoozeInBarContext)?.setCarried
+  const barSnooze = phoneBar && canSnooze && !phoneBarOverride
+  useLayoutEffect(() => {
+    if (!setSnoozeInBar || !barSnooze) return
+    setSnoozeInBar(true)
+    return () => setSnoozeInBar(false)
+  }, [setSnoozeInBar, barSnooze])
   // THE GOAL rides the rail on every desktop surface that steers a Frizz-owned session — the same
   // threads the lifecycle verbs in the header serve. The phone reaches it from the header's ⋯ sheet.
   const goal = thread && thread.kind === "session" && thread.foreign !== true ? <RecurringPromptControl thread={thread as ThreadView} /> : undefined
@@ -351,7 +362,7 @@ function LocalThreadComposerBox({
             idlePrimary: canComplete && thread
               ? (compact) => (
                   <>
-                    {canSnooze && !compact && <PhoneSnoozeButton thread={thread as ThreadView} />}
+                    {barSnooze && !compact && <PhoneSnoozeButton thread={thread as ThreadView} />}
                     <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
                   </>
                 )

@@ -47,10 +47,10 @@ import { openThread, pushBackgroundShellDrawer, pushMonitorDrawer, pushSubAgentD
 import { rpc } from "../api/rpc.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { SHELL_WATCHED_NOTE } from "../lib/threadOps.ts"
+import { RestSnoozeInBarContext } from "../lib/threadContexts.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
-import { PhoneQuestionsContext } from "./PhoneQuestionCards.tsx"
 import { LiveSteps, StepsList } from "./AwaitingSteps.tsx"
 import { CARD_ACTION_EXPLAINER, CardActions, CARD_BODY, CARD_LINK, CARD_PRIMARY_ACTION, TranscriptCard, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
 
@@ -1462,10 +1462,10 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   // rows did (lib/queueOpsCounts), and the full-screen rail lists them all; a question rest leaves its
   // work to the same places (awaitingDefersToQuestions).
   const listsWork = steps.length === 0
-  // THE PHONE'S THREAD PAGE, where the bottom bar carries the Snooze instead (footer below). The context is
-  // set there and nowhere else, which is the condition the bar is drawn on: a /full page at a phone's width
-  // keeps the desktop prompt box, so a bare viewport test would leave it with no Snooze at all.
-  const phonePage = useContext(PhoneQuestionsContext) !== null
+  // THE PHONE'S BOTTOM BAR, when it carries the Snooze instead (footer below). The bar says so itself
+  // (RestSnoozeInBarContext), so every page whose bar does not — a desktop, /full at a phone's width, a
+  // read-and-answer session, a bar answering questions — keeps the card's.
+  const snoozeInBar = useContext(RestSnoozeInBarContext)?.carried === true
   // The fence's own `shells:` ride along at rest too. The board already rows them then, so this is
   // idle in that case — it is what keeps the card whole where the board has forgotten the fence (a
   // bg-snoozed thread, see AwaitingWaitOptions).
@@ -1619,10 +1619,10 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
           (AwaitingSteps).
 
           ON A PHONE THE CARD CARRIES NO SNOOZE, as its done card carries no Mark as done (ChatView): the
-          bottom bar's Snooze, beside its Done, is that control (PhoneSnoozeButton). In the card it sat
+          bottom bar's Snooze, beside its Done, is that control wherever the bar draws it (PhoneSnoozeButton). In the card it sat
           mid-transcript and scrolled away, and the bar under it offered only Done. The worker's own park
           is a readout, not a verb, so it stays. */}
-      {snoozable && !phonePage ? (
+      {snoozable && !snoozeInBar ? (
         <CardActions data-awaiting-snooze>
           <AwaitingSnooze thread={thread} onSnooze={onSnooze} onSnoozeFailed={onSnoozeFailed} />
         </CardActions>

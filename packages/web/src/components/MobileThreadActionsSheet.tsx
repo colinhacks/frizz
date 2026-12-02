@@ -13,6 +13,7 @@ import { prefs } from "../lib/prefs.ts"
 import {
   SNOOZE_PRESETS,
   activitySnoozeRow,
+  activitySnoozed,
   formatSnoozeWake,
   localDateTimeInputValue,
   parseLocalSnooze,
@@ -158,7 +159,7 @@ function ActionsList({ thread, title, setView, dismiss, onArchived }: {
           data="snooze"
           icon={<AlarmClock size={19} />}
           label="Snooze"
-          value={snoozedUntil ? formatSnoozeWake(snoozedUntil) : snoozePresetLabel(snoozePreset)}
+          value={snoozedUntil ? formatSnoozeWake(snoozedUntil) : activitySnoozed(thread) ? "Until activity" : snoozePresetLabel(snoozePreset)}
           chevron
           onClick={() => setView("snooze")}
         />
@@ -258,6 +259,10 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
   // lib/snooze activitySnoozeRow): the park with no clock, the resting card's own event-snooze. The phone
   // has no hover to carry the desktop's tooltip, so a greyed row says why in its value instead.
   const activity = activitySnoozeRow(thread)
+  // Parked until activity — by this row, the bar's Snooze or the card's — reads as a park here too, with
+  // the Wake now that clears it (setThreadSnooze's `until: null` clears either park), as the desktop's
+  // menu does. A clock outranks it, as there: it is the one with a time to show.
+  const byActivity = !snoozedUntil && activitySnoozed(thread)
   const [activityBusy, setActivityBusy] = useState(false)
   const snoozeUntilActivity = async () => {
     setActivityBusy(true)
@@ -273,6 +278,7 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
     <div data-thread-actions-snooze>
       <SheetPageTitle back={back}>Snooze</SheetPageTitle>
       {snoozedUntil && <p className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until {formatSnoozeWake(snoozedUntil).replace(/^(Today|Tomorrow)/, (d) => d.toLowerCase())}</p>}
+      {byActivity && <p data-thread-actions-snoozed-activity className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until activity</p>}
       {SNOOZE_PRESETS.map((preset) => (
         <ActionRow
           key={preset.value}
@@ -296,7 +302,7 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
       />
       <div className="my-1 h-px bg-border" />
       <ActionRow data="snooze-custom" disabled={busy} icon={<Pencil size={19} />} label="Custom time & prompt…" chevron onClick={custom} />
-      {snoozedUntil && <ActionRow data="snooze-wake" disabled={busy} icon={<RotateCcw size={19} />} label="Wake now" onClick={() => void apply(null)} />}
+      {(snoozedUntil || byActivity) && <ActionRow data="snooze-wake" disabled={busy} icon={<RotateCcw size={19} />} label="Wake now" onClick={() => void apply(null)} />}
     </div>
   )
 }
