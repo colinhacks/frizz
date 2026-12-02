@@ -1,13 +1,24 @@
 import type { GithubRefCard } from "@frizz/shared"
 import {
+  ArrowLeft,
+  Check,
   CircleCheck,
+  CircleDashed,
   CircleDot,
+  CirclePause,
   CircleSlash,
+  CircleX,
+  Eye,
+  FileDiff,
+  GitBranch,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
+  ListChecks,
+  MessageSquare,
+  TriangleAlert,
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { AGE_LADDER_YEARS_FROM_DAYS, compactAge } from "../lib/activityTime.ts"
@@ -149,7 +160,7 @@ function StatePill({ card }: { card: GithubRefCard }) {
       style={{ backgroundColor: style.bg }}
     >
       {/* ITEMS-BASELINE, not items-center, and the size in `em` rather than px. Every one of these
-          lucide glyphs is symmetric about its viewBox centre, so centring the BOX on the cap band
+          lucide glyphs is symmetric about its viewBox center, so centring the BOX on the cap band
           centres the ink — and `cap` is the resolved font's own cap height, which is what makes one
           rule correct in both of this app's fonts. `items-center` was 0.23px low in sans and 0.83px
           low in mono (measured 2026-08-14): a px-pinned glyph beside text that scales cannot be right
@@ -240,10 +251,15 @@ function avatarSrc(url: string | undefined): string | undefined {
 }
 
 function Byline({ card, nowMs }: { card: GithubRefCard; nowMs: number }) {
-  const src = avatarSrc(card.authorAvatar)
-  const who = card.authorLogin ?? card.authorName ?? "Someone"
-  const verb = card.kind === "commit" ? "committed" : card.kind === "pr" ? "opened this pull request" : "opened this issue"
-  const when = coarseAgo(card.at, nowMs)
+  // A merged PR names who MERGED it and when: "opened this pull request 3mo ago" on a PR that landed
+  // last week answers a question nobody looking at a merged PR is asking.
+  const merged = card.state === "MERGED" && card.mergedBy !== undefined
+  const src = avatarSrc(merged ? card.mergedByAvatar : card.authorAvatar)
+  const who = merged ? card.mergedBy! : (card.authorLogin ?? card.authorName ?? "Someone")
+  const verb = merged
+    ? "merged this pull request"
+    : card.kind === "commit" ? "committed" : card.kind === "pr" ? "opened this pull request" : "opened this issue"
+  const when = coarseAgo(merged ? card.mergedAt : card.at, nowMs)
   return (
     <div className="flex items-center gap-2 border-t border-border px-3 py-2 text-[12px] text-muted">
       {src ? (
@@ -255,6 +271,130 @@ function Byline({ card, nowMs }: { card: GithubRefCard; nowMs: number }) {
         <span className="text-fg">{who}</span> {verb} {when}
       </span>
     </div>
+  )
+}
+
+// A glyph beside 12px text in the PR rows below — the StatePill's own derivation, for the same reason:
+// every glyph here is symmetric about its viewBox center, so a 1.1em box sat on the baseline and
+// lifted by half its height less half the cap height puts its ink on the cap band, in any font.
+const ROW_GLYPH = "size-[1.1em] shrink-0 self-baseline translate-y-[calc(0.55em_-_0.5cap)]"
+// Lucide's Check and FileDiff leave ~1.1px more empty viewBox beside their ink than the circle glyphs
+// do, so at a shared `gap-1` their labels sat 6.2px of ink away against 5.1px for the rest (measured in
+// sans at 12px, 2026-12-02). A negative margin collapses that inset — each mark pays for its own.
+const TRIM_RIGHT = new Set<LucideIcon>([Check, FileDiff])
+
+// github.com's branch-name chip. The BASE goes amber when it is not the repo's default branch: a
+// stacked PR, or one aimed at a release or research branch, is the case the reader most needs to see,
+// and `main` on every card would otherwise teach them to stop reading the chip.
+function BranchRef({ name, tone, title, fixed }: { name: string; tone: "accent" | "attention"; title: string; fixed?: boolean }) {
+  return (
+    <span
+      data-gh-ref-chip={tone}
+      title={title}
+      className={`${fixed ? "shrink-0" : "min-w-0 truncate"} rounded-[6px] px-[5px] font-mono-keep text-[11.5px] leading-[18px]`}
+      style={{
+        color: tone === "attention" ? PRIMER.fgAttention : PRIMER.fgAccent,
+        backgroundColor: tone === "attention" ? PRIMER.bgAttentionMuted : PRIMER.bgAccentMuted,
+      }}
+    >
+      {name}
+    </span>
+  )
+}
+
+// `base ← head`, base FIRST because it is the answer to "where does this land?". The base never
+// truncates; a long head branch does, and its full name is the chip's tooltip. A fork's head reads
+// `owner:branch`, as github.com writes it.
+function BranchLine({ card }: { card: GithubRefCard }) {
+  if (!card.baseRef || !card.headRef) return null
+  const offDefault = card.defaultBranch !== undefined && card.baseRef !== card.defaultBranch
+  const head = card.headOwner ? `${card.headOwner}:${card.headRef}` : card.headRef
+  return (
+    // gap-1, not gap-1.5: the glyphs' own dead space made gap-1.5 read as 7.6–8.5px of ink beside a chip,
+    // looser than the status row under it. At gap-1 it is 5.6–6.5px.
+    <div data-gh-branches className="mt-1.5 flex min-w-0 items-center gap-1 text-[12px] text-muted">
+      <GitBranch aria-hidden strokeWidth={2} className="size-[13px] shrink-0" />
+      <BranchRef
+        fixed
+        name={card.baseRef}
+        tone={offDefault ? "attention" : "accent"}
+        title={offDefault ? `Merges into ${card.baseRef}, not the default branch (${card.defaultBranch})` : `Merges into ${card.baseRef}`}
+      />
+      <ArrowLeft aria-hidden strokeWidth={2} className="size-[12px] shrink-0" />
+      <BranchRef name={head} tone="accent" title={head} />
+    </div>
+  )
+}
+
+function Chip({ icon: Icon, color, children, attr }: { icon: LucideIcon; color: string; children: string; attr: string }) {
+  return (
+    <span data-gh-chip={attr} className="inline-flex items-baseline gap-1 whitespace-nowrap">
+      <Icon aria-hidden strokeWidth={2} className={`${ROW_GLYPH} ${TRIM_RIGHT.has(Icon) ? "-mr-px" : ""}`} style={{ color }} />
+      <span>{children}</span>
+    </span>
+  )
+}
+
+// CI, review and merge blockers — what a reader would otherwise click through to find out. Each chip
+// is drawn only when it has something to say: no CI means no CI chip, no required review and none given
+// means no review chip, and a PR that merges cleanly draws no merge chip at all.
+export function statusChips(card: GithubRefCard): { attr: string; icon: LucideIcon; color: string; text: string }[] {
+  if (card.kind !== "pr" || (card.state !== "OPEN" && card.state !== "DRAFT")) return []
+  const chips: { attr: string; icon: LucideIcon; color: string; text: string }[] = []
+  const checks = card.checks
+  // The verdict is the PR watcher's (scheduler.ts `githubWatchStatus`): failing over running, and a
+  // workflow held for approval keeps it from reading green.
+  if (checks && (checks.total > 0 || checks.gated)) {
+    if (checks.failing > 0) chips.push({ attr: "checks-failing", icon: CircleX, color: PRIMER.fgDanger, text: `${checks.failing} failing` })
+    else if (checks.pending > 0) chips.push({ attr: "checks-running", icon: CircleDashed, color: PRIMER.fgAttention, text: `${checks.pending} running` })
+    else if (checks.gated) chips.push({ attr: "checks-gated", icon: CirclePause, color: PRIMER.fgAttention, text: "Awaiting approval" })
+    else chips.push({ attr: "checks-passed", icon: CircleCheck, color: PRIMER.fgSuccess, text: `${checks.passing}/${checks.total} checks` })
+  }
+  if (card.reviewDecision === "APPROVED") chips.push({ attr: "approved", icon: Check, color: PRIMER.fgSuccess, text: "Approved" })
+  else if (card.reviewDecision === "CHANGES_REQUESTED") chips.push({ attr: "changes-requested", icon: CircleDot, color: PRIMER.fgDanger, text: "Changes requested" })
+  else if (card.reviewDecision === "REVIEW_REQUIRED") chips.push({ attr: "review-required", icon: Eye, color: PRIMER.fgNeutral, text: "Review required" })
+  if (card.inMergeQueue) chips.push({ attr: "merge-queue", icon: ListChecks, color: PRIMER.fgDone, text: "In merge queue" })
+  else if (card.mergeStateStatus === "DIRTY") chips.push({ attr: "conflicts", icon: TriangleAlert, color: PRIMER.fgDanger, text: "Conflicts" })
+  else if (card.mergeStateStatus === "BEHIND") chips.push({ attr: "behind", icon: TriangleAlert, color: PRIMER.fgAttention, text: "Behind base" })
+  else if (card.autoMerge) chips.push({ attr: "auto-merge", icon: GitMerge, color: PRIMER.fgDone, text: "Auto-merge" })
+  return chips
+}
+
+function StatusRow({ card }: { card: GithubRefCard }) {
+  const chips = statusChips(card)
+  if (chips.length === 0) return null
+  return (
+    <div data-gh-status className="mt-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] text-muted">
+      {chips.map((chip) => (
+        <Chip key={chip.attr} attr={chip.attr} icon={chip.icon} color={chip.color}>
+          {chip.text}
+        </Chip>
+      ))}
+    </div>
+  )
+}
+
+// Files changed and comments, at the right end of the state row. Both were already fetched for every
+// PR and never drawn.
+function Counts({ card }: { card: GithubRefCard }) {
+  const files = card.changedFiles
+  const comments = card.comments
+  if (!files && !comments) return null
+  return (
+    <span data-gh-counts className="ml-auto inline-flex items-baseline gap-2.5 text-[12px] tabular-nums text-muted">
+      {files ? (
+        <span title={`${files} ${files === 1 ? "file" : "files"} changed`} className="inline-flex items-baseline gap-1">
+          <FileDiff aria-hidden strokeWidth={2} className={`${ROW_GLYPH} -mr-px`} style={{ color: PRIMER.fgNeutral }} />
+          {files.toLocaleString()}
+        </span>
+      ) : null}
+      {comments ? (
+        <span title={`${comments} ${comments === 1 ? "comment" : "comments"}`} className="inline-flex items-baseline gap-1">
+          <MessageSquare aria-hidden strokeWidth={2} className={ROW_GLYPH} style={{ color: PRIMER.fgNeutral }} />
+          {comments.toLocaleString()}
+        </span>
+      ) : null}
+    </span>
   )
 }
 
@@ -333,10 +473,13 @@ export function GithubRefCardBody({ card, nowMs = Date.now() }: { card: GithubRe
         >
           {card.title} <span className="font-normal text-muted">{number}</span>
         </a>
+        {card.kind === "pr" ? <BranchLine card={card} /> : null}
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
           <StatePill card={card} />
           {hasDiff ? <Diffstat additions={card.additions!} deletions={card.deletions!} /> : null}
+          {card.kind === "pr" ? <Counts card={card} /> : null}
         </div>
+        <StatusRow card={card} />
       </div>
       {card.body || card.labels.length > 0 ? (
         <div className="border-t border-border px-3 py-2.5">
