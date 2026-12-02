@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { keyboardInsetFrom } from "./keyboardInset.ts"
+import { keyboardInsetFrom, strayPan } from "./keyboardInset.ts"
 
 // A 390×844 phone. The bar's panel is pinned to the bottom of the layout viewport (844).
 const visual = (height: number, offsetTop = 0, scale = 1) => ({ height, offsetTop, scale })
@@ -30,4 +30,17 @@ test("a toolbar-sized sliver is noise, never a keyboard; and no visual viewport 
 
 test("a browser that shrinks the layout itself (resizes-content) reads 0 — the panel already moved", () => {
   assert.equal(keyboardInsetFrom({ pinnedBottom: 508, visual: visual(508) }), 0)
+})
+
+test("an iOS pan left while the prompt has the focus is stray: the page scrolls back to its top", () => {
+  // The visual viewport panned 120px down, or the document scrolled, to reveal the bar.
+  assert.equal(strayPan({ scrollY: 0, visual: visual(508, 120) }), true)
+  assert.equal(strayPan({ scrollY: 57, visual: visual(508, 57) }), true)
+})
+
+test("an unpanned page, a zoomed page and a sub-pixel offset are left alone", () => {
+  assert.equal(strayPan({ scrollY: 0, visual: visual(508) }), false)
+  assert.equal(strayPan({ scrollY: 200, visual: visual(422, 200, 2) }), false)
+  assert.equal(strayPan({ scrollY: 0.3, visual: visual(508, 0.3) }), false)
+  assert.equal(strayPan({ scrollY: 0, visual: null }), false)
 })

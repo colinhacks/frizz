@@ -60,6 +60,54 @@ export function restingBottom(el: Element): number {
   return bottom
 }
 
+// THE PAN IS UNDONE, while the phone's prompt has the focus. iOS scrolls the page to reveal a field the
+// keyboard is about to cover, and the bar is exactly such a field: it sits at the bottom of the layout
+// viewport until the inset lifts it. The inset copes with the pan (it subtracts `offsetTop`), but the page
+// above moved with it, so a phone thread's header sat above the top of the screen for as long as the
+// keyboard was up (2026-12-02, on a real iPhone). Nothing on these pages scrolls the document: the
+// transcript is its own scroller, and every phone page is one screen tall. So any offset the page holds
+// while the prompt has the focus is iOS's, and scrolling back to the top puts the header where it was. The
+// inset then reads the whole keyboard and lifts the bar above it, so the caret stays in view and iOS has no
+// reason to pan again. A zoomed page is left alone: its offset is the reader's.
+
+/** Whether the page holds an offset iOS left while revealing a focused field. Pure. */
+export function strayPan({ scrollY, visual }: { scrollY: number; visual: ViewportReading["visual"] }): boolean {
+  if (visual && Math.abs(visual.scale - 1) > 0.01) return false
+  return scrollY > 0.5 || (visual !== null && visual.offsetTop > 0.5)
+}
+
+/** Scroll the page back to its top whenever iOS pans it while a field inside `ref` has the focus. */
+export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: boolean): void {
+  useLayoutEffect(() => {
+    if (!enabled || typeof window === "undefined") return
+    let frame = 0
+    const check = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const el = ref.current
+        const active = document.activeElement
+        if (!el || !(active instanceof HTMLElement) || !el.contains(active) || !active.matches("textarea, input")) return
+        const vv = window.visualViewport
+        if (strayPan({ scrollY: window.scrollY, visual: vv ? { offsetTop: vv.offsetTop, height: vv.height, scale: vv.scale } : null })) {
+          window.scrollTo(0, 0)
+        }
+      })
+    }
+    const vv = window.visualViewport
+    vv?.addEventListener("scroll", check)
+    vv?.addEventListener("resize", check)
+    window.addEventListener("scroll", check)
+    window.addEventListener("focusin", check)
+    return () => {
+      cancelAnimationFrame(frame)
+      vv?.removeEventListener("scroll", check)
+      vv?.removeEventListener("resize", check)
+      window.removeEventListener("scroll", check)
+      window.removeEventListener("focusin", check)
+    }
+  }, [ref, enabled])
+}
+
 /**
  * The keyboard's inset over `ref`'s box. `ref` must be an element whose BOTTOM is pinned to the bottom
  * of the fixed panel (the bar's own wrapper, with the spacer inside it) — so growing the spacer never
