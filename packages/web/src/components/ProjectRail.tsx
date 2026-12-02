@@ -205,7 +205,9 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   const homeStrokeWidth = size >= 56 ? 1.85 : size >= 34 ? 2 : size >= 20 ? 2.2 : 2.5
   return (
     <span
-      className={`relative block overflow-hidden rounded-[30%] bg-elevated ${
+      className={`relative block overflow-hidden rounded-[30%] ${
+        showFallback || !loaded || !fills ? "bg-elevated" : ""
+      } ${
         isHome && showFallback ? "border border-border" : ""
       }`}
       style={{
@@ -1027,7 +1029,7 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
           <span aria-hidden data-rail-project-menu-anchor className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />
         </MenuTrigger>
         <MenuContent align="start" sideOffset={2}>
-          <MenuItem icon={<ExternalLink size={13} />} onSelect={() => window.open(href, "_blank", "noopener")}>
+          <MenuItem icon={<ExternalLink size={13} />} onSelect={() => window.open(href, "_blank", "noopener,noreferrer")}>
             Open in a new tab
           </MenuItem>
           <MenuItem icon={<Copy size={13} />} onSelect={copyLink}>

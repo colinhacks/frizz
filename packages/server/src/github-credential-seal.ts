@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { frizzRoots } from "./frizz-paths.ts"
@@ -100,6 +100,9 @@ function readKeychainKey(keychain: string): Buffer | null {
 }
 
 function keychainKey(keychain: string, create: boolean): Buffer {
+  if (/["\\\r\n\0]/.test(keychain)) {
+    throw new GithubCredentialSealError("Frizz refused an unsafe keychain path.")
+  }
   const found = readKeychainKey(keychain)
   if (found) return found
   if (!create) throw new GithubCredentialSealError("Its key is missing from the keychain.")
@@ -114,9 +117,10 @@ function keychainKey(keychain: string, create: boolean): Buffer {
 function fileKey(create: boolean): Buffer {
   const path = githubCredentialKeyFilePath()
   if (create && !existsSync(path)) {
-    mkdirSync(frizzRoots().state, { recursive: true })
+    mkdirSync(frizzRoots().state, { recursive: true, mode: 0o700 })
     try {
       writeFileSync(path, randomBytes(32).toString("hex"), { mode: 0o600, flag: "wx" })
+      try { chmodSync(path, 0o600) } catch { /* Windows */ }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
     }

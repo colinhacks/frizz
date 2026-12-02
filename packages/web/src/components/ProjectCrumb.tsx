@@ -160,7 +160,7 @@ function CrumbMenu({
             <>
               <RadixDropdown.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
               <RadixDropdown.Item asChild>
-                <a href={`https://github.com/${githubRepo}`} target="_blank" rel="noopener" data-project-crumb-github="" className={`${ROW} text-muted data-[highlighted]:text-fg`}>
+                <a href={`https://github.com/${githubRepo}`} target="_blank" rel="noopener noreferrer" data-project-crumb-github="" className={`${ROW} text-muted data-[highlighted]:text-fg`}>
                   {/* The square's 16px column, so the repo's words start under the project names. */}
                   <span className="flex w-4 shrink-0 justify-center">
                     <ArrowUpRight aria-hidden="true" size={14} />

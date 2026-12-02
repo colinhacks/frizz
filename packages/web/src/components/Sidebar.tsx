@@ -42,6 +42,7 @@ import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRail
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
+import { useInPaneSidebar } from "../lib/threadPane.ts"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { queuedOnShelf } from "../lib/consoleBoard.ts"
 import { matchesShortcut } from "../lib/shortcuts.ts"
@@ -111,6 +112,7 @@ export function usePaneMarker(): { railRef: RefObject<HTMLDivElement | null>; ac
 }
 
 export function Sidebar() {
+  const inPane = useInPaneSidebar()
   const snap = useSnapshot(store)
   // A just-sent steer is folded into the board BEFORE anything is derived from it, so the row's
   // spinner and its POSITION land together. Consulting the hint further down (in the indicator alone,
@@ -180,14 +182,14 @@ export function Sidebar() {
     // 34vw is smallest and the workpane is squeezed hardest — 320px claimed ~39% of an 820px viewport
     // for nav and left the queue with the remainder. 272px still holds the dispatch composer's profile
     // chip and its icon buttons on one line, and hands the difference back to the queue.
-    <aside ref={stackedRailAnchor} className={`${SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`}>
+    <aside ref={inPane ? undefined : stackedRailAnchor} className={inPane ? "flex h-full w-full flex-col py-3" : `${SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`}>
       {/* The content column FILLS the aside track (no narrow inner cap). Its cap reserves the 52px top
           inset and 16px below, and under it the column grows and then scrolls INTERNALLY. The reserve used to be 44px a side, holding open the band the FIXED
           status bar occupied in the page's top-left corner so a long thread list could not push the
           composer up underneath it. That bar is gone — its contents are the StatusRow at the top of
           this very column now — so the lane it needed goes with it and the rail gets the 56px back.
           Short boards are unaffected: they never reach the cap. */}
-      <div className="flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-columns:max-h-none">
+      <div className={inPane ? "flex min-h-0 min-w-0 w-full flex-col" : "flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-columns:max-h-none"}>
         {/* THE PROMPT BOX lives at the sidebar top (it replaced the New-thread pill — maintainer
             2026-07-09): always present, type + Enter dispatches a new thread. A brand-new repo shows
             this same box CENTERED as the whole screen (App hides the sidebar); the first dispatch
@@ -212,7 +214,7 @@ export function Sidebar() {
             the scroller, a row scrolled up was cut off 20px short of the box in a strip of page colour
             (maintainer 2026-10-20: "should look like they scroll behind the prompt box. no black padding
             under it"). At rest nothing moves: the first row sits where it did. */}
-        <div data-scroll-view="one" ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-columns:overflow-y-visible">
+        <div data-scroll-view="one" ref={railRef} data-sidebar-rail className={`-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 ${inPane ? "" : "max-columns:overflow-y-visible"}`}>
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
           <RailViewChips queued={rested.length > 0} />

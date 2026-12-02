@@ -267,6 +267,8 @@ export function App() {
     document.title = appWindow ? (projectLabel ?? "Frizz") : projectLabel ? `${projectLabel} — Frizz` : "Frizz"
   }, [projectLabel, appWindow])
 
+  const showPane = (board && snap.view === "todos" && hasBeenVisible) || threadLanding
+
   // NOTE: there is deliberately NO "this repo has no .frizz/" branch here. Threads are session-first
   // (the registry in ui.db IS the board); `.frizz/` only holds thread scratch dirs, and dispatch
   // creates it on the way (writeScratchDir → ensureSafeDirectDirectory). Gating the shell on it
@@ -279,8 +281,11 @@ export function App() {
     // inert under it, the reload onto a new build) and mirroring the notifications setting are what a
     // tab does on EVERY page, so they are components/PageFrame.tsx's and the full-screen thread page
     // stands in the same one. They were this file's alone until 2026-10-13, and that page had neither.
+    // While the desktop pane is up, lock the frame to `h-dvh overflow-clip` (as StandaloneThreadPage does)
+    // rather than `min-h-screen`, so the document itself never gains a scroll range — only the sidebar and
+    // transcript scroll, and the thread's top bar can never scroll out of view.
     <PageFrame
-      className={isMobile ? PHONE_FRAME : "relative min-h-screen bg-bg text-fg text-sm"}
+      className={isMobile ? PHONE_FRAME : showPane ? "relative h-dvh overflow-clip bg-bg text-fg text-sm" : "relative min-h-screen bg-bg text-fg text-sm"}
     >
       {/* NO FIXED CHROME IN EITHER TOP CORNER. Identity, settings, reload and both quota chips used to
           be a bar pinned to the upper-left, a screen's width from the column they describe; they are
@@ -324,11 +329,11 @@ export function App() {
           took over 20px to the right of it (170px, full screen beside the rail), so the mark shrank and moved
           as the board landed. The pane draws the parked thread's column at once (ThreadPane.tsx), and its
           loader is the only one, where the thread will stand. */}
-      {(board && snap.view === "todos" && hasBeenVisible) || threadLanding ? (
+      {showPane ? (
         <PaneLayout
           sidebar={board
             ? <ErrorBoundary label="the sidebar">{onConsole ? <ConsoleSidebar /> : <Sidebar />}</ErrorBoundary>
-            : <aside aria-hidden className={onConsole ? CONSOLE_SIDEBAR_COLUMN_CLASS : SIDEBAR_COLUMN_CLASS} data-sidebar-reserved />}
+            : <aside aria-hidden className="h-full w-full" data-sidebar-reserved />}
         />
       ) : (
       <div className={`${BOARD_PAIR_CLASS} min-h-screen`}>

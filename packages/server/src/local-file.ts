@@ -29,9 +29,13 @@ export function isUnderRoot(path: string, root: string, real = true): boolean {
   return isUnder(path, root)
 }
 
+function nativeRealpath(path: string): string {
+  return (realpathSync.native ?? realpathSync)(path)
+}
+
 function isUnder(real: string, root: string): boolean {
   let rootReal: string
-  try { rootReal = realpathSync(root) } catch { return false }
+  try { rootReal = nativeRealpath(root) } catch { return false }
   if (process.platform !== "win32") {
     return real === rootReal || real.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep)
   }
@@ -63,7 +67,7 @@ export function resolveLocalFile(rawPath: string, roots: readonly LocalFileRoot[
   rawPath = normalizeLocalPath(rawPath)
   if (!isAbsolute(rawPath)) throw new Error("Local path must be absolute")
   let real: string
-  try { real = realpathSync(rawPath) } catch { throw new Error("Local file was not found") }
+  try { real = nativeRealpath(rawPath) } catch { throw new Error("Local file was not found") }
   if (!roots.some((root) => typeof root === "string" ? isUnder(real, root) : root(real))) throw new Error("Local file is outside Frizz's trusted roots")
   try {
     if (!statSync(real).isFile()) throw new Error("Local path is not a regular file")
@@ -250,6 +254,9 @@ export const HTML_PAGE_CSP = [
   "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads",
   "default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'",
   "connect-src 'none'",
+  "object-src 'none'",
+  "frame-src 'none'",
+  "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
 ].join("; ")

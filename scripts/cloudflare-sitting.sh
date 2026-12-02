@@ -23,6 +23,12 @@ SCRIPT=$(cd "$(dirname "$0")" && pwd)/cloudflare-tokens.mjs
 umask 077
 cd "$(dirname "$SCRIPT")/.." || exit 2
 mkdir -p "$DIR"
+chmod 700 "$DIR"
+cleanup() {
+  unset T
+  rm -f "$DIR/verbs" "$DIR/replies"
+}
+trap cleanup EXIT INT TERM
 mkfifo "$DIR/verbs" "$DIR/replies" || exit 2
 if [ "$PIPE" = "-" ]; then IFS= read -r T; else T=$(cat "$PIPE"); fi
 [ -n "$T" ] || { echo "no credential arrived"; exit 2; }

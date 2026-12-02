@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, lstatSync, openSync, readSync } from "node:fs"
+import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs"
 
 const OUTPUT_TAIL_BYTES = 512 * 1024
 // One delta read. Sized so a chatty dev server (tens of KB between 1.5s polls) is one syscall.
@@ -40,7 +40,10 @@ export function isTaskOutputPath(path: string, taskId?: string): boolean {
 export function readableTaskOutput(path: string | undefined): string | undefined {
   if (!path || !isTaskOutputPath(path)) return undefined
   try {
-    return lstatSync(path).isFile() ? path : undefined
+    if (!lstatSync(path).isFile()) return undefined
+    // Resolve ancestor symlinks too so a symlinked `tasks/` directory cannot escape confinement.
+    const real = (realpathSync.native ?? realpathSync)(path)
+    return isTaskOutputPath(real) ? path : undefined
   } catch {
     return undefined
   }

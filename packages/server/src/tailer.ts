@@ -2389,7 +2389,11 @@ function parseResumeAck(text: string): ResumeAck | undefined {
   const agentId = typeof ack.resumedAgentId === "string" ? ack.resumedAgentId.trim() : ""
   if (!agentId) return undefined
   const message = typeof ack.message === "string" ? ack.message : ""
-  return { agentId, outputFile: detached(message.match(/Output:\s*(\S+)/)?.[1]?.replace(/\.$/, "")) }
+  const candidate = message.match(/Output:\s*(\S+)/)?.[1]?.replace(/\.$/, "")
+  const safeOutput = candidate && (isTaskOutputPath(candidate, agentId) || AGENT_TRANSCRIPT_PATH_RE.test(candidate))
+    ? detached(candidate)
+    : undefined
+  return { agentId, outputFile: safeOutput }
 }
 
 // Correlate a restart ack to a row frizz already holds. The runtime task id is the primary key (both

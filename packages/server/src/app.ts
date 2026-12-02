@@ -254,9 +254,14 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
 
   // Pictures AND videos (a ```lightbox gallery plays both), in byte ranges — see local-image.ts.
   app.get(frizzRoute("/local-image"), (c) => {
+    const rawPath = c.req.query("path")
     // One 404 for a remote caller's refusal, as for a missing file: the answer says nothing about the disk.
-    if (accessIn(c) === "read-and-answer" && !mayReadRemotely(c.req.query("path") ?? "")) return c.text("404", 404)
-    const r = resolveLocalImage(c.req.query("path"), c.req.header("range"), restoreToolImage)
+    // Thread the canonical path straight into the resolver so a symlink swap cannot race the gate.
+    const effectivePath = accessIn(c) === "read-and-answer"
+      ? remoteReadablePath(rawPath ?? "", remoteProjectDirs(ctx.project.dir))
+      : rawPath
+    if (accessIn(c) === "read-and-answer" && !effectivePath) return c.text("404", 404)
+    const r = resolveLocalImage(effectivePath ?? undefined, c.req.header("range"), restoreToolImage)
     if (r.status === 416) return c.body(null, 416, { "content-range": `bytes */${r.size}`, "accept-ranges": "bytes" })
     if (r.status === 400 || r.status === 404) return c.text(String(r.status), r.status)
     // Hono answers a HEAD by running this handler and dropping the body, so open no file for one.
@@ -272,8 +277,12 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   app.get(frizzRoute("/local-file"), (c) => {
     let file
     try {
-      if (accessIn(c) === "read-and-answer" && !mayReadRemotely(c.req.query("path") ?? "")) return c.text("404", 404)
-      file = resolveServedLocalFile(c.req.query("path") ?? "", openableFileRoots(ctx.project, registeredWorktreeRoots(ctx.storage)))
+      const rawPath = c.req.query("path") ?? ""
+      const effectivePath = accessIn(c) === "read-and-answer"
+        ? remoteReadablePath(rawPath, remoteProjectDirs(ctx.project.dir))
+        : rawPath
+      if (accessIn(c) === "read-and-answer" && !effectivePath) return c.text("404", 404)
+      file = resolveServedLocalFile(effectivePath ?? "", openableFileRoots(ctx.project, registeredWorktreeRoots(ctx.storage)))
     } catch {
       return c.text("404", 404)
     }

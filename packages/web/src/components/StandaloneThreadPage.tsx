@@ -118,7 +118,7 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
           running against a new server, and a tab cold-loaded here never raised a notification. The
           overlay is the frame's own sibling of this root, so it is outside the transformed row below
           for the same reason the drawer stack is. */}
-      <PageFrame className="h-dvh min-h-0 bg-bg text-sm text-fg">
+      <PageFrame className="h-dvh min-h-0 overflow-clip bg-bg text-sm text-fg">
         {/* THE FULLSCREEN LAYOUT (maintainer 2026-08-28, second pass): the thread column and the
             rail sit together as ONE CENTERED PAIR — "the combination of the agent pane and the
             artifact readout should be centered on the page, and there should be some reasonable
@@ -151,7 +151,7 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
         {/* The page is this one thread's, so a file dropped ANYWHERE on it — the gutter, the rail, an
             open file — goes into the thread's prompt box (ThreadPageZone). The drawer stack below is
             outside it: a file dropped on a drawer is that drawer's. */}
-        <ThreadPageZone className="h-full w-full overflow-hidden">
+        <ThreadPageZone className="h-full w-full overflow-clip">
           <div
             // `justify-center` is for the SINGLE-column state only: below the split the gutter and the
             // pane are both `hidden`, so without it a 720px column on a 1024px page would sit hard
@@ -174,7 +174,7 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
               // and the whole width, as its drawer does: held sideways a phone is wider than the column, which
               // stood as a bordered 720px strip between two gutters under a header meant for the screen's edge.
               // (`!` on the border: `sm:` is declared after `phone:` in the sheet, and both match there.)
-              className="flex h-full w-[var(--full-thread-narrow)] min-w-0 shrink-0 flex-col overflow-hidden border-border bg-panel phone:w-full phone:border-x-0! phone:pt-[env(safe-area-inset-top)] sm:border-x split:w-[var(--full-thread)] [view-transition-name:thread-chat]"
+              className="flex h-full w-[var(--full-thread-narrow)] min-w-0 shrink-0 flex-col overflow-clip border-border bg-panel phone:w-full phone:border-x-0! phone:pt-[env(safe-area-inset-top)] sm:border-x split:w-[var(--full-thread)] [view-transition-name:thread-chat]"
             >
               {route.kind === "loading" ? (
                 <div className="flex flex-1 items-center justify-center">
@@ -225,7 +225,7 @@ export function SidePane({ slug, thread, rail = true, centredRail = false }: { s
   return (
     <div
       data-side-pane
-      className="relative hidden h-full w-[var(--full-pane)] min-h-0 min-w-0 shrink-0 grow-0 overflow-hidden split:block"
+      className="relative hidden h-full w-[var(--full-pane)] min-h-0 min-w-0 shrink-0 grow-0 overflow-clip split:block"
     >
       {rail && (
         <div inert={snap.filePanels.length > 0 ? true : undefined} className="h-full min-h-0">
