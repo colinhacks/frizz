@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // Picking a project in the phone's Projects tab opens it on the list tab that was open before the
-// Projects tab (lib/phoneTabMemory.ts, the carried tab), and picking the checked project returns to that
+// Projects tab (lib/phoneTabMemory.ts, the last list tab), and picking the checked project returns to that
 // list. Real server, two real projects, real history. Neither project may have asks: a row showing asks
 // opens its board on the Queue instead (lib/phoneTabMemory.ts ASKS_LANDING).
 //
@@ -57,7 +57,7 @@ test("a project picked in the Projects tab opens on the list tab open before it"
     assert.equal(new URL(page.url()).pathname, `/project/${a}`)
 
     // Back returns to B's board on the Projects tab A was picked from: an entry's own tab outranks the
-    // carried one.
+    // last list tab.
     await page.goBack()
     await onBoard(b)
     await waitForTab("projects")
