@@ -263,9 +263,11 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // The fence it STATES is a parameter, defaulting to the thread's own — that default is the at-rest
   // case, and the parameter is what lets one card also state a fence the board has already dropped.
   assert.match(code, /const stated = fence \?\? \(thread\?\.lastFence\?\.kind === "awaiting" \? thread\.lastFence : undefined\)/)
-  assert.match(code, /kind=\{awaitingBackgroundKind\(work, hints\)\}/, "the kind reads the stated fence's hints")
+  // A resting card carrying an earlier rest's owed list is a wait on the reader too (2026-12-02,
+  // lib/awaitingPresentation carriesOwedSteps), so it takes the steps' kind and glyph.
+  assert.match(code, /kind=\{carried \? STEPS_KIND : awaitingBackgroundKind\(work, hints\)\}/, "the kind reads the stated fence's hints")
   assert.match(code, /const title = awaitingFenceTitle\(hints\)/, "…and so does the title under it")
-  assert.match(code, /icon=\{steps\.length > 0 \? ListTodo : shellsAlone\(work\) \? TerminalSquare : Hourglass\}/, "three kinds, three glyphs, and no fourth — steps are the one wait on the reader")
+  assert.match(code, /icon=\{steps\.length > 0 \|\| carried \? ListTodo : shellsAlone\(work\) \? TerminalSquare : Hourglass\}/, "three kinds, three glyphs, and no fourth — steps are the one wait on the reader")
   assert.match(code, /const prose = awaitingProseBlock\(stated\?\.body\)/)
   assert.match(code, /const unrowed = listsWork \? unrowedWatchRefs\(work, hints\) : \[\]/, "a PR the table already rows gets no chip — one PR, one place")
   // A steps card lists none of the work: its box sits right under the steps (maintainer 2026-10-15).
@@ -279,7 +281,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // the transcript (2026-10-28): that is an earlier fence, a held handoff above the resting card, and the
   // rest has one Snooze, on the card that states it. The `watching` rest takes the same gates and STATES
   // its park where the Snooze would be (2026-11-13), so the two branches share one predicate.
-  assert.match(code, /const restVerbs = thread !== undefined && fence === undefined && steps\.length === 0 && showsRestingCard\(thread\) && threadLifecycleAvailability\(thread\)\.snooze/)
+  assert.match(code, /const restVerbs = thread !== undefined && fence === undefined && steps\.length === 0 && !carried && showsRestingCard\(thread\) && threadLifecycleAvailability\(thread\)\.snooze/)
   assert.match(code, /const parkedByWorker = restVerbs && thread\.waitStatus === "watching"/)
   assert.match(code, /const snoozable = restVerbs && !parkedByWorker/)
   assert.match(code, /const stepsLive = thread !== undefined && restingOnSteps\(thread, steps\)/)
@@ -287,6 +289,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // heading, a glyph or a truncation rule would start varying with it again.
   assert.equal(code.match(/showsRestingCard\(/g)?.length, 1, "the runtime reaches the Snooze once")
   assert.equal(code.match(/restingOnSteps\(/g)?.length, 1, "…and the steps' box once")
+  assert.match(code, /const carried = thread !== undefined && fence === undefined && steps\.length === 0 && carriesOwedSteps\(thread\)/, "…and the list it carries, once, on the card that states the rest")
   assert.doesNotMatch(code, /\.runtime\b/, "and nothing in the card reads the runtime directly")
 })
 

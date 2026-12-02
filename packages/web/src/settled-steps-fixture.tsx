@@ -16,6 +16,8 @@ import "./styles.css"
 //                the prompt box under it sends (or, `&drawer=1` at a phone width, the card's own Send)
 //   ?at=running  the human sent the ticked box and the worker is mid-turn (the default)
 //   ?at=moved    the worker finished and rested again on a later fence of its own
+//   ?at=parked   nobody replied to the steps, and the worker, woken by its PR watcher, rested again on a
+//                quiet park that names only the PR: both steps still owed, so its resting card carries them
 //   ?at=asked    the human replied in words instead of ticking a box, and the worker is mid-turn: both
 //                steps are still owed on the list, so the settled card's boxes still tick it
 //   ?at=partial  the human reported one step of the two done, and the worker is mid-turn: the second
@@ -58,6 +60,9 @@ const STEPS_FENCE = [
   STEPS_PROSE,
   "```",
 ].join("\n")
+const PARKED_TITLE = "acme/app#391 with the maintainer, and the npm sign-in for 4.2.0"
+const PARKED_HINTS: AwaitingHint[] = [{ kind: "pr", value: "acme/app#391" }, { kind: "status", value: "needs_input" }, { kind: "title", value: PARKED_TITLE }]
+const PARKED_FENCE = `\`\`\`awaiting\nprs: [acme/app#391]\nstatus: needs_input\nfor: 180d\ntitle: ${PARKED_TITLE}\n\`\`\``
 const LATER_FENCE = "```awaiting\nprs: [acme/app#391]\nstatus: watching\nfor: 1d\n---\nPublished acme 4.2.0. Watching the follow-up PR for review.\n```"
 
 const say = (sourceId: string, text: string, min: number) =>
@@ -99,7 +104,8 @@ const messages: TranscriptMessage[] = CARRIED ? carriedMessages : [
   human("u1", "Cut the acme 4.2.0 release.", 40),
   say("a1", `Building the release artifacts.\n\n${SHELL_FENCE}`, 38),
   signed(say("a2", `The build is green.\n\n${STEPS_FENCE}`, 20)),
-  ...(AT === "rest" ? [] : [human("u2", AT === "asked" ? "Which account should approve it — the bot or mine?" : AT === "partial" ? `Done 1 of 2:\n- [x] Run \`npm login --auth-type=web\` in a terminal on this machine.\n- [ ] Approve the browser prompt with the **acme-bot** account.${PARAMS.get("note") ? "\n\nThe browser prompt never came up." : ""}` : allDone(STEPS_HINTS.filter((h) => h.kind === "step").map((h) => h.value)), 5)]),
+  ...(AT === "parked" ? [say("a3", PARKED_FENCE, 2)] : []),
+  ...(AT === "rest" || AT === "parked" ? [] : [human("u2", AT === "asked" ? "Which account should approve it — the bot or mine?" : AT === "partial" ? `Done 1 of 2:\n- [x] Run \`npm login --auth-type=web\` in a terminal on this machine.\n- [ ] Approve the browser prompt with the **acme-bot** account.${PARAMS.get("note") ? "\n\nThe browser prompt never came up." : ""}` : allDone(STEPS_HINTS.filter((h) => h.kind === "step").map((h) => h.value)), 5)]),
   ...(AT === "moved" ? [signed(say("a3", LATER_FENCE, 1))] : []),
 ]
 
@@ -124,8 +130,8 @@ const thread = {
   status: "active",
   mechanism: null,
   humanBlocked: false,
-  needsYou: AT === "rest" || AT === "moved" || AT === "carried-rest",
-  awaitingBackground: AT === "rest" || AT === "moved" || AT === "carried-rest",
+  needsYou: AT === "rest" || AT === "moved" || AT === "carried-rest" || AT === "parked",
+  awaitingBackground: AT === "rest" || AT === "moved" || AT === "carried-rest" || AT === "parked",
   ready: false,
   dependsOn: [],
   externalDeps: [],
@@ -147,6 +153,7 @@ const thread = {
   watches: [],
   questions: [],
   ...(AT === "rest" ? { lastFence: { kind: "awaiting", body: STEPS_PROSE, hints: STEPS_HINTS } } : {}),
+  ...(AT === "parked" ? { lastFence: { kind: "awaiting", body: "", hints: PARKED_HINTS } } : {}),
   ...(AT === "carried-rest" ? { lastFence: { kind: "awaiting", body: SECOND_PROSE, hints: SECOND_HINTS } } : {}),
   humanTodos: todosAt(),
   ...(AT === "moved" ? { lastFence: { kind: "awaiting", body: "Published acme 4.2.0. Watching the follow-up PR for review.", hints: [{ kind: "pr", value: "acme/app#391" }] }, waitStatus: "watching" } : {}),

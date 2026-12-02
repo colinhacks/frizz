@@ -212,6 +212,42 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     assert.equal(moved.shellProse, false)
     assert.equal(moved.stepsProse, 1)
 
+    // NOBODY REPLIED, AND THE WORKER PARKED AGAIN on its PR, naming no steps (2026-12-02, of a queued phone
+    // thread whose newest card named only its PR: "How come this thread is in Queue yet I have no action to
+    // do anything about it?"). The resting card carries the owed list as live boxes, under the human's
+    // kind and over the PR it names, and the prompt box does not count the list a second time. `moved`
+    // above is the control: a list all reported done carries nothing onto a later rest.
+    const parkedCard = { kind: "Awaiting human", title: "acme/app#391 with the maintainer, and the npm sign-in for 4.2.0", steps: STEPS, ticks: [false, false], controls: 2 }
+    const parked = await read("parked")
+    assert.equal(parked.cards.length, 2, "the settled steps card and the resting card")
+    assert.deepEqual(parked.cards[1], { ...parkedCard, send: false }, "the resting card carries the owed steps, with the drawer's prompt box to send them")
+    const tail = async () => page.$$eval(CARD, (cards) => {
+      const last = cards[cards.length - 1] as HTMLElement
+      return { pr: !!last.querySelector("a[href*='acme/app/pull/391']"), todoCount: !!document.querySelector("[data-ops-count=todo]") }
+    })
+    assert.deepEqual(await tail(), { pr: true, todoCount: false }, "the PR stays on the card, and the to-dos are not counted over the box")
+
+    // ON A PHONE, where that card and the bottom bar are the whole page, it draws its own Send, and a tick
+    // on it is the list's.
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    const parkedPhone = await read("parked&drawer=1")
+    assert.deepEqual(parkedPhone.cards[1], { ...parkedCard, send: true })
+    await recordSends()
+    const lastBoxes = async () => {
+      const cards = await page.$$(CARD)
+      return cards[cards.length - 1].$$("[data-awaiting-steps] button[role=checkbox]")
+    }
+    for (const box of await lastBoxes()) await box.click()
+    await page.waitForFunction((sel) => {
+      const cards = document.querySelectorAll(sel)
+      return [...cards[cards.length - 1].querySelectorAll("[data-awaiting-steps] button[role=checkbox]")].every((box) => box.getAttribute("aria-checked") === "true")
+    }, {}, CARD)
+    const sends = await page.$$(`${CARD} [data-steps-send]`)
+    await sends[sends.length - 1].click()
+    await page.waitForFunction(() => (window as unknown as { __sent: string[] }).__sent.length > 0, { timeout: 10_000 })
+    assert.deepEqual(await sent(), [BOTH_DONE], "one reply, the checklist of both")
+    await page.setViewport({ width: 900, height: 1000 })
+
     assert.deepEqual(errors, [], "no console or page errors")
   } finally {
     await browser.close()

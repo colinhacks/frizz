@@ -1,4 +1,4 @@
-import { awaitingQuestions, awaitingSteps, RETIRED_AWAITING_KINDS, type AwaitingHint, type ThreadWatchView } from "@frizz/shared"
+import { awaitingQuestions, awaitingSteps, RETIRED_AWAITING_KINDS, type AwaitingHint, type HumanTodo, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import { githubRefUrl } from "./githubRef.ts"
 import { runRefUrl } from "./runWatch.ts"
 
@@ -301,4 +301,47 @@ export function hintGloss(hints: readonly AwaitingHint[], watches: readonly Thre
 /** A monitor's description, a check's or a persistent one's — undefined for a row registered without. */
 function monitorDescription(watch: ThreadWatchView): string | undefined {
   return watch.command?.description || watch.command?.monitor?.description || undefined
+}
+
+/** Does the CHAT show the resting card at the bottom of this thread?
+
+ *
+ *  Three conditions, and the last two were added on 2026-08-14 after the maintainer found it on threads
+ *  it had no business being on: "this snooze card only shows up at the bottom of a rendered chat thread
+ *  inside of an agent that has actually come to rest. Doesn't make sense for it to be showing up in a
+ *  currently running thread. Or a thread that is currently snoozed."
+ *
+ *  - `awaitingBackground` — the server says the thread is waiting on something it NAMED.
+ *  - AT REST, checked here rather than inferred. The card's slot already loses to the working indicator,
+ *    but that indicator keys on `running`/`spawning` alone, so every other non-resting runtime — a
+ *    permission prompt, an exited pane — fell through to a card claiming a rest that is not happening.
+ *  - NOT EVENT-SNOOZED. This one reverses a dated decision rather than extending it: the snooze was
+ *    deliberately confined to the queue, because the drawer showing NOTHING at rest reads as "the agent
+ *    died". That argument is about a thread nobody has parked. Once the human has parked THIS rest, the
+ *    same card with the same button one surface over is not information.
+ *  - NOT A FENCE THAT NAMES QUESTIONS (2026-10-08, lib/awaitingPresentation awaitingDefersToQuestions):
+ *    the question cards at this rest are the ending, and the live work is in the ops summary. */
+export function showsRestingCard(
+  thread: Pick<ThreadView, "awaitingBackground" | "runtime" | "bgSnoozed" | "lastFence"> | undefined,
+): boolean {
+  if (thread?.lastFence?.kind === "awaiting" && awaitingDefersToQuestions(thread.lastFence.hints)) return false
+  return thread?.awaitingBackground === true && thread.runtime === "turn-idle" && thread.bgSnoozed !== true
+}
+
+/** Does the resting card carry the to-do list forward from an earlier rest? Its own fence names no
+ *  `steps:`, and the list still owes the human something: a step left unticked, or a tick not yet sent.
+ *
+ *  A QUIET PARK AFTER A STEPS REST IS THE USUAL SHAPE. The contract tells the worker to rest on the fence
+ *  alone when a wake brings nothing new, and a rest with no `steps:` says nothing about the list
+ *  (server human-todos.ts), so a worker that handed over three acts and then parked on its PR left them
+ *  owed — the thread still queued on them — while its newest card named only the PR. On a phone that card
+ *  and the bottom bar are all the thread page shows, and the bar's Done is withheld while steps are owed,
+ *  so the human had a queued thread with nothing on it to act on (2026-12-02: "How come this thread is
+ *  in Queue yet I have no action to do anything about it?"). The list was a day up the transcript, on the
+ *  card of the rest that listed it, and behind ⋯ → To-do. */
+export function carriesOwedSteps(
+  thread: { readonly runtime?: ThreadView["runtime"]; readonly lastFence?: { readonly kind: string; readonly hints: readonly AwaitingHint[] }; readonly humanTodos?: readonly HumanTodo[] } | undefined,
+): boolean {
+  if (thread?.runtime !== "turn-idle" || thread.lastFence?.kind !== "awaiting" || awaitingSteps(thread.lastFence.hints).length > 0) return false
+  return (thread.humanTodos ?? []).some((todo) => !todo.done || todo.staged)
 }

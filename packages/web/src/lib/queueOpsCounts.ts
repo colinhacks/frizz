@@ -1,6 +1,7 @@
 import { awaitingSteps, type BgShellView, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import type { TranscriptShellRecord } from "./childOps.ts"
 import { threadOps } from "./threadOps.ts"
+import { carriesOwedSteps, showsRestingCard } from "./awaitingPresentation.ts"
 import { childThreadState } from "./childThreads.ts"
 
 export type QueueOpsKind = "todo" | "agent" | "child" | "shell" | "pr" | "issue" | "run" | "command" | "timer" | "file" | "link"
@@ -32,8 +33,10 @@ export function queueOpsCounts(
 ): QueueOpsCount[] {
   const { todos, agents, children, shells, prs, issues, runs, commands, timers, files, links } = threadOps(thread, transcriptShells, childThreads)
   const open = todos.filter((todo) => !todo.done).length
-  // A thread resting on `steps:` has the list on its card already, so it is not counted a second time.
-  const onCard = thread.runtime === "turn-idle" && thread.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0
+  // A thread resting on `steps:` has the list on its card already, so it is not counted a second time, and
+  // nor is one whose resting card carries an earlier rest's list forward (carriesOwedSteps).
+  const onCard = (thread.runtime === "turn-idle" && thread.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0) ||
+    (showsRestingCard(thread) && carriesOwedSteps(thread))
   const counts: QueueOpsCount[] = [
     // FIRST, as the one kind that waits on the reader. Once all of it is done it still counts, so the
     // finished list stays reachable.
