@@ -101,6 +101,9 @@ export const SidePane = lazySurface("SidePane", () => null)
 export const StandaloneThreadPage = lazySurface("StandaloneThreadPage", () => <StandalonePageLoader />)
 // A local Markdown file's reader, and the phone's ⋯ sheet: overlays, like the sheets above.
 export const MarkdownDrawer = lazySurface("MarkdownDrawer", () => null)
+export const ChangelogDrawer = lazySurface("ChangelogDrawer", () => null)
+// The same list inside the phone Settings sheet, as a page of it.
+export const ChangelogView = lazySurface("ChangelogView", () => <SurfaceSpinner />)
 export const ThreadActionsSheet = lazySurface("ThreadActionsSheet", () => null)
 
 const LazyLightboxHost = lazySurface("LightboxHost", () => null)

@@ -24,6 +24,7 @@ export function SheetHeader({
   icon,
   meta,
   actions,
+  back = false,
   onClose,
 }: {
   title: string
@@ -32,11 +33,13 @@ export function SheetHeader({
   icon?: ReactNode
   meta?: ReactNode
   actions?: ReactNode
+  /** The bar's leading control steps back a level inside the sheet (`onClose` does that), drawn as ← everywhere. */
+  back?: boolean
   onClose: () => void
 }): ReactElement {
   return (
     <header className={`flex ${PANE_HEADER_HEIGHT_CLASS} shrink-0 items-center gap-2.5 border-b border-border bg-panel px-4 ${PHONE_SHEET_BAR}`}>
-      <SheetClose onClose={onClose} />
+      <SheetClose onClose={onClose} back={back} />
       {/* No icon on a phone: its bar is two lines there, and a glyph centred on two lines floats between
           them (MarkdownDrawer has the measurement). */}
       {icon && <span className="contents phone:hidden">{icon}</span>}
@@ -90,16 +93,19 @@ export const PHONE_SHEET_TITLE = "phone:text-[16.5px] phone:font-semibold phone:
 //
 // ON A PHONE IT IS THE PAGE'S ←, the phone thread header's own: a 44px circle, the 21px arrow, no rule. A
 // sheet there is a page pushed over the one before it, and its way out is back.
-export function SheetClose({ onClose }: { onClose: () => void }): ReactElement {
+//
+// `back`: a sheet with pages of its own (the changelog's release pages) steps back a page with the same
+// control, so it draws the ← on the desktop too, where the X would promise to close the whole sheet.
+export function SheetClose({ onClose, back = false }: { onClose: () => void; back?: boolean }): ReactElement {
   return (
     <>
       <button
         type="button"
-        aria-label="Close"
+        aria-label={back ? "Back" : "Close"}
         onClick={onClose}
         className="-ml-1 shrink-0 rounded-md p-1.5 text-muted outline-none transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:ml-0 phone:flex phone:size-11 phone:items-center phone:justify-center phone:rounded-full phone:p-0 phone:text-fg/90 phone:hover:bg-transparent phone:active:bg-hover"
       >
-        <X size={15} className="phone:hidden" />
+        {back ? <ArrowLeft size={15} className="phone:hidden" /> : <X size={15} className="phone:hidden" />}
         <ArrowLeft size={21} strokeWidth={2.1} className="hidden phone:block" />
       </button>
       <span aria-hidden data-close-rule className="ml-px mr-[9px] h-4 w-px shrink-0 bg-border phone:hidden" />

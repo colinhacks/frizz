@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { useQuery } from "@tanstack/react-query"
-import { showToast, store } from "../store.ts"
+import { pushChangelogDrawer, showToast, store } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import {
@@ -28,6 +28,7 @@ import {
   startRestartRecord,
   UPDATED_NOTICE,
   updatedNoticeText,
+  updatedNoticeVersion,
   type PrepareSighting,
   type RestartRecord,
 } from "../lib/restartCardView.ts"
@@ -246,7 +247,9 @@ function useUpdatedNotice(): void {
       sessionStorage.removeItem(UPDATED_NOTICE)
     } catch { return }
     const text = updatedNoticeText(raw)
-    if (text) showToast(text)
+    const to = updatedNoticeVersion(raw)
+    // And offers what the update brought: the changelog, at the release it landed on.
+    if (text) showToast(text, to ? { action: { label: "What’s new", run: () => pushChangelogDrawer({ package: "server", version: to }) } } : undefined)
   }, [])
 }
 
