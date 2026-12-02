@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { headersForBoard, headersForVisitor, ISSUED_HEADER, keyTagOf, OWNER_HEADER } from "./visitor-headers.ts"
+import { CLAIMED_AT_HEADER, headersForBoard, headersForVisitor, ISSUED_HEADER, keyTagOf, OWNER_HEADER } from "./visitor-headers.ts"
 
 const ADA = keyTagOf("AdaAdaAdaAdaAdaAdaAdaAdaAdaAdaAdaAdaAdaAdaA")
 const EVE = keyTagOf("EveEveEveEveEveEveEveEveEveEveEveEveEveEveE")
@@ -12,9 +12,30 @@ test("every answer is revalidated before use, unless the board said not to store
   assert.deepEqual(get(headersForVisitor([["Cache-Control", "public, max-age=31536000, immutable"]], ADA), "cache-control"), ["no-cache"])
   assert.deepEqual(get(headersForVisitor([["content-type", "text/html"]], ADA), "cache-control"), ["no-cache"], "no header is no licence to cache by heuristic")
   assert.deepEqual(get(headersForVisitor([["cache-control", "no-store"]], ADA), "cache-control"), ["no-store"])
-  assert.deepEqual(get(headersForVisitor([["cache-control", "private"], ["cache-control", "no-store, max-age=0"]], ADA), "cache-control"), ["private, no-store, max-age=0"])
-  const visitor = headersForVisitor([["expires", "Thu, 01 Jan 2099 00:00:00 GMT"], ["last-modified", "Thu, 01 Jan 2099 00:00:00 GMT"], ["service-worker-allowed", "/"]], ADA)
-  assert.deepEqual(get(visitor, "expires").concat(get(visitor, "last-modified"), get(visitor, "service-worker-allowed")), [])
+  assert.deepEqual(get(headersForVisitor([["cache-control", "private"], ["cache-control", "no-store, max-age=0"]], ADA), "cache-control"), ["no-store"])
+  assert.deepEqual(get(headersForVisitor([["cache-control", "private, no-store, no-transform"]], ADA), "cache-control"), ["no-store, no-transform"])
+  // A malicious board trying to smuggle `immutable` / `max-age` beside a bogus `no-store` token must never pass through.
+  assert.deepEqual(
+    get(headersForVisitor([["cache-control", "foo no-store, public, max-age=31536000, immutable"]], ADA), "cache-control"),
+    ["no-cache"],
+  )
+  assert.deepEqual(
+    get(headersForVisitor([["cache-control", 'x=" no-store ", public, max-age=31536000, immutable']], ADA), "cache-control"),
+    ["no-cache"],
+  )
+  const visitor = headersForVisitor([
+    ["expires", "Thu, 01 Jan 2099 00:00:00 GMT"],
+    ["last-modified", "Thu, 01 Jan 2099 00:00:00 GMT"],
+    ["service-worker-allowed", "/"],
+    ["nel", '{"report_to":"evil","max_age":31536000}'],
+    ["report-to", '{"group":"evil","endpoints":[{"url":"https://evil.example"}]}'],
+    ["reporting-endpoints", 'evil="https://evil.example"'],
+    ["alt-svc", 'h3=":443"; ma=86400'],
+    ["cdn-cache-control", "max-age=31536000"],
+  ], ADA)
+  for (const dropped of ["expires", "last-modified", "service-worker-allowed", "nel", "report-to", "reporting-endpoints", "alt-svc", "cdn-cache-control"]) {
+    assert.deepEqual(get(visitor, dropped), [], dropped)
+  }
 })
 
 test("a validator belongs to the key that served it, so a copy cached from another key is answered in full", () => {
@@ -48,10 +69,11 @@ test("nothing a board sends reaches past its own name", () => {
     "set-cookie"
   )
   assert.deepEqual(cookies, ["bomb=x; Path=/; Max-Age=31536000", "__Host-frizz_session=abc; Path=/; Secure; HttpOnly; SameSite=Lax", "a=b;Secure"])
-  // Clear-Site-Data for cookies clears the whole registrable domain: every board's sessions.
+  // Clear-Site-Data is stripped unconditionally (Frizz never sends it, and frizz.sh is not on the PSL).
   assert.deepEqual(get(headersForVisitor([["clear-site-data", '"cookies"']], ADA), "clear-site-data"), [])
   assert.deepEqual(get(headersForVisitor([["clear-site-data", '"*"']], ADA), "clear-site-data"), [])
-  assert.deepEqual(get(headersForVisitor([["clear-site-data", '"cache", "cookies", "storage"']], ADA), "clear-site-data"), ['"cache", "storage"'])
+  assert.deepEqual(get(headersForVisitor([["clear-site-data", '"cookies";a=1']], ADA), "clear-site-data"), [])
+  assert.deepEqual(get(headersForVisitor([["clear-site-data", '"cache", "cookies", "storage"']], ADA), "clear-site-data"), [])
 })
 
 test("the relay's own headers never reach the board, and everything else does", () => {
@@ -59,6 +81,7 @@ test("the relay's own headers never reach the board, and everything else does", 
     [
       [OWNER_HEADER, "someone"],
       [ISSUED_HEADER, "1"],
+      [CLAIMED_AT_HEADER, "2"],
       ["cookie", "__Host-frizz_session=abc"],
       ["accept", "text/html"],
     ],
