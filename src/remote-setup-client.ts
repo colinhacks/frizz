@@ -220,7 +220,7 @@ export function createRemoteSetupClient(options: RemoteSetupClientOptions): Pane
         // The R menu never collects a custom cloudflared --config path, so strip it from remote effects.
         const rawConfig =
           effect.config && typeof effect.config === "object"
-            ? { ...(effect.config as Record<string, unknown>), config: undefined }
+            ? { ...(effect.config as unknown as Record<string, unknown>), config: undefined }
             : effect.config;
         const config = rawConfig === null ? null : parseCloudConfig(rawConfig);
         if (effect.config !== null && config === null) throw new Error("the server asked for a setup this launcher cannot read");

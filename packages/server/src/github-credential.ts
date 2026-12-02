@@ -162,7 +162,6 @@ function assertNotSandboxShared(): void {
   if (process.env.FRIZZ_GITHUB_SANDBOX_SHARED === "1") {
     throw new GithubCredentialError(
       "This sandbox shares the real board's GitHub sign-in — sign in or out from the real board instead.",
-      "sandbox-shared",
     )
   }
 }

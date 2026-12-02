@@ -5564,8 +5564,10 @@ export function createRouter(ctx: AppContext) {
       }).strict(),
       output: z.object({ action: z.enum(["opened", "copy"]), path: z.string(), revealed: z.boolean().optional() }),
       handler: async ({ input }) => {
-        const anotherScreen = pickerOnAnotherScreen()
-        if (anotherScreen) throw new RpcRefusal(anotherScreen)
+        const origin = currentRequestOrigin()
+        if (origin.via === "public" || origin.via === "network") {
+          throw new RpcRefusal("Opening local files runs only on the computer running Frizz.")
+        }
         return openLocalFile(
           input.path,
           ctx.getSettings().localFileOpener ?? "system",
@@ -5585,8 +5587,10 @@ export function createRouter(ctx: AppContext) {
         reveal: z.object({ label: z.string(), icon: z.string().optional() }),
       }),
       handler: async ({ input }) => {
-        const anotherScreen = pickerOnAnotherScreen()
-        if (anotherScreen) throw new RpcRefusal(anotherScreen)
+        const origin = currentRequestOrigin()
+        if (origin.via === "public" || origin.via === "network") {
+          throw new RpcRefusal("Listing local opener apps runs only on the computer running Frizz.")
+        }
         return localFileApps(input.path, openRoots())
       },
     }),
