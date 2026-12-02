@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
-import { anchoredPanelPlacement, isBadgeRelease, PANEL_ARROW_GEOMETRY, PREPARING_COPY, RIGHT_PANEL_GEOMETRY, rightPanelPlacement, RestartActionButton, RestartFailureNotice, RestartFrizzButton, UPDATE_RESTART_ICON_ROTATION, updateNews, UpdateRestartPopover } from "./RestartFrizzButton.tsx"
+import { anchoredPanelPlacement, isBadgeRelease, PANEL_ARROW_GEOMETRY, PREPARING_COPY, RIGHT_PANEL_GEOMETRY, rightPanelPlacement, RestartActionButton, RestartFailureNotice, RestartFrizzButton, UPDATE_RESTART_ICON_ROTATION, updateInFlight, updateNews, UpdateRestartPopover } from "./RestartFrizzButton.tsx"
 
 test("Update Frizz presents one calm sentence whose highlight is that threads are untouched", () => {
   const html = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, update: true }))
@@ -124,8 +124,8 @@ test("updateNews names what an update would install, and only a version the laun
 test("the phone's failure card renders inline under its row, without the desktop anchor or arrow", () => {
   const html = renderToStaticMarkup(createElement(RestartFailureNotice, { mobile: true, update: true, message: "boom", onDismiss: () => undefined }))
   const surface = html.match(/role="alert" class="([^"]*)"/)?.[1] ?? ""
-  // The phone Settings page's 18px gutter, in flow: nothing fixed, absolute or `sm:`-anchored.
-  assert.match(surface, /\bmx-\[18px\]/)
+  // Inside the phone Settings sheet's Status card, in flow: nothing fixed, absolute or `sm:`-anchored.
+  assert.match(surface, /\bm-3\b/)
   assert.doesNotMatch(surface, /\bfixed\b|\babsolute\b|sm:/)
   assert.doesNotMatch(html, /rotate-45/)
   assert.match(html, /Update failed/)
@@ -422,4 +422,33 @@ test("the rail's panel opens right of the button, its arrow on the glyph, and st
   const low = rightPanelPlacement({ right: 48, top: 880, height: 40 }, 200, 900)
   assert.equal(low.top + 200, 900 - g.margin)
   assert.equal(low.arrowCentre, 200 - g.arrowInset)
+})
+
+// From the click to the reload, the control says the update is under way (2026-12-01, #128). It used to
+// fall back to "Update Frizz" between the accepted POST and the first prepare poll, and read "Frizz is up
+// to date" on the old page once the new build answered, until the reload landed.
+test("an update stays in flight from the click until the page reloads onto the new build", () => {
+  const ready = (artifactDigest: string) => ({ protocol: 1 as const, state: "ready" as const, artifactDigest })
+  const base = { busy: false, requested: true, failed: false, attemptPending: false, status: ready("old"), servedBuild: "old" }
+  // The POST in the air.
+  assert.equal(updateInFlight({ ...base, busy: true, requested: false }), true)
+  // Accepted, the attempt held against the poll: the stale "ready" and the prepare view alike.
+  assert.equal(updateInFlight({ ...base, attemptPending: true }), true)
+  // The successor booting, under the overlay.
+  assert.equal(updateInFlight({ ...base, status: { protocol: 1, state: "restarting", artifactDigest: "new" } }), true)
+  // The new build answers "ready", which is what the page reloads on: in the tab that clicked, and in
+  // every other tab, which reloads on the same answer.
+  assert.equal(updateInFlight({ ...base, status: ready("new") }), true)
+  assert.equal(updateInFlight({ ...base, requested: false, status: ready("new") }), true)
+  // A failure ends it, and so does the attempt ending with this page's build still serving.
+  assert.equal(updateInFlight({ ...base, attemptPending: true, failed: true }), false)
+  assert.equal(updateInFlight({ ...base, status: ready("new"), failed: true }), false)
+  assert.equal(updateInFlight(base), false)
+  // Any tab, once the launcher says an update is running, whoever clicked.
+  assert.equal(updateInFlight({ ...base, requested: false, status: { ...ready("old"), preparing: true } }), true)
+  // A tab that clicked nothing has nothing under way until the launcher says so or a new build answers;
+  // neither does a page that has not heard its own build yet.
+  assert.equal(updateInFlight({ ...base, requested: false, attemptPending: true }), false)
+  assert.equal(updateInFlight({ ...base, requested: false, status: { protocol: 1, state: "restarting" } }), false)
+  assert.equal(updateInFlight({ ...base, requested: false, servedBuild: null, status: ready("new") }), false)
 })

@@ -1,27 +1,30 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { ArrowLeft, Check, ChevronRight, Copy } from "lucide-react"
+import { Check, Copy, Laptop } from "lucide-react"
 import { type Settings } from "@frizz/shared"
 import { store, type ConnectionState } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { isThreadWidth, prefs } from "../lib/prefs.ts"
 import { getThemeSnapshot, setThemePreference, subscribeTheme, type ThemePreference } from "../lib/theme.ts"
 import { registerSettingsClose } from "../lib/overlays.ts"
-import { SETTINGS_HELP } from "../lib/settingsHelp.ts"
-import { SHEET_CLOSE_MS, SHEET_PANEL_CLASS, SHEET_SCRIM_CLASS, prefersReducedMotion } from "../lib/sheet.ts"
+import { SETTINGS_DESCRIPTION } from "../lib/settingsHelp.ts"
+import { SHEET_SCRIM_CLASS, prefersReducedMotion } from "../lib/sheet.ts"
+import { SETTINGS_SHEET_CLOSE_MS, useSettingsSheetMotion } from "../lib/settingsSheetMotion.ts"
 import { SaveStatus, useSettingsDraft, type SaveState } from "../hooks/useSettingsAutosave.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { isRemoteSession } from "../api/signOut.ts"
-import { QuotaMeters } from "./QuotaBar.tsx"
-import { RestartFailureNotice, UPDATE_UNDONE, updateNews, useUpdateRestart } from "./RestartFrizzButton.tsx"
+import { UsageCard } from "./UsageCard.tsx"
+import { navigate } from "../lib/navigation.ts"
+import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { useTickingElapsed } from "./BootProgress.tsx"
 import { SignOutThisDeviceRow } from "./SignOutThisDeviceRow.tsx"
-import { GithubAccountField } from "./GithubAccountField.tsx"
+import { GithubAccountRow } from "./GithubAccountField.tsx"
+import { PhonePickerControl, SettingsAction, SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsParts.tsx"
+import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { Select } from "./ui/Select.tsx"
-import { SettingsField } from "./SettingsField.tsx"
+import { PalettePicker } from "./PalettePicker.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 
@@ -32,7 +35,7 @@ export type NotifPerm = "default" | "granted" | "denied" | "unsupported"
 // none), and iOS suspends a hidden page before the event that would raise one reaches it. Until 2026-11-19
 // a phone's Settings offered the switch and "Allow notifications", took the permission, and nothing ever
 // came of it; the denied state then gave the desktop Safari's menu path. A phone reads as unsupported, and
-// its settings page draws no row for it (MobileSettings).
+// its settings sheet draws no Notifications group (SettingsBody).
 function currentPerm(): NotifPerm {
   if (typeof Notification === "undefined" || isPhoneBrowser()) return "unsupported"
   return Notification.permission as NotifPerm
@@ -43,6 +46,9 @@ function isPhoneBrowser(): boolean {
   return /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
 }
 
+/** The desktop drawer's exit: it fades as it eases 24px right, quicker than it came in. */
+const DESKTOP_CLOSE_MS = 200
+
 // The drawer holds ONLY what belongs to the machine and this browser — appearance, the rail, how local
 // links open, code wrapping, queue order, notifications. Everything that belongs to a project or to one
 // runtime is edited where it applies: a runtime's launch settings behind the gear on its band in the
@@ -50,12 +56,17 @@ function isPhoneBrowser(): boolean {
 // header (GithubPromptPopover). A "Project settings" tab stood here for a few hours on 2026-09-19
 // carrying that prompt a second time; the maintainer's call was that moving a setting to its context
 // means it no longer lives here at all, so the tab strip went with it.
+//
+// ONE MAP, TWO SURFACES (2026-12-01 redesign). Below the phone breakpoint Settings is a sheet that rises
+// over the page (PhoneSettingsSheet); above it, a drawer at the right edge (the rest of SettingsDrawer). Both
+// draw the SAME body, SettingsBody, in the same groups and order, so a setting is found in the same place
+// on either. Where a row is on one surface only, the fork is in SettingsBody with its reason.
 export function SettingsDrawer({ offerUpdate = false }: {
   /**
-   * Show the phone page's "Update Frizz" row. Only the board passes it: an update is finished by
+   * Show the phone sheet's update row. Only the board passes it: an update is finished by
    * PageFrame's supervisor monitor and RestartOverlay (PageFrame.tsx), which the board and the full-screen
    * thread page stand in and the Projects page (`/`) does not, so the same row there would raise no
-   * overlay and never reload onto the new version.
+   * overlay and never reload onto the new version. Without it the row reads the running version only.
    */
   offerUpdate?: boolean
 } = {}) {
@@ -63,9 +74,9 @@ export function SettingsDrawer({ offerUpdate = false }: {
   const isMobile = useIsMobile()
   const [perm, setPerm] = useState<NotifPerm>(currentPerm())
 
-  // Enter/exit animation. `shown` drives the slide (mount → next frame flips it true → slides in;
-  // close flips it false → slides out). App renders <SettingsDrawer> only while showSettings is true,
-  // so we keep ourselves mounted through the exit by delaying the store write until the slide ends.
+  // Enter/exit animation. `shown` drives the motion (mount → next frame flips it true → moves in;
+  // close flips it false → moves out). App renders <SettingsDrawer> only while showSettings is true,
+  // so we keep ourselves mounted through the exit by delaying the store write until the motion ends.
   const [shown, setShown] = useState(false)
   const [closing, setClosing] = useState(false)
   useEffect(() => {
@@ -73,8 +84,8 @@ export function SettingsDrawer({ offerUpdate = false }: {
     return () => cancelAnimationFrame(id)
   }, [])
 
-  // Let App's window-level Esc handler trigger THIS animated close (slide-out) rather than flipping the
-  // store flag and unmounting instantly. `close` is a hoisted declaration, so referencing it here is safe.
+  // Let App's window-level Esc handler trigger THIS animated close rather than flipping the store flag
+  // and unmounting instantly. `close` is a hoisted declaration, so referencing it here is safe.
   useEffect(() => {
     registerSettingsClose(close)
     return () => registerSettingsClose(null)
@@ -87,11 +98,12 @@ export function SettingsDrawer({ offerUpdate = false }: {
     flush()
     setClosing(true)
     setShown(false)
-    window.setTimeout(() => (store.showSettings = false), prefersReducedMotion() ? 0 : SHEET_CLOSE_MS)
+    const exitMs = prefersReducedMotion() ? 0 : isMobile ? SETTINGS_SHEET_CLOSE_MS : DESKTOP_CLOSE_MS
+    window.setTimeout(() => (store.showSettings = false), exitMs && exitMs + 10)
   }
 
   // Turning notifications on requests browser permission if not yet decided; we keep the toggle
-  // truthful about the OS-level grant so a green checkbox can't imply notifications that won't fire.
+  // truthful about the OS-level grant so a switch that reads On can't imply notifications that won't fire.
   async function toggleNotifications(on: boolean) {
     if (!draft) return
     if (on && typeof Notification !== "undefined" && Notification.permission === "default") {
@@ -109,19 +121,20 @@ export function SettingsDrawer({ offerUpdate = false }: {
     setPerm((await Notification.requestPermission()) as NotifPerm)
   }
 
+  const body = (
+    <SettingsBody
+      phone={isMobile}
+      draft={draft}
+      update={update}
+      perm={perm}
+      onNotifications={toggleNotifications}
+      onAllowNotifications={allowNotifications}
+      offerUpdate={offerUpdate}
+    />
+  )
+
   if (isMobile) {
-    return (
-      <MobileSettingsPage
-        shown={shown}
-        onClose={close}
-        saveState={saveState}
-        notifications={draft ? draft.notifications : null}
-        onNotifications={toggleNotifications}
-        perm={perm}
-        onAllowNotifications={allowNotifications}
-        offerUpdate={offerUpdate}
-      />
-    )
+    return <PhoneSettingsSheet shown={shown} onClose={close} saveState={saveState}>{body}</PhoneSettingsSheet>
   }
 
   return (
@@ -134,420 +147,465 @@ export function SettingsDrawer({ offerUpdate = false }: {
       className={`${SHEET_SCRIM_CLASS} ${Z_MODAL} flex justify-end text-sm ${shown ? "opacity-100" : "opacity-0"}`}
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
+      {/* It eases in from 24px off its resting place while it fades, on the phone sheet's curve, and
+          leaves the same way in less time. Until 2026-12-01 it slid its whole 560px width each way. */}
       <div
         data-settings-panel
-        className={`${SHEET_PANEL_CLASS} w-[560px] max-w-[94vw] ${shown ? "translate-x-0" : "translate-x-full"}`}
+        className={`frizz-sheet-panel flex h-full w-[520px] max-w-[94vw] flex-col border-l border-border bg-panel shadow-2xl shadow-shadow-ink/50 transition-[transform,opacity] motion-reduce:transition-none ${
+          shown ? "translate-x-0 opacity-100 duration-[240ms] ease-[cubic-bezier(0.32,0.72,0,1)]" : "translate-x-6 opacity-0 duration-[160ms] ease-in"
+        }`}
       >
         <SheetHeader title="Settings" actions={<SaveStatus state={saveState} />} onClose={close} />
-
-        <div data-scroll-view="one" className="flex-1 overflow-y-auto p-5 flex flex-col gap-6">
-          {/* FIRST, on purpose: the one row that is an account rather than a preference, and the PR and
-              issue watchers and the GitHub picker are off without it. Frizz's OWN GitHub sign-in
-              (machine-wide, read-only) is not a server Settings value: it reads and writes through its
-              own RPCs, so it does not wait for the draft. */}
-          <SettingsField label="GitHub" help={SETTINGS_HELP.github}>
-            <GithubAccountField />
-          </SettingsField>
-
-          {/* Browser appearance remains usable even while server settings are unavailable. */}
-          <SettingsField label="Appearance" help={SETTINGS_HELP.appearance}>
-            <AppearanceControl />
-          </SettingsField>
-          {/* Client-only too (localStorage prefs proxy), so it does not wait for the draft either. Not in the
-              phone's settings below: a phone's thread is narrower than the narrowest choice. */}
-          <SettingsField label="Thread width" help={SETTINGS_HELP.threadWidth}>
-            <ThreadWidthControl />
-          </SettingsField>
-          {!draft ? (
-            <div className="text-[13px] text-muted">Loading server settings…</div>
-          ) : (
-            <>
-            <SettingsField label="Project sidebar" help={SETTINGS_HELP.projectRail}>
-              <OnOffToggle value={draft.projectRail} onChange={(projectRail) => update({ ...draft, projectRail })} />
-            </SettingsField>
-
-            {/* Client-only (localStorage, not server Settings): whether a long line of code wraps or
-                scrolls its block. It never travels to the server, so it's wired straight to the prefs
-                proxy rather than the draft. */}
-            <SettingsField label="Wrap code" help={SETTINGS_HELP.wrapCode}>
-              <WrapCodeToggle />
-            </SettingsField>
-
-            {/* Client-only (localStorage): whether the prompt box offers its own microphone. */}
-            <SettingsField label="Dictation" help={SETTINGS_HELP.dictation}>
-              <DictationToggle />
-            </SettingsField>
-
-            {/* Same segmented Off/On control as every other row (the old bare checkbox matched
-                nothing else in the form). Off left, On right — switch convention. */}
-            <SettingsField label="Desktop notifications" help={SETTINGS_HELP.notifications}>
-              <OnOffToggle value={draft.notifications} onChange={toggleNotifications} />
-              {draft.notifications && <PermHint perm={perm} onAllow={allowNotifications} />}
-            </SettingsField>
-
-            {/* An experiment, so it sits below every preference an operator ordinarily adjusts and
-                above only the one power-user knob. Off by default (Settings.childThreads). */}
-            <SettingsField label="Child threads" experimental help={SETTINGS_HELP.childThreads}>
-              <OnOffToggle value={draft.childThreads} onChange={(childThreads) => update({ ...draft, childThreads })} />
-            </SettingsField>
-
-            {/* LAST, on purpose: which editor a vetted local path opens in is the one power-user
-                knob in the drawer, so it sits below everything an ordinary operator adjusts. */}
-            <SettingsField label="Local file links" help={SETTINGS_HELP.localFileOpener}>
-              <Select
-                variant="bordered"
-                value={draft.localFileOpener ?? "system"}
-                onValueChange={(v) => update({ ...draft, localFileOpener: v as Settings["localFileOpener"] })}
-                options={[
-                  { value: "system", label: "System default" },
-                  { value: "cursor", label: "Cursor" },
-                  { value: "vscode", label: "VS Code" },
-                  { value: "finder", label: "Reveal in Finder" },
-                  { value: "copy", label: "Copy path" },
-                ]}
-                indicatorPosition="right"
-                ariaLabel="Local file link opener"
-              />
-            </SettingsField>
-            </>
-          )}
-        </div>
+        <div data-scroll-view="one" className="flex-1 overflow-y-auto px-5 pb-8">{body}</div>
       </div>
     </ModalSurface>
   )
 }
 
-// ── THE PHONE'S SETTINGS PAGE ────────────────────────────────────────────────────────────────────────
+// ── THE PHONE'S SETTINGS SHEET ───────────────────────────────────────────────────────────────────────
 //
-// Below the phone breakpoint Settings is a full page, not a sheet beside a board (phone design
-// 2026-09-30, scratch/mobile-simplify/v2.html § 6). Two things differ from the desktop drawer, and each
-// is the design's call:
-//
-//   · IT LEADS WITH THE READINGS. The board's ⋯ sheet used to carry the connection dot and the quota
-//     chips; that sheet is gone and its gear opens this page, so the readings arrive here first — they
-//     are what a phone opens Settings to check.
-//   · IT HOLDS ONLY WHAT MEANS SOMETHING ON A PHONE. The project sidebar, local file links and GitHub
-//     sign-in (a once-per-machine setup, which a phone reaches through the new-thread "Issue or PR" chip)
-//     are desktop-only rows and do not render here; the SERVER values behind them are untouched, so the
-//     desktop reads exactly what it did. Snooze length is here instead: it sets the preset the
-//     board's swipe and the ⋯ sheet use, and the phone has no other place to choose it. So is Wrap
-//     code, a preference of this browser that a narrow screen meets on nearly every line of code.
-//
-// Plain full-width rows under section labels — no grouped-inset cards, no iOS chrome.
-//
-// ADDED 2026-10-08 (maintainer, on #52): "Update Frizz", as a row beside the `Frizz {version}` footer.
-// The phone had no way to update at all; #52 proposed bringing back a ⋯ sheet on the board to hold it,
-// and the maintainer kept the gear instead, with a dot on it when a new release line is out. From
-// 2026-11-30 (#116) that dot lights for a patch too (`updateNews`).
-
-/** The live connection, in the words the board's ⋯ sheet used before this page took its reading over. */
-const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = {
-  open: { dot: "bg-live", word: "Connected" },
-  connecting: { dot: "bg-muted", word: "Connecting…" },
-  closed: { dot: "bg-danger-fill", word: "Disconnected" },
-}
-
-const MOBILE_ROW = "flex min-h-[52px] items-center gap-3 border-b border-border/70 px-[18px] text-[15.5px] text-fg"
-
-function MobileSection({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <section>
-      <h2 className="m-0 px-[18px] pb-1.5 pt-[18px] text-[12.5px] font-semibold leading-[17px] text-muted">{label}</h2>
-      <div className="border-t border-border/70">{children}</div>
-    </section>
-  )
-}
-
-/**
- * A row whose value opens the phone's own picker: the row shows the value and a chevron, and an
- * invisible native `<select>` covers the whole row, so a tap anywhere on it raises the platform's
- * wheel or list — the control a phone already knows how to drive.
- */
-function MobilePickerRow<V extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  data,
-}: {
-  label: string
-  value: V
-  options: readonly { value: V; label: string }[]
-  onChange: (value: V) => void
-  data: string
-}) {
-  const shown = options.find((o) => o.value === value)?.label ?? value
-  return (
-    <label data-mobile-setting={data} className={`${MOBILE_ROW} relative`}>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      <span className="flex shrink-0 items-center gap-1 text-[14px] text-muted">
-        {shown}
-        {/* Ink, not box: the chevron paints 6 of its 15 box px, centred. -mr-[5px] lands its ink on the
-            row's 18px inset, the same right edge the theme segments and the switch draw to, and
-            -ml-[3px] leaves ~6px of ink after the value (measured 9.6 → 6.6 and 23.6 → 18.6 from the
-            row's edge, sans, 2026-09-30). */}
-        <ChevronRight size={15} aria-hidden className="-ml-[3px] -mr-[5px]" />
-      </span>
-      <select
-        aria-label={label}
-        value={value}
-        onChange={(e) => onChange(e.target.value as V)}
-        className="absolute inset-0 cursor-pointer appearance-none opacity-0"
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>{o.label}</option>
-        ))}
-      </select>
-    </label>
-  )
-}
-
-/** Theme as three joined segments. Each segment is 30px of ink with a 44px hit area around it. */
-function MobileThemeSegments() {
-  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
-  const options: { value: ThemePreference; label: string }[] = [
-    { value: "system", label: "System" },
-    { value: "dark", label: "Dark" },
-    { value: "light", label: "Light" },
-  ]
-  return (
-    <div role="radiogroup" aria-label="Theme" className="flex shrink-0 rounded-[9px] border border-border-strong">
-      {options.map((o, i) => (
-        <button
-          key={o.value}
-          role="radio"
-          aria-checked={theme.preference === o.value}
-          onClick={() => setThemePreference(o.value)}
-          className={`relative h-[30px] px-[11px] text-[13px] after:absolute after:inset-x-0 after:-inset-y-[7px] after:content-[''] ${
-            i > 0 ? "border-l border-border-strong" : ""
-          } ${i === 0 ? "rounded-l-[8px]" : ""} ${i === options.length - 1 ? "rounded-r-[8px]" : ""} ${
-            theme.preference === o.value ? "bg-fg text-bg" : "text-muted"
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-/** On/off as a switch: 40×24 of ink, the row's full height to hit. */
-function MobileSwitch({ checked, disabled, label, onChange }: { checked: boolean; disabled?: boolean; label: string; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative h-6 w-10 shrink-0 rounded-full after:absolute after:-inset-x-2 after:-inset-y-[10px] after:content-[''] disabled:opacity-45 ${checked ? "bg-fg" : "bg-border-strong"}`}
-    >
-      <span className={`absolute top-[3px] size-[18px] rounded-full ${checked ? "right-[3px] bg-bg" : "left-[3px] bg-muted"}`} />
-    </button>
-  )
-}
-
-function MobileSettingsPage({
-  shown,
-  onClose,
-  saveState,
-  notifications,
-  onNotifications,
-  perm,
-  onAllowNotifications,
-  offerUpdate,
-}: {
-  shown: boolean
-  onClose: () => void
-  saveState: SaveState
-  /** Null while the server settings are still loading — the switch waits rather than guessing. */
-  notifications: boolean | null
-  onNotifications: (on: boolean) => void
-  perm: NotifPerm
-  onAllowNotifications: () => void
-  offerUpdate: boolean
-}) {
-  const { connection } = useSnapshot(store)
-  const { queueOrder, snoozePreset, wrapCode } = useSnapshot(prefs)
-  const conn = CONNECTION_WORD[connection]
-  const supervisor = useSupervisorStatus()
-  const version = supervisor.data?.version
+// It rises over the page that opened it, and the page steps back behind it (lib/settingsSheetMotion.ts
+// has the motion and the drag). Done, a tap on the strip of page above it, Escape and a drag down all
+// close it the same way. It replaced, on 2026-12-01, a full-screen page that slid in from the right
+// with a ← and plain full-width rows (phone design 2026-09-30, scratch/mobile-simplify/v2.html § 6); the
+// rows are now the drawer's grouped cards at the phone's scale.
+function PhoneSettingsSheet({ shown, onClose, saveState, children }: { shown: boolean; onClose: () => void; saveState: SaveState; children: ReactNode }) {
+  const { sheetRef, scrimRef, reduced } = useSettingsSheetMotion({ shown, onDismiss: onClose })
   return (
     <ModalSurface
       data-mobile-settings-page
-      // A modal dialog in Radix's layer stack for the same reasons as the desktop sheet (see
+      // A modal dialog in Radix's layer stack for the same reasons as the desktop drawer (see
       // SettingsDrawer). On the phone it matters more: a thread drawer there is a MODAL Radix layer, so a
-      // page outside that stack would draw over it and take no tap.
+      // sheet outside that stack would draw over it and take no tap.
       label="Settings"
-      className={`fixed inset-0 ${Z_MODAL} flex flex-col bg-bg text-sm pt-[env(safe-area-inset-top)] transition-transform duration-200 ease-out motion-reduce:transition-none ${
-        shown ? "translate-x-0" : "translate-x-full"
-      }`}
+      className={`fixed inset-0 ${Z_MODAL} text-sm`}
     >
-      <header className="flex h-[56px] shrink-0 items-center gap-0.5 border-b border-border/70 pl-0.5 pr-[18px]">
-        <button
-          aria-label="Back"
-          onClick={onClose}
-          className="flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong"
-        >
-          <ArrowLeft size={21} strokeWidth={2.1} />
-        </button>
-        <h1 className="m-0 min-w-0 flex-1 truncate pl-0.5 text-[16.5px] font-semibold tracking-[-0.01em] text-fg">Settings</h1>
-        <SaveStatus state={saveState} />
-      </header>
-
-      <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-        <div data-mobile-connection className="flex items-center gap-2 px-[18px] pb-1 pt-[14px] text-[14px] leading-[20px] text-fg">
-          <span aria-hidden className={`size-2 shrink-0 rounded-full ${conn.dot}`} />
-          <span className="min-w-0 truncate">
-            {conn.word}
-            {connection === "open" ? ` · ${location.host}` : null}
+      <div ref={scrimRef} aria-hidden onClick={onClose} className="absolute inset-0 bg-black opacity-0" />
+      <div
+        ref={sheetRef}
+        data-settings-sheet
+        // Where it rests before its first frame: below the screen, or invisible where it only fades.
+        style={reduced ? { opacity: 0 } : { transform: "translateY(100%)" }}
+        className="absolute inset-x-0 bottom-0 top-[calc(env(safe-area-inset-top)+12px)] flex flex-col overflow-hidden rounded-t-[14px] bg-bg shadow-[0_-10px_40px_-10px_rgb(0_0_0/0.5)]"
+      >
+        <div aria-hidden className="flex h-[18px] shrink-0 items-center justify-center">
+          <span className="h-[5px] w-9 rounded-full bg-border-strong" />
+        </div>
+        <header className="grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-2">
+          <span className="justify-self-start pl-2">
+            <SaveStatus state={saveState} />
           </span>
-        </div>
-        <div className="px-[18px] pb-1 pt-2.5">
-          <QuotaMeters />
-        </div>
-
-        <MobileSection label="Appearance">
-          <div className={MOBILE_ROW}>
-            <span className="min-w-0 flex-1 truncate">Theme</span>
-            <MobileThemeSegments />
-          </div>
-          {/* This browser's own preference (lib/codeWrap.ts), and the phone is where it bites: at 393px a
-              line of code holds about 36 characters, so most lines wrap, and until 2026-11-19 only the
-              desktop drawer could turn that off. */}
-          <div className={MOBILE_ROW}>
-            <span className="min-w-0 flex-1 truncate">Wrap code</span>
-            <MobileSwitch label="Wrap code" checked={wrapCode} onChange={(on) => (prefs.wrapCode = on)} />
-          </div>
-        </MobileSection>
-
-        <MobileSection label="Queue">
-          <MobilePickerRow
-            data="queue-order"
-            label="Order"
-            value={queueOrder}
-            options={[
-              { value: "fifo", label: "Oldest first" },
-              { value: "lifo", label: "Newest first" },
-            ]}
-            onChange={(v) => (prefs.queueOrder = v)}
-          />
-          <MobilePickerRow
-            data="snooze-length"
-            label="Snooze length"
-            value={snoozePreset}
-            options={SNOOZE_PRESETS.map((p) => ({ value: p.value, label: p.kind === "calendar" ? `Until ${p.label}, ${p.detail}` : p.label }))}
-            onChange={(v) => {
-              if (isSnoozePreset(v)) prefs.snoozePreset = v
-            }}
-          />
-          {/* Not where the browser cannot show one (`currentPerm`): the switch is the machine's setting, and
-              on a phone it would be a switch for the desktop's notifications with nothing to show here. */}
-          {perm !== "unsupported" && (
-            <div className={MOBILE_ROW}>
-              <span className="min-w-0 flex-1 truncate">Notifications</span>
-              <MobileSwitch
-                label="Notifications"
-                checked={notifications === true}
-                disabled={notifications === null}
-                onChange={onNotifications}
-              />
-            </div>
-          )}
-          {notifications && perm !== "unsupported" ? (
-            <div className="border-b border-border/70 px-[18px] py-2.5">
-              <PermHint perm={perm} onAllow={onAllowNotifications} touch />
-            </div>
-          ) : null}
-        </MobileSection>
-
-        {/* THIS DEVICE — only on a tab that holds a remote session. The row itself renders nothing on the
-            operator's own loopback tab, so the heading has to follow the same rule or it would label an
-            empty section. Not a MobileSection: the row draws its own top and bottom rules. */}
-        {isRemoteSession(supervisor.data) ? (
-          <section>
-            <h2 className="m-0 px-[18px] pb-1.5 pt-[18px] text-[12.5px] font-semibold leading-[17px] text-muted">This device</h2>
-            <SignOutThisDeviceRow />
-          </section>
-        ) : null}
-
-        {offerUpdate ? <MobileUpdateRow /> : null}
-
-        {version ? (
-          <div data-mobile-version className="px-[18px] py-[14px] text-[12.5px] text-faint">Frizz {version}</div>
-        ) : null}
+          <h1 className="m-0 text-[16.5px] font-semibold tracking-[-0.01em] text-fg">Settings</h1>
+          <button
+            type="button"
+            data-settings-done
+            onClick={onClose}
+            className="relative justify-self-end rounded-md px-2.5 py-2 text-[16px] font-semibold text-accent outline-none focus-visible:ring-2 focus-visible:ring-focus active:opacity-60"
+          >
+            Done
+          </button>
+        </header>
+        <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">{children}</div>
       </div>
     </ModalSurface>
   )
 }
 
+// ── THE BODY BOTH SURFACES DRAW ──────────────────────────────────────────────────────────────────────
+
+const THEME_OPTIONS: readonly { value: ThemePreference; label: string }[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+]
+const ORDER_OPTIONS = [
+  { value: "fifo", label: "Oldest" },
+  { value: "lifo", label: "Newest" },
+] as const
+const SNOOZE_OPTIONS = SNOOZE_PRESETS.map((p) => ({ value: p.value, label: p.kind === "calendar" ? `Until ${p.label}, ${p.detail}` : p.label }))
+
+// EVERY ROW IS ONE TARGET where it has one thing to do (2026-12-01): a switch's row toggles from anywhere
+// on it, as the snooze row opens its list from anywhere, and the GitHub row opens the account. The phone's
+// rows are 52px tall, so the target is the row and never the 31px switch. A row with several choices
+// (Theme, Order) keeps them as separate targets.
+export function SettingsBody({
+  phone,
+  draft,
+  update,
+  perm,
+  onNotifications,
+  onAllowNotifications,
+  offerUpdate,
+}: {
+  phone: boolean
+  /** Null while the server settings load: the rows that write them wait, disabled, rather than guess. */
+  draft: Settings | null
+  update: (next: Settings) => void
+  perm: NotifPerm
+  onNotifications: (on: boolean) => void
+  onAllowNotifications: () => void
+  offerUpdate: boolean
+}) {
+  const { queueOrder, snoozePreset, wrapCode, threadWidth, dictation } = useSnapshot(prefs)
+  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
+  return (
+    <>
+      {/* PHONE ONLY: the readings. The desktop's status row under the prompt box carries the connection and
+          the version, and its gauge beside the model chip opens the same usage card; the phone has neither,
+          and these are what it opens Settings to check, so they lead. */}
+      {phone ? (
+        <>
+          <SettingsGroup label="Status" phone>
+            <StatusRows offerUpdate={offerUpdate} />
+          </SettingsGroup>
+          <SettingsGroup label="Usage" phone>
+            <UsageCard phone />
+          </SettingsGroup>
+        </>
+      ) : null}
+
+      {/* FIRST of the settings, on purpose: the one row that is an account rather than a preference, and
+          the PR and issue watchers and the GitHub picker are off without it. It reads and writes through
+          its own RPCs, so it does not wait for the draft. */}
+      <SettingsGroup label="Account" phone={phone}>
+        <GithubAccountRow phone={phone} />
+        {/* Renders only on a tab holding a remote session, which in practice is a phone; the desktop's
+            own loopback tab has nothing to sign out. */}
+        {phone ? <SignOutThisDeviceRow /> : null}
+      </SettingsGroup>
+
+      <SettingsGroup label="Appearance" phone={phone}>
+        <SettingsRow phone={phone} setting="theme" label="Theme" control={<SegmentedControl size={phone ? "md" : "sm"} label="Theme" value={theme.preference} options={THEME_OPTIONS} onChange={setThemePreference} />} />
+        <SettingsRow phone={phone} setting="palette" label="Palette" description={SETTINGS_DESCRIPTION.palette} below={<PalettePicker touch={phone} />} />
+        {/* DESKTOP ONLY: a phone's thread is narrower than the narrowest width, and a phone has no rail. */}
+        {phone ? null : (
+          <SettingsRow
+            phone={false}
+            setting="thread-width"
+            label="Thread width"
+            description={SETTINGS_DESCRIPTION.threadWidth}
+            control={
+              <div className="w-[132px] shrink-0">
+                <Select
+                  variant="bordered"
+                  value={threadWidth}
+                  onValueChange={(value) => {
+                    if (isThreadWidth(value)) prefs.threadWidth = value
+                  }}
+                  options={[{ value: "standard", label: "Standard" }, { value: "wide", label: "Wide" }, { value: "widest", label: "Widest" }]}
+                  indicatorPosition="right"
+                  ariaLabel="Thread width"
+                />
+              </div>
+            }
+          />
+        )}
+        {phone ? null : (
+          <SettingsRow
+            phone={false}
+            setting="project-rail"
+            onPress={draft ? () => update({ ...draft, projectRail: !draft.projectRail }) : undefined}
+            label="Project sidebar"
+            description={SETTINGS_DESCRIPTION.projectRail}
+            control={<SettingsSwitch phone={false} label="Project sidebar" checked={draft?.projectRail ?? false} disabled={!draft} onChange={(projectRail) => draft && update({ ...draft, projectRail })} />}
+          />
+        )}
+        {/* This browser's own preference (lib/codeWrap.ts), and the phone is where it bites: at 393px a
+            line of code holds about 36 characters, so most lines wrap. */}
+        <SettingsRow
+          phone={phone}
+          setting="wrap-code"
+          onPress={() => (prefs.wrapCode = !wrapCode)}
+          label="Wrap code"
+          description={SETTINGS_DESCRIPTION.wrapCode}
+          control={<SettingsSwitch phone={phone} label="Wrap code" checked={wrapCode} onChange={(on) => (prefs.wrapCode = on)} />}
+        />
+      </SettingsGroup>
+
+      <SettingsGroup label="Queue" phone={phone}>
+        <SettingsRow
+          phone={phone}
+          setting="queue-order"
+          label="Order"
+          description={SETTINGS_DESCRIPTION.queueOrder}
+          control={<SegmentedControl size={phone ? "md" : "sm"} label="Queue order" value={queueOrder} options={ORDER_OPTIONS} onChange={(v) => (prefs.queueOrder = v)} />}
+        />
+        {/* PHONE ONLY: the length the board's swipe and the ⋯ sheet snooze for. The desktop asks for a
+            length on every snooze, so this would set nothing there. */}
+        {phone ? (
+          <SettingsRow
+            phone
+            setting="snooze-length"
+            label="Snooze length"
+            description={SETTINGS_DESCRIPTION.snoozeLength}
+            control={<PhonePickerControl label="Snooze length" value={snoozePreset} options={SNOOZE_OPTIONS} onChange={(v) => { if (isSnoozePreset(v)) prefs.snoozePreset = v }} />}
+          />
+        ) : null}
+      </SettingsGroup>
+
+      {/* DESKTOP ONLY: the phone's prompt box draws no microphone (Composer.tsx), and no phone browser has
+          the on-device recognizer it needs (lib/dictation.ts). */}
+      {phone ? null : (
+        <SettingsGroup label="Prompt box" phone={false}>
+          <SettingsRow
+            phone={false}
+            setting="dictation"
+            onPress={() => (prefs.dictation = !dictation)}
+            label="Dictation"
+            description={SETTINGS_DESCRIPTION.dictation}
+            control={<SettingsSwitch phone={false} label="Dictation" checked={dictation} onChange={(on) => (prefs.dictation = on)} />}
+          />
+        </SettingsGroup>
+      )}
+
+      {/* Not on a browser that cannot show one (`currentPerm`), which is every phone: the switch is the
+          machine's setting, and there it would turn on notifications for the desktop with nothing to show
+          here. A tablet or a narrow desktop window that can show them keeps the group. */}
+      {phone && perm === "unsupported" ? null : (
+        <SettingsGroup label="Notifications" phone={phone}>
+          <SettingsRow
+            phone={phone}
+            setting="notifications"
+            onPress={draft ? () => onNotifications(!draft.notifications) : undefined}
+            label="Show notifications"
+            description={SETTINGS_DESCRIPTION.notifications}
+            control={<SettingsSwitch phone={phone} label="Show notifications" checked={draft?.notifications ?? false} disabled={!draft} onChange={onNotifications} />}
+          />
+          {draft?.notifications ? (
+            <div className="px-[14px] py-2.5">
+              <PermHint perm={perm} onAllow={onAllowNotifications} touch={phone} />
+            </div>
+          ) : null}
+        </SettingsGroup>
+      )}
+
+      {/* DESKTOP ONLY: it picks the editor or Finder window a local file opens in on the machine running
+          Frizz, which is not the phone in your hand. */}
+      {phone ? null : (
+        <SettingsGroup label="Files" phone={false}>
+          <SettingsRow
+            phone={false}
+            setting="local-file-links"
+            label="Local file links"
+            description={SETTINGS_DESCRIPTION.localFileOpener}
+            control={
+              <div className="w-[150px] shrink-0">
+                <Select
+                  variant="bordered"
+                  disabled={!draft}
+                  value={draft?.localFileOpener ?? "system"}
+                  onValueChange={(v) => draft && update({ ...draft, localFileOpener: v as Settings["localFileOpener"] })}
+                  options={[
+                    { value: "system", label: "System default" },
+                    { value: "cursor", label: "Cursor" },
+                    { value: "vscode", label: "VS Code" },
+                    { value: "finder", label: "Reveal in Finder" },
+                    { value: "copy", label: "Copy path" },
+                  ]}
+                  indicatorPosition="right"
+                  ariaLabel="Local file link opener"
+                />
+              </div>
+            }
+          />
+        </SettingsGroup>
+      )}
+
+      {/* LAST, on purpose: an experiment sits below every preference an operator ordinarily adjusts. On the
+          phone too since 2026-12-01: a thread dispatched from the phone can start child threads. Off by
+          default (Settings.childThreads). */}
+      <SettingsGroup label="Experiments" phone={phone}>
+        <SettingsRow
+          phone={phone}
+          setting="child-threads"
+          onPress={draft ? () => update({ ...draft, childThreads: !draft.childThreads }) : undefined}
+          label="Child threads"
+          description={SETTINGS_DESCRIPTION.childThreads}
+          control={<SettingsSwitch phone={phone} label="Child threads" checked={draft?.childThreads ?? false} disabled={!draft} onChange={(childThreads) => draft && update({ ...draft, childThreads })} />}
+        />
+      </SettingsGroup>
+    </>
+  )
+}
+
+/** The live connection, in the words the board's ⋯ sheet used before Settings took its reading over. */
+const CONNECTION_WORD: Record<ConnectionState, { dot: string; word: string }> = {
+  open: { dot: "bg-live", word: "Connected" },
+  connecting: { dot: "bg-muted", word: "Connecting" },
+  closed: { dot: "bg-danger-fill", word: "Disconnected" },
+}
+
+/** The phone's Status group: the connection, then Frizz's version and its update. Quota is its own Usage group. */
+function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
+  const supervisor = useSupervisorStatus()
+  const version = supervisor.data?.version
+  // Always drawn, and always two lines like the update row that replaces it once the supervisor
+  // answers: the card must not grow or shrink by a pixel as the readings arrive.
+  const versionRow = (
+    <SettingsRow
+      phone
+      setting="version"
+      leading={<FrizzMark />}
+      label={<FrizzVersion version={version} />}
+      description={<span className="block truncate">{supervisor.isPending ? "Checking for updates…" : version ? "Updates are not offered here" : "Version unknown"}</span>}
+    />
+  )
+  return (
+    <>
+      <ConnectionRow />
+      <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
+    </>
+  )
+}
+
 /**
- * The phone's update verb: the desktop status row's button as a Settings row (same hook, same request,
- * same blocking overlay). The label says what a tap does, the right column names the step it installs
- * (`0.13.8 → 0.14.0`, the desktop popover's line), and a dot rides the label whenever a newer version
- * has been OBSERVED, a patch included. The board gear wears the same dot by the same rule
- * (`updateNews`), so it says there is news and this dot says which row it is.
- * frizz-dev names commits, so its row is dotted while the checkout has moved past the running build.
- *
- * Up to date, it stays as a muted, inert "Frizz is up to date", the desktop's grey state; the version
- * itself is the footer under it. A rejected request leaves its failure card inline under the row,
- * dismissible, rather than anchored to a button the phone does not have.
- *
- * When the launcher installed a version and went back from it because it kept stopping, the inert
- * row reads "Update undone" with the step it undid (`0.14.0 → 0.13.8`), where the desktop popover has
- * a sentence. "Up to date" would be false there: the launcher has stopped offering that version.
+ * WHAT THIS PHONE IS CONNECTED TO, AND WHAT IT MAY DO THERE (2026-12-01). The row named the page's own host
+ * until then: the address already in the address bar, which said nothing the dot did not. It names the
+ * machine instead (the supervisor's `remoteHost`, "the Mac"), says what this session may do there, and
+ * offers the one thing a phone can do about a dropped connection, which is to load the page again.
  */
-export function MobileUpdateRow() {
+function ConnectionRow() {
+  const { connection } = useSnapshot(store)
+  const status = useSupervisorStatus().data
+  const conn = CONNECTION_WORD[connection]
+  const machine = status?.remoteSession ? status.remoteHost ?? "the computer running Frizz" : undefined
+  const label = connection === "open" ? `${conn.word}${machine ? ` to ${machine}` : ""}`
+    : connection === "connecting" ? `${conn.word}${machine ? ` to ${machine}` : ""}…`
+    : `${conn.word}${machine ? ` from ${machine}` : ""}`
+  const description = connection === "closed" ? "Threads stop updating until it reconnects"
+    : connection === "connecting" ? "Threads catch up once it connects"
+    : !machine ? "Threads update as they change"
+    : status?.remoteAccess === "read-and-answer" ? "Can read threads and answer questions"
+    : "Full control"
+  return (
+    <SettingsRow
+      phone
+      setting="connection"
+      leading={<ConnectionMark dot={conn.dot} />}
+      label={label}
+      description={description}
+      control={connection === "closed" ? <SettingsAction phone data="data-connection-reload" onClick={() => navigate(null, { reason: "the phone's Settings asked to reconnect" })}>Reload</SettingsAction> : undefined}
+    />
+  )
+}
+
+// THE STATUS ROWS LEAD WITH A MARK, as the GitHub row under them does, so all three names start on one
+// line (2026-12-01): the connection's bare 8px dot pushed its name in by 20px and the Frizz row's not at
+// all. The connection is the machine with its state on it; Frizz is the app's own icon.
+function ConnectionMark({ dot }: { dot: string }) {
+  return (
+    <span aria-hidden className="relative flex size-[30px] shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg">
+      <Laptop size={16} />
+      <span className={`absolute -bottom-0.5 -right-0.5 size-[10px] rounded-full ring-2 ring-panel ${dot}`} />
+    </span>
+  )
+}
+
+function FrizzMark() {
+  return <img aria-hidden alt="" src="/favicon.svg" className="size-[30px] shrink-0" />
+}
+
+/** "Frizz" and the running version, the update row's name in every state. */
+function FrizzVersion({ version, dot = false }: { version?: string; dot?: boolean }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-1.5">
+      <span className="shrink-0">Frizz</span>
+      {version ? <span data-mobile-update-version className="min-w-0 truncate tabular-nums text-muted">{version}</span> : null}
+      {dot ? <span data-mobile-update-row-notification aria-hidden className={UPDATE_DOT} /> : null}
+    </span>
+  )
+}
+
+/**
+ * The phone's update row: the desktop status row's button as a Status row (same hook, same request, same
+ * blocking overlay), always two lines.
+ *
+ * ONE PLACE FOR EACH THING (2026-12-01). Its name was "Frizz", "Update available", "Update undone",
+ * "Updating…" or the launcher's download title by turns, and the version moved between the name and the
+ * line under it. The name is now always Frizz and the RUNNING version, and the line under it is always the
+ * state: "Up to date · checked 4m ago", "0.14.0 is available", the download's live reading, "Updating…".
+ * A newer version OBSERVED, a patch included, dots the name, as the board gear's dot (`updateNews`) does.
+ *
+ * ITS VERB FOLLOWS THE STATE: Update while something newer is there, Check while nothing is. Check asks the
+ * launcher to look now (useUpdateCheck), rather than waiting up to half an hour for its own probe; a
+ * launcher that cannot look on request draws no Check. `installable` is false where nothing could finish an
+ * update (see SettingsDrawer's offerUpdate): the row still checks and says what it found, but offers no
+ * Update. A rejected request leaves its failure card inline under the row, dismissible.
+ *
+ * When the launcher installed a version and went back from it because it kept stopping, the line says so:
+ * "Up to date" would be false there, since the launcher has only stopped offering that version.
+ *
+ * With no supervisor to update through, the row is `fallback`: the bare version, or nothing.
+ */
+export function MobileUpdateRow({ fallback = null, installable = true }: { fallback?: ReactNode; installable?: boolean }) {
   const control = useUpdateRestart()
+  const check = useUpdateCheck()
   // Before the early return: a hook runs on every render or on none.
   const total = useTickingElapsed(control.preparing)
-  if (!control.visible) return null
+  if (!control.visible) return <>{fallback}</>
   // The launcher installed this version and went back from it: the row says so, with the step it undid.
   const undone = control.current ? control.rejected : undefined
-  // Downloading ahead of the restart: the row is the launcher's title, with the live step's reading.
+  // Downloading ahead of the restart: the line is the launcher's title, with the live step's reading.
   const preparing = control.preparing
-  const label = preparing
-    ? preparing.title
-    : control.busy
-      ? control.update ? "Updating…" : "Restarting…"
-      : undone ? UPDATE_UNDONE : control.current ? "Frizz is up to date" : control.update ? "Update Frizz" : "Restart Frizz"
   // One line has no room to say WHICH step a count belongs to, so a build's row counts the whole build:
   // the running step's own count fell back to 0s each time one step handed over to the next.
   // A download's share stays its own.
   const live = preparing?.steps.find((step) => step.state === "live" || step.state === "stalled")
   const reading = live?.elapsedMs !== undefined ? total : live?.note
   const newer = updateNews(control) !== "none" && !preparing ? control.updateVersion : undefined
+  const busy = control.busy || preparing !== undefined
+  // EVERY STATE IS TWO LINES. The row goes offered → updating → reloaded, or offered → failed, and a state
+  // that dropped its second line moved everything under it by that line. The line is cut, never wrapped,
+  // so a long reading cannot add a third.
+  const state: ReactNode = preparing
+    ? [preparing.title, reading].filter(Boolean).join(" · ")
+    : control.busy
+      ? control.update ? "Updating…" : "Restarting…"
+      : check.checking
+        ? "Checking for updates…"
+        : check.error
+          ? <span data-mobile-update-check-error className="text-danger">{check.error}</span>
+          : undone
+            ? <span data-mobile-update-undone>{undone} kept stopping, so it was undone</span>
+            : newer
+              ? <span data-mobile-update-step>{newer} is available</span>
+              : control.update
+                ? "A newer build is ready"
+                : control.current
+                  ? `Up to date${check.checked ? ` · checked ${check.checked}` : ""}`
+                  : "Restart to recover"
+  const verb = busy ? null
+    : control.update ? (installable ? "Update" : null)
+    : control.current ? (check.available ? "Check" : null)
+    : installable ? "Restart" : null
   return (
-    <div data-mobile-update>
-      <MobileSection label="Version">
-        <button
-          type="button"
-          data-mobile-update-row
-          disabled={control.busy || control.current || preparing !== undefined}
-          aria-busy={control.busy || preparing !== undefined || undefined}
-          onClick={() => void control.run()}
-          // Muted, not faded, when inert: opacity would fade the row's rule with its words.
-          className={`${MOBILE_ROW} w-full text-left active:bg-hover disabled:text-muted`}
-        >
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-            <span className="truncate">{label}</span>
-            {newer && !control.busy ? (
-              <span data-mobile-update-row-notification aria-hidden className={UPDATE_DOT} />
-            ) : null}
-          </span>
-          {preparing ? (
-            reading ? <span data-mobile-update-reading className="shrink-0 text-[14px] tabular-nums text-muted">{reading}</span> : null
-          ) : newer && control.version ? (
-            <span data-mobile-update-step className="shrink-0 text-[14px] tabular-nums text-muted">
-              {control.version} → {newer}
-            </span>
-          ) : undone && control.version ? (
-            <span data-mobile-update-undone className="shrink-0 text-[14px] tabular-nums text-muted">
-              {undone} → {control.version}
-            </span>
-          ) : null}
-        </button>
-      </MobileSection>
+    <div
+      data-mobile-update
+      // The row's state for tests, read from what it does rather than its words: "offer" while a tap can
+      // start something, "updating" from the tap until the reload, "preparing" while the launcher shows its
+      // download, and "current" when it is up to date. The same states the old row's button carried as
+      // disabled, aria-busy and data-preparing (#128).
+      data-mobile-update-state={preparing ? "preparing" : control.busy ? "updating" : control.current ? "current" : "offer"}
+      aria-busy={busy || check.checking || undefined}
+    >
+      <SettingsRow
+        phone
+        setting="update"
+        leading={<FrizzMark />}
+        label={<FrizzVersion version={control.version} dot={Boolean(newer) && !control.busy} />}
+        description={<span data-mobile-update-reading className="block min-h-[17px] truncate">{state}</span>}
+        control={verb ? (
+          <SettingsAction
+            phone
+            primary={verb === "Update" && Boolean(newer)}
+            disabled={verb === "Check" && check.checking}
+            data="data-mobile-update-action"
+            onClick={() => (verb === "Check" ? check.run() : void control.run())}
+          >
+            {verb}
+          </SettingsAction>
+        ) : null}
+      />
       {control.shownError ? (
         <RestartFailureNotice mobile update={control.update} message={control.shownError} outcome={control.outcome} onDismiss={control.dismiss} />
       ) : null}
@@ -558,80 +616,8 @@ export function MobileUpdateRow() {
 // The row's dot: the board gear's 5px dot (MobileBoard.tsx GEAR_DOT), so the two read as one mark.
 // It sits on the label's CAP BAND, not its line box: an empty flex item's baseline is its bottom edge,
 // so `self-baseline` puts that edge on the text baseline, and the translate lifts the dot by half the
-// resolved cap height less its own radius — centred on the capitals in any font, at any size. The
-// 6px box gap draws ~6.8px of ink after the label's last letter (sans, 15.5px, 2026-10-08).
+// resolved cap height less its own radius — centered on the capitals in any font, at any size.
 const UPDATE_DOT = "size-[5px] shrink-0 self-baseline translate-y-[calc(2.5px_-_0.5cap)] rounded-full bg-accent"
-
-function AppearanceControl() {
-  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
-  return (
-    <Select
-      variant="bordered"
-      value={theme.preference}
-      onValueChange={(value) => setThemePreference(value as ThemePreference)}
-      options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]}
-      indicatorPosition="right"
-      ariaLabel="Appearance"
-    />
-  )
-}
-
-// The most a thread's column grows to (lib/fullLayout.ts THREAD_WIDTH_PX): client-only, and live — the pane
-// and full screen read the proxy, so every open thread takes the new width the instant it changes.
-function ThreadWidthControl() {
-  const { threadWidth } = useSnapshot(prefs)
-  return (
-    <Select
-      variant="bordered"
-      value={threadWidth}
-      onValueChange={(value) => {
-        if (isThreadWidth(value)) prefs.threadWidth = value
-      }}
-      options={[{ value: "standard", label: "Standard" }, { value: "wide", label: "Wide" }, { value: "widest", label: "Widest" }]}
-      indicatorPosition="right"
-      ariaLabel="Thread width"
-    />
-  )
-}
-
-// The ONE boolean control shape for the whole form: a segmented Off|On pair, Off always on the LEFT
-// (switch convention — right = on). Active segments use the primary button treatment.
-function OnOffToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
-  const opts: { v: boolean; label: string }[] = [
-    { v: false, label: "Off" },
-    { v: true, label: "On" },
-  ]
-  return (
-    <div className="inline-flex w-fit rounded-md border border-border bg-bg p-0.5">
-      {opts.map((o) => (
-        <button
-          key={o.label}
-          onClick={() => onChange(o.v)}
-          aria-pressed={value === o.v}
-          className={`rounded px-3 py-1 text-[12px] transition-colors ${
-            value === o.v ? "bg-fg text-bg" : "text-muted hover:text-fg"
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-// The prompt box's microphone: client-only (localStorage prefs proxy), applies live — every composer on
-// the page drops or regains its button the instant it flips (lib/dictation.ts reads it as `enabled`).
-function DictationToggle() {
-  const { dictation } = useSnapshot(prefs)
-  return <OnOffToggle value={dictation} onChange={(on) => (prefs.dictation = on)} />
-}
-
-// Long lines of code: client-only (localStorage prefs proxy), applies live — lib/codeWrap.ts mirrors it
-// onto <html>, and the stylesheet re-flows every code block and Edit diff already on the page.
-function WrapCodeToggle() {
-  const { wrapCode } = useSnapshot(prefs)
-  return <OnOffToggle value={wrapCode} onChange={(on) => (prefs.wrapCode = on)} />
-}
 
 // Quiet, small permission-state line under the notifications toggle. Everything is muted (the old
 // loud-red denied line read as an error); the denied state additionally offers a recovery assist,
@@ -639,29 +625,19 @@ function WrapCodeToggle() {
 //
 // NOT YET ASKED is the one state the page can do something about, so it carries the button that asks:
 // the line and its action on one row, the action at the right, as the GitHub account's row has them.
-// `touch` is the phone's page, where the 30px button takes a 44px press.
-export function PermHint({ perm, onAllow, touch }: { perm: NotifPerm; onAllow: () => void; touch?: boolean }) {
+// `touch` is the phone's sheet: its scale, and a 44px press around the button.
+export function PermHint({ perm, onAllow, touch = false }: { perm: NotifPerm; onAllow: () => void; touch?: boolean }) {
+  const line = touch ? "text-[13px] leading-[17px]" : "text-[12px] leading-4"
   if (perm === "denied") return <NotifDeniedHelp />
   const text: Record<Exclude<NotifPerm, "denied" | "default">, string> = {
     granted: "Browser permission granted — notifications fire when the window is hidden.",
     unsupported: "This browser does not support desktop notifications.",
   }
-  if (perm !== "default") return <span className="text-[11px] text-muted-70">{text[perm]}</span>
+  if (perm !== "default") return <span className={`text-muted ${line}`}>{text[perm]}</span>
   return (
     <div className="flex items-center justify-between gap-3">
-      {/* Shorter than the line this state had alone ("… won't fire until you allow them."): the button
-          beside it now says how, and at 11px this one stays on a single line in the 512px drawer. */}
-      <span className="text-[11px] text-muted-70">Not yet allowed in this browser, so none are shown.</span>
-      <button
-        type="button"
-        data-allow-notifications
-        onClick={onAllow}
-        className={`button-outline shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-[12px] text-fg outline-none transition-colors hover:bg-panel-2 ${
-          touch ? "relative after:absolute after:inset-x-0 after:-inset-y-[7px] after:content-['']" : ""
-        }`}
-      >
-        Allow notifications
-      </button>
+      <span className={`text-muted ${line}`}>Not yet allowed in this browser, so none are shown.</span>
+      <SettingsAction phone={touch} data="data-allow-notifications" onClick={onAllow}>Allow notifications</SettingsAction>
     </div>
   )
 }

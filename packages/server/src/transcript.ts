@@ -34,7 +34,7 @@ import {
 } from "@frizz/shared"
 import { projectTranscriptSessionPeers, type SessionPeerThread } from "./session-peer.ts"
 import type { Project } from "./project.ts"
-import type { SessionRow, Storage } from "./storage.ts"
+import type { SessionRow, Storage, ThreadHumanInteractionRow } from "./storage.ts"
 import { claudeTranscriptRetention } from "./claude-retention.ts"
 import { CLAUDE_WORKER_ENV, type AgentBackend, type NormalizedEvent } from "./backend/types.ts"
 import { parseDeliveryLedger, projectDeliveryLedger, suppressCancelledDeliveries, attachmentPromptText, isPromptDeliveryAttachment } from "./delivery-ledger.ts"
@@ -1451,6 +1451,87 @@ function capEdit(s: string): string {
   return safe.length > EDIT_CAP ? detached(safe.slice(0, EDIT_CAP) + TRUNC_MARKER) : safe
 }
 
+// WHERE A CLAUDE EDIT SAT IN ITS FILE (TranscriptEdit.line), read off the Edit's structured result. Claude
+// Code records `originalFile` (the file before the edit) and `structuredPatch` (the unified hunks of the
+// whole file), and neither ever reaches the client: the file is whole, while the transport caps an edit
+// at EDIT_CAP for a reason. Claude Code keeps `originalFile` only for a file of at most 10,000 characters and
+// writes null above that (`edit_original_file_cut` in 2.1.328; the longest of 2,991 recorded on one machine,
+// 2.1.273-2.1.333, was 9,999), so the scan here never reads more than 10 KB, and the null is common (40-73%
+// of Edit results, by machine). `contentNotInModelContext` only correlates with it. The patch is the
+// fallback, and on its own it pins the line only where exactly one placement of `old_string` agrees with
+// every line the patch shows. Undefined whenever the answer is not certain: `replaceAll`, a string the file holds twice, an
+// `old_string` the result does not carry, a patch that fits nowhere or in two places. Measured on that
+// machine's 12,590 Edit results that carried `originalFile` (2026-12-01): the patch alone agreed with the
+// file on 12,380, left 210 unset, and named a wrong line on none.
+export function editStartLine(result: unknown): number | undefined {
+  if (!result || typeof result !== "object") return undefined
+  const r = result as { oldString?: unknown; originalFile?: unknown; structuredPatch?: unknown; replaceAll?: unknown }
+  if (r.replaceAll === true || typeof r.oldString !== "string" || r.oldString === "") return undefined
+  const old = r.oldString
+  if (typeof r.originalFile === "string") {
+    const at = r.originalFile.indexOf(old)
+    if (at >= 0) return r.originalFile.indexOf(old, at + 1) >= 0 ? undefined : r.originalFile.slice(0, at).split("\n").length
+  }
+  return patchStartLine(r.structuredPatch, old)
+}
+
+// Claude Code's patch spells a tab as two spaces where `old_string` keeps the tab, so both sides are
+// compared with tabs spelled that way (without it, every edit to a tab-indented file came out unset).
+const untab = (s: string): string => s.replace(/\t/g, "  ")
+
+/** The one line `old` can start on, given the file's lines the hunks show and where they changed it. */
+function patchStartLine(patch: unknown, old: string): number | undefined {
+  if (!Array.isArray(patch) || patch.length === 0) return undefined
+  // The old file's lines the hunks show, tabs spelled as the patch spells them (two spaces each).
+  const known = new Map<number, string>()
+  // Where the hunks changed the old file: a removed line at its own number, an added one between the
+  // lines around it (n - 0.5 for one added before old line n).
+  const changes: number[] = []
+  for (const hunk of patch) {
+    const h = hunk as { oldStart?: unknown; lines?: unknown }
+    if (!Number.isInteger(h?.oldStart) || !Array.isArray(h.lines)) return undefined
+    let n = h.oldStart as number
+    for (const raw of h.lines) {
+      if (typeof raw !== "string") return undefined
+      const sign = raw[0]
+      if (sign === " " || sign === "-") {
+        known.set(n, untab(raw.slice(1)))
+        if (sign === "-") changes.push(n)
+        n++
+      } else if (sign === "+") changes.push(n - 0.5)
+      else if (sign !== "\\") return undefined // "\ No newline at end of file" is the only other line
+    }
+  }
+  if (changes.length === 0 || known.size === 0) return undefined
+  const lines = old.split("\n").map(untab)
+  // `old` may start part-way into its first line and stop part-way into its last. The region it covers
+  // holds at least one of the patch's changes, though not necessarily all: a diff may slide an insertion
+  // past a line equal to the one it ends on, and a hook may have changed the file elsewhere.
+  const fits = (s: number): boolean => {
+    const end = s + lines.length - 1
+    if (!changes.some((at) => at >= s - 0.5 && at <= end + 0.5)) return false
+    let seen = 0
+    for (let i = 0; i < lines.length; i++) {
+      const line = known.get(s + i)
+      if (line === undefined) continue
+      seen++
+      const want = lines[i]
+      const ok = lines.length === 1 ? line.includes(want) : i === 0 ? line.endsWith(want) : i === lines.length - 1 ? line.startsWith(want) : line === want
+      if (!ok) return false
+    }
+    return seen > 0
+  }
+  const lo = Math.max(1, Math.floor(changes.reduce((a, b) => Math.min(a, b))) - lines.length)
+  const hi = Math.ceil(changes.reduce((a, b) => Math.max(a, b))) + 1
+  let found: number | undefined
+  for (let s = lo; s <= hi; s++) {
+    if (!fits(s)) continue
+    if (found !== undefined) return undefined
+    found = s
+  }
+  return found
+}
+
 // An Agent dispatch prompt is a full worker contract — often thousands of chars. Cap it like the
 // edit/command payloads so a transcript riding the board snapshot stays light; the marker signals the
 // client's AgentBlock body that the prompt is truncated.
@@ -2026,6 +2107,12 @@ function attachToolResults(
         if (answers) call.askAnswers = answers.map((a) => (a === null ? null : redactToolPayload(a)))
         continue
       }
+      // A completed Edit's result says where in the file it landed, so its card can number the file's
+      // lines. One call only: a MultiEdit's one patch combines all of its sub-edits.
+      if (call.edit && status === "completed" && entry.name === "Edit" && entry.calls.length === 1) {
+        const line = editStartLine(rec.toolUseResult)
+        if (line !== undefined) call.edit.line = line
+      }
       if (!text) continue
       // The runtime's stock paragraph for a call an interrupt cut off is addressed to the model and
       // says nothing the "cancelled" reading does not (see interruptCutToolResult).
@@ -2064,7 +2151,8 @@ function toolCalls(block: any, turn: { turnModel?: string; turnEffort?: string }
       return [{ name, detail, edit: { file, old: capEdit(input.old_string), new: capEdit(input.new_string), added: editLines(input.new_string), removed: editLines(input.old_string) } }]
     }
     if (name === "Write" && file && typeof input.content === "string") {
-      return [{ name, detail, edit: { file, old: "", new: capEdit(input.content), added: editLines(input.content), removed: 0 } }]
+      // A Write is the whole file, so its first line is the file's first.
+      return [{ name, detail, edit: { file, old: "", new: capEdit(input.content), added: editLines(input.content), removed: 0, line: 1 } }]
     }
     if (name === "MultiEdit" && file && Array.isArray(input.edits)) {
       const calls = input.edits
@@ -3346,7 +3434,7 @@ function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (mess
   let boundary = -1
   for (let i = tail - 1; i >= 0; i--) {
     const m = messages[i]
-    if (m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) {
+    if ((m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) || (m.kind === "event" && m.boundary === "human")) {
       boundary = i
       break
     }
@@ -4719,13 +4807,68 @@ function fixedSnapshot(source: TranscriptSourceBinding): FixedTranscriptSnapshot
   }
 }
 
+/** Splice durable human lifecycle interactions (Snooze / Mark as done) chronologically into a projected
+ *  transcript as `boundary: "human"` dividers. Runs BEFORE `projectSignOffs` over the whole projection so
+ *  sign-off restatement checks, pagination cursors and the web's stretch-folding all agree on the exact
+ *  same list. Multiple actions landing at the same slot with no transcript messages between them coalesce
+ *  onto the latest one so rapid re-snoozes or snooze → done never stack duplicate hairlines. */
+export function spliceHumanInteractions(
+  messages: readonly TranscriptMessage[],
+  interactions: readonly ThreadHumanInteractionRow[],
+): TranscriptMessage[] {
+  if (interactions.length === 0 || messages.length === 0) return [...messages]
+  let firstMs: number | undefined
+  let lastMs: number | undefined
+  const times: (number | undefined)[] = messages.map((m) => {
+    const t = m.at ? Date.parse(m.at) : NaN
+    if (Number.isFinite(t)) {
+      if (firstMs === undefined) firstMs = t
+      lastMs = lastMs === undefined ? t : Math.max(lastMs, t)
+    }
+    return lastMs
+  })
+  if (firstMs === undefined) return [...messages]
+
+  const atSlot = new Map<number, ThreadHumanInteractionRow>()
+  for (const ev of interactions) {
+    const evMs = Date.parse(ev.at)
+    if (!Number.isFinite(evMs) || evMs < firstMs) continue
+    let slot = -1
+    for (let i = 0; i < times.length; i++) {
+      if (times[i] !== undefined && times[i]! <= evMs) slot = i
+    }
+    if (slot >= 0) atSlot.set(slot, ev)
+  }
+  if (atSlot.size === 0) return [...messages]
+
+  const out: TranscriptMessage[] = []
+  for (let i = 0; i < messages.length; i++) {
+    out.push(messages[i])
+    const ev = atSlot.get(i)
+    if (ev) {
+      out.push({
+        sourceId: `human-interaction:${ev.id}`,
+        role: "assistant",
+        kind: "event",
+        boundary: "human",
+        humanInteraction: ev.kind,
+        text: ev.kind === "done" ? "Marked as done" : "Snoozed",
+        tools: [],
+        parts: [],
+        at: ev.at,
+      })
+    }
+  }
+  return out
+}
+
 // The paged reader's projection. readLatestThreadTranscriptPage used to re-fold the WHOLE JSONL from
 // byte 0 on every threadTranscript RPC — measured at 2.3–3.9s for a 30 MB session, synchronously on the
 // event loop, which is most of why opening a thread drawer sat on its spinner (9.4s observed; worse on a
 // busy board, where these queue behind each other and behind the tailer tick). It now shares the SAME
 // retained fold as readTranscript (see retainedFoldEntry): an unchanged file costs no parse work, a live
 // one costs only the appended delta, and the two readers no longer fold the same bytes twice.
-function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false): TranscriptMessage[] {
+function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false, humanInteractions: readonly ThreadHumanInteractionRow[] = []): TranscriptMessage[] {
   const prefix = `${snapshot.backend}:${snapshot.nativeId}`
   // The codex projector parses a rollout whole — no incremental fold to retain, and rollouts are small.
   // It emits no queued bubbles today (codex's gray bubbles come only from the delivery ledger, which
@@ -4735,13 +4878,13 @@ function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false): Trans
   // Every branch ends in projectSignOffs, over the WHOLE projection before any page is cut from it: which
   // message a rest signed off on can depend on the rest after it (sign-offs.ts), and an earlier page must
   // carry the same answer the latest one did.
-  if (snapshot.backend === "codex") return projectSignOffs(retireStaleQueuedBubbles(projectCodexTranscript(snapshot.raw, prefix)))
+  if (snapshot.backend === "codex") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectCodexTranscript(snapshot.raw, prefix)), humanInteractions))
   // Same whole-file shape for an ACP transcript: frizz writes it, it is small, and its records are
   // already NormalizedEvents (acp-transcript.ts), so there is no claude fold to retain.
-  if (snapshot.backend === "acp") return projectSignOffs(retireStaleQueuedBubbles(projectAcpTranscript(snapshot.raw, prefix, acpUserRecordProjector)))
-  if (snapshot.backend === "opencode") return projectSignOffs(retireStaleQueuedBubbles(projectOpencodeTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)))
+  if (snapshot.backend === "acp") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectAcpTranscript(snapshot.raw, prefix, acpUserRecordProjector)), humanInteractions))
+  if (snapshot.backend === "opencode") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectOpencodeTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)), humanInteractions))
   // An Antigravity transcript is the same file shape, its tool records in the same vocabulary.
-  if (snapshot.backend === "antigravity") return projectSignOffs(retireStaleQueuedBubbles(projectAntigravityTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)))
+  if (snapshot.backend === "antigravity") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectAntigravityTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)), humanInteractions))
 
   // A cold read (readLatestThreadTranscriptPageRead's coldAt) folds from byte 0 into a fold of its own.
   const retained = cold ? undefined : retainedFoldEntry(snapshot.path, prefix, snapshot.fileKey, snapshot.size).entry
@@ -4759,7 +4902,7 @@ function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false): Trans
   // the array it is handed), which would otherwise pollute the RETAINED projection across reads.
   // retireStaleQueuedBubbles runs HERE rather than further down: it must see the fold's OWN bubbles and
   // not the ledger's synthetic ones, which carry their own aging (ageDeliveries) and states.
-  return projectSignOffs(retireStaleQueuedBubbles([...entry.fold.allMessages()]))
+  return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles([...entry.fold.allMessages()]), humanInteractions))
 }
 
 // A COLD FOLD, A SLICE AT A TIME.
@@ -5011,7 +5154,7 @@ export function pageProjectedTranscript(
   let boundary = 0
   for (let i = anchor - 1; i >= 0; i--) {
     const m = messages[i]
-    if (m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) {
+    if ((m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) || (m.kind === "event" && m.boundary === "human")) {
       boundary = i
       break
     }
@@ -5185,7 +5328,8 @@ function readLatestThreadPage(
     snapshot = truncatedSnapshot(snapshot, coldAt)
   }
   const cold = coldAt !== undefined
-  let projected = projectSnapshot(snapshot, cold)
+  const humanInteractions = storage.listHumanInteractions(slug)
+  let projected = projectSnapshot(snapshot, cold, humanInteractions)
   // Match the legacy reader's gated, bounded drift recovery for old Claude sessions whose real file
   // was minted under a different native id. The cursor binds that discovered id; the follow-up read
   // repeats the same sentinel proof until the tailer persists the re-link.
@@ -5195,7 +5339,7 @@ function readLatestThreadPage(
     if (discoveredSnapshot && !cold) {
       source = discovered!
       snapshot = discoveredSnapshot
-      projected = projectSnapshot(snapshot)
+      projected = projectSnapshot(snapshot, false, humanInteractions)
     }
   }
   // The cursor has to name the window's REAL head, not the raw MAX_MESSAGES cut: once the window reaches
@@ -5255,7 +5399,7 @@ export function readEarlierThreadTranscriptPage(
   if (digestPrefix(snapshot, payload.snapshotBytes) !== payload.prefixDigest) {
     throw new Error("transcript cursor is stale because prior transcript bytes changed")
   }
-  const projected = projectSnapshot(snapshot)
+  const projected = projectSnapshot(snapshot, false, storage.listHumanInteractions(slug))
   const anchor = projected.findIndex((message) => message.sourceId === payload.anchorSourceId)
   if (anchor < 0) throw new Error("transcript cursor boundary is no longer present")
   const page = pageProjectedTranscript(projected, anchor)

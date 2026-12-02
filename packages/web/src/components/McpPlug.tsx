@@ -264,12 +264,12 @@ function McpRow({ target, backend, server, ignored, onSettled }: {
     setStarting(true)
     // Opened NOW, inside the click, and pointed at the provider once the server answers: a tab opened after
     // an await is a popup the browser blocks.
-    const tab = window.open("", "_blank")
+    const tab = window.open("", "_blank", "noopener,noreferrer")
     try {
       const started = await rpc.mcpSignIn({ target, server: server.name })
-      if (started.authUrl) {
+      if (started.authUrl && /^https?:\/\//i.test(started.authUrl)) {
         if (tab) { tab.opener = null; tab.location.href = started.authUrl }
-        else window.open(started.authUrl, "_blank", "noopener")
+        else window.open(started.authUrl, "_blank", "noopener,noreferrer")
         setAttempt({ id: started.attemptId, authUrl: started.authUrl })
       } else {
         tab?.close()

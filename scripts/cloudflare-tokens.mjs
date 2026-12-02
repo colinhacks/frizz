@@ -65,7 +65,7 @@ import { ghCommand } from "./lib/gh-command.mjs"
 import { join } from "node:path"
 import { setTimeout } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
-import { ACCOUNT_ID, CLAIMS_NAMESPACE, MINTED_VARIABLE } from "./workers-drift.mjs"
+import { ACCOUNT_ID, BASELINE, CLAIMS_NAMESPACE, MINTED_VARIABLE } from "./workers-drift.mjs"
 
 export const REPO = "colinhacks/frizz"
 export const ZONE = "frizz.sh"
@@ -89,21 +89,32 @@ export const TOKENS = [
     authorVariable: "WORKERS_CI_AUTHOR",
   },
   {
-    // What checkAccount and checkWorker read. Never Workers Tail or Logs: see SNAPSHOT_TOKEN. The optional
-    // ones are every group that can list a zone's rulesets, because a list shows only what its token may see.
+    // What checkAccount and checkWorker read. Never Workers Tail or Logs: see SNAPSHOT_TOKEN. All
+    // ruleset, Zaraz, Page Rules, Tunnels, Pages, Workers CI, and SSL read groups are required so
+    // minting fails loudly rather than producing a silently blind drift token.
     key: "drift",
     name: "github-actions workers-drift",
-    account: ["Workers Scripts Read", "Account Settings Read"],
+    account: [
+      "Workers Scripts Read",
+      "Account Settings Read",
+      "Account Rulesets Read",
+      "Cloudflare Tunnel Read",
+      "Pages Read",
+      "Workers CI Read",
+    ],
     zone: [
       "Zone Read",
       "DNS Read",
       "Workers Routes Read",
-      "Zone WAF Read?",
-      "Transform Rules Read?",
-      "Dynamic URL Redirects Read?",
-      "Config Settings Read?",
-      "Cache Settings Read?",
-      "Origin Read?",
+      "Page Rules Read",
+      "Zaraz Read",
+      "SSL and Certificates Read",
+      "Zone WAF Read",
+      "Transform Rules Read",
+      "Dynamic URL Redirects Read",
+      "Config Settings Read",
+      "Cache Settings Read",
+      "Origin Read",
     ],
     expiresDays: EXPIRES_DAYS,
     sink: { kind: "gh", secret: "CLOUDFLARE_READ_TOKEN" },
@@ -214,17 +225,17 @@ export const MINTER_SCOPES = ["account-api-tokens.write", "account-settings.read
 export const REGISTRAR_DATABASE = "frizz-registrar-claims"
 
 /**
- * Scopes a sitting asks for beyond the tokens it mints. A deploy sitting creates the registrar's database
- * when it does not exist yet (`--registrar-db`), which takes `d1.write`; whatever can deploy the registrar
- * can rewrite that database through it anyway, so the sign-in holds nothing new.
+ * Scopes a sitting asks for beyond the tokens it mints. Routine `deploy` sittings do NOT ask for
+ * `d1.write`; creating the registrar's D1 database (`--registrar-db`) uses its own dedicated sitting.
  */
-const JOB_EXTRA_SCOPES = { deploy: ["d1.write"] }
+const JOB_EXTRA_SCOPES = { "registrar-db": ["d1.write"] }
 
 /** Each sitting a sign-in can be for, by the tokens it mints. Every sitting starts with the audit snapshot. */
 export const JOBS = {
   deploy: () => [SNAPSHOT_TOKEN, TOKENS.find((t) => t.key === "deploy")],
   drift: () => [SNAPSHOT_TOKEN, TOKENS.find((t) => t.key === "drift")],
   audit: () => [SNAPSHOT_TOKEN],
+  "registrar-db": () => [SNAPSHOT_TOKEN],
 }
 
 /** The OAuth scopes a sitting for `job` asks for: the minter's own, plus every group its tokens hold. */
@@ -334,10 +345,11 @@ function removeFromSink(sink) {
   return null
 }
 
-/** `list`, a repository variable's comma-separated ids, with `id` added. */
-export function withId(list, id) {
+/** `list`, a repository variable's comma-separated ids, with `id` added and bounded to the newest `maxIds`. */
+export function withId(list, id, maxIds = 100) {
   const ids = list.split(",").map((each) => each.trim()).filter(Boolean)
-  return (ids.includes(id) ? ids : [...ids, id]).join(",")
+  const next = ids.includes(id) ? ids : [...ids, id]
+  return next.slice(-maxIds).join(",")
 }
 
 /**
@@ -445,8 +457,8 @@ async function audit(cf, selfId) {
 // The audit log reaches back to before the backdoored builds of 2026-09-21.
 const SNAPSHOT_SINCE = "2026-08-01T00:00:00Z"
 const KNOWN_SCRIPTS = ["frizz-relay", "frizz-registrar"]
-// The registry the relay trusts for name-to-key. A write here re-points a board's name with no upload.
-const WATCHED_CLAIM = "claim:colin"
+// The registry the relay trusts for name-to-key. Derived from BASELINE.claims so snapshots track the real pinned names.
+const WATCHED_CLAIMS = Object.keys(BASELINE.claims)
 
 /** Everything a token holder could leave behind besides a Worker build. A surprise in any of it is a finding. */
 export function accountEndpoints(accountId, since) {
@@ -557,11 +569,14 @@ export async function snapshotAccount({ get, tokensGet = get, getBytes, outDir, 
   for (const { id, tag } of listed ?? []) {
     if (tag) await take({ name: `${id}.builds-triggers`, path: `/accounts/${accountId}/builds/workers/${tag}/triggers` })
   }
-  try {
-    write("claim-colin.value", await getBytes(`/accounts/${accountId}/storage/kv/namespaces/${CLAIMS_NAMESPACE}/values/${WATCHED_CLAIM}`))
-    saved.push({ name: WATCHED_CLAIM, count: null })
-  } catch (error) {
-    refused.push({ name: WATCHED_CLAIM, why: error.message })
+  for (const name of WATCHED_CLAIMS) {
+    const key = `claim:${name}`
+    try {
+      write(`claim-${name}.value`, await getBytes(`/accounts/${accountId}/storage/kv/namespaces/${CLAIMS_NAMESPACE}/values/${key}`))
+      saved.push({ name: key, count: null })
+    } catch (error) {
+      refused.push({ name: key, why: error.message })
+    }
   }
   const scripts = [...new Set([...(listed ?? []).map((w) => w.id), ...knownScripts])]
   for (const script of scripts) {

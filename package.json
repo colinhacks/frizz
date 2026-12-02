@@ -1,6 +1,6 @@
 {
   "name": "frizz",
-  "version": "0.13.26",
+  "version": "0.13.27",
   "private": false,
   "description": "A local web UI for running many coding agents at once",
   "keywords": [
@@ -35,8 +35,8 @@
     "frizz-dev:check": "nub scripts/install-global-cli.mjs --check",
     "frizz-dev:uninstall": "nub scripts/install-global-cli.mjs --uninstall",
     "install:global": "nub scripts/install-global-cli.mjs",
-    "typecheck": "tsc -b packages/shared packages/rpc packages/claude-agent-sdk-runtime packages/server packages/registrar packages/relay . packages/web packages/web/tsconfig.test.json",
-    "typecheck:artifact": "tsc -b packages/shared packages/rpc packages/claude-agent-sdk-runtime packages/server packages/registrar packages/relay . packages/web",
+    "typecheck": "node node_modules/typescript7/bin/tsc -b packages/shared packages/rpc packages/claude-agent-sdk-runtime packages/server packages/registrar packages/relay . packages/web packages/web/tsconfig.test.json",
+    "typecheck:artifact": "node node_modules/typescript7/bin/tsc -b packages/shared packages/rpc packages/claude-agent-sdk-runtime packages/server packages/registrar packages/relay . packages/web",
     "test": "nub scripts/run-tests.mjs",
     "test:e2e": "nub scripts/e2e-web.mjs",
     "prepack": "node ./scripts/prepare-package.mjs --server && node ./scripts/build-package.mjs --server && node ./scripts/build-package.mjs --shell && node ./scripts/publish-manifest.mjs --strip",
@@ -52,6 +52,7 @@
     "node-pty": "1.2.0-beta.15",
     "puppeteer": "^25.3.0",
     "typescript": "^5.7",
+    "typescript7": "npm:typescript@7.0.2",
     "ws": "^8.18"
   },
   "pnpm": {

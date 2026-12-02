@@ -235,6 +235,66 @@
 
 .frizz-diff-code { flex: 1; min-width: 0; padding-right: 12px; }
 
+/* A LINE NUMBER THAT TAKES A COMMENT (DiffBlock, on a thread's surface): the gutter as a button, its number
+   in the gutter's own place and tone. Pointing at the row puts the comment glyph over the number, GitHub's
+   idiom, so the column says it can be clicked without a glyph on every line at rest. */
+.frizz-diff-num {
+  position: relative;
+  font: inherit;
+  line-height: inherit;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+  outline: none;
+}
+/* The glyph rides INSIDE the number's own line, anchored where its digits end: a zero-width inline box on
+   their baseline, the icon hung from its right edge. So it sits on the digits' cap band by the browser's own
+   reading of the font (bottom on the baseline, then `0.55em - 0.5cap` down puts a 1.1em glyph's center at
+   half the cap height), and it ends where the digits end, however many there are. The 0.02em to the right
+   is the one measured part: the icon's ink stops short of its box at 12px mono by a little more than a
+   digit's stops short of its advance. Read off the PIXELS, the number at rest against the glyph on hover,
+   at a FORCED device scale factor of 8 (an emulated one snaps the SVG to whole CSS pixels and put the glyph
+   0.4px past the digits at the 0.06em first measured), 2026-12-01: ink centers 0.06px apart, the glyph's
+   right edge 0.13px inside that of "41" while the digits' own right edges spread over 27.00-27.25px, and
+   the same column in a gutter that draws no number. */
+.frizz-diff-num-glyph {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  vertical-align: baseline;
+  visibility: hidden;
+  color: var(--color-muted);
+}
+.frizz-diff-num-glyph > svg {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 1.1em;
+  height: 1.1em;
+  stroke-width: 2;
+  translate: 0.02em calc(0.55em - 0.5cap);
+}
+@media (hover: hover) {
+  .frizz-diff-line:hover > .frizz-diff-num .frizz-diff-num-text { visibility: hidden; }
+  .frizz-diff-line:hover > .frizz-diff-num .frizz-diff-num-glyph { visibility: visible; }
+  .frizz-diff-num:hover .frizz-diff-num-glyph { color: var(--color-fg); }
+}
+.frizz-diff-num:focus-visible .frizz-diff-num-text { visibility: hidden; }
+.frizz-diff-num:focus-visible .frizz-diff-num-glyph { visibility: visible; color: var(--color-fg); }
+.frizz-diff-num:focus-visible { box-shadow: inset 0 0 0 1px var(--color-focus-ink-60); }
+
+/* A COMMENTED ROW: the comment's yellow laid OVER the row's own add/del tint, so both read. An inset shadow
+   rather than a second background: a gradient layer is dithered, which drew faint tiles across a wide row.
+   The brighter one is the comment showing, the one being written, a range picked from the keyboard, and a
+   sent comment's rows for the moment its link lights them (TranscriptComments.tsx). The row's number takes
+   the muted tone: the gutter's own gray was lost on the brighter yellow in the dark palette (rgb 75 → 139),
+   and in the light one the two grays are a step apart (89 vs 96), both dark on the pale yellow. */
+.frizz-diff-line[data-comment="soft"] { box-shadow: inset 0 0 0 100vmax var(--frizz-comment); }
+.frizz-diff-line:is([data-comment="active"], [data-comment-flash]) { box-shadow: inset 0 0 0 100vmax var(--frizz-comment-active); }
+.frizz-diff-line:is([data-comment], [data-comment-flash]) > .frizz-diff-gutter { color: var(--color-muted); }
+
 /* Collapsed-context separator */
 .frizz-diff-sep {
   background: var(--color-panel);

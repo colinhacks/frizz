@@ -93,11 +93,14 @@ seed({
 const api = createRpcClient(`http://127.0.0.1:${port}/`)
 await api.waitForHealth()
 // Wait for the board to pick the rows up before archiving — setThreadState requires a registered session.
-for (let i = 0; i < 40; i++) {
-  const board = await api.query("board")
-  if (board.threads.some((t) => t.id === "done-thread")) break
-  await new Promise((r) => setTimeout(r, 250))
+// A board that never shows them is said here, not left for the mutation's 500 to report: most often the rows went
+// to another project than the one this port serves unprefixed (2026-12-01, see resolveSandboxDb).
+let seen = false
+for (let i = 0; i < 40 && !seen; i++) {
+  seen = (await api.query("board")).threads.some((t) => t.id === "done-thread")
+  if (!seen) await new Promise((r) => setTimeout(r, 250))
 }
+if (!seen) throw new Error(`done-thread never reached the board on port ${port} (rows written under project ${sandbox.projectId})`)
 await api.mutate("setThreadState", { slug: "done-thread", state: "archived" })
 const board = await api.query("board")
 console.log(JSON.stringify(board.threads

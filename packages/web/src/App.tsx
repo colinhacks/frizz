@@ -29,7 +29,7 @@ import { CommandPalette } from "./components/CommandPalette.tsx"
 import { StatusListView } from "./components/StatusListView.tsx"
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx"
 import { PageFrame } from "./components/PageFrame.tsx"
-import { FrizzLoader } from "./components/FrizzLoader.tsx"
+import { FrizzLoader, FrizzLoaderExit, PROJECT_LOADER_LABEL } from "./components/FrizzLoader.tsx"
 import { ShortcutSheet } from "./components/ShortcutSheet.tsx"
 import { projectHref } from "./lib/base-path.ts"
 import { isAppWindow, useAppWindow } from "./lib/displayMode.ts"
@@ -62,6 +62,10 @@ function maybeShowSignInHint() {
   }
   showToast("Frizz isn't signed in to GitHub, so PR and issue watchers are off.", { duration: 6000, action: { label: "Sign in", run: openGithubPicker } })
 }
+
+/** The page frame on a phone: no `min-h-screen`. A phone page is as tall as what is in it (MobileBoard
+ *  EmptyStage), and iOS 26 Safari's `100vh` would give a list that fits a scroll range of its own. */
+export const PHONE_FRAME = "relative bg-bg text-fg text-sm"
 
 export function App() {
   const snap = useSnapshot(store)
@@ -110,8 +114,10 @@ export function App() {
     // THE PHONE KEEPS THE DANCE. iOS Safari scrolls a page under `overflow: hidden` by touch, and the
     // phone's list holds the reader's row through a pinned page (lib/readerPin), which reads the pin.
     // A page with nothing to scroll takes no lock: there is nothing to stop, and pinning is not free.
+    // The offset is the lock's reading, not the window's: the phone's Settings sheet pins `#root` in its
+    // own effect, which runs before this one, and under that pin the window reads 0 (lib/pageScrollLock).
     if (!pageHasScrollRange()) return
-    const y = window.scrollY
+    const y = pageScrollY()
     const body = document.body
     // The phone row the reader was in as the overlay opened. Nothing anchors a pinned page, so whatever
     // arrives, grows or leaves above it meanwhile would otherwise hand the reader a different row on the
@@ -241,6 +247,8 @@ export function App() {
   // workpane then renders in its final place on the first frame instead of centering alone and jumping
   // when the sidebar mounts. Written back on every board so the mirror tracks the answer.
   const reserveSidebar = board === null && readSidebarMirror(mirrorKey)
+  // Before the first board, a thread URL waiting to be placed: the desktop draws the pane for it now (below).
+  const threadLanding = board === null && snap.view === "todos" && snap.routeThreadSlug !== null
   const hasBeenVisible = sidebarPresence.current.hasBeenVisible
   useEffect(() => {
     if (board !== null && !undecided) writeSidebarMirror(mirrorKey, hasBeenVisible)
@@ -259,6 +267,8 @@ export function App() {
     document.title = appWindow ? (projectLabel ?? "Frizz") : projectLabel ? `${projectLabel} — Frizz` : "Frizz"
   }, [projectLabel, appWindow])
 
+  const showPane = (board && snap.view === "todos" && hasBeenVisible) || threadLanding
+
   // NOTE: there is deliberately NO "this repo has no .frizz/" branch here. Threads are session-first
   // (the registry in ui.db IS the board); `.frizz/` only holds thread scratch dirs, and dispatch
   // creates it on the way (writeScratchDir → ensureSafeDirectDirectory). Gating the shell on it
@@ -271,8 +281,11 @@ export function App() {
     // inert under it, the reload onto a new build) and mirroring the notifications setting are what a
     // tab does on EVERY page, so they are components/PageFrame.tsx's and the full-screen thread page
     // stands in the same one. They were this file's alone until 2026-10-13, and that page had neither.
+    // While the desktop pane is up, lock the frame to `h-dvh overflow-clip` (as StandaloneThreadPage does)
+    // rather than `min-h-screen`, so the document itself never gains a scroll range — only the sidebar and
+    // transcript scroll, and the thread's top bar can never scroll out of view.
     <PageFrame
-      className="relative min-h-screen bg-bg text-fg text-sm"
+      className={isMobile ? PHONE_FRAME : showPane ? "relative h-dvh overflow-clip bg-bg text-fg text-sm" : "relative min-h-screen bg-bg text-fg text-sm"}
     >
       {/* NO FIXED CHROME IN EITHER TOP CORNER. Identity, settings, reload and both quota chips used to
           be a bar pinned to the upper-left, a screen's width from the column they describe; they are
@@ -311,8 +324,17 @@ export function App() {
           (lib/sidebarPresence): an empty keyframe while the live stream reconnects or catches up must not
           unmount the pane and the thread open in it. A brand-new project keeps its centered first-task
           view below. */}
-      {board && snap.view === "todos" && hasBeenVisible ? (
-        <PaneLayout sidebar={<ErrorBoundary label="the sidebar">{onConsole ? <ConsoleSidebar /> : <Sidebar />}</ErrorBoundary>} />
+      {/* A COLD LINK TO A THREAD lays the pane out before the board arrives, the sidebar's column held empty
+          (2026-12-01). The page's 96px loader stood at the window's center until then and the pane's 40px one
+          took over 20px to the right of it (170px, full screen beside the rail), so the mark shrank and moved
+          as the board landed. The pane draws the parked thread's column at once (ThreadPane.tsx), and its
+          loader is the only one, where the thread will stand. */}
+      {showPane ? (
+        <PaneLayout
+          sidebar={board
+            ? <ErrorBoundary label="the sidebar">{onConsole ? <ConsoleSidebar /> : <Sidebar />}</ErrorBoundary>
+            : <aside aria-hidden className="h-full w-full" data-sidebar-reserved />}
+        />
       ) : (
       <div className={`${BOARD_PAIR_CLASS} min-h-screen`}>
         {/* A genuinely fresh project keeps its centered first-task view. Once this project has had a
@@ -354,11 +376,9 @@ export function App() {
           workpane until 2026-11-02, and a reload with the sidebar column reserved put it 269px right of
           centre at 1440px (187px at 1000px), and 64px low where the pair stacks, under the reserved
           column's top padding. */}
-      {!board && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
-          <FrizzLoader label="Loading project" />
-        </div>
-      )}
+      <FrizzLoaderExit show={!board && !threadLanding} className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
+        <FrizzLoader label={PROJECT_LOADER_LABEL} />
+      </FrizzLoaderExit>
         </>
       )}
 

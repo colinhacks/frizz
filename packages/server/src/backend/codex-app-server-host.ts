@@ -335,6 +335,7 @@ function attach(record: CodexAppServerDaemonRecord, timeoutMs: number): Promise<
     const listeners = { exit: [] as (() => void)[], error: [] as ((error: Error) => void)[] }
     let settled = false
     let ended = false
+    let releasing = false
 
     const timer = setTimeout(() => {
       if (settled) return
@@ -362,6 +363,9 @@ function attach(record: CodexAppServerDaemonRecord, timeoutMs: number): Promise<
       // DETACH, never kill. This one line is the difference between a codex turn surviving Update &
       // Restart and dying mid-sentence.
       kill() { socket.destroy(); return true },
+      // Half-close: the daemon stops writing here at our FIN and queues the rest for the next
+      // attachment, and what it had already written is still read, to the end of its stream.
+      release() { releasing = true; socket.end() },
     } as CodexAppServerProcess
 
     // Control lines (a reserved `frizz` key) are the daemon's own; everything else is verbatim
@@ -396,6 +400,8 @@ function attach(record: CodexAppServerDaemonRecord, timeoutMs: number): Promise<
     const finish = (error?: Error): void => {
       if (ended) return
       ended = true
+      // Released: the stream's end is what the bridge waits for, after every line above it.
+      if (releasing) stdout.end()
       if (!settled) {
         settled = true
         clearTimeout(timer)

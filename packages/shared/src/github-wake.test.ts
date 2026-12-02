@@ -13,6 +13,7 @@ import {
   parseGithubWakeSteer,
   parseLimitResumeWake,
   parseLimitModelSwitchWake,
+  parseLimitAccountSwitchWake,
   parseParkWake,
   parseMergedWake,
   parseOwnWatchExpiredWake,
@@ -28,6 +29,7 @@ import {
   parseTimerWake,
   limitResumeSteer,
   limitModelSwitchSteer,
+  limitAccountSwitchSteer,
   parkExpiredWakeMessage,
   parkFinishedWakeMessage,
   mergedWakeMessage,
@@ -482,6 +484,18 @@ test("text that is not a usage-limit resume parses as none", () => {
   assert.equal(parseLimitResumeWake("⏳ The context window that interrupted you has reset. Continue exactly where you left off."), null)
 })
 
+// ---- parseLimitAccountSwitchWake ----
+test("an account-switch resume round-trips through its own parser, and no other limit parser claims it", () => {
+  for (const window of ["weekly", "session", "model", "unknown"] as const) {
+    const text = limitAccountSwitchSteer(window)
+    assert.deepEqual(parseLimitAccountSwitchWake(text), { window }, window)
+    assert.equal(parseLimitResumeWake(text), null, "nothing reset, so it is not a resume line")
+    assert.equal(parseLimitModelSwitchWake(text), null)
+    assert.doesNotMatch(text, /@/, "the steer names no account")
+  }
+  assert.equal(parseLimitAccountSwitchWake(limitResumeSteer("weekly")), null)
+})
+
 // ---- parseLimitModelSwitchWake ----
 //
 // The MODEL-SCOPED cap's other answer, and the reason it needs a wake of its own: nothing has reset.
@@ -880,4 +894,36 @@ test("splitAwaitingFrontmatter: `issues:` is a structural key producing `issue` 
     { kind: "for", value: "90d" },
   ])
   assert.equal(body, "Waiting on the reporter.")
+})
+
+test("parseGithubWakeSteer strips javascript:, data:, and off-repo URLs (H9)", () => {
+  const jsPayload = formatGithubWakeSteer({
+    ref: "acme/app#1",
+    omitted: 0,
+    items: [{ label: "comment", actor: "mallory", bot: false, url: "javascript:alert(1)" }],
+  })
+  const parsedJs = parseGithubWakeSteer(jsPayload)
+  assert.ok(parsedJs)
+  assert.equal(parsedJs.items[0]?.url, undefined)
+
+  const evilHost = formatGithubWakeSteer({
+    ref: "acme/app#1",
+    omitted: 0,
+    items: [{ label: "comment", actor: "mallory", bot: false, url: "https://evil.example/acme/app/pull/1" }],
+  })
+  assert.equal(parseGithubWakeSteer(evilHost)?.items[0]?.url, undefined)
+
+  const otherRepo = formatGithubWakeSteer({
+    ref: "acme/app#1",
+    omitted: 0,
+    items: [{ label: "comment", actor: "mallory", bot: false, url: "https://github.com/other/repo/pull/1" }],
+  })
+  assert.equal(parseGithubWakeSteer(otherRepo)?.items[0]?.url, undefined)
+
+  const valid = formatGithubWakeSteer({
+    ref: "acme/app#1",
+    omitted: 0,
+    items: [{ label: "comment", actor: "alice", bot: false, url: "https://github.com/acme/app/pull/1#issuecomment-42" }],
+  })
+  assert.equal(parseGithubWakeSteer(valid)?.items[0]?.url, "https://github.com/acme/app/pull/1#issuecomment-42")
 })

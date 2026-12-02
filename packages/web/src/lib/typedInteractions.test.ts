@@ -58,7 +58,7 @@ test("decision presentation ignores provider labels, uses Frizz order, and warns
     ["accept", "Approve once"],
     ["acceptForSession", "Approve for session"],
     ["decline", "Deny"],
-    ["cancel", "Cancel request"],
+    ["cancel", "Deny and stop"],
   ])
   assert.equal(decisions[1].durable, true)
   assert.match(decisions[1].scope, /later matching requests/)

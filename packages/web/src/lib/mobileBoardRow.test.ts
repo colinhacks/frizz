@@ -48,6 +48,8 @@ test("a message that opens on a code block reads as what follows it, its title, 
   assert.deepEqual(codeLedLine('```ts title="src/upload.ts" {4}', '```ts title="src/upload.ts" {4} export async function upload(file: File) { for (let attempt = 0;…'), { text: "src/upload.ts" })
   assert.deepEqual(codeLedLine('```ts title="src/upload.ts"', '```ts title="src/upload.ts" export const a = 1 ``` Run…'), { text: "src/upload.ts" })
   assert.deepEqual(codeLedLine("```ansi", "```ansi \\x1b[42;30m PASS \\x1b[0m src/upload.test.ts \x1b[41;37m FAIL \x1b[0m src/sync.test.ts ```"), { text: "PASS src/upload.test.ts FAIL src/sync.test.ts" })
+  assert.deepEqual(codeLedLine("```ansi", "```ansi [2m$[0m reylo lint queries [31m✗[0m 4 of 8 ```"), { text: "$ reylo lint queries ✗ 4 of 8" })
+  assert.deepEqual(codeLedLine("```ansi", "```ansi \ufffd[33mcommit 6c7dcb78\ufffd[m ^[[32mok^[[0m ```"), { text: "commit 6c7dcb78 ok" })
   assert.deepEqual(codeLedLine("```ts-diff", "```ts-diff --- a/src/upload.ts +++ b/src/upload.ts @@ -12,6 +12,6 @@ export async function…"), { text: "src/upload.ts" })
   assert.deepEqual(codeLedLine("```bash npm", "```bash npm npm install left-pad ```"), { text: "npm install left-pad" })
   // A diagram's source says nothing in a line; what follows it does.
@@ -167,4 +169,22 @@ test("the agent count counts running children only", () => {
   // A parent's working CHILD THREADS ride the same suffix: the phone draws no rows under a row.
   assert.equal(agentSuffix(1, 1), "1 agent · 1 child thread")
   assert.equal(agentSuffix(0, 2), "2 child threads")
+})
+
+test("a stopped row says why on its second line, which a phone has no hover to show", () => {
+  // A stall keeps the agent's last line exactly as any rested row draws it, its own verdict included:
+  // nothing leads it, since the yellow mark already says the thread stopped.
+  for (const line of ["Running the suite", "**Fixed** — the arm builds on Node 24"]) {
+    assert.deepEqual(rowSecondLine(thread({ runtime: "exited", crashed: true, lastAssistantLine: line }), "stalled", false, now), handoffLine(line, true))
+  }
+  // With nothing said, how the process went, which the crashed bit decides.
+  const crashed = rowSecondLine(thread({ runtime: "exited", crashed: true }), "stalled", false, now)
+  const exited = rowSecondLine(thread({ runtime: "exited" }), "stalled", false, now)
+  assert.ok(crashed?.text && exited?.text && crashed.text !== exited.text && !crashed.lead && !exited.lead)
+  // A limit reads the pause, never the provider's raw line, and names a resume only when Frizz promised one.
+  const raw = "You've hit your weekly limit · resets Dec 3, 9am"
+  const pause = (autoResume: boolean, resumesAt?: number) => ({ backend: "claude" as const, window: "weekly" as const, at: ahead(-60_000), autoResume, ...(resumesAt ? { resumesAt } : {}) })
+  const lines = [pause(true, Math.floor(now / 1000) + 3600), pause(true), pause(false)].map((p) => rowSecondLine(thread({ runtime: "exited", lastAssistantLine: raw, limitPause: p }), "limit", false, now))
+  for (const l of lines) assert.ok(l && !l.lead && !l.text.includes(raw))
+  assert.equal(new Set(lines.map((l) => l!.text)).size, 3)
 })

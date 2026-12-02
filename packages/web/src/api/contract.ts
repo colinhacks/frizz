@@ -91,8 +91,7 @@ import type {
   OwnThreadTimersResult,
   SetThreadPinnedInput,
   ReorderPinnedThreadsInput,
-  SetThreadConsolePinnedInput,
-  ReorderConsolePinnedThreadsInput,
+  PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
   TranscriptMessage,
   TranscriptPage,
@@ -113,6 +112,7 @@ import type {
   AcpAgentModels,
   AcpAgentModelsInput,
   ProviderQuota,
+  OpencodeUsage,
   QuotaSnapshot,
   AuthSnapshot,
   AccountLogoutInput,
@@ -171,6 +171,13 @@ import type {
 // their signature. It is a CLIENT-side extension: the drift gate compares `Parameters<…>[0]`, so an
 // extra trailing optional argument is deliberately invisible to it.
 /** A monitor's drawer (`monitorOutput`): its script, everything it printed, and how it ended. */
+/** The apps the OS offers for a local file (server/local-file-apps.ts). `icon` is a PNG data URI. */
+export interface LocalFileApps {
+  apps: { path: string; name: string; icon?: string }[]
+  defaultApp: string | null
+  reveal: { label: string; icon?: string }
+}
+
 export interface MonitorOutput {
   command: string | null
   description: string | null
@@ -296,10 +303,8 @@ export interface Api {
   setThreadPinned(input: SetThreadPinnedInput): Promise<void>
   // The pinned band's new order after a drag, top first.
   reorderPinnedThreads(input: ReorderPinnedThreadsInput): Promise<void>
-  // The Console's own pin, for its "By status" view — a shelf apart from the project board's.
-  setThreadConsolePinned(input: SetThreadConsolePinnedInput): Promise<void>
-  // One project's share of a drag in the Console's pinned band: its moved threads' new instants.
-  reorderConsolePinnedThreads(input: ReorderConsolePinnedThreadsInput): Promise<void>
+  // One project's share of a drag in All projects' pinned band: its moved threads' new instants.
+  placePinnedThreads(input: PlacePinnedThreadsInput): Promise<void>
   // THE RECURRING PROMPT, armed entirely from the Goal panel: one text, and up to two triggers
   // (every rest, and/or every N minutes). Text, triggers and cadence travel together — they are one row.
   setThreadRecurringPrompt(input: SetThreadRecurringPromptInput): Promise<void>
@@ -388,7 +393,11 @@ export interface Api {
   // Refused for a genuinely live session — archive that one instead.
   forgetThread(input: { slug: string }): Promise<void>
   openExternal(input: { url: string }): Promise<void>
-  openLocalFile(input: { path: string; image?: boolean }): Promise<{ action: "opened" | "copy"; path: string; revealed?: boolean }>
+  // `with` and `app`: the reader's Open menu, overriding the opener preference for this one open. `app` must
+  // be one `localFileApps` offers for the file.
+  openLocalFile(input: { path: string; image?: boolean; with?: "system" | "reveal"; app?: string }): Promise<{ action: "opened" | "copy"; path: string; revealed?: boolean }>
+  // The apps the OS says can open a file (macOS only; elsewhere `apps` is empty), the default first.
+  localFileApps(input: { path: string }): Promise<LocalFileApps>
   // A disk-local Markdown file's source, for the built-in reader drawer. Openable-root gated and
   // extension-locked server-side; `truncated` marks a file cut at the read ceiling.
   localMarkdown(input: { path: string }): Promise<{ path: string; markdown: string; truncated: boolean }>
@@ -426,6 +435,7 @@ export interface Api {
   // showing Antigravity asks; `installedOnly` asks just whether `agy` is on the server's PATH.
   antigravityModels(input?: AntigravityModelsInput): Promise<AntigravityModels>
   antigravityQuota(input?: AntigravityQuotaInput, opts?: RpcCallOpts): Promise<ProviderQuota>
+  opencodeUsage(input?: { force?: boolean }, opts?: RpcCallOpts): Promise<OpencodeUsage>
   // Provider subscription quota (5h + weekly windows) for the sidebar status bar. `force` names the
   // provider whose freshness window an explicit user recheck bypasses (a bare `true` is Claude's).
   quota(input?: { force?: boolean | "claude" | "codex" }, opts?: RpcCallOpts): Promise<QuotaSnapshot>
@@ -560,8 +570,7 @@ export const PROCEDURES = {
   setThreadSnooze: "mutation",
   setThreadPinned: "mutation",
   reorderPinnedThreads: "mutation",
-  setThreadConsolePinned: "mutation",
-  reorderConsolePinnedThreads: "mutation",
+  placePinnedThreads: "mutation",
   setThreadRecurringPrompt: "mutation",
   setOwnThreadRecurringPrompt: "mutation",
   setOwnThreadTitle: "mutation",
@@ -602,6 +611,7 @@ export const PROCEDURES = {
   forgetThread: "mutation",
   openExternal: "mutation",
   openLocalFile: "mutation",
+  localFileApps: "query",
   localMarkdown: "query",
   localFile: "query",
   resolveLocalPaths: "query",
@@ -620,6 +630,7 @@ export const PROCEDURES = {
   opencodeModels: "query",
   antigravityModels: "query",
   antigravityQuota: "query",
+  opencodeUsage: "query",
   quota: "query",
   authStatus: "query",
   accountLogout: "mutation",

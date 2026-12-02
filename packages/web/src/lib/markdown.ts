@@ -267,6 +267,18 @@ export const MARKDOWN_OPTIONS = {
     if (token.type === "list_item") promoteTaskItem(token as Tokens.ListItem)
   },
   renderer: {
+    // Strip `class`, `style`, `data-*`, `role`, and `aria-*` attributes from author-supplied raw HTML
+    // before it merges with renderer-minted blocks so raw HTML can never spoof `md-code`, `md-code-copy`,
+    // `hljs`, `ansi-esc`, or `ansi-hidden` for pastejacking or UI redressing.
+    html: (token: Tokens.HTML | Tokens.Tag) =>
+      token.raw.replace(/<([a-zA-Z][a-zA-Z0-9-]*)(\s+[^>]*?)?(\s*\/?)>/g, (whole, tag: string, attrs = "", selfClose = "") => {
+        if (!attrs) return whole
+        const cleaned = attrs.replace(
+          /\s+(?:class|style|role|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/gi,
+          "",
+        )
+        return `<${tag}${cleaned}${selfClose}>`
+      }),
     // Every fence goes through the one builder (codeBlock.ts): marked lines, a rendered diff, a long
     // block's clamp and a lone title are all read off the info string there.
     code: (token: Tokens.Code) =>
@@ -431,6 +443,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Record<string, RegExp>> = {
 const DROP_WITH_CONTENT = new Set([
   "script", "style", "textarea", "title", "xmp", "iframe", "frame", "frameset",
   "object", "embed", "applet", "noscript", "template", "svg", "math",
+  "noembed", "noframes", "plaintext",
 ])
 
 // `block` — this prose owns its own vertical space (mdToHtml), so a local image may be framed the way

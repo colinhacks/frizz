@@ -5,11 +5,19 @@
 //
 // WHICH BYTES COUNT AS ESC. A raw ESC (U+001B) rarely reaches the browser: the Claude runtime replaces
 // every control byte with U+FFFD before an event leaves the server (safeText in
-// claude-agent-sdk-protocol.ts), so a pasted terminal capture arrives as `�[31m`. And an agent writing a
-// fence by hand types the escape the way source code spells it — `\x1b[31m`, `\e[1m`, `\033[0m`. So the
-// introducer is any of: the raw byte, U+FFFD, `\x1b`, `\u001b`, `\033`, `\e`, or caret notation `^[`.
-// A non-raw one only counts when a CSI (`[`), OSC (`]`) or charset designation (`(B`) follows it, so a
-// lone `\e` or a genuine replacement character in the text stays literal.
+// claude-agent-sdk-protocol.ts), so a pasted terminal capture arrives as `U+FFFD[31m`. And an agent
+// writing a fence by hand types the escape the way source code spells it — `\x1b[31m`, `\e[1m`,
+// `\033[0m`. So the introducer is any of: the raw byte, U+FFFD, `\x1b`, `\u001b`, `\u{1b}`, `\033`,
+// `\e`, caret notation `^[`, or `␛` (U+241B). A non-raw one only counts when a CSI (`[`), OSC (`]`) or
+// charset designation (`(B`) follows it, so a lone `\e` or a genuine replacement character in the text
+// stays literal.
+//
+// BARE SGR FALLBACK. Models frequently drop raw ESC (0x1B) completely when reproducing terminal output
+// from a tool result, leaving bare `[2m$[0m` / `[1;31m✗[0m` / `[38;5;217;48;5;52mtitle[0m` inside an
+// explicit ```ansi fence. When a block carries no explicit escape sequences of its own, bare `[...m`
+// tokens whose parameters are all valid SGR codes are parsed as SGR too — while rejecting unstyled
+// bracketed tokens like `[2m]` or `[2m ago]` so log durations stay literal, and keeping `[[32mPASS[0m]`
+// working cleanly.
 //
 // THE SOURCE STAYS IN THE DOM. Each sequence is kept, verbatim, in a `display: none` span instead of
 // being dropped, so the block's textContent is byte-identical to what the author wrote — the invariant
@@ -51,16 +59,82 @@ export const ANSI_ESC_CLASS = "ansi-esc"
 // The sanitizer's allowlist for a span's `style`, and the only shape `openTag` below produces.
 export const ANSI_STYLE_PATTERN = /^(?:color:#[0-9a-f]{6}(?:;background-color:#[0-9a-f]{6})?|background-color:#[0-9a-f]{6})$/
 
-const INTRODUCER = String.raw`(?:\x1b|�|\\x1[bB]|\\u001[bB]|\\033|\\e|\^\[)`
+const INTRODUCER = String.raw`(?:\x1b|\ufffd|\\x1[bB]|\\u001[bB]|\\u\{1[bB]\}|\\033|\\e|\^\[|\u241b)`
 const NEXT_INTRODUCER = new RegExp(INTRODUCER, "g")
 // Anchored at the byte after the introducer. CSI is ECMA-48's own grammar: parameter bytes, then
 // intermediates, then one final byte. The length caps keep a stray introducer from scanning a whole log.
 const CSI = /\[([0-?]{0,64})[ -/]{0,8}([@-~])/y
 // OSC runs to BEL or ST on the same line; both arrive in every spelling the introducer does, and the
-// Claude runtime turns a raw BEL into U+FFFD just as it does ESC. ST is listed first so `�\` reads as
-// ST and not as a BEL followed by a stray backslash.
-const OSC = new RegExp(String.raw`\][^\n]{0,2048}?(?:${INTRODUCER}\\\\?|\x07|�|\\a|\\x07|\\007|\\u0007)`, "y")
+// Claude runtime turns a raw BEL into U+FFFD just as it does ESC. ST is listed first so `U+FFFD\` reads
+// as ST and not as a BEL followed by a stray backslash.
+const OSC = new RegExp(String.raw`\][^\n]{0,2048}?(?:${INTRODUCER}\\\\?|\x07|\ufffd|\\a|\\x07|\\007|\\u0007)`, "y")
 const CHARSET = /[()][0-9A-Za-z]/y
+const BARE_SGR = /\[([0-9:;]{0,64})m/g
+const SIMPLE_BARE_SGR_CODES = new Set([
+  0, 1, 2, 3, 7, 8, 9,
+  21, 22, 23, 24, 27, 28, 29,
+  30, 31, 32, 33, 34, 35, 36, 37, 39,
+  40, 41, 42, 43, 44, 45, 46, 47, 49,
+  59,
+  90, 91, 92, 93, 94, 95, 96, 97,
+  100, 101, 102, 103, 104, 105, 106, 107,
+])
+
+function matchAfterIntroducer(text: string, after: number): { end: number; sgr?: string } | null {
+  for (const grammar of [CSI, OSC, CHARSET]) {
+    grammar.lastIndex = after
+    const body = grammar.exec(text)
+    if (!body) continue
+    return { end: after + body[0].length, sgr: grammar === CSI && body[2] === "m" ? body[1] : undefined }
+  }
+  return null
+}
+
+function hasExplicitSequence(text: string): boolean {
+  NEXT_INTRODUCER.lastIndex = 0
+  for (let match = NEXT_INTRODUCER.exec(text); match; match = NEXT_INTRODUCER.exec(text)) {
+    if (match[0] === "\x1b") return true
+    if (matchAfterIntroducer(text, match.index + match[0].length)) return true
+  }
+  return false
+}
+
+// Strict validation for a bare `[...m` token with no ESC introducer: every parameter must be a known SGR
+// code (no `[10m]` or `[60m]` durations), and empty `[m` only closes an already-open style.
+function isValidBareSgr(params: string, hasOpenStyle: boolean): boolean {
+  if (params === "") return hasOpenStyle
+  const codes = params.split(";")
+  for (let i = 0; i < codes.length; i++) {
+    const [head, ...sub] = codes[i].split(":")
+    if (head === "") {
+      if (sub.length > 0) return false
+      continue
+    }
+    if (!/^\d+$/.test(head)) return false
+    const code = Number(head)
+    if (code === 38 || code === 48 || code === 58) {
+      if (sub.length > 0) {
+        if (sub[0] === "5" && sub.length !== 2) return false
+        if (sub[0] === "2" && sub.length !== 4 && sub.length !== 5) return false
+        const args = sub[0] === "2" && sub.length > 4 ? sub.slice(2, 5) : sub.slice(1)
+        if (!extendedColor(sub[0], args)) return false
+      } else {
+        const kind = codes[i + 1]
+        const width = kind === "5" ? 1 : kind === "2" ? 3 : 0
+        if (width === 0 || i + 1 + width >= codes.length) return false
+        if (!extendedColor(kind, codes.slice(i + 2, i + 2 + width))) return false
+        i += 1 + width
+      }
+      continue
+    }
+    if (code === 4) {
+      if (sub.length > 1 || (sub.length === 1 && !/^[0-5]$/.test(sub[0]))) return false
+      continue
+    }
+    if (sub.length > 0 || !SIMPLE_BARE_SGR_CODES.has(code)) return false
+  }
+  return true
+}
 
 export function renderAnsi(text: string): string {
   let out = ""
@@ -72,31 +146,44 @@ export function renderAnsi(text: string): string {
     const chunk = escapeHtml(text.slice(cursor, end))
     out += tag ? `${tag}${chunk}</span>` : chunk
   }
-  NEXT_INTRODUCER.lastIndex = 0
-  for (let match = NEXT_INTRODUCER.exec(text); match; match = NEXT_INTRODUCER.exec(text)) {
-    const start = match.index
-    const after = start + match[0].length
-    let end = -1
-    let sgr: string | undefined
-    for (const grammar of [CSI, OSC, CHARSET]) {
-      grammar.lastIndex = after
-      const body = grammar.exec(text)
-      if (!body) continue
-      end = after + body[0].length
-      if (grammar === CSI && body[2] === "m") sgr = body[1]
-      break
+  if (hasExplicitSequence(text)) {
+    NEXT_INTRODUCER.lastIndex = 0
+    for (let match = NEXT_INTRODUCER.exec(text); match; match = NEXT_INTRODUCER.exec(text)) {
+      const start = match.index
+      const after = start + match[0].length
+      const parsed = matchAfterIntroducer(text, after)
+      // A raw ESC that starts nothing recognisable is still never text: drop the byte alone.
+      const end = parsed ? parsed.end : match[0] === "\x1b" ? after : -1
+      if (end < 0) continue
+      emitText(start)
+      out += `<span class="${ANSI_ESC_CLASS}">${escapeHtml(text.slice(start, end))}</span>`
+      if (parsed?.sgr !== undefined) {
+        style = applySgr(style, parsed.sgr)
+        tag = openTag(style)
+      }
+      cursor = end
+      NEXT_INTRODUCER.lastIndex = end
     }
-    // A raw ESC that starts nothing recognisable is still never text: drop the byte alone.
-    if (end < 0 && match[0] === "\x1b") end = after
-    if (end < 0) continue
-    emitText(start)
-    out += `<span class="${ANSI_ESC_CLASS}">${escapeHtml(text.slice(start, end))}</span>`
-    if (sgr !== undefined) {
-      style = applySgr(style, sgr)
+  } else {
+    BARE_SGR.lastIndex = 0
+    for (let match = BARE_SGR.exec(text); match; match = BARE_SGR.exec(text)) {
+      const start = match.index
+      const end = start + match[0].length
+      const params = match[1]
+      const hasOpenStyle = tag !== ""
+      if (!isValidBareSgr(params, hasOpenStyle)) continue
+      // When no style is open, leave bracketed tokens like `[2m]` or `[2m ago]` literal; when a style
+      // IS open, `[[32mPASS[0m]` still needs `[0m` before `]` to close it.
+      if (!hasOpenStyle && (text[end] === "]" || (/^\d+$/.test(params) && /^ [^\n[\]]*\]/.test(text.slice(end))))) {
+        continue
+      }
+      emitText(start)
+      out += `<span class="${ANSI_ESC_CLASS}">${escapeHtml(text.slice(start, end))}</span>`
+      style = applySgr(style, params)
       tag = openTag(style)
+      cursor = end
+      BARE_SGR.lastIndex = end
     }
-    cursor = end
-    NEXT_INTRODUCER.lastIndex = end
   }
   emitText(text.length)
   return out

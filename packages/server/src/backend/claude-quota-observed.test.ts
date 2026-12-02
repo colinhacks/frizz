@@ -134,3 +134,13 @@ test("observed quota: a damaged record reads as no record, and recording never t
   resetObservedClaudeQuotaThrottle()
   assert.equal(await recordObservedClaudeQuota(CAPTURED, { cacheDir: join(observedQuotaPath(cacheDir, configDir), "nested"), configDir, now: T0 }), false)
 }))
+
+// The file is shared by every Frizz process on the machine, older builds included.
+test("observed quota: a window an older build wrote as 'Fable wk' reads as 'Weekly (Fable)'", () => withDir(async (cacheDir) => {
+  await writeFile(observedQuotaPath(cacheDir, "/cfg"), JSON.stringify({
+    at: T0,
+    windows: [{ key: "weekly-fable", label: "Fable wk", usedPercent: 21, at: T0 }],
+  }))
+  const read = await readObservedClaudeQuota(cacheDir, "/cfg", T0 + MIN)
+  assert.equal(read?.windows[0]?.label, "Weekly (Fable)")
+}))

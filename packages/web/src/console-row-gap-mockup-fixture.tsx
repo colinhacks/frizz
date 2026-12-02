@@ -64,7 +64,7 @@ const thread = (id: string, title: string, over: Record<string, unknown>) => ({ 
 const QUEUED = { runtime: "turn-idle", needsYou: true, lastAssistantAt: ago(14), lastActivityAt: ago(14) }
 
 const ROWS: { project: ProjectCard; t: ThreadView; restedAge?: boolean }[] = [
-  { project: FRIZZ, t: thread("q1", "Console pins for the By status view", { ...QUEUED, consolePinnedAt: ago(60) }) },
+  { project: FRIZZ, t: thread("q1", "Console pins for the By status view", { ...QUEUED, pinnedAt: ago(60) }) },
   { project: PULLFROG, t: thread("q2", "Rotate the preview client secret", { ...QUEUED, lastAssistantAt: ago(42) }), restedAge: true },
   { project: ZOD, t: thread("q3", "Triage the discriminated-union regression reported against 4.2, with a title long enough to wrap", { ...QUEUED, lastAssistantAt: ago(95) }), restedAge: true },
   { project: FRIZZ, t: thread("q4", "Audit the quota read path", { runtime: "exited", crashed: true, needsYou: true, lastAssistantAt: ago(130) }), restedAge: true },
@@ -148,7 +148,7 @@ function Column({ trim, rows, children }: { trim: number; rows: typeof ROWS; chi
     <div className="flex flex-col">
       {children}
       {rows.map(({ project, t, restedAge }) => (
-        <ThreadRow key={t.id} t={t} restedAge={restedAge} shelf="console" leading={<RowSquare project={project} trim={trim} />} />
+        <ThreadRow key={t.id} t={t} restedAge={restedAge} leading={<RowSquare project={project} trim={trim} />} />
       ))}
     </div>
   )

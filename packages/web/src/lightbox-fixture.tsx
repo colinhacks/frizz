@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useLayoutEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import "./styles.css"
@@ -33,7 +33,13 @@ import { RegisteredAnsweringContext, type RegisteredAnswering } from "./componen
 // A window listener counts the keys that reach the PAGE. The real page unwinds its drawers — and leaves
 // the fullscreen page — on an Escape that gets that far (DrawerStack), so the viewer must keep its own.
 declare global {
-  interface Window { __pageKeys?: string[]; __chips?: number[]; __sheetPicks?: number[] }
+  interface Window {
+    __pageKeys?: string[]
+    __chips?: number[]
+    __sheetPicks?: number[]
+    __remountGalleries?: () => void
+    __galleryHeightsAtMount?: number[]
+  }
 }
 window.__pageKeys = []
 window.__chips = []
@@ -141,18 +147,33 @@ function AnswerSheet() {
   )
 }
 
+// The transcript's galleries, which `window.__remountGalleries()` unmounts and mounts again the way the
+// virtualizer does to a message scrolled out of range and back. The heights it records are read in this
+// component's layout effect, which runs after the galleries' own and before the renders those schedule:
+// the moment ChatView's measuring pass reads a remounted row, so it is the height the virtualizer is told.
+function Messages() {
+  const [epoch, setEpoch] = useState(0)
+  useLayoutEffect(() => {
+    window.__remountGalleries = () => setEpoch((e) => e + 1)
+  }, [])
+  useLayoutEffect(() => {
+    window.__galleryHeightsAtMount = [...document.querySelectorAll("[data-fixture-message] [data-lightbox-gallery]")].map((el) => el.getBoundingClientRect().height)
+  }, [epoch])
+  return messages.map((md, m) => (
+    <section key={`${epoch}:${m}`} data-fixture-message={m} className="mb-8 flex flex-col gap-3 text-[13px]">
+      {splitProseAttachments(md).map((part, i) =>
+        part.kind === "lightbox" ? <LightboxGallery key={i} entries={part.entries} />
+        : part.kind === "md" ? <div key={i} className="md-body" dangerouslySetInnerHTML={{ __html: mdToHtml(part.text) }} />
+        : null,
+      )}
+    </section>
+  ))
+}
+
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={new QueryClient()}>
     <main className="mx-auto max-w-[700px] p-8">
-      {messages.map((md, m) => (
-        <section key={m} data-fixture-message={m} className="mb-8 flex flex-col gap-3 text-[13px]">
-          {splitProseAttachments(md).map((part, i) =>
-            part.kind === "lightbox" ? <LightboxGallery key={i} entries={part.entries} />
-            : part.kind === "md" ? <div key={i} className="md-body" dangerouslySetInnerHTML={{ __html: mdToHtml(part.text) }} />
-            : null,
-          )}
-        </section>
-      ))}
+      <Messages />
       {/* One transcript message's loose pictures: `data-frizz-msg` is the root ChatView stamps on it. */}
       <section data-fixture-loose data-frizz-msg="loose" className="mb-8 flex flex-col gap-3 text-[13px]">
         <div className="md-body" dangerouslySetInnerHTML={{ __html: mdToHtml(`The page now:\n\n![The settings page](${shot("settings-1200x800.png")})`) }} />

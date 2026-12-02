@@ -38,18 +38,18 @@ When the maintainer says "cut a patch" or "cut a release", this is the whole job
 Browser QA is for the changes where a browser is what actually settles the question, not for every diff
 that happens to touch a `.tsx` file. Judge the change in front of you.
 
-**Drive it in Chrome, and carry the evidence in your handoff** (inspected before/after screenshots,
-placed directly under the verdict line as `FRIZZ.md` § The final write-up lays out; the console/page-error
-check, the optical-review result, explicit browser-cleanup confirmation) when the change is: a new or
-restructured surface, layout or interaction flow; anything judged OPTICALLY — spacing, alignment, color,
-truncation, a glyph beside text; behavior you cannot predict from the code alone (live state, timing,
-streaming, restart/recovery, a seam between processes); a fix no test pins where the bug actually lives;
-or anything large, cross-cutting, or that you are unsure of.
+**Drive it in Chrome, and put the before/after pairs in your handoff** (directly under the verdict line,
+with captions of a few words, as `FRIZZ.md` § The final write-up lays out; the console/page-error check,
+the optical pass and closing your browser are still yours to do, and earn a line only when one fails) when
+the change is: a new or restructured surface, layout or interaction flow; anything judged OPTICALLY —
+spacing, alignment, color, truncation, a glyph beside text; behavior you cannot predict from the code
+alone (live state, timing, streaming, restart/recovery, a seam between processes); a fix no test pins
+where the bug actually lives; or anything large, cross-cutting, or that you are unsure of.
 
 **Skip it for the small and the certain** — a targeted fix in code you have read, pinned by a test at the
 right level, with a blast radius you can name; docs, comments, types, provably mechanical edits; and
-anything with no browser surface at all (prove that in its own real runtime). Then say plainly in the
-handoff what you verified and how, so the maintainer can weigh the call. Confidence is earned, never
+anything with no browser surface at all (prove that in its own real runtime). Then say in one line of the
+handoff what you verified, so the maintainer can weigh the call. Confidence is earned, never
 asserted: "it should work" is not confidence, a green unit test over a stubbed seam is not either, and
 you never describe something as driven or verified when it was not.
 
@@ -71,7 +71,7 @@ stack rules:
 
 Every change you land needs to be VERIFIED, and the verification has to be proportionate to the change.
 The question is always the same one: what would actually make me confident this works? Answer it
-honestly, do that thing, and say in the handoff what you did.
+honestly, do that thing, and say in a line of the handoff what you did.
 
 **Scale it.** A feature, a new surface, a seam between processes, anything whose runtime behavior you
 cannot predict from the code — exercise the real thing in the real runtime and observe the real outcome;
@@ -101,8 +101,8 @@ booting it is tedious. The failure mode runs in both directions and only judgmen
   rigorous ADVERSARIAL self-review: attack your own assumptions, enumerate every way the change could
   fail in the real runtime, and trace the full path yourself end to end. Then dispatch a fresh-context
   reviewer to do the same against your diff.
-- Never present an isolated or proxy check as if it were end-to-end. In your handoff, state plainly
-  what you actually exercised and what you could NOT, and why. "It should work" is not "it works" —
+- Never present an isolated or proxy check as if it were end-to-end. In your handoff, say in a line
+  what you could NOT exercise. "It should work" is not "it works" —
   do not claim a thing is verified or done when you have only verified a stand-in for it.
 
 # Agents never touch the maintainer's real Chrome
@@ -176,7 +176,7 @@ Anything drawn over the page — a menu, a popover, a sheet, a modal, a toast �
 On the maintainer's Frizz board, public- and user-facing copy goes through the dedicated **Copywriter** thread (pinned on the `frizz` board; slug `copywriter-you-are-the-dedicated-copywriter`, or find it with `frizzctl threads --find copywriter`). Instead of drafting public copy from scratch in a feature, review, or release thread, steer Copywriter with a description of what needs to be written, evaluate the draft it sends back for technical accuracy, and then post, land, or hand it to the maintainer yourself.
 
 - **Surfaces Copywriter drafts:** GitHub comments (issue/PR replies, review replies, closing comments, release comments, tracking issues), release notes, blog posts, tweets and social posts, public docs (`README.md`, `docs/`, `site/`), marketing copy, and non-trivial user-facing UI copy where tone or framing matters. Code comments, commit messages, internal plans, scratch notes, and routine short UI labels stay in the originating thread.
-- **What to put in the brief:** the surface and audience, whether it goes out in Colin's voice (`colin-voice`) or neutral project/docs prose (`prose-writing`), the goal and any constraints, exact verified facts/links/commits, and the verbatim post or comment being answered when replying to a person. If the maintainer wrote a draft himself, pass it verbatim and mark it as his.
+- **What to put in the brief:** the surface and audience, whether it goes out in Colin's voice (`colin-voice`) or neutral project/docs prose (`copywriting`), the goal and any constraints, exact verified facts/links/commits, and the verbatim post or comment being answered when replying to a person. If the maintainer wrote a draft himself, pass it verbatim and mark it as his.
 - **Round-trip:** send one self-contained `frizzctl steer copywriter-you-are-the-dedicated-copywriter --message-file - <<'EOF' … EOF` message, continue independent work (or park quietly on a `frizzctl timer`), review the returned draft against the code and facts, and steer back if anything needs revision.
 
 # Copy capitalization: sentence case, never title case
@@ -303,7 +303,9 @@ JavaScript and TypeScript files with `nub <file>`, package scripts with `nub run
 CLIs with `nubx <tool>`, tests with `nub run test` (one file: `nub run test <file>`), and installs
 with `nub install`. A bare `nub --test` runs whatever node's default patterns match instead of the
 suite's globs, and skips the suite's completeness guard. Nub transpiles TypeScript but does not
-typecheck it, so keep `tsc --noEmit` and project typecheck gates separate.
+typecheck it, so type-check with `nub run typecheck`, which runs TypeScript 7 (the root's
+`typescript7`) by path, cold every time. The root's `typescript` stays on 5.x only for the guard tests
+that import its JS API, so never run a bare `tsc`: the root's is 7 under pnpm and 5.9 under nub.
 
 # Agent completion invariant
 
@@ -314,4 +316,8 @@ then reconcile obsolete or conflicting results after it returns. Mid-turn interr
 partially applied edits, tests, and owned processes behind, making the resulting repository state
 unsound. Isolate or restart only the affected unstable service; never stop a writer to stabilize it.
 If an agent appears hung or continuing would be dangerous, use the interactive question path to ask the
-user. The sole exception is an explicit user instruction that names the interruption.
+user. These rules protect a writer. Stop an agent at once when the user asks in any words ("kill them",
+"stop the agents", "are you going to kill your sub-agents?"), or when its work is called off and it has
+only read and reasoned so far: it leaves nothing half-applied, and winding it down politely only spends
+tokens on unwanted work (maintainer 2026-12-01). One that may have edited files or started processes is
+still stopped when the user says so; then check what it left behind and report it.

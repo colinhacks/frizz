@@ -63,7 +63,7 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
         height: box.getBoundingClientRect().height,
       }
     }, CHIP)
-    assert.deepEqual(place, { rowLeads: true, rowHasChip: false, inBox: true, onFirstLine: true, onTextEdge: true, indentClearsChip: true, chevrons: 0, height: 129 })
+    assert.deepEqual(place, { rowLeads: true, rowHasChip: false, inBox: true, onFirstLine: true, onTextEdge: true, indentClearsChip: true, chevrons: 1, height: 129 })
 
     const shown = () => page.$eval(CHIP, (el) => el.getAttribute("data-console-project-chip")!)
     const start = await shown()

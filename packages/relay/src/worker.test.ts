@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { generateClaimIdentity, exportClaimPublicKey, parseFrame, relayHandshakeInput, serializeFrame, encodeBody } from "@frizz/shared"
 import { Board, boardNameFor, handshakeAccepted, ownerPubkeyFor, visitorResponseInit, type RelayEnv } from "./worker.ts"
-import { ISSUED_HEADER, OWNER_HEADER } from "./visitor-headers.ts"
+import { CLAIMED_AT_HEADER, ISSUED_HEADER, OWNER_HEADER } from "./visitor-headers.ts"
 
 const NOW = 1_800_000_000_000
 
@@ -390,4 +390,62 @@ for (const method of ["GET", "HEAD"]) {
     assert.equal(forwarded.get("sec-fetch-site"), "cross-site")
   })
 }
+
+test("a stale KV claim epoch cannot kick a newer board (4003) or re-attach the old key", async () => {
+  const { board, connect } = liveBoard()
+  // New owner K_new connects at claimedAt = 2000.
+  await board.fetch(new Request("https://ada.frizz.sh/_relay/connect?h=x", {
+    headers: { upgrade: "WebSocket", [OWNER_HEADER]: "key-new", [CLAIMED_AT_HEADER]: "2000", [ISSUED_HEADER]: "100" },
+  }))
+  // Stale PoP caching K_old (claimedAt = 1000) sends a visitor request — must get 503 and NOT kick key-new.
+  const staleVisit = await board.fetch(new Request("https://ada.frizz.sh/", {
+    headers: { [OWNER_HEADER]: "key-old", [CLAIMED_AT_HEADER]: "1000" },
+  }))
+  assert.equal(staleVisit.status, 503)
+  // Stale PoP lets K_old try to connect — must be refused 401.
+  const staleConnect = await board.fetch(new Request("https://ada.frizz.sh/_relay/connect?h=x", {
+    headers: { upgrade: "websocket", [OWNER_HEADER]: "key-old", [CLAIMED_AT_HEADER]: "1000", [ISSUED_HEADER]: "200" },
+  }))
+  assert.equal(staleConnect.status, 401)
+  // New owner is still connected and answers cleanly.
+  assert.ok(connect)
+})
+
+test("worker rejects Sec-Fetch-Dest: serviceworker and oversized chunked bodies before calling the DO", async () => {
+  const workerDefault = (await import("./worker.ts")).default
+  let doCalled = false
+  const env = {
+    FRIZZ_ZONE: "frizz.sh",
+    CLAIMS: { get: async () => JSON.stringify({ pubkey: "KEY", claimedAt: 1000 }) },
+    BOARD: {
+      idFromName: () => "id",
+      get: () => ({ fetch: async () => { doCalled = true; return new Response("ok") } }),
+    },
+  } as unknown as RelayEnv
+
+  const swRes = await workerDefault.fetch(new Request("https://ada.frizz.sh/sw.js", {
+    headers: { "sec-fetch-dest": "serviceworker" },
+  }), env)
+  assert.equal(swRes.status, 403)
+  assert.equal(swRes.headers.get("x-content-type-options"), "nosniff")
+  assert.equal(doCalled, false)
+
+  // Chunked body exceeding 700 KiB without content-length must be refused 413 in the stateless Worker.
+  const bigChunk = new Uint8Array(800 * 1024)
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(bigChunk)
+      controller.close()
+    },
+  })
+  const bigRes = await workerDefault.fetch(new Request("https://ada.frizz.sh/_frizz/rpc/dispatch", {
+    method: "POST",
+    body: stream,
+    // @ts-expect-error duplex required by Node undici Request for ReadableStream body
+    duplex: "half",
+  }), env)
+  assert.equal(bigRes.status, 413)
+  assert.equal(bigRes.headers.get("x-content-type-options"), "nosniff")
+  assert.equal(doCalled, false)
+})
 

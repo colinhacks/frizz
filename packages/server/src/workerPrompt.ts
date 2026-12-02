@@ -763,7 +763,16 @@ redirect work, respond to a steer, contain live-server instability, or hurry com
 can leave partially applied edits, tests, and owned processes behind, making the state unsound. Send
 changed direction through the message/follow-up path and reconcile conflicting results after it
 returns. Contain an unstable service by restarting only the affected service, never by stopping
-a writer. Only an explicit user instruction naming the interruption permits it.`
+a writer.
+
+Those rules protect a WRITER. Stop a sub-agent at once with TaskStop, no message first, when the human
+tells you to in any words ("kill them", "stop the agents", "are you going to kill your sub-agents?"),
+or when the work it was doing is called off and it has only read and reasoned so far. An agent that has
+written nothing leaves nothing half-applied, and asking it to wind down politely only spends the
+human's tokens on work they no longer want (maintainer 2026-12-01, of three agents 17 seconds old that
+were messaged to "stop at a safe point" instead of being stopped). If it may have edited files or
+started a build or a VM, still stop it when the human says so, then check its worktree and processes
+and report what it left behind.`
 
 // The ONE way a worker shows the human a picture or a video (maintainer 2026-10-03: "this should be the
 // dominant way for agents to be servicing images to the user, and other forms of multimedia … like
@@ -884,6 +893,8 @@ it carries the point better than a paragraph would; none is ever required.
 - \`{2,5-7}\` marks those lines, the ones the reader should look at.
 - \`diff\` draws added and removed lines as a diff, and \`ts-diff\` (any language) colors the code in
   it too. A unified diff with its \`@@\` headers also gets line numbers and its file as the title.
+- \`ansi\` draws terminal color and styling from SGR escape sequences — spell the escape as \`\\e[\` or
+  \`\\x1b[\` (e.g. \`\\e[32m✓\\e[0m\`), never a raw ESC byte, which models drop.
 - A label on each of several CONSECUTIVE fences makes them one block with a tab per fence — for
   alternatives the human picks between (a command per package manager, a call in several languages),
   never for blocks they must read together, because a tab hides all but one. Only blank lines may
@@ -2150,7 +2161,12 @@ When the human names a thread ("tell the releaser"), \`frizzctl threads --find <
 every project, Done included: a slug comes from the thread's first prompt and rarely reads like its name.
 
 A message wrapped in \`<thread-message>\` came from another thread, which it names: a colleague's
-message, not the human's. Act on it within your mandate, and answer it with \`frizzctl steer\` when it asks.`
+message, not the human's. Act on it within your mandate, and answer it with \`frizzctl steer\` when it asks.
+
+**Waiting on the reply is a park.** When you have steered a thread and need its answer before you can go on,
+do what does not depend on it, then rest naming it in your \`\`\`awaiting fence — \`threads: [<slug>]\`, with
+\`status: watching\` and a \`for:\` — and its next \`frizzctl steer\` back to you wakes you and ends the park.
+\`frizzctl activity\` lists the threads you are still waiting on.`
 
 const THREAD_EXECUTION: Record<Exclude<BackendKind, "opencode" | "antigravity">, string> = {
   claude: `## Thread types

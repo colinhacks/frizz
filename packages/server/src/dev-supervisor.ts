@@ -194,6 +194,8 @@ export interface DevSupervisorOptions {
   updateStabilizeMs?: number
   /** Cheap CACHED "is a newer artifact actually available" read; see RestartSupervisorProxy. */
   updateAvailable?: () => boolean
+  /** A fresh "is there anything to install" asked before an update is accepted; see RestartSupervisorProxy. */
+  alreadyCurrent?: () => Promise<string | undefined>
   /** The active application-server version, or frizz-dev's build commit; see RestartSupervisorProxy. */
   version?: string | (() => string | undefined)
   /** Stable launcher package version, exposed only as a diagnostic beside the server version. */
@@ -217,6 +219,10 @@ export interface DevSupervisorOptions {
   rejectedUpdate?: () => string | undefined
   /** A newer launcher version the registry has, if the launcher saw one; see RestartSupervisorProxy. */
   launcherUpdate?: () => string | undefined
+  /** Look for a newer version now; see RestartSupervisorProxy. */
+  checkForUpdate?: () => Promise<void>
+  /** When the launcher last finished looking; see RestartSupervisorProxy. */
+  updateCheckedAt?: () => number | undefined
   /**
    * Replace the durable owner after a successful immutable update.  This is deliberately separate
    * from a child recycle: a promoted artifact also contains the CLI/supervisor implementation.
@@ -228,6 +234,13 @@ export interface DevSupervisorOptions {
   watchSubscribe?: (root: string, callback: SubscribeCallback, options: WatchOptions) => Promise<AsyncSubscription>
   /** Test seam. Production uses process.execve so the launcher keeps its pid, cwd and stdio. */
   reexec?: (request: { executable: string; argv: string[]; env: Record<string, string> }) => void
+  /**
+   * The command line a launcher-source edit reloads this process with, argv[0] included. Defaults to
+   * this process's own, which suits an entry that takes no options. The frizz-dev launcher passes its
+   * own: the reload is an internal launch, which must name its port, and `frizz-dev --dev` is usually
+   * started without one.
+   */
+  reloadArgv?: string[]
   log?: (line: string) => void
   error?: (line: string) => void
   /** Lifecycle beats for the foreground launcher's terminal. See SupervisorActivity. */
@@ -609,6 +622,7 @@ class Supervisor implements DevSupervisor {
   private readonly childArgs: string[]
   private readonly watchSubscribe: NonNullable<DevSupervisorOptions["watchSubscribe"]>
   private readonly reexec: DevSupervisorOptions["reexec"]
+  private readonly reloadArgv: string[]
   private readonly supervisorLock: string | null
   private readonly statusPublisherToken = randomUUID()
   private readonly processGeneration = currentProcessGeneration()
@@ -698,6 +712,7 @@ class Supervisor implements DevSupervisor {
     this.reexec = opts.reexec ?? (process.platform !== "win32" && typeof process.execve === "function"
       ? (request) => process.execve!(request.executable, request.argv, request.env)
       : undefined)
+    this.reloadArgv = opts.reloadArgv ?? process.argv
     if (opts.stateDir && resolve(opts.stateDir) !== opts.launchTarget.stateDir) {
       throw new Error("dev supervisor state directory does not match its owned project")
     }
@@ -739,11 +754,14 @@ class Supervisor implements DevSupervisor {
       restart: () => this.restartFromBrowser(),
       updateRestart: this.updateRestart ? () => this.updateFromBrowser() : undefined,
       updateAvailable: opts.updateAvailable,
+      alreadyCurrent: opts.alreadyCurrent,
       version: opts.version,
       launcherVersion: opts.launcherVersion,
       updateVersion: opts.updateVersion,
       rejectedUpdate: opts.rejectedUpdate,
       launcherUpdate: opts.launcherUpdate,
+      checkForUpdate: opts.checkForUpdate,
+      updateCheckedAt: opts.updateCheckedAt,
       dev: opts.dev,
       prepareProgress: opts.updateProgress !== undefined,
       status: () => {
@@ -1690,7 +1708,7 @@ class Supervisor implements DevSupervisor {
     // the tokenized owner remains authoritative while the new executable validates and republishes.
     this.writeStatus("restarting", "launcher validated; reloading parent in place", null)
     try {
-      this.reexec({ executable: process.execPath, argv: process.argv, env: devReexecEnv(this.parentEnv) })
+      this.reexec({ executable: process.execPath, argv: this.reloadArgv, env: devReexecEnv(this.parentEnv) })
     } catch (error) {
       this.errorLine(`[frizz] dev launcher re-exec failed: ${error instanceof Error ? error.message : error}`)
     }
@@ -1698,6 +1716,9 @@ class Supervisor implements DevSupervisor {
     // shutdown path; otherwise this live but watcherless PID would strand the project indefinitely.
     this.removeStatus()
     this.errorLine("[frizz] dev launcher re-exec returned unexpectedly; restart Frizz once")
+    // close() returns early once `closed` is set above, so the public port is released here: a caller
+    // that outlives this stop request would otherwise keep it bound.
+    await this.publicProxy.close().catch(() => {})
     this.resolveStopRequested()
   }
 

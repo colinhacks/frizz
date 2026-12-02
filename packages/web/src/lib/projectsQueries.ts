@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { rpc } from "../api/rpc.ts"
+import { keepProjectCards } from "./projectCardKept.ts"
 import { pruneProjectIcons } from "./projectIconSeen.ts"
 
 // THE MACHINE'S PROJECT LIST AND ITS RAIL COUNTS, read through these two hooks and nothing else.
@@ -20,6 +21,8 @@ async function readProjectsList() {
   // The pictures kept on this device follow the list: a project that is gone, or wears another icon,
   // takes its bytes with it (lib/projectIconSeen.ts).
   pruneProjectIcons(projects)
+  // And the cards themselves, so a reload names its project before this answers (lib/projectCardKept.ts).
+  keepProjectCards(projects)
   return projects
 }
 

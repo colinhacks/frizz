@@ -1,6 +1,8 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { ChevronLeft } from "lucide-react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
+import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
 
 // THE PHONE'S BOTTOM SHEET, on Radix Dialog rather than a hand-rolled fixed div, for one reason that
@@ -70,7 +72,7 @@ export function MobileBottomSheet({
           }}
           // Close THIS layer and stop there: the thread under it must not also unwind on one keystroke.
           onEscapeKeyDown={handleDialogEscape}
-          className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel pb-[calc(14px+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
+          className={`fixed inset-x-0 bottom-0 ${Z_MODAL} flex max-h-[86%] flex-col overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel [--sheet-gap:14px] pb-[calc(var(--sheet-gap)+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_-10px_var(--sheet-shadow)] outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
             shown ? "translate-y-0" : "translate-y-full"
           } ${className}`}
         >
@@ -81,5 +83,74 @@ export function MobileBottomSheet({
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
+  )
+}
+
+/** A sheet's pinned row of buttons, riding the software keyboard: a spacer under the buttons, sized to the
+ *  strip the keyboard covers (lib/keyboardInset), lifts them above it while one of the sheet's own text
+ *  fields has focus. The sheet is pinned to the layout viewport's bottom, which the keyboard does not move.
+ *  The answer sheet's footer and the comment sheet's (TranscriptComments) are both this one.
+ *  The spacer also carries the sheet's own bottom gap (`--sheet-gap`): the inset lifts the buttons' edge
+ *  exactly to the keyboard's top, and the sheet's padding stays under the keyboard, so without it the
+ *  buttons sat flush on the keys (2026-12-01). The safe area stays under the keyboard, where it belongs. */
+export function SheetKeyboardFooter({ children, dataAttr }: { children: ReactNode; dataAttr?: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // MEASURED ONLY WHILE ONE OF THE SHEET'S OWN FIELDS HAS FOCUS — the only time a keyboard can be up
+  // over it. Measuring from mount read the sheet mid-slide: it enters at translate-y-full, so its
+  // footer's bottom sat a whole sheet below the visible band and the "inset" came back as the sheet's
+  // own height, which padded the footer with a sheet of empty space.
+  const [typing, setTyping] = useState(false)
+  useEffect(() => {
+    let frame = 0
+    const check = () => {
+      cancelAnimationFrame(frame)
+      // focusout fires before the next element takes focus; read activeElement once it has settled.
+      frame = requestAnimationFrame(() => {
+        const el = document.activeElement
+        // An <input> too: a secret step's box is a password field.
+        setTyping((el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) && ref.current?.parentElement?.contains(el) === true)
+      })
+    }
+    check()
+    document.addEventListener("focusin", check)
+    document.addEventListener("focusout", check)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener("focusin", check)
+      document.removeEventListener("focusout", check)
+    }
+  }, [])
+  const inset = useKeyboardInset(ref, typing)
+  const dataProps = dataAttr ? { [dataAttr]: "" } : {}
+  return (
+    <div ref={ref} {...dataProps} className="shrink-0">
+      <div className="flex items-center gap-2.5 px-[18px] pt-3.5">{children}</div>
+      {inset > 0 && <div aria-hidden style={{ height: `calc(${inset}px + var(--sheet-gap, 0px))` }} />}
+    </div>
+  )
+}
+
+// The phone sheets' buttons (the answer sheet's and the comment sheet's): 46px tall, a 44px target with
+// air, at the sheet's 15.5px type.
+export const SHEET_BUTTON = "flex h-[46px] shrink-0 items-center justify-center rounded-[12px] text-[15.5px] font-semibold outline-none"
+export const SHEET_BUTTON_QUIET = "px-[18px] text-muted active:bg-hover focus-visible:bg-hover"
+export const SHEET_BUTTON_SOLID = "bg-fg text-bg active:opacity-90"
+
+/**
+ * A sheet's page past its first: ‹ back to the page before, then what the page is — its name (the thread's
+ * ⋯ sheet: Snooze, Goal, Rename…), or the project it acts on (a project's Rename and Remove, whose header
+ * names the folder they act on). Every sheet that pages heads its later pages with this, so the way back is
+ * the same on all of them and no page needs a Back or Cancel button of its own. Escape, the scrim and the
+ * phone's own Back still close the whole sheet.
+ */
+export function SheetPageTitle({ children, back, count }: { children: ReactNode; back: () => void; count?: number }) {
+  return (
+    <div className="flex items-center gap-0.5 pb-1 pl-[6px] pr-[18px]">
+      <button type="button" aria-label="Back" data-sheet-back="" onClick={back} className="flex size-11 shrink-0 items-center justify-center rounded-full text-fg/85 outline-none active:bg-hover focus-visible:bg-hover">
+        <ChevronLeft size={21} />
+      </button>
+      <div data-sheet-title="" className="min-w-0 flex-1 truncate text-[16px] font-semibold leading-[22px]">{children}</div>
+      {count !== undefined && <span className="shrink-0 text-[12.5px] text-muted">{count}</span>}
+    </div>
   )
 }

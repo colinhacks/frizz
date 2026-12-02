@@ -1,7 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
+import { AlarmClock, Check, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
 import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
@@ -32,9 +32,10 @@ import { profileGridDisplayParts } from "../lib/profileGrid.ts"
 import { antigravityProfileGroup, antigravitySelection } from "../lib/antigravityProfile.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { useAntigravityModels } from "../hooks/useAntigravityModels.ts"
-import { contextLine, displayUrl, effortWord, isLoopbackUrl } from "../lib/mobileThread.ts"
+import { contextLine, displayUrl, isLoopbackUrl } from "../lib/mobileThread.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
-import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
+import { focusInTap } from "../lib/focusInTap.ts"
+import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter, SheetPageTitle } from "./MobileBottomSheet.tsx"
 import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
@@ -82,6 +83,10 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
   const thread = threadBySlug(snap.board as BoardSnapshot | null, slug)
   const [view, setView] = useState<ThreadActionsView>(initialView)
   const dismiss = useBackDismiss(onClose)
+  // Rename's field is drawn and focused inside the tap on its row, so a phone raises the keyboard for it
+  // (lib/focusInTap.ts). A frame later, it took a second tap on the field.
+  const renameField = useRef<HTMLInputElement>(null)
+  const startRename = () => focusInTap(() => renameField.current, { commit: () => setView("rename"), select: true })
   // A thread that leaves the board while its sheet is up (archived elsewhere, another tab) has nothing
   // left to act on.
   useEffect(() => {
@@ -90,9 +95,15 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
   const title = useShownTitle(thread)
   if (!thread) return null
   return (
-    <MobileBottomSheet title={`Thread actions: ${title}`} onRequestClose={() => dismiss()} dataAttr="data-thread-actions-sheet" scrollKey={view}>
+    <MobileBottomSheet
+      title={`Thread actions: ${title}`}
+      onRequestClose={() => dismiss()}
+      dataAttr="data-thread-actions-sheet"
+      scrollKey={view}
+      footer={view === "rename" ? <RenameSave /> : undefined}
+    >
       {view === "actions" ? (
-        <ActionsList thread={thread} title={title} setView={setView} dismiss={dismiss} onArchived={onArchived} />
+        <ActionsList thread={thread} title={title} setView={setView} startRename={startRename} dismiss={dismiss} onArchived={onArchived} />
       ) : view === "snooze" ? (
         <SnoozeView thread={thread} back={() => setView("actions")} custom={() => setView("snooze-custom")} dismiss={dismiss} />
       ) : view === "snooze-custom" ? (
@@ -104,7 +115,7 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
       ) : view === "files" ? (
         <FilesView thread={thread} back={initialView === "files" ? undefined : () => setView("actions")} dismiss={dismiss} />
       ) : (
-        <RenameView thread={thread} back={() => setView("actions")} dismiss={dismiss} />
+        <RenameView thread={thread} field={renameField} back={() => setView("actions")} dismiss={dismiss} />
       )}
     </MobileBottomSheet>
   )
@@ -112,10 +123,11 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
 
 // ── the list ──────────────────────────────────────────────────────────────────────────────────────
 
-function ActionsList({ thread, title, setView, dismiss, onArchived }: {
+function ActionsList({ thread, title, setView, startRename, dismiss, onArchived }: {
   thread: ThreadView
   title: string
   setView: (view: ThreadActionsView) => void
+  startRename: () => void
   dismiss: (then?: () => void) => void
   onArchived?: () => void
 }) {
@@ -192,22 +204,21 @@ function ActionsList({ thread, title, setView, dismiss, onArchived }: {
         />
       )}
       <div className="my-1 h-px bg-border" />
-      {/* The project board's shelf, the one the phone's Pinned tab draws, on the Console too: the desktop
-          Console's own "By status" shelf (setThreadConsolePinned) is a desktop arrangement the phone does
-          not show. The row moves at once (lib/optimisticPin), so the sheet closes onto the list it went to. */}
+      {/* One pin per thread, shared across project boards, All projects and the phone. The row moves at once
+          (lib/optimisticPin), so the sheet closes onto the list it went to. */}
       {pinnable && (
         <ActionRow
           data={pinned ? "unpin" : "pin"}
           icon={pinned ? <PinOff size={19} /> : <Pin size={19} />}
           label={pinned ? "Unpin" : "Pin"}
           onClick={() => dismiss(() => {
-            setPinned(thread, "board", !pinned)
+            setPinned(thread, !pinned)
               .then(() => showToast(pinned ? "Unpinned" : "Pinned"))
               .catch((error: unknown) => showToast(`${pinned ? "Unpin" : "Pin"} failed: ${String(error instanceof Error ? error.message : error).slice(0, 80)}`))
           })}
         />
       )}
-      {owned && <ActionRow data="rename" icon={<Pencil size={19} />} label="Rename" onClick={() => setView("rename")} />}
+      {owned && <ActionRow data="rename" icon={<Pencil size={19} />} label="Rename" onClick={startRename} />}
       <ActionRow data="copy-link" icon={<Copy size={19} />} label="Copy link" onClick={copyLink} />
       {retry && (
         <ActionRow data="retry" icon={<RotateCcw size={19} />} label="Retry" onClick={() => dismiss(() => void retrySession(queryClient, thread.id))} />
@@ -255,7 +266,7 @@ function SnoozeView({ thread, back, custom, dismiss }: { thread: ThreadView; bac
   }
   return (
     <div data-thread-actions-snooze>
-      <SubTitle back={back}>Snooze</SubTitle>
+      <SheetPageTitle back={back}>Snooze</SheetPageTitle>
       {snoozedUntil && <p className="px-[18px] pb-2 text-[13px] text-muted">Snoozed until {formatSnoozeWake(snoozedUntil).replace(/^(Today|Tomorrow)/, (d) => d.toLowerCase())}</p>}
       {SNOOZE_PRESETS.map((preset) => (
         <ActionRow
@@ -295,7 +306,7 @@ function CustomSnoozeView({ thread, back, dismiss }: { thread: ThreadView; back:
   }
   return (
     <form data-thread-actions-snooze-custom className="flex flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
-      <SubTitle back={back}>Custom snooze</SubTitle>
+      <SheetPageTitle back={back}>Custom snooze</SheetPageTitle>
       <div className="flex flex-col gap-2 px-[18px]">
         <label htmlFor={timeId} className="text-[13px] font-medium text-muted">Wake at this local time</label>
         {/* 16px: iOS zooms the page into any field set smaller. */}
@@ -345,7 +356,7 @@ function CustomSnoozeView({ thread, back, dismiss }: { thread: ThreadView; back:
 function GoalView({ thread, back }: { thread: ThreadView; back: () => void }) {
   return (
     <div data-thread-actions-goal>
-      <SubTitle back={back}>Goal</SubTitle>
+      <SheetPageTitle back={back}>Goal</SheetPageTitle>
       {/* The panel is drawn at the desktop popover's 11–12px scale; the phone reads at 13–16. The fields go
           to 16px because iOS zooms the whole page into any field set smaller. */}
       <div className="px-[18px] text-[13.5px] leading-relaxed text-fg [&_input]:!text-[16px] [&_textarea]:!min-h-[6rem] [&_textarea]:!text-[16px] [&_textarea]:!leading-[22px]">
@@ -365,7 +376,7 @@ function GoalView({ thread, back }: { thread: ThreadView; back: () => void }) {
 function TodosSheetView({ thread, back }: { thread: ThreadView; back: () => void }) {
   return (
     <div data-thread-actions-todos>
-      <SubTitle back={back} count={(thread.humanTodos ?? []).filter((todo) => !todo.done).length}>To-do</SubTitle>
+      <SheetPageTitle back={back} count={(thread.humanTodos ?? []).filter((todo) => !todo.done).length}>To-do</SheetPageTitle>
       <div className="px-[18px] pb-3 text-[14px] leading-[21px]"><HumanTodoList thread={thread} sends /></div>
     </div>
   )
@@ -376,7 +387,7 @@ function FilesView({ thread, back, dismiss }: { thread: ThreadView; back?: () =>
   return (
     <div data-thread-actions-files>
       {back ? (
-        <SubTitle back={back} count={links.length}>Files and links</SubTitle>
+        <SheetPageTitle back={back} count={links.length}>Files and links</SheetPageTitle>
       ) : (
         <SheetTitle count={links.length}>Files and links</SheetTitle>
       )}
@@ -435,20 +446,37 @@ function displayPath(path: string, projectDir: string | undefined): string {
 // offers it on hover — a phone has no hover, so here it is a row.
 //
 // Save closes the sheet at once, onto a row and header already wearing the new name (lib/pendingRename),
-// as Enter closes the header's editor: the old name put back is how a refusal shows, with its toast.
-function RenameView({ thread, back, dismiss }: { thread: ThreadView; back: () => void; dismiss: (then?: () => void) => void }) {
+// as Enter closes the header's editor: the old name put back is how a refusal shows, with its toast. The
+// field opens focused, keyboard up (startRename above), so Save rides the keyboard in the sheet's footer.
+const RENAME_FORM = "thread-actions-rename"
+
+function RenameSave() {
+  return (
+    <SheetKeyboardFooter>
+      <button
+        type="submit"
+        form={RENAME_FORM}
+        // A press that blurred the field first would drop the keyboard, and the button with it, from
+        // under the finger before the tap lands.
+        onPointerDown={(event) => event.preventDefault()}
+        className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} flex-1`}
+      >
+        Save
+      </button>
+    </SheetKeyboardFooter>
+  )
+}
+
+function RenameView({ thread, field, back, dismiss }: {
+  thread: ThreadView
+  field: RefObject<HTMLInputElement | null>
+  back: () => void
+  dismiss: (then?: () => void) => void
+}) {
   const shown = useShownTitle(thread)
   const [draft, setDraft] = useState(() => manualThreadTitleSeed(shown, thread.id))
-  const input = useRef<HTMLInputElement>(null)
   const aiRename = useMutation({ mutationFn: () => rpc.aiRenameThread({ slug: thread.id }) })
   const ai = aiRenameAvailability(thread)
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      input.current?.focus()
-      input.current?.select()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [])
   const commit = () => {
     const title = threadTitleToCommit(draft, shown)
     if (!title) return back()
@@ -462,11 +490,11 @@ function RenameView({ thread, back, dismiss }: { thread: ThreadView; back: () =>
     )
   }
   return (
-    <form data-thread-actions-rename onSubmit={(event) => { event.preventDefault(); commit() }}>
-      <SubTitle back={back}>Rename</SubTitle>
-      <div className="flex flex-col gap-3 px-[18px]">
+    <form id={RENAME_FORM} data-thread-actions-rename onSubmit={(event) => { event.preventDefault(); commit() }}>
+      <SheetPageTitle back={back}>Rename</SheetPageTitle>
+      <div className="px-[18px]">
         <input
-          ref={input}
+          ref={field}
           aria-label="Thread title"
           value={draft}
           maxLength={THREAD_TITLE_MAX_LENGTH}
@@ -475,12 +503,6 @@ function RenameView({ thread, back, dismiss }: { thread: ThreadView; back: () =>
           data-claims-escape
           className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-[16px] text-fg outline-none focus:border-border-strong"
         />
-        <button
-          type="submit"
-          className="flex h-[46px] items-center justify-center rounded-xl bg-fg text-[15.5px] font-semibold text-bg outline-none"
-        >
-          Save
-        </button>
       </div>
       {ai.show && (
         <>
@@ -506,7 +528,7 @@ function RenameView({ thread, back, dismiss }: { thread: ThreadView; back: () =>
 
 // ── shared pieces ─────────────────────────────────────────────────────────────────────────────────
 
-/** `Opus 5 · high` — the composer chip's reading, in running text. Reads the composer's own cached
+/** `Opus 5 · High` — the composer chip's reading, in running text. Reads the composer's own cached
  *  profile query, so it names the same edition the chip does (a running thread's actual model, via
  *  `runningModelLabel`, not whatever its family resolves to now). */
 export function useModelEffortLabel(thread: ThreadView | undefined): string | null {
@@ -532,7 +554,8 @@ export function useModelEffortLabel(thread: ThreadView | undefined): string | nu
     : [{ id: thread.backend ?? "claude", label: "", options: profiles.data?.options ?? [] }]
   const parts = profileGridDisplayParts(groups, antigravity ? antigravitySelection(model, effort) : { model, effort }, "", thread.runningModelLabel)
   const name = [parts.name, parts.edition].filter(Boolean).join(" ")
-  return [name || null, effortWord(parts.effort)].filter(Boolean).join(" · ") || null
+  // `parts.effort` is already the effort's label ("High"), the word the model chip prints.
+  return [name || null, parts.effort].filter(Boolean).join(" · ") || null
 }
 
 // Rows are the mockup's `.act`: 50px tall (a 44px target with air), an 18px inset, a 19px muted icon in
@@ -578,14 +601,3 @@ function SheetTitle({ children, count }: { children: ReactNode; count?: number }
   )
 }
 
-function SubTitle({ children, back, count }: { children: ReactNode; back: () => void; count?: number }) {
-  return (
-    <div className="flex items-center gap-0.5 pb-1 pl-[6px] pr-[18px]">
-      <button type="button" aria-label="Back" onClick={back} className="flex size-11 shrink-0 items-center justify-center rounded-full text-fg/85 outline-none active:bg-hover focus-visible:bg-hover">
-        <ChevronLeft size={21} />
-      </button>
-      <span data-thread-actions-title className="min-w-0 flex-1 truncate text-[16px] font-semibold leading-[22px]">{children}</span>
-      {count !== undefined && <span className="shrink-0 text-[12.5px] text-muted">{count}</span>}
-    </div>
-  )
-}

@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto"
-import { awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, limitModelSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
+import { awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
-import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
+import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadQuestionRow } from "./storage.ts"
 import type { CommandRunResult, CommandWatchService, MonitorEvent, MonitorProcess } from "./command-watch.ts"
 import type { Tailer } from "./tailer.ts"
@@ -14,7 +14,7 @@ import type { ProviderError, ThreadMessageSender, ThreadView } from "@frizz/shar
 import { limitFaultResetKey, limitPauseIsStale, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
-import { childrenByParent, liveChildThreads } from "./child-threads.ts"
+import { awaitedThreads, childrenByParent, liveChildThreads, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
 import { answersInFlight, answersReceivedAt, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer } from "./board.ts"
@@ -1192,12 +1192,8 @@ function concurrencyGate(limit: number): <T>(fn: () => Promise<T>) => Promise<T>
 const SIGNOFF_FENCE_PREFIX = "signoff"
 const SIGNOFF_HINT_KEY = "signoff:rest"
 const SIGNOFF_NUDGE_MAX = 2
-/** SOURCE 12's cap on CORRECTIVE bumps (nameless / retired / dead). Three, not two: there are three
- *  distinct corrections and a worker may legitimately need to be told about more than one. `expired` is
- *  uncounted — re-parking on still-running work is unlimited by explicit decision (2026-08-15).
- *  The count comes back for an honoured park, a ```question fence that registers, and a message the
- *  human types (evalParkBumpRelease). */
-const PARK_BUMP_MAX = 3
+// PARK_BUMP_MAX and parkCapSpent live in awaiting.ts since 2026-12-01: the board reads them too, to keep a
+// refused quiet park out of the queue while a correction is still owed (refusedParkInCorrection).
 /** How long SOURCE 12 leaves a park alone after a shell or a sub-agent it names FINISHED under that
  *  rest. The runtime hands the worker its own completion notice, and Frizz adds a shell's wake, so the
  *  worker is already on its way back; this is how long that notice gets to start a turn before Frizz
@@ -1251,7 +1247,8 @@ function prsWaitOnThisSideMessage(park: AwaitingPark, github: GithubStatusBook):
     return `- \`prs: [${i.value}]\` — opened by the signed-in GitHub account; ${left}`
   })
   return [
-    `${PARK_CORRECTION_NAMES_LEAD}only pull requests that wait on this side, so it is not a park and your thread is in the human's queue.`,
+    // Only a quiet park is refused for this (evalParkIntegrity reads idle PRs for no other), so it is held.
+    `${PARK_CORRECTION_NAMES_LEAD}${parkQueueClause(true, "only pull requests that wait on this side, so it is not a park")}`,
     "",
     ...lines,
     "",
@@ -1261,27 +1258,19 @@ function prsWaitOnThisSideMessage(park: AwaitingPark, github: GithubStatusBook):
   ].join("\n")
 }
 
+/** What a correction to a `working`/`watching` park says about where the thread is. The board keeps such a
+ *  rest out of the queue while the correction is owed (awaiting.refusedParkInCorrection), so "your thread
+ *  is in the queue" stopped being true on 2026-12-01; a fence with any other answer still queues. */
+const PARK_HELD_LINE = "Your thread is out of the human's queue while Frizz corrects this, but only for a few minutes and three rests in a row, so fix the fence now."
+function parkQueueClause(quiet: boolean, refusal: string): string {
+  return quiet ? `${refusal}. ${PARK_HELD_LINE}` : `${refusal}, and your thread is in the human's queue.`
+}
+
 function parkFenceId(cause: string, spokeAt: string): string {
   return `${PARK_FENCE_PREFIX}:${cause}:${spokeAt}`
 }
 function isParkFenceId(fenceId: string): boolean {
   return fenceId.startsWith(`${PARK_FENCE_PREFIX}:`)
-}
-/**
- * Is this thread's corrective allowance spent, as far as a correction for `restedAt` is concerned?
- *
- * ONE REST SPENDS ONE BUMP (2026-10-13). Every counted correction anchors its count on the REST it
- * corrects (storage countParkBump is a no-op for an anchor it has already counted), so a rest with two
- * things wrong costs what a rest with one does. Until then each correction counted for itself: a broken
- * ```question fence beside an ```awaiting fence naming a dead shell drew SOURCE 14's correction and
- * SOURCE 12's, spent two of the three bumps, and a second such rest silenced the thread.
- *
- * The rest that took the LAST bump is therefore not spent for its own second correction: the count says
- * three rests were corrected, and this is still the third. A rest draws at most one correction per cause
- * (the delivery id), so that is bounded by the handful of causes there are.
- */
-function parkCapSpent(row: Pick<SessionRow, "park_bumps" | "park_bump_anchor">, restedAt: string): boolean {
-  return (row.park_bumps ?? 0) >= PARK_BUMP_MAX && row.park_bump_anchor !== restedAt
 }
 /** The rest instant a correction was minted for. Sliced past the SECOND colon, never `split(":")[2]` —
  *  the value is an ISO instant and carries colons of its own. */
@@ -1464,6 +1453,13 @@ export interface SchedulerDeps {
   // limit message's own text can't say (every weekly limit, since its clock carries no date). Absent
   // in tests that exercise the text path; a read that throws is treated as indeterminate.
   readQuota?: () => Promise<QuotaSnapshot>
+  // The operator's account helper (account-helper.ts), when one is configured: the switch to another
+  // account it made after a fault, and the background request for one. Absent in tests that do not
+  // exercise it, and on a machine with no helper, where every limit waits out its window as before.
+  accountHandover?: {
+    switchedSince(backend: "claude" | "codex", fault: LimitFault): { atMs: number } | undefined
+    requestHandover(backend: "claude" | "codex", fault: LimitFault): boolean
+  }
   codexTurnLiveness?: (slug: string, sessionId: string) => { bridgeTurn: boolean; providerError?: ProviderError } | undefined
   fetchPr?: (ref: PrRef) => Promise<PrStatus | undefined>
   // Tests may keep injecting the historical bare array/undefined result. Production uses the
@@ -2159,6 +2155,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
   }
 
+  // Each thread a switch resumed, keyed to that switch. A switch answers a later fault on the wall it
+  // left, but only once per thread: a thread it already resumed is on the new account, so a second fault
+  // there is that account's own wall (two accounts that reset at the same minute), and asks again.
+  const resumedBySwitch = new Map<string, number>()
+
   async function evalLimits(nowMs: number): Promise<void> {
     const candidates = limitCandidates(nowMs)
     if (candidates.length === 0) return
@@ -2178,23 +2179,52 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const fenceId = limitFenceId(c.fault)
       const deliveryId = wakeDeliveryId(c.slug, c.sessionId, fenceId)
       if (outbox.get(deliveryId)) continue // this interruption already has its one wake
+      // THE ACCOUNT HELPER COMES FIRST. A switch made after this thread hit its wall answers that wall:
+      // the wall belonged to the account the helper left, and the resume forks a fresh process
+      // (needsFreshProcessForLimit), which signs in as whichever account is active now. Read before
+      // limitRecovered, whose headroom trigger would otherwise see the NEW account's room and resume
+      // the thread under a "has reset" line that is not true. A fault AFTER the switch on the wall it left
+      // is answered too: that process was still signed in as the old account when it hit the wall.
+      //
+      // Only a thread Frizz may restart can move: the switch reaches a fresh process and nothing else, the
+      // same fail-closed reading modelFallbackFor makes. Such a thread neither asks nor is answered.
+      const movable = deps.accountHandover !== undefined && !mayHaveLiveBackgroundWork(deps.tailer.get(c.slug))
+      const answering = movable ? deps.accountHandover?.switchedSince(c.backend, c.fault) : undefined
+      const switched = answering && resumedBySwitch.get(c.slug) !== answering.atMs ? answering : undefined
       // A model-scoped cap the thread can simply step down from needs no recovery at all — the account
       // is not out of capacity, this model is. Everything else waits for its window.
-      const fallback = modelFallbackFor(c)
-      // The awaited live request may have STARTED after this tick's original clock sample. Compare
-      // its freshness against the current clock, or valid post-tick evidence reads as future data.
-      if (!fallback && limitRecovered(c, quota, now()) !== true) continue
+      const fallback = switched ? undefined : modelFallbackFor(c)
+      if (!switched) {
+        // Still walled off: ask the helper for another account. For a capped model that comes BEFORE the
+        // step-down, since a handover keeps the thread on the model it chose; while the answer is coming
+        // the thread is held and the next tick reads it. With no helper configured nothing is asked, and
+        // both paths are exactly what they were without one.
+        if (fallback) {
+          if (movable && deps.accountHandover?.requestHandover(c.backend, c.fault)) continue
+        } else if (limitRecovered(c, quota, now()) !== true) {
+          // (limitRecovered compares against the current clock: the awaited live request may have
+          // STARTED after this tick's original clock sample, and valid post-tick evidence must not read
+          // as future data.)
+          if (movable) deps.accountHandover?.requestHandover(c.backend, c.fault)
+          continue
+        }
+      }
       // Persist the new pair BEFORE the wake is enqueued: the delivery forks `claude` from this row, so
       // a wake that raced ahead of the write would restart the thread on the model that just capped.
       if (fallback) deps.storage.setProfile(c.slug, fallback.model, fallback.effort)
+      if (switched) resumedBySwitch.set(c.slug, switched.atMs)
       const item = outbox.enqueue({
         id: deliveryId,
         slug: c.slug,
         sessionId: c.sessionId,
         fenceId,
-        hintKey: fallback ? `${LIMIT_HINT_PREFIX}model-switch` : `${LIMIT_HINT_PREFIX}${c.fault.window}`,
-        message: fallback ? limitModelSwitchSteer(fallback.capped, fallback.label) : limitResumeSteer(c.fault.window),
-        reason: fallback
+        hintKey: switched ? `${LIMIT_HINT_PREFIX}account-switch` : fallback ? `${LIMIT_HINT_PREFIX}model-switch` : `${LIMIT_HINT_PREFIX}${c.fault.window}`,
+        message: switched
+          ? limitAccountSwitchSteer(c.fault.window)
+          : fallback ? limitModelSwitchSteer(fallback.capped, fallback.label) : limitResumeSteer(c.fault.window),
+        reason: switched
+          ? `${c.fault.window} limit — the account helper switched accounts (interrupted ${c.fault.at})`
+          : fallback
           ? `${fallback.capped} limit — restarting on ${fallback.label} (interrupted ${c.fault.at})`
           : c.backend === "codex" ? `Codex capacity recovered (interrupted ${c.fault.at})`
           : `${c.fault.window} usage limit reset (interrupted ${c.fault.at})`,
@@ -2934,7 +2964,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // (needsInputParkHolds). A `needs_input` handoff naming its own green PR is exactly the rest this
         // asks for, and a fence with no answer is judged by rules that never see the PR readings.
         awaitingNeedsInput(tele.lastFence.hints) === false ? idlePrsOf(github, Date.parse(spokeAt)) : undefined,
-        liveChildThreads(children.get(row.slug) ?? [], (slug) => deps.tailer.get(slug)),
+        // CHILD THREADS, and the threads it steered and has not heard back from (awaitedThreads).
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => deps.tailer.get(slug)), deps.storage.listThreadSteers(row.slug), nowMs),
         registeredRunWatchesOf(deps.storage, row.slug),
       )
       // A command watch's settled rows, by id: one that PASSED has already woken the thread, the way a
@@ -3047,6 +3078,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // it does not give the allowance back either: a worker that keeps leaving the line out would
       // otherwise reset its own cap on every rest.
       const unanswered = needsInputRequired(row.spawned_at) && awaitingNeedsInput(tele.lastFence.hints) === null
+      // The worker said this rest is not for the human, so the board holds it out of the queue while a
+      // correction is owed (awaiting.refusedParkInCorrection), and every message below says that instead.
+      const quiet = awaitingNeedsInput(tele.lastFence.hints) === false
+      // NO `for:` IS A REFUSAL TOO, and it was a silent one until 2026-12-01: the park cannot run out, so
+      // Frizz cannot honour it (parkIsHonoured), and the comment that skipped it below said the sign-off
+      // nudge would teach it, which reads only rests with no fence at all. Every item live, nothing wrong
+      // but the duration: say just that.
+      // Only on a QUIET park: one that answers `needs_input` (or nothing) queues the thread for the human
+      // anyway, and correcting it would wake the worker and spend a bump for nothing.
+      const noFor = quiet && park.forMs === null && !parkOnHuman(park) && !onParent && !onQuestion && park.items.length > 0
       // NOT ON A REST WHOSE ```question FENCE FAILED (2026-10-13). That fence's correction (SOURCE 14) counts
       // against this same cap, and evalQuestionFences runs first in the tick — so a broken question fence
       // written beside a valid park was counted and then handed straight back here, and a worker that kept
@@ -3085,6 +3126,35 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // told about that first — adding `status:` would not make it a park, and a worker waiting on
         // nothing should end in ```done or a question, not be taught one more line of a fence it should
         // not be writing. Counted against PARK_BUMP_MAX like every other correction, keyed on the rest.
+        // `deadAll`, not `dead`: an item whose own wake is on its way (a finished shell's notice, a settled
+        // watch's report) is not "live", and saying so beside that wake is the double voice the grace exists
+        // to stop.
+        if (noFor && deadAll.length === 0) {
+          if (parkCapSpent(row, spokeAt) || signOffFaultRests.get(row.slug) === spokeAt) continue
+          const fenceId = parkFenceId("no-for", spokeAt)
+          const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+          if (outbox.get(deliveryId)) continue
+          const item = outbox.enqueue({
+            id: deliveryId,
+            slug: row.slug,
+            sessionId: row.session_id,
+            fenceId,
+            hintKey: fenceId,
+            message: [
+              `${PARK_CORRECTION_NAMES_LEAD}${parkQueueClause(quiet, "no `for:` that frizz can read, so it is not a park")}`,
+              "",
+              "Everything it names is live. Add `for:` with a DURATION (`30s`, `15m`, `2h`, `3d`), never an instant,",
+              "and re-send the same fence.",
+              "",
+              wakeTimeHeader(nowMs, spokeAt),
+            ].join("\n"),
+            reason: "awaiting park has no for:",
+          }, nowMs).delivery
+          deps.storage.countParkBump(row.slug, spokeAt)
+          log(`waker: queued ${row.slug} — ${item.reason}`)
+          checkpoint("after-enqueue", item)
+          continue
+        }
         if (!unanswered || parkCapSpent(row, spokeAt)) continue
         const fenceId = parkFenceId("needs-input", spokeAt)
         const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
@@ -3122,9 +3192,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         checkpoint("after-enqueue", item)
         continue
       }
-      // No `for:` at all is a MALFORMED fence rather than a wrong one, and the sign-off nudge teaches the
-      // whole grammar in one message — a better teacher than a correction aimed at one line.
-      if (park.forMs === null && !nameless) continue
+      // No `for:` beside a dead name, on a QUIET park, is corrected for the name, with the duration as one
+      // more line of the status below (2026-12-01): the board holds that rest out of the queue while it is
+      // corrected. Any other answer queues the thread for the human, and is left as it always was.
+      if (park.forMs === null && !nameless && !quiet) continue
 
       // FINISHED IS NOT THE SAME AS MISSING, and conflating them is what drove the worst churn observed.
       // `read-the-file-read-up` wrote 284 awaiting fences: it parked on a build, the build FINISHED, and
@@ -3209,15 +3280,18 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           : i.kind === "command"
           ? "NOT REGISTERED — register it with `frizzctl monitor add` first, then name the id it gives you here"
           : i.kind === "thread"
-          ? (children.get(row.slug)?.some((c) => c.slug === i.value)
+          ? (children.get(row.slug)?.some((c) => c.slug === threadFenceKey(i.value))
             ? "ALREADY REPORTED — that child's latest handoff was delivered to you; read it, and steer the child if it needs more"
-            : "NOT YOUR CHILD — name only a thread you started with `frizzctl spawn-child`, by its slug")
+            : deps.storage.listThreadSteers(row.slug).some((st) => st.to_slug === threadFenceKey(i.value) && st.replied_at !== null && !steerAwaitingReply(st, nowMs))
+            ? "ALREADY ANSWERED — its reply to your steer was delivered to you; read it, and steer it again if you need more"
+            : "NOT AWAITED — name a child you started with `frizzctl spawn-child`, or a thread you sent a `frizzctl steer` and have not heard back from, by its slug")
           : "NOT RUNNING (nothing by that name)"
         // The PLURAL key, because that is what the worker has to write. `i.kind` is the internal wire
         // kind and stayed singular through the 2026-08-24 YAML cutover; printing it raw taught a
         // spelling the parser now refuses.
         return `- \`${AWAITING_KEY_OF[i.kind]}: [${i.value}]\` — ${note}`
       })
+      if (noFor) status.push("- `for:` — missing, or not a duration: write one like `30s`, `15m`, `2h` or `3d`, never an instant")
       // A park on `steps:` that ran out is the only status line here frizz cannot read off a registry:
       // the human may have done the steps without pressing anything, so the line sends the worker to
       // check the world rather than to re-post the same steps blind.
@@ -3236,7 +3310,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           // The LEAD comes from shared so the transcript can recognise this delivery as a correction and
           // drop it (isParkCorrection) — one string, written and read in one place, never two that drift.
           `${PARK_CORRECTION_RETIRED_LEAD}${retired.length === 1 ? "a line kind" : "line kinds"} that no longer exist, so frizz ignored ${retired.length === 1 ? "it" : "them"} — the`,
-          "fence named nothing and your thread stayed in the queue.",
+          `fence named nothing.${quiet ? ` ${PARK_HELD_LINE}` : " Your thread is in the human's queue."}`,
           "",
           ...retired.map((k) => `- \`${k}:\` is GONE → ${RETIRED_AWAITING_REPLACEMENT[k]}`),
           "",
@@ -3263,8 +3337,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         ].join("\n")
         : nameless
         ? [
-          `${PARK_CORRECTION_NAMES_LEAD}nothing to wait on, so it is not a park — your thread is still`,
-          "in the queue, and nothing will wake you.",
+          `${PARK_CORRECTION_NAMES_LEAD}${parkQueueClause(quiet, "nothing to wait on, so it is not a park and nothing will wake you")}`,
           "",
           "A wait has to be something frizz can SEE. Register one, then name it:",
           "",
@@ -3292,9 +3365,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         : expired
         ? parkExpiredWakeMessage(status)
         : allFinished
-        ? parkFinishedWakeMessage(status, dead.length !== 1)
+        ? parkFinishedWakeMessage(status, dead.length !== 1, quiet)
         : [
-          `${PARK_CORRECTION_NAMES_LEAD}${dead.length === 1 ? "something that is" : "things that are"} not running, so it is not a park and your thread stayed in the queue.`,
+          `${PARK_CORRECTION_NAMES_LEAD}${parkQueueClause(quiet, `${dead.length === 1 ? "something that is" : "things that are"} not running, so it is not a park`)}`,
           "",
           ...status,
           "",
@@ -5679,7 +5752,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       let codexCapacity = true
       const row = deps.storage.getSession(item.slug)
-      if (isLimitFenceId(item.fenceId) && row?.backend === "codex") {
+      // An account switch is its own evidence of capacity: the reading this rechecks belongs to whichever
+      // account the last quota read saw, which can still be the one the helper just left.
+      if (isLimitFenceId(item.fenceId) && row?.backend === "codex" && item.hintKey !== `${LIMIT_HINT_PREFIX}account-switch`) {
         const fault = limitTelemetry(row)?.limitFault
         try {
           const recovery = fault && codexLimitRecovery(fault, (await deps.readQuota?.())?.codex, now())

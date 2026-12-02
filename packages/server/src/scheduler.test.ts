@@ -10,6 +10,7 @@ import { createGithubReviewFetcher, type GithubReviewFetchResult } from "./githu
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS } from "./wake-store.ts"
 import { applyRecord, newTailState, type Tailer, type SessionTelemetry, type FenceView, type TurnState, type BgShellView } from "./tailer.ts"
 import { GITHUB_RUN_STATUS_SETTING, readGithubRunStatusBook } from "./awaiting.ts"
+import { createAccountHelper } from "./account-helper.ts"
 
 // ---- pure helpers ----
 
@@ -1931,7 +1932,7 @@ test("limit: a MODEL-scoped pause resolves against the endpoint's scoped weekly 
   h.tele.set("m", limitTele({ window: "model", at: faultAt, model: "Fable 5" }))
 
   // Scoped window still near-full inside the same week: no wake in either trigger.
-  let scoped = { key: "weekly-fable", label: "Fable wk", usedPercent: 100, resetsAt: (faultMs + 3 * day) / 1000 }
+  let scoped = { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 100, resetsAt: (faultMs + 3 * day) / 1000 }
   const s = h.make({ readQuota: async () => ({
     claude: { status: "ok" as const, windows: [
       { key: "5h", label: "5h", usedPercent: 12, resetsAt: (h.clock.ms + 3_600_000) / 1000 },
@@ -2178,6 +2179,235 @@ test("limit: the early resume is spent ONCE per wall — bouncing off it does no
   h.clock.ms = SESSION_RESET_MS + 2 * 60_000
   await s.tick()
   assert.equal(h.resumes.length, 2, "past its stated reset the thread resumes on its own clock")
+  h.storage.close()
+})
+
+// ---- The operator's account helper: hand over to another account instead of waiting out the wall ----
+// The REAL helper state machine (account-helper.ts), with its command swapped for an in-process answer, so
+// these pin the scheduler and the helper together: the background ask, the tick that reads its outcome,
+// and every limit path that must still behave as before when the helper says no.
+
+function helperFor(h: Harness, handover: Record<string, unknown>) {
+  const asked: Record<string, unknown>[] = []
+  const helper = createAccountHelper({
+    readConfig: () => ({ command: ["accounts-helper"] }),
+    now: () => h.clock.ms,
+    log: () => {},
+    run: async (_command, request) => {
+      if (request.op === "describe") return { protocol: 1, name: "accounts-helper", providers: ["claude", "codex"], ops: ["accounts", "handover"] }
+      asked.push(request)
+      return handover
+    },
+  })
+  return { helper, asked }
+}
+const SWITCHED = { outcome: "switched", active: { id: "b", label: "b@example.com" } }
+const REFUSED = { outcome: "none", refusals: [{ id: "b", label: "b@example.com", reason: "weekly 97%" }] }
+const weeklyFault = (at: string) => ({ window: "weekly" as const, at })
+
+test("account helper: a walled-off thread asks for a handover, and resumes on the switch without a reset", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms - 1000)
+  h.storage.upsertSession(row("w"))
+  h.tele.set("w", limitTele(weeklyFault(at)))
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper, readQuota: async () => ({ claude: { status: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 100 }] }, codex: { status: "unavailable", windows: [] } }) })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the answer comes back after the tick, which never waits on the helper")
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["w"])
+  assert.match(h.resumes[0].message, /weekly usage limit that interrupted you is still closed on that account — Frizz switched to another account\. Continue/)
+  assert.equal(asked.length, 1)
+  assert.deepEqual(asked[0].reason, { kind: "limit", window: "weekly", at })
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "one wake per interruption")
+  assert.equal(asked.length, 1, "and one handover for it")
+  h.storage.close()
+})
+
+test("account helper: one switch frees every thread that hit the wall before it", async () => {
+  const h = limitHarness()
+  for (const slug of ["a", "b", "c"]) {
+    h.storage.upsertSession(row(slug))
+    h.tele.set(slug, limitTele(weeklyFault(iso(h.clock.ms - 1000))))
+  }
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["a", "b", "c"])
+  assert.equal(asked.length, 1, "three threads behind one wall ask once")
+  h.storage.close()
+})
+
+test("account helper: a thread that hits the old account's wall AFTER the switch resumes on it, and asks for nothing", async () => {
+  const h = limitHarness()
+  const wall = { window: "weekly" as const, resetClock: { hour: 16, minute: 0, timeZone: LA } }
+  h.storage.upsertSession(row("x"))
+  h.storage.upsertSession(row("y"))
+  h.tele.set("x", limitTele({ ...wall, at: iso(h.clock.ms - 1000) }))
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["x"])
+  // y's process was mid-request on the old account, so it hits that account's wall after the switch.
+  h.clock.ms += 30_000
+  h.tele.set("y", limitTele({ ...wall, at: iso(h.clock.ms - 1000) }))
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["x", "y"])
+  assert.match(h.resumes[1].message, /Frizz switched to another account/)
+  assert.equal(asked.length, 1, "the switch already answered that wall")
+  // x was resumed on the new account, so a fault of x's on the same clock is that account's own wall.
+  h.clock.ms += 30_000
+  h.tele.set("x", limitTele({ ...wall, at: iso(h.clock.ms - 1000) }))
+  await s.tick()
+  await helper.idle()
+  assert.equal(asked.length, 2, "a thread takes a switch once")
+  h.storage.close()
+})
+
+test("account helper: a capped model hands over BEFORE stepping down, and keeps the thread's model", async () => {
+  const h = limitHarness()
+  const faultAt = "2026-08-31T17:31:18.427Z"
+  h.clock.ms = Date.parse(faultAt) + 1000
+  cappedRow(h, "m", { model: "fable", effort: "high" })
+  h.tele.set("m", limitTele({ window: "model", at: faultAt, model: "Fable 5" }))
+  const { helper } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "no step-down while the helper is still answering")
+  assert.equal(h.storage.getSession("m")?.model, "fable")
+  await helper.idle()
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /model usage limit that interrupted you is still closed on that account/)
+  assert.equal(h.storage.getSession("m")?.model, "fable", "another account still has Fable, so the thread stays on it")
+  h.storage.close()
+})
+
+test("account helper: when no account can take over, a capped model steps down as it did without one", async () => {
+  const h = limitHarness()
+  const faultAt = "2026-08-31T17:31:18.427Z"
+  h.clock.ms = Date.parse(faultAt) + 1000
+  cappedRow(h, "m", { model: "fable", effort: "high" })
+  h.tele.set("m", limitTele({ window: "model", at: faultAt, model: "Fable 5" }))
+  const { helper } = helperFor(h, REFUSED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /restarted this thread on Opus/)
+  assert.equal(h.storage.getSession("m")?.model, "opus")
+  h.storage.close()
+})
+
+test("account helper: a wall whose own clock already passed resumes on the reset and asks for nothing", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("s"))
+  h.tele.set("s", limitTele(sessionFault()))
+  h.clock.ms = SESSION_RESET_MS + 61_000
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["s"])
+  assert.match(h.resumes[0].message, /session usage limit that interrupted you has reset/)
+  assert.equal(asked.length, 0, "no account is switched for a window that already rolled")
+  h.storage.close()
+})
+
+test("account helper: a refusal leaves a session pause on its own clock", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("s"))
+  h.tele.set("s", limitTele(sessionFault()))
+  const { helper, asked } = helperFor(h, REFUSED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.equal(h.resumes.length, 0)
+  h.clock.ms = SESSION_RESET_MS + 61_000
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["s"])
+  assert.match(h.resumes[0].message, /has reset/)
+  assert.equal(asked.length, 1, "the refusal held off asking again")
+  h.storage.close()
+})
+
+test("account helper: a Codex switch is delivered without the capacity recheck, which reads the old account", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms - 1000)
+  h.storage.upsertSession(row("codex", { backend: "codex", model: "gpt-6.1-sol", effort: "high" }))
+  h.storage.setBackend("codex", "codex")
+  h.tele.set("codex", { ...limitTele({ window: "unknown", at, codex: "credits" }), apiFault: true })
+  const { helper } = helperFor(h, SWITCHED)
+  // Credits read as exhausted throughout: the snapshot is the account the helper left.
+  const s = h.make({ accountHandover: helper, readQuota: async () => codexQuota(h, false) })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["codex"])
+  assert.match(h.resumes[0].message, /usage limit that interrupted you is still closed on that account/)
+  h.storage.close()
+})
+
+test("account helper: with no reset clock, a thread still on the old account that walls just after the switch is answered by it", async () => {
+  // Pullfrog on colinhacks/frizz#156: y was mid-turn when the helper moved, so its process still holds the
+  // old account's token and hits that wall AFTER the switch. Read by time alone, that is a wall on the new
+  // account, and asking again would move the operator off an account with room.
+  const h = limitHarness()
+  h.storage.upsertSession(row("x"))
+  h.storage.upsertSession(row("y"))
+  h.tele.set("x", limitTele(weeklyFault(iso(h.clock.ms - 1000))))
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["x"])
+  h.clock.ms += 30_000
+  h.tele.set("y", limitTele(weeklyFault(iso(h.clock.ms))))
+  await s.tick()
+  await helper.idle()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["x", "y"])
+  assert.match(h.resumes[1].message, /still closed on that account — Frizz switched to another account/)
+  assert.equal(asked.length, 1, "the straggler asked for nothing")
+  h.storage.close()
+})
+
+test("account helper: a thread Frizz may not restart neither asks nor moves", async () => {
+  const h = limitHarness()
+  h.storage.upsertSession(row("bg"))
+  h.tele.set("bg", { ...limitTele(weeklyFault(iso(h.clock.ms - 1000))), bgShells: [{ state: "running" } as never] })
+  const { helper, asked } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.equal(asked.length, 0, "a switch reaches only a fresh process, and this one keeps running")
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})
+
+test("account helper: with none configured, a capped model steps down on the first tick, as it does without a helper", async () => {
+  const h = limitHarness()
+  const faultAt = "2026-08-31T17:31:18.427Z"
+  h.clock.ms = Date.parse(faultAt) + 1000
+  cappedRow(h, "m", { model: "fable", effort: "high" })
+  h.tele.set("m", limitTele({ window: "model", at: faultAt, model: "Fable 5" }))
+  const helper = createAccountHelper({ readConfig: () => undefined, now: () => h.clock.ms, log: () => {} })
+  const s = h.make({ accountHandover: helper })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /restarted this thread on Opus/)
   h.storage.close()
 })
 

@@ -3,10 +3,12 @@ import { ArrowUpRight, Check, ChevronDown } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 import type { ProjectCard } from "@frizz/shared"
-import { projectHref } from "../lib/base-path.ts"
+import { hasAllProjects } from "../lib/allProjects.ts"
+import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
-import { useProjectsList } from "../lib/projectsQueries.ts"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
+import { AllProjectsFolder } from "./MobileProjectRows.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { useCurrentProject, useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
 
@@ -20,7 +22,7 @@ import { useCurrentProject, useProjectActions, type ProjectActions } from "./Pro
 // "colinhacks/frizz" over a menu that lists "frizz" would be two names for one place. Until the list
 // answers it falls back to the name the board carries.
 //
-// Its last group acts on that project — its icon, its name, deleting it (ProjectActions.tsx) — since
+// Its last group acts on that project — its icon, its name, removing it (ProjectActions.tsx) — since
 // 2026-11-30, when those left the home grid's tile menu: clicking the name of the place you are in and
 // finding what can be done to it is where Slack and Linear keep a workspace's own settings.
 //
@@ -41,7 +43,7 @@ const ROW =
   "flex h-[26px] cursor-pointer items-center gap-2 rounded px-1.5 text-[12.5px] outline-none no-underline data-[highlighted]:bg-panel-2"
 
 export function ProjectCrumb(props: Parameters<typeof CrumbMenu>[0]) {
-  // The menu's last group acts on the project in view (ProjectActions.tsx): its icon, its name, deleting it.
+  // The menu's last group acts on the project in view (ProjectActions.tsx): its icon, its name, removing it.
   // Only where one is in view (useCurrentProject) and this session may change it (useProjectActions), so
   // the hook that needs a project is behind a component that has one.
   const current = useCurrentProject()
@@ -81,6 +83,7 @@ function CrumbMenu({
   actions?: ProjectActions
 }) {
   const list = useProjectsList()
+  const counts = useProjectCounts()
   const projects = (list.data ?? []).filter((project) => !project.stale)
   const current = currentSlug ? list.data?.find((project) => project.slug === currentSlug) : undefined
   const label = current?.name ?? name
@@ -127,6 +130,20 @@ function CrumbMenu({
           // which left the rows 7px further from the right edge than the left. ConsoleProjectChip.tsx has the same.
           className={`${OPAQUE_PORTAL_SURFACE_CLASS} max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] min-w-[200px] max-w-[280px] scrollbar-none rounded-lg p-1.5 [overflow-y:auto]`}
         >
+          {/* The way to the Console from a board with no rail: the grid's All projects tile, and the rail's
+              square, as this menu's first row (ProjectRail.tsx RailAllProjects). Never checked, since the
+              Console draws no crumb. */}
+          {hasAllProjects(list.data) && (
+            <>
+              <RadixDropdown.Item asChild>
+                <Link to={CONSOLE_PATH} data-project-crumb-console="" className={`${ROW} text-fg`}>
+                  <AllProjectsFolder projects={list.data ?? []} counts={counts.data} size={16} />
+                  <span className="min-w-0 flex-1 truncate">{CONSOLE_LABEL}</span>
+                </Link>
+              </RadixDropdown.Item>
+              <RadixDropdown.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
+            </>
+          )}
           {projects.map((project) => (
             <RadixDropdown.Item key={project.id} asChild>
               <Link to={projectHref(project.slug)} data-project-crumb-option={project.slug} className={`${ROW} text-fg`}>
@@ -143,7 +160,7 @@ function CrumbMenu({
             <>
               <RadixDropdown.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
               <RadixDropdown.Item asChild>
-                <a href={`https://github.com/${githubRepo}`} target="_blank" rel="noopener" data-project-crumb-github="" className={`${ROW} text-muted data-[highlighted]:text-fg`}>
+                <a href={`https://github.com/${githubRepo}`} target="_blank" rel="noopener noreferrer" data-project-crumb-github="" className={`${ROW} text-muted data-[highlighted]:text-fg`}>
                   {/* The square's 16px column, so the repo's words start under the project names. */}
                   <span className="flex w-4 shrink-0 justify-center">
                     <ArrowUpRight aria-hidden="true" size={14} />
@@ -177,7 +194,7 @@ function ActionRow({ icon, onSelect, data, danger, children }: { icon: ReactNode
     <RadixDropdown.Item onSelect={onSelect} data-project-crumb-action={data} className={`${ROW} ${danger ? "text-danger data-[highlighted]:text-danger-soft" : "text-muted data-[highlighted]:text-fg"}`}>
       {/* Lifted 0.2px onto the label's cap band. Beside 12.5px sans, these 14px glyphs read +0.42px low
           (Pencil, Trash2, RotateCcw) and 0 (ImagePlus), dark and light, 2026-11-30: one lift puts all four
-          within 0.25px. */}
+          within 0.25px. CircleMinus, which took Trash2's place on 2026-12-01, reads the same as Pencil. */}
       <span className="flex w-4 shrink-0 -translate-y-[0.2px] justify-center">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{children}</span>
     </RadixDropdown.Item>

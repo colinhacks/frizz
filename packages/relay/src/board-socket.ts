@@ -141,6 +141,9 @@ const REPLAY_LIMIT = 3
 
 /** How many ids the relay remembers telling the board to drop, so a stream it no longer wants is cancelled once, not per chunk. */
 const CANCELLED_MEMORY = 256
+/** Per-Durable-Object concurrency ceilings matching the board-side agent, bounding unauthenticated fan-out. */
+const MAX_PENDING_REQUESTS = 256
+const MAX_NESTED_SOCKETS = 64
 
 /**
  * Methods the relay may send to the board again when the socket it went down died before an answer
@@ -423,6 +426,7 @@ export class BoardSocket {
   ): Promise<RelayedResponse> {
     if (!this.socket && !this.expectingBoard()) throw new Error("the board is not connected")
     if (this.socket && key !== this.key) throw new Error("the board's key changed")
+    if (this.pending.size + this.waiting.size >= MAX_PENDING_REQUESTS) throw new Error("too many requests in flight")
 
     return new Promise((resolve, reject) => {
       const entry: Pending = {
@@ -526,6 +530,7 @@ export class BoardSocket {
     visitor: SocketLike
   ): Promise<string | null> {
     if (!this.socket) return null
+    if (this.nested.size + this.reopening.size >= MAX_NESTED_SOCKETS) return null
     return new Promise<string | null>((resolve) => {
       const session: NestedSocket = { id: "", visitor, open: { url: input.url, headers: stripHopByHop(input.headers), key: this.key, sends: 0 } }
       session.settle = (ok) => {
@@ -629,6 +634,21 @@ export class BoardSocket {
           return
         }
         if (entry.answered) return
+        // Decode BEFORE mutating entry state: invalid base64 or malformed headers must fail the request
+        // cleanly instead of throwing after removing timers/pending and hanging `request()` forever.
+        let decodedHeaders: Array<[string, string]>
+        let decodedBody: Uint8Array | null
+        try {
+          decodedHeaders = stripHopByHop(frame.headers)
+          decodedBody = frame.body ? decodeBody(frame.body) : null
+        } catch {
+          this.pending.delete(frame.id)
+          this.clear(frame.id)
+          this.finish(entry)
+          entry.fail("the board sent a malformed answer")
+          if (!frame.end) this.cancel(frame.id)
+          return
+        }
         this.clear(frame.id)
         entry.answered = true
         this.finish(entry)
@@ -638,8 +658,8 @@ export class BoardSocket {
         else this.armIdleTimer(frame.id, entry)
         entry.settle({
           status: frame.status,
-          headers: stripHopByHop(frame.headers),
-          body: frame.body ? decodeBody(frame.body) : null,
+          headers: decodedHeaders,
+          body: decodedBody,
           end: frame.end,
         })
         return

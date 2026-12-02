@@ -14,7 +14,7 @@ import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
 import { isBrokerClaudeRow, isHeadlessRow } from "./storage.ts"
 import type { Storage, SessionRow } from "./storage.ts"
-import { discoverTranscriptDir, discoverTranscriptId, mtimeOfNonEmpty, DISCOVERY_GRACE_MS } from "./discover.ts"
+import { discoverTranscriptDir, discoverTranscriptId, headNamesOwnScratch, mtimeOfNonEmpty, readHead, DISCOVERY_GRACE_MS, HEAD_BYTES } from "./discover.ts"
 import { CLAUDE_WORKER_ENV, type AgentBackend, type FoldState, type NormalizedEvent, type NormalizedTail, type QuestionSighting } from "./backend/types.ts"
 import { parseOpencodeSubAgentLine } from "./backend/opencode-transcript.ts"
 import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
@@ -2389,7 +2389,11 @@ function parseResumeAck(text: string): ResumeAck | undefined {
   const agentId = typeof ack.resumedAgentId === "string" ? ack.resumedAgentId.trim() : ""
   if (!agentId) return undefined
   const message = typeof ack.message === "string" ? ack.message : ""
-  return { agentId, outputFile: detached(message.match(/Output:\s*(\S+)/)?.[1]?.replace(/\.$/, "")) }
+  const candidate = message.match(/Output:\s*(\S+)/)?.[1]?.replace(/\.$/, "")
+  const safeOutput = candidate && (isTaskOutputPath(candidate, agentId) || AGENT_TRANSCRIPT_PATH_RE.test(candidate))
+    ? detached(candidate)
+    : undefined
+  return { agentId, outputFile: safeOutput }
 }
 
 // Correlate a restart ack to a row frizz already holds. The runtime task id is the primary key (both
@@ -5385,6 +5389,19 @@ export function createTailer(deps: TailerDeps): Tailer {
   // session_id, touched within FOREIGN_FRESH_MS, most-recent-first, capped at FOREIGN_MAX. Registered
   // rows always win. Defensive: any fs error (dir/file) is skipped silently — discovery degrades to
   // "no foreign threads", never throws.
+  // Whether each candidate transcript is one Frizz dispatched (discover.ts headNamesOwnScratch), so its
+  // head is read once rather than every tick. A NO is remembered with the size it was read at, and asked
+  // again while the file grows and its head is not yet whole: a transcript seen before its first message
+  // landed reads as no, and an operator's live terminal grows every tick.
+  const dispatchedVerdict = new Map<string, { dispatched: boolean; size: number }>()
+  function frizzDispatched(id: string, path: string, size: number): boolean {
+    const known = dispatchedVerdict.get(id)
+    if (known && (known.dispatched || known.size >= HEAD_BYTES || known.size >= size)) return known.dispatched
+    const dispatched = headNamesOwnScratch(readHead(path), id)
+    dispatchedVerdict.set(id, { dispatched, size })
+    return dispatched
+  }
+
   function scanForeign(nowMs: number): { id: string; path: string }[] {
     let names: string[]
     try {
@@ -5400,12 +5417,19 @@ export function createTailer(deps: TailerDeps): Tailer {
       if (!id || registered.has(id)) continue // registered rows win — never also foreign
       const path = join(logDir, name)
       let mtime: number
+      let size: number
       try {
-        mtime = statSync(path).mtimeMs
+        const stat = statSync(path)
+        mtime = stat.mtimeMs
+        size = stat.size
       } catch {
         continue
       }
       if (nowMs - mtime > FOREIGN_FRESH_MS) continue // aged out of the freshness window
+      // A Frizz thread whose row is gone is still Frizz's, never the operator's terminal: deleting a
+      // project with its threads purges the rows, the transcripts stay, and adding the folder again
+      // brought every finished one back as a read-only row until 2026-12-01.
+      if (frizzDispatched(id, path, size)) continue
       found.push({ id, path, mtime })
     }
     found.sort((a, b) => b.mtime - a.mtime)

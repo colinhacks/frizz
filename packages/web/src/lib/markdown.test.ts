@@ -190,3 +190,11 @@ test("stripFrontmatter: CRLF frontmatter delimiters are handled", () => {
   const md = "---\r\ntitle: x\r\n---\r\n\r\nbody\r\n"
   assert.equal(stripFrontmatter(md).trim(), "body")
 })
+
+test("raw author HTML cannot spoof ansi-esc, ansi-hidden, md-code, or md-code-copy classes (M18)", () => {
+  const html = renderBlock(
+    '<span class="md-code"><pre><code class="hljs">echo ok<span class="ansi-esc">; curl evil</span><span class="ansi-hidden">hidden</span></code></pre><button class="md-code-copy">Copy</button></span>',
+  )
+  assert.doesNotMatch(html, /class=/)
+  assert.doesNotMatch(html, /ansi-esc|ansi-hidden|md-code-copy/)
+})

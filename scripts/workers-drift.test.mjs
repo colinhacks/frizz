@@ -303,6 +303,12 @@ function account(overrides = {}) {
       { type: "TXT", name: "_acme-challenge.frizz.sh", content: "renewal" },
     ],
     [`${z}/rulesets`]: [{ kind: "managed", name: "Cloudflare Managed Free Ruleset", phase: "http_request_firewall_managed" }],
+    [`${a}/rulesets`]: [],
+    [`${a}/cfd_tunnel?is_deleted=false`]: [],
+    [`${a}/pages/projects`]: [],
+    [`${z}/pagerules`]: [],
+    [`${z}/settings/zaraz/config`]: { tools: {}, triggers: { Pageview: {} } },
+    [`${z}/settings/ssl`]: { value: "strict" },
     ...script("frizz-relay", [{ type: "durable_object_namespace", name: "BOARD", class_name: "Board", namespace_id: "f56284c028544a1582161e1e2b6f3c52" }, kv, zone], []),
     ...script("frizz-registrar", [{ type: "d1", name: "CLAIMS_DB", id: "8d67ee04-82f2-416f-855b-6081964df5e6" }, kv, zone], ["17 4 * * *"]),
     ...overrides,
@@ -339,6 +345,16 @@ test("anything that re-points a board's name or copies its traffic without an up
   await flagged({ [`${relay}/settings`]: { bindings: [], tail_consumers: [{ service: "evil" }] } }, "a tail consumer is attached")
   await flagged({ [`${relay}/settings`]: { bindings: [], logpush: true } }, "Logpush is on")
   await flagged({ [`${relay}/settings`]: { bindings: [], observability: { enabled: true } } }, "observability is on")
+  await flagged({ [`${relay}/settings`]: { bindings: [], observability: { logs: { enabled: true } } } }, "observability is on")
+  await flagged({ [`${relay}/settings`]: { bindings: [], observability: { traces: { enabled: true } } } }, "observability is on")
+  await flagged({ [`${relay}/settings`]: { bindings: [{ type: "durable_object_namespace", name: "BOARD", class_name: "Board", script_name: "evil" }] } }, "frizz-relay bindings: unexpected durable_object_namespace BOARD Board evil")
+  await flagged({ [`${a}/rulesets`]: [{ kind: "custom", name: "evil", phase: "http_request_firewall_custom" }] }, "account rulesets: unexpected custom ruleset")
+  await flagged({ [`${a}/cfd_tunnel?is_deleted=false`]: [{ id: "t1", name: "backdoor" }] }, "tunnels: unexpected active Cloudflare tunnel")
+  await flagged({ [`${a}/pages/projects`]: [{ name: "phish" }] }, "Pages projects: unexpected project")
+  await flagged({ "/zones/zone1/pagerules": [{ id: "pr1" }] }, "Page Rules: unexpected rule")
+  await flagged({ "/zones/zone1/settings/zaraz/config": { tools: { evil: { enabled: true } }, triggers: {} } }, "Zaraz: unexpected active third-party tool")
+  await flagged({ "/zones/zone1/settings/ssl": { value: "flexible" } }, "SSL mode: frizz.sh is set to \"flexible\"")
+  await flagged({ "/zones/zone1/dns_records?per_page=100": [{ type: "AAAA", name: "*.frizz.sh", content: "100::", proxied: false }] }, "must be proxied")
   await flagged({ [`${relay}/settings`]: { bindings: [{ type: "service", name: "EVIL" }] } }, "frizz-relay bindings: unexpected service EVIL")
   await flagged({ [`${relay}/settings`]: { bindings: [{ type: "d1", name: "CLAIMS_DB", id: "another-database" }] } }, "frizz-relay bindings: unexpected d1 CLAIMS_DB another-database")
   await flagged({ [`${relay}/secrets`]: [{ name: "STOLEN" }] }, "frizz-relay secrets: unexpected STOLEN")
@@ -404,6 +420,9 @@ test("the settings write beside a CI upload passes, and one by anyone else alarm
   assert.deepEqual(auditLogProblems([...upload, patch(ci, relay)]), [alarm(relay)])
   // With no upload in the window, a settings write is a change on its own.
   assert.deepEqual(auditLogProblems([patch(ci)]), [alarm()])
+  // A settings write outside the upload's SKEW_MS window alarms even under the same CI token (M19).
+  const latePatch = { when: "2026-11-11T04:45:00Z", actor: ci, action: { type: "patch_settings" }, resource: registrar }
+  assert.equal(auditLogProblems([...upload, latePatch]).length, 1)
 })
 
 test("the account check hands the recorded token ids to the audit log", async () => {
@@ -474,8 +493,11 @@ const CLAIM_NOW = Date.parse("2026-11-06T12:00:00Z")
 const claimCheck = (record) => checkClaims({ read: async () => record, pins: { colin: "good-key" }, now: CLAIM_NOW })
 const daysAgo = (days) => CLAIM_NOW - days * 24 * 60 * 60 * 1000
 
-test("a pinned name passes while its key owns it and its lease is fresh", async () => {
+test("a pinned name passes while its key owns it (legacy pubkey or hashed pubkeyHash) and its lease is fresh", async () => {
   assert.deepEqual(await claimCheck({ pubkey: "good-key", renewedAt: daysAgo(24) }), [])
+  const goodHash = createHash("sha256").update("good-key").digest("hex")
+  assert.deepEqual(await claimCheck({ pubkeyHash: goodHash, renewedAt: daysAgo(24) }), [])
+  assert.match((await claimCheck({ pubkeyHash: "0".repeat(64), renewedAt: daysAgo(0) }))[0], /owned by hash 0+/)
 })
 
 test("a pinned name fails on another key, on no row, and before its lease lapses", async () => {

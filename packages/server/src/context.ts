@@ -24,6 +24,7 @@ import type Database from "./sqlite.ts"
 import { getSettings, setSettings, resetSettings } from "./settings.ts"
 import { getDispatchPreferences, hasSavedDispatchPreferences, setDispatchPreference } from "./dispatch-preferences.ts"
 import { readQuota } from "./quota.ts"
+import { accountHelper, onAccountSwitch, type AccountHelper } from "./account-helper.ts"
 import { refreshClaudeQuotaInBackground } from "./backend/claude-quota.ts"
 import { createBoard, resolveSessionTitle, type BoardManager } from "./board.ts"
 import { createSessionPeerResolver, type SessionPeerThread } from "./session-peer.ts"
@@ -190,6 +191,9 @@ export interface AppContext {
   // Experimental foundation for NEW bridge-owned Codex sessions only. Undefined by default; it is
   // never selected by backendFor and therefore cannot migrate or control an existing TUI session.
   codexAppServer?: CodexAppServerBridge
+  // The operator's account helper for this server's home (account-helper.ts). The quota RPC lists its
+  // accounts beside each provider's reading; absent in hand-built test contexts.
+  accountHelper?: AccountHelper
   // The generic Agent Client Protocol bridge: any ACP agent the operator has installed, one stdio child
   // per thread (backend/acp-bridge.ts, plans/acp-backend.md). Always constructed; a dispatch fails with
   // an actionable message when the chosen agent is not installed.
@@ -201,6 +205,8 @@ export interface AppContext {
   // Session-broker bridge for Claude: the detached daemon that owns every claude thread's SDK session.
   // Undefined only under the FRIZZ_CLAUDE_BROKER_BRIDGE="0" kill switch, which leaves claude no transport.
   claudeBroker?: ClaudeAgentBrokerBridge
+  /** The consumer of the broker's event stream, closed once the bridge has stopped reading (shutdownBridges). */
+  claudeRuntimeIngest?: ClaudeRuntimeIngest
   /** The prompt box's MCP menu: readings and sign-ins (mcp-status.ts). Optional so a hand-built test
    *  context need not carry one. */
   mcp?: McpService
@@ -447,12 +453,34 @@ interface PartialContextCleanup {
   subscriptions(): Promise<void>
   scheduler(): Promise<void>
   board(): Promise<void>
-  codexAppServer(): Promise<void>
-  acpBridge(): Promise<void>
-  opencodeBridge(): Promise<void>
-  antigravityBridge(): Promise<void>
-  claudeBroker(): Promise<void>
+  bridges(): Promise<void>
   storage(): Promise<void>
+}
+
+type ProjectBridges = Pick<PartialContextResources,
+  "codexAppServer" | "acpBridge" | "opencodeBridge" | "antigravityBridge" | "claudeBroker" | "claudeRuntimeIngest">
+
+/**
+ * Let go of every runtime a project holds, all at once, the way a restart needs: each bridge detaches,
+ * its agents and their turns carry on, and what was already on its way to this process is read first,
+ * for up to a second. Every teardown runs this one list: a stop, a project's deactivation and a failed
+ * startup. Until 2026-12-01 a stop and a deactivation shut down the Codex bridge alone, so the ACP,
+ * OpenCode, Antigravity and Claude bridges never ran the shutdown their restart handling was written
+ * and tested against.
+ */
+async function shutdownBridges(bridges: ProjectBridges): Promise<void> {
+  const results = await Promise.allSettled([
+    bridges.codexAppServer?.shutdown(),
+    bridges.acpBridge?.shutdown(),
+    bridges.opencodeBridge?.shutdown(),
+    bridges.antigravityBridge?.shutdown(),
+    (async () => {
+      await bridges.claudeBroker?.shutdown()
+      bridges.claudeRuntimeIngest?.close()
+    })(),
+  ])
+  const failed = results.find((result) => result.status === "rejected")
+  if (failed) throw failed.reason
 }
 
 function partialContextCleanup(resources: PartialContextResources): PartialContextCleanup {
@@ -461,11 +489,7 @@ function partialContextCleanup(resources: PartialContextResources): PartialConte
     subscriptions: createRetryableCleanup(() => resources.stopSubscriptions?.()),
     scheduler: createRetryableCleanup(async () => { await resources.scheduler?.stop() }),
     board: createRetryableCleanup(async () => { await resources.board?.stop() }),
-    codexAppServer: createRetryableCleanup(async () => { await resources.codexAppServer?.shutdown() }),
-    acpBridge: createRetryableCleanup(async () => { await resources.acpBridge?.shutdown() }),
-    opencodeBridge: createRetryableCleanup(async () => { await resources.opencodeBridge?.shutdown() }),
-    antigravityBridge: createRetryableCleanup(async () => { await resources.antigravityBridge?.shutdown() }),
-    claudeBroker: createRetryableCleanup(async () => { resources.claudeBroker?.close(); resources.claudeRuntimeIngest?.close() }),
+    bridges: createRetryableCleanup(() => shutdownBridges(resources)),
     storage: createRetryableCleanup(() => resources.storage?.close()),
   }
 }
@@ -486,14 +510,7 @@ function contextCleanupBarrier(
       { name: "context subscriptions", run: cleanup.subscriptions },
       { name: "context wake scheduler", run: cleanup.scheduler },
       { name: "context board watcher", run: cleanup.board },
-      {
-        name: "context Codex app-server bridge",
-        run: cleanup.codexAppServer,
-      },
-      {
-        name: "context Claude broker bridge",
-        run: cleanup.claudeBroker,
-      },
+      { name: "context runtime bridges", run: cleanup.bridges },
     ],
     closeStorage: cleanup.storage,
   })
@@ -595,7 +612,7 @@ export function projectContextCleanups(get: () => AppContext | undefined): {
   subscriptions: () => void
   scheduler: () => Promise<void>
   board: () => Promise<void>
-  bridge: () => Promise<void>
+  bridges: () => Promise<void>
   storage: () => void
 } {
   return {
@@ -603,7 +620,7 @@ export function projectContextCleanups(get: () => AppContext | undefined): {
     subscriptions: () => get()?.stopSubscriptions(),
     scheduler: async () => { await get()?.scheduler.stop() },
     board: async () => { await get()?.board.stop() },
-    bridge: async () => { await get()?.codexAppServer?.shutdown() },
+    bridges: async () => { const ctx = get(); if (ctx) await shutdownBridges(ctx) },
     storage: () => get()?.storage.close(),
   }
 }
@@ -1293,6 +1310,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // so consulting it per tick costs a live request only every few minutes. Read through the resolved
     // runtimes, as the quota RPC does: a bare call would start whatever `codex` is first on PATH.
     readQuota: () => readQuota({ claudeBin: opts.claudeBin, codexBin: opts.codexBin }),
+    // The operator's account helper, shared by every project so one wall asks for one handover. With
+    // none configured it answers nothing and asks nothing, and limits wait out their windows as before.
+    accountHandover: accountHelper(home),
     codexTurnLiveness: (slug, sessionId) => codexAppServer?.turnLiveness(slug, sessionId),
     // The only runtime that can answer is the broker: its daemon record is on disk while the daemon
     // lives and is unlinked when it dies (liveBrokerRecords checks the pid), so "did the process that
@@ -1409,6 +1429,8 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     },
   })
   resources.scheduler = scheduler
+  // A switch the helper made for ANY project frees this project's limited threads too, so look now.
+  contextUnsubscribers.push(onAccountSwitch(home, () => scheduler.kick()))
   opts.startup?.afterPhase?.("wake scheduler")
 
   // Reclaim the memory an IDLE broker thread holds — the `claude` CLI, the broker daemon, the frizz MCP
@@ -1466,10 +1488,12 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     storage,
     interactions: storage.interactions,
     codexAppServer,
+    accountHelper: accountHelper(home),
     acpBridge,
     opencodeBridge,
     antigravityBridge,
     claudeBroker,
+    claudeRuntimeIngest,
     mcp,
     claudeSkillsProbe,
     board,

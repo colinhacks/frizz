@@ -42,7 +42,7 @@ import { codexThreadMcpConfig, codexThreadMcpOff } from "./codex-mcp.ts"
 import { codexThreadShellConfig } from "./codex-shell-env.ts"
 import { codexProviderError } from "./codex-error.ts"
 import { CodexExecutionHealth } from "./codex-execution-health.ts"
-import { codexContextWindowConfig, type FrizzCli, type FrizzMcp } from "./types.ts"
+import { FRIZZ_CODEX_CLIENT_NAME, codexContextWindowConfig, type FrizzCli, type FrizzMcp } from "./types.ts"
 import { log as frizzLog } from "../logging.ts"
 import { isLinkTo } from "../project-registry.ts"
 import { ensureRuntime, isRuntimeDeferred } from "../runtime-deferral.ts"
@@ -198,7 +198,7 @@ const PROTOCOL_FINGERPRINT = [
 // The handshake identity. Shared with the daemon host, which performs `initialize` on our behalf and
 // serves the cached response to every later attachment — so the version gate below still reads the
 // REAL app-server userAgent, not something the daemon invented.
-export const CLIENT_INFO = Object.freeze({ name: "frizz", title: "Frizz", version: "0.0.1" })
+export const CLIENT_INFO = Object.freeze({ name: FRIZZ_CODEX_CLIENT_NAME, title: "Frizz", version: "0.0.1" })
 export const CLIENT_CAPABILITIES = Object.freeze({
   experimentalApi: true,
   requestAttestation: false,
@@ -318,6 +318,13 @@ const MAX_JSONL_BYTES = 256 * 1024
 const MAX_INBOUND_JSONL_BYTES = 8 * 1024 * 1024
 const MAX_INBOUND_RECORDS = 256
 const MAX_INBOUND_QUEUED_BYTES = MAX_INBOUND_JSONL_BYTES * 2
+// How long a closing bridge reads what its daemon had already sent (JsonlRpcConnection.detach). The
+// ACP bridge gives its connection the same second.
+const CONNECTION_DETACH_GRACE_MS = 1_000
+// What the bridge holds while it connects (JsonlRpcConnection.hold): twice the daemon's own
+// detached-queue caps, room for a full queue and what a running turn says during the handshake.
+const MAX_HELD_RECORDS = 40_000
+const MAX_HELD_BYTES = 128 * 1024 * 1024
 const MAX_OUTBOUND_REQUESTS = 128
 const MAX_STDERR_BYTES = 16 * 1024
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000
@@ -595,6 +602,11 @@ export interface CodexAppServerProcess {
   on(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): this
   on(event: "error", listener: (error: Error) => void): this
   kill(signal?: NodeJS.Signals): boolean
+  /**
+   * Let go without losing what is already on its way: stop sending, and end `stdout` once the other
+   * side has sent its last. Only an attachment to a daemon has one; see JsonlRpcConnection.detach.
+   */
+  release?(): void
 }
 
 export type CodexAppServerSpawn = (
@@ -698,6 +710,17 @@ class JsonlRpcConnection {
   private inboundQueuedBytes = 0
   private draining = false
   private readonly idleWaiters = new Set<() => void>()
+  // hold()/release(): what the app-server said before the bridge was ready to hear it.
+  private holding = false
+  private held: Array<{ message: unknown; bytes: number }> = []
+  private heldHead = 0
+  private heldBytes = 0
+  private heldLost = 0
+  private readonly heldWaiters = new Set<() => void>()
+  // detach(): set while the connection reads to the end of a stream it has stopped writing to.
+  private detaching: Promise<void> | null = null
+  private detached?: () => void
+  private detachTimer?: NodeJS.Timeout
   private readonly child: CodexAppServerProcess
   private readonly timeoutMs: number
   private readonly onRequest: (method: string, id: RpcId, params: unknown) => Promise<void>
@@ -720,9 +743,13 @@ class JsonlRpcConnection {
     this.onClosed = onClosed
     this.diagnostic = diagnostic
     child.stdout.on("data", (chunk: Buffer | string) => this.consume(chunk))
-    child.stdout.on("end", () => this.fail("protocol", new Error("Codex app-server stdout ended")))
+    child.stdout.on("end", () => {
+      // The end a detach was reading towards: close once the last line before it is dispatched.
+      if (this.detaching) void this.whenIdle().then(() => this.close())
+      else this.fail("protocol", new Error("Codex app-server stdout ended"))
+    })
     child.stdout.on("error", () => this.fail("protocol", new Error("Codex app-server stdout failed")))
-    child.stdin.on("error", () => this.fail("error", new Error("Codex app-server stdin failed")))
+    child.stdin.on("error", () => { if (!this.detaching) this.fail("error", new Error("Codex app-server stdin failed")) })
     child.stderr.on("data", (chunk: Buffer | string) => {
       const size = Buffer.byteLength(chunk)
       this.stderrBytes = Math.min(MAX_STDERR_BYTES + 1, this.stderrBytes + size)
@@ -735,12 +762,13 @@ class JsonlRpcConnection {
         this.diagnostic?.({ event: "stderr", bytes: MAX_STDERR_BYTES, truncated: true })
       }
     })
-    child.on("exit", () => this.fail("exit", new Error("Codex app-server exited")))
-    child.on("error", () => this.fail("error", new Error("Codex app-server process failed")))
+    // While detaching, the attachment closing is expected and its stream's end does the closing.
+    child.on("exit", () => { if (!this.detaching) this.fail("exit", new Error("Codex app-server exited")) })
+    child.on("error", () => { if (!this.detaching) this.fail("error", new Error("Codex app-server process failed")) })
   }
 
   async request(method: string, params: unknown, timeoutMs = this.timeoutMs): Promise<unknown> {
-    if (this.closed) throw new Error("Codex app-server connection is closed")
+    if (this.closed || this.detaching) throw new Error("Codex app-server connection is closed")
     if (this.pending.size >= MAX_OUTBOUND_REQUESTS) throw new Error("Codex app-server outbound request queue is full")
     if (!Number.isSafeInteger(this.nextId)) throw new Error("Codex app-server request id space is exhausted")
     const id = this.nextId++
@@ -779,19 +807,144 @@ class JsonlRpcConnection {
   close(): void {
     if (this.closed) return
     this.closed = true
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer)
-      pending.reject(new Error("Codex app-server connection closed"))
-    }
-    this.pending.clear()
+    this.rejectPending(new Error("Codex app-server connection closed"))
     this.inboundQueue.length = 0
     this.inboundQueuedBytes = 0
+    this.settleHeld()
+    this.settleDetach()
     this.child.kill("SIGTERM")
+  }
+
+  /**
+   * Let go of the app-server without dropping what it has already sent, then close().
+   *
+   * close() destroys the attachment, and with it whatever was still in flight to this side: on a
+   * restart, a `turn/completed` among it was lost to this server and never reached the next one. A
+   * daemon attachment is half-closed instead (CodexAppServerProcess.release): the daemon queues
+   * everything after that for the next server, and this one keeps dispatching notifications until the
+   * daemon's side ends, for at most `graceMs`. It asks nothing more and answers nothing: a request read
+   * now goes unanswered, as it did when the socket was destroyed under it. Resolves once closed and
+   * idle. A process with no release() is closed at once, as before.
+   */
+  detach(graceMs: number): Promise<void> {
+    if (this.detaching) return this.detaching
+    if (this.closed || !this.child.release) {
+      this.close()
+      return this.whenIdle()
+    }
+    this.rejectPending(new Error("Codex app-server connection closed"))
+    this.detaching = new Promise<void>((resolve) => { this.detached = resolve }).then(() => this.whenIdle())
+    this.detachTimer = setTimeout(() => this.close(), graceMs)
+    this.detachTimer.unref?.()
+    // Stopped while it was still connecting: what it held is dispatched with the rest on the way out.
+    void this.release()
+    this.child.release()
+    return this.detaching
+  }
+
+  private settleDetach(): void {
+    clearTimeout(this.detachTimer)
+    this.detached?.()
+    this.detached = undefined
+  }
+
+  private rejectPending(error: Error): void {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(error)
+    }
+    this.pending.clear()
   }
 
   whenIdle(): Promise<void> {
     if (!this.draining) return Promise.resolve()
     return new Promise<void>((resolve) => this.idleWaiters.add(resolve))
+  }
+
+  /**
+   * Keep the app-server's notifications and requests back until release(). Responses still pass, so
+   * the handshake that hold() waits on can run. Called before the first line arrives.
+   *
+   * A daemon that queued messages while no server was attached writes them straight after its hello,
+   * ahead of the reply to our `initialize`. Dispatched there, they met a bridge that had negotiated no
+   * connection epoch and rebound no thread, so every epoch-guarded write they made matched nothing. A
+   * `turn/completed` queued across a restart left `current_turn_id` set on the rejoin that kept the
+   * binding, and the thread then refused every follow-up as already running.
+   */
+  hold(): void {
+    this.holding = true
+  }
+
+  /** How many held messages were dropped for want of room (see holdMessage). */
+  lostWhileHeld(): number {
+    return this.heldLost
+  }
+
+  private holdMessage(entry: { message: unknown; bytes: number }): void {
+    if (this.heldLost === 0 && this.held.length < MAX_HELD_RECORDS && this.heldBytes + entry.bytes <= MAX_HELD_BYTES) {
+      this.held.push(entry)
+      this.heldBytes += entry.bytes
+      return
+    }
+    // Past the budget the stream already has a hole in it, so nothing more is kept: everything held is
+    // dropped and counted, and connect() treats the rejoin as one that lost events. Failing the
+    // connection here instead would refork a daemon whose turns are still running.
+    this.heldLost += this.held.length + 1
+    this.held = []
+    this.heldBytes = 0
+  }
+
+  /**
+   * Dispatch everything that arrived while held, in arrival order and ahead of anything newer.
+   * Resolves once it has all been dispatched, or the connection has closed.
+   */
+  release(): Promise<void> {
+    if (!this.holding) return Promise.resolve()
+    this.holding = false
+    // What is still waiting in the inbound queue arrived after everything held, and before release.
+    for (const entry of this.inboundQueue) this.held.push(entry)
+    this.heldBytes += this.inboundQueuedBytes
+    this.inboundQueue.length = 0
+    this.inboundQueuedBytes = 0
+    if (this.closed || this.heldHead === this.held.length) {
+      this.settleHeld()
+      return Promise.resolve()
+    }
+    const dispatched = new Promise<void>((resolve) => this.heldWaiters.add(resolve))
+    if (!this.draining) {
+      this.draining = true
+      queueMicrotask(() => void this.drain())
+    }
+    return dispatched
+  }
+
+  private settleHeld(): void {
+    this.held = []
+    this.heldHead = 0
+    this.heldBytes = 0
+    for (const resolve of this.heldWaiters) resolve()
+    this.heldWaiters.clear()
+  }
+
+  private pendingInbound(): boolean {
+    return this.inboundQueue.length > 0 || (!this.holding && this.heldHead < this.held.length)
+  }
+
+  /** The next message to dispatch: what release() let go of first, then the inbound queue. */
+  private nextInbound(): { message: unknown; bytes: number } | undefined {
+    if (this.closed) return undefined
+    if (!this.holding && this.held.length > 0) {
+      if (this.heldHead < this.held.length) {
+        const next = this.held[this.heldHead++]!
+        this.heldBytes -= next.bytes
+        return next
+      }
+      // The last held message has been dispatched: release() has nothing left to wait for.
+      this.settleHeld()
+    }
+    const next = this.inboundQueue.shift()
+    if (next) this.inboundQueuedBytes -= next.bytes
+    return next
   }
 
   private consume(chunk: Buffer | string): void {
@@ -830,6 +983,12 @@ class JsonlRpcConnection {
           && CLIENT_CAPABILITIES.optOutNotificationMethods.includes(envelope.method)) continue
       }
       const bytes = Buffer.byteLength(line, "utf8")
+      // Held messages wait in their own budget: a daemon's replay is far more than the inbound queue
+      // admits between two dispatches, and it arrives exactly while the bridge holds.
+      if (this.holding && carriesMethod(message)) {
+        this.holdMessage({ message, bytes })
+        continue
+      }
       if (
         this.inboundQueue.length >= MAX_INBOUND_RECORDS ||
         this.inboundQueuedBytes + bytes > MAX_INBOUND_QUEUED_BYTES
@@ -849,9 +1008,8 @@ class JsonlRpcConnection {
   private async drain(): Promise<void> {
     try {
       while (!this.closed) {
-        const next = this.inboundQueue.shift()
+        const next = this.nextInbound()
         if (!next) return
-        this.inboundQueuedBytes -= next.bytes
         await this.dispatch(next.message)
       }
     } catch {
@@ -861,7 +1019,7 @@ class JsonlRpcConnection {
       if (this.closed) {
         this.inboundQueue.length = 0
         this.inboundQueuedBytes = 0
-      } else if (this.inboundQueue.length > 0) {
+      } else if (this.pendingInbound()) {
         this.draining = true
         queueMicrotask(() => void this.drain())
       }
@@ -908,6 +1066,7 @@ class JsonlRpcConnection {
       return
     }
     if ("id" in message) {
+      if (this.detaching) return
       const parsedId = RpcIdSchema.safeParse(message.id)
       if (!parsedId.success) {
         this.fail("protocol", new Error("Codex app-server request id is invalid"))
@@ -931,7 +1090,7 @@ class JsonlRpcConnection {
   }
 
   private write(value: unknown): Promise<void> {
-    if (this.closed) return Promise.reject(new Error("Codex app-server connection is closed"))
+    if (this.closed || this.detaching) return Promise.reject(new Error("Codex app-server connection is closed"))
     let line: string
     try {
       line = `${JSON.stringify(value)}\n`
@@ -951,16 +1110,21 @@ class JsonlRpcConnection {
     // Every caller supplies a fixed local error, never provider text or the failed payload.
     if (reason === "protocol") this.diagnostic?.({ event: "protocol-failure", detail: error.message })
     this.closed = true
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer)
-      pending.reject(error)
-    }
-    this.pending.clear()
+    this.rejectPending(error)
     this.inboundQueue.length = 0
     this.inboundQueuedBytes = 0
+    this.settleHeld()
+    this.settleDetach()
     this.onClosed(reason)
     this.child.kill("SIGTERM")
   }
+}
+
+/** A notification or a request from the app-server: what hold() keeps back. A response, or anything malformed, is not. */
+function carriesMethod(message: unknown): boolean {
+  if (message === null || typeof message !== "object" || Array.isArray(message)) return false
+  const envelope = message as JsonObject
+  return typeof envelope.method === "string" && !("jsonrpc" in envelope) && !("result" in envelope) && !("error" in envelope)
 }
 
 interface BindingRow {
@@ -2977,10 +3141,13 @@ export class CodexAppServerBridge {
       detachError = error
     }
     const drainingConnections = new Set<JsonlRpcConnection>()
+    // Read what the app-server already sent before letting go of it (JsonlRpcConnection.detach): a
+    // turn that ends as the server stops is settled here, under the epoch this connection owns.
+    let detaching: Promise<void> | undefined
     if (this.connection) {
       const epoch = this.connectionEpoch
       drainingConnections.add(this.connection)
-      this.connection.close()
+      detaching = this.connection.detach(CONNECTION_DETACH_GRACE_MS)
       this.connection = null
       this.options.diagnostic?.({ event: "disconnected", connectionEpoch: epoch, reason: "closed" })
     }
@@ -2990,6 +3157,7 @@ export class CodexAppServerBridge {
     const connecting = this.connecting
     this.shutdownPromise = (async () => {
       await Promise.allSettled([
+        ...(detaching ? [detaching] : []),
         ...[...drainingConnections].map((connection) => connection.whenIdle()),
         ...(connecting ? [connecting.then(() => undefined, () => undefined)] : []),
         this.whenOperationsIdle(),
@@ -3098,8 +3266,10 @@ export class CodexAppServerBridge {
 
   private async ensureConnected(): Promise<JsonlRpcConnection> {
     if (this.closed) throw new Error("Codex app-server bridge is closed")
-    if (this.connection) return this.connection
+    // A connect in flight first: it publishes `this.connection` before it has rebound its threads and
+    // dispatched what the daemon queued, and a caller handed it then can find a finished turn running.
     if (this.connecting) return this.connecting
+    if (this.connection) return this.connection
     this.connecting = this.connect()
     try {
       return await this.connecting
@@ -3311,6 +3481,9 @@ export class CodexAppServerBridge {
       (reason) => this.handleDisconnect(connection, reason),
       this.options.diagnostic,
     )
+    // Nothing the app-server says is dispatched until this connection owns its epoch and has rebound
+    // its threads (released below). A rejoined daemon's queue arrives before our handshake does.
+    connection.hold()
     this.openingConnection = connection
     // True only while the handshake itself is in flight. A failure AFTER it (corrupt metadata, a
     // disconnect during reconciliation) says nothing about the daemon's cached version, and killing a
@@ -3444,9 +3617,22 @@ export class CodexAppServerBridge {
       await this.reconcileOwnedSessions(connection, negotiated.sameProcess, execThreads)
       if (this.connection !== connection) throw new Error("Codex app-server disconnected during session reconciliation")
       if (execThreads.length > 0) this.seedLiveExecs(connection, await this.listLiveExecs(connection, execThreads))
+      // The rows these messages update now exist under this epoch, so a turn that ended during the
+      // restart settles here, before any caller can ask whether it is still running.
+      await connection.release()
+      const lost = connection.lostWhileHeld()
+      if (lost > 0) {
+        // More arrived while connecting than the bridge holds, so the stream has a hole and the rejoin
+        // is a lossy one after all: ask codex what is still running, as for a daemon that overflowed.
+        this.options.diagnostic?.({ event: "daemon-events-dropped", dropped: lost })
+        if (negotiated.sameProcess) await this.reconcileOwnedSessions(connection, false, execThreads)
+        if (this.connection !== connection) throw new Error("Codex app-server disconnected during session reconciliation")
+      }
       return connection
     } catch (error) {
-      connection.close()
+      // A bridge that is closing reads what this connection was sent on its way out (detach).
+      if (this.closed) void connection.detach(CONNECTION_DETACH_GRACE_MS)
+      else connection.close()
       if (this.openingConnection === connection) this.openingConnection = null
       if (this.connection === connection) this.connection = null
       if (!handshaking) throw error

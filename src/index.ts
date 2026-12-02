@@ -378,27 +378,34 @@ async function runSupervisor(
             },
           };
         };
+        // A tab that has not polled since the checkout last matched can still click: building the same
+        // source again would only re-exec this launcher onto the build it already serves. Asked as the
+        // click arrives, so the page hears "already current" instead of a failure, and again inside the
+        // update in case the checkout moved back in between.
+        const alreadyCurrent = async () => {
+          await probe.refresh();
+          return probe.updateAvailable() ? undefined : `Frizz is already running this checkout (${probe.version()})`;
+        };
         return {
           childLaunchProvider: selectedChildLaunch,
           watch: false,
           updateAvailable: probe.updateAvailable,
+          alreadyCurrent,
           version: probe.version,
           updateVersion: probe.updateVersion,
+          // A fresh reading of the checkout. The probe already rereads it on any status older than 5s, so
+          // this only makes the click's answer certain to postdate the click.
+          checkForUpdate: () => probe.refresh(),
           updateProgress: () => preparing,
           updateRestart: async () => {
-            // A tab that has not polled since the checkout last matched can still click: building the
-            // same source again would only re-exec this launcher onto the build it already serves.
-            await probe.refresh();
-            if (!probe.updateAvailable())
-              return {
-                state: "failed" as const,
-                message: `Frizz is already running this checkout (${probe.version()})`,
-              };
+            const current = await alreadyCurrent();
+            if (current) return { state: "failed" as const, message: current };
             // Build and verify before touching the healthy child. No source edit can enter this path.
             // An unverifiable current artifact leaves us without a rollback target but does not
             // block the update — see promoteCurrentSourceArtifact.
             const build = UPDATE_BUILD_STEPS.map((step) => ({ ...step, state: "todo" as const }));
             preparing = { startedAt: Date.now(), installed: true, runtimes: {}, build };
+            const stepStarts = new Map<ArtifactBuildStep, number>();
             try {
               const { previous } = await promoteCurrentSourceArtifact(
                 workspace.stateDir,
@@ -409,8 +416,18 @@ async function runSupervisor(
                   onStep: (key, state) => {
                     const step = build.find((candidate) => candidate.key === key);
                     if (!step) return;
-                    if (state === "live") Object.assign(step, { state, startedAt: Date.now() });
-                    else Object.assign(step, { state, endedAt: Date.now() });
+                    const now = Date.now();
+                    if (state === "live") {
+                      Object.assign(step, { state, startedAt: now });
+                      stepStarts.set(key, now);
+                      return;
+                    }
+                    Object.assign(step, { state, endedAt: now });
+                    // Each step's time in the log (2026-12-01, #128): an update whose build took 16s on a
+                    // change that replays in 4s left nothing behind to say which step was slow.
+                    const startedAt = stepStarts.get(key);
+                    if (startedAt !== undefined)
+                      logger.info("artifact", `${step.label}: ${state} in ${((now - startedAt) / 1000).toFixed(1)}s`);
                   },
                 }
               );
@@ -495,6 +512,9 @@ async function runSupervisor(
     : {
         // --dev is intentionally the only route that can boot source plus Vite/HMR.
         watch: true,
+        // A launcher-source edit reloads this launcher in place, as an internal launch like an
+        // update's (durableReexecArgs), never with the command line it was started with.
+        reloadArgv: [process.execPath, ...durableReexecArgs({ entry: process.argv[1], port, dev: true })],
       };
   // Persisted beside the project's other state so a restart does not sign every device out.
   // Always, not only when public: the origin can be switched on later (press R), and a phone signed

@@ -556,6 +556,53 @@ test("setThreadSnooze RPC validates canonical future UTC and persists any owned 
 
   await proc.handler({ input: { slug, sessionId: `sid-${slug}`, until: null } })
   assert.equal(h.storage.getSession(slug)?.snoozed_until, null, "wake-now remains available with the same validation contract")
+  // Both explicit snoozes recorded a human interaction; Wake now (until: null) did not.
+  assert.deepEqual(h.storage.listHumanInteractions(slug).map((x) => x.kind), ["snooze", "snooze"])
+  h.storage.close()
+})
+
+test("Snooze and Mark as done RPCs record human interactions and notify transcript subscribers", async () => {
+  const h = harness()
+  const slug = "rpc-human-interactions"
+  h.storage.upsertSession(row(slug))
+  h.storage.setRestedAt(slug, "2026-12-01T10:00:00.000Z")
+  h.addExitedThread(slug)
+  const thread = h.snapshot.threads.at(-1)!
+  thread.wakesOnItsOwn = true
+
+  const emitted: string[][] = []
+  h.ctx.transcriptChange.on((slugs) => emitted.push(slugs))
+
+  // 1. Event-snooze ("Until activity")
+  await h.router.snoozeAwaitingBackground.handler({ input: { slug, sessionId: `sid-${slug}` } })
+  assert.deepEqual(h.storage.listHumanInteractions(slug).map((x) => x.kind), ["snooze"])
+  assert.deepEqual(emitted.at(-1), [slug])
+
+  // 2. Wall-clock snooze
+  await h.router.setThreadSnooze.handler({ input: { slug, sessionId: `sid-${slug}`, until: "2099-07-14T08:45:00.000Z" } })
+  assert.deepEqual(h.storage.listHumanInteractions(slug).map((x) => x.kind), ["snooze", "snooze"])
+  assert.deepEqual(emitted.at(-1), [slug])
+
+  // 3. Wake now does NOT record a human interaction
+  const beforeWakeCount = emitted.length
+  await h.router.setThreadSnooze.handler({ input: { slug, sessionId: `sid-${slug}`, until: null } })
+  assert.equal(h.storage.listHumanInteractions(slug).length, 2)
+  assert.equal(emitted.length, beforeWakeCount)
+
+  // 4. Mark as done via completeThread
+  await h.router.completeThread.handler({ input: { slug, sessionId: `sid-${slug}`, terminateLive: false } })
+  assert.deepEqual(h.storage.listHumanInteractions(slug).map((x) => x.kind), ["snooze", "snooze", "done"])
+  assert.deepEqual(emitted.at(-1), [slug])
+
+  // 5. Reopen does NOT record a human interaction; archiving via setThreadState does
+  await h.router.setThreadState.handler({ input: { slug, state: "open" } })
+  assert.equal(h.storage.listHumanInteractions(slug).length, 3)
+  await h.router.setThreadState.handler({ input: { slug, state: "archived" } })
+  assert.deepEqual(h.storage.listHumanInteractions(slug).map((x) => x.kind), ["snooze", "snooze", "done", "done"])
+
+  // 6. Legacy archiveThread also records "done"
+  await h.router.archiveThread.handler({ input: { slug } })
+  assert.deepEqual(h.storage.listHumanInteractions(slug).map((x) => x.kind), ["snooze", "snooze", "done", "done", "done"])
   h.storage.close()
 })
 

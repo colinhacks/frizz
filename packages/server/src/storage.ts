@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import Database from "./sqlite.ts"
 import { ThreadSlug, slugify, threadIdentityName } from "@frizz/shared"
 import { createInteractionStore, type InteractionStore } from "./interaction-store.ts"
@@ -93,8 +94,8 @@ export interface SessionRow {
   // and the instant doubles as the pinned band's order. It survives every state change (a pinned thread
   // that finishes stays pinned); only the unpin verb clears it.
   pinned_at?: string | null
-  // The same, for the CONSOLE's "By status" view — a second shelf, independent of `pinned_at`, whose
-  // instants order the Console's pinned band across every project (ThreadView.consolePinnedAt).
+  // Retired Console-only pin column (2026-10-19 → 2026-12-01): folded into `pinned_at` on open by
+  // ensureStorageSchema and kept in the table DDL for schema compatibility.
   console_pinned_at?: string | null
   // When the human answered "Leave pinned" to Mark as done's pin question (null/absent = never). Once
   // set, Done on this thread keeps its pin without asking, for good (maintainer 2026-11-24: "after
@@ -558,6 +559,18 @@ export interface ThreadLinkRow {
   created_at: number
 }
 
+/** A thread this one steered with `frizzctl steer` (2026-12-01), and whether it has steered back since.
+ *  While `replied_at` is null (or older than `sent_at`) the steered thread counts as live for a `threads:`
+ *  line in this thread's ```awaiting fence (child-threads.ts awaitedThreads). `to_project` is the target's
+ *  project URL slug, this project's own included. */
+export interface ThreadSteerRow {
+  thread_slug: string
+  to_project: string
+  to_slug: string
+  sent_at: number
+  replied_at: number | null
+}
+
 /** A checkout a thread registered as its own (`frizzctl worktree register`). `path` is canonical. */
 export interface ThreadWorktreeRow {
   id: string
@@ -632,6 +645,17 @@ export interface SubAgentSteerRow {
   delivery_id: string
   message: string
   sent_at: number
+}
+
+/** A human lifecycle action on a thread (Snooze or Mark as done), spliced into its transcript as a
+ *  `boundary: "human"` divider so it divides stretches for collapsing, queue windowing and landing. */
+export type ThreadHumanInteractionKind = "snooze" | "done"
+
+export interface ThreadHumanInteractionRow {
+  id: string
+  thread_slug: string
+  kind: ThreadHumanInteractionKind
+  at: string // ISO8601 UTC
 }
 
 // ---- THE PER-THREAD REGISTRIES, READ WHOLE -------------------------------------------------------
@@ -822,15 +846,13 @@ export interface Storage {
   // reorderPinnedStmts below. Pins and unpins nothing: a slug not on the shelf is ignored, and a pinned
   // thread the caller did not list keeps its place after the ones it did.
   reorderPinned(slugs: readonly string[]): void
-  // The Console's pin, the same way: the instant orders the Console's pinned band, null clears it.
-  setConsolePinnedAt(slug: string, at: string | null): void
   // Remember that Done on this thread leaves its pin alone (SessionRow.leave_pinned_at). Unguarded: the
   // completion RPC resolves the owning session first.
   setLeavePinnedAt(slug: string, at: string): void
-  // Write the instants a drag in the Console's pinned band dealt out (the browser deals them, since the
-  // band spans projects — shared ReorderConsolePinnedThreadsInput). Only a slug already pinned on the
-  // Console is written, so a reorder can never pin anything.
-  placeConsolePins(pins: readonly { slug: string; at: string }[]): void
+  // Write the instants a drag in All projects' pinned band dealt out (the browser deals them, since the
+  // band spans projects — shared PlacePinnedThreadsInput). Only a slug already pinned is written, so a
+  // reorder can never pin anything.
+  placePins(pins: readonly { slug: string; at: string }[]): void
   // Arm/clear the awaiting-background event-snooze. Session-guarded like the park above. `restedAt` is
   // the rest instant the card is snoozed FOR; the board re-surfaces it once rested_at moves past this.
   setBgSnoozeRestedAtIfCurrent(slug: string, sessionId: string, generation: number, restedAt: string | null): boolean
@@ -1035,6 +1057,17 @@ export interface Storage {
   /** Persist only AFTER the broker accepts delivery. Idempotent by delivery id. */
   recordSubAgentSteer(row: { slug: string; subAgentId: string; deliveryId: string; message: string; sentAtMs: number }): void
   listSubAgentSteers(slug: string, subAgentId: string): SubAgentSteerRow[]
+  // ---- STEERS AWAITING A REPLY (`threads:` on a thread this one steered) ---------------------------
+  /** `slug` steered `toSlug` in `toProject`: a fresh wait for its reply, replacing any earlier one. */
+  recordThreadSteer(steer: { slug: string; toProject: string; toSlug: string; sentAtMs: number }): void
+  /** `fromSlug` in `fromProject` steered `slug`: the reply to every steer of `slug`'s to it sent before then. */
+  recordThreadSteerReply(reply: { slug: string; fromProject: string; fromSlug: string; atMs: number }): boolean
+  listThreadSteers(slug: string): ThreadSteerRow[]
+  /** Every thread's steers in one read, for the board's build. */
+  threadSteersBySlug(): ReadonlyMap<string, readonly ThreadSteerRow[]>
+  // ---- HUMAN LIFECYCLE INTERACTIONS (SNOOZE / MARK AS DONE) ---------------------------------------
+  recordHumanInteraction(slug: string, kind: ThreadHumanInteractionKind, at?: string, id?: string): ThreadHumanInteractionRow
+  listHumanInteractions(slug: string): ThreadHumanInteractionRow[]
   // ---- THE BUILT-IN SIGN-OFF NUDGE ----------------------------------------------------------------
   // Count one delivered nudge against this thread. It only ever INCREMENTS — the count is cleared by
   // `resetSignoffNudges` when the thread signs off, and by nothing else. It used to reset whenever a
@@ -1605,13 +1638,35 @@ export const STORAGE_SCHEMA = `
     );
     CREATE INDEX IF NOT EXISTS subagent_steer_timeline
       ON subagent_steer(project_id, thread_slug, subagent_id, sent_at);
+    -- A thread's steers to other threads, and whether each has steered back (2026-12-01, ThreadSteerRow).
+    -- One row per target: a newer steer to the same thread starts a new wait.
+    CREATE TABLE IF NOT EXISTS thread_steer (
+      project_id  TEXT NOT NULL,
+      thread_slug TEXT NOT NULL,
+      to_project  TEXT NOT NULL,
+      to_slug     TEXT NOT NULL,
+      sent_at     INTEGER NOT NULL,
+      replied_at  INTEGER,
+      PRIMARY KEY (project_id, thread_slug, to_project, to_slug)
+    );
+    -- Human lifecycle interactions (Snooze / Mark as done): spliced into the transcript projection as
+    -- boundary="human" dividers so stretches before them collapse and newer activity lands cleanly.
+    CREATE TABLE IF NOT EXISTS thread_human_interaction (
+      id          TEXT PRIMARY KEY,
+      project_id  TEXT NOT NULL,
+      thread_slug TEXT NOT NULL,
+      kind        TEXT NOT NULL CHECK (kind IN ('snooze', 'done')),
+      at          TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS thread_human_interaction_slug
+      ON thread_human_interaction(project_id, thread_slug, at);
 `
 
 /** Every table this module owns, for the importer and the project purge. */
 export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
-  "command_watch", "thread_human_todo", "thread_worktree",
+  "command_watch", "thread_human_todo", "thread_worktree", "thread_steer", "thread_human_interaction",
 ] as const
 
 /** Idempotent; run by every createStorage and by frizz-db.ts before an import. */
@@ -1655,6 +1710,11 @@ export function ensureStorageSchema(db: Database): void {
       // duplicate column — the file already has it
     }
   }
+  // Pins unified across project boards and All projects (2026-12-01): fold any thread that was pinned
+  // only on the retired Console shelf into `pinned_at` once, and clear `console_pinned_at` so unpinning
+  // it later stays unpinned.
+  db.exec("UPDATE session SET pinned_at = console_pinned_at WHERE pinned_at IS NULL AND console_pinned_at IS NOT NULL")
+  db.exec("UPDATE session SET console_pinned_at = NULL WHERE console_pinned_at IS NOT NULL")
   ensureThreadNumbers(db)
 }
 
@@ -2144,13 +2204,12 @@ export function createStorage(source: string | Database, projectId: string): Sto
       pinnedAtStmt.run(new Date(previous).toISOString(), slug)
     })
   })
-  const consolePinnedAtStmt = scope.prepare("UPDATE session SET console_pinned_at = ? WHERE project_id = @project_id AND slug = ?")
   const leavePinnedAtStmt = scope.prepare("UPDATE session SET leave_pinned_at = ? WHERE project_id = @project_id AND slug = ?")
-  const placeConsolePinStmt = scope.prepare(
-    "UPDATE session SET console_pinned_at = ? WHERE project_id = @project_id AND slug = ? AND console_pinned_at IS NOT NULL",
+  const placePinStmt = scope.prepare(
+    "UPDATE session SET pinned_at = ? WHERE project_id = @project_id AND slug = ? AND pinned_at IS NOT NULL",
   )
-  const placeConsolePins = db.transaction((pins: readonly { slug: string; at: string }[]) => {
-    for (const pin of pins) placeConsolePinStmt.run(pin.at, pin.slug)
+  const placePins = db.transaction((pins: readonly { slug: string; at: string }[]) => {
+    for (const pin of pins) placePinStmt.run(pin.at, pin.slug)
   })
   // The session-guarded park. Deliberately leaves snooze_prompt alone: it parks an instant without
   // arming a scheduled bump, so a caller that wants both writes both.
@@ -2428,6 +2487,15 @@ export function createStorage(source: string | Database, projectId: string): Sto
     "SELECT thread_slug, item_id, done_at, reported_at FROM thread_human_todo WHERE project_id = @project_id ORDER BY thread_slug, item_id",
   )
   const delHumanTodos = scope.prepare("DELETE FROM thread_human_todo WHERE project_id = @project_id AND thread_slug = ?")
+  const insertHumanInteractionStmt = scope.prepare<{ id: string; slug: string; kind: ThreadHumanInteractionKind; at: string }, ThreadHumanInteractionRow>(`
+    INSERT INTO thread_human_interaction (project_id, id, thread_slug, kind, at)
+    VALUES (@project_id, @id, @slug, @kind, @at)
+    RETURNING id, thread_slug, kind, at
+  `)
+  const listHumanInteractionsStmt = scope.prepare<[string], ThreadHumanInteractionRow>(
+    "SELECT id, thread_slug, kind, at FROM thread_human_interaction WHERE project_id = @project_id AND thread_slug = ? ORDER BY at, rowid",
+  )
+  const delHumanInteractions = scope.prepare("DELETE FROM thread_human_interaction WHERE project_id = @project_id AND thread_slug = ?")
   const armThreadWatchStmt = scope.prepare(`
     INSERT INTO thread_watch (project_id, id, thread_slug, kind, target, state, created_at, expires_at, settled_at)
     VALUES (@project_id, @id, @slug, @kind, @target, 'armed', @createdAtMs, @expiresAtMs, NULL)
@@ -2545,6 +2613,23 @@ export function createStorage(source: string | Database, projectId: string): Sto
       project_id, thread_slug, subagent_id, delivery_id, message, sent_at
     ) VALUES (@project_id, @slug, @subAgentId, @deliveryId, @message, @sentAtMs)
   `)
+  const delThreadSteers = scope.prepare("DELETE FROM thread_steer WHERE project_id = @project_id AND thread_slug = ?")
+  const recordThreadSteerStmt = scope.prepare(`
+    INSERT INTO thread_steer (project_id, thread_slug, to_project, to_slug, sent_at, replied_at)
+    VALUES (@project_id, @slug, @toProject, @toSlug, @sentAtMs, NULL)
+    ON CONFLICT (project_id, thread_slug, to_project, to_slug) DO UPDATE SET sent_at = excluded.sent_at, replied_at = NULL
+  `)
+  const recordThreadSteerReplyStmt = scope.prepare(`
+    UPDATE thread_steer SET replied_at = @atMs
+    WHERE project_id = @project_id AND thread_slug = @slug AND to_project = @fromProject AND to_slug = @fromSlug
+      AND sent_at <= @atMs AND (replied_at IS NULL OR replied_at < sent_at)
+  `)
+  const threadSteersStmt = scope.prepare<[string], ThreadSteerRow>(
+    "SELECT thread_slug, to_project, to_slug, sent_at, replied_at FROM thread_steer WHERE project_id = @project_id AND thread_slug = ? ORDER BY sent_at, rowid",
+  )
+  const allThreadSteersStmt = scope.prepare<[], ThreadSteerRow>(
+    "SELECT thread_slug, to_project, to_slug, sent_at, replied_at FROM thread_steer WHERE project_id = @project_id ORDER BY sent_at, rowid",
+  )
   const listSubAgentSteersStmt = scope.prepare<[string, string], SubAgentSteerRow>(`
     SELECT thread_slug, subagent_id, delivery_id, message, sent_at
     FROM subagent_steer
@@ -2634,9 +2719,11 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delThreadLinks.run(existing.slug)
     delThreadWorktrees.run(existing.slug)
     delHumanTodos.run(existing.slug)
+    delHumanInteractions.run(existing.slug)
     delThreadQuestions.run(existing.slug)
     delThreadDone.run(existing.slug)
     delSubAgentSteers.run(existing.slug)
+    delThreadSteers.run(existing.slug)
     delSession.run(existing.slug)
     return existing
   }
@@ -3223,9 +3310,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setPinnedAt: (slug, at) => void pinnedAtStmt.run(at, slug),
     setRunningSince: (slug, at) => void runningSinceStmt.run(at, slug),
     reorderPinned: (slugs) => reorderPinned(slugs),
-    setConsolePinnedAt: (slug, at) => void consolePinnedAtStmt.run(at, slug),
     setLeavePinnedAt: (slug, at) => void leavePinnedAtStmt.run(at, slug),
-    placeConsolePins: (pins) => placeConsolePins(pins),
+    placePins: (pins) => placePins(pins),
     setBgSnoozeRestedAtIfCurrent: (slug, sessionId, generation, restedAt) =>
       bgSnoozeRestedAtIfCurrentStmt.run(restedAt, slug, sessionId, generation).changes === 1,
     setRecurringPromptIfCurrent: (slug, sessionId, generation, write) =>
@@ -3358,6 +3444,21 @@ export function createStorage(source: string | Database, projectId: string): Sto
     clearThreadDone: (slug) => clearThreadDoneStmt.run(slug).changes > 0,
     recordSubAgentSteer: (row) => { recordSubAgentSteerStmt.run(row) },
     listSubAgentSteers: (slug, subAgentId) => listSubAgentSteersStmt.all(slug, subAgentId),
+    recordThreadSteer: (steer) => { recordThreadSteerStmt.run(steer) },
+    recordThreadSteerReply: (reply) => recordThreadSteerReplyStmt.run(reply).changes > 0,
+    listThreadSteers: (slug) => threadSteersStmt.all(slug),
+    threadSteersBySlug: () => {
+      const out = new Map<string, ThreadSteerRow[]>()
+      for (const row of allThreadSteersStmt.all()) {
+        const list = out.get(row.thread_slug)
+        if (list) list.push(row)
+        else out.set(row.thread_slug, [row])
+      }
+      return out
+    },
+    recordHumanInteraction: (slug, kind, at = new Date().toISOString(), id = `hi_${randomUUID().replace(/-/g, "").slice(0, 12)}`) =>
+      insertHumanInteractionStmt.get({ id, slug, kind, at })!,
+    listHumanInteractions: (slug) => listHumanInteractionsStmt.all(slug),
     dropThreadWatch: (slug, id, settledAtMs) => dropThreadWatchStmt.run(settledAtMs, id, slug).changes === 1,
     settleThreadWatch: (id, settledAtMs, state = "settled") => settleThreadWatchStmt.run(state, settledAtMs, id).changes === 1,
     armThreadTimer: (timer) => void armTimerStmt.run({ ...timer, description: timer.description?.trim() || null }),

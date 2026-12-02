@@ -2,6 +2,7 @@ import { HEAD_MARKERS, awaitingFenceTitle, futureSnoozedUntil, type ThreadView }
 import type { SessionIndicatorKind } from "../groups.ts"
 import { awaitingProse, awaitingWaitClause, hintGloss } from "./awaitingPresentation.ts"
 import { toolActivityLabel } from "./toolActivity.ts"
+import { limitResumeWhen, limitWindowName, stallReason } from "./stopReason.ts"
 
 // THE PHONE BOARD ROW'S SECOND LINE — what the thread wants, in one line.
 //
@@ -75,7 +76,9 @@ export function handoffLine(text: string | undefined, exact = false): RowLine | 
 /** The fences that are Frizz's own blocks, never code: each has its own reading (`rowSecondLine`). */
 const OWN_FENCES = new Set(["done", "awaiting", "question", "lightbox"])
 /** A colour escape, as the byte or spelled out the way an ```ansi block may carry it. */
-const ANSI = /(?:\x1b|\\x1b|\\u001b|\\033|\\e)\[[0-9;]*m/g
+const ANSI = /(?:\x1b|\ufffd|\\x1[bB]|\\u001[bB]|\\u\{1[bB]\}|\\033|\\e|\^\[|\u241b)\[[0-9:;]*m/g
+/** Bare SGR tokens emitted when a model drops raw ESC inside an explicit ```ansi fence. */
+const BARE_ANSI = /\[[0-9:;]{0,64}m(?!\])/g
 
 /**
  * The line for a message whose first line opens a code block; `undefined` when it does not, so the caller
@@ -96,7 +99,9 @@ export function codeLedLine(line: string | undefined, preview: string | undefine
   const title = /\btitle=(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(opener[3]!)
   if (title) return { text: (title[1] ?? title[2] ?? title[3])! }
   if (opener[2] === "mermaid") return null
-  const code = (close ? rest.slice(0, close.index) : rest).replace(ANSI, "").replace(/\s+/g, " ").trim()
+  const raw = close ? rest.slice(0, close.index) : rest
+  const stripped = opener[2] === "ansi" ? raw.replace(ANSI, "").replace(BARE_ANSI, "") : raw.replace(ANSI, "")
+  const code = stripped.replace(/\s+/g, " ").trim()
   const diff = /^(?:diff --git \S+ \S+ )?(?:index \S+ )?--- \S+ \+\+\+ (?:b\/)?(\S+)/.exec(code)
   if (diff) return { text: diff[1]! }
   return code ? { text: code } : null
@@ -208,6 +213,25 @@ export function rowSecondLine(
     if (t.runtime === "perm-prompt") return { text: "Waiting on a permission prompt" }
     const gloss = t.lastFence?.kind === "awaiting" ? hintGloss(t.lastFence.hints, t.watches) : null
     return gloss ? { text: gloss } : handoff()
+  }
+  // A STOPPED ROW. A stall and a usage limit wear one yellow [!] (Sidebar stoppedMark), and the desktop
+  // tells them apart in the mark's tooltip, which a phone cannot hover. So a limit's line is which window
+  // and when it comes back, the words the provider's own line said less cleanly (its zone, and a reset
+  // clock still printed on a pause too old to resume). The facts come from lib/stopReason, as the
+  // tooltip's do. No "Stalled" or "Limit" verdict leads either line: the mark already says it stopped
+  // (maintainer: no label that narrates state).
+  if (kind === "limit") {
+    const when = limitResumeWhen(t.limitPause)
+    const which = limitWindowName(t.limitPause?.window)
+    return { text: `${which.charAt(0).toUpperCase()}${which.slice(1)} — ${when ? `continues ${when}` : "Retry to continue"}` }
+  }
+  // A stall keeps what the agent last said or did, the one clue to what Retry picks up; only a stall with
+  // nothing to show says how the process went.
+  if (kind === "stalled") {
+    const said = handoff()
+    if (said) return said
+    const why = stallReason(t.crashed)
+    return { text: `${why.charAt(0).toUpperCase()}${why.slice(1)}` }
   }
   // The live line is the call the agent is waiting on, labelled exactly as the chat's working indicator
   // labels it (toolActivityLabel: the Bash call's own description, else "Reading <path>", "Searching for

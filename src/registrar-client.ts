@@ -163,13 +163,26 @@ export async function claimName(options: ClaimOptions): Promise<ClaimResult> {
   // registrar the operator pointed at (FRIZZ_REGISTRAR, or a test) is theirs to trust, and only has to
   // answer for the name asked.
   const name = normalizeClaimName(options.name);
-  const official = origin === DEFAULT_REGISTRAR;
+  let official = false;
+  try {
+    official = new URL(origin).origin === new URL(DEFAULT_REGISTRAR).origin;
+  } catch {
+    official = false;
+  }
   const hostname = body.hostname;
-  if (official ? hostname !== `${name}.${CLAIM_ZONE}` : !hostname.startsWith(`${name}.`) || !/^[a-z0-9.-]+$/.test(hostname)) throw malformed();
+  const validHost =
+    hostname.length <= 253 &&
+    hostname.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  if (official ? hostname !== `${name}.${CLAIM_ZONE}` : !hostname.startsWith(`${name}.`) || !validHost) throw malformed();
+
+  const token =
+    !official && typeof body.token === "string" && body.token && carriesSecretsSafely(origin)
+      ? body.token
+      : undefined;
 
   return {
     hostname,
-    ...(!official && typeof body.token === "string" && body.token ? { token: body.token } : {}),
+    ...(token ? { token } : {}),
     leaseExpiresAt: typeof body.leaseExpiresAt === "number" ? body.leaseExpiresAt : 0,
     renewed: body.renewed === true,
   };

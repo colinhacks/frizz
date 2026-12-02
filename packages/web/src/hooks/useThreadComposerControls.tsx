@@ -11,7 +11,7 @@ import { ProfileGridSelector } from "../components/ProfileGridSelector.tsx"
 import { AgentMarks } from "../components/AgentMarks.tsx"
 import { Select } from "../components/ui/Select.tsx"
 import { PromptControlGroup } from "../components/ui/PromptControlGroup.tsx"
-import { ANTIGRAVITY_PERMISSION_OPTIONS, CLAUDE_DISPATCH_PERMISSION_OPTIONS, OPENCODE_PERMISSION_OPTIONS, claudePermValue } from "../lib/options.ts"
+import { ANTIGRAVITY_PERMISSION_OPTIONS, CLAUDE_DISPATCH_PERMISSION_OPTIONS, OPENCODE_PERMISSION_OPTIONS, claudePermValue, effortLabel } from "../lib/options.ts"
 import { threadProfileControlState } from "../lib/threadProfile.ts"
 import { opencodeProfileGroup, opencodeSelection, opencodeSlugOf } from "../lib/opencodeProfile.ts"
 import { useOpencodeModels } from "./useOpencodeModels.ts"
@@ -352,9 +352,10 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
               agent can take a message without losing its sub-agents. OpenCode and Antigravity carried a Stop
               of their own from 2026-11-06 until 2026-11-24 (maintainer: "Claude and Codex don't have this and
               don't seem to really need this"). */}
-          {/* Up: this box sits at the bottom of its surface. An ACP agent reports no quota, so no gauge. */}
+          {/* Up: this box sits at the bottom of its surface. An ACP agent reports no quota, so no gauge;
+              OpenCode reports no limits, so its mark is today's spend (QuotaBar.tsx). */}
           <AgentMarks
-            gauge={backend === "acp" || backend === "opencode" ? undefined : { backend, model }}
+            gauge={backend === "acp" ? undefined : { backend, model }}
             mcp={{ slug }}
             side="top"
           />
@@ -363,7 +364,7 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
             one should read (`antigravity:gemini-3.8-flash`). The selector shows the pending pick itself. */}
         {pendingModel && pendingEffort && backend !== "antigravity" && (
           <span className="min-w-0 truncate text-[9px] text-muted-50">
-            → {pendingModel} · {pendingEffort} pending
+            → {pendingModel} · {effortLabel(pendingEffort)} pending
           </span>
         )}
       </div>

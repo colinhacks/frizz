@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
 import { Copy, ExternalLink, House, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation } from "react-router"
+import { CountBadge } from "./CountBadge.tsx"
 import { isGridAddress } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
@@ -9,7 +10,8 @@ import { rpc } from "../api/rpc.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { useBoardLoaded, useBoardThreads } from "../hooks.ts"
 import { showToast, store } from "../store.ts"
-import { projectHref, projectSlug } from "../lib/base-path.ts"
+import { hasAllProjects } from "../lib/allProjects.ts"
+import { CONSOLE_LABEL, CONSOLE_PATH, isConsolePath, projectHref, projectSlug } from "../lib/base-path.ts"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
 import {
@@ -30,7 +32,7 @@ import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railReorder.ts"
 import { useAddProject } from "./AddProjectDialog.tsx"
-import { homeDirOf } from "./MobileProjectRows.tsx"
+import { AllProjectsFolder, homeDirOf } from "./MobileProjectRows.tsx"
 import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./ProjectActions.tsx"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
@@ -203,7 +205,9 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   const homeStrokeWidth = size >= 56 ? 1.85 : size >= 34 ? 2 : size >= 20 ? 2.2 : 2.5
   return (
     <span
-      className={`relative block overflow-hidden rounded-[30%] bg-elevated ${
+      className={`relative block overflow-hidden rounded-[30%] ${
+        showFallback || !loaded || !fills ? "bg-elevated" : ""
+      } ${
         isHome && showFallback ? "border border-border" : ""
       }`}
       style={{
@@ -335,43 +339,74 @@ export function projectSquareLabel(project: ProjectCard, queued: number, running
 }
 
 /**
- * The badge's width, a WHOLE pixel per digit count rather than sized to its text.
- *
- * Content-sized, a two-digit badge came out ~20.4px wide, and Chrome paints that box on whole pixels
- * (measured 2026-09-24, when a ring drawn round the badge sat 0.48px off a "12" because of it). A
- * whole-pixel width has the face painted where layout put it. 16 is the circle; 22 and 28 hold the
- * widest two and three digits ("88", "888") with the same side room a single digit gets.
- */
-function badgeWidth(count: number): string {
-  return count < 10 ? "w-[16px]" : count < 100 ? "w-[22px]" : "w-[28px]"
-}
-
-/**
- * A queue count on the rail's bottom-right corner of a project's square.
- *
- * Proportional figures, not tabular: a badge centres ONE number, it aligns no column, and a tabular "1"
- * carries a fixed cell's worth of side-bearing that put the ink of "12" 1.02px left of the pill's centre.
- * Measured 2026-08-24 at 10px/600 in the sans UI font. The width is fixed per digit count (badgeWidth),
- * so the pill centres the digits itself.
+ * A queue count on the rail's bottom-right corner of a project's square: CountBadge at the rail's size.
  *
  * The cut-out is a WHOLE 1px. It was `border-[1.5px]`, and Chrome floors a fractional border to whole
  * CSS pixels at every scale (computed `1px` at dsf 1, 2 and 3, 2026-09-24), so the face painted 14px
  * where the numbers said 13. 1px is what Chrome was already drawing, so nothing moved there; it makes
  * every browser draw the same.
  */
-function QueueBadge({ count, className, ...data }: { count: number; className: string; "data-rail-queue-count"?: number }) {
+function QueueBadge({ count, className }: { count: number; className: string }) {
   return (
-    <span
-      aria-label={`${count} in the queue`}
-      {...data}
-      className={`pointer-events-none absolute flex h-[16px] ${badgeWidth(count)} items-center justify-center rounded-full border border-bg bg-accent-fill text-[10px] font-semibold leading-none proportional-nums text-on-accent ${className}`}
-    >
-      {/* The cap band, not the line box — the same fix the monogram above uses, for the same reason:
-          `items-center` centred the digits' LINE BOX and their ink rode 0.4–0.5px low in the sans
-          UI font (measured 2026-08-24). Trimming the box to baseline→cap height makes the box the
-          ink, so the browser centres it with nothing to re-measure when the type scale moves. */}
-      <span style={{ textBox: "trim-both cap alphabetic" } as CSSProperties}>{count}</span>
-    </span>
+    <CountBadge
+      count={count}
+      size="rail"
+      label={`${count} in the queue`}
+      data-rail-queue-count={count}
+      className={`pointer-events-none absolute border border-bg ${className}`}
+    />
+  )
+}
+
+/**
+ * THE RAIL'S WAY TO THE CONSOLE: the grid's All projects tile (ProjectGrid.tsx AllProjectsTile) as the
+ * band's first square, the same folder of the busiest projects' icons. Until 2026-12-01 the grid's tile
+ * was a desktop's only way there, so from a board the Console was the house and then the tile.
+ *
+ * It wears a square's furniture and a square's rules, so it reads as one of them: the pill on the
+ * Console, the 75% rest, the lift on hover, and the queue badge, here the sum of the squares' badges
+ * below it, with the running count in the tooltip. It is not a project, so it takes no ⌘ chord, no
+ * menu and no drag, and it is drawn only while there are two open projects for it to gather
+ * (lib/allProjects.ts).
+ */
+function RailAllProjects({ projects, counts, current }: {
+  projects: readonly ProjectCard[]
+  counts: Record<string, ProjectRailCounts>
+  current: boolean
+}) {
+  let queued = 0
+  let running = 0
+  for (const c of Object.values(counts)) {
+    queued += c.queued
+    running += c.running
+  }
+  const split = railCountsLabel(queued, running)
+  return (
+    <Tooltip side="right" label={split ? `${CONSOLE_LABEL} — ${split}` : CONSOLE_LABEL}>
+      <Link
+        to={CONSOLE_PATH}
+        aria-label={CONSOLE_LABEL}
+        aria-current={current ? "page" : undefined}
+        data-rail-console=""
+        onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
+        className={`group relative flex h-10 w-full shrink-0 items-center justify-center outline-none ${RAIL_HIT_SQUARE}`}
+      >
+        <span
+          aria-hidden
+          className={`absolute left-0 w-[3px] rounded-r-full bg-fg transition-all duration-150 ${
+            current ? "h-7 opacity-100" : "h-2.5 opacity-0 group-hover:opacity-60"
+          }`}
+        />
+        <span
+          className={`rounded-[30%] transition-[transform,opacity] duration-150 group-hover:scale-[1.06] group-focus-visible:ring-1 group-focus-visible:ring-focus-ink-60 ${
+            current ? "" : "opacity-75 group-hover:opacity-100"
+          }`}
+        >
+          <AllProjectsFolder projects={projects} counts={counts} size={SQUARE} />
+        </span>
+        {queued ? <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" /> : null}
+      </Link>
+    </Tooltip>
   )
 }
 
@@ -494,7 +529,7 @@ export function RailLink({
           // centred in it), so `right-[3px]` puts the badge 5px past the square's right edge and
           // `-bottom-[5px]` 5px past its bottom — into the 8px gap, clear of the next square, and
           // inside the band's bottom padding for the last one.
-          <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" data-rail-queue-count={queued} />
+          <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" />
         ) : null}
       </Link>
     </Tooltip>
@@ -721,6 +756,14 @@ export function ProjectRail() {
   const movable = drag?.list ?? optimistic ?? movableData
   const projects = [...pinned, ...movable]
   const countsFor = useRailCounts(current, projects)
+  // Each square's own counts, the board's live one included, so the All projects square's badge is the
+  // sum of the badges drawn under it.
+  const allCounts = hasAllProjects(data)
+    ? Object.fromEntries(projects.flatMap((project) => {
+      const counts = countsFor(project)
+      return counts ? [[project.id, counts] as const] : []
+    }))
+    : null
   // ⌘1–⌘9 count down the squares as drawn (lib/projectRail.ts railOrder), so each of the first nine says its
   // chord in its tooltip — in an app window only, where the chord is Frizz's (lib/shortcuts.ts).
   const keys = useShortcutContext()
@@ -898,6 +941,7 @@ export function ProjectRail() {
         // house's to hit, not a square's (lib/railControls.ts RAIL_HIT_HEAD).
         className="frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pb-1.5"
       >
+        {allCounts ? <RailAllProjects projects={projects} counts={allCounts} current={isConsolePath(here.pathname)} /> : null}
         {pinned.map((project, index) => (
           <RailLink
             key={project.id}
@@ -957,7 +1001,7 @@ export function ProjectRail() {
 
 /**
  * A rail square's own menu, opened by a right-click where the pointer is, as a native context menu opens:
- * the project's icon, its name and deleting it (ProjectActions.tsx), the same items as the home grid's ⋯.
+ * the project's icon, its name and removing it (ProjectActions.tsx), the same items as the home grid's ⋯.
  * It replaces the browser's link menu on a link, so it opens with that menu's two rows, opening the
  * project in a new tab and copying its address.
  *
@@ -985,7 +1029,7 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
           <span aria-hidden data-rail-project-menu-anchor className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />
         </MenuTrigger>
         <MenuContent align="start" sideOffset={2}>
-          <MenuItem icon={<ExternalLink size={13} />} onSelect={() => window.open(href, "_blank", "noopener")}>
+          <MenuItem icon={<ExternalLink size={13} />} onSelect={() => window.open(href, "_blank", "noopener,noreferrer")}>
             Open in a new tab
           </MenuItem>
           <MenuItem icon={<Copy size={13} />} onSelect={copyLink}>

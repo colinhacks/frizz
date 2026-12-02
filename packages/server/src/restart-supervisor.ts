@@ -24,6 +24,7 @@ import {
   isTrustedLocalHttpRequest,
   LOOPBACK_BIND_HOST,
   parseLocalHost,
+  safeSameOriginTarget,
   unlistedHostName,
   rejectWebSocketUpgrade,
   VOUCHED_HEADER,
@@ -35,7 +36,7 @@ import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-
 import { findProjectBySegment } from "./project-registry.ts"
 import { recoveryPage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
 import type { BootView } from "./boot-view.ts"
-import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditLog, type CallerVia } from "./audit.ts"
+import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditAction, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
 import { refuseTransforms } from "./no-transform.ts"
 import { answerThrows, dropOnThrow } from "./raw-listener.ts"
@@ -46,6 +47,8 @@ export const SUPERVISOR_CONTROL_PREFIX = "/_frizz/control"
 export const SUPERVISOR_RESTART_PATH = `${SUPERVISOR_CONTROL_PREFIX}/restart`
 export const SUPERVISOR_UPDATE_RESTART_PATH = `${SUPERVISOR_CONTROL_PREFIX}/update-restart`
 export const SUPERVISOR_STATUS_PATH = `${SUPERVISOR_CONTROL_PREFIX}/status`
+/** Ask the launcher to look for a newer version now, rather than at its next scheduled check. */
+export const SUPERVISOR_CHECK_UPDATE_PATH = `${SUPERVISOR_CONTROL_PREFIX}/check-update`
 /** Ask a boot that is waiting on a runtime download to open without it ("Open Frizz now"). */
 export const SUPERVISOR_OPEN_NOW_PATH = `${SUPERVISOR_CONTROL_PREFIX}/open-now`
 export const SUPERVISOR_ACCESS_CODE_PATH = `${SUPERVISOR_CONTROL_PREFIX}/access-code`
@@ -57,6 +60,13 @@ export const SUPERVISOR_SESSIONS_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sessions`
  */
 export const SUPERVISOR_SIGN_OUT_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sign-out`
 export const SUPERVISOR_CONTROL_PROTOCOL = 1
+/**
+ * How long an update click waits on `alreadyCurrent` before it is accepted anyway. The registry
+ * launcher's answer is an `npm view` that can run for minutes against a slow registry, and the 202 used
+ * to be immediate: a click held that long can be dropped by a tunnel and shown as failed while the
+ * update still starts behind it (pullfrog on #154).
+ */
+export const ALREADY_CURRENT_TIMEOUT_MS = 5_000
 
 /**
  * What POST SUPERVISOR_SIGN_OUT_PATH answers.
@@ -135,6 +145,19 @@ export interface RestartSupervisorProxyOptions {
    */
   updateAvailable?: () => boolean
   /**
+   * Asked as an update is requested, before it is accepted: a FRESH look at whether there is anything
+   * to install. Resolves to why there is not (the running build is already the newest), or undefined
+   * to go ahead. `updateAvailable` is a cached read that can be seconds old, and frizz-dev's flips
+   * while an agent's merge sits half-done in the checkout, so a tab can offer an update that is gone
+   * by the click. Answering that here, as a 409 marked `current`, lets the page say "up to date"
+   * instead of raising a failure card over a healthy Frizz (2026-12-02). A rejection, or no answer within
+   * `alreadyCurrentTimeoutMs`, is treated as "go ahead": the update's own preparation still refuses, as
+   * a failure, if there is nothing to do.
+   */
+  alreadyCurrent?: () => Promise<string | undefined>
+  /** Defaults to ALREADY_CURRENT_TIMEOUT_MS; injectable for tests. */
+  alreadyCurrentTimeoutMs?: number
+  /**
    * The version of the RUNNING application server. A child-only update changes this while its
    * launcher remains alive, so stable launchers supply a getter, and frizz-dev one naming its build by
    * commit. Omitted by legacy supervisors, preserving their versionless status payload and UI.
@@ -163,6 +186,15 @@ export interface RestartSupervisorProxyOptions {
    * that stopping Frizz and starting it again gets it. A cheap read of a cached value.
    */
   launcherUpdate?: () => string | undefined
+  /**
+   * Look for a newer version NOW: ask the registry (or read the checkout) instead of waiting for the
+   * launcher's own schedule, which is half-hourly on the registry. Resolves once the cached answers that
+   * `updateAvailable` and `updateVersion` read are refreshed. Must coalesce repeat requests itself. A
+   * launcher that omits it answers 409, and its status sends no `checkUpdate`, so no page offers it.
+   */
+  checkForUpdate?: () => Promise<void>
+  /** When the launcher last finished looking for a newer version (epoch ms). A cheap cached read. */
+  updateCheckedAt?: () => number | undefined
   /**
    * Is this Frizz a DEVELOPMENT build — launched from a source checkout by `frizz-dev` (src/index.ts)
    * or `pnpm dev` (server/src/dev.ts), rather than the published `frizz` bin (src/production.ts)?
@@ -270,6 +302,7 @@ function isControlRequest(req: IncomingMessage): boolean {
   return url.pathname === SUPERVISOR_RESTART_PATH
     || url.pathname === SUPERVISOR_UPDATE_RESTART_PATH
     || url.pathname === SUPERVISOR_STATUS_PATH
+    || url.pathname === SUPERVISOR_CHECK_UPDATE_PATH
     || url.pathname === SUPERVISOR_ACCESS_CODE_PATH
     || url.pathname === SUPERVISOR_SESSIONS_PATH
     || url.pathname === SUPERVISOR_SIGN_OUT_PATH
@@ -335,10 +368,14 @@ function hostOf(origin: string | undefined): string | undefined {
 async function readJsonBody(req: IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown> | null> {
   const chunks: Buffer[] = []
   let size = 0
-  for await (const chunk of req) {
-    size += (chunk as Buffer).byteLength
-    if (size > limit) return null
-    chunks.push(chunk as Buffer)
+  try {
+    for await (const chunk of req) {
+      size += (chunk as Buffer).byteLength
+      if (size > limit) return null
+      chunks.push(chunk as Buffer)
+    }
+  } catch {
+    return null
   }
   if (chunks.length === 0) return {}
   try {
@@ -387,6 +424,7 @@ export class RestartSupervisorProxy {
    * working until it happened to drop. Signing out is the incident-response step; it has to mean now.
    */
   private readonly sessionHolds = new Map<string, Set<() => void>>()
+  private sessionSweepTimer: NodeJS.Timeout | null = null
 
   constructor(options: RestartSupervisorProxyOptions) {
     this.options = options
@@ -409,6 +447,19 @@ export class RestartSupervisorProxy {
     })
     this.access.setHost(hostOf(this.publicOrigin))
     this.policy = this.buildPolicy()
+    // Periodically close long-lived WS/SSE streams whose 30-day session has naturally expired.
+    this.sessionSweepTimer = setInterval(() => this.sweepExpiredSessionHolds(), 60_000)
+    this.sessionSweepTimer.unref()
+  }
+
+  private sweepExpiredSessionHolds(): void {
+    const now = Date.now()
+    for (const id of [...this.sessionHolds.keys()]) {
+      const rec = this.access.sessions.get(id)
+      if (!rec || rec.revokedAt !== undefined || (rec.expiresAt !== undefined && now >= rec.expiresAt)) {
+        this.dropSessionHolds(id)
+      }
+    }
   }
 
   /**
@@ -592,6 +643,10 @@ export class RestartSupervisorProxy {
   }
 
   async close(): Promise<void> {
+    if (this.sessionSweepTimer) {
+      clearInterval(this.sessionSweepTimer)
+      this.sessionSweepTimer = null
+    }
     const servers = [this.server, this.relayServer].filter((server) => server !== null)
     this.server = null
     this.relayServer = null
@@ -610,11 +665,12 @@ export class RestartSupervisorProxy {
     await Promise.all(closed)
   }
 
-  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; dev?: boolean } {
+  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean } {
     const delegated = this.options.status?.()
     const updateVersion = this.options.updateVersion?.()
     const rejectedUpdate = this.options.rejectedUpdate?.()
     const launcherUpdate = this.options.launcherUpdate?.()
+    const updateCheckedAt = this.options.updateCheckedAt?.()
     const version = typeof this.options.version === "function" ? this.options.version() : this.options.version
     const owner = { state: this.state, ...(this.message ? { message: this.message } : {}) }
     // A RESTART drains the child the moment it is accepted, so the owner's acknowledged transition
@@ -651,10 +707,28 @@ export class RestartSupervisorProxy {
       // Sent only once it has happened, so every other launcher's payload stays as it was.
       ...(rejectedUpdate ? { rejectedUpdate } : {}),
       ...(launcherUpdate ? { launcherUpdate } : {}),
+      // Both sent only by a launcher that can look on request, so an older payload is unchanged.
+      ...(this.options.checkForUpdate ? { checkUpdate: true } : {}),
+      ...(updateCheckedAt ? { updateCheckedAt } : {}),
       // Sent only when TRUE, so a published Frizz's payload is byte-identical to what it sends today
       // and an older client is unaffected. Absent therefore means "not a development build".
       ...(this.options.dev ? { dev: true } : {}),
       ...(this.options.prepareProgress ? { prepareProgress: true } : {}),
+    }
+  }
+
+  /** Why there is nothing to install, or undefined: no hook, a hook that threw, or one still thinking at the limit. */
+  private async alreadyCurrent(): Promise<string | undefined> {
+    const check = this.options.alreadyCurrent
+    if (!check) return undefined
+    let timer: NodeJS.Timeout | undefined
+    const limit = new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, this.options.alreadyCurrentTimeoutMs ?? ALREADY_CURRENT_TIMEOUT_MS, undefined)
+    })
+    try {
+      return await Promise.race([check().catch(() => undefined), limit])
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -737,6 +811,7 @@ export class RestartSupervisorProxy {
         responseJson(res, 409, { error: "this board has no public origin, so there is nothing to link to" })
         return
       }
+      this.auditSupervisorEvent(req, "accessCodeIssue", "ok", { expiresAt: link.expiresAt })
       responseJson(res, 200, { url, expiresAt: link.expiresAt })
       return
     }
@@ -759,7 +834,9 @@ export class RestartSupervisorProxy {
       const id = typeof body?.id === "string" ? body.id : undefined
       if (body?.all === true) {
         // signOutAll, not the records alone: it also rotates the key. See signOutOlderSessionEpoch.
-        responseJson(res, 200, { signedOut: this.access.signOutAll() })
+        const signedOut = this.access.signOutAll()
+        this.auditSupervisorEvent(req, "sessionRevoke", "ok", { all: true, signedOut })
+        responseJson(res, 200, { signedOut })
         return
       }
       if (!id) {
@@ -772,6 +849,7 @@ export class RestartSupervisorProxy {
         responseJson(res, 404, { error: `no signed-in device has the id ${id}` })
         return
       }
+      this.auditSupervisorEvent(req, "sessionRevoke", "ok", { targetSession: id })
       responseJson(res, 200, { signedOut: 1 })
       return
     }
@@ -805,6 +883,28 @@ export class RestartSupervisorProxy {
       })
       return
     }
+    if (pathname === SUPERVISOR_CHECK_UPDATE_PATH) {
+      // Any session that may read the status may ask this: it reads the registry or the checkout and
+      // changes nothing, and the launcher coalesces repeats. Installing what it finds stays full control.
+      if (req.method !== "POST") {
+        res.writeHead(405, { allow: "POST" })
+        res.end()
+        return
+      }
+      if (!this.options.checkForUpdate) {
+        responseJson(res, 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, error: "this launcher cannot look for an update on request" })
+        return
+      }
+      try {
+        await this.options.checkForUpdate()
+      } catch (error) {
+        responseJson(res, 502, { protocol: SUPERVISOR_CONTROL_PROTOCOL, error: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      // The fresh answer, so the page that asked can show it without waiting for its next poll.
+      responseJson(res, 200, { protocol: SUPERVISOR_CONTROL_PROTOCOL, ...this.status() })
+      return
+    }
     if (pathname === SUPERVISOR_OPEN_NOW_PATH && req.method === "POST") {
       const answer = this.options.openNow?.() ?? { ok: false, message: "this launcher cannot open a boot early" }
       responseJson(res, answer.ok ? 202 : 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, ...answer })
@@ -820,13 +920,22 @@ export class RestartSupervisorProxy {
       return
     }
     if (pathname === SUPERVISOR_UPDATE_RESTART_PATH) {
+      // Nothing to install is an answer, not a failure: say so before accepting anything. Skipped while
+      // an action is in flight, since a repeat click joins that action whatever it is.
+      const current = this.restartInFlight ? undefined : await this.alreadyCurrent()
+      if (current) {
+        responseJson(res, 409, { protocol: SUPERVISOR_CONTROL_PROTOCOL, state: "failed", current: true, message: current })
+        return
+      }
       // Building and re-executing the durable owner can outlive (and intentionally close) this
       // response. Acknowledge ownership of the transition immediately; /status remains the source
       // of truth until a successor is ready or the candidate fails.
+      this.auditSupervisorEvent(req, "supervisorUpdate", "ok")
       void this.runAction(this.options.updateRestart!, "update")
       responseJson(res, 202, { protocol: SUPERVISOR_CONTROL_PROTOCOL, state: "restarting" })
       return
     }
+    this.auditSupervisorEvent(req, "supervisorRestart", "ok")
     const result = await this.runAction(this.options.restart, "restart")
     responseJson(res, result.state === "ready" ? 202 : 503, { protocol: SUPERVISOR_CONTROL_PROTOCOL, ...result })
   }
@@ -872,6 +981,9 @@ export class RestartSupervisorProxy {
         return responseJson(res, 400, { error: ATTACHMENT_INVALID_JSON })
       }
       const result = await storeAttachment(stateDir, body)
+      if (result.status === 200 && this.callerVia(req) !== "loopback") {
+        this.auditSupervisorEvent(req, "attach", "ok", { path: result.path })
+      }
       responseJson(res, result.status, result.status === 200 ? { path: result.path } : { error: result.error })
     } catch {
       // The client went away mid-body, or the disk refused the write.
@@ -884,7 +996,8 @@ export class RestartSupervisorProxy {
     if (this.refuseUnlessSameOrigin(req, res)) return
 
     const url = new URL(req.url ?? "/", "http://frizz.invalid")
-    const result = resolveLocalImage(url.searchParams.get("path") ?? undefined, req.headers.range)
+    const requestedPath = url.searchParams.get("path") ?? undefined
+    const result = resolveLocalImage(requestedPath, req.headers.range)
     const origin = typeof req.headers.origin === "string"
       ? allowedLocalCorsOrigin(req.headers.origin, this.options.port, this.policy)
       : undefined
@@ -903,6 +1016,9 @@ export class RestartSupervisorProxy {
       res.end(String(result.status))
       return
     }
+    if (this.callerVia(req) !== "loopback") {
+      this.auditSupervisorEvent(req, "localImage", "ok", { path: result.file })
+    }
     res.writeHead(result.status, { ...sharedHeaders, ...localImageHeaders(result) })
     const stream = req.method === "HEAD" ? null : localImageStream(result)
     if (!stream) {
@@ -910,6 +1026,10 @@ export class RestartSupervisorProxy {
       return
     }
     // A media element abandons ranges constantly; `pipeline` closes the file whichever side ends first.
+    res.once("close", this.holdForSession(req, () => {
+      stream.destroy()
+      res.destroy()
+    }))
     pipeline(stream, res, () => undefined)
   }
 
@@ -924,16 +1044,11 @@ export class RestartSupervisorProxy {
     const declared = this.publicOrigin
     if (!declared) return false
     const host = parseLocalHost(req.headers.host, this.options.port, this.policy)
-    return !!host && !LOOPBACK_HOSTNAMES.has(host.hostname)
+    if (!host) return false
+    const declaredHost = new URL(declared).hostname.toLowerCase().replace(/^\[|\]$/g, "")
+    return host.hostname === declaredHost
   }
 
-  /**
-   * Bearer check for the public origin. Two ways in: the cookie the exchange below sets, or the
-   * one-time `?frizz_token=` in the URL the operator was handed at launch.
-   *
-   * Compared with `timingSafeEqual` on equal-length buffers — a plain `===` on a secret leaks its
-   * prefix to a patient attacker, and this secret is the only thing between the internet and a shell.
-   */
   /**
    * Is this request carrying a session this process minted?
    *
@@ -948,12 +1063,34 @@ export class RestartSupervisorProxy {
 
   /**
    * How a request reached this proxy, and the one word everything remote-or-local keys on. `network` is
-   * another machine naming a loopback Host, or an address on an exposed bind, and it is as remote as
-   * `public`: arrivedPublicly alone would call it local.
+   * another machine naming a loopback Host, an address on an exposed bind, or a non-loopback Host (e.g.
+   * mDNS `<short>.local` or `/etc/hosts` `127.0.1.1`) arriving on a loopback socket: only a loopback socket
+   * naming a loopback Host (`localhost`, `127.0.0.1`, `::1`) earns `loopback` full local authority.
    */
   private callerVia(req: IncomingMessage): CallerVia {
     if (this.arrivedPublicly(req)) return "public"
-    return isLoopbackAddress(req.socket.remoteAddress ?? null) ? "loopback" : "network"
+    if (!isLoopbackAddress(req.socket.remoteAddress ?? null)) return "network"
+    const host = parseLocalHost(req.headers.host, this.options.port, this.policy)
+    return host && LOOPBACK_HOSTNAMES.has(host.hostname) ? "loopback" : "network"
+  }
+
+  private auditSupervisorEvent(
+    req: IncomingMessage,
+    action: AuditAction,
+    outcome: "ok" | "refused",
+    detail?: Record<string, unknown>,
+  ): void {
+    const origin = requestOriginFrom({
+      caller: this.callerStamp(req),
+      userAgent: req.headers["user-agent"],
+      socketRemote: req.socket.remoteAddress,
+    })
+    withRequestOrigin(origin, () => recordAudit(this.options.audit, () => ({
+      action,
+      outcome,
+      project: { id: null, dir: null },
+      ...(detail ? { detail } : {}),
+    })))
   }
 
   /**
@@ -1040,6 +1177,7 @@ export class RestartSupervisorProxy {
     }
     const outcome = this.access.signOutSession(readCookie(req.headers.cookie, SESSION_COOKIE))
     if (outcome.result === "revoked") {
+      this.auditSupervisorEvent(req, "sessionRevoke", "ok", { targetSession: outcome.id, self: true })
       reply(200, { protocol: SUPERVISOR_CONTROL_PROTOCOL, result: "signed-out", id: outcome.id }, true)
       return
     }
@@ -1057,18 +1195,28 @@ export class RestartSupervisorProxy {
     const code = url.searchParams.get(ACCESS_CODE_PARAM)
     if (code === null) return false
 
+    // Only real top-level GET navigations may redeem a single-use link: HEAD (link previewers/unfurlers),
+    // POST/other methods, mismatched cross-origin requests, and prefetch/preview hints must never burn a code.
+    if (req.method !== "GET") return false
+    if (req.headers.origin !== undefined && !this.authorityAccepted(req, false)) return false
+    const purpose = `${firstHeader(req.headers["sec-purpose"]) ?? ""} ${firstHeader(req.headers.purpose) ?? ""}`.toLowerCase()
+    if (/\b(?:prefetch|preview)\b/.test(purpose)) return false
+
     // The User-Agent is the only thing a board ever records about a visitor's browser, and it exists
     // so `frizz --sessions` can say "iPhone" instead of an opaque id nobody can match to a device.
     const redeemed = this.access.redeem(code, describeDevice(req.headers["user-agent"]))
     if (!redeemed?.ok) {
+      this.auditSupervisorEvent(req, "sessionSignInFailed", "refused", { reason: redeemed?.reason ?? "unknown" })
       // Say WHICH failure. "This link was already used" and "no such link" send a person to very
       // different next actions, and the store keeps consumed codes precisely so we can tell them apart.
       res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(unauthorizedPage(redeemed?.reason))
       return true
     }
+    const label = this.access.sessions.get(redeemed.id)?.label ?? "unknown device"
+    this.auditSupervisorEvent(req, "sessionSignIn", "ok", { mintedSession: redeemed.id, device: label })
     this.options.onDeviceSignedIn?.({
-      label: this.access.sessions.get(redeemed.id)?.label ?? "unknown device",
+      label,
       devices: liveSessions(this.access.sessions).length,
     })
     const cookie = `${SESSION_COOKIE}=${redeemed.session}`
@@ -1076,17 +1224,15 @@ export class RestartSupervisorProxy {
     const maxAge = Math.max(0, Math.floor((redeemed.expiresAt - Date.now()) / 1000))
 
     url.searchParams.delete(ACCESS_CODE_PARAM)
-    // A path on this origin, never another host. `/.//evil.example/` normalizes to the pathname
-    // `//evil.example/`, and a Location that opens with two slashes names an authority: the visitor
-    // who just signed in would land on someone else's page. It needs a valid code to get this far.
-    const path = url.pathname.replace(/^[/\\]{2,}/, "/")
-    const target = `${path}${url.search}${url.hash}` || "/"
+    const cleanPath = url.pathname.replace(/^[/\\]+/, "/")
+    const target = safeSameOriginTarget(`${cleanPath}${url.search}${url.hash}`)
     // Secure + SameSite=Lax: the origin is https through the tunnel, and Lax still permits the
     // top-level navigation that lands here while refusing cross-site writes.
     res.writeHead(302, {
       location: target,
       "set-cookie": `${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`,
       "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
     })
     res.end()
     return true
@@ -1102,7 +1248,14 @@ export class RestartSupervisorProxy {
       return
     }
     if (isControlRequest(req)) {
-      void this.handleControl(req, res)
+      void this.handleControl(req, res).catch(() => {
+        if (!res.headersSent) {
+          res.writeHead(500, { "content-type": "text/plain; charset=UTF-8" })
+          res.end("Internal Server Error")
+        } else {
+          res.destroy()
+        }
+      })
       return
     }
     // Exchange FIRST: the arriving link carries the credential, so judging before redeeming would

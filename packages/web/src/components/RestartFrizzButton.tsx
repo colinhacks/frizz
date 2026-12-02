@@ -1,29 +1,35 @@
 import React, { useState, type CSSProperties, type ReactNode } from "react"
 import { proxy, useSnapshot } from "valtio"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, Check, Download, RefreshCw, Undo2, X } from "lucide-react"
 import type { BootView } from "@frizz/shared"
 import {
   canRestart,
   canUpdateRestart,
   FRIZZ_SUPERVISOR_STATUS_WAKE_EVENT,
+  FrizzAlreadyCurrent,
   isPreparingUpdate,
   RELOAD_AFTER_UPDATE_RESTART,
   requestFrizzRestart,
+  requestFrizzUpdateCheck,
   requestFrizzUpdateRestart,
   restartFailureCopy,
   restartFailureOutcome,
+  shouldReloadForNewBuild,
   UPDATE_RESTART_FROM_VERSION,
   type RestartFailureOutcome,
   frizzBuildIdentity,
   type FrizzSupervisorStatus,
 } from "../api/restart.ts"
-import { useSupervisorStatus } from "../api/supervisorStatus.ts"
+import { SUPERVISOR_STATUS_KEY, useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { showToast, store } from "../store.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction, useTickingSteps } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
+import { relativeAge } from "../lib/activityTime.ts"
+import { useNowMs } from "../lib/liveClock.ts"
 
 // RefreshCw's arrowheads advance clockwise, matching Tailwind's clockwise animate-spin keyframes.
 // Keep this exported contract covered by the focused component test when either icon or animation changes.
@@ -218,6 +224,7 @@ export function UpdateRestartPopover({
   launcherUpdate,
   preparing,
   side = "below",
+  check,
 }: {
   open: boolean
   update: boolean
@@ -235,6 +242,8 @@ export function UpdateRestartPopover({
   preparing?: BootView
   /** Which way the panel hangs off the button, and so which way its arrow points. */
   side?: PanelSide
+  /** Up to date, and a click looks again: the state of that look, for the line under the copy. */
+  check?: { checking: boolean; checked: string | null; error?: string }
 }) {
   if (!open) return null
   if (preparing) {
@@ -290,6 +299,11 @@ export function UpdateRestartPopover({
       </div>
       <p className="relative mt-2.5 text-[12px] leading-relaxed text-muted">{undone ? undoneCopy(undone, version) : current ? currentCopy : update ? (newer ? newerVersionCopy : updateCopy) : restartCopy}</p>
       {launcherUpdate && <p data-launcher-update className="relative mt-2 text-[12px] leading-relaxed text-muted">{launcherCopy(launcherUpdate)}</p>}
+      {current && check ? (
+        <p data-update-check className={`relative mt-2 text-[12px] leading-relaxed ${check.error && !check.checking ? "text-danger" : "text-muted"}`}>
+          {check.checking ? "Checking for updates…" : check.error ?? `${check.checked ? `Checked ${check.checked}. ` : ""}Click to check again.`}
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -324,13 +338,13 @@ export function RestartFailureNotice({
   /** Judged from the failed status's version against the version at click — api/restart.ts. */
   outcome?: RestartFailureOutcome
   onDismiss: () => void
-  /** The phone Settings page: the card sits inline under its row, at the page's 18px gutter, with no arrow. */
+  /** The phone Settings sheet: the card sits inline under its row, inside the Status card, with no arrow. */
   mobile?: boolean
   /** Which way the panel hangs off the button, and so which way its arrow points. */
   side?: PanelSide
 }) {
   return (
-    <div role="alert" className={`${mobile ? "mx-[18px] my-3 text-left font-sans" : `${ANCHORED_PANEL} ${NOTICE_WIDTH}`} ${PANEL_SURFACE} border border-danger-fill/45`}>
+    <div role="alert" className={`${mobile ? "m-3 text-left font-sans" : `${ANCHORED_PANEL} ${NOTICE_WIDTH}`} ${PANEL_SURFACE} border border-danger-fill/45`}>
       {!mobile && <span aria-hidden="true" className={`${arrowFor(side)} border-danger-fill/45`} />}
       <div className="relative flex items-center gap-2.5">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger-fill/15 text-danger-soft">
@@ -369,6 +383,8 @@ export function RestartActionButton({
   onFocus,
   onBlur,
   onClick,
+  onCheck,
+  checking = false,
 }: {
   update: boolean
   busy: boolean
@@ -387,8 +403,15 @@ export function RestartActionButton({
   onFocus?: () => void
   onBlur?: () => void
   onClick: () => void
+  /** Up to date, and the launcher can look on request: the button checks instead of sitting greyed. */
+  onCheck?: () => void
+  /** That check is running: the arrows turn. */
+  checking?: boolean
 }) {
   const rail = placement === "rail"
+  // UP TO DATE IS NOT A DEAD END (2026-12-01): where the launcher can look on request, the button that
+  // greyed out says nothing is newer and checks again on a click. A launcher that cannot keeps it greyed.
+  const checks = current && onCheck !== undefined
   const square = rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
   if (preparing) {
     return (
@@ -412,19 +435,20 @@ export function RestartActionButton({
     <button
       type="button"
       aria-describedby="update-restart-popover"
-      aria-label={current ? (rejected ? UPDATE_UNDONE : "Frizz is up to date") : update ? "Update Frizz" : "Restart Frizz"}
+      // An undone update keeps its name even where a click checks again: the rollback is the news.
+      aria-label={current && rejected ? UPDATE_UNDONE : checks ? "Check for updates" : current ? "Frizz is up to date" : update ? "Update Frizz" : "Restart Frizz"}
       disabled={busy}
-      aria-busy={busy || undefined}
+      aria-busy={busy || checking || undefined}
       // aria-disabled, not the native attribute, for the same reason as AiRenameButton: the popover
       // that explains the grey hangs off this button's focus and its wrapper's hover. The button
       // itself takes no pointer, so it paints no hover fill and a click never reaches it.
-      aria-disabled={current || undefined}
-      className={`relative ${square}${current ? " pointer-events-none opacity-40" : ""}`}
+      aria-disabled={(current && !checks) || undefined}
+      className={`relative ${square}${current && !checks ? " pointer-events-none opacity-40" : current ? " text-muted" : ""}`}
       onFocus={onFocus}
       onBlur={onBlur}
-      onClick={current ? undefined : onClick}
+      onClick={checks ? onCheck : current ? undefined : onClick}
     >
-      <RefreshCw size={rail ? RAIL_ICON : STATUS_ROW_ICON} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
+      <RefreshCw size={rail ? RAIL_ICON : STATUS_ROW_ICON} aria-hidden="true" className={busy || checking ? "animate-spin" : undefined} />
       {/* The popover only opens on hover, so the mark calls out a new RELEASE LINE, not routine patch
           churn. frizz-dev stays unbadged: it names commits, never a release line. */}
       {/* 4px at a 2px inset, both MEASURED (dsf-8 crop + geometry, 2026-08-24): RefreshCw's ink corner
@@ -496,9 +520,43 @@ const updateSession = proxy<{
   // failure. Keyed on the text, a repeat of the same reason stays closed and a new reason re-opens.
   dismissed?: string
   // Set at click, with the version that was running THEN: a later "failed" is read against it to
-  // tell "the old launcher gave up" from "the new version came up and failed" (finding 11).
-  requested: { version?: string } | null
+  // tell "the old launcher gave up" from "the new version came up and failed" (finding 11). `update`
+  // says the click asked for an update rather than a plain restart, so the label stays "Updating…"
+  // once the new build answers that there is nothing newer.
+  requested: { version?: string; update: boolean } | null
 }>({ busy: false, requested: null })
+
+/**
+ * IS AN UPDATE UNDER WAY FOR THIS PAGE? From the click until a failure is reported, the attempt ends
+ * with this page's build still serving, or the page reloads onto the new build (2026-12-01, #128). The
+ * POST resolving was the end of `busy`, but it is the start of the update: until a poll carried the
+ * launcher's prepare view, the control fell back to "Update Frizz" for a beat, and once the new build
+ * answered "ready" it read "Frizz is up to date" on the old page until the reload landed (seen on a
+ * phone, where the reload takes a second or more).
+ *
+ * Every clause is the launcher's word or a fact PageFrame acts on, so the label cannot outlast or
+ * undercut it: the POST in the air; the attempt PageFrame holds against the poll (ended by
+ * api/restart.ts answerSettles); the successor booting under the overlay; and, in EVERY open tab, a
+ * "ready" the launcher stamps `preparing` (it does for as long as any tab's update runs) or one from a
+ * build other than the one that served this page, which is the answer PageFrame reloads on
+ * (shouldReloadForNewBuild). A plain "ready" from this page's own build is the old version still
+ * serving, and offers the update again.
+ */
+export function updateInFlight(input: {
+  busy: boolean
+  /** This page clicked Update and has not seen a failure since. */
+  requested: boolean
+  failed: boolean
+  attemptPending: boolean
+  status: FrizzSupervisorStatus | null
+  /** The build this page was served by (store.servedBuild). */
+  servedBuild: string | null
+}): boolean {
+  if (input.busy) return true
+  if (input.failed) return false
+  if (input.status?.preparing === true || shouldReloadForNewBuild(input.servedBuild, input.status)) return true
+  return input.requested && (input.attemptPending || input.status?.state === "restarting")
+}
 
 /**
  * The update control's state and its one verb, shared by the desktop status-row button below and the
@@ -513,7 +571,7 @@ const updateSession = proxy<{
  */
 export function useUpdateRestart() {
   const snap = useSnapshot(store)
-  const { busy, error, dismissed, requested } = useSnapshot(updateSession)
+  const { busy: posting, error, dismissed, requested } = useSnapshot(updateSession)
 
   // Read straight off the shared supervisor poll (api/supervisorStatus.ts) rather than a private probe
   // copied into local state on mount. Two things follow. This control no longer contributes one of the
@@ -542,6 +600,14 @@ export function useUpdateRestart() {
   const outcome: RestartFailureOutcome = !error && reported && requested
     ? restartFailureOutcome(requested.version, { version: status?.version })
     : PREVIOUS_KEPT
+  const busy = updateInFlight({
+    busy: posting,
+    requested: requested !== null,
+    failed: failure !== undefined,
+    attemptPending: snap.controlPlaneRestartAttempt !== null,
+    status,
+    servedBuild: snap.servedBuild,
+  })
 
   // Greyed once it says the running version is the newest. A click in flight or a failure on screen
   // keeps the control live, so the answer that flips `updateAvailable` cannot grey out the spinner or
@@ -550,7 +616,7 @@ export function useUpdateRestart() {
 
   const updateAndRestart = async () => {
     if (busy || current || preparing) return
-    const from = { version: status?.version }
+    const from = { version: status?.version, update: updateAvailable }
     updateSession.requested = from
     updateSession.busy = true
     updateSession.error = undefined
@@ -606,6 +672,15 @@ export function useUpdateRestart() {
         store.controlPlaneState = "ready"
         store.controlPlaneMessage = null
       }
+      // Nothing to install: no attempt was made, so nothing failed. Forget the click and refetch the
+      // status, whose `updateAvailable` the launcher has just corrected, and the control under the
+      // click turns into "Frizz is up to date" itself, so no toast repeats it (2026-12-01).
+      if (caught instanceof FrizzAlreadyCurrent) {
+        updateSession.busy = false
+        updateSession.requested = null
+        window.dispatchEvent(new Event(FRIZZ_SUPERVISOR_STATUS_WAKE_EVENT))
+        return
+      }
       const message = (caught as Error).message.slice(0, 140)
       updateSession.busy = false
       updateSession.error = message
@@ -617,7 +692,10 @@ export function useUpdateRestart() {
   return {
     /** Nothing to show until a supervisor has affirmatively answered — an unreachable one and a poll that has not landed yet read the same. */
     visible: canRestart(status),
-    update: updateAvailable,
+    // Still an update while one is in flight: the new build's "ready" says there is nothing newer, and
+    // the row would read "Restarting…" until the reload landed. A tab that did not click is in flight
+    // only because a new build answered, which is an update too.
+    update: updateAvailable || (busy && requested?.update !== false),
     busy,
     current,
     version: versions.version,
@@ -634,6 +712,53 @@ export function useUpdateRestart() {
     outcome,
     dismiss: () => { updateSession.dismissed = shownError },
     run: updateAndRestart,
+  }
+}
+
+function checkedAgo(at: number | undefined, now: number): string | null {
+  if (!at) return null
+  return now - at < 60_000 ? "just now" : relativeAge(new Date(at).toISOString(), now)
+}
+
+/** A check that answers faster than this still reads as one: the words hold for at least this long. */
+const CHECK_MIN_MS = 700
+/** When this page last finished a check, for a launcher that does not say when it last looked (frizz-dev). */
+let checkedHere: number | undefined
+
+/**
+ * "Check for updates": the launcher looks for a newer version now (requestFrizzUpdateCheck) instead of at
+ * its next half-hourly probe, and the shared status poll is refetched so every reader sees the answer.
+ * The phone's update row and the desktop's up-to-date button both run it.
+ */
+export function useUpdateCheck() {
+  const queryClient = useQueryClient()
+  const status = useSupervisorStatus().data ?? null
+  const now = useNowMs()
+  const check = useMutation({
+    mutationFn: async () => {
+      const started = Date.now()
+      try {
+        await requestFrizzUpdateCheck()
+        // The whole status, refetched rather than taken from the answer: what this request's session may
+        // do rides only on a status read.
+        await queryClient.refetchQueries({ queryKey: SUPERVISOR_STATUS_KEY, exact: true })
+        checkedHere = Date.now()
+      } finally {
+        const left = CHECK_MIN_MS - (Date.now() - started)
+        if (left > 0) await new Promise((resolve) => window.setTimeout(resolve, left))
+      }
+    },
+  })
+  return {
+    /** The launcher can look on request. */
+    available: status?.checkUpdate === true,
+    checking: check.isPending,
+    /** Why the last check could not look, until the next one starts. */
+    error: check.error instanceof Error ? check.error.message : undefined,
+    /** How long ago the launcher last looked ("just now", "4m ago"): its own reading, or this page's last
+     *  check where it sends none. Null before either. */
+    checked: checkedAgo(status?.updateCheckedAt ?? checkedHere, now),
+    run: () => { if (!check.isPending) check.mutate() },
   }
 }
 
@@ -731,6 +856,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
   const side: PanelSide = placement === "rail" ? "right" : "below"
   const [open, setOpen] = useState(false)
   const control = useUpdateRestart()
+  const check = useUpdateCheck()
   if (!control.visible) return null
 
   return (
@@ -758,6 +884,8 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
         rejected={control.rejected}
         preparing={control.preparing}
         placement={placement}
+        onCheck={check.available ? check.run : undefined}
+        checking={check.checking}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onClick={() => {
@@ -774,7 +902,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
         </AnchoredPanel>
       ) : open ? (
         <AnchoredPanel side={side}>
-          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} />
+          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} />
         </AnchoredPanel>
       ) : null}
     </div>

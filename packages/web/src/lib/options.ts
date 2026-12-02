@@ -50,6 +50,19 @@ export const CLAUDE_DISPATCH_PERMISSION_OPTIONS: SelectOption[] = (["auto", "byp
   title: PERMISSION_MODE_LABELS[m],
 }))
 
+/** What the mode new Claude threads start in means, in the new-thread box's words: the desktop selector's
+ *  hover title and the phone's read-only line's tap panel (PhoneNewThreadFacts.tsx) read this one copy. */
+export const CLAUDE_LAUNCH_PERMISSION_HELP: Record<"auto" | "bypassPermissions", string> = {
+  auto: "New Claude threads in this project start in Auto: a classifier reviews each action, and what it won't decide becomes an approval card.",
+  bypassPermissions: "New Claude threads in this project start in Bypass: nothing is checked.",
+}
+
+/** The phone's read-only line under the project name: the selector's own label, and the word Settings files it under. */
+export const CLAUDE_LAUNCH_PERMISSION_LINE: Record<"auto" | "bypassPermissions", string> = {
+  auto: `${PERMISSION_SHORT.auto} permissions`,
+  bypassPermissions: `${PERMISSION_SHORT.bypassPermissions} permissions`,
+}
+
 // An OpenCode thread's four real modes (ARCHITECTURE.md § OpenCode backend). `auto` is not one: OpenCode
 // has no classifier to give it meaning.
 export const OPENCODE_PERMISSION_OPTIONS: SelectOption[] = [
@@ -202,17 +215,24 @@ export function claudeEfforts(model: string | undefined): string[] {
   return model && ULTRACODE_MODELS.has(model) ? [...EFFORTS, ULTRACODE] : [...EFFORTS]
 }
 
-// Labels span BOTH ladders: Claude's low..max (plus ultracode) and codex's "ultra". An unlabeled effort
-// (a future codex level) falls back to a Title-cased slug in the option builders below.
-export const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "X-high", max: "Max", ultra: "Ultra", ultracode: "Ultracode" }
-
 // The full effort ordering, low→high — used to clamp a stored effort into a codex model's supported set,
 // and to order the profile grid's columns. "ultracode" sorts last to match how Claude Code's own
 // /effort lists it; it RUNS at xhigh but carries orchestration on top, so it is the ladder's ceiling.
 const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max", "ultra", "ultracode"]
 
-function effortLabel(e: string): string {
-  return EFFORT_LABEL[e] ?? e.charAt(0).toUpperCase() + e.slice(1)
+/**
+ * THE word a person reads for an effort level, on every surface: the picker's cells and selects, the
+ * model chip ("Opus 5.5 › High"), a thread's header and actions sheet, a sub-agent's profile, the
+ * pending-profile hint and the dispatch errors. The VALUE stays lowercase everywhere it is stored, sent
+ * or parsed; only what is drawn goes through here. "" is a model's own default level, which is what an
+ * OpenCode model runs on until a level is picked.
+ */
+export function effortLabel(effort: string): string {
+  if (effort === "") return "Default"
+  // Every level, on both ladders and any future one, is its own slug in sentence case: "xhigh" reads
+  // "Xhigh", which the picker's petite caps draw XHIGH (maintainer 2026-12-01: "i like XHIGH (no
+  // hyphen)"). It read "X-high" in the grid and "x-high" on the phone until then.
+  return effort.charAt(0).toUpperCase() + effort.slice(1)
 }
 
 // The effort SelectOptions for a specific CLAUDE model — the mirror of codexEffortOptions below, so
@@ -221,7 +241,7 @@ function effortLabel(e: string): string {
 // "Default" row used by Settings; the composer omits it and always shows a concrete level.
 export function claudeEffortOptions(model: string | undefined, opts: { withDefault: boolean }): SelectOption[] {
   const optionList = claudeEfforts(model).map((e) => ({ value: e, label: effortLabel(e) }))
-  return opts.withDefault ? [{ value: "", label: "Default" }, ...optionList] : optionList
+  return opts.withDefault ? [{ value: "", label: effortLabel("") }, ...optionList] : optionList
 }
 
 // Coerce a stored Claude effort into what the SELECTED Claude model supports — the claude-side twin of
@@ -239,7 +259,7 @@ export function claudeEffortForModel(model: string | undefined, effort: string):
 export function codexEffortOptions(model: CodexModel | undefined, opts: { withDefault: boolean }): SelectOption[] {
   const efforts = model?.efforts ?? []
   const optionList = efforts.map((e) => ({ value: e, label: effortLabel(e) }))
-  return opts.withDefault ? [{ value: "", label: "Default" }, ...optionList] : optionList
+  return opts.withDefault ? [{ value: "", label: effortLabel("") }, ...optionList] : optionList
 }
 
 // Coerce a stored effort into what the SELECTED codex model actually supports, so the dropdown always

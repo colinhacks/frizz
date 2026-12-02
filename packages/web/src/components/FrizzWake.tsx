@@ -31,7 +31,7 @@
 // accent ref, the corner glyph) with no hierarchy between them.
 import { Fragment, useId, useRef, useState, type ReactNode } from "react"
 import { AlarmClock, Bell, Bot, Github, Hourglass, MessageCircleOff, Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
+import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
@@ -95,6 +95,8 @@ export function FrizzWake({ steer: served, text, sourceId, at }: { steer?: Githu
   if (limit) return <LimitResumeDivider window={limit.window} sourceId={sourceId} at={at} />
   const switched = parseLimitModelSwitchWake(text)
   if (switched) return <LimitModelSwitchDivider capped={switched.capped} to={switched.to} sourceId={sourceId} at={at} />
+  const accountSwitch = parseLimitAccountSwitchWake(text)
+  if (accountSwitch) return <LimitAccountSwitchDivider window={accountSwitch.window} sourceId={sourceId} at={at} />
   const park = parseParkWake(text)
   if (park) return <ParkDivider wake={park} sourceId={sourceId} at={at} />
   const lapsed = parsePrWatchExpiredWake(text)
@@ -640,6 +642,26 @@ function LimitModelSwitchDivider({ capped, to, sourceId, at }: { capped: string;
   )
 }
 
+// The account helper's answer to a limit: the cap still stands on the account the thread hit it on, and
+// the operator's account helper moved the provider to another of their accounts. It names no account, as the steer names none
+// (the label is the helper's, often an email, and a transcript gets shared).
+//
+// NARROW, IT IS "Switched account" ALONE. At 420px "Weekly limit — switched account" clipped to
+// "WEEKLY LIMIT — SWITCH…" (measured 2026-12-02), losing the news. Which window it was is what the
+// pause card right above the line already says in full.
+function LimitAccountSwitchDivider({ window, sourceId, at }: { window: LimitWindow; sourceId?: string; at?: string }) {
+  const named = window === "weekly" ? "Weekly" : window === "session" ? "Session" : window === "model" ? "Model" : null
+  const label = `${named ? `${named} usage limit` : "Usage limit"} — switched account`
+  return (
+    <WakeDivider icon={Hourglass} sourceId={sourceId} marker="limit-account-switch" ariaLabel={label} at={at}>
+      <span className="min-w-0 truncate">
+        <span className={WAKE_DIVIDER_WIDE_ONLY}>{named ? `${named} usage limit` : "Usage limit"} — switched account</span>
+        <span className={WAKE_DIVIDER_NARROW_ONLY}>Switched account</span>
+      </span>
+    </WakeDivider>
+  )
+}
+
 // ---- THE BACKGROUND-SHELL HAIRLINE -----------------------------------------------------------------
 // Deliberately INDISTINGUISHABLE from the divider the runtime-reported completion draws — same glyph,
 // same «guillemets», same outcome words as the server's own `backgroundWakeLabel`. That is the entire
@@ -800,7 +822,7 @@ function GithubSteerDivider({ steer, text, sourceId, at }: { steer: GithubWakeSt
   // permalink IS a url on that PR — following the ref lands you on the PR *at the comment*, which is
   // strictly what you wanted from either of the two links. A burst has no single item to deep-link, so
   // it points at the PR and its rows carry their own permalinks.
-  const href = only?.url ?? refUrl
+  const href = safeGithubWakeUrl(only?.url, steer.ref) ?? refUrl
   // "ALREADY on", not "caught up ON … ON": the ref is appended with `on` below, so any title ending in a
   // preposition says it twice. `already` is also the word doing the work — it is what tells the reader
   // this is history the watcher handed over, not something that just happened.

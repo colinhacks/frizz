@@ -228,7 +228,7 @@ export function transcriptBehindRest(t: ThreadView | undefined, messages: readon
   let landedAfter = false
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
-    if (m.queued) continue
+    if (m.queued || (m.kind === "event" && m.boundary === "human")) continue
     if (m.kind === "event" && m.boundary === "rest") return landedAfter
     if (m.role === "user") break
     landedAfter = true
@@ -261,7 +261,9 @@ export function transcriptBehindRest(t: ThreadView | undefined, messages: readon
 export function transcriptBehindTurn(t: ThreadView | undefined, messages: readonly RestEvidence[]): boolean {
   const sendOnItsWay = t?.deliveryInFlight === true && !t.answersInFlight
   if (!t || (t.runtime !== "running" && t.runtime !== "spawning" && !sendOnItsWay)) return false
-  const last = messages[messages.length - 1]
+  let i = messages.length - 1
+  while (i >= 0 && messages[i].kind === "event" && messages[i].boundary === "human") i--
+  const last = messages[i]
   return last?.kind === "event" && last.boundary === "rest"
 }
 

@@ -1,10 +1,13 @@
 import { realpathSync } from "node:fs"
+import { homedir } from "node:os"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import { frizzRoots, launchHostDir } from "./frizz-paths.ts"
 import { isUnderRoot } from "./local-file.ts"
 import { normalizeLocalPath } from "./local-path.ts"
 import { listProjects } from "./project-registry.ts"
 import { homeProjectFrizzDir, isHomeDirectory } from "./project-root.ts"
+
+const nativeRealpath = (path: string): string => (realpathSync.native ?? realpathSync)(path)
 
 // ── WHAT A READ-AND-ANSWER SESSION MAY READ OFF THE DISK ────────────────────────────────────────────
 // A file route is a session's whole way to `~/.ssh`: the readers' roots include all of home, on the reasoning
@@ -25,31 +28,46 @@ import { homeProjectFrizzDir, isHomeDirectory } from "./project-root.ts"
 const SECRET_NAME = new RegExp(
   "^(?:" + [
     "id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?",
-    "credentials(?:\\..*)?",
-    "secrets?(?:\\..*)?",
-    "token(?:\\..*)?",
+    "(?:.*[._-])?(?:credentials?|secrets?|tokens?|priv(?:ate)?[_-]?key|kubeconfig|firebase-adminsdk|service-account|htpasswd|netrc|npmrc|pgpass|pypirc)(?:[._-].*)?",
     "session-key",
     "sessions\\.json",
     "identity\\.key",
     "auth\\.json",
-    "service-account.*\\.json",
-    ".*\\.(?:pem|key|p12|pfx|keystore|jks|ppk|kdbx|tfstate|asc|gpg|token)",
+    "server\\.lock",
+    "frizz\\.db(?:-wal|-shm)?",
+    "cloud\\.json",
+    "github-token",
+    "registry\\.json",
+    "audit\\.jsonl",
+    "project-launch\\.owner",
+    "fresh-claims\\.json",
+    "tunnel-token",
+    ".*\\.(?:pem|key|p8|p12|pfx|keystore|jks|jceks|bks|ppk|kdbx|tfstate|tfstate\\.backup|tfvars|tfvars\\.json|asc|gpg|token|ovpn|der|pkcs8|pkcs12|kubeconfig|env|env\\.[^.]+)",
   ].join("|") + ")$",
   "i",
 )
 
 function refusedSegment(segment: string): boolean {
-  if (segment === "" || segment === ".frizz") return false
+  if (segment === "") return false
   return segment.startsWith(".") || SECRET_NAME.test(segment)
 }
 
 function refusedBelow(root: string, path: string): boolean {
-  return relative(root, path).split(sep).some(refusedSegment)
+  const segments = relative(root, path).split(sep)
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]!
+    // `.frizz` is only carved out at a project root's `threads/` or `worktrees/` subdirectories.
+    if (i === 0 && segment === ".frizz" && (segments[1] === "threads" || segments[1] === "worktrees")) {
+      continue
+    }
+    if (refusedSegment(segment)) return true
+  }
+  return false
 }
 
 function realOrNull(path: string): string | null {
   try {
-    return realpathSync(path)
+    return nativeRealpath(path)
   } catch {
     return null
   }
@@ -74,12 +92,29 @@ function readableUnderStateRoots(real: string): string | undefined {
 /**
  * The directories a board's remote readers may reach: every registered project, and the one it serves.
  *
- * NEVER THE HOME PROJECT'S. Its directory is the whole of home — every document, download and
- * `~/Library` database — and a session limited to read and answer was never meant to reach that. Its
- * threads' scratch stays readable, through the state root's rule above.
+ * NEVER THE HOME PROJECT'S — nor any ancestor of `$HOME` or Frizz's state roots (`/` or `/Users` or
+ * `~/Library`). Their subtrees hold documents, downloads, and Frizz's own state files, which a
+ * read-and-answer session was never meant to reach.
  */
 export function remoteProjectDirs(current: string): string[] {
-  return [current, ...listProjects().map((project) => project.path)].filter((dir) => !isHomeDirectory(dir))
+  const home = realOrNull(homedir()) ?? resolve(homedir())
+  const roots = frizzRoots()
+  const protectedDirs = [home, roots.data, roots.state, roots.cache].map((d) => realOrNull(d) ?? resolve(d))
+  return [current, ...listProjects().map((project) => project.path)].filter((dir) => {
+    if (isHomeDirectory(dir)) return false
+    const realDir = realOrNull(dir)
+    if (!realDir) return false
+    return !protectedDirs.some((p) => isUnderRoot(p, realDir))
+  })
+}
+
+const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32"
+
+function samePrefixPath(candidate: string, base: string): boolean {
+  if (!CASE_INSENSITIVE_FS) return isUnderRoot(candidate, base, false)
+  const a = candidate.toLowerCase()
+  const b = base.toLowerCase()
+  return a === b || a.startsWith(b.endsWith(sep) ? b : b + sep)
 }
 
 /**
@@ -97,11 +132,11 @@ export function remoteReadablePath(rawPath: string, projectDirs: readonly string
   if (!root) return null
   const realRoot = realOrNull(root)
   if (!realRoot || refusedBelow(realRoot, real)) return null
-  // The path as asked: a symlink's own name counts, whatever it points at. A path that reached this file
-  // through an alias of the root (macOS `/tmp` for `/private/tmp`) has nothing further to say.
+  // The path as asked: a symlink's own name counts, whatever it points at. On case-insensitive filesystems
+  // (macOS/Windows), compare prefixes case-insensitively so differing casing cannot skip this check.
   const asked = resolve(raw)
   for (const base of [root, realRoot]) {
-    if (isUnderRoot(asked, base, false) && refusedBelow(base, asked)) return null
+    if (samePrefixPath(asked, base) && refusedBelow(base, asked)) return null
   }
   return real
 }

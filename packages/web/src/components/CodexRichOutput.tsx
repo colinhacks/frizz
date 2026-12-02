@@ -18,6 +18,7 @@ import {
 import type { CodexHostDirective, CodexHostDirectiveValue } from "../lib/codexHostDirectives.ts"
 import { BLOCK_RADIUS } from "./TranscriptCard.tsx"
 import { getThemeSnapshot, subscribeTheme } from "../lib/theme.ts"
+import { getThemePresetSnapshot, subscribeThemePreset } from "../lib/themePreset.ts"
 import { createMermaidRenderQueue } from "../lib/mermaidRenderQueue.ts"
 import { lazyModule } from "../lib/lazyModule.ts"
 
@@ -186,11 +187,99 @@ function mermaidColors() {
   }
 }
 
+const MERMAID_FORBIDDEN_TAGS = new Set([
+  "script", "foreignobject", "iframe", "object", "embed", "img", "image",
+  "a", "button", "form", "input", "textarea", "select", "audio", "video",
+])
+
+/** Strip CSS `@import`, `url(...)`, and rules not scoped to this diagram's `#id`. */
+function sanitizeMermaidCss(css: string, id: string): string {
+  const withoutAt = css.replace(/@import[^;]*;?/gi, "").replace(/url\s*\([^)]*\)/gi, "none")
+  const prefix = `#${id}`
+  // Keep only blocks whose selector list is explicitly scoped to this diagram's own `#id`.
+  return withoutAt.replace(/([^{}]+)\{([^{}]*)\}/g, (match, rawSelectors: string, body: string) => {
+    const selectors = rawSelectors.split(",").map((s) => s.trim()).filter(Boolean)
+    if (selectors.length === 0 || !selectors.every((s) => s.startsWith(prefix))) return ""
+    // Block fixed/sticky/high z-index overlay positioning from themeCSS.
+    const safeBody = body.replace(/(?:position|z-index|inset|top|left|right|bottom)\s*:[^;]*;?/gi, "")
+    return `${selectors.join(", ")}{${safeBody}}`
+  })
+}
+
+/**
+ * Post-render defense-in-depth sanitizer on Mermaid's emitted SVG: strips all `data-*` attributes
+ * (preventing `data-local-path`/`data-md-source` click-hijacking), removes `<foreignObject>` and
+ * interactive/beacon elements, strips external `href`/`url()`, removes overlay utility classes, and
+ * scopes `<style>` strictly to `#${id}`.
+ */
+export function sanitizeMermaidSvg(svg: string, id: string): string {
+  if (typeof DOMParser === "undefined") return svg
+  const doc = new DOMParser().parseFromString(svg, "image/svg+xml")
+  const root = doc.documentElement
+  if (!root || root.tagName.toLowerCase() !== "svg") return ""
+  const walk = (el: Element) => {
+    for (const child of Array.from(el.children)) {
+      const tag = child.tagName.toLowerCase()
+      if (MERMAID_FORBIDDEN_TAGS.has(tag)) {
+        child.remove()
+        continue
+      }
+      if (tag === "style") {
+        child.textContent = sanitizeMermaidCss(child.textContent ?? "", id)
+        continue
+      }
+      walk(child)
+    }
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase()
+      const value = attr.value
+      if (name.startsWith("on") || name.startsWith("data-")) {
+        el.removeAttribute(attr.name)
+        continue
+      }
+      if (name === "href" || name === "xlink:href") {
+        if (!value.trim().startsWith("#")) el.removeAttribute(attr.name)
+        continue
+      }
+      if (name === "style") {
+        const cleaned = value
+          .replace(/url\s*\([^)]*\)/gi, "none")
+          .replace(/(?:position|z-index|inset)\s*:[^;]*;?/gi, "")
+        el.setAttribute(attr.name, cleaned)
+        continue
+      }
+      if (name === "class") {
+        const safe = value
+          .split(/\s+/)
+          .filter((cls) => cls && !/^(?:fixed|absolute|sticky|inset-|z-|pointer-events-|opacity-0$)/.test(cls))
+          .join(" ")
+        if (safe) el.setAttribute(attr.name, safe)
+        else el.removeAttribute(attr.name)
+      }
+    }
+  }
+  walk(root)
+  return new XMLSerializer().serializeToString(root)
+}
+
 const mermaidRenderer = createMermaidRenderQueue(
   async (request) => {
     const mermaid = await loadMermaid()
-    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: request.resolved === "dark" ? "dark" : "base", themeVariables: request.palette })
-    return mermaid.render(request.id, request.source)
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      htmlLabels: false,
+      flowchart: { htmlLabels: false },
+      secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "htmlLabels", "themeCSS"],
+      dompurifyConfig: {
+        ALLOW_DATA_ATTR: false,
+        FORBID_TAGS: ["img", "a", "button", "form", "input", "foreignobject", "iframe", "object", "embed"],
+      },
+      theme: request.resolved === "dark" ? "dark" : "base",
+      themeVariables: request.palette,
+    })
+    const rendered = await mermaid.render(request.id, request.source)
+    return { ...rendered, svg: sanitizeMermaidSvg(rendered.svg, request.id) }
   },
   (id) => document.getElementById(`d${id}`)?.remove(),
 )
@@ -198,6 +287,8 @@ const mermaidRenderer = createMermaidRenderQueue(
 export function MermaidDiagram({ source }: { source: string }) {
   const reactId = useId()
   const { resolved } = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
+  // The palette preset recolors the variables mermaidColors() reads, so a new one redraws the diagram too.
+  const { applied: palette } = useSyncExternalStore(subscribeThemePreset, getThemePresetSnapshot, getThemePresetSnapshot)
   const [state, setState] = useState<{ html?: string; error?: string }>({})
   const generation = useRef(0)
   // Declared above the early returns (hook order) — a rendered diagram is a large SVG, and rebuilding
@@ -220,7 +311,7 @@ export function MermaidDiagram({ source }: { source: string }) {
         setState({ error: message.slice(0, 240) })
       })
     return () => { live = false }
-  }, [reactId, resolved, source])
+  }, [reactId, resolved, palette, source])
 
   if (state.error) {
     return (

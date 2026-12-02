@@ -2583,6 +2583,23 @@ export function parseLimitModelSwitchWake(text: string): { capped: string; to: s
   return m ? { capped: m[1], to: m[2] } : null
 }
 
+/** The message a worker receives when the operator's account helper moved the provider onto another
+ *  account after this thread hit a limit. Nothing reset, so it cannot borrow `limitResumeSteer`, and it
+ *  names no account: the label is the helper's to choose, often an email, and a transcript is shared. */
+export function limitAccountSwitchSteer(window: LimitWindow): string {
+  const which = window === "weekly" ? "weekly usage limit" : window === "session" ? "session usage limit" : window === "model" ? "model usage limit" : "usage limit"
+  return `⏳ The ${which} that interrupted you is still closed on that account — Frizz switched to another account. Continue exactly where you left off.`
+}
+
+const LIMIT_ACCOUNT_SWITCH = /^⏳ The (weekly usage limit|session usage limit|model usage limit|usage limit) that interrupted you is still closed on that account — Frizz switched to another account\. Continue exactly where you left off\.$/
+
+/** Which window sent the thread to another account, or `null` when this is not an account-switch wake. */
+export function parseLimitAccountSwitchWake(text: string): { window: LimitWindow } | null {
+  const m = LIMIT_ACCOUNT_SWITCH.exec(text.trim())
+  if (!m) return null
+  return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
+}
+
 const LIMIT_RESUME = /^⏳ The (weekly usage limit|session usage limit|model usage limit|usage limit) that interrupted you has reset\. Continue exactly where you left off\.$/
 
 /** Which window reset, or `null` when this is not a limit-resume wake. The chat draws one hairline from
@@ -2624,9 +2641,12 @@ export function parkExpiredWakeMessage(status: readonly string[]): string {
 }
 
 /** Scheduler SOURCE 12, cause `dead` where every named item FINISHED: the park is simply over. */
-export function parkFinishedWakeMessage(status: readonly string[], several: boolean): string {
+export function parkFinishedWakeMessage(status: readonly string[], several: boolean, held = false): string {
+  // `held`: the park said `working` or `watching`, and the board keeps such a rest out of the queue while
+  // Frizz wakes the worker on it (server awaiting.refusedParkInCorrection, 2026-12-01). Read by
+  // PARK_FINISHED_HEAD up to "the park is over", so the tail may vary.
   return [
-    `✅ ${several ? "Everything you parked on has FINISHED" : "The work you parked on has FINISHED"}, so the park is over and your thread is back in the queue.`,
+    `✅ ${several ? "Everything you parked on has FINISHED" : "The work you parked on has FINISHED"}, so the park is over${held ? "." : " and your thread is back in the queue."}`,
     "",
     ...status,
     "",
@@ -4780,13 +4800,8 @@ export const ThreadView = z.object({
   // this instant's order. Lifecycle metadata like the snooze: written only by the pin/unpin verb, and
   // it outranks every derived state (a pinned thread that finishes stays pinned).
   pinnedAt: z.string().optional(),
-  // The instant the human pinned this thread on the CONSOLE's "By status" view (absent = not pinned
-  // there). A second shelf, independent of `pinnedAt`: pinning on the Console does not pin on the
-  // project's board, nor the other way round. The instant is the Console's pinned band's order across
-  // every project, and like the project pin it outranks every derived state.
-  consolePinnedAt: z.string().optional(),
   // The human answered "Leave pinned" to Mark as done's pin question once, so Done on this thread keeps
-  // its pin without asking again, whichever shelf it is on (absent = ask).
+  // its pin without asking again (absent = ask).
   leavePinned: z.literal(true).optional(),
   /** CHILD THREADS (Settings.childThreads): the thread that spawned this one with `frizzctl spawn-child`.
    *  Present only while that thread still exists. A child is never a row of its own on the board — not in
@@ -4965,8 +4980,8 @@ export function queuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou"
  * shelf at the top of the rail, so a report waits there, unmarked, rather than taking a turn in the queue.
  * Its asks and its failures still card (board.derivePlainReport says which is which).
  *
- * The board's pin only. The Console's "By status" has a shelf of its own and asks its own question
- * (lib/consoleBoard holdsCardOnConsole), because a report loses its card only where a pinned row shows it.
+ * Applies on every board and on All projects alike: every view lifts pinned threads into a Pinned band or
+ * tab, so a report is always shown there rather than taking a turn in the queue.
  */
 export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou" | "state" | "plainReport" | "pinnedAt">): boolean {
   return queuedThread(t) && !(t.plainReport === true && typeof t.pinnedAt === "string")
@@ -5568,6 +5583,26 @@ export const QuotaWindow = z.object({
 })
 export type QuotaWindow = z.infer<typeof QuotaWindow>
 
+// ---- Helper accounts (the accounts an operator-configured account helper can switch between) ----
+// One account the helper can make active. `label` is whatever the helper chose to call it (an email, a
+// nickname); Frizz shows it and never parses it. `state` is the helper's verdict on whether the account
+// could take over right now.
+export const HelperAccount = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  state: z.enum(["ok", "spent", "reserved", "needs-login", "error"]),
+  detail: z.string().optional(), // why the state is what it is, in the helper's words
+  windows: z.array(QuotaWindow),
+})
+export type HelperAccount = z.infer<typeof HelperAccount>
+
+export const AccountList = z.object({
+  helper: z.string(), // the helper's own name, from its `describe` answer
+  active: z.string().optional(), // the id of the account the provider's CLI is signed in as
+  accounts: z.array(HelperAccount),
+})
+export type AccountList = z.infer<typeof AccountList>
+
 // One provider's quota. `status: "ok"` carries live windows; "unavailable" means we could not read it
 // (no recent session, endpoint unreachable, not logged in) and the UI shows a neutral dash + `detail`.
 export const ProviderQuota = z.object({
@@ -5584,8 +5619,25 @@ export const ProviderQuota = z.object({
     ordinaryUsageAllowed: z.boolean().nullable().optional(), // null is explicitly unavailable
     blocked: z.boolean().optional(), // explicit workspace/spend-control denial beats apparent headroom
   }).optional(),
+  // Every account an operator-configured ACCOUNT HELPER can sign this provider in as (account-helper.ts
+  // on the server). Absent when no helper is configured, when it does not serve this provider, or when
+  // its last answer failed: the windows above stay the signed-in account's either way.
+  helperAccounts: AccountList.optional(),
 })
 export type ProviderQuota = z.infer<typeof ProviderQuota>
+
+// What OpenCode spent today, for the usage card's OpenCode block (server: backend/opencode-usage.ts).
+// OpenCode reports no limits Frizz can read, so this is a bill, not a gauge: cost in US dollars and tokens
+// sent and written (input, output and reasoning; cache reads left out), summed over every OpenCode session
+// on the machine since local midnight.
+export const OpencodeUsage = z.object({
+  status: z.enum(["ok", "unavailable"]),
+  cost: z.number().optional(),
+  tokens: z.number().optional(),
+  sessions: z.number().optional(),
+  detail: z.string().optional(),
+})
+export type OpencodeUsage = z.infer<typeof OpencodeUsage>
 
 // The polled quota snapshot the sidebar status bar renders — one entry per agent backend.
 export const QuotaSnapshot = z.object({
@@ -6116,24 +6168,15 @@ export const ReorderPinnedThreadsInput = z.object({
 }).strict()
 export type ReorderPinnedThreadsInput = z.infer<typeof ReorderPinnedThreadsInput>
 
-// Pin/unpin a thread on the CONSOLE's "By status" view — its own shelf, separate from the project
-// board's (ThreadView.consolePinnedAt). Session-guarded like the project pin.
-export const SetThreadConsolePinnedInput = z.object({
-  slug: ThreadSlug,
-  sessionId: z.string().min(1),
-  pinned: z.boolean(),
-}).strict()
-export type SetThreadConsolePinnedInput = z.infer<typeof SetThreadConsolePinnedInput>
-
-// A drag in the Console's pinned band. That band spans every project, so no one project can re-deal
+// A drag in the All projects Pinned band. That band spans every project, so no one project can re-deal
 // its order the way reorderPinnedThreads does: the browser deals the shelf's instants back out in the
 // new order and sends each project the new instants of ITS threads that moved. Pins and unpins
-// nothing — a slug that is not pinned on the Console is left alone. Each instant is the canonical UTC
-// form a snooze is (`Date#toISOString`), hence its validator.
-export const ReorderConsolePinnedThreadsInput = z.object({
+// nothing — a slug that is not pinned is left alone. Each instant is the canonical UTC form a snooze
+// is (`Date#toISOString`), hence its validator.
+export const PlacePinnedThreadsInput = z.object({
   pins: z.array(z.object({ slug: ThreadSlug, at: SnoozeUntil }).strict()).max(500),
 }).strict()
-export type ReorderConsolePinnedThreadsInput = z.infer<typeof ReorderConsolePinnedThreadsInput>
+export type PlacePinnedThreadsInput = z.infer<typeof PlacePinnedThreadsInput>
 
 // The recurring prompt's OPERATOR half — the Goal panel, arming and disarming in ONE call. The
 // text, the two triggers and the cadence are all views of one row, and splitting them into separate
@@ -7440,16 +7483,36 @@ const WAKE_MORE = /^- …and (\d+) more not listed — check .+ for the rest$/
 // line and is wrong until it is; dropping what it does not recognize is right in advance. Structural
 // integrity rides on the header's own COUNT instead (below), which is what actually catches a
 // misread — a truncated or padded burst still returns null.
+/** Validate a GitHub wake item URL: must be `https://github.com/<owner>/<repo>/...` for `ref`. */
+export function safeGithubWakeUrl(url: string | undefined, ref: string): string | undefined {
+  if (!url) return undefined
+  const hash = ref.indexOf("#")
+  if (hash <= 0) return undefined
+  const repoPrefix = `/${ref.slice(0, hash).toLowerCase()}/`
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== "https:" || parsed.hostname.toLowerCase() !== "github.com") return undefined
+    if (parsed.username || parsed.password) return undefined
+    if (!parsed.pathname.toLowerCase().startsWith(repoPrefix)) return undefined
+    return url
+  } catch {
+    return undefined
+  }
+}
+
 export function parseGithubWakeSteer(text: string): GithubWakeSteer | null {
   // Absent fields are OMITTED rather than set to undefined, so a parsed steer is deep-equal to the one
   // the formatter was handed — which is what makes the round-trip test a real contract.
-  const item = (label: string, actor: string, bot: boolean, at?: string, url?: string): GithubWakeItem => ({
-    label,
-    actor,
-    bot,
-    ...(at ? { at } : {}),
-    ...(url ? { url } : {}),
-  })
+  const item = (ref: string, label: string, actor: string, bot: boolean, at?: string, url?: string): GithubWakeItem => {
+    const safeUrl = safeGithubWakeUrl(url, ref)
+    return {
+      label,
+      actor,
+      bot,
+      ...(at ? { at } : {}),
+      ...(safeUrl ? { url: safeUrl } : {}),
+    }
+  }
   const lines = text
     .trim()
     .split("\n")
@@ -7460,7 +7523,7 @@ export function parseGithubWakeSteer(text: string): GithubWakeSteer | null {
   // has nothing to render from it, so it never gets a say in whether the card renders at all.
   const single = WAKE_SINGLE.exec(lines[0] ?? "")
   if (single) {
-    return { ref: single[3], omitted: 0, items: [item(single[2], single[4], single[1] === "🤖", single[5], single[6])] }
+    return { ref: single[3], omitted: 0, items: [item(single[3], single[2], single[4], single[1] === "🤖", single[5], single[6])] }
   }
   const head = WAKE_MULTI_HEAD.exec(lines[0] ?? "")
   if (!head) return null
@@ -7474,7 +7537,7 @@ export function parseGithubWakeSteer(text: string): GithubWakeSteer | null {
     }
     const m = WAKE_ITEM.exec(line)
     if (!m) continue // prose below the burst, not an item — see the header-count check below
-    items.push(item(m[2], m[3], m[1] === "🤖", m[4], m[5]))
+    items.push(item(head[3], m[2], m[3], m[1] === "🤖", m[4], m[5]))
   }
   // The header's own count is the authority on how many landed; disagreeing with it means we misread.
   // Now that an unrecognized line is skipped rather than refused, this is the WHOLE integrity check —
@@ -7878,6 +7941,13 @@ export const TranscriptEdit = z.object({
   // transport, so a diffstat recomputed from them undercounts any large edit.
   added: z.number().int().nonnegative().optional(),
   removed: z.number().int().nonnegative().optional(),
+  // The 1-based line, in the file as it stood before the edit, of the edit's first line. Both sides of
+  // one edit start there, so the card numbers its rows as the file does rather than from 1 inside the
+  // snippet. Set for a Claude Edit from its result (transcript.ts editStartLine) and 1 for a Write.
+  // UNSET wherever it is not known for certain: a `replace_all` edit, a string the file holds twice, a
+  // MultiEdit (its one patch combines every sub-edit), and every Codex, OpenCode and ACP edit, whose
+  // records carry no position. Never guessed: a wrong number is worse than the snippet's own.
+  line: z.number().int().positive().optional(),
 })
 export type TranscriptEdit = z.infer<typeof TranscriptEdit>
 
@@ -8089,12 +8159,18 @@ export const TranscriptMessage = z.object({
   //   wake       — a background task/shell completion `<task-notification>` re-invoked the agent
   //   compaction — the provider rewrote the conversation and dropped everything above this point
   //   rest       — the agent CAME TO REST: its turn ended and nothing further is in flight
+  //   human      — the human acted on the thread's lifecycle (Snooze or Mark as done), dividing
+  //                the stretch before the action from whatever runs after it
   // It was a bare boolean until the dividers grew icons (a shell glyph on a compaction line is simply
   // wrong), and the kind has to come from the SERVER: the alternative is the client sniffing the label
   // text, which is the guess this codebase refuses everywhere else. A string stays truthy, so any
   // surviving `if (boundary)` reads exactly as it did — including on a client that predates `rest`,
   // which draws it as an iconless divider rather than dropping it.
-  boundary: z.enum(["wake", "compaction", "rest"]).optional(),
+  boundary: z.enum(["wake", "compaction", "rest", "human"]).optional(),
+  // Which lifecycle verb produced a `boundary: "human"` divider (`"snooze"` or `"done"`), so the
+  // client draws the right glyph (AlarmClock vs Check) without sniffing the label text. Additive +
+  // optional: an older client draws an iconless divider carrying `text`.
+  humanInteraction: z.enum(["snooze", "done"]).optional(),
   // Block-ordered content for an assistant turn (see TranscriptPart). Defaults to [] so a pre-restart
   // server (which ships only text/tools) parses; the client renders `parts` when non-empty and falls
   // back to the legacy tools-then-text layout when it's empty. `text`/`tools` stay populated for that

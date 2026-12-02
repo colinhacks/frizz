@@ -54,6 +54,10 @@ export const store = proxy({
   // record is cleared by PageFrame's poll effect once an answer requested after that ack observes it
   // (nextControlPlane in api/restart.ts), or by the button when the POST is rejected.
   controlPlaneRestartAttempt: null as RestartAttempt | null,
+  // The build this page was served by: the first identity any supervisor answer named (api/restart.ts
+  // frizzBuildIdentity). PageFrame reloads on a "ready" naming another, and the update control reads the
+  // same comparison to say "Updating…" until that reload lands (updateInFlight). Cleared by the reload.
+  servedBuild: null as string | null,
   showSettings: false,
   showPalette: false,
   // The "?" sheet of keyboard shortcuts (components/ShortcutSheet.tsx, lib/shortcuts.ts).

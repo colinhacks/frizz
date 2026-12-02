@@ -464,9 +464,10 @@ try {
     writeFileSync(join(out, `${worker.backend}-transcript.json`), JSON.stringify(transcript, null, 2))
     record("worker-survived-and-answered-followup", { backend: worker.backend, thread: worker.thread, daemon: worker.daemon })
   }
-  // The recovered board's control reads "Frizz is up to date" once the launcher has confirmed there
-  // is nothing newer (greyed rather than hidden since 1ea81aa1), and "Restart Frizz" until then.
-  await until("browser recovered", () => page.evaluate(() => !!document.querySelector('button[aria-label="Restart Frizz"], button[aria-label="Frizz is up to date"]')))
+  // The recovered board's control reads "Restart Frizz" until the launcher has confirmed there is
+  // nothing newer, then "Check for updates" where the launcher can look again on a click (b362f3a6),
+  // or a greyed "Frizz is up to date" where it cannot (1ea81aa1).
+  await until("browser recovered", () => page.evaluate(() => !!document.querySelector('button[aria-label="Restart Frizz"], button[aria-label="Check for updates"], button[aria-label="Frizz is up to date"]')))
   if (argument("visual")) {
     for (const font of ["sans", "mono"]) {
       await page.setViewport({ width: 1280, height: 850, deviceScaleFactor: 6 })

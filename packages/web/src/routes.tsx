@@ -73,7 +73,10 @@ function RootLayout() {
           <ProjectRail />
         </div>
       ) : null}
-      <div className={railVisible ? RAIL_INSET_CLASS : undefined}>
+      {/* `data-page-root` names the page for the page lock's root pin (lib/pageScrollLock pinPageRoot),
+          which lifts it by the reader's offset. Named, not found by position: the rail's wrapper above is
+          `#root`'s first child whenever the rail is on. */}
+      <div data-page-root="" className={railVisible ? RAIL_INSET_CLASS : undefined}>
         <Outlet />
       </div>
       {/* HOSTED BY THE LAYOUT, not by the board: the toaster lived inside <App/>, so `showToast` from

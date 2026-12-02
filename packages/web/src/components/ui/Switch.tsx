@@ -10,6 +10,11 @@
 // element already gives us, and every Radix primitive this app does pull in earns it with a portal or a
 // focus trap. There is nothing to trap here.
 //
+// ONE SWITCH IN THE APP, and one "on": the filled `fg` track. Settings drew its own from 2026-12-01, an
+// iOS copy that was green when on, until review caught two primitives drifting apart; it uses this one at
+// its own sizes now. Green is the app's word for LIVE (the Settings sheet's "Connected" dot sits above its
+// switches), so an on switch in it read as a status.
+//
 // SIZED IN PIXELS, not in the Tailwind scale, because the sizes must stay in exact arithmetic. Two of
 // them, both derived rather than chosen:
 //
@@ -27,6 +32,14 @@ const SIZES = {
   sm: { track: "h-[16px] w-[28px]", thumb: "size-[12px]", travel: "translate-x-[12px]", onCap: "translate-y-[calc(6px_-_0.5cap)]" },
   // The form size, for a switch beside a normal label.
   md: { track: "h-[20px] w-[34px]", thumb: "size-[16px]", travel: "translate-x-[14px]", onCap: "translate-y-[calc(8px_-_0.5cap)]" },
+  // The phone's touch size, iOS's own 51×31 (the Settings sheet). Its hit area reaches past the track by
+  // 6px a side and 10px above and below, so a thumb that lands near it still lands on it.
+  lg: {
+    track: "relative h-[31px] w-[51px] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-['']",
+    thumb: "size-[27px]",
+    travel: "translate-x-[20px]",
+    onCap: "translate-y-[calc(13.5px_-_0.5cap)]",
+  },
 } as const
 
 // A NOTE ON `disabled`, because getting this wrong is what made the Goal panel flash. Do NOT wire it to
@@ -38,7 +51,7 @@ const SIZES = {
 //
 // Reserve `disabled` for a switch the operator genuinely may not move right now — a setting the current
 // state forbids — where the dim IS the message and stays put long enough to read.
-export function Switch({ checked, onChange, disabled, label, size = "sm", testId }: {
+export function Switch({ checked, onChange, disabled, label, size = "sm", align = "cap", testId }: {
   checked: boolean
   onChange: (next: boolean) => void
   disabled?: boolean
@@ -46,6 +59,12 @@ export function Switch({ checked, onChange, disabled, label, size = "sm", testId
    *  this is what a screen reader actually reads — never omit it. */
   label: string
   size?: keyof typeof SIZES
+  /**
+   * `cap` puts the pill on the cap band of the text beside it (see the class list). `center` leaves it to
+   * a row that centers its items: a Settings row, where the switch faces a name AND a line under it, and
+   * sits in the middle of the pair as a phone's own settings rows do.
+   */
+  align?: "cap" | "center"
   testId?: string
 }) {
   const s = SIZES[size]
@@ -76,7 +95,7 @@ export function Switch({ checked, onChange, disabled, label, size = "sm", testId
       // own height minus half a CAP — which the browser resolves per font, per size, with nothing to
       // re-measure when the setting flips. Needs the ROW to be `items-baseline`: with `items-center`
       // there is no shared baseline to align against and the correction silently lands ~1px off.
-      className={`inline-flex shrink-0 cursor-pointer items-center self-baseline rounded-full p-[2px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:cursor-default disabled:opacity-45 ${s.track} ${s.onCap} ${
+      className={`inline-flex shrink-0 cursor-pointer items-center rounded-full p-[2px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:cursor-default disabled:opacity-45 ${s.track} ${align === "cap" ? `self-baseline ${s.onCap}` : ""} ${
         checked ? "bg-fg" : "bg-border hover:bg-border-strong"
       }`}
     >
