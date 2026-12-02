@@ -142,13 +142,35 @@ function ProjectChip({ project, projects, onPick }: { project: ProjectCard; proj
 // header's (lib/phoneTitle.ts).
 
 /** The header's title on the phone's new-thread page. With `onToggle` (All projects) it opens the project
- *  list; without it (a project's own page, where the thread can only start in that project) it is text. */
-export function PhoneProjectTitle({ project, name, open = false, onToggle }: { project?: ProjectCard; name: string; open?: boolean; onToggle?: () => void }) {
+ *  list; without it (a project's own page, where the thread can only start in that project) it is text.
+ *
+ *  `subtitle` is a line under the name: the mode a new Claude thread starts in (PhoneNewThreadFacts.tsx
+ *  PhonePermissionNote), a fact about the project the line above names, not a repeat of it. The square then
+ *  stands beside BOTH lines, centered on them, so it stays on the header's center line with Close and Start and
+ *  the two lines start at one edge. The subtitle is its own control, so it is never inside the picker's button. */
+export function PhoneProjectTitle({ project, name, open = false, onToggle, subtitle }: { project?: ProjectCard; name: string; open?: boolean; onToggle?: () => void; subtitle?: ReactNode }) {
   const mark = project ? (
     <span className={`flex shrink-0 ${project.stale ? "grayscale" : ""}`}>
       <ProjectSquare project={project} size={PHONE_TITLE_MARK} />
     </span>
   ) : null
+  if (subtitle) {
+    return (
+      <div className="flex min-w-0 max-w-full items-center gap-2.5">
+        {mark}
+        <div className="flex min-w-0 flex-col items-start">
+          {onToggle ? (
+            <PhoneProjectTitleButton name={name} open={open} onToggle={onToggle} overMark={mark !== null} />
+          ) : (
+            <div data-phone-new-thread-title className={PHONE_TITLE}>
+              <span className="truncate">{name}</span>
+            </div>
+          )}
+          {subtitle}
+        </div>
+      </div>
+    )
+  }
   if (!onToggle) {
     return (
       <div data-phone-new-thread-title className={PHONE_TITLE}>
@@ -157,6 +179,10 @@ export function PhoneProjectTitle({ project, name, open = false, onToggle }: { p
       </div>
     )
   }
+  return <PhoneProjectTitleButton name={name} open={open} onToggle={onToggle} mark={mark} />
+}
+
+function PhoneProjectTitleButton({ name, open, onToggle, mark, overMark = false }: { name: string; open: boolean; onToggle: () => void; mark?: ReactNode; overMark?: boolean }) {
   return (
     <button
       type="button"
@@ -168,8 +194,9 @@ export function PhoneProjectTitle({ project, name, open = false, onToggle }: { p
       // keyboard, and the page would reflow under the list as it opened. Start keeps the caret the same way.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onToggle}
-      // The hit area runs the header's full height (56px), as the board header's title does.
-      className={`${PHONE_TITLE} relative rounded text-left outline-none active:opacity-70 before:absolute before:inset-x-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2`}
+      // The hit area runs the header's full height (56px), as the board header's title does. Beside a subtitle the
+      // square is outside the button, and the hit area reaches back over it (the square and PHONE_TITLE's gap).
+      className={`${PHONE_TITLE} relative rounded text-left outline-none active:opacity-70 before:absolute before:inset-x-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 ${overMark ? "before:-left-[36px]" : ""}`}
     >
       {mark}
       <span className="flex min-w-0 items-center gap-[3px]">
