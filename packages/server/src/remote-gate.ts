@@ -174,6 +174,8 @@ export const REMOTE_ACCESS = {
   projectIconClear: "full",
   settingsSet: "full",
   dispatchPreferenceSet: "full",
+  // Kept `"full"` so the REMOTE_ACCESS invariant holds (the web client references both); router.ts refuses
+  // launching host desktop apps / osascript when `pickerOnAnotherScreen()` is true (public/network caller).
   openLocalFile: "full",
   localFileApps: "full",
 
