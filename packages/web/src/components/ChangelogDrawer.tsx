@@ -1,76 +1,41 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useLayoutEffect, useMemo, useRef } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { ChevronRight } from "lucide-react"
 import type { ChangelogEntry } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { ageSpan } from "../lib/activityTime.ts"
-import { CHANGELOG_REPO, changelogQueryKey, demoteHeadings, entryKey, releaseStanding, type ReleaseStanding } from "../lib/changelog.ts"
+import { CHANGELOG_REPO, changelogQueryKey, entryKey, neighbors, plainSummary, releaseNotes, releaseStanding, type ReleaseStanding } from "../lib/changelog.ts"
 import { useInnerHtml } from "../lib/innerHtml.ts"
 import { useIsMobile } from "../lib/mobile.ts"
+import { PACKAGE_LABEL, releaseTitle, useChangelogNav, type ChangelogNav, type Product } from "../lib/changelogNav.ts"
 import { mdToHtml } from "../lib/markdown.ts"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
-
-// How many releases draw before "Show older". Each body is a page of Markdown with a collapsed commit list,
-// and the history is over a hundred of them; the newest are what anyone opens this for.
-const FIRST_PAGE = 12
+import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 
 /**
  * FRIZZ'S RELEASE NOTES, IN FRIZZ (2026-12-03). The server reads them from the project's GitHub releases
- * and caches them (server/src/changelog.ts); this draws them newest first, the server's and the `npx frizz`
- * command's together, each marked against what this machine runs: Installed, or Available when it is newer.
+ * and caches them (server/src/changelog.ts). Two levels, as a phone's Settings pages are: the releases of
+ * one package as a list, a line each, and one release's notes on a page of its own. All of them on one
+ * scroll ran past a hundred pages of notes, each with its commit list, and finding one version meant
+ * scrolling for it.
  *
- * Opened from the toast an update leaves, the phone's Settings, and ⌘K. `at` brings one release into view.
+ * The list is split by package. The server (what Update installs) and the `npx frizz` command are released
+ * on their own clocks and mostly carry the same changes, so read together each change appeared twice.
+ *
+ * Opened from the toast an update leaves and ⌘K as this sheet, and from the phone's Settings as a page
+ * inside Settings (SettingsDrawer.tsx), so its way back leads there. `at` opens one release's page.
  */
 export function ChangelogDrawer({ id, at, depth, widthDepth }: { id: number; at?: string; depth: number; widthDepth: number }) {
-  const changelog = useQuery({ queryKey: changelogQueryKey, queryFn: () => rpc.changelog(), staleTime: 60_000 })
-  const status = useSupervisorStatus().data
+  const nav = useChangelogNav(at)
   const phone = useIsMobile()
-  const entries = changelog.data?.entries ?? []
-  const target = at ? entries.findIndex((entry) => entryKey(entry) === at) : -1
-  const [shown, setShown] = useState(FIRST_PAGE)
-  const visible = entries.slice(0, Math.max(shown, target + 1))
-  const list = useRef<HTMLDivElement>(null)
-
-  // Bring the asked-for release into view once it has drawn, and again when the open layer is re-aimed.
-  useEffect(() => {
-    if (target < 0) return
-    list.current?.querySelector(`[data-release="${CSS.escape(at!)}"]`)?.scrollIntoView({ block: "start" })
-  }, [at, target])
-
-  const checked = changelog.data?.fetchedAt ? ageSpan(new Date(changelog.data.fetchedAt).toISOString()) : null
-  const subtitle = changelog.data?.error ?? (checked ? `Checked ${checked} ago` : undefined)
-
   return (
     <Sheet id={id} depth={depth} widthDepth={widthDepth}>
       {(close) => (
         <>
-          <SheetHeader title="Changelog" subtitle={subtitle} onClose={close} />
-          <div ref={list} data-scroll-view="one" data-changelog className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
-            {changelog.isLoading ? (
-              <div className="text-[13px] text-muted">Loading…</div>
-            ) : changelog.error ? (
-              <div className="text-[13px] text-danger-90">Couldn’t load the changelog: {(changelog.error as Error).message}</div>
-            ) : entries.length === 0 ? (
-              <div className="text-[13px] text-muted">{changelog.data?.error ?? "No releases yet."}</div>
-            ) : (
-              <>
-                {visible.map((entry) => (
-                  <Release key={entryKey(entry)} entry={entry} standing={releaseStanding(entry, status)} />
-                ))}
-                {visible.length < entries.length && (
-                  <button
-                    type="button"
-                    data-changelog-more
-                    className="mt-2 w-full rounded-md border border-border-strong py-2 text-[13px] text-muted hover:bg-hover hover:text-fg"
-                    onClick={() => setShown(visible.length + FIRST_PAGE * 2)}
-                  >
-                    Show older releases
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+          <SheetHeader title={nav.release ? releaseTitle(nav.release) : "Changelog"} back={!!nav.release} onClose={nav.release ? nav.back : close} />
+          <ChangelogView nav={nav} />
           {phone ? <div aria-hidden className="shrink-0" style={{ height: "env(safe-area-inset-bottom)" }} /> : null}
         </>
       )}
@@ -78,11 +43,76 @@ export function ChangelogDrawer({ id, at, depth, widthDepth }: { id: number; at?
   )
 }
 
+const PRODUCT_OPTIONS = [
+  { value: "server", label: PACKAGE_LABEL.server },
+  { value: "shell", label: PACKAGE_LABEL.shell },
+] as const
+
+/** The changelog's own scroll: the list, or one release. It fills the rest of its host's column. */
+export function ChangelogView({ nav }: { nav: ChangelogNav }) {
+  const changelog = useQuery({ queryKey: changelogQueryKey, queryFn: () => rpc.changelog(), staleTime: 60_000 })
+  const status = useSupervisorStatus().data
+  const entries = changelog.data?.entries ?? []
+  const entry = nav.release ? entries.find((candidate) => entryKey(candidate) === nav.release) : undefined
+  const scroller = useRef<HTMLDivElement>(null)
+  // A release's page opens at its top, and the list keeps its place across one: back lands where the reader
+  // left it. A package switch starts its list at the top.
+  const listTop = useRef(0)
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    el.scrollTop = nav.release ? 0 : listTop.current
+  }, [nav.release, nav.product])
+
+  const open = (key: string) => {
+    if (!nav.release) listTop.current = scroller.current?.scrollTop ?? 0
+    nav.open(key)
+  }
+  const switchProduct = (product: Product) => {
+    listTop.current = 0
+    nav.setProduct(product)
+  }
+
+  const checked = changelog.data?.fetchedAt ? ageSpan(new Date(changelog.data.fetchedAt).toISOString()) : null
+  const note = changelog.data?.error ?? (checked ? `Checked ${checked} ago` : null)
+
+  return (
+    <div ref={scroller} data-scroll-view={nav.release ?? nav.product} data-changelog className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      {changelog.isLoading ? (
+        <Notice>Loading…</Notice>
+      ) : changelog.error ? (
+        <Notice danger>Couldn’t load the changelog: {(changelog.error as Error).message}</Notice>
+      ) : entries.length === 0 ? (
+        <Notice>{changelog.data?.error ?? "No releases yet."}</Notice>
+      ) : nav.release ? (
+        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <Notice>This release isn’t in the changelog yet.</Notice>
+      ) : (
+        <div className="px-5 pb-5 pt-3 phone:px-4">
+          <SegmentedControl label="Package" value={nav.product} options={PRODUCT_OPTIONS} onChange={switchProduct} size="auto" className="w-full" />
+          <ul data-changelog-list className="mt-2">
+            {entries.filter((candidate) => candidate.package === nav.product).map((candidate) => (
+              <ReleaseRow key={entryKey(candidate)} entry={candidate} standing={releaseStanding(candidate, status)} onOpen={open} />
+            ))}
+          </ul>
+          {note ? <p className="mt-3 text-center text-[12px] text-muted-60 phone:text-[13px]">{note}</p> : null}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Notice({ children, danger = false }: { children: React.ReactNode; danger?: boolean }) {
+  return <div className={`px-5 py-4 text-[13px] ${danger ? "text-danger-90" : "text-muted"}`}>{children}</div>
+}
+
+const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
 const DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" })
 
-const PACKAGE_LABEL: Record<ChangelogEntry["package"], string> = {
-  server: "Frizz",
-  shell: "npx frizz",
+function releaseDate(iso: string, full = false): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return !full && date.getFullYear() === new Date().getFullYear() ? DAY.format(date) : DATE.format(date)
 }
 
 const STANDING_LABEL: Record<Exclude<ReleaseStanding, "none">, string> = {
@@ -90,33 +120,78 @@ const STANDING_LABEL: Record<Exclude<ReleaseStanding, "none">, string> = {
   available: "Available",
 }
 
-function Release({ entry, standing }: { entry: ChangelogEntry; standing: ReleaseStanding }) {
-  // mdToHtml, not useMarkdownHtml: that hook prefetches a hover card for every PR and commit the HTML
-  // links, and a page of release notes links hundreds (about 400 GitHub lookups on one open). The links
-  // themselves are full URLs; `githubRepo` only resolves a bare `#123` to the right repository.
-  const html = useMemo(() => mdToHtml(demoteHeadings(entry.body), { document: true, githubRepo: CHANGELOG_REPO }), [entry.body])
-  const inner = useInnerHtml(html)
-  const published = new Date(entry.publishedAt)
+function Standing({ standing }: { standing: ReleaseStanding }) {
+  if (standing === "none") return null
   return (
-    <section data-release={entryKey(entry)} className="scroll-mt-4 border-b border-border/60 pb-5 pt-1 mb-5 last:mb-0 last:border-b-0">
-      <header className="mb-2 flex items-baseline gap-2">
-        <a href={entry.url} target="_blank" rel="noreferrer" className="flex min-w-0 items-baseline gap-1.5 text-fg hover:underline">
-          <span className="text-[17px] font-semibold tracking-[-0.015em]">{PACKAGE_LABEL[entry.package]}</span>
-          <span className="font-mono text-[14px] tabular-nums text-muted">{entry.version}</span>
+    <span
+      data-release-standing={standing}
+      className={`shrink-0 self-center rounded-full border px-1.5 pb-px text-[10px] font-medium leading-[13px] ${standing === "available" ? "border-accent/50 text-accent" : "border-border-strong text-muted"}`}
+    >
+      {STANDING_LABEL[standing]}
+    </span>
+  )
+}
+
+function ReleaseRow({ entry, standing, onOpen }: { entry: ChangelogEntry; standing: ReleaseStanding; onOpen: (key: string) => void }) {
+  return (
+    <li className="border-b border-border/60 last:border-b-0">
+      <button
+        type="button"
+        data-changelog-row={entryKey(entry)}
+        onClick={() => onOpen(entryKey(entry))}
+        className="-mx-2 flex w-[calc(100%+16px)] items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:py-3 phone:active:bg-hover"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13.5px] font-semibold tabular-nums text-fg phone:text-[16px]">{entry.version}</span>
+            <Standing standing={standing} />
+            <time dateTime={entry.publishedAt} className="ml-auto shrink-0 text-[12px] tabular-nums text-muted phone:text-[13.5px]">
+              {releaseDate(entry.publishedAt)}
+            </time>
+          </div>
+          {entry.summary ? <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-[1.45] text-muted phone:text-[14px]">{plainSummary(entry.summary)}</p> : null}
+        </div>
+        <ChevronRight aria-hidden size={16} className="shrink-0 text-muted-60" />
+      </button>
+    </li>
+  )
+}
+
+function ReleasePage({ entry, entries, standing, onOpen }: { entry: ChangelogEntry; entries: readonly ChangelogEntry[]; standing: ReleaseStanding; onOpen: (key: string) => void }) {
+  // mdToHtml, not useMarkdownHtml: that hook prefetches a hover card for every PR and commit the HTML
+  // links, and one release's notes link dozens. `githubRepo` only resolves a bare `#123` to the right
+  // repository; the notes' own links are full URLs.
+  const html = useMemo(() => mdToHtml(releaseNotes(entry.body), { document: true, githubRepo: CHANGELOG_REPO }), [entry.body])
+  const inner = useInnerHtml(html)
+  const { older, newer } = neighbors(entries, entry)
+  return (
+    <article data-release={entryKey(entry)} className="px-5 pb-5 pt-3 phone:px-4">
+      <div className="mb-3 flex items-baseline gap-2 text-[12px] text-muted phone:text-[13.5px]">
+        <Standing standing={standing} />
+        <time dateTime={entry.publishedAt} className="tabular-nums">{releaseDate(entry.publishedAt, true)}</time>
+        <a href={entry.url} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-muted underline-offset-2 hover:text-fg hover:underline">
+          View on GitHub
         </a>
-        {standing !== "none" && (
-          <span
-            data-release-standing={standing}
-            className={`shrink-0 self-center rounded-full border px-1.5 pb-px text-[10px] font-medium leading-[13px] ${standing === "available" ? "border-accent/50 text-accent" : "border-border-strong text-muted"}`}
-          >
-            {STANDING_LABEL[standing]}
-          </span>
-        )}
-        <time dateTime={entry.publishedAt} className="ml-auto shrink-0 text-[12px] tabular-nums text-muted">
-          {Number.isNaN(published.getTime()) ? entry.publishedAt : DATE.format(published)}
-        </time>
-      </header>
+      </div>
       {entry.body ? <div className="md-body" dangerouslySetInnerHTML={inner} /> : <p className="text-[13px] text-muted">No notes for this release.</p>}
-    </section>
+      <nav aria-label="Other releases" className="mt-6 grid grid-cols-2 gap-2 border-t border-border/60 pt-4">
+        {older ? <StepButton entry={older} label="Older" onOpen={onOpen} /> : <span />}
+        {newer ? <StepButton entry={newer} label="Newer" onOpen={onOpen} end /> : <span />}
+      </nav>
+    </article>
+  )
+}
+
+function StepButton({ entry, label, onOpen, end = false }: { entry: ChangelogEntry; label: string; onOpen: (key: string) => void; end?: boolean }) {
+  return (
+    <button
+      type="button"
+      data-changelog-step={label.toLowerCase()}
+      onClick={() => onOpen(entryKey(entry))}
+      className={`flex flex-col rounded-md border border-border-strong px-3 py-2 outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:active:bg-hover ${end ? "items-end text-right" : "items-start text-left"}`}
+    >
+      <span className="text-[11px] text-muted phone:text-[12.5px]">{label}</span>
+      <span className="text-[13px] font-medium tabular-nums text-fg phone:text-[15px]">{entry.version}</span>
+    </button>
   )
 }

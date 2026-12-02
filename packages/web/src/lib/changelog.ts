@@ -70,3 +70,51 @@ export function pendingSummaries(entries: readonly ChangelogEntry[], from: strin
     .filter((entry) => compareVersions(entry.version, from) === 1 && (compareVersions(entry.version, to) ?? 1) <= 0)
     .map((entry) => ({ version: entry.version, summary: entry.summary! }))
 }
+
+/**
+ * The notes as the release page reads them in Frizz. The generated tail is dropped: the collapsed list of
+ * every commit (the bullets above already link each one) and the npm line (the header links the release).
+ * Handles are linked to their GitHub profiles, as GitHub's own release page links them: the notes link
+ * every pull request and commit, and a bare `@name` beside them read as the one reference left inert.
+ */
+export function releaseNotes(body: string): string {
+  const trimmed = body
+    .replace(/<details>\s*<summary>All \d+ commits?<\/summary>[\s\S]*?<\/details>/u, "")
+    .replace(/^Published to npm: \S+\s*$/mu, "")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trimEnd()
+  return demoteHeadings(linkMentions(trimmed))
+}
+
+// A GitHub login: letters, digits and single hyphens, up to 39 characters. Not after a word character (an
+// email), a `[` (a mention already linked) or a `/`; not before a `/` (`@types/node`) or a `.`-word.
+const MENTION = /(^|[^\w[/`@])@([A-Za-z\d](?:[A-Za-z\d]|-(?=[A-Za-z\d])){0,38})(?![\w/-]|\.\w)/gu
+
+/** `@name` → `[@name](https://github.com/name)`, outside code fences and inline code. */
+export function linkMentions(md: string): string {
+  let fence: string | null = null
+  return md.split("\n").map((line) => {
+    const open = /^\s*(```|~~~)/u.exec(line)?.[1]
+    if (open) fence = fence === null ? open : fence === open ? null : fence
+    if (fence !== null || open) return line
+    // Odd pieces between backticks are inline code.
+    return line.split("`").map((piece, i) => (i % 2 ? piece : piece.replace(MENTION, "$1[@$2](https://github.com/$2)"))).join("`")
+  }).join("\n")
+}
+
+/** The release before and after `entry` in its own package, for stepping through a package's history. */
+export function neighbors(entries: readonly ChangelogEntry[], entry: ChangelogEntry): { older?: ChangelogEntry; newer?: ChangelogEntry } {
+  const own = entries.filter((other) => other.package === entry.package)
+  const at = own.findIndex((other) => other.version === entry.version)
+  if (at < 0) return {}
+  return { newer: own[at - 1], older: own[at + 1] }
+}
+
+/** A summary as one line of plain text, for the list's preview: no code ticks, emphasis or link targets. */
+export function plainSummary(md: string): string {
+  return md
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1")
+    .replace(/(\*\*|__|`)/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+}
