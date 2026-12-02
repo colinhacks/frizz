@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { useSnapshot } from "valtio"
 import { useLocation, useParams } from "react-router"
-import { type UseQueryResult } from "@tanstack/react-query"
+import { type UseQueryResult, useQueryClient } from "@tanstack/react-query"
+import { prefetchUsage } from "../lib/usage.ts"
 import { Activity, ArrowLeft, Check, ChevronRight, Clock, Inbox, LayoutGrid, Pin, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ProjectRailCounts, type ThreadView } from "@frizz/shared"
 import { openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
-import { HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
+import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { sectionThreads, sessionIndicatorKind } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
@@ -25,10 +26,12 @@ import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phone
 import { phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
+import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { PinnedEmpty } from "./PinnedEmpty.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
+import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_LABEL, THREAD_LOADER_LABEL, THREAD_LOADER_SIZE } from "./FrizzLoader.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere, asksLabel, homeDirOf, MobileProjectRows } from "./MobileProjectRows.tsx"
@@ -599,6 +602,8 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
         <div
           key={key}
           data-row-motion={key}
+          // Its place in the list, for the stagger of the board's first rows (styles.css `data-board-arriving`).
+          style={{ "--row-i": i } as CSSProperties}
           inert={leaving || undefined}
           ref={(el) => {
             if (el) nodes.current.set(key, el)
@@ -655,10 +660,39 @@ function EmptyStage({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** How long the board's first rows count as arriving: the last row's 245ms delay and its 320ms rise, with room. */
+const BOARD_ARRIVAL_MS = 700
+
+/**
+ * Whether the board's first snapshot landed a moment ago, while this board was drawn waiting for it. Its
+ * rows then arrive (styles.css `data-board-arriving`) instead of cutting in under the loader. A board that
+ * was already loaded when this mounted is not an arrival, and neither is a tab opened later.
+ */
+function useBoardArrival(loaded: boolean): boolean {
+  const waited = useRef(!loaded)
+  const [arriving, setArriving] = useState(false)
+  // A layout effect, so the frame the rows are first painted in already carries the attribute.
+  useLayoutEffect(() => {
+    if (!loaded) {
+      waited.current = true
+      return
+    }
+    if (!waited.current) return
+    waited.current = false
+    setArriving(true)
+  }, [loaded])
+  useEffect(() => {
+    if (!arriving) return
+    const timer = setTimeout(() => setArriving(false), BOARD_ARRIVAL_MS)
+    return () => clearTimeout(timer)
+  }, [arriving])
+  return arriving
+}
+
 function EmptyBand({ label }: { label: string }) {
   return (
     <EmptyStage>
-      <p className="m-0 text-[15px] text-muted">{label}</p>
+      <p data-empty-band className="m-0 text-[15px] text-muted">{label}</p>
     </EmptyStage>
   )
 }
@@ -699,10 +733,6 @@ function WorkingSection({ id, label, count, children }: { id: string; label: str
 // Re-measure if the gear's size or stroke moves.
 const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[5px] rounded-full bg-accent"
 
-// THE BAR'S MEASURE: 49px of slots over the home indicator's inset, and a hairline on top. The list pads
-// its bottom by the same sum, so its last row scrolls clear of the bar.
-const BAR_SLOTS_PX = 49
-const BAR_PX = BAR_SLOTS_PX + 1
 // THE HEADER'S MEASURE (lib/phoneHeader.ts): the header's row is drawn at HEADER_ROW_PX, the list pads its
 // top by UNDER_HEADER, and a Working section's header sticks at it, so the three cannot drift apart
 // (mobileStickySections.e2e.test.ts checks the painted edges agree).
@@ -768,6 +798,10 @@ export function MobileBoard() {
   useEffect(() => {
     if (scope) rememberPhoneScope(scope)
   }, [scope])
+  // The usage card in Settings opens on readings already in the cache (lib/usage.ts): nothing else on a
+  // phone asks for them, and the first Codex read can start a server.
+  const queryClient = useQueryClient()
+  useEffect(() => prefetchUsage(queryClient), [queryClient])
   const { key: entryKey } = useLocation()
   const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, scope) ?? "queue")
   useEffect(() => tabMemory.remember(entryKey, scope, tab), [scope, tab, entryKey])
@@ -900,21 +934,31 @@ export function MobileBoard() {
   const projectSheet = useProjectSheet(currentProject?.home)
   // The scope's own mark beside its name, the one its row in the Projects tab wears: the project's square,
   // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
-  // from the first paint and its squares fill in when the registry answers; a project's square waits for
-  // the registry, rather than a placeholder that would swap under the reader.
-  const scopeProject = onConsole ? undefined : registry.data?.find((p) => p.slug === scope)
+  // from the first paint and its squares fill in when the registry answers.
+  // A PROJECT'S IS THE CARD THIS DEVICE KEPT until the registry answers (lib/projectCardKept.ts), so a
+  // reload draws the square and the name in its first frame. It read "Frizz", then the board's name alone,
+  // then the name with its square pushing it right: three headers in the first 150ms (2026-12-01, Lubos:
+  // "the current state is horrible"). On a device that never read the list, a placeholder holds the
+  // square's place and the name's, so nothing shifts when they arrive, and the header never says "Frizz":
+  // that names no project, and is not this one's name.
+  const scopeProject = onConsole ? undefined : (registry.data?.find((p) => p.slug === scope) ?? (registry.data ? undefined : keptProjectCard(scope)))
   const scopeMark = onConsole
     ? <AllProjectsFolder projects={registry.data ?? []} counts={projectCounts.data} size={PHONE_TITLE_MARK} />
     : scopeProject
       ? <span className={scopeProject.stale ? "grayscale" : undefined}><ProjectSquare project={scopeProject} size={PHONE_TITLE_MARK} /></span>
-      : null
+      : registry.data
+        ? null
+        : <span aria-hidden data-mobile-title-placeholder className="identity-placeholder shrink-0" style={{ width: PHONE_TITLE_MARK, height: PHONE_TITLE_MARK, borderRadius: "30%" }} />
   // The Console's name comes from the path, not its board: the merged board waits for every project's first
   // answer (api/consoleFeed.ts), and the header read "Frizz" until it came. A project's is its own name
   // (lib/projectName.ts), the one its row on the Projects tab, the new-thread page's title and the desktop
   // crumb wear. It was the origin's owner/repo, which names the repository rather than the project, so the
   // header disagreed with the row just tapped and never followed a rename. The repository is a row in the
   // project's sheet, behind this title (MobileProjectActionsSheet).
-  const boardTitle = onConsole ? CONSOLE_LABEL : (projectDisplayName(scopeProject, board) ?? "Frizz")
+  const boardTitle = onConsole ? CONSOLE_LABEL : projectDisplayName(scopeProject, board)
+  // Sized inline: `.identity-placeholder` is unlayered CSS, so its `width: 100%` beats a `w-24` utility, and
+  // inside the shrink-to-fit title that is 0. A name's x-height and about a short name's length.
+  const titleText = boardTitle ?? <span aria-hidden data-mobile-title-placeholder className="identity-placeholder" style={{ width: 96, height: 12 }} />
   // A tile is all ink, so its center is what the eye sets against the title's CAP band, not the line box
   // `items-center` centers it on. Here, under `items-center` alone, it sat high: 0.53px at a real 3x and
   // 0.19px at 2x (sans, 16.5px, raw pixels, 2026-11-30). 0.025em leaves -0.08px at 3x and +0.15px at 2x;
@@ -929,8 +973,27 @@ export function MobileBoard() {
   const onProjects = tab === "projects" && !statusView
   const projectsShown = useRef(false)
   if (onProjects) projectsShown.current = true
-  // The Queue list proper: not a status view, and only once the board has loaded (before then it says Loading…).
-  const onQueue = tab === "queue" && !statusView && !!board
+  // A PROJECT WHOSE QUEUE IS KNOWN TO BE EMPTY OPENS ON ITS EMPTY QUEUE, before its board arrives
+  // (2026-12-01). Switching projects drops the board (store.ts resetProjectState), so every switch drew the
+  // list blank for a round trip, started the loader and then cut the aurora in at full strength: a flash per
+  // switch, even between two projects with nothing queued (Lubos: "switching between multiple projects with
+  // empty Queue flashes it every time"). The rail's counts (lib/projectsQueries.ts, polled every 5s for the
+  // Projects badge) already say how many each project has queued, so a zero there draws the empty Queue at
+  // once, as opening the Queue tab does, with no loader over it. When the board lands it agrees, and nothing
+  // moves; if a row arrived in between, it arrives as any first row does and the aurora fades under it.
+  const scopeCounts = scopeProject ? projectCounts.data?.[scopeProject.id] : undefined
+  const queueKnownEmpty = !board && scopeCounts?.queued === 0
+  const onQueueTab = tab === "queue" && !statusView
+  // The Queue list proper: not a status view, and only once the board has loaded (before then the mark
+  // writes itself), or once the counts say it is empty.
+  const onQueue = onQueueTab && (!!board || queueKnownEmpty)
+  // The list waits on the board, so the mark stands in for it: every tab but Projects and a status view,
+  // which wait on their own reads, and a Queue already drawn empty.
+  const boardLoading = !board && !onProjects && !(statusView && !allDone) && !(onQueueTab && queueKnownEmpty)
+  // A page opened on a thread's address waits for the board under that thread's sheet, which covers the
+  // screen once the board lands. Read once, so the loader keeps its place through its fade-out.
+  const [landingOnThread] = useState(() => store.routeThreadSlug !== null)
+  const arriving = useBoardArrival(!!board)
 
   return (
     // NO VIEWPORT HEIGHT, here or on the list below: a phone page is as tall as what is in it (EmptyStage).
@@ -967,7 +1030,7 @@ export function MobileBoard() {
                   <button
                     type="button"
                     data-mobile-board-title
-                    aria-label={`${boardTitle}: project actions`}
+                    aria-label={boardTitle ? `${boardTitle}: project actions` : "Project actions"}
                     onClick={() => projectSheet.open?.(currentProject.project)}
                     // The 21px line is the ink; the TARGET is the header's whole 56px, out to the screen's left
                     // edge past the 18px inset that lines the mark up with the rows below. The empty stretch
@@ -976,12 +1039,12 @@ export function MobileBoard() {
                     className={`${PHONE_TITLE} relative rounded text-left active:opacity-70 before:absolute before:-left-[18px] before:right-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 before:content-['']`}
                   >
                     {headerIcon}
-                    <span className="truncate">{boardTitle}</span>
+                    <span className="truncate">{titleText}</span>
                   </button>
                 ) : (
                   <div data-mobile-board-title className={PHONE_TITLE}>
                     {onProjects ? null : headerIcon}
-                    <span className="truncate">{onProjects ? "Projects" : boardTitle}</span>
+                    <span className="truncate">{onProjects ? "Projects" : titleText}</span>
                   </div>
                 )}
               </>
@@ -1003,6 +1066,7 @@ export function MobileBoard() {
 
       <div
         data-mobile-board-list={listKey}
+        data-board-arriving={arriving || undefined}
         // `isolate`: the empty queue's aurora paints at -z-10 inside this list, over the page's background
         // and under every row, without ranking against the fixed chrome outside it. No viewport height: the
         // list is as tall as its rows (EmptyStage says why).
@@ -1016,6 +1080,7 @@ export function MobileBoard() {
           <QueueAurora
             empty={queueShownEmpty}
             covered={snap.drawers.some((d) => !d.closing)}
+            boardLoaded={!!board}
             headerPx={HEADER_PX}
             barPx={BAR_PX}
           />
@@ -1037,9 +1102,7 @@ export function MobileBoard() {
           <div className="flex min-h-0 flex-1 flex-col">
             <StatusListView status={statusView} />
           </div>
-        ) : !board ? (
-          <EmptyBand label="Loading…" />
-        ) : allDone ? (
+        ) : !board ? null : allDone ? (
           lists.done.length === 0 ? <EmptyBand label="Nothing finished yet." /> : <div><ThreadRows rows={lists.done} list="done" rowProps={rowProps} /></div>
         ) : tab === "working" ? (
           <>
@@ -1102,6 +1165,20 @@ export function MobileBoard() {
         ) : null}
       </div>
 
+      {/* THE BOARD'S LOADER (FrizzLoader), fixed between the header and the bar like the aurora, so it overlays
+          the list rather than standing in it: it fades out over the rows arriving under it. Lifted by the same
+          48px as an empty list's line (EmptyBand), so the two sit at one height.
+          ON A THREAD'S ADDRESS it is the thread's mark instead, at the screen's center (2026-12-01): the sheet
+          that opens when the board lands covers the screen and its loaders stand there at THREAD_LOADER_SIZE,
+          so the 64px mark between the bars shrank and dropped 44px as it handed over. */}
+      <FrizzLoaderExit
+        show={boardLoading}
+        className={`pointer-events-none fixed inset-x-0 flex items-center justify-center ${landingOnThread ? "inset-y-0" : "pb-24"}`}
+        style={landingOnThread ? undefined : { top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
+      >
+        <FrizzLoader label={landingOnThread ? THREAD_LOADER_LABEL : PROJECT_LOADER_LABEL} size={landingOnThread ? THREAD_LOADER_SIZE : PHONE_BOARD_LOADER_SIZE} />
+      </FrizzLoaderExit>
+
       {/* THE BAR. Fixed to the bottom edge and never moved by a script: no scroll listener hides it, and
           `env(safe-area-inset-bottom)` lifts its slots over the home indicator. Chrome's layer, the header's
           (lib/layers.ts), so a thread drawer, a sheet, Settings and every toast paint over it. Its fill is
@@ -1154,6 +1231,13 @@ function ProjectsTab({ registry, counts, current, onPickCurrent }: {
   current: PhoneScope | undefined
   onPickCurrent: () => void
 }) {
-  if (!registry.data) return <EmptyBand label={registry.error ? `Could not read the project registry: ${String(registry.error)}` : "Loading…"} />
+  if (registry.error && !registry.data) return <EmptyBand label={`Could not read the project registry: ${String(registry.error)}`} />
+  if (!registry.data) {
+    return (
+      <EmptyStage>
+        <FrizzLoader label="Loading projects" size={PHONE_BOARD_LOADER_SIZE} />
+      </EmptyStage>
+    )
+  }
   return <MobileProjectRows projects={registry.data} home={homeDirOf(registry.data)} counts={counts} current={current} onPickCurrent={onPickCurrent} />
 }

@@ -1932,7 +1932,7 @@ test("limit: a MODEL-scoped pause resolves against the endpoint's scoped weekly 
   h.tele.set("m", limitTele({ window: "model", at: faultAt, model: "Fable 5" }))
 
   // Scoped window still near-full inside the same week: no wake in either trigger.
-  let scoped = { key: "weekly-fable", label: "Fable wk", usedPercent: 100, resetsAt: (faultMs + 3 * day) / 1000 }
+  let scoped = { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 100, resetsAt: (faultMs + 3 * day) / 1000 }
   const s = h.make({ readQuota: async () => ({
     claude: { status: "ok" as const, windows: [
       { key: "5h", label: "5h", usedPercent: 12, resetsAt: (h.clock.ms + 3_600_000) / 1000 },

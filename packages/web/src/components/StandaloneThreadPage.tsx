@@ -21,6 +21,7 @@ import { PageFrame } from "./PageFrame.tsx"
 import { ThreadPageZone } from "./ThreadPageZone.tsx"
 import { exitFullscreen } from "./CollapseThreadLink.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
+import { ThreadLoader } from "./FrizzLoader.tsx"
 
 // THE WHOLE GEOMETRY OF /full lives in lib/fullLayout.ts (layoutVars), beside the rail's width: the board's
 // pane lays its thread out with the same lengths, and imports them from there so this page — a lazy chunk
@@ -176,8 +177,8 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
               className="flex h-full w-[var(--full-thread-narrow)] min-w-0 shrink-0 flex-col overflow-hidden border-border bg-panel phone:w-full phone:border-x-0! phone:pt-[env(safe-area-inset-top)] sm:border-x split:w-[var(--full-thread)] [view-transition-name:thread-chat]"
             >
               {route.kind === "loading" ? (
-                <div className="flex flex-1 items-center justify-center" role="status" aria-label="Loading thread">
-                  <span className="block h-5 w-5 animate-spin rounded-full border-2 border-muted/50 border-t-transparent" />
+                <div className="flex flex-1 items-center justify-center">
+                  <ThreadLoader />
                 </div>
               ) : route.kind === "missing" ? (
                 <MissingThread slug={slug} />

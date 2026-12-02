@@ -37,7 +37,7 @@ import { FrizzWake } from "./FrizzWake.tsx"
 import { LinkifiedText } from "./LinkifiedText.tsx"
 import { parseSentContext, splitProseByTokens, tokenLabel, type SentContextItem } from "../lib/composerContext.ts"
 import { parseSentComments } from "../lib/transcriptComments.ts"
-import { SentCommentsList } from "./TranscriptComments.tsx"
+import { DiffCommentScope, SentCommentsList, useOpensForDiffComments } from "./TranscriptComments.tsx"
 import { AnswersCard } from "./AnswersCard.tsx"
 import { StepsReportCard } from "./AwaitingSteps.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
@@ -146,6 +146,7 @@ import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
+import { ThreadLoader } from "./FrizzLoader.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
 // Answer types moved to lib/questionBlocks.ts (shared by the thread view and the answering
@@ -463,7 +464,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         <div className="flex-1 flex items-center justify-center text-sm text-muted">
           {/* Which of the six, and why in that order: lib/emptyTranscript.ts. */}
           {empty === "loading" ? (
-            <span className="flex items-center gap-2"><Dots /> Loading…</span>
+            <ColumnCenteredThreadLoader />
           ) : empty === "failed" ? (
             <TranscriptReadFailed error={q.error} retry={() => q.refetch()} />
           ) : empty === "starting" ? (
@@ -635,6 +636,40 @@ export function TranscriptSyncFallbackBanner({ fallback, isFetching, onRefresh, 
       <button type="button" onClick={onRetryLive} className="shrink-0 rounded-md border border-border px-2 py-1 text-[11px] text-fg/90 transition-colors hover:bg-panel">
         Retry live
       </button>
+    </div>
+  )
+}
+/**
+ * The transcript's loader, held on the CENTER OF THE THREAD'S COLUMN rather than of the transcript between
+ * the header and the prompt box. Every loader before it on a cold landing (the board's, the thread chunk's,
+ * the route's) stands at the column's center, because the header and the prompt box are not drawn yet; this
+ * one mounts with both around it, and centered on the space between them it stood 8px (phone) to 31px
+ * (desktop pane) higher, so the mark jumped as the thread arrived. Measured off the column, not off the
+ * header's and footer's heights, which differ by surface and by width.
+ */
+function ColumnCenteredThreadLoader() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [offset, setOffset] = useState(0)
+  useLayoutEffect(() => {
+    const own = ref.current
+    // The loader's untransformed center is its parent's, a flex box that centers it.
+    const area = own?.parentElement
+    const column = own?.closest<HTMLElement>("[data-thread-surface]")
+    if (!own || !area || !column) return
+    const measure = () => {
+      const c = column.getBoundingClientRect()
+      const a = area.getBoundingClientRect()
+      setOffset(c.top + c.height / 2 - (a.top + a.height / 2))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(column)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div ref={ref} style={offset ? { transform: `translateY(${offset}px)` } : undefined}>
+      <ThreadLoader />
     </div>
   )
 }
@@ -3116,6 +3151,9 @@ const FOLD_PROBE: ChatMessage = { role: "user", wake: true, text: "", tools: [],
 
 function MinimalToolActivity({ tools, at }: { tools: CollapsedTool[]; at?: string }) {
   const [expanded, setExpanded] = useState(false)
+  // An Edit card in here holding a pending comment on its lines opens the fold, so the card can open too.
+  const edits = useMemo(() => tools.flatMap((t) => t.edits ?? []), [tools])
+  useOpensForDiffComments(edits, () => setExpanded(true))
   const cardsId = useId()
   const total = tools.reduce((n, t) => n + t.count, 0)
   const label = settledToolActivityLabel(total, editedFileCount(tools))
@@ -4981,13 +5019,16 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // No gap on the container — between-block spacing is entirely the explicit VSpace elements.
   // `data-frizz-msg` stamps this root with the message's own `sourceId`: a stable per-message handle for
   // an inspector or an e2e selector, distinct from the pagination-anchor attribute (see the anchor test).
-  // `data-commentable` says its prose takes inline comments (TranscriptComments), which anchor on that id.
+  // `data-commentable` says its prose takes inline comments (TranscriptComments), which anchor on that id,
+  // and DiffCommentScope keys its edits so the lines of its Edit cards take them too.
   return (
     <div data-frizz-msg={m.sourceId} data-commentable="" className="flex flex-col text-[13px] min-w-0">
-      {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
-      {answerSheetOpen && answering && askBlocks.length > 0 ? (
-        <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
-      ) : null}
+      <DiffCommentScope sourceId={m.sourceId} tools={m.tools} parts={m.parts}>
+        {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
+        {answerSheetOpen && answering && askBlocks.length > 0 ? (
+          <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
+        ) : null}
+      </DiffCommentScope>
     </div>
   )
 }

@@ -85,10 +85,10 @@ test("the drawer is one untabbed list of interface preferences, with no project 
   // (The note above the component NAMES the retired tab in prose; what must be gone is the markup.)
   assert.doesNotMatch(source, /role="tab(?:list)?"|SettingsTabs|label: "(?:Project|Frizz) settings"/)
   // ONE body for both surfaces, so the map cannot drift between them: the groups in one order, the
-  // phone's Status first, the account leading the settings, the experiment last.
+  // phone's Status and Usage first, the account leading the settings, the experiment last.
   const body = source.slice(source.indexOf("function SettingsBody("), source.indexOf("const CONNECTION_WORD"))
   const groups = [...body.matchAll(/<SettingsGroup label="([^"]+)"/g)].map((m) => m[1])
-  assert.deepEqual(groups, ["Status", "Account", "Appearance", "Queue", "Prompt box", "Notifications", "Files", "Experiments"])
+  assert.deepEqual(groups, ["Status", "Usage", "Account", "Appearance", "Queue", "Prompt box", "Notifications", "Files", "Experiments"])
   const rows = [...body.matchAll(/setting="([^"]+)"/g)].map((m) => m[1])
   assert.deepEqual(rows, ["theme", "palette", "thread-width", "project-rail", "wrap-code", "queue-order", "snooze-length", "dictation", "notifications", "local-file-links", "child-threads"])
   assert.equal([...source.matchAll(/<SettingsBody\b/g)].length, 1, "both surfaces draw the one body")
@@ -168,7 +168,7 @@ test("the GitHub picker carries the repo link in its header, one settings gear b
   // The slug is no longer an em-dashed suffix of the title (the dash must be gone from the MARKUP;
   // the comments above it are prose and may carry one).
   assert.doesNotMatch(header.slice(header.indexOf("<h2")), /—/)
-  const link = pickerSource.slice(pickerSource.indexOf("function RepoLink"), pickerSource.indexOf("function Segmented"))
+  const link = pickerSource.slice(pickerSource.indexOf("function RepoLink"), pickerSource.indexOf("function StateIcon"))
   assert.match(link, /href=\{`https:\/\/github\.com\/\$\{nameWithOwner\}`\}/)
   assert.match(link, /target="_blank"/)
   assert.match(link, /<ArrowUpRight aria-hidden="true" className="-mx-\[0\.29em\] size-\[1em\] shrink-0 self-baseline translate-y-\[calc\(0\.5em_-_0\.5cap\)\]"/)

@@ -90,6 +90,7 @@ import {
   ClaudeModel,
   CodexModel,
   ProviderQuota,
+  OpencodeUsage,
   QuotaSnapshot,
   AuthSnapshot,
   AccountLogoutInput,
@@ -234,6 +235,7 @@ import { reopenArchivedThreadForFollowUp, resumeThread, wakeParkedThreadForFollo
 import { opencodeModeOf } from "./backend/opencode-types.ts"
 import { antigravityProfileOf } from "./backend/antigravity-types.ts"
 import { opencodeNativeAvailable } from "./backend/opencode-service.ts"
+import { sharedOpencodeUsageReader } from "./backend/opencode-usage.ts"
 import { appendDelivery, beginDelivery, cancelDelivery, deliverOutstandingDeliveries, deliveryItem, dismissFailedDelivery, dropHeldDelivery, failHeldDeliveries, forgetDelivery, holdStrandedDeliveries, heldDeliveries, heldSendMustWait, holdDelivery, nextHeldRelease, noteHeldRelease, parseDeliveryLedger, recordDeliveryFailure, retireOutstandingDeliveries } from "./delivery-ledger.ts"
 import { noteSubAgentsEndedByInterrupt, runningSubAgentsOf } from "./interrupt-ended.ts"
 import {
@@ -5845,6 +5847,13 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => ctx.antigravityBridge
         ? ctx.antigravityBridge.quota(ctx.project.dir, { force: input?.force === true })
         : { status: "unavailable" as const, windows: [], detail: "The Antigravity bridge is unavailable" },
+    }),
+    // What OpenCode spent today, from its own `opencode stats` ledger (held a minute in the reader). Asked
+    // only by a usage card that shows OpenCode, because the user ran a thread on it or picked it.
+    opencodeUsage: query({
+      input: z.object({ force: z.boolean().optional() }).strict().optional(),
+      output: OpencodeUsage,
+      handler: async ({ input }) => sharedOpencodeUsageReader().usage({ force: input?.force === true }),
     }),
     // The models one ACP agent advertises — read by opening a throwaway session in the project dir
     // (cached in the bridge), so it is a separate query the composer asks only once a model picker

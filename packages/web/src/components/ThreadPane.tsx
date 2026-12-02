@@ -31,6 +31,7 @@ import { Tooltip } from "./Tooltip.tsx"
 import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { matchesShortcut, shortcutHint, targetOwnsKeys } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
+import { ThreadLoader } from "./FrizzLoader.tsx"
 
 // THE ONE-THREAD PANE (see lib/threadPane.ts): the board as a sidebar and one thread at full
 // height. The thread is the same ThreadView the drawer and /full draw; everything a queue card did about
@@ -84,6 +85,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   const threadPx = THREAD_WIDTH_PX[useSnapshot(prefs).threadWidth]
   publishPaneQueue(queue.map((t) => t.id))
   const slug = snap.paneSlug
+  const shownSlug = slug ?? snap.routeThreadSlug
   // With nothing selected there is nothing to be full screen about. A thread whose address is still settling
   // counts as selected: a cold link to a full-screen thread drew the sidebar for the frames before the board
   // arrived, then took it away.
@@ -206,13 +208,16 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
         // 62vw overran the window by 17px until 2026-11-10, half under the rail and half past the right edge.
         style={{ flex: "1 1 0", maxWidth: folded || fileBeside ? undefined : threadPx + railPx }}
       >
-        {slug ? <PaneThread key={slug} slug={slug} folded={folded} wide={wide} threadPx={threadPx} /> : <PaneEmpty parked={snap.routeThreadSlug !== null} queue={queue} />}
+        {/* A thread URL still settling draws its column already, loader and all (App.tsx lays the pane out
+            before the board on such a landing): the board's arrival then puts the same slug in the pane, so
+            the column is not remounted and its loader stays where it stood. */}
+        {shownSlug ? <PaneThread key={shownSlug} slug={shownSlug} parked={slug === null} folded={folded} wide={wide} threadPx={threadPx} /> : <PaneEmpty queue={queue} />}
       </main>
     </div>
   )
 }
 
-function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: boolean; wide: boolean; threadPx: number }) {
+function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; parked: boolean; folded: boolean; wide: boolean; threadPx: number }) {
   const snap = useSnapshot(store)
   const { artifacts } = useSnapshot(paneProto)
   const split = usePaneSplit()
@@ -220,7 +225,12 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
   const thread = useThreadSnapshot(slug)
   // The row the snapshot already read, not a walk of the tracked board, which would make every board
   // delta pay to wrap the threads array (trackedThreadLookup.guard.test.ts); as ThreadSheet does.
-  const route = resolveThreadRoute(board, slug, () => thread)
+  const resolved = resolveThreadRoute(board, slug, () => thread)
+  // A slug still parked is not the pane's to call missing: store.resolveRoutedThread decides that, and keeps a
+  // Console key parked until its project's first keyframe (a merged board can be published on its deadline
+  // before then). Until it settles the column keeps its loader, and MissingThread, which starts relocating
+  // the page, never mounts for the frame before resolveRoutedThread's own navigation.
+  const route = parked && resolved.kind === "missing" ? ({ kind: "loading" } as const) : resolved
   const queryClient = useQueryClient()
   const threeColumns = wide && !folded
   // The rail has room beside the thread full screen (from the split width up, as on /full) and in the three
@@ -355,7 +365,7 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
                 ? <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted" role="status">Thread “{slug}” was not found in this project.</div>
                 : <MissingThread slug={slug} />
             ) : (
-              <div className="flex flex-1 items-center justify-center"><span className="block h-5 w-5 animate-spin rounded-full border-2 border-muted/50 border-t-transparent" /></div>
+              <div className="flex flex-1 items-center justify-center"><ThreadLoader /></div>
             )}
           </div>
           <PaneEdgeToggle side="left" hidden={folded} onToggle={() => setPaneFolded(!folded)} />
@@ -406,9 +416,7 @@ function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hi
   )
 }
 
-function PaneEmpty({ parked, queue }: { parked: boolean; queue: readonly ThreadRow[] }) {
-  // A thread URL still settling has a thread coming, so the prompt would only flash.
-  if (parked) return null
+function PaneEmpty({ queue }: { queue: readonly ThreadRow[] }) {
   if (queue.length === 0) {
     return (
       <div data-pane-empty className="flex h-full flex-col items-center justify-center gap-2">
