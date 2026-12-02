@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type ReactNode,
 } from "react"
@@ -383,6 +384,27 @@ function useTurnRelease(record: InteractionRecord, siblings: readonly Interactio
   }
 }
 
+// A RESPONSE'S OUTCOME BELONGS TO ITS REQUEST, NOT TO THE BUTTONS THAT SENT IT. On a phone the bar sends,
+// and a failed send marks the request unanswerable until it is re-read (failClosedAmbiguousInteraction),
+// so the bar moves past it and unmounts. An error held in the bar's own state went with it, and the card,
+// which never sent, had nothing to say (pullfrog on colinhacks/frizz#160). Kept per request, the error and
+// the status are shown by every surface drawing that request: the card in the transcript, the bar, the sheet.
+type ResponseNote = { error?: string; status?: string }
+const NO_NOTE: ResponseNote = {}
+const responseNotes = new Map<string, ResponseNote>()
+const responseNoteListeners = new Set<() => void>()
+const subscribeResponseNotes = (listener: () => void) => {
+  responseNoteListeners.add(listener)
+  return () => { responseNoteListeners.delete(listener) }
+}
+function responseNoteKey(record: InteractionRecord): string {
+  return `${record.owner.threadSlug}\u0000${record.owner.sessionId}\u0000${record.id}`
+}
+function setResponseNote(key: string, patch: ResponseNote): void {
+  responseNotes.set(key, { ...responseNotes.get(key), ...patch })
+  responseNoteListeners.forEach((listener) => listener())
+}
+
 // ONE SEND PATH FOR A REQUEST, whatever draws its buttons: the card in the transcript, and on a phone the
 // bottom bar and the choices sheet (PhoneApprovals.tsx). The idempotent response id, the persistent-approval
 // confirmation, the turn release and the fail-closed recovery after an ambiguous write all live here, so a
@@ -400,8 +422,11 @@ export function useInteractionResponder(
   const qc = useQueryClient()
   const turn = useTurnRelease(record, siblings)
   const responseIds = useRef(new Map<string, string>())
-  const [error, setError] = useState<string>()
-  const [status, setStatus] = useState<string>()
+  const noteKey = responseNoteKey(record)
+  const note = useSyncExternalStore(subscribeResponseNotes, () => responseNotes.get(noteKey) ?? NO_NOTE)
+  const { error, status } = note
+  const setError = (message?: string) => setResponseNote(noteKey, { error: message })
+  const setStatus = (message?: string) => setResponseNote(noteKey, { status: message })
   const [responseAccepted, setResponseAccepted] = useState(false)
   const [confirming, setConfirming] = useState<CanonicalInteractionDecision>()
   const [durableAcknowledged, setDurableAcknowledged] = useState(false)
@@ -627,7 +652,8 @@ function InteractionApprovalCard({
   const respond = useInteractionResponder(record, siblings, { valuesFor, onAccepted: () => textKeys.forEach((key) => draftStore.clear(key)) })
   const { delivery, error, status, responseAccepted, confirming, durableAcknowledged, setDurableAcknowledged, submitDecision } = respond
   // ON THE PHONE THREAD PAGE an approval is answered from the bottom bar and its sheet (lib/phoneApprovals),
-  // so the card drops its buttons and is a reading surface: larger type, and a tap opens the sheet at it.
+  // so the card drops its decision buttons and is a reading surface: larger type, one control that opens the
+  // sheet at it, and a tap anywhere on it does the same.
   const phoneApprovals = usePhoneApprovals()
   const phonePosition = phoneApprovals?.positionOf(record.id)
   const onPhoneBar = phonePosition !== undefined
@@ -781,6 +807,21 @@ function InteractionApprovalCard({
               <span key={`scope-${decision.id}`} id={`${headingId}-scope-${decision.id}`} className="sr-only">{decision.scope}</span>
             ))}
           </div>
+        )}
+
+        {/* THE CARD'S OWN WAY IN ON A PHONE. The bar is the composer's resting row, and the composer draws
+            its prompt instead while it has focus or a draft: with a steer typed and nothing else, a waiting
+            approval had no control anywhere (pullfrog on colinhacks/frizz#160). So the card keeps one, and
+            it opens the same sheet the bar's ⌃ does. */}
+        {onPhoneBar && delivery.actionsEnabled && !readAndAnswerHost && (
+          <button
+            type="button"
+            data-phone-approval-open
+            onClick={() => phoneApprovals?.open(record.id)}
+            className="mt-4 flex h-11 w-full items-center justify-center rounded-[12px] border border-border-strong bg-panel text-[15px] font-semibold text-fg outline-none active:bg-hover focus-visible:ring-2 focus-visible:ring-focus-ink-50"
+          >
+            See choices
+          </button>
         )}
 
         {!APPROVAL_KINDS.has(record.payload.kind) && <RequestMetadata record={record} />}

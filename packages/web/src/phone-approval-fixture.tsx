@@ -15,7 +15,9 @@ import "./styles.css"
 // A PHONE THREAD PAGE WITH APPROVALS WAITING: the real cards (InteractionStack), the real bar in the real
 // <Composer>'s "bar" layout, and the real sheet, wired the way ChatView wires them on a phone, over a fake
 // RPC that holds the pending list and records every response. For phoneApprovals.e2e.test.ts and its
-// screenshots. `?theme=light` for the light palette; `?only=claude` for one request.
+// screenshots. `?theme=light` for the light palette; `?only=claude` for one request; `?fail=<id>` fails
+// the first response to that request, as a lost or refused response does, and its re-read finds it still
+// waiting.
 const params = new URLSearchParams(location.search)
 setThemePreference(params.get("theme") === "light" ? "light" : "dark")
 initFont()
@@ -41,6 +43,7 @@ let pending: InteractionRecord[] = [
 if (params.get("only") === "claude") pending = pending.slice(0, 1)
 
 const resolved: { id: string; decisionId: string }[] = []
+let failing = params.get("fail")
 ;(window as unknown as { phoneApprovalFixture: unknown }).phoneApprovalFixture = { resolved }
 const json = (result: unknown) => new Response(JSON.stringify({ result }), { headers: { "content-type": "application/json" } })
 const nativeFetch = window.fetch.bind(window)
@@ -48,9 +51,15 @@ window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.origin)
   if (!url.pathname.startsWith("/_frizz/rpc/")) return nativeFetch(input, init)
   const method = url.pathname.split("/").at(-1)
-  const body = JSON.parse(String(init?.body ?? "{}")) as { interactionId?: string; decisionId?: string }
+  // A mutation posts its input; a query (interactionGet) carries it in the URL.
+  const body = JSON.parse(String(init?.body ?? url.searchParams.get("input") ?? "{}")) as { interactionId?: string; decisionId?: string }
   if (method === "pendingInteractions") return json({ interactions: pending })
+  if (method === "interactionGet") return json({ interaction: pending.find((r) => r.id === body.interactionId) })
   if (method === "interactionResolve") {
+    if (body.interactionId === failing) {
+      failing = null
+      return new Response(JSON.stringify({ error: "The runtime did not answer." }), { status: 500, headers: { "content-type": "application/json" } })
+    }
     const record = pending.find((r) => r.id === body.interactionId)!
     resolved.push({ id: body.interactionId!, decisionId: body.decisionId! })
     pending = pending.filter((r) => r.id !== body.interactionId)
