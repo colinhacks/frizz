@@ -35,18 +35,41 @@ test("open overlay is a full-viewport modal block above every modal", () => {
   assert.match(html, /fixed inset-0/)
   assert.match(html, /z-\[300\]/)
   assert.doesNotMatch(html, /z-\[200\]/)
-  assert.match(html, /Updating and restarting Frizz/)
-  assert.match(html, /animate-spin/)
   // The focusable card is what we park focus on so Tab cannot reach a background control.
   assert.match(html, /tabindex="-1"/)
+  // It arrives rather than cutting in (styles.css restart-overlay-in / restart-card-in).
+  assert.match(html, /restart-overlay-in/)
+  assert.match(html, /restart-card-in/)
 })
 
-test("a supervisor message renders as a status sub-line, blank ones are dropped", () => {
+// ONE CARD FOR THE WHOLE RESTART (2026-12-02): with nothing handed over, the overlay draws the checklist's
+// first frame, never the old spinner card and its copy.
+test("with no view handed over the overlay is still the checklist, in the launcher's words", () => {
+  const html = renderToStaticMarkup(createElement(RestartOverlay, { open: true }))
+  assert.match(html, /aria-label="Restarting Frizz"/)
+  assert.match(html, /data-boot-progress="restart"/)
+  assert.deepEqual([...html.matchAll(/data-step="([^"]+)" data-state="([^"]+)"/g)].map((m) => `${m[1]}:${m[2]}`), ["stop:live", "start:todo"])
+  assert.doesNotMatch(html, /Updating and restarting Frizz|new build is being prepared|animate-spin rounded-full bg-fg/)
+})
+
+test("a supervisor message renders as a status line under the sentence, blank ones are dropped", () => {
   const withMessage = renderToStaticMarkup(createElement(RestartOverlay, { open: true, message: "Promoting build 42" }))
-  assert.match(withMessage, /Promoting build 42/)
+  assert.match(withMessage, /aria-live="polite"[^>]*>Promoting build 42</)
   const blank = renderToStaticMarkup(createElement(RestartOverlay, { open: true, message: "   " }))
-  const paragraphs = (blank.match(/<p /g) ?? []).length
-  assert.equal(paragraphs, 1)
+  assert.doesNotMatch(blank, /aria-live/)
+})
+
+test("the ready frame shows a check, the stopped clock and the board on its way", () => {
+  const html = renderToStaticMarkup(createElement(RestartOverlay, {
+    open: true,
+    ready: true,
+    progress: { kind: "update", title: "Frizz 0.5.0 is ready", elapsedMs: 19_400, openNow: false, steps: [{ key: "stop", label: "Stopped", version: "0.4.2", state: "done", note: "900ms" }] },
+  }))
+  assert.match(html, /data-boot-ready="true"/)
+  assert.match(html, /aria-label="Frizz 0.5.0 is ready"/)
+  assert.match(html, />19s</)
+  assert.match(html, /Opening the board…/)
+  assert.match(html, /text-success/)
 })
 
 // The second shape of the one overlay (finding 1, audit 2026-09-11): what the hold turns into after

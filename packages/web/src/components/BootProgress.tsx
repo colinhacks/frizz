@@ -16,6 +16,27 @@ import { LiveDot } from "./LiveDot.tsx"
 
 /** The recovery page's sentence under its heading (supervisor-pages.ts RECOVERY_PROGRESS_DETAIL). */
 export const BOOT_PROGRESS_DETAIL = "Running threads keep working. The board opens when it is ready."
+/** The sentence once the restart is over, for the beat before the page reloads (PageFrame READY_BEAT_MS). */
+export const BOOT_READY_DETAIL = "Opening the board…"
+
+/**
+ * The height of what `ref` holds, followed as it changes, so a wrapper can animate to it: a card whose
+ * checklist grows a row slides to its new height rather than jumping. Undefined until first measured,
+ * which leaves the wrapper at its natural height on the first frame.
+ */
+function useFollowedHeight(): [Ref<HTMLDivElement>, number | undefined] {
+  const ref = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState<number | undefined>(undefined)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => setHeight(el.offsetHeight))
+    observer.observe(el)
+    setHeight(el.offsetHeight)
+    return () => observer.disconnect()
+  }, [])
+  return [ref, height]
+}
 
 /** House grammar, two units at most: `24s`, `3m 12s`, `1h 05m` (boot-view.ts formatElapsed). */
 export function formatBootElapsed(ms: number): string {
@@ -132,7 +153,8 @@ export function BootSteps({ steps, className = "" }: { steps: BootViewStep[]; cl
   return (
     <ol className={`flex list-none flex-col gap-2 ${className}`}>
       {steps.map((step) => (
-        <li key={step.key} data-step={step.key} data-state={step.state} className="grid grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2.5">
+        // `boot-step-in` fades a row in as it arrives (styles.css): the launcher adds steps as a boot goes on.
+        <li key={step.key} data-step={step.key} data-state={step.state} className="boot-step-in grid grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2.5">
           <span className="flex h-[1.55em] items-center justify-center"><StepMark state={step.state} /></span>
           <div className="min-w-0">
             <div className="flex items-baseline gap-2.5">
@@ -169,19 +191,28 @@ export function BootSteps({ steps, className = "" }: { steps: BootViewStep[]; cl
 export function BootProgressCard({
   view,
   cardRef,
+  ready = false,
+  detail,
   onOpenNow,
   openNowError,
   openNowSent = false,
 }: {
   view: BootView
   cardRef?: Ref<HTMLDivElement>
+  /** The restart is over: a check instead of the live dot, the clock stopped, and the board on its way. */
+  ready?: boolean
+  /** A status line from the supervisor, under the sentence. */
+  detail?: string | null
   onOpenNow: () => void
   /** The launcher refused the request, in its words. */
   openNowError?: string
   /** The request is on its way; the next poll reports `opening`. */
   openNowSent?: boolean
 }) {
-  const elapsed = useTickingElapsed(view)
+  // The ready frame's clock is stopped at its last reading; every other frame counts on this page's clock.
+  const ticking = useTickingElapsed(ready ? undefined : view)
+  const elapsed = ready ? formatBootElapsed(view.elapsedMs) : ticking
+  const [contentRef, contentHeight] = useFollowedHeight()
   const stalled = view.steps.some((step) => step.state === "stalled")
   const opening = view.opening === true || (openNowSent && !openNowError)
   const callout = view.callout
@@ -192,14 +223,23 @@ export function BootProgressCard({
       data-boot-progress={view.kind}
       // 28rem, two over the plain restart card: the sentence under the title fits one line, and a
       // download's line of bytes, speed and time left fits beside nothing.
-      className="w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-border-strong bg-elevated p-5 text-left text-[12.5px] leading-[1.55] text-fg shadow-2xl shadow-shadow-ink/60 outline-none pointer-coarse:text-[15px]"
+      data-boot-ready={ready || undefined}
+      // `restart-card-in` lifts the card as the overlay fades in (styles.css).
+      className="restart-card-in w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-border-strong bg-elevated p-5 text-left text-[12.5px] leading-[1.55] text-fg shadow-2xl shadow-shadow-ink/60 outline-none pointer-coarse:text-[15px]"
     >
+      {/* The card slides to its new height as rows arrive and leave, instead of jumping. */}
+      <div style={contentHeight === undefined ? undefined : { height: contentHeight }} className="overflow-hidden transition-[height] duration-200 ease-out motion-reduce:transition-none">
+      <div ref={contentRef}>
       <h2 className="flex items-baseline gap-2.5 text-[15px] font-semibold tracking-[-0.01em] text-fg pointer-coarse:text-[17px]">
         {/* A baseline-aligned item with no text of its own contributes its border-box BOTTOM as its
             baseline, so the 6px dot's ink centre sits 3px above the baseline; `0.5cap` is half the
             resolved font's cap height, which puts it on the cap band's centre at any size (the
             recovery page's .dot carries the same correction). */}
-        {stalled ? (
+        {ready ? (
+          // The svg's box bottom sits on the baseline; half its height less half the cap height puts its
+          // center on the cap band, at any size (the dot below does the same at 3px).
+          <Check aria-hidden="true" strokeWidth={3} className="block size-[0.8em] shrink-0 translate-y-[calc(0.4em_-_0.5cap)] text-success" />
+        ) : stalled ? (
           <span aria-hidden="true" className="block h-1.5 w-1.5 shrink-0 translate-y-[calc(3px_-_0.5cap)] rounded-full bg-accent" />
         ) : (
           <LiveDot hue="agent" aria-hidden="true" style={{ transform: "translateY(calc(3px - 0.5cap))" }} />
@@ -207,7 +247,10 @@ export function BootProgressCard({
         <span className="min-w-0">{view.title}</span>
         {elapsed ? <span className="ml-auto whitespace-nowrap pl-2.5 font-mono text-[11px] font-normal tracking-normal tabular-nums text-muted pointer-coarse:text-[12.5px]">{elapsed}</span> : null}
       </h2>
-      <p className="mt-1.5 text-muted">{BOOT_PROGRESS_DETAIL}</p>
+      <p className="mt-1.5 text-muted">{ready ? BOOT_READY_DETAIL : BOOT_PROGRESS_DETAIL}</p>
+      {/* Only the supervisor's changing status line is a live region, so a screen reader is not read the
+          whole card again on every poll; the alertdialog announces the rest once on open. */}
+      {detail ? <p aria-live="polite" className="mt-1 text-[11.5px] leading-relaxed text-muted-80 pointer-coarse:text-[13px]">{detail}</p> : null}
       <BootSteps steps={view.steps} className="mt-3 border-t border-border pt-[11px]" />
       {callout || openNowError ? (
         <div data-boot-callout className="mt-3.5 rounded-[9px] border border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-panel px-3 pb-3 pt-[11px]">
@@ -234,6 +277,8 @@ export function BootProgressCard({
           ) : null}
         </div>
       ) : null}
+      </div>
+      </div>
     </div>
   )
 }

@@ -5,8 +5,10 @@ import { showToast, store } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import {
+  canUpdateRestart,
   frizzBuildIdentity,
   IDLE_RESTART_HOLD,
+  isPreparingUpdate,
   nextControlPlane,
   nextRestartHold,
   readyBelieved,
@@ -18,6 +20,17 @@ import {
   type RestartHold,
 } from "../api/restart.ts"
 import { formatCompactElapsed } from "../lib/durationLabels.ts"
+import {
+  READY_BEAT_MS,
+  readyCardView,
+  restartCardView,
+  sightPrepare,
+  startRestartRecord,
+  UPDATED_NOTICE,
+  updatedNoticeText,
+  type PrepareSighting,
+  type RestartRecord,
+} from "../lib/restartCardView.ts"
 import { RestartOverlay } from "./RestartOverlay.tsx"
 import type { BootView } from "@frizz/shared"
 import { navigate } from "../lib/navigation.ts"
@@ -39,12 +52,13 @@ import { navigate } from "../lib/navigation.ts"
 // server on every page belongs here. (The all-projects grid is not one of the two and has never
 // followed a restart.)
 export function PageFrame({ className, style, children }: { className: string; style?: CSSProperties; children: ReactNode }) {
-  const { restarting, message, hold, progress } = useControlPlane()
+  const { restarting, message, hold, view, ready } = useControlPlane()
   // The overlay BLOCKS until the hold stalls; past that it is a notice over a page that is interactive
-  // again (RestartOverlay.tsx).
+  // again (RestartOverlay.tsx). `restarting` includes the ready beat, which blocks like the rest of it.
   const blocking = restarting && !hold.stalled
   useEscapeSwallowed(blocking)
   useNotificationsMirror()
+  useUpdatedNotice()
   return (
     <>
       <RestartOverlay
@@ -52,7 +66,8 @@ export function PageFrame({ className, style, children }: { className: string; s
         message={message}
         stalled={hold.stalled}
         silentFor={hold.silentSince === null ? undefined : formatCompactElapsed(hold.silentForMs)}
-        progress={progress}
+        progress={view}
+        ready={ready}
       />
       {/* While restarting, the whole page subtree goes inert so nothing behind the scrim is focusable or
           clickable; the overlay above is a sibling OUTSIDE it so it stays interactive. Once the hold has
@@ -66,7 +81,7 @@ export function PageFrame({ className, style, children }: { className: string; s
   )
 }
 
-function useControlPlane(): { restarting: boolean; message: string | null; hold: RestartHold; progress: BootView | undefined } {
+function useControlPlane(): { restarting: boolean; message: string | null; hold: RestartHold; view: BootView | undefined; ready: boolean } {
   const snap = useSnapshot(store)
   // The public supervisor survives replacement of the app child. It is consequently the only
   // trustworthy transition signal: an old child can still say ready while the next artifact builds.
@@ -86,8 +101,41 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
   // reload, whichever tab clicked. It lives in the store so the update control reads the same comparison
   // (RestartFrizzButton.tsx updateInFlight) and says "Updating…" until this reload lands.
   const reloading = useRef(false)
+  // What the card is built from (lib/restartCardView.ts): the update's download as this page watched it,
+  // what the old server last said it was running and offering, the record a restart starts with, the last
+  // launcher view (kept through the polls that go unanswered), and the frame the ready beat holds.
+  const prepare = useRef<PrepareSighting | null>(null)
+  const lastReady = useRef<{ version?: string; updateVersion?: string; update: boolean } | null>(null)
+  const record = useRef<RestartRecord | null>(null)
+  const launcher = useRef<BootView | undefined>(undefined)
+  const lastView = useRef<BootView | undefined>(undefined)
+  const [readyView, setReadyView] = useState<BootView | null>(null)
+  const beat = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (beat.current !== null) window.clearTimeout(beat.current)
+  }, [])
   useEffect(() => {
     const status = supervisorStatus
+    // Whether the page showed the restart before this answer: the transition out of it is what the
+    // ready beat marks.
+    const wasRestarting = store.controlPlaneState === "restarting"
+    // Hold the ready frame for a beat, then go on. Only a restart the page showed has a frame to hold.
+    const finish = (then: () => void) => {
+      const last = lastView.current
+      if (!wasRestarting || !last) return then()
+      setReadyView(readyCardView(last, status?.version))
+      beat.current = window.setTimeout(then, READY_BEAT_MS)
+    }
+    // The reloaded page says the update worked (useUpdatedNotice). Only an update, and only once the
+    // answering server names a version other than the one this page left.
+    const noteUpdated = () => {
+      const left = record.current
+      if (left?.kind !== "update" || !status?.version || status.version === left.from) return
+      try {
+        sessionStorage.setItem(UPDATED_NOTICE, JSON.stringify({ from: left.from, to: status.version }))
+      } catch { /* storage blocked: the reload is still right, only the toast is lost */ }
+    }
+    if (status && isPreparingUpdate(status)) prepare.current = sightPrepare(prepare.current, status.progress!, Date.now())
     if (status) {
       // An optimistic, user-initiated restart raised the overlay before the supervisor confirmed the
       // transition. HOLD it until a poll actually OBSERVES a server-confirmed non-"ready" status: a
@@ -103,6 +151,8 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
       store.controlPlaneMessage = plane.message
       store.controlPlaneRestartAttempt = plane.attempt
       if (store.servedBuild === null) store.servedBuild = frizzBuildIdentity(status)
+      if (status.state === "ready" && plane.state === "ready" && !wasRestarting)
+        lastReady.current = { version: status.version, updateVersion: status.updateVersion, update: canUpdateRestart(status) }
     }
     // Step the hold on EVERY answer, null included — the null ones are the whole point. `restarting`
     // is what the page shows after applying this poll, so silence only ever accrues under the overlay.
@@ -114,7 +164,8 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
         sessionStorage.removeItem(RELOAD_AFTER_UPDATE_RESTART)
         sessionStorage.removeItem(UPDATE_RESTART_FROM_VERSION)
         reloading.current = true
-        navigate(destination, { replace: true, reason: "an update restart finished" })
+        noteUpdated()
+        finish(() => navigate(destination, { replace: true, reason: "an update restart finished" }))
         return
       }
       // Every OTHER tab: no destination was armed here, but the server answering is not the one that
@@ -122,9 +173,12 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
       // the URL carries a fragment and would load nothing.
       if (shouldReloadForNewBuild(store.servedBuild, status)) {
         reloading.current = true
-        navigate(null, { reason: "the server is a newer build than this page" })
+        noteUpdated()
+        finish(() => navigate(null, { reason: "the server is a newer build than this page" }))
         return
       }
+      // The same build came back (a plain restart): no reload, but the card still ends on its ready frame.
+      if (wasRestarting && store.controlPlaneState === "ready") finish(() => setReadyView(null))
     }
     if (status.state === "failed" && destination) {
       const fromVersion = sessionStorage.getItem(UPDATE_RESTART_FROM_VERSION) ?? undefined
@@ -149,8 +203,49 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
   }, [supervisorStatus, supervisorAnsweredAt])
   // The checklist the launcher reports while a server boots (api/restart.ts `progress`). Only a
   // "restarting" answer's: an update's "prepare" view rides on "ready" and belongs to the update button.
-  const progress = supervisorStatus?.state === "restarting" ? supervisorStatus.progress : undefined
-  return { restarting: snap.controlPlaneState === "restarting", message: snap.controlPlaneMessage, hold, progress }
+  // While the overlay is up, any view the launcher sends is the card's: the restart's checklist, or an
+  // update's source build when the overlay rose at the click (a launcher that reports no prepare phase).
+  // The last one is kept through polls that go unanswered, so a gap never sends the card back a step.
+  const restarting = snap.controlPlaneState === "restarting"
+  if (restarting && record.current === null) {
+    let armed = false
+    try {
+      armed = sessionStorage.getItem(RELOAD_AFTER_UPDATE_RESTART) !== null
+    } catch { /* storage blocked: read the click from the attempt alone */ }
+    record.current = startRestartRecord({
+      now: Date.now(),
+      update: armed || (snap.controlPlaneRestartAttempt !== null && lastReady.current?.update === true),
+      version: lastReady.current?.version,
+      updateVersion: lastReady.current?.updateVersion,
+      prepare: prepare.current,
+    })
+    prepare.current = null
+  }
+  if (!restarting && readyView === null) {
+    record.current = null
+    launcher.current = undefined
+    lastView.current = undefined
+  }
+  if (restarting && supervisorStatus?.progress) launcher.current = supervisorStatus.progress
+  const view = readyView ?? (restarting && record.current ? restartCardView(record.current, launcher.current, Date.now()) : undefined)
+  if (readyView === null && view) lastView.current = view
+  // The supervisor's status line reads under the card only while the launcher sends no checklist of its own.
+  return { restarting: restarting || readyView !== null, message: launcher.current ? null : snap.controlPlaneMessage, hold, view, ready: readyView !== null }
+}
+
+// The page an update reloaded into says it worked, once: the reloading tab left the versions behind
+// (PageFrame's noteUpdated), and the page reads them on its first render. Before 2026-12-02 an update
+// ended in a reload and nothing else, so nothing on the new page said the update had happened.
+function useUpdatedNotice(): void {
+  useEffect(() => {
+    let raw: string | null = null
+    try {
+      raw = sessionStorage.getItem(UPDATED_NOTICE)
+      sessionStorage.removeItem(UPDATED_NOTICE)
+    } catch { return }
+    const text = updatedNoticeText(raw)
+    if (text) showToast(text)
+  }, [])
 }
 
 // ESCAPE DOES NOTHING UNDER THE BLOCK. `inert` keeps focus and the pointer out of the page, but the
