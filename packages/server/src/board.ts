@@ -1542,6 +1542,15 @@ function quietParkLive(
   )
 }
 
+/** The steers a thread's current ```awaiting fence names under `threads:`. A steer is a wait only where the
+ *  worker says it waits on the reply: one-way news ("the commit landed") expects none, so an unnamed steer
+ *  must not count as something that will wake the thread (wakesOnItsOwn, the "until activity" snooze). */
+function steersNamedByFence<T extends { to_slug: string }>(steers: readonly T[], tele: SessionTelemetry | undefined): T[] {
+  if (steers.length === 0 || tele?.lastFence?.kind !== "awaiting") return []
+  const named = new Set(readAwaitingPark(tele.lastFence.hints).items.filter((i) => i.kind === "thread").map((i) => threadFenceKey(i.value)))
+  return steers.filter((s) => named.has(s.to_slug))
+}
+
 /** A `working`/`watching` park Frizz refused, on a rest it is still correcting the worker for
  *  (awaiting.refusedParkInCorrection). Out of the queue, and drawn as a thread about to be woken. */
 export function deriveParkInCorrection(
@@ -2334,7 +2343,7 @@ function sessionThreadView(
   const needsYou = queuesForHuman && !handoffToParent
   // A REFUSED QUIET PARK FRIZZ IS CORRECTING is a wake on its way, like an answer's: the row spins, in the
   // Running band, until the worker's next turn starts (deriveParkInCorrection).
-  const parkInCorrection = !archived && !needsYou && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)
+  const parkInCorrection = !archived && !needsYou && !bgSnoozeArmed(row) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)
   const deliveryInFlight = !archived && deriveDeliveryInFlight(row, runtime, needsYou, deliveryProcessGone, answerInFlight || parkInCorrection, nowMs)
   const awaitingBackground = archived ? false : deriveAwaitingBackground(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches)
   // hasFreshDelivery rather than deliveryInFlight: the spin stops after a minute, and a message still on
@@ -3161,7 +3170,7 @@ export function createBoard(
         issueBook,
         catalogue,
         faults,
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steers.get(row.slug) ?? [], nowMs),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs),
         runBook,
       ))
       if (inputs) archivedViews.set(row.slug, { inputs, view })

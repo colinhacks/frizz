@@ -3539,14 +3539,24 @@ export function createRouter(ctx: AppContext) {
           if (input.from === (local?.slug ?? input.to)) {
             throw new RpcRefusal("That is your own thread. `frizzctl steer` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory")
           }
-          if (local) ctx.storage.recordThreadSteer({ slug: sender.slug, toProject: projectSlugOf(ctx.project.id), toSlug: local.slug, sentAtMs })
+          const toProject = projectSlugOf(ctx.project.id)
+          if (local) ctx.storage.recordThreadSteer({ slug: sender.slug, toProject, toSlug: local.slug, sentAtMs })
           return receiveThreadMessage({ from: { slug: sender.slug, title: threadTitleOf(sender) }, to: input.to, message: input.message, sender: threadPermissionOf(sender) })
+            .catch((err: unknown) => {
+              // A message that never arrived is no wait: end it as answered, so a park naming it is refused.
+              if (local) ctx.storage.recordThreadSteerReply({ slug: sender.slug, fromProject: toProject, fromSlug: local.slug, atMs: Date.now() })
+              throw err
+            })
         }
         const from = { slug: sender.slug, title: threadTitleOf(sender), project: projectSlugOf(ctx.project.id) }
         const remote = otherOpenProjects().find((open) => projectSlugOf(open.project.id) === target.project)
         const remoteRow = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
-        ctx.storage.recordThreadSteer({ slug: sender.slug, toProject: target.project, toSlug: remoteRow?.slug ?? threadFenceKey(input.to), sentAtMs })
-        const receipt = await target.inbox({ from, to: input.to, message: input.message, sender: threadPermissionOf(sender) })
+        const toSlug = remoteRow?.slug ?? threadFenceKey(input.to)
+        ctx.storage.recordThreadSteer({ slug: sender.slug, toProject: target.project, toSlug, sentAtMs })
+        const receipt = await target.inbox({ from, to: input.to, message: input.message, sender: threadPermissionOf(sender) }).catch((err: unknown) => {
+          ctx.storage.recordThreadSteerReply({ slug: sender.slug, fromProject: target.project, fromSlug: toSlug, atMs: Date.now() })
+          throw err
+        })
         return { ...receipt, project: target.project }
       }),
     }),

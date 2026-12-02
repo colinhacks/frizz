@@ -3085,7 +3085,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // Frizz cannot honour it (parkIsHonoured), and the comment that skipped it below said the sign-off
       // nudge would teach it, which reads only rests with no fence at all. Every item live, nothing wrong
       // but the duration: say just that.
-      const noFor = park.forMs === null && !parkOnHuman(park) && !onParent && !onQuestion && park.items.length > 0
+      // Only on a QUIET park: one that answers `needs_input` (or nothing) queues the thread for the human
+      // anyway, and correcting it would wake the worker and spend a bump for nothing.
+      const noFor = quiet && park.forMs === null && !parkOnHuman(park) && !onParent && !onQuestion && park.items.length > 0
       // NOT ON A REST WHOSE ```question FENCE FAILED (2026-10-13). That fence's correction (SOURCE 14) counts
       // against this same cap, and evalQuestionFences runs first in the tick — so a broken question fence
       // written beside a valid park was counted and then handed straight back here, and a worker that kept
@@ -3124,8 +3126,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // told about that first — adding `status:` would not make it a park, and a worker waiting on
         // nothing should end in ```done or a question, not be taught one more line of a fence it should
         // not be writing. Counted against PARK_BUMP_MAX like every other correction, keyed on the rest.
-        if (noFor && !unanswered) {
-          if (parkCapSpent(row, spokeAt)) continue
+        // `deadAll`, not `dead`: an item whose own wake is on its way (a finished shell's notice, a settled
+        // watch's report) is not "live", and saying so beside that wake is the double voice the grace exists
+        // to stop.
+        if (noFor && deadAll.length === 0) {
+          if (parkCapSpent(row, spokeAt) || signOffFaultRests.get(row.slug) === spokeAt) continue
           const fenceId = parkFenceId("no-for", spokeAt)
           const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
           if (outbox.get(deliveryId)) continue
@@ -3187,9 +3192,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         checkpoint("after-enqueue", item)
         continue
       }
-      // No `for:` beside a dead name is corrected for the name, with the duration as one more line of the
-      // status below. Until 2026-12-01 it was skipped here for the sign-off nudge, which never reads a rest
-      // that carries a fence, so nothing told the worker anything.
+      // No `for:` beside a dead name, on a QUIET park, is corrected for the name, with the duration as one
+      // more line of the status below (2026-12-01): the board holds that rest out of the queue while it is
+      // corrected. Any other answer queues the thread for the human, and is left as it always was.
+      if (park.forMs === null && !nameless && !quiet) continue
 
       // FINISHED IS NOT THE SAME AS MISSING, and conflating them is what drove the worst churn observed.
       // `read-the-file-read-up` wrote 284 awaiting fences: it parked on a build, the build FINISHED, and

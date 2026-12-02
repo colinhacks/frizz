@@ -102,7 +102,11 @@ test("a thread waiting on the reply to its steer is parked, and the reply ends t
 
   // The worker addresses a thread on another board by its link, and names it the same way.
   h.rest(quiet(`/project/reylo/thread/${COPYWRITER}`))
-  assert.equal((await h.view()).needsYou, false, "a link names the same thread")
+  const linked = await h.view()
+  assert.equal(linked.waitStatus, "working", "a link names the same thread: honoured, not merely held")
+  assert.notEqual(linked.deliveryInFlight, true)
+  await h.scheduler.tick()
+  assert.deepEqual(h.corrections(), [])
 
   // The Copywriter steers back: the reply is the wake, and a park still naming it waits on nothing.
   assert.equal(h.storage.recordThreadSteerReply({ slug: WAITER, fromProject: "reylo", fromSlug: COPYWRITER, atMs: h.nowMs - 5_000 }), true)
@@ -133,6 +137,16 @@ test("a reply ends only the steer it answers, and a fresh steer to the same thre
   assert.equal(threadFenceKey(`http://localhost:9393/project/reylo/thread/${COPYWRITER}?x=1`), COPYWRITER)
 })
 
+test("a steer the fence does not name is no wait: it cannot hold an until-activity snooze", async (t) => {
+  const h = harness(t)
+  // One-way news ("the commit landed") expects no reply, so nothing will come back to wake the thread.
+  h.storage.recordThreadSteer({ slug: WAITER, toProject: "reylo", toSlug: COPYWRITER, sentAtMs: Date.parse(h.restedAt) - 1_000 })
+  h.rest([{ kind: "shell", value: "gone" }, { kind: "status", value: "needs_input" }, { kind: "for", value: "1h" }])
+  assert.equal((await h.view()).wakesOnItsOwn, undefined)
+  h.rest(quiet(COPYWRITER, "needs_input"))
+  assert.equal((await h.view()).wakesOnItsOwn, true, "named, it is the wait")
+})
+
 test("a refused quiet park stays out of the queue while Frizz corrects the worker", async (t) => {
   const h = harness(t)
   // Never steered, never spawned: Frizz cannot honour it.
@@ -153,6 +167,38 @@ test("a refused quiet park stays out of the queue while Frizz corrects the worke
   // Negative control: the same fence answering `needs_input` was a handoff, and queues.
   h.rest(quiet("a-stranger", "needs_input"))
   assert.equal((await h.view()).needsYou, true)
+})
+
+test("the rest that took the last correction is still held for it", async (t) => {
+  const h = harness(t)
+  for (const anchor of ["2026-12-01T10:00:00.000Z", "2026-12-01T10:10:00.000Z"]) h.storage.countParkBump(WAITER, anchor)
+  h.rest(quiet("a-stranger"))
+  await h.scheduler.tick()
+  assert.equal(h.corrections().length, 1, "the third correction")
+  assert.equal((await h.view()).needsYou, false, "this rest is the third, not a fourth")
+})
+
+test("a park that held until its named shell finished is held from the finish, not from the rest", async (t) => {
+  const h = harness(t, 60 * 60_000)
+  const hints: AwaitingHint[] = [{ kind: "shell", value: "b7suite" }, { kind: "status", value: "working" }, { kind: "for", value: "3h" }]
+  const finishedAgo = (agoMs: number) => {
+    const tele = h.rest(hints).get(WAITER)!
+    tele.retiredShells = [{ id: "toolu_1", taskId: "b7suite", label: "the suite", startedAt: h.restedAt, finishedAt: new Date(h.nowMs - agoMs).toISOString() }] as never
+  }
+  finishedAgo(20_000)
+  assert.equal((await h.view()).needsYou, false, "the suite finished 20s ago, and its notice is on its way")
+  finishedAgo(PARK_CORRECTION_HOLD_MS + 1_000)
+  assert.equal((await h.view()).needsYou, true, "an hour after the rest, and the finish long past")
+})
+
+test("a refused park answering `needs_input` is the human's at once, and the correction says so", async (t) => {
+  const h = harness(t)
+  h.rest(quiet("a-stranger", "needs_input"))
+  assert.equal((await h.view()).needsYou, true)
+  await h.scheduler.tick()
+  const [correction] = h.corrections()
+  assert.match(correction!.message, /NOT AWAITED/)
+  assert.match(correction!.message, /your thread is in the human's queue/)
 })
 
 test("a refused quiet park queues once the corrections run out", async (t) => {

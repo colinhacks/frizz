@@ -357,14 +357,29 @@ test("a park whose `for:` runs out bumps with the status of every item, and re-p
     assert.equal(h.queued().length, 1, "one rest, one expiry bump")
   } finally { h.close() }
 })
-// A fence with ITEMS but no `for:` is MALFORMED rather than wrong, and the sign-off nudge teaches the
-// whole grammar in one message — a better teacher than a correction aimed at one missing line. (A fence
-// with no items AT ALL is the opposite case and is bumped here; see the nameless tests below.)
-test("a fence with items but no `for:` is left to the sign-off nudge", async () => {
+// A fence with ITEMS but no `for:` is corrected for that (2026-12-01). It was left to the sign-off nudge
+// until then, which never reads a rest that carries a fence, so nothing told the worker anything while the
+// board queued the thread.
+test("a quiet fence with items but no `for:` is corrected for the missing duration", async () => {
+  const h = parkHarness([{ kind: "shell", value: "bzvtnt3ig" }, { kind: "status", value: "working" }], { shells: [LIVE_SHELL] })
+  try {
+    await h.s.tick()
+    const rows = h.queued()
+    assert.equal(rows.length, 1)
+    assert.match(rows[0].fence_id, /^park:no-for:/)
+    assert.match(rows[0].message, /no `for:` that frizz can read/)
+    await h.s.tick()
+    assert.equal(h.queued().length, 1, "one correction per rest")
+  } finally { h.close() }
+})
+
+// …and one that did not say `working` or `watching` queues for the human, as it always did, so a correction
+// would only wake the worker and spend a bump.
+test("a fence with items, no `for:` and no quiet answer is left alone", async () => {
   const h = parkHarness([{ kind: "shell", value: "bzvtnt3ig" }], { shells: [LIVE_SHELL] })
   try {
     await h.s.tick()
-    assert.deepEqual(h.queued(), [], "not SOURCE 12's to report")
+    assert.deepEqual(h.queued(), [])
   } finally { h.close() }
 })
 
