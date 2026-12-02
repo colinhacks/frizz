@@ -20,14 +20,12 @@ import { useEagerFollowUp, type EagerFollowUpCallbacks } from "../lib/eagerCompo
 import { backendFollowUps } from "@frizz/shared"
 import { canInterruptAndSend } from "../lib/composerKeyboard.ts"
 import { useIsMobile } from "../lib/mobile.ts"
-import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
-import { PhoneDoneButton, PhoneSnoozeButton } from "./PhoneDoneButton.tsx"
-import { offersRestSnooze } from "./AwaitingBackgroundCard.tsx"
+import { PhoneDoneButton, PhoneSnoozeButton, phoneRestVerb } from "./PhoneDoneButton.tsx"
 import { RecurringPromptControl } from "./RecurringPromptControl.tsx"
 import type { PhoneBarApi } from "./Composer.tsx"
 import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
 import { SendScopeContext } from "../lib/sendScope.tsx"
-import { owesSteps, useStepsAnswer } from "../lib/stepsAnswer.ts"
+import { useStepsAnswer } from "../lib/stepsAnswer.ts"
 import { sendPlaceholder, setSendMode, useSendMode } from "../lib/sendMode.ts"
 import { QueueDismissContext, RestSnoozeInBarContext } from "../lib/threadContexts.ts"
 import { QueuedRunContext } from "../lib/threadContexts.ts"
@@ -209,13 +207,10 @@ function LocalThreadComposerBox({
   // too — the Goal rides this rail and nowhere else on desktop chrome, and the phone bar has no rail.
   const phoneBar = phoneChrome ?? isMobile
   const turnRunning = thread?.runtime === "running" || thread?.runtime === "spawning"
-  // NOT WHILE THE THREAD OWES STEPS (owesSteps). The list above is ticked to say "I did this"; a check
-  // beside it would mean "archive the thread", and on a phone the two read as one.
-  const stepsOpen = owesSteps(thread)
-  const canComplete = thread ? threadLifecycleAvailability(thread).archive && !turnRunning && !stepsOpen : false
-  // THE RESTING CARD'S SNOOZE rides the bar beside Done on a phone (PhoneSnoozeButton), in the resting
-  // row only: once the field opens, the bar is a prompt.
-  const canSnooze = canComplete && thread ? offersRestSnooze(thread) : false
+  // The resting row's ONE verb (phoneRestVerb): Done, or the resting card's Snooze where the rest wakes by
+  // itself, never both. The Snooze rides the resting row only: once the field opens, the bar is a prompt.
+  const restVerb = thread ? phoneRestVerb(thread as ThreadView) : null
+  const canSnooze = restVerb === "snooze"
   // …and the card drops its own button while it does (RestSnoozeInBarContext). Not while a `phoneBarOverride`
   // ("Answer N questions", an approval) takes the resting row: the bar draws no Snooze then, so the card's
   // stays. A layout effect, so the card never paints a frame with both. Focusing the field hides the bar's
@@ -359,14 +354,13 @@ function LocalThreadComposerBox({
           phone={{
             layout: "bar",
             tools: controls.phoneTools,
-            idlePrimary: canComplete && thread
-              ? (compact) => (
-                  <>
-                    {barSnooze && !compact && <PhoneSnoozeButton thread={thread as ThreadView} />}
-                    <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
-                  </>
-                )
-              : undefined,
+            // `null` in the open box's toolbar on a snoozing rest: the Snooze is the resting row's alone, and
+            // the toolbar falls back to its dimmed send.
+            idlePrimary: restVerb === "done" && thread
+              ? (compact) => <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
+              : barSnooze && thread
+                ? (compact) => (compact ? null : <PhoneSnoozeButton thread={thread as ThreadView} />)
+                : undefined,
             override: phoneBarOverride,
             onLongPressSend: canInterrupt ? () => send(true) : undefined,
           }}
