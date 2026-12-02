@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { ATTACHMENT_MAX_BASE64_CHARS, isAllowedAttachmentName } from "@frizz/shared/attachments"
+import {
+  ATTACHMENT_MAX_BASE64_CHARS,
+  ATTACHMENT_MAX_BYTES,
+  ATTACHMENT_MAX_PIECES,
+  ATTACHMENT_PIECE_MAX_BASE64_CHARS,
+  isAllowedAttachmentName,
+} from "@frizz/shared/attachments"
 
 // ATTACHMENT INTAKE: a dropped, pasted or picked file (images AND every document, office, data and archive
 // format in @frizz/shared ATTACHMENT_EXTENSIONS) lands on DISK, outside the repo, under the project's state
@@ -22,9 +28,32 @@ export const ATTACHMENT_MAX_BODY_BYTES = ATTACHMENT_MAX_BASE64_CHARS + ATTACHMEN
 export const ATTACHMENT_BAD_PAYLOAD = "bad payload"
 export const ATTACHMENT_INVALID_JSON = "invalid json"
 
+export const ATTACHMENT_UNSUPPORTED = "unsupported file type"
+export const ATTACHMENT_MISSING_PIECE = "missing piece"
+
 export type AttachmentIntake =
   | { status: 200; path: string }
+  | { status: 200; piece: number }
   | { status: 400; error: string }
+
+/**
+ * The three requests an upload is made of, by the last segment of its route: `/attach` carries a whole file,
+ * `/attach/piece` one piece of a large one, and `/attach/commit` joins an upload's pieces into its file.
+ */
+export type AttachmentRoute = "whole" | "piece" | "commit"
+
+/** The JSON a route answers with: the stored file's path, the piece it took, or why it refused. */
+export function attachmentAnswer(result: AttachmentIntake): Record<string, unknown> {
+  if (result.status !== 200) return { error: result.error }
+  return "path" in result ? { path: result.path } : { piece: result.piece }
+}
+
+/** Judge one parsed upload body for `route` and act on it under `stateDir`. See storeAttachment. */
+export function intakeAttachment(stateDir: string, route: AttachmentRoute, body: unknown): Promise<AttachmentIntake> {
+  if (route === "piece") return storeAttachmentPiece(stateDir, body)
+  if (route === "commit") return commitAttachmentPieces(stateDir, body)
+  return storeAttachment(stateDir, body)
+}
 
 // The name an attachment is stored under: the one it was uploaded with, so the prompt box's chip, the
 // transcript's bubble and the path a worker opens all read the same as the file that was dropped. Only
@@ -57,9 +86,12 @@ function attachmentFileName(name: string): string {
  */
 export async function storeAttachment(stateDir: string, body: unknown): Promise<AttachmentIntake> {
   const { name, data } = (body && typeof body === "object" ? body : {}) as { name?: unknown; data?: unknown }
-  if (typeof name !== "string" || !isAllowedAttachmentName(name)) return { status: 400, error: "unsupported file type" }
+  if (typeof name !== "string" || !isAllowedAttachmentName(name)) return { status: 400, error: ATTACHMENT_UNSUPPORTED }
   if (typeof data !== "string" || data.length > ATTACHMENT_MAX_BASE64_CHARS) return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
-  const buf = Buffer.from(data, "base64")
+  return { status: 200, path: await writeAttachment(stateDir, name, Buffer.from(data, "base64")) }
+}
+
+async function writeAttachment(stateDir: string, name: string, buf: Buffer): Promise<string> {
   // The FOLDER is unique, so the file inside it need not be: two same-named files dropped in the same
   // millisecond still land at two paths (the second would otherwise overwrite the first, and the
   // message would carry a duplicate path). The uniqueness used to be a `<ms>-<hex>-` prefix on the
@@ -69,5 +101,87 @@ export async function storeAttachment(stateDir: string, body: unknown): Promise<
   await mkdir(dir, { recursive: true })
   const path = join(dir, attachmentFileName(name))
   await writeFile(path, buf)
+  return path
+}
+
+// PIECES (ATTACHMENT_PIECE_BYTES in @frizz/shared/attachments has why a file is split at all). The browser
+// names an upload with a random id, sends its pieces in any order and several at once, each to `/attach/piece`
+// as `{ upload, part, data }`, and once every one is taken, sends `{ upload, parts, name }` to `/attach/commit`.
+// The commit joins them into the file a whole upload would have written and answers with its path. A piece
+// waits in the state dir's `attachment-pieces/<upload>/`, outside `attachments/`, so nothing half-sent is ever
+// a path /local-image or a worker could be handed. The same gates hold as for a whole file: only a caller who
+// may attach reaches either route, and the commit applies the type allowlist and the size cap to the result.
+
+const UPLOAD_ID = /^[0-9a-f]{32}$/
+const PIECES_DIR = "attachment-pieces"
+/** How long an upload's pieces may wait for their commit: a tab closed mid-upload leaves them behind. */
+const ABANDONED_PIECES_MS = 60 * 60_000
+/** How often a piece may look for abandoned uploads to delete. */
+const SWEEP_EVERY_MS = 10 * 60_000
+const lastSweep = new Map<string, number>()
+
+function piecesOf(stateDir: string, upload: string): string {
+  return join(stateDir, PIECES_DIR, upload)
+}
+
+function isPart(value: unknown, below: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < below
+}
+
+async function storeAttachmentPiece(stateDir: string, body: unknown): Promise<AttachmentIntake> {
+  const { upload, part, data } = (body && typeof body === "object" ? body : {}) as { upload?: unknown; part?: unknown; data?: unknown }
+  if (typeof upload !== "string" || !UPLOAD_ID.test(upload) || !isPart(part, ATTACHMENT_MAX_PIECES)) {
+    return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
+  }
+  if (typeof data !== "string" || data.length === 0 || data.length > ATTACHMENT_PIECE_MAX_BASE64_CHARS) {
+    return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
+  }
+  await sweepAbandonedPieces(stateDir)
+  const dir = piecesOf(stateDir, upload)
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, String(part)), Buffer.from(data, "base64"))
+  return { status: 200, piece: part }
+}
+
+async function commitAttachmentPieces(stateDir: string, body: unknown): Promise<AttachmentIntake> {
+  const { upload, parts, name } = (body && typeof body === "object" ? body : {}) as { upload?: unknown; parts?: unknown; name?: unknown }
+  if (typeof name !== "string" || !isAllowedAttachmentName(name)) return { status: 400, error: ATTACHMENT_UNSUPPORTED }
+  if (typeof upload !== "string" || !UPLOAD_ID.test(upload) || !isPart(parts, ATTACHMENT_MAX_PIECES + 1) || parts === 0) {
+    return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
+  }
+  const dir = piecesOf(stateDir, upload)
+  const held = new Set(await readdir(dir).catch(() => [] as string[]))
+  const buffers: Buffer[] = []
+  let size = 0
+  for (let part = 0; part < parts; part++) {
+    if (!held.has(String(part))) return { status: 400, error: ATTACHMENT_MISSING_PIECE }
+    const piece = await readFile(join(dir, String(part)))
+    size += piece.byteLength
+    if (size > ATTACHMENT_MAX_BYTES) {
+      await rm(dir, { recursive: true, force: true })
+      return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
+    }
+    buffers.push(piece)
+  }
+  // A piece numbered past `parts` means the browser and this commit disagree about the file.
+  if (held.size !== parts) {
+    await rm(dir, { recursive: true, force: true })
+    return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
+  }
+  const path = await writeAttachment(stateDir, name, Buffer.concat(buffers, size))
+  await rm(dir, { recursive: true, force: true })
   return { status: 200, path }
+}
+
+/** Delete the pieces of uploads nobody committed, at most once per SWEEP_EVERY_MS per state dir. */
+async function sweepAbandonedPieces(stateDir: string): Promise<void> {
+  const now = Date.now()
+  if (now - (lastSweep.get(stateDir) ?? 0) < SWEEP_EVERY_MS) return
+  lastSweep.set(stateDir, now)
+  const root = join(stateDir, PIECES_DIR)
+  for (const upload of await readdir(root).catch(() => [] as string[])) {
+    const dir = join(root, upload)
+    const info = await stat(dir).catch(() => undefined)
+    if (info && now - info.mtimeMs > ABANDONED_PIECES_MS) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
 }

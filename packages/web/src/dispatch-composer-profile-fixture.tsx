@@ -79,7 +79,9 @@ window.fetch = async (input, init) => {
   }
   // An attachment the phone page's tray picks (phoneAttachTray.e2e.test.ts): stored nowhere, answered after
   // 400ms so "Uploading…" can be seen, and named back as the path the chip shows.
-  if (url.pathname === "/_frizz/attach") {
+  // A large file goes up in pieces (lib/attachmentUpload.ts): each piece is taken, and the commit names the file.
+  if (url.pathname === "/_frizz/attach/piece") return new Response(JSON.stringify({ piece: 0 }), { headers: { "content-type": "application/json" } })
+  if (url.pathname === "/_frizz/attach" || url.pathname === "/_frizz/attach/commit") {
     const { name } = JSON.parse(String(init?.body ?? "{}")) as { name?: string }
     await new Promise((resolve) => window.setTimeout(resolve, 400))
     return new Response(JSON.stringify({ path: `/tmp/frizz-att/${name ?? "file"}` }), { headers: { "content-type": "application/json" } })
