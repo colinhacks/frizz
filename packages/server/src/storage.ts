@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import Database from "./sqlite.ts"
 import { ThreadSlug, slugify, threadIdentityName } from "@frizz/shared"
 import { createInteractionStore, type InteractionStore } from "./interaction-store.ts"
@@ -643,6 +644,17 @@ export interface SubAgentSteerRow {
   sent_at: number
 }
 
+/** A human lifecycle action on a thread (Snooze or Mark as done), spliced into its transcript as a
+ *  `boundary: "human"` divider so it divides stretches for collapsing, queue windowing and landing. */
+export type ThreadHumanInteractionKind = "snooze" | "done"
+
+export interface ThreadHumanInteractionRow {
+  id: string
+  thread_slug: string
+  kind: ThreadHumanInteractionKind
+  at: string // ISO8601 UTC
+}
+
 // ---- THE PER-THREAD REGISTRIES, READ WHOLE -------------------------------------------------------
 // Five little tables hang off a thread — its timers, its PR watchers, its watches, its questions, its
 // completion — and the board reads all five for EVERY row it assembles. One query per thread per table
@@ -1050,6 +1062,9 @@ export interface Storage {
   listThreadSteers(slug: string): ThreadSteerRow[]
   /** Every thread's steers in one read, for the board's build. */
   threadSteersBySlug(): ReadonlyMap<string, readonly ThreadSteerRow[]>
+  // ---- HUMAN LIFECYCLE INTERACTIONS (SNOOZE / MARK AS DONE) ---------------------------------------
+  recordHumanInteraction(slug: string, kind: ThreadHumanInteractionKind, at?: string, id?: string): ThreadHumanInteractionRow
+  listHumanInteractions(slug: string): ThreadHumanInteractionRow[]
   // ---- THE BUILT-IN SIGN-OFF NUDGE ----------------------------------------------------------------
   // Count one delivered nudge against this thread. It only ever INCREMENTS — the count is cleared by
   // `resetSignoffNudges` when the thread signs off, and by nothing else. It used to reset whenever a
@@ -1631,13 +1646,24 @@ export const STORAGE_SCHEMA = `
       replied_at  INTEGER,
       PRIMARY KEY (project_id, thread_slug, to_project, to_slug)
     );
+    -- Human lifecycle interactions (Snooze / Mark as done): spliced into the transcript projection as
+    -- boundary="human" dividers so stretches before them collapse and newer activity lands cleanly.
+    CREATE TABLE IF NOT EXISTS thread_human_interaction (
+      id          TEXT PRIMARY KEY,
+      project_id  TEXT NOT NULL,
+      thread_slug TEXT NOT NULL,
+      kind        TEXT NOT NULL CHECK (kind IN ('snooze', 'done')),
+      at          TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS thread_human_interaction_slug
+      ON thread_human_interaction(project_id, thread_slug, at);
 `
 
 /** Every table this module owns, for the importer and the project purge. */
 export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
-  "command_watch", "thread_human_todo", "thread_worktree", "thread_steer",
+  "command_watch", "thread_human_todo", "thread_worktree", "thread_steer", "thread_human_interaction",
 ] as const
 
 /** Idempotent; run by every createStorage and by frizz-db.ts before an import. */
@@ -2396,6 +2422,15 @@ export function createStorage(source: string | Database, projectId: string): Sto
     "SELECT thread_slug, item_id, done_at, reported_at FROM thread_human_todo WHERE project_id = @project_id ORDER BY thread_slug, item_id",
   )
   const delHumanTodos = scope.prepare("DELETE FROM thread_human_todo WHERE project_id = @project_id AND thread_slug = ?")
+  const insertHumanInteractionStmt = scope.prepare<{ id: string; slug: string; kind: ThreadHumanInteractionKind; at: string }, ThreadHumanInteractionRow>(`
+    INSERT INTO thread_human_interaction (project_id, id, thread_slug, kind, at)
+    VALUES (@project_id, @id, @slug, @kind, @at)
+    RETURNING id, thread_slug, kind, at
+  `)
+  const listHumanInteractionsStmt = scope.prepare<[string], ThreadHumanInteractionRow>(
+    "SELECT id, thread_slug, kind, at FROM thread_human_interaction WHERE project_id = @project_id AND thread_slug = ? ORDER BY at, rowid",
+  )
+  const delHumanInteractions = scope.prepare("DELETE FROM thread_human_interaction WHERE project_id = @project_id AND thread_slug = ?")
   const armThreadWatchStmt = scope.prepare(`
     INSERT INTO thread_watch (project_id, id, thread_slug, kind, target, state, created_at, expires_at, settled_at)
     VALUES (@project_id, @id, @slug, @kind, @target, 'armed', @createdAtMs, @expiresAtMs, NULL)
@@ -2619,6 +2654,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delThreadLinks.run(existing.slug)
     delThreadWorktrees.run(existing.slug)
     delHumanTodos.run(existing.slug)
+    delHumanInteractions.run(existing.slug)
     delThreadQuestions.run(existing.slug)
     delThreadDone.run(existing.slug)
     delSubAgentSteers.run(existing.slug)
@@ -3355,6 +3391,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
       }
       return out
     },
+    recordHumanInteraction: (slug, kind, at = new Date().toISOString(), id = `hi_${randomUUID().replace(/-/g, "").slice(0, 12)}`) =>
+      insertHumanInteractionStmt.get({ id, slug, kind, at })!,
+    listHumanInteractions: (slug) => listHumanInteractionsStmt.all(slug),
     dropThreadWatch: (slug, id, settledAtMs) => dropThreadWatchStmt.run(settledAtMs, id, slug).changes === 1,
     settleThreadWatch: (id, settledAtMs, state = "settled") => settleThreadWatchStmt.run(state, settledAtMs, id).changes === 1,
     armThreadTimer: (timer) => void armTimerStmt.run({ ...timer, description: timer.description?.trim() || null }),

@@ -4261,6 +4261,8 @@ export function createRouter(ctx: AppContext) {
         // answered success while the card stayed exactly where it was. Caught 2026-08-08 archiving a
         // thread over the RPC: `archived = 1` in SQLite, `archived: false` on the board, forever.
         ctx.storage.setState(input.slug, "archived")
+        ctx.storage.recordHumanInteraction(input.slug, "done")
+        ctx.transcriptChange?.emit([input.slug])
         const t = (await ctx.board.snapshot()).threads.find((x) => x.id === input.slug)
         if (!isAutoTitledSession(input.slug) && t && t.status !== "done" && t.status !== "dismissed") {
           await runThreadUpdate(ctx.project.dir, input.slug, ["--status", "done"]).catch(() => {})
@@ -4299,6 +4301,10 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => {
         if (!ctx.storage.getSession(input.slug)) throw new Error(`no session registered for ${input.slug}`)
         ctx.storage.setState(input.slug, input.state)
+        if (input.state === "archived") {
+          ctx.storage.recordHumanInteraction(input.slug, "done")
+          ctx.transcriptChange?.emit([input.slug])
+        }
         ctx.board.refresh() // storage-only change — overlay is enough
       },
     }),
@@ -4319,6 +4325,8 @@ export function createRouter(ctx: AppContext) {
         )
         if (!result.needsConfirmation) {
           if (input.leavePinned && !row.leave_pinned_at) ctx.storage.setLeavePinnedAt(input.slug, new Date().toISOString())
+          ctx.storage.recordHumanInteraction(input.slug, "done")
+          ctx.transcriptChange?.emit([input.slug])
           ctx.board.refresh()
           // Whatever an ACP thread was still holding fails now, not at the next sweep.
           if (backendUsesAcpTransport(row.backend)) void releaseHeldFollowUps(input.slug)
@@ -4352,6 +4360,10 @@ export function createRouter(ctx: AppContext) {
         // from whichever park it is in, and a clock picked over an activity snooze replaces it rather
         // than sitting beside it (see snoozeAwaitingBackground).
         if (row.bg_snooze_rested_at != null) ctx.storage.setBgSnoozeRestedAtIfCurrent(input.slug, row.session_id, row.runtime_generation ?? 0, null)
+        if (input.until !== null) {
+          ctx.storage.recordHumanInteraction(input.slug, "snooze")
+          ctx.transcriptChange?.emit([input.slug])
+        }
         ctx.board.refresh()
       },
     }),
@@ -5522,6 +5534,8 @@ export function createRouter(ctx: AppContext) {
           throw new Error("This thread changed before it could be snoozed")
         }
         if (row.snoozed_until) ctx.storage.setSnoozedUntil(input.slug, null)
+        ctx.storage.recordHumanInteraction(input.slug, "snooze")
+        ctx.transcriptChange?.emit([input.slug])
         ctx.board.refresh()
       },
     }),

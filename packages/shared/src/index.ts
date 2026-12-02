@@ -8156,12 +8156,18 @@ export const TranscriptMessage = z.object({
   //   wake       — a background task/shell completion `<task-notification>` re-invoked the agent
   //   compaction — the provider rewrote the conversation and dropped everything above this point
   //   rest       — the agent CAME TO REST: its turn ended and nothing further is in flight
+  //   human      — the human acted on the thread's lifecycle (Snooze or Mark as done), dividing
+  //                the stretch before the action from whatever runs after it
   // It was a bare boolean until the dividers grew icons (a shell glyph on a compaction line is simply
   // wrong), and the kind has to come from the SERVER: the alternative is the client sniffing the label
   // text, which is the guess this codebase refuses everywhere else. A string stays truthy, so any
   // surviving `if (boundary)` reads exactly as it did — including on a client that predates `rest`,
   // which draws it as an iconless divider rather than dropping it.
-  boundary: z.enum(["wake", "compaction", "rest"]).optional(),
+  boundary: z.enum(["wake", "compaction", "rest", "human"]).optional(),
+  // Which lifecycle verb produced a `boundary: "human"` divider (`"snooze"` or `"done"`), so the
+  // client draws the right glyph (AlarmClock vs Check) without sniffing the label text. Additive +
+  // optional: an older client draws an iconless divider carrying `text`.
+  humanInteraction: z.enum(["snooze", "done"]).optional(),
   // Block-ordered content for an assistant turn (see TranscriptPart). Defaults to [] so a pre-restart
   // server (which ships only text/tools) parses; the client renders `parts` when non-empty and falls
   // back to the legacy tools-then-text layout when it's empty. `text`/`tools` stay populated for that

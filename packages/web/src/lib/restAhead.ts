@@ -33,7 +33,7 @@ export type RestTailEvidence = Pick<TranscriptMessage, "kind" | "boundary" | "so
 export function trailingRestKey(messages: readonly RestTailEvidence[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
-    if (inQueuedTail(m)) continue
+    if (inQueuedTail(m) || (m.kind === "event" && m.boundary === "human")) continue
     return m.kind === "event" && m.boundary === "rest" ? m.sourceId ?? `rest@${m.at ?? i}` : undefined
   }
   return undefined

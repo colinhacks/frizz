@@ -24,8 +24,13 @@ export function lastAskIndex(messages: readonly Pick<TranscriptMessage, "role" |
   return -1
 }
 
-export type HumanTurnLike = { role: string; kind?: string } &
+export type HumanTurnLike = { role: string; kind?: string; boundary?: string } &
   Partial<Pick<TranscriptMessage, "text" | "displayText" | "queued" | "wake" | "peerFrom" | "agentInstruction" | "sessionPeer">>
+
+/** A durable human lifecycle action spliced into the transcript (Snooze or Mark as done). */
+export function isHumanInteraction(m: HumanTurnLike): boolean {
+  return m.kind === "event" && m.boundary === "human"
+}
 
 // THE MOST RECENT INTERACTION — the last turn the human themself put into the thread. The QUEUE CARD
 // opens here, so it is stricter than the ask above: the card does not merely quote this message, it
@@ -48,18 +53,33 @@ export type HumanTurnLike = { role: string; kind?: string } &
 // original message, twice over (maintainer 2026-08-31: "the cue card should only go back to the most
 // recent user interaction").
 //
+// SNOOZE AND MARK AS DONE COUNT TOO (2026-12-01): when the human snoozes or marks a thread done and
+// later activity lands after it (a wake, a peer steer, a new turn), that action is the boundary the new
+// stretch begins at. A trailing Snooze / Mark as done with nothing after it yet is skipped here so a
+// timed snooze that expires with no new work — or a Done thread reopened to re-read — still lands on
+// the stretch before it instead of hiding the sign-off above an empty tail.
+//
 // 0 — the whole loaded transcript — when the human has written nothing in it yet.
 export function lastHumanTurnIndex(messages: readonly HumanTurnLike[]): number {
+  let seenActivity = false
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (isHumanTurn(messages[i])) return i
+    const m = messages[i]
+    if (isHumanInteraction(m)) {
+      if (seenActivity) return i
+      continue
+    }
+    if (isHumanTurn(m)) return i
+    if (!m.queued) seenActivity = true
   }
   return 0
 }
 
-/** Did the human put this turn into the thread — the rule above, for one message? lib/questionShadow
- *  reads it too: a later fence naming an open question moves its card only past one of these, so the card
- *  and the queue card's window agree on where the human last came in. */
+/** Did the human put this turn or lifecycle action into the thread — the rule above, for one message?
+ *  lib/stretchFolds and lib/questionShadow read it too: stretches split at every human interaction
+ *  (typed message, question answer, Snooze, Mark as done), and a later fence naming an open question
+ *  moves its card only past one of these. */
 export function isHumanTurn(m: HumanTurnLike): boolean {
+  if (isHumanInteraction(m)) return true
   if (m.role !== "user" || m.kind === "event" || m.kind === "reasoning") return false
   if (m.queued || m.peerFrom || m.agentInstruction || m.sessionPeer) return false
   return !m.wake || (m.text !== undefined && isAnswersMessage({ ...m, text: m.text }))
