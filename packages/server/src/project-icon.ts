@@ -29,6 +29,11 @@ import { projectIconRendition, RENDITION_VERSION } from "./icon-renditions.ts"
 //     favicon is a WAYFINDER rather than the answer — finding one marks its directory as this
 //     project's icon home and lifts everything in it, which is how the larger sibling wins.
 //
+// A NATIVE app is the exception to "a handful of conventional places": its icon is declared, not
+// dropped in a folder — an Xcode asset catalog's `.appiconset`, or Android's launcher mipmaps — and
+// it sits in a directory named after the app. `nativeIcons` finds those by reading the project's own
+// structure (an `.xcodeproj` beside its source, an `android/` module) instead of walking for them.
+//
 // The output is a path. Serving it, caching it, and letting the operator override it belong to
 // project-registry.ts and the `/_frizz/project-icon` route.
 
@@ -86,6 +91,53 @@ const EXTRA_DIRECTORIES = [".github", "build", "build/icons", "extension/icons"]
 
 /** Monorepo containers. One level of children each, then the usual asset dirs inside them. */
 const WORKSPACE_CONTAINERS = ["apps", "packages", "sites", "services", "libs", "workspaces"]
+
+/**
+ * Where a NATIVE app keeps its Xcode project, inside a project, a host or a monorepo member.
+ *
+ * A native app's icon is not in any web directory. rateful, an iOS app, keeps a 1024px icon at
+ * `ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png` and scanned clean until 2026-12-03, because
+ * nothing here ever entered `ios/`. Flutter and Capacitor put a second app directory under these
+ * (`ios/Runner/`, `ios/App/App/`), which `appleIconSets` reaches through the project file beside it.
+ */
+const APPLE_ROOTS = ["ios", "macos", "apple", "osx"]
+
+/** An Android build's module directories sit here; `app/` at a project's top is the bare-Gradle case. */
+const ANDROID_ROOT = "android"
+
+/** Never an app directory: dependencies and build output a Pods or Gradle run fills with images. */
+const NATIVE_SKIP = new Set(["Pods", "Carthage", "DerivedData", "build", "node_modules", "fastlane", ".build"])
+
+/** Bounded work, as for the web scan: the most directories the native search may list. */
+const MAX_NATIVE_DIRECTORIES = 200
+
+/** Android's launcher densities. The adaptive `mipmap-anydpi-*` holds XML, never a picture. */
+const MIPMAP_DIRECTORY = /^mipmap-(ldpi|mdpi|hdpi|xhdpi|xxhdpi|xxxhdpi)$/u
+
+/**
+ * The launcher icon's own names. `_foreground`, `_background` and `_monochrome` are LAYERS of an
+ * adaptive icon, not an icon: the foreground alone is a mark floating in a transparent square with a
+ * third of its edge as safe zone, so they are left out by name rather than penalised.
+ */
+const LAUNCHER_NAME = /^ic_launcher(_round)?$/u
+
+/** Why a native file is a candidate, and how sure of it the scan is. */
+interface NativeIcon {
+  reason: string
+  /** Points off for a second cut of the same icon: an `AppIcon-Beta` set, or the round launcher. */
+  penalty: number
+}
+
+/**
+ * What a declared native icon earns on top of its size and format.
+ *
+ * It is scored as an app icon whatever its filename says, plus this for being DECLARED, and it pays
+ * no depth penalty: `ios/App/Assets.xcassets/AppIcon.appiconset/` is four levels down because that is
+ * where Xcode puts it, not because it is buried. Set so a full-size native icon (82 at 1024px)
+ * outranks the favicon, touch icons and SVG logo a hybrid app's web side ships beside it: the mixed-repo
+ * test says why the app icon is the right winner there.
+ */
+const NATIVE_DECLARED = 12
 
 /** Web app manifests, whose `icons[]` is a project stating its icons outright. */
 const MANIFEST_NAMES = ["manifest.json", "site.webmanifest", "manifest.webmanifest", "manifest.json5"]
@@ -249,6 +301,29 @@ function listFiles(directory: string): string[] {
  * package is called whatever it is called.
  */
 export function iconDirectories(root: string): string[] {
+  const layout = projectLayout(root)
+  if (!layout) return [root] // unreadable root — the root itself is still worth a look
+
+  const directories: string[] = []
+  // The repo root itself, and its own asset directories.
+  for (const asset of ASSET_DIRECTORIES) directories.push(under(root, asset))
+  // Each host that is really present, crossed with the same asset directories.
+  for (const host of layout.hosts) {
+    for (const asset of ASSET_DIRECTORIES) directories.push(under(host, asset))
+  }
+  for (const extra of EXTRA_DIRECTORIES) directories.push(under(root, extra))
+  for (const member of layout.members) {
+    for (const asset of ASSET_DIRECTORIES) directories.push(under(member, asset))
+  }
+  return [...new Set(directories)]
+}
+
+/**
+ * The places an app can live in this project: the hosts that are really present, and one level of
+ * members inside each monorepo container. Both scans start from here, so a web app and a native app
+ * in `apps/mobile/` are found by the same rule. Undefined when the root cannot be read.
+ */
+function projectLayout(root: string): { hosts: string[]; members: string[] } | undefined {
   let children: Set<string>
   try {
     children = new Set(
@@ -257,34 +332,167 @@ export function iconDirectories(root: string): string[] {
         .map((entry) => entry.name),
     )
   } catch {
-    return [root] // unreadable root — the root itself is still worth a look
+    return undefined
   }
-
-  const directories: string[] = []
-  // The repo root itself, and its own asset directories.
-  for (const asset of ASSET_DIRECTORIES) directories.push(under(root, asset))
-  // Each host that is really present, crossed with the same asset directories.
-  for (const host of HOST_DIRECTORIES) {
-    if (!children.has(host)) continue
-    for (const asset of ASSET_DIRECTORIES) directories.push(under(join(root, host), asset))
-  }
-  for (const extra of EXTRA_DIRECTORIES) directories.push(under(root, extra))
-
+  const hosts = HOST_DIRECTORIES.filter((host) => children.has(host)).map((host) => join(root, host))
+  const members: string[] = []
   for (const container of WORKSPACE_CONTAINERS) {
     if (!children.has(container)) continue
-    let members: string[]
     try {
-      members = readdirSync(join(root, container), { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-        .map((entry) => entry.name)
+      for (const entry of readdirSync(join(root, container), { withFileTypes: true })) {
+        if (entry.isDirectory() && !entry.name.startsWith(".")) members.push(join(root, container, entry.name))
+      }
     } catch {
       continue
     }
-    for (const member of members) {
-      for (const asset of ASSET_DIRECTORIES) directories.push(under(join(root, container, member), asset))
+  }
+  return { hosts, members }
+}
+
+/** A directory's subdirectories and files, or nothing when it is absent or unreadable. */
+function listEntries(directory: string): { directories: string[]; files: string[] } {
+  try {
+    const entries = readdirSync(directory, { withFileTypes: true })
+    return {
+      directories: entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+      files: entries.filter((entry) => entry.isFile() || entry.isSymbolicLink()).map((entry) => entry.name),
+    }
+  } catch {
+    return { directories: [], files: [] }
+  }
+}
+
+/**
+ * Every `.appiconset` an Xcode project in this tree declares, found WITHOUT walking it.
+ *
+ * An asset catalog sits in the app's own source directory, whose name is the app's: `ios/App/`
+ * (rateful), `ios/Runner/` (Flutter), `ios/<Name>/` (React Native), `ios/App/App/` (Capacitor),
+ * `<Name>/` at the top of a plain Xcode repo. None of those can be named in advance, so the search
+ * reads a directory and descends into its children only where it is an Apple root (`ios/` and its
+ * family) or an Xcode PROJECT directory: one holding a `.xcodeproj`, a `.xcworkspace`, or an XcodeGen
+ * `project.yml`. That is what reaches Capacitor's second `App/` (beside `App.xcodeproj`) while a web
+ * repo's root, which holds none of them, costs one listing and is never descended. Two levels at most
+ * below where it starts, and never into dependency or build output.
+ */
+function appleIconSets(bases: string[]): string[] {
+  const sets: string[] = []
+  const visited = new Set<string>()
+  const visit = (directory: string, depth: number, appleRoot: boolean) => {
+    if (visited.has(directory) || visited.size >= MAX_NATIVE_DIRECTORIES) return
+    visited.add(directory)
+    const { directories, files } = listEntries(directory)
+    for (const name of directories) {
+      if (!name.endsWith(".xcassets")) continue
+      for (const set of listEntries(join(directory, name)).directories) {
+        if (set.endsWith(".appiconset")) sets.push(join(directory, name, set))
+      }
+    }
+    const xcodeProject = directories.some((name) => /\.(xcodeproj|xcworkspace)$/u.test(name))
+      || files.includes("project.yml")
+    if (!(appleRoot || xcodeProject) || depth >= 2) return
+    for (const name of directories) {
+      if (name.startsWith(".") || NATIVE_SKIP.has(name) || /\.(xcassets|xcodeproj|xcworkspace|lproj)$/u.test(name)) continue
+      visit(join(directory, name), depth + 1, false)
     }
   }
-  return [...new Set(directories)]
+  for (const base of bases) {
+    visit(base, 0, false)
+    for (const name of APPLE_ROOTS) visit(join(base, name), 0, true)
+  }
+  return sets
+}
+
+/**
+ * The images an `.appiconset` declares, from its `Contents.json`.
+ *
+ * Reading the manifest rather than the folder matters twice: Xcode keeps whatever was dropped in the
+ * folder whether or not a slot uses it, and an icon with dark and tinted variants lists them under
+ * `appearances`. Those are alternate renderings of the same icon for a home screen in dark mode, not
+ * the icon itself, so they are skipped while a plain entry exists. A set with no readable manifest
+ * falls back to its images, which the folder's name still vouches for.
+ */
+function appIconSetImages(set: string): string[] {
+  type Image = { filename?: unknown; appearances?: unknown }
+  let images: Image[] | undefined
+  try {
+    const parsed = JSON.parse(readFileSync(join(set, "Contents.json"), "utf8")) as { images?: unknown }
+    if (Array.isArray(parsed?.images)) images = parsed.images as Image[]
+  } catch {
+    images = undefined
+  }
+  if (!images) {
+    return listFiles(set)
+      .filter((name) => MEASURABLE_IMAGE_EXTENSIONS.has(extname(name).toLowerCase()))
+      .map((name) => join(set, name))
+  }
+  const named = images.filter((image): image is Image & { filename: string } => typeof image?.filename === "string")
+  const plain = named.filter((image) => !Array.isArray(image.appearances) || image.appearances.length === 0)
+  return [...new Set((plain.length > 0 ? plain : named).map((image) => join(set, basename(image.filename))))]
+}
+
+/**
+ * Android launcher icons: `<module>/src/main/res/mipmap-<density>/ic_launcher[_round].{png,webp}`,
+ * plus the 512px `ic_launcher-playstore.png` Android Studio's Image Asset wizard leaves in
+ * `src/main/`. Every density is offered and the size score picks the largest, which is the highest
+ * density present. Modules are the children of `android/` (React Native, Flutter, Capacitor) and a
+ * bare `app/` (a plain Gradle project), never a walk.
+ */
+function androidLauncherIcons(bases: string[]): { path: string; round: boolean; store: boolean }[] {
+  const icons: { path: string; round: boolean; store: boolean }[] = []
+  const modules = new Set<string>()
+  for (const base of bases) {
+    modules.add(join(base, "app"))
+    for (const name of listEntries(join(base, ANDROID_ROOT)).directories) {
+      if (!name.startsWith(".") && !NATIVE_SKIP.has(name)) modules.add(join(base, ANDROID_ROOT, name))
+    }
+  }
+  for (const module of [...modules].slice(0, MAX_NATIVE_DIRECTORIES)) {
+    const main = join(module, "src", "main")
+    for (const name of listFiles(main)) {
+      if (/^ic_launcher-playstore\.(png|webp)$/u.test(name)) icons.push({ path: join(main, name), round: false, store: true })
+    }
+    const res = join(main, "res")
+    for (const density of listEntries(res).directories) {
+      if (!MIPMAP_DIRECTORY.test(density)) continue
+      for (const name of listFiles(join(res, density))) {
+        const extension = extname(name).toLowerCase()
+        const stem = name.slice(0, name.length - extension.length)
+        if (![".png", ".webp"].includes(extension) || !LAUNCHER_NAME.test(stem)) continue
+        icons.push({ path: join(res, density, name), round: stem.endsWith("_round"), store: false })
+      }
+    }
+  }
+  return icons
+}
+
+/**
+ * The icons a native app DECLARES, each with the reason it counts. Its being listed is what vouches
+ * for it, the way a web manifest's `icons[]` does: `AppIcon.png`, `Icon-App-1024x1024@1x.png`,
+ * `icon_512x512@2x.png` and `ic_launcher.png` are what these files are called, and only some of
+ * those names mean anything to the name table.
+ */
+function nativeIcons(root: string): Map<string, NativeIcon> {
+  const layout = projectLayout(root)
+  const bases = [root, ...(layout?.hosts ?? []), ...(layout?.members ?? [])]
+  const icons = new Map<string, NativeIcon>()
+  for (const set of appleIconSets(bases)) {
+    // `AppIcon` is the set Xcode creates and the target points at; `AppIcon-Beta`, `AppIcon-Dev` and
+    // the like are alternates a build configuration switches to.
+    const variant = basename(set, ".appiconset").toLowerCase() === "appicon" ? 0 : 3
+    for (const path of appIconSetImages(set)) {
+      if (!icons.has(path)) icons.set(path, { reason: "the app icon in its Xcode asset catalog", penalty: variant })
+    }
+  }
+  for (const { path, round, store } of androidLauncherIcons(bases)) {
+    if (icons.has(path)) continue
+    // The round launcher is the same icon cut to a disc, and a disc in a square tile is the Pullfrog
+    // miss again: offered, but below the square one at any density.
+    icons.set(path, {
+      reason: store ? "the Play Store icon" : "the Android launcher icon",
+      penalty: round ? 12 : 0,
+    })
+  }
+  return icons
 }
 
 /** `icons[]` out of a web app manifest, as absolute paths. Bad JSON is simply no icons. */
@@ -327,6 +535,9 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
 
   const files: { path: string; directory: string }[] = []
   const fromManifest = new Set<string>()
+  // First, so the web scan's cap can never crowd them out: there are a handful per app at most.
+  const declaredNative = nativeIcons(root)
+  for (const path of declaredNative.keys()) files.push({ path, directory: dirname(path) })
 
   for (const directory of iconDirectories(root)) {
     if (files.length >= MAX_CANDIDATES) break
@@ -356,6 +567,7 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     const { normalized, variant, square } = normalizeStem(basename(path, extname(path)))
     if (NEVER_AN_ICON.test(normalized)) continue
 
+    const native = declaredNative.get(path)
     const named = nameScore(normalized)
     const isProjectNamed = normalized === projectStem && projectStem.length > 1
     const viaManifest = fromManifest.has(path)
@@ -364,10 +576,10 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     // is unrecognisable by name alone, and outside a kit `-square` is how any image at all gets
     // cropped (`public/team-square.png`).
     const squareCut = square && BRAND_KIT_DIRECTORIES.includes(basename(directory))
-    // Something has to vouch for the file: its name, the project's name, a manifest listing it, or a
-    // brand kit holding it as the square cut. Without this, `public/team-photo.png` is a candidate in
-    // every repo that has one.
-    if (!named && !isProjectNamed && !viaManifest && !squareCut) continue
+    // Something has to vouch for the file: its name, the project's name, a manifest listing it, a
+    // brand kit holding it as the square cut, or a native app declaring it as its icon. Without this,
+    // `public/team-photo.png` is a candidate in every repo that has one.
+    if (!named && !isProjectNamed && !viaManifest && !squareCut && !native) continue
 
     const dimensions = measure(path)
     if (!dimensions) continue
@@ -379,10 +591,13 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     const home = iconHomes.has(directory)
     const segments = directory === root ? [] : relative(root, directory).split(sep)
     const generated = segments.some((segment) => GENERATED_DIRECTORIES.has(segment))
+    // A declared native icon is an app icon whatever it is called, so its name scores as one.
+    const nameValue = native ? NAME_SCORES[0]![1] : named?.score ?? 0
     const score =
       sizeScore(dimensions)
       + (FORMAT_SCORES[extension] ?? 0)
-      + (named?.score ?? 0)
+      + nameValue
+      + (native ? NATIVE_DECLARED - native.penalty : 0)
       // A name that vouches for itself and ALSO says square is worth a little more than the same
       // name without it (`icon-square` over `icon`). A kit's square cut has no other name score, so
       // it gets an app icon's — which is what it is.
@@ -402,13 +617,15 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
       + (svgDeclaresColour(path) === false ? -COLOURLESS_SVG_PENALTY : 0)
       - (variant ? 3 : 0)
       - (generated ? 6 : 0)
-      - Math.min(8, segments.length * 2)
+      - (native ? 0 : Math.min(8, segments.length * 2))
 
     const where = directory === root ? "the project root" : relative(root, directory)
     const size = dimensions.scalable
       ? "scalable"
       : `${Math.round(dimensions.width)}×${Math.round(dimensions.height)}`
-    const why = isProjectNamed && !named
+    const why = native
+      ? native.reason
+      : isProjectNamed && !named
       ? "named after the project"
       : named?.reason ?? (squareCut ? "the square logo" : "listed in the web manifest")
     const colourless = svgDeclaresColour(path) === false ? ", no color of its own" : ""

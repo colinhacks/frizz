@@ -330,3 +330,150 @@ test("a raster is never penalised for colour, because we cannot read it from the
   assert.equal(picked(root), join("public", "logo.svg"))
   assert.ok(projectIconCandidates(root).some((c) => c.path.endsWith("icon.png")))
 })
+
+/** An `.appiconset`'s manifest, in the shape Xcode writes. */
+function appIconContents(images: Record<string, unknown>[]): string {
+  return JSON.stringify({ images, info: { author: "xcode", version: 1 } })
+}
+
+test("an iOS app's icon is found in its asset catalog, named by Contents.json (rateful)", (t) => {
+  // Measured wrong on 2026-12-03: rateful keeps a 1024px icon here and scanned clean, because nothing
+  // entered `ios/`. The dark and tinted entries are the real file's, and carry no filename.
+  const root = project(t, "rateful", {
+    "ios/project.yml": "name: Rateful",
+    "ios/App/ConverterApp.swift": "",
+    "ios/App/Assets.xcassets/Contents.json": "{}",
+    "ios/App/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { filename: "AppIcon.png", idiom: "universal", platform: "ios", size: "1024x1024" },
+      { appearances: [{ appearance: "luminosity", value: "dark" }], idiom: "universal", platform: "ios", size: "1024x1024" },
+    ]),
+    "ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png": png(1024, 1024),
+    // A stray image the set does not use: Xcode keeps whatever was dropped in the folder.
+    "ios/App/Assets.xcassets/AppIcon.appiconset/old-draft.png": png(2048, 2048),
+  })
+  assert.equal(picked(root), join("ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
+  assert.equal(
+    detectProjectIcon(root)?.reason,
+    "1024×1024, the app icon in its Xcode asset catalog, in ios/App/Assets.xcassets/AppIcon.appiconset",
+  )
+  assert.ok(!projectIconCandidates(root).some((candidate) => candidate.path.endsWith("old-draft.png")))
+})
+
+test("the catalog's largest slot wins, and its dark variant only when there is no plain one", (t) => {
+  // Flutter's layout and file names; Capacitor's second `App/` sits beside `App.xcodeproj`, two levels
+  // below `ios/`, and is reached through the project file rather than a walk.
+  const flutter = project(t, "flutter_app", {
+    "ios/Runner.xcodeproj/project.pbxproj": "",
+    "ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { size: "20x20", idiom: "iphone", filename: "Icon-App-20x20@2x.png", scale: "2x" },
+      { size: "60x60", idiom: "iphone", filename: "Icon-App-60x60@3x.png", scale: "3x" },
+      { size: "1024x1024", idiom: "ios-marketing", filename: "Icon-App-1024x1024@1x.png", scale: "1x" },
+    ]),
+    "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png": png(40, 40),
+    "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png": png(180, 180),
+    "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png": png(1024, 1024),
+  })
+  assert.equal(picked(flutter), join("ios", "Runner", "Assets.xcassets", "AppIcon.appiconset", "Icon-App-1024x1024@1x.png"))
+
+  const capacitor = project(t, "capacitor", {
+    "ios/App/App.xcodeproj/project.pbxproj": "",
+    "ios/App/Pods/Some/Assets.xcassets/AppIcon.appiconset/AppIcon.png": png(1024, 1024),
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { appearances: [{ appearance: "luminosity", value: "dark" }], filename: "AppIcon-dark.png", idiom: "universal", size: "1024x1024" },
+    ]),
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-dark.png": png(1024, 1024),
+  })
+  assert.deepEqual(
+    projectIconCandidates(capacitor).map((candidate) => relative(capacitor, candidate.path)),
+    [join("ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon-dark.png")],
+    "the dark-only set is still the icon, and nothing under Pods is",
+  )
+})
+
+test("a plain Xcode project at the repo root is searched through its .xcodeproj, a web root is not descended", (t) => {
+  const root = project(t, "Notes", {
+    "Notes.xcodeproj/project.pbxproj": "",
+    "Notes/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { idiom: "mac", scale: "1x", size: "512x512", filename: "icon_512x512.png" },
+      { idiom: "mac", scale: "2x", size: "512x512", filename: "icon_512x512@2x.png" },
+    ]),
+    "Notes/Assets.xcassets/AppIcon.appiconset/icon_512x512.png": png(512, 512),
+    "Notes/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png": png(1024, 1024),
+    "Notes/Assets.xcassets/AppIcon-Beta.appiconset/Contents.json": appIconContents([{ filename: "beta.png", size: "1024x1024" }]),
+    "Notes/Assets.xcassets/AppIcon-Beta.appiconset/beta.png": png(1024, 1024),
+  })
+  assert.equal(picked(root), join("Notes", "Assets.xcassets", "AppIcon.appiconset", "icon_512x512@2x.png"))
+  const beta = projectIconCandidates(root).find((candidate) => candidate.path.endsWith("beta.png"))
+  assert.ok(beta && beta.score < detectProjectIcon(root)!.score, "an alternate set ranks below AppIcon")
+
+  // The same tree without the project file is not an Xcode project, and the root is not walked.
+  const web = project(t, "web-only", {
+    "Notes/Assets.xcassets/AppIcon.appiconset/icon.png": png(1024, 1024),
+  })
+  assert.equal(picked(web), undefined)
+})
+
+test("an Android app's launcher icon is found at its highest density, never a layer", (t) => {
+  const root = project(t, "droid", {
+    "android/app/src/main/res/mipmap-mdpi/ic_launcher.png": png(48, 48),
+    "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png": png(144, 144),
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": png(192, 192),
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png": png(192, 192),
+    // Adaptive-icon layers: a mark floating in a transparent square, and a flat fill.
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png": png(432, 432),
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_background.png": png(432, 432),
+    "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml": "<adaptive-icon/>",
+    "android/app/build/intermediates/res/mipmap-xxxhdpi/ic_launcher.png": png(192, 192),
+  })
+  const candidates = projectIconCandidates(root).map((candidate) => relative(root, candidate.path))
+  assert.equal(candidates[0], join("android", "app", "src", "main", "res", "mipmap-xxxhdpi", "ic_launcher.png"))
+  assert.equal(detectProjectIcon(root)?.reason, "192×192, the Android launcher icon, in android/app/src/main/res/mipmap-xxxhdpi")
+  // The disc sits below the square one even a density down: a circle on a square tile is the Pullfrog miss.
+  assert.ok(candidates.indexOf(join("android", "app", "src", "main", "res", "mipmap-xxxhdpi", "ic_launcher_round.png"))
+    > candidates.indexOf(join("android", "app", "src", "main", "res", "mipmap-xxhdpi", "ic_launcher.png")))
+  assert.ok(!candidates.some((path) => /foreground|background|\.xml$|build/u.test(path)))
+})
+
+test("a bare Gradle app/ is searched too, and its Play Store icon beats the mipmaps", (t) => {
+  const root = project(t, "gradle", {
+    "app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp": Buffer.from("RIFF\0\0\0\0WEBPVP8X\n\0\0\0\0\0\0\xbf\0\0\xbf\0\0", "latin1"),
+    "app/src/main/ic_launcher-playstore.png": png(512, 512),
+  })
+  assert.equal(picked(root), join("app", "src", "main", "ic_launcher-playstore.png"))
+  assert.match(detectProjectIcon(root)?.reason ?? "", /^512×512, the Play Store icon/u)
+})
+
+test("a native app's declared icon beats the web favicon set beside it (Capacitor, Expo)", (t) => {
+  // WHICH SHOULD WIN, decided: the declared app icon. It is the icon the project ships as its face on
+  // a device, already cut square at 1024px by someone who meant it. The web side of a hybrid app is
+  // the opposite: its favicon is a 32px wayfinder, and its `public/` very often still holds the
+  // framework's starter icons (Ionic's, Vite's) that nobody replaced because nobody sees them.
+  // A hand-made SVG mark in the favicon's own directory scores just under it, and a root `logo.svg`
+  // too, so the one case this gives up is a project whose web logo differs from its app icon on
+  // purpose — rare enough that the operator's upload covers it.
+  const root = project(t, "hybrid", {
+    "public/favicon.ico": png(48, 48),
+    "public/apple-touch-icon.png": png(180, 180),
+    "public/icon-512.png": png(512, 512),
+    "public/icon.svg": svg(512),
+    "logo.svg": svg(200),
+    "ios/App/App.xcodeproj/project.pbxproj": "",
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { filename: "AppIcon-512@2x.png", idiom: "universal", platform: "ios", size: "1024x1024" },
+    ]),
+    "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png": png(1024, 1024),
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": png(192, 192),
+  })
+  assert.equal(picked(root), join("ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon-512@2x.png"))
+})
+
+test("a native app inside a monorepo member is found as a web app there is", (t) => {
+  const root = project(t, "mono", {
+    "apps/mobile/ios/Mobile.xcodeproj/project.pbxproj": "",
+    "apps/mobile/ios/Mobile/Images.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
+      { filename: "App-Icon-1024x1024@1x.png", idiom: "ios-marketing", size: "1024x1024", scale: "1x" },
+    ]),
+    "apps/mobile/ios/Mobile/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png": png(1024, 1024),
+  })
+  assert.equal(picked(root), join("apps", "mobile", "ios", "Mobile", "Images.xcassets", "AppIcon.appiconset", "App-Icon-1024x1024@1x.png"))
+})
