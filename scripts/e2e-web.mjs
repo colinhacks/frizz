@@ -92,6 +92,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/questionStackGap.e2e.test.ts",
   "packages/web/src/components/phoneAddProject.e2e.test.ts",
   "packages/web/src/components/phoneLongPressSelection.e2e.test.ts",
+  "packages/web/src/components/phoneProjectReorder.e2e.test.ts",
   "packages/web/src/components/phoneProjectHeader.e2e.test.ts",
   "packages/web/src/components/phoneProjectRemove.e2e.test.ts",
   "packages/web/src/components/phoneProjectRename.e2e.test.ts",
