@@ -868,6 +868,9 @@ export interface RuntimeStatusState {
   registeredDone: boolean
   restedCard: boolean
   errorVisible?: boolean
+  /** The handoff a title-only resting fence stands on, which the resting card opens on
+   *  (ThreadTranscript.restingHandoff). */
+  restingHandoff?: string
 }
 
 /** WHICH RUNG WINS, or null when the slot draws nothing at all. The order is the ladder: a provider auth
@@ -940,7 +943,7 @@ export function RuntimeStatusLadder({
     case "snooze":
       return <SnoozeCard thread={thread!} />
     case "resting":
-      return <AwaitingBackgroundCard thread={thread!} onSnooze={onRestingExit} onSnoozeFailed={onRestingExitFailed} onReplied={onRestingReplied ?? onRestingExit} onReplyFailed={onRestingExitFailed} />
+      return <AwaitingBackgroundCard thread={thread!} handoff={state.restingHandoff} onSnooze={onRestingExit} onSnoozeFailed={onRestingExitFailed} onReplied={onRestingReplied ?? onRestingExit} onReplyFailed={onRestingExitFailed} />
     // THE THREAD'S OWN ENDING, for a sign-off that came in as a tool call rather than a fence: the same
     // card the fence draws, in the slot the fence would have occupied at the transcript's end. Below
     // everything because `done` refuses while anything above could still be true — an open question or an
@@ -992,7 +995,7 @@ export function useRuntimeTail(
   drawn: readonly ToolActivityMessage[],
   steerSince?: string,
 ): RuntimeTail {
-  const { thread, messages, running, lastAgentIdx } = transcript
+  const { thread, messages, running, lastAgentIdx, restingHandoff } = transcript
   const projectDir = useProjectDir()
   const lastAskIdx = useMemo(() => lastAskIndex(messages), [messages])
   return useMemo(() => {
@@ -1009,6 +1012,7 @@ export function useRuntimeTail(
       registeredDone: showsRegisteredDoneCard(thread, last?.text),
       restedCard: showsRestedCard(thread, last?.text, last?.refusedFences),
       errorVisible: providerErrorVisible(coalesced.map((entry) => entry.message), thread?.providerError),
+      restingHandoff,
     }
     const rung = runtimeStatusRung(state)
     // The run the shimmer stands for, and its newest call (the one it NAMES): the run is what expanding
@@ -1025,7 +1029,7 @@ export function useRuntimeTail(
       liveActivityLabel: liveToolActivity ? toolActivityLabel(liveToolActivity, projectDir) : undefined,
       liveToolRun: running ? liveToolActivityRun(coalesced) : undefined,
     }
-  }, [thread, messages, running, lastAgentIdx, lastAskIdx, coalesced, drawn, steerSince, projectDir])
+  }, [thread, messages, running, lastAgentIdx, restingHandoff, lastAskIdx, coalesced, drawn, steerSince, projectDir])
 }
 
 /** THE SLOT, as every surface draws it: the space above it, the one rung that won, and the policy-denial
@@ -4811,7 +4815,10 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
         // awaiting card. A fence that names questions keeps only its prose, which is all it draws when it
         // is live, and so does a quiet park, kept since 2026-11-17 for its words alone (server sign-offs.ts).
         // So does a fence whose card would have nothing to say without its thread: no prose, title, steps or
-        // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30).
+        // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30). And a newest sign-off
+        // whose title the resting fence repeats with no words of its own never reaches here: it is one wait,
+        // so the resting card opens on this fence's body and this fence is `restingCardShown` (lib/restatedFences
+        // carriedHandoff, 2026-12-02).
         if (fseg.fenceKind === "awaiting" && staleAwaiting && !m.fenceRefused && !restingCardShown && m.keptSignOff) {
           if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingBareWithoutThread(fseg)) {
             const prose = awaitingProseBlock(fseg.body)

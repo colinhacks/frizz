@@ -20,7 +20,7 @@
 // handed again later is a second attempt, not a copy.
 
 import { awaitingFenceTitle, awaitingSteps, type AwaitingHint } from "@frizz/shared"
-import { awaitingProseBlock } from "./awaitingPresentation.ts"
+import { awaitingDefersToQuestions, awaitingProseBlock } from "./awaitingPresentation.ts"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn, type HumanTurnLike } from "./messagePresentation.ts"
 
@@ -64,4 +64,54 @@ export function restatedByRestingCard(
     if (fences.length > 0 && fences.every((f) => f.kind === "fence" && restatesFence(resting, f))) out.add(i)
   }
   return out
+}
+
+// …AND A RE-REST ON THE TITLE ALONE CARRIES THE HANDOFF IT STANDS ON (2026-12-02). A worker that signs off
+// `needs_input` with a title and a body under `---`, and is then woken by a PR watch with nothing new ("CI
+// passed"), rests again as its contract asks: the same fence, title and all, with no body. The server reads
+// that rest as the fence alone and leaves the sign-off before it standing (server sign-offs.ts), so the
+// sign-off keeps its card (ChatView renderText, `keptSignOff: "newest"`), and the resting card at the tail
+// drew the same title a second time under the one wake between them: two full awaiting cards for one wait,
+// which on a phone reads as a plain duplicate. `restatesFence` did not catch it, because the two do not say
+// the same thing: the earlier one has words and the resting one has none.
+//
+// They are one wait, though: the same title, and nothing new. So they draw as ONE card, the resting one,
+// since it carries the live rows and the Snooze. It opens on the earlier fence's body, the handoff the
+// worker is still standing on, and the earlier fence draws nothing. Moving the words down to the card rather
+// than leaving them as free-standing prose above the wake keeps the reading the maintainer chose on
+// 2026-08-24 (AwaitingBackgroundCard): the handoff opens the card that states the wait, and a paragraph left
+// on its own mid-transcript reads as an orphan.
+//
+// Only that shape. The resting fence has a title, no prose and no steps; the earlier one is the NEWEST kept
+// sign-off (so the resting message itself signed nothing off: it said nothing outside its fence either, and
+// a re-rest with words of its own is a new sign-off that leaves the earlier one its prose); its one
+// ```awaiting fence has the same title, a body, no steps, and names no questions (their cards are its
+// ending, lib/awaitingPresentation awaitingDefersToQuestions). A different title is a new wait and keeps its
+// own card. The quiet re-rests between them, which repeat the title with no words, are restated already.
+
+/** The kept sign-off whose fence a title-only resting fence stands on: its index (it draws nothing, as a
+ *  restated one does) and its fence's body, which the resting card opens on. Undefined unless the shape
+ *  above holds. */
+export function carriedHandoff(
+  messages: readonly (HumanTurnLike & { text: string; keptSignOff?: "newest" | "earlier" })[],
+  cut: number,
+  resting: FenceLike | undefined,
+): { index: number; body: string } | undefined {
+  if (!resting) return undefined
+  const title = fold(awaitingFenceTitle(resting.hints))
+  if (!title || awaitingProseBlock(resting.body) !== null || awaitingSteps(resting.hints).length > 0) return undefined
+  for (let i = Math.min(cut, messages.length) - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (isHumanTurn(m)) return undefined
+    if (m.role !== "assistant" || m.kind || !m.text.includes("```awaiting")) continue
+    const fences = splitFenceBlocks(m.text).flatMap((s) => (s.kind === "fence" && s.fenceKind === "awaiting" ? [s] : []))
+    if (fences.length === 0) continue
+    // A quiet re-rest between the two, the title again and nothing else: restated, so step over it.
+    if (fences.every((f) => restatesFence(resting, f))) continue
+    if (m.keptSignOff !== "newest" || fences.length !== 1) return undefined
+    const [earlier] = fences
+    const sameWait = fold(awaitingFenceTitle(earlier.hints)) === title && awaitingSteps(earlier.hints).length === 0 && !awaitingDefersToQuestions(earlier.hints)
+    return sameWait && awaitingProseBlock(earlier.body) !== null ? { index: i, body: earlier.body } : undefined
+  }
+  return undefined
 }

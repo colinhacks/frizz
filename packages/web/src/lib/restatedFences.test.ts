@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
-import { restatedByRestingCard, restatesFence, type FenceLike } from "./restatedFences.ts"
+import { carriedHandoff, restatedByRestingCard, restatesFence, type FenceLike } from "./restatedFences.ts"
 
 const fence = (body: string) => `\`\`\`awaiting\n${body}\n\`\`\``
 // The fence the resting card draws, parsed the way the transcript parses a message's.
@@ -50,4 +50,53 @@ test("only since the human last came in", () => {
 test("a message keeps its fences unless the resting card restates every one", () => {
   const two = `Two waits.\n\n${fence(STEPS)}\n\n${fence("title: Other\nsteps:\n  - Approve the deploy.")}`
   assert.deepEqual([...restatedByRestingCard([human("Go."), say(two), say(fence(STEPS))], 2, parsed(STEPS))], [])
+})
+
+// The colinhacks/frizz#160 shape (2026-12-02): a needs_input sign-off with a title and a body, a PR-watch wake
+// with nothing new, and a re-rest on the same fence with no body.
+const SIGN_OFF = "prs: [colinhacks/frizz#160]\nstatus: needs_input\nfor: 180d\ntitle: Phone approval bar PR colinhacks/frizz#160 waits on Colin's merge\n---\nGreen, mergeable and clean on review after Colin's own follow-ups; only his merge is left."
+const RE_REST = SIGN_OFF.slice(0, SIGN_OFF.indexOf("\n---"))
+const kept = (text: string) => ({ role: "assistant", text, keptSignOff: "newest" as const })
+
+test("a re-rest on the title alone carries the sign-off's body into the resting card, and the sign-off draws nothing", () => {
+  const messages = [human("Ship the phone approval bar."), kept(`Opened #160.\n\n${fence(SIGN_OFF)}`), wake("CI passed"), say(fence(RE_REST))]
+  assert.deepEqual(carriedHandoff(messages, 3, parsed(RE_REST)), { index: 1, body: parsed(SIGN_OFF).body })
+  // The existing rule alone does not catch it: the two do not say the same thing.
+  assert.deepEqual([...restatedByRestingCard(messages, 3, parsed(RE_REST))], [])
+  // No resting card, nothing carried.
+  assert.equal(carriedHandoff(messages, 3, undefined), undefined)
+})
+
+test("quiet re-rests between them are stepped over", () => {
+  const messages = [human("Go."), kept(fence(SIGN_OFF)), wake("CI passed"), say(fence(RE_REST)), wake("Review approved"), say(fence(RE_REST))]
+  assert.equal(carriedHandoff(messages, 5, parsed(RE_REST))?.index, 1)
+})
+
+test("nothing is carried unless the two are one wait with nothing new", () => {
+  const at = (earlier: string, resting: string, mark: "newest" | "earlier" | null = "newest") =>
+    carriedHandoff([human("Go."), { role: "assistant", text: fence(earlier), keptSignOff: mark ?? undefined }, wake("CI passed"), say(fence(resting))], 3, parsed(resting))
+  // A different title is a new wait, and keeps its own card.
+  assert.equal(at(SIGN_OFF, RE_REST.replace("waits on Colin's merge", "needs a rebase")), undefined)
+  // A re-rest with a body of its own says something new: both keep their words.
+  assert.equal(at(SIGN_OFF, `${RE_REST}\n---\nRebased onto main; still only the merge left.`), undefined)
+  // No title on the resting fence: nothing names it as the same wait.
+  assert.equal(at("status: needs_input\n---\nWaiting on the merge.", "status: needs_input"), undefined)
+  // An earlier fence with no body has nothing to carry (the existing rule restates it).
+  assert.equal(at(RE_REST, RE_REST), undefined)
+  // Steps on either side: the to-do list has its own rule (restatesFence).
+  assert.equal(at(`${RE_REST}\nsteps:\n  - Merge it.\n---\nGreen.`, RE_REST), undefined)
+  assert.equal(at(SIGN_OFF, `${RE_REST}\nsteps:\n  - Merge it.`), undefined)
+  // A fence that names questions: its prose belongs beside the question cards.
+  assert.equal(at(`${RE_REST}\nquestions: [merge-now]\n---\nShould I merge?`, RE_REST), undefined)
+  // Only the newest kept sign-off, the one whose card the resting card would repeat.
+  assert.equal(at(SIGN_OFF, RE_REST, "earlier"), undefined)
+  assert.equal(at(SIGN_OFF, RE_REST, null), undefined)
+  // …and only since the human last came in.
+  assert.equal(carriedHandoff([kept(fence(SIGN_OFF)), human("Any news?"), say(fence(RE_REST))], 2, parsed(RE_REST)), undefined)
+})
+
+test("a new wait between them stops the walk", () => {
+  const other = "status: needs_input\ntitle: Something else\n---\nA different wait."
+  const messages = [human("Go."), kept(fence(SIGN_OFF)), wake("CI passed"), say(fence(other)), wake("ping"), say(fence(RE_REST))]
+  assert.equal(carriedHandoff(messages, 5, parsed(RE_REST)), undefined)
 })

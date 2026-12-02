@@ -15,7 +15,7 @@ import { placeQuestions, registeredStandingAt, type QuestionPlacement } from "..
 import { sameItems, shareLists, shareMap, useSameWhileEqual, useShared } from "../lib/sameWhileEqual.ts"
 import { useTranscriptHeldForBoard } from "../lib/restAhead.ts"
 import { queuedRunOf, type QueuedRun } from "../lib/restReply.ts"
-import { restatedByRestingCard } from "../lib/restatedFences.ts"
+import { carriedHandoff, restatedByRestingCard } from "../lib/restatedFences.ts"
 import { useSendNowKey } from "../lib/sendNowKey.ts"
 import { ComposerSendContext, SendScopeContext, useComposerSendHandle, useComposerSendPresent, useSendScope, type SendScope } from "../lib/sendScope.tsx"
 import { settledQuestionPositions, type SettledPlacement } from "../lib/settledQuestions.ts"
@@ -172,6 +172,9 @@ export interface ThreadTranscript {
   /** The earlier messages, since the human last came in, whose ```awaiting card the resting card restates
    *  (lib/restatedFences): their fences draw nothing either, as the last message's does. */
   restated: ReadonlySet<number>
+  /** The body of the kept sign-off a title-only resting fence stands on (lib/restatedFences carriedHandoff):
+   *  the resting card opens on it, and that sign-off, which is in `restated`, draws nothing. */
+  restingHandoff: string | undefined
   /** The two reasons the awaiting fence in the message at `index` draws nothing: the worker has spoken
    *  since (stale), or the resting card states it (stated). Message takes them as separate props, and so
    *  do the emptiness predicates — a settled fence that handed the human steps keeps its card, a stated
@@ -311,7 +314,14 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   const heldIdx = useMemo(() => (thread?.heldHandoff ? heldHandoffIndex(messages, awaitingCut) : -1), [thread?.heldHandoff, messages, awaitingCut])
   const restingShown = showsRestingCard(thread)
   const restingFence = restingShown && thread?.lastFence?.kind === "awaiting" ? thread.lastFence : undefined
-  const restated = useMemo(() => restatedByRestingCard(messages, awaitingCut, restingFence), [messages, awaitingCut, restingFence])
+  // One card for one wait: a re-rest on the same title with no words of its own carries the sign-off's body
+  // down into the resting card, and the sign-off joins the fences the card restates (lib/restatedFences).
+  const carried = useMemo(() => carriedHandoff(messages, awaitingCut, restingFence), [messages, awaitingCut, restingFence])
+  const restated = useMemo(() => {
+    const out = restatedByRestingCard(messages, awaitingCut, restingFence)
+    return carried ? new Set([...out, carried.index]) : out
+  }, [messages, awaitingCut, restingFence, carried])
+  const restingHandoff = carried?.body
   const doneIdx = useMemo(() => (running ? -1 : restingDoneIndex(messages, lastAgentIdx, lastHumanTurnIndex(messages))), [running, messages, lastAgentIdx])
   const fencesLive = questionFencesLive(thread?.spawnedAt)
   const closedSpecs = useClosedQuestionSpecs(thread)
@@ -341,6 +351,7 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       heldIdx,
       restingShown,
       restated,
+      restingHandoff,
       hidesAwaiting: (index) => [awaitingCut >= 0 && index < awaitingCut && index !== heldIdx, (index === lastAgentIdx && restingShown) || restated.has(index)] as const,
       doneIdx,
       stepsDone,
@@ -355,7 +366,7 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       answeringForMessage,
       opsThread,
     }),
-    [thread, messages, running, lastAgentIdx, awaitingCut, heldIdx, restingShown, restated, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, paired, inFlightAnswers, answeringForMessage, opsThread],
+    [thread, messages, running, lastAgentIdx, awaitingCut, heldIdx, restingShown, restated, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, paired, inFlightAnswers, answeringForMessage, opsThread],
   )
 
   // The surface is the zone and its prompt box the intake (lib/fileDrop). Files given while no box is
