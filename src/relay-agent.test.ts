@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
-import { decodeBody, encodeBody, RELAY_MAX_FRAME_BODY, type RelayUpFrame } from "@frizz/shared";
+import { decodeBody, encodeBody, RELAY_MAX_FRAME_BODY, relayUnavailableHeaders, type RelayUpFrame } from "@frizz/shared";
 import { serveRelayRequest, serveRelayWebSocket, type ServeOptions } from "./relay-agent.ts";
 
 /** Serve one request to completion — what every test here means by "serve". */
@@ -149,7 +149,8 @@ test("a board that is down answers 502 rather than leaving the visitor to time o
   );
   const head = out.frames[0] as Extract<RelayUpFrame, { t: "res" }>;
   assert.equal(head.status, 502);
-  assert.match(text(out.frames), /Frizz is not answering on this machine/);
+  assert.match(text(out.frames), /Frizz is not answering on this machine \(ECONNREFUSED\)/);
+  assert.doesNotMatch(text(out.frames), /127\.0\.0\.1/, "the answer named this machine's loopback address");
 });
 
 test("a page load that meets a board that is down gets the not-answering page for this address, under its policy", async () => {
@@ -160,9 +161,9 @@ test("a page load that meets a board that is down gets the not-answering page fo
   );
   const head = out.frames[0] as Extract<RelayUpFrame, { t: "res" }>;
   assert.equal(head.status, 502);
-  assert.ok(head.headers.some(([n, v]) => n === "content-security-policy" && v.includes("default-src 'none'")));
+  assert.deepEqual(head.headers, relayUnavailableHeaders(), "the agent serves the page with the relay's own headers");
   const html = text(out.frames);
-  assert.match(html, /<h1>Not answering<\/h1>/);
+  assert.match(html, /data-kind="not-answering"/);
   assert.match(html, /ada\.frizz\.sh/);
   assert.doesNotMatch(html, /ECONNREFUSED/, "the page printed the local error");
 });

@@ -1,7 +1,7 @@
 import {
   importClaimPublicKey,
   isNavigation,
-  RELAY_UNAVAILABLE_CSP,
+  relayUnavailableHeaders,
   relayUnavailablePage,
   type RelayUnavailableKind,
   RELAY_KEEPALIVE_PING,
@@ -9,7 +9,7 @@ import {
   relayHandshakeInput,
   type RelayHandshake,
 } from "@frizz/shared"
-import { BoardSocket } from "./board-socket.ts"
+import { BoardSocket, RelayFailure } from "./board-socket.ts"
 import { CLAIMED_AT_HEADER, headersForBoard, headersForVisitor, ISSUED_HEADER, keyTagOf, OWNER_HEADER } from "./visitor-headers.ts"
 
 /**
@@ -167,14 +167,13 @@ export function visitorResponseInit(status: number, headers: Array<[string, stri
  * which the app reads as a failed request.
  */
 function unavailable(request: Request, status: number, text: string, kind: RelayUnavailableKind): Response {
-  const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" }
   if (isNavigation(request.method, request.headers)) {
-    return new Response(relayUnavailablePage(kind, new URL(request.url).hostname), {
-      status,
-      headers: { ...headers, "content-type": "text/html; charset=utf-8", "content-security-policy": RELAY_UNAVAILABLE_CSP, "referrer-policy": "no-referrer" },
-    })
+    return new Response(relayUnavailablePage(kind, new URL(request.url).hostname), { status, headers: relayUnavailableHeaders() })
   }
-  return new Response(text, { status, headers: { ...headers, "content-type": "text/plain; charset=utf-8" } })
+  return new Response(text, {
+    status,
+    headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "content-type": "text/plain; charset=utf-8" },
+  })
 }
 
 /** Statuses the Fetch spec forbids a body on; `new Response(body, { status })` throws for them. */
@@ -562,8 +561,10 @@ export class Board {
       return new Response(readable, visitorResponseInit(response.status, responseHeaders))
     } catch (error) {
       void writer.close().catch(() => {})
-      const reason = error instanceof Error ? error.message : String(error)
-      // The reason goes to the app, which reads the text; the page leaves it out (relayUnavailablePage).
+      // The reason goes to the app, which reads the text, and only when the relay wrote it (RelayFailure):
+      // anything else thrown here, such as the runtime refusing a header the board sent, is not repeated
+      // to whoever asked. The page leaves the reason out (relayUnavailablePage).
+      const reason = error instanceof RelayFailure ? error.message : "it sent an answer the relay could not pass on"
       return unavailable(request, 504, `The board did not answer: ${reason}`, "not-answering")
     }
   }

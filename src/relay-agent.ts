@@ -2,7 +2,7 @@ import { request as httpRequest } from "node:http";
 // The WHATWG `WebSocket` global cannot set request headers, and the visitor's Host, Origin and session
 // cookie are exactly what the board's upgrade gate reads. `ws` is already in the published bundle.
 import { WebSocket as WsWebSocket } from "ws";
-import { chunkWsMessage, decodeBody, encodeBody, isNavigation, RELAY_MAX_FRAME_BODY, RELAY_UNAVAILABLE_CSP, relayUnavailablePage, serializeFrame, stripHopByHop, WsMessageAssembler, type RelayDownFrame, type RelayUpFrame } from "@frizz/shared/relay-protocol";
+import { chunkWsMessage, decodeBody, encodeBody, isNavigation, RELAY_MAX_FRAME_BODY, relayUnavailableHeaders, relayUnavailablePage, serializeFrame, stripHopByHop, WsMessageAssembler, type RelayDownFrame, type RelayUpFrame } from "@frizz/shared/relay-protocol";
 
 /**
  * The board's half of the relay: it answers requests that arrive down the socket.
@@ -265,21 +265,19 @@ export function serveRelayRequest(frame: Extract<RelayDownFrame, { t: "req" }>, 
       headSent = true;
       // The board is on the same machine, so this is almost always "it just went down". Answer rather
       // than leaving the visitor to time out, and say something they can act on. A page load gets a page
-      // that loads the board again by itself, since Frizz is usually back within seconds of going down. The
-      // error stays in the plain text the app reads; the page does not print it (relayUnavailablePage).
+      // that loads the board again by itself, since Frizz is usually back within seconds of going down.
+      // NEITHER ANSWER CARRIES THE ERROR'S MESSAGE: "connect ECONNREFUSED 127.0.0.1:9393" told anyone who asked
+      // while Frizz was down this machine's loopback port. The plain text keeps only the code.
       const page = isNavigation(frame.method, frame.headers);
+      const code = (error as NodeJS.ErrnoException).code;
       const text = page
         ? relayUnavailablePage("not-answering", new URL(options.publicOrigin).hostname)
-        : `Frizz is not answering on this machine: ${error.message}`;
+        : `Frizz is not answering on this machine${typeof code === "string" && /^E[A-Z]+$/.test(code) ? ` (${code})` : ""}.`;
       send({
         t: "res",
         id: frame.id,
         status: 502,
-        headers: [
-          ["content-type", page ? "text/html; charset=utf-8" : "text/plain; charset=utf-8"],
-          ["cache-control", "no-store"],
-          ...(page ? ([["content-security-policy", RELAY_UNAVAILABLE_CSP], ["referrer-policy", "no-referrer"]] as Array<[string, string]>) : []),
-        ],
+        headers: page ? relayUnavailableHeaders() : [["content-type", "text/plain; charset=utf-8"], ["cache-control", "no-store"]],
         body: encodeBody(new TextEncoder().encode(text)),
         end: true,
       });

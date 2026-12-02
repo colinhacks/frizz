@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import test from "node:test"
-import { RELAY_UNAVAILABLE_CSP, RELAY_UNAVAILABLE_INLINE, relayUnavailablePage } from "./relay-unavailable-page.ts"
+import { RELAY_UNAVAILABLE_CSP, RELAY_UNAVAILABLE_INLINE, relayUnavailableHeaders, relayUnavailablePage } from "./relay-unavailable-page.ts"
 
 const sha256 = (text: string) => `sha256-${createHash("sha256").update(text, "utf8").digest("base64")}`
 
@@ -15,6 +15,7 @@ test("the policy names the page's own style and script by their real hashes", ()
   assert.match(RELAY_UNAVAILABLE_CSP, new RegExp(`script-src '${scriptHash.replace(/[+/]/g, "\\$&")}'`))
   assert.match(RELAY_UNAVAILABLE_CSP, /default-src 'none'/)
   assert.match(RELAY_UNAVAILABLE_CSP, /connect-src 'self'/)
+  assert.ok(relayUnavailableHeaders().some(([name, value]) => name === "content-security-policy" && value === RELAY_UNAVAILABLE_CSP))
 
   // And the page carries those exact bytes, so the hash matches what the browser hashes.
   const page = relayUnavailablePage("offline", "ada.frizz.sh")
@@ -36,23 +37,23 @@ test("the address is escaped, and nothing on the page loads from another origin"
   }
 })
 
-test("each answer says what happened, retries only when waiting can help, and offers the owner the fix only when starting Frizz is it", () => {
+test("each answer draws its own state, retries only when waiting can help, and offers the owner the fix only when starting Frizz is it", () => {
   const offline = relayUnavailablePage("offline", "ada.frizz.sh")
-  assert.match(offline, /<h1>Offline right now<\/h1>/)
+  assert.match(offline, /data-kind="offline"/)
   assert.match(offline, /id="retry"/)
-  assert.match(offline, /npx frizz/)
+  assert.match(offline, /<details>/)
 
   // Connected but slow: starting Frizz is not the fix.
   const timeout = relayUnavailablePage("not-answering", "ada.frizz.sh")
-  assert.match(timeout, /<h1>Not answering<\/h1>/)
+  assert.match(timeout, /data-kind="not-answering"/)
   assert.match(timeout, /id="retry"/)
-  assert.doesNotMatch(timeout, /npx frizz/)
+  assert.doesNotMatch(timeout, /<details>/)
 
   // Nothing will appear by waiting.
   const unclaimed = relayUnavailablePage("unclaimed", "ada.frizz.sh")
-  assert.match(unclaimed, /<h1>No one has claimed this address<\/h1>/)
+  assert.match(unclaimed, /data-kind="unclaimed"/)
   assert.doesNotMatch(unclaimed, /id="retry"/)
-  assert.doesNotMatch(unclaimed, /npx frizz/)
+  assert.doesNotMatch(unclaimed, /<details>/)
 
   for (const page of [offline, timeout, unclaimed]) assert.match(page, /ada\.frizz\.sh/)
 })

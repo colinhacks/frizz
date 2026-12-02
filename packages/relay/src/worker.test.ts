@@ -323,6 +323,19 @@ test("a body cut short by a drop fails the visitor's response instead of ending 
   await assert.rejects(visitor.text(), "a truncated body read as complete")
 })
 
+test("a board answer the relay cannot pass on is a 504 in the relay's own words, not the runtime's", async () => {
+  // The runtime's message for a header it refuses quotes the header, which is whatever the board sent.
+  const { board, connect } = liveBoard()
+  const socket = await connect("key-a", 100)
+  const response = board.fetch(new Request("https://ada.frizz.sh/_frizz/rpc/boardState", { headers: { [OWNER_HEADER]: "key-a", "sec-fetch-mode": "cors" } }))
+  await tick()
+  const id = (requestsOn(socket)[0] as unknown as { id: string }).id
+  board.webSocketMessage(socket as unknown as WorkerWebSocket, serializeFrame({ t: "res", id, status: 200, headers: [["x-board", "a\u0000b"]], end: true }))
+  const answer = await response
+  assert.equal(answer.status, 504)
+  assert.equal(await answer.text(), "The board did not answer: it sent an answer the relay could not pass on")
+})
+
 test("a page load the relay cannot serve gets a page that loads the board again by itself, and a fetch gets text", async () => {
   // A line of plain text ran nothing, and a board opened from the home screen has no reload button.
   const { board } = liveBoard()
@@ -332,7 +345,7 @@ test("a page load the relay cannot serve gets a page that loads the board again 
   assert.equal(page.headers.get("cache-control"), "no-store")
   assert.match(page.headers.get("content-security-policy") ?? "", /default-src .none./)
   const html = await page.text()
-  assert.match(html, /<h1>Offline right now<\/h1>/)
+  assert.match(html, /data-kind="offline"/)
   assert.match(html, /ada\.frizz\.sh/)
   assert.match(html, /location\.reload\(\)/)
 
@@ -354,7 +367,7 @@ test("an unclaimed name gets a page saying so for a page load, and the same text
   assert.match(page.headers.get("content-type") ?? "", /text\/html/)
   assert.match(page.headers.get("content-security-policy") ?? "", /default-src .none./)
   const html = await page.text()
-  assert.match(html, /<h1>No one has claimed this address<\/h1>/)
+  assert.match(html, /data-kind="unclaimed"/)
   assert.match(html, /nobody\.frizz\.sh/)
   assert.doesNotMatch(html, /id="retry"/)
 

@@ -6,7 +6,7 @@
  * has no reload button, so the phone stayed on "The board did not answer" until the app was killed. Then it
  * was an unstyled page that reloaded itself, flashing white on every try with no sign it was trying.
  *
- * NOW IT CHECKS IN THE BACKGROUND AND RELOADS ONCE. A HEAD request to the same URL is answered 502/504 by
+ * NOW IT CHECKS IN THE BACKGROUND AND RELOADS ONCE. A HEAD request to the board's `/` is answered 502/504 by
  * the relay while the computer is away, and by the board itself (a page, a sign-in redirect, a 401) once it
  * is back, so anything under 500 is "back" and only then does the page reload. The backoff is the one the
  * reloading page had (1s, doubling, to 30s, twelve tries, about five minutes), counted across reloads in
@@ -57,17 +57,22 @@ const STYLE =
   `h1{margin:0 0 8px;font-size:22px;line-height:1.25;font-weight:600;letter-spacing:-.015em;text-wrap:balance}` +
   `p{margin:0;color:var(--muted);text-wrap:pretty}` +
   `.status{display:flex;align-items:center;gap:12px;margin-top:24px;min-height:36px}` +
-  `button{font:inherit;font-size:14px;font-weight:500;height:36px;padding:0 14px;border-radius:8px;cursor:pointer;` +
+  // The 1px under the label centers its cap band in the box: 0.6px low without it, 0.1px with it, across
+  // viewport heights (ink-align, 2026-12-02).
+  `button{font:inherit;font-size:14px;font-weight:500;height:36px;padding:0 14px 1px;border-radius:8px;cursor:pointer;` +
   `border:1px solid var(--border);background:var(--panel);color:var(--fg)}` +
   `button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}` +
   `.tick{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}` +
-  `.spin{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--border);border-top-color:var(--muted);animation:spin .9s linear infinite}` +
+  // `translate` (not `transform`, which the spin animates) lifts the ring 0.6px onto the label's cap band:
+  // ink-align read it 0.63px low beside 13px system-ui, dark and light (2026-12-02).
+  `.spin{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--border);border-top-color:var(--muted);translate:0 -.6px;animation:spin .9s linear infinite}` +
   `@keyframes spin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.spin{animation:none}}` +
-  `.stopped{display:none}[data-state=stopped] .stopped{display:block}[data-state=stopped] .retrying,[data-state=stopped] .tick{display:none}` +
+  `.stopped{display:none;font-size:13px;color:var(--muted)}[data-state=stopped] .stopped{display:inline}[data-state=stopped] .tick{display:none}` +
   `[data-state=stopped] button{background:var(--accent);color:var(--accent-fg);border-color:transparent}` +
   `details{align-self:stretch;margin-top:32px;padding-top:16px;border-top:1px solid var(--border)}` +
   `summary{display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}` +
-  `summary::before{content:"";width:6px;height:6px;margin-left:2px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}` +
+  // `translate` drops the chevron 0.55px onto the label's cap band; it read 0.56px high (2026-12-02).
+  `summary::before{content:"";width:6px;height:6px;margin-left:2px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;translate:0 .55px;transform:rotate(-45deg)}` +
   `details[open] summary::before{transform:translateY(-2px) rotate(45deg)}` +
   `details p{margin-top:8px;font-size:14px}` +
   `pre{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--code);color:var(--fg);font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;user-select:all}` +
@@ -76,26 +81,33 @@ const STYLE =
 
 /**
  * The whole script. Static, so the policy can allow it by hash; a page with no button (an unclaimed
- * address) has nothing to retry and it stops at once.
+ * address) has nothing to retry and it stops at once. The count it reads back from sessionStorage is
+ * anything this origin wrote there, so anything but a whole number of checks from the last two minutes
+ * starts over: a count that is not a number makes every wait NaN, which setTimeout runs at once, and the
+ * page would check in a tight loop.
+ *
+ * IT CHECKS `/`, NEVER THE PAGE'S OWN URL. That URL can be a sign-in link, `?frizz_code=…`, and a board on
+ * frizz-server 0.15.67 or older redeems the code on a HEAD: the check spent it, and the reload that followed
+ * read "This link was already used" (security review of colinhacks/frizz#161, 2026-12-02).
  */
 const SCRIPT =
   `(()=>{const d=document,b=d.body,btn=d.getElementById("retry"),l=d.getElementById("tick-text");if(!btn||!l)return;` +
-  `const k="frizz-relay-retry";let s=null;try{s=JSON.parse(sessionStorage.getItem(k)||"null")}catch{}` +
-  `let n=s&&Date.now()-s.at<120000?s.n:0,timer=0,tick=0,due=0,busy=false;` +
+  `const k="frizz-relay-retry",now=Date.now();let s=null;try{s=JSON.parse(sessionStorage.getItem(k)||"null")}catch{}` +
+  `let n=s&&Number.isInteger(s.n)&&s.n>=0&&now-s.at>=0&&now-s.at<120000?Math.min(s.n,12):0,timer=0,tick=0,due=0,busy=false;` +
   `const save=()=>{try{sessionStorage.setItem(k,JSON.stringify({n,at:Date.now()}))}catch{}};` +
   `const stop=()=>{clearTimeout(timer);clearInterval(tick)};` +
   `const show=()=>{l.textContent="Checking again in "+Math.max(1,Math.ceil((due-Date.now())/1000))+"s"};` +
   `const plan=()=>{stop();if(n>=12){b.dataset.state="stopped";return}b.dataset.state="waiting";` +
   `const wait=Math.min(30000,1000*2**n)*(0.75+Math.random()/2);due=Date.now()+wait;timer=setTimeout(check,wait);show();tick=setInterval(show,1000)};` +
   `const check=async()=>{if(busy)return;busy=true;stop();b.dataset.state="checking";l.textContent="Checking\\u2026";let back=false;` +
-  `try{const r=await fetch(location.href,{method:"HEAD",cache:"no-store",redirect:"manual"});back=r.type==="opaqueredirect"||r.status<500}catch{}` +
+  `try{const r=await fetch("/",{method:"HEAD",cache:"no-store",redirect:"manual"});back=r.type==="opaqueredirect"||r.status<500}catch{}` +
   `n++;save();if(back){location.reload();return}busy=false;plan()};` +
   `btn.addEventListener("click",()=>{if(n>=12)n=0;check()});addEventListener("online",()=>check());` +
   `d.addEventListener("visibilitychange",()=>{if(d.visibilityState==="visible"&&!busy){stop();timer=setTimeout(check,300)}});plan()})()`
 
 /** `'sha256-…'` of STYLE and SCRIPT, for RELAY_UNAVAILABLE_CSP. The test recomputes both. */
-const STYLE_HASH = "sha256-L2ohGPrJzEk4NBaiveVyuB5KNJDdNzl/r3L+yPuiVZU="
-const SCRIPT_HASH = "sha256-ZBlPGn10zzRAakTu8/hMmTeyjYDr4CiG0HhEL8ObO7s="
+const STYLE_HASH = "sha256-ireoQILjZFlDBDklc3Q6TOtcv5J1+sqqQXcPbweSYSc="
+const SCRIPT_HASH = "sha256-P3qwncNVpEl0kVsj95ckRx1M/3/fVV9hbfnUbnl7eTk="
 
 /**
  * The Content-Security-Policy the relay sends with the page: its own style and script by hash, its inline
@@ -105,17 +117,31 @@ export const RELAY_UNAVAILABLE_CSP =
   `default-src 'none'; style-src '${STYLE_HASH}'; script-src '${SCRIPT_HASH}'; img-src data:; connect-src 'self'; ` +
   `base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
 
+/**
+ * Every header the page is served with, by the relay Worker and by the board's relay agent alike. Each built
+ * its own list until 2026-12-02, and the agent's already lacked `nosniff`; with one list, the policy cannot
+ * ride on one path and not the other.
+ */
+export function relayUnavailableHeaders(): Array<[string, string]> {
+  return [
+    ["content-type", "text/html; charset=utf-8"],
+    ["cache-control", "no-store"],
+    ["x-content-type-options", "nosniff"],
+    ["content-security-policy", RELAY_UNAVAILABLE_CSP],
+    ["referrer-policy", "no-referrer"],
+  ]
+}
+
 /** Exposed for the test that pins the hashes. */
 export const RELAY_UNAVAILABLE_INLINE = { style: STYLE, script: SCRIPT, styleHash: STYLE_HASH, scriptHash: SCRIPT_HASH }
 
 const escapeHtml = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
 
-const COPY: Record<RelayUnavailableKind, { status: string; headline: string; detail: string; retries: boolean; ownerHint: boolean }> = {
+const COPY: Record<RelayUnavailableKind, { headline: string; detail: string; retries: boolean; ownerHint: boolean }> = {
   offline: {
-    status: "Offline",
-    headline: "Offline right now",
-    detail: "The computer behind this address isn't running Frizz. This page reconnects as soon as it is.",
+    headline: "Offline",
+    detail: "The computer behind this address isn't running Frizz.",
     retries: true,
     ownerHint: true,
   },
@@ -124,33 +150,32 @@ const COPY: Record<RelayUnavailableKind, { status: string; headline: string; det
   // and the relay is still refusing the old one. Each passes by itself, and starting Frizz is not the fix, so
   // it retries and gives no owner hint.
   "not-answering": {
-    status: "Not answering",
     headline: "Not answering",
-    detail: "Frizz is connected but didn't answer. This page tries again on its own.",
+    detail: "Frizz is connected but didn't answer.",
     retries: true,
     ownerHint: false,
   },
   // Nothing will ever appear here by waiting, so no retry.
   unclaimed: {
-    status: "Unclaimed",
-    headline: "No one has claimed this address",
+    headline: "This address isn't claimed",
     detail: "Check it for a typo.",
     retries: false,
     ownerHint: false,
   },
 }
 
-/** The page for `kind` at `host`, the hostname the visitor asked for. Serve it with RELAY_UNAVAILABLE_CSP. */
+/** The page for `kind` at `host`, the hostname the visitor asked for. Serve it with relayUnavailableHeaders(). */
 export function relayUnavailablePage(kind: RelayUnavailableKind, host: string): string {
   const copy = COPY[kind]
   const name = escapeHtml(host)
+  // The countdown and the note that the checks have run out share one slot beside the button.
   const retry = copy.retries
-    ? `<p class="stopped" role="status">Stopped checking automatically. It checks again when you come back to this tab.</p>` +
-      `<div class="status"><button type="button" id="retry">Check now</button>` +
-      `<span class="tick" aria-hidden="true"><span class="spin"></span><span id="tick-text">Checking again soon</span></span></div>`
+    ? `<div class="status"><button type="button" id="retry">Check now</button>` +
+      `<span class="tick" aria-hidden="true"><span class="spin"></span><span id="tick-text">Checking again soon</span></span>` +
+      `<span class="stopped" role="status">Stopped checking automatically.</span></div>`
     : ""
   const hint = copy.ownerHint
-    ? `<details><summary>Is this address yours?</summary><p>Start Frizz on the computer that claimed it. It reconnects here by itself.</p>` +
+    ? `<details><summary>Is this address yours?</summary><p>Start Frizz on the computer that claimed it:</p>` +
       `<pre>npx frizz</pre></details>`
     : ""
   return (
@@ -162,9 +187,9 @@ export function relayUnavailablePage(kind: RelayUnavailableKind, host: string): 
     `<title>${escapeHtml(copy.headline)} · ${name}</title><link rel="icon" href="${LOGO}"><style>${STYLE}</style></head>` +
     `<body data-kind="${kind}"><main>` +
     `<img class="mark" src="${LOGO}" alt="Frizz" width="44" height="44">` +
-    `<div class="host"><span class="dot" role="img" aria-label="${copy.status}"></span><span>${name}</span></div>` +
-    `<h1>${escapeHtml(copy.headline)}</h1><p class="retrying">${escapeHtml(copy.detail)}</p>${retry}${hint}</main>` +
-    `<footer><span>Frizz</span><a href="https://frizz.sh">frizz.sh</a></footer>` +
+    `<div class="host"><span class="dot" aria-hidden="true"></span><span>${name}</span></div>` +
+    `<h1>${escapeHtml(copy.headline)}</h1><p>${escapeHtml(copy.detail)}</p>${retry}${hint}</main>` +
+    `<footer><a href="https://frizz.sh">frizz.sh</a></footer>` +
     `<script>${SCRIPT}</script></body></html>`
   )
 }
