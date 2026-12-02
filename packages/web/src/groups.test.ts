@@ -1409,3 +1409,20 @@ test("a rest on steps the human still owes is an ask: the [?] mark, and counted 
   assert.equal(needsAction(snoozed), false)
   assert.equal(sessionIndicatorKind(snoozed), "snoozed")
 })
+
+// OWED STEPS ARE AN ASK ONLY WHILE THEY ARE WHAT THE REST WAITS ON (Pullfrog on colinhacks/frizz#174). The
+// to-do list outlives the rest that listed it: a human who did the act and answered in words, without
+// ticking the box, ends the handoff, and the server stops queuing the thread for it while the step stays
+// listed. Only the last fence's `steps:` or a steps handoff that still stands (`heldHandoff`) make it one.
+test("a step still listed after the rest that asked for it is not an ask", () => {
+  const listed = [{ id: "a", text: "Approve the sign-in.", done: false, staged: false }]
+  const laterReport = thread({ kind: "session", needsYou: true, runtime: "turn-idle", humanTodos: listed, lastFence: undefined })
+  assert.equal(needsAction(laterReport), false)
+  assert.equal(sessionIndicatorKind(laterReport), "rest")
+  const watching = thread({ kind: "session", runtime: "turn-idle", humanTodos: listed, waitStatus: "watching", lastFence: { kind: "awaiting", body: "", hints: [] } })
+  assert.notEqual(sessionIndicatorKind(watching), "needs-input")
+  // …but a steps handoff the board still holds under a later quiet park is one.
+  const held = thread({ ...laterReport, heldHandoff: true })
+  assert.equal(needsAction(held), true)
+  assert.equal(sessionIndicatorKind(held), "needs-input")
+})

@@ -9,7 +9,7 @@ import {
   isDeclaredAwaiting,
   isSnoozed,
   needsAction,
-  owesHumanSteps,
+  restsOnOwedSteps,
   queuedThread,
   drawnUnderParent,
   sectionOf,
@@ -593,7 +593,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   // keeps a steps rest in the queue (shared needsAction says the same). Until 2026-12-02 a rest on
   // `steps:` fell through to the background wait below and wore the bare-rest mark, so an approval only
   // the human could give looked like a thread that wanted nothing.
-  if (owesHumanSteps(t)) return "needs-input"
+  if (restsOnOwedSteps(t)) return "needs-input"
 
   if (isSnoozed(t)) return "snoozed"
   // KILLED BY A USAGE LIMIT. Its own kind, because its tooltip and its line name the limit and when it

@@ -5102,7 +5102,7 @@ export function hasLiveOps(t: ThreadView): boolean {
 // so the same gap would also have counted a snoozed one among the asks. Only when nothing else is out:
 // a running shell, an armed watch or a live sub-agent alongside the steps is still live work.
 export function parkedOnHumanStepsAlone(t: ThreadView): boolean {
-  if (t.awaitingBackground !== true || !owesHumanSteps(t)) return false
+  if (t.awaitingBackground !== true || !restsOnOwedSteps(t)) return false
   if (hasLiveSubAgents(t) || (t.bgShells ?? []).some((s) => s.state === "running")) return false
   return !(t.watches ?? []).some((w) => w.state === "armed")
 }
@@ -5412,12 +5412,30 @@ export function hasStandingQuestion(t: { readonly questions?: readonly { readonl
 }
 
 /**
- * Whether the thread's to-do list for the human has a step not yet ticked. The server builds `humanTodos`
- * from the newest `steps:` and the ticks the human sent (board.ts humanTodoView), and an archived thread
- * carries none, so this is the board's own reading of "an act is still owed".
+ * Whether the thread's to-do list for the human has a step not yet ticked. `humanTodos` is the thread's
+ * whole list, folded across every `steps:` rest and the ticks the human sent (server human-todos.ts
+ * foldHumanSteps, board.ts humanTodoView), so a step stays listed through later rests until a `done`
+ * fence, an empty `steps:` or a newer list leaves it out. An archived thread carries none.
+ *
+ * NOT web lib/stepsAnswer.ts `owesSteps`, which answers what the phone bar's Done may offer (the last
+ * fence's steps, and a tick staged but not yet sent, count there). This one is the list alone; whether
+ * owed steps are what the thread is WAITING on at this rest is `restsOnOwedSteps`.
  */
 export function owesHumanSteps(t: { readonly humanTodos?: readonly { readonly done: boolean }[] }): boolean {
   return (t.humanTodos ?? []).some((todo) => !todo.done)
+}
+
+/**
+ * Whether this rest is waiting on steps the human still owes, by the server's own queue reason: the
+ * last fence lists `steps:` (board.ts hasHumanSteps), or a steps handoff still stands under a later quiet
+ * park (`heldHandoff`, board.ts handoffStands). Owed steps alone are not enough: a human who did the act
+ * and answered in words, without ticking the box, ends the handoff while the step stays listed, and
+ * every later rest would have counted as an ask the server no longer queues for (Pullfrog on
+ * colinhacks/frizz#174).
+ */
+export function restsOnOwedSteps(t: ThreadView): boolean {
+  if (!owesHumanSteps(t)) return false
+  return (t.lastFence?.kind === "awaiting" && awaitingSteps(t.lastFence.hints).length > 0) || t.heldHandoff === true
 }
 
 // Moved here from web/src/groups.ts (which re-exports it) on 2026-09-30 so the SERVER can count a
@@ -5473,7 +5491,7 @@ export function needsAction(t: ThreadView): boolean {
   // already queues it for them (deriveNeedsYou). Until 2026-12-02 this predicate left them out, so a
   // sign-in only the human could approve wore the bare-rest mark and no "need you" badge counted it.
   // Same rest-gate as the questions above.
-  if (owesHumanSteps(t) && t.runtime !== "running" && t.runtime !== "spawning") return true
+  if (restsOnOwedSteps(t) && t.runtime !== "running" && t.runtime !== "spawning") return true
   // CRASH / STALL net (replaces the old `unread`-gated clause — `unread` no longer drives anything).
   // A thread whose status still claims WORK IN FLIGHT (active or planning) but whose backing agent
   // PROCESS is gone — `exited` (session row present, worker process dead) or `none` (registry lost the row)
