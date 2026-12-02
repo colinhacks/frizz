@@ -1,67 +1,63 @@
-// WHICH TAB THE PHONE BOARD HAD OPEN, kept three ways (MobileBoard):
+// WHICH TAB THE PHONE BOARD OPENS ON (MobileBoard). One rule:
 //
-//   · per history entry — react-router's location key, which Back returns. Back from the board the
-//     Projects tab opened comes back on the Projects tab it was picked from.
-//   · per scope — the tab the board last showed for this project (or All projects), for a board that
-//     mounts on an entry it has never seen: Back from a thread's full-screen page mounts a new board. Only
-//     the last scope.
-//   · the carried tab — the last LIST tab (Queue, Working or Pinned) shown in any scope, for a board of
-//     another scope. Picking a project in the Projects tab opens it on the list that was open before:
-//     the list tabs say WHICH list and the Projects tab says WHOSE, so changing whose keeps which.
+//   A history entry opens on the tab it last showed. Any other board opens on the last LIST tab (Queue,
+//   Working or Pinned) this browser tab showed, in any project or All projects, and on the Queue if it
+//   has shown none.
 //
-// CHANGED 2026-12-02: picking another project opened its Queue whatever list was open, so walking the
-// Working tab through three projects took a Working tap after every pick (Lubos: "this would function as
-// a filter on the tab"). A project with asks still says so on its row and on the Queue tab's badge.
+// Every way onto a board is one of the two. Back, Forward and a reload return to an entry, so Back from
+// the board the Projects tab opened comes back on the Projects tab it was picked from, and a reload on a
+// thread opened from the Working tab still has Working under it. A project picked in the Projects tab, the
+// checked one, All projects, a deep link and a notification's thread are boards on a new entry, so they
+// open on the list that was open: the list tabs say WHICH list and the Projects tab says WHOSE, so changing
+// whose keeps which. A new browser tab has shown nothing, so a phone that opens Frizz afresh opens on the
+// Queue of the board it last showed (lib/phoneScope.ts). The Projects tab is never carried: it picks a
+// board, it is not one.
 //
-// All three were module variables until 2026-12-01, so a reload forgot them: a reload on the Working tab
+// CHANGED 2026-12-02 (colinhacks/frizz#168): picking another project opened its Queue whatever list was
+// open, so walking the Working tab through three projects took a Working tap after every pick. A project
+// with asks still says so on its row and on the Queue tab's badge. A third reading, the last tab of the
+// last project, went with it: it differed from the last list tab only after the Projects tab.
+//
+// Both were module variables until 2026-12-01, so a reload forgot them: a reload on the Working tab
 // opened the Queue, and a reload on a thread opened from the Working tab drew the Queue under it, which
-// ← then landed on. They now outlive a reload (lib/sessionMap), and a new browser tab still starts
-// without them, so a phone that opens Frizz afresh opens on the Queue of the board it last showed
-// (lib/phoneScope.ts).
+// ← then landed on. They now outlive a reload (lib/sessionMap), and a new browser tab starts without them.
 //
-// Not in history.state: the per-scope and carried tabs belong to no one entry, and an entry's state is
-// only written by navigating, which a tab switch does not.
+// Not in history.state: the last list tab belongs to no one entry, and an entry's state is only written
+// by navigating, which a tab switch does not.
 
 import { sessionMap } from "./sessionMap.ts"
 
 // Enough for any history a person walks back through; the oldest entry goes first.
 const MAX_ENTRIES = 100
 
-// The carried tab is one value, kept as the one row of a sessionMap under this key.
-const CARRIED = "carried"
+// The last list tab is one value, kept as the one row of a sessionMap under this key.
+const LAST_LIST = "last"
 
 export type PhoneTabMemory<T extends string> = {
-  /** The tab for this entry, else the scope's last tab, else the carried tab, else null. */
-  initial(entryKey: string, scope: string | null): T | null
+  /** The tab for this entry, else the last list tab, else null. */
+  initial(entryKey: string): T | null
   /** The board on `entryKey` shows `tab`. */
-  remember(entryKey: string, scope: string | null, tab: T): void
-  /** The last of the `carried` tabs shown, in any scope, else null. */
-  carried(): T | null
+  remember(entryKey: string, tab: T): void
+  /** The last list tab shown, else null. */
+  lastList(): T | null
 }
 
-/** `carried` are the tabs a board of another scope opens on: the lists, not the Projects tab itself. */
-export function phoneTabMemory<T extends string>(tabs: readonly T[], carried: readonly T[], storage?: () => Storage | undefined): PhoneTabMemory<T> {
+/** `lists` are the tabs a board on a new entry opens on: every tab but the Projects tab. */
+export function phoneTabMemory<T extends string>(tabs: readonly T[], lists: readonly T[], storage?: () => Storage | undefined): PhoneTabMemory<T> {
   const isTab = (value: unknown): value is T => typeof value === "string" && (tabs as readonly string[]).includes(value)
-  const isCarried = (value: unknown): value is T => isTab(value) && carried.includes(value)
+  const isList = (value: unknown): value is T => isTab(value) && lists.includes(value)
   const byEntry = sessionMap("frizz.phoneTab.entries", MAX_ENTRIES, isTab, storage)
-  const byScope = sessionMap("frizz.phoneTab.scope", 1, isTab, storage)
-  const last = sessionMap("frizz.phoneTab.carried", 1, isCarried, storage)
+  const last = sessionMap("frizz.phoneTab.lastList", 1, isList, storage)
   return {
-    initial(entryKey, scope) {
-      return byEntry.get(entryKey) ?? (scope === null ? undefined : byScope.get(scope)) ?? last.get(CARRIED) ?? null
-    },
-    remember(entryKey, scope, tab) {
-      if (scope) {
-        byScope.set(scope, tab)
-        byScope.save()
-      }
-      if (isCarried(tab)) {
-        last.set(CARRIED, tab)
+    initial: (entryKey) => byEntry.get(entryKey) ?? last.get(LAST_LIST) ?? null,
+    remember(entryKey, tab) {
+      if (isList(tab)) {
+        last.set(LAST_LIST, tab)
         last.save()
       }
       byEntry.set(entryKey, tab)
       byEntry.save()
     },
-    carried: () => last.get(CARRIED) ?? null,
+    lastList: () => last.get(LAST_LIST) ?? null,
   }
 }

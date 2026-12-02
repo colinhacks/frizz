@@ -124,11 +124,10 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 type Tab = "queue" | "working" | "pinned" | "projects"
 
 // THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT, AND A RELOAD. A thread's full-screen page replaces the board,
-// and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. Kept
-// per history entry, so Back from the board the Projects tab opened comes back on the Projects tab it was
-// picked from; per scope; and as the last list tab, so picking another project in the Projects tab opens it
-// on the list that was open before (changed 2026-12-02; it opened the Queue). In sessionStorage, so a
-// reload on a thread opened from the Working tab still has Working under it (lib/phoneTabMemory.ts).
+// and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. An
+// entry opens on the tab it showed, any other board on the last list tab shown, so picking another project
+// in the Projects tab opens it on the list that was open before (changed 2026-12-02; it opened the Queue).
+// In sessionStorage, so a reload keeps both (lib/phoneTabMemory.ts has the rule and every way it is met).
 const tabMemory = phoneTabMemory<Tab>(["queue", "working", "pinned", "projects"], ["queue", "working", "pinned"])
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
@@ -820,8 +819,8 @@ export function MobileBoard() {
   const queryClient = useQueryClient()
   useEffect(() => prefetchUsage(queryClient), [queryClient])
   const { key: entryKey } = useLocation()
-  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, scope) ?? "queue")
-  useEffect(() => tabMemory.remember(entryKey, scope, tab), [scope, tab, entryKey])
+  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey) ?? "queue")
+  useEffect(() => tabMemory.remember(entryKey, tab), [tab, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
@@ -1112,7 +1111,7 @@ export function MobileBoard() {
             icons this device kept (lib/projectIconSeen.ts). */}
         {projectsShown.current ? (
           <div className={onProjects ? "contents" : "hidden"}>
-            <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab(tabMemory.carried() ?? "queue")} />
+            <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab(tabMemory.lastList() ?? "queue")} />
           </div>
         ) : null}
         {onProjects ? null : statusView && !allDone ? (

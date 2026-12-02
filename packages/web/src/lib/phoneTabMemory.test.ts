@@ -19,85 +19,78 @@ function fakeStorage(): Storage {
   }
 }
 
-test("a reload keeps the tab of each history entry and of each scope", () => {
+
+test("a reload keeps the tab of each history entry and the last list tab", () => {
   const storage = fakeStorage()
   const before = phoneTabMemory(TABS, LISTS, () => storage)
-  before.remember("board", "frizz", "working")
+  before.remember("board", "working")
   // The thread drawer's entry, with the Working board still under it.
-  before.remember("thread", "frizz", "working")
-  before.remember("other-board", "acme", "pinned")
+  before.remember("thread", "working")
+  before.remember("other-board", "pinned")
 
   // A reload is a new module over the same sessionStorage.
   const after = phoneTabMemory(TABS, LISTS, () => storage)
-  assert.equal(after.initial("thread", "frizz"), "working")
-  assert.equal(after.initial("board", "frizz"), "working")
-  // An entry it never saw falls back to the scope's last tab, and only for that scope: another scope
-  // gets the last list tab shown anywhere.
-  assert.equal(after.initial("new-entry", "acme"), "pinned")
-  assert.equal(after.initial("new-entry", "frizz"), "pinned")
+  assert.equal(after.initial("thread"), "working")
+  assert.equal(after.initial("board"), "working")
+  // An entry it never saw opens on the last list tab shown.
+  assert.equal(after.initial("new-entry"), "pinned")
+  assert.equal(after.lastList(), "pinned")
 })
 
 test("a new browser tab, with nothing stored, opens on no remembered tab", () => {
-  assert.equal(phoneTabMemory(TABS, LISTS, () => fakeStorage()).initial("board", "frizz"), null)
+  assert.equal(phoneTabMemory(TABS, LISTS, () => fakeStorage()).initial("board"), null)
 })
 
 test("refused or corrupt storage still remembers within the document", () => {
   const refusing = { getItem: () => { throw new Error("denied") }, setItem: () => { throw new Error("denied") } } as unknown as Storage
   const memory = phoneTabMemory(TABS, LISTS, () => refusing)
-  memory.remember("board", "frizz", "pinned")
-  assert.equal(memory.initial("board", "frizz"), "pinned")
+  memory.remember("board", "pinned")
+  assert.equal(memory.initial("board"), "pinned")
+  assert.equal(memory.initial("new-entry"), "pinned")
 
   const corrupt = fakeStorage()
-  corrupt.setItem("frizz.phoneTab.scope", JSON.stringify([["frizz", "nope"]]))
+  corrupt.setItem("frizz.phoneTab.lastList", JSON.stringify([["last", "projects"]]))
   corrupt.setItem("frizz.phoneTab.entries", JSON.stringify([["a", "done"], ["b", "working"], 7]))
   const read = phoneTabMemory(TABS, LISTS, () => corrupt)
-  assert.equal(read.initial("a", "frizz"), null)
-  assert.equal(read.initial("b", null), "working")
+  assert.equal(read.initial("a"), null)
+  assert.equal(read.initial("b"), "working")
+  assert.equal(read.lastList(), null)
 
   corrupt.setItem("frizz.phoneTab.entries", "{not json")
-  assert.equal(phoneTabMemory(TABS, LISTS, () => corrupt).initial("b", null), null)
+  assert.equal(phoneTabMemory(TABS, LISTS, () => corrupt).initial("b"), null)
 })
 
-test("the scope's tab is the last scope's alone", () => {
+test("a board on a new entry opens on the list tab open before the Projects tab", () => {
   const storage = fakeStorage()
   const memory = phoneTabMemory(TABS, LISTS, () => storage)
-  memory.remember("a-board", "acme", "projects")
-  // Another project's board is a new entry, and acme's Projects tab is forgotten: acme opens on the list.
-  memory.remember("b-board", "frizz", "queue")
-  assert.equal(phoneTabMemory(TABS, LISTS, () => storage).initial("new-entry", "acme"), "queue")
-})
-
-test("a project picked in the Projects tab opens on the list tab open before it", () => {
-  const storage = fakeStorage()
-  const memory = phoneTabMemory(TABS, LISTS, () => storage)
-  memory.remember("a-board", "acme", "working")
-  memory.remember("a-board", "acme", "projects")
-  // The Projects tab is not carried: the pick lands on Working, on a new entry of another scope.
-  assert.equal(memory.carried(), "working")
-  assert.equal(memory.initial("b-board", "frizz"), "working")
+  memory.remember("a-board", "working")
+  memory.remember("a-board", "projects")
+  // The Projects tab is not carried: the pick lands on Working.
+  assert.equal(memory.lastList(), "working")
+  assert.equal(memory.initial("b-board"), "working")
   // And it outlives a reload.
-  assert.equal(phoneTabMemory(TABS, LISTS, () => storage).initial("b-board", "frizz"), "working")
-  // Back to acme's Projects tab entry still finds Projects there.
-  assert.equal(memory.initial("a-board", "acme"), "projects")
+  assert.equal(phoneTabMemory(TABS, LISTS, () => storage).initial("b-board"), "working")
+  // Back to the entry the pick was made from still finds the Projects tab there.
+  assert.equal(memory.initial("a-board"), "projects")
   // Nothing but the Projects tab shown yet: nothing to carry.
   const fresh = phoneTabMemory(TABS, LISTS, () => fakeStorage())
-  fresh.remember("a-board", "acme", "projects")
-  assert.equal(fresh.carried(), null)
-  assert.equal(fresh.initial("b-board", "frizz"), null)
+  fresh.remember("a-board", "projects")
+  assert.equal(fresh.lastList(), null)
+  assert.equal(fresh.initial("b-board"), null)
 })
 
 test("the entries are trimmed to the 100 most recently used", () => {
   const storage = fakeStorage()
   const memory = phoneTabMemory(TABS, LISTS, () => storage)
-  memory.remember("first", null, "pinned")
-  for (let i = 0; i < 99; i++) memory.remember(`e${i}`, null, "working")
+  memory.remember("first", "pinned")
+  for (let i = 0; i < 99; i++) memory.remember(`e${i}`, "working")
   // Touching the first entry again makes it the newest, so the next one drops e0 instead.
-  memory.remember("first", null, "pinned")
-  memory.remember("last", null, "projects")
+  memory.remember("first", "pinned")
+  memory.remember("last", "projects")
   const after = phoneTabMemory(TABS, LISTS, () => storage)
-  assert.equal(after.initial("first", null), "pinned")
-  // Trimmed: e0 falls through to the carried tab, the last list shown, not its own Working.
-  assert.equal(after.initial("e0", null), "pinned")
-  assert.equal(after.initial("e1", null), "working")
-  assert.equal(after.initial("last", null), "projects")
+  assert.equal(after.initial("first"), "pinned")
+  // Trimmed: e0 opens on the last list tab shown, not its own Working.
+  assert.equal(after.initial("e0"), "pinned")
+  assert.equal(after.initial("e1"), "working")
+  assert.equal(after.initial("last"), "projects")
 })
