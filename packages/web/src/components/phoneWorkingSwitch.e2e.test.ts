@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// DONE IS ONE TAP FROM THE TOP OF THE WORKING TAB, whatever else is in flight (MobileBoard WorkingSwitch).
+// DONE IS ONE TAP FROM THE TOP OF THE WORKING TAB, whatever else is in flight (MobileBoard ListSwitch).
 // Until 2026-12-02 the tab drew Running, then Snoozed, then one "Done ›" row under both: on a board with 14
 // running and 22 snoozed threads that row sat three screens down, and how far down moved with the work in
 // flight. Real server, real board, a full account's worth of rows.

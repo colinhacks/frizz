@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // The phone's Working tab: its switch (Running · Snoozed · Done) sticks under the board's fixed header while
-// the list scrolls under it (MobileBoard WorkingSwitch). Until 2026-12-02 two section headers stuck here in
+// the list scrolls under it (MobileBoard ListSwitch). Until 2026-12-02 two section headers stuck here in
 // turn; this measured those and measures the switch now. Real server, real board, a simulated notch.
 //
 //   · THE STUCK SWITCH MEETS THE BOARD HEADER'S PAINTED EDGE at every scroll offset. The sticky offset, the

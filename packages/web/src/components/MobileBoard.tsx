@@ -10,7 +10,7 @@ import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
-import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER, WORKING_SWITCH_ROW_PX } from "../lib/phoneHeader.ts"
+import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER, LIST_SWITCH_ROW_PX } from "../lib/phoneHeader.ts"
 import { sectionThreads, sessionIndicatorKind } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
@@ -116,7 +116,7 @@ import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 //     Its badge counts the Running section, in Queue's neutral fill: a spinning thread asks nothing of you,
 //     so it never takes the accent.
 //     CHANGED 2026-12-02: A SWITCH AT THE TOP, Running · Snoozed · Done, each with its count, and the tab
-//     shows one of the three lists (WorkingSwitch). The Done row sat under every running and snoozed row,
+//     shows one of the three lists (ListSwitch). The Done row sat under every running and snoozed row,
 //     three screens down on a full board (14 running, 22 snoozed), and where it sat moved with how much
 //     else was in flight; it opened `/status/archived`, a page of its own with a ← in the header. Now
 //     Done is one tap from the top of the tab whatever the other lists hold, the switch replaces the two
@@ -656,7 +656,7 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
  * phonePageFits.guard.test.ts fails on a viewport height coming back. Inside the list, so it paints under
  * the fixed header and bar.
  *
- * IT NEVER TAKES A TAP: the Working tab stands it under its switch (WorkingSwitch), which keeps its taps,
+ * IT NEVER TAKES A TAP: the Working tab stands it under its switch (ListSwitch), which keeps its taps,
  * and nothing an empty state draws is a control.
  */
 function EmptyStage({ children }: { children: React.ReactNode }) {
@@ -718,7 +718,7 @@ function EmptyBand({ label }: { label: string }) {
  *
  * IT STICKS UNDER THE HEADER, which hides its own hairline while a switch is up (MobileBoard), so the two
  * read as one bar with one hairline under it, and the rows scroll under both. Opaque, as the header is:
- * rows passing under a translucent strip read as noise under the counts. Its row is WORKING_SWITCH_ROW_PX
+ * rows passing under a translucent strip read as noise under the counts. Its row is LIST_SWITCH_ROW_PX
  * tall (lib/phoneHeader.ts), the 44px target and nothing more. Under the chrome layer (lib/layers.ts: the
  * page's own sticky headers stay ≤ 20), so a sheet or a drawer covers it. Until 2026-12-02 two sticky
  * section headers stood on the Working tab, Running and Snoozed, with a Done row under both
@@ -739,7 +739,7 @@ function ListSwitch<V extends string>({ name, label, value, options, onChange }:
       data-mobile-list-switch={name}
       {...{ [`data-mobile-${name}-switch`]: value }}
       className="sticky z-10 flex items-center border-b border-border/70 bg-bg px-4"
-      style={{ top: UNDER_HEADER, height: WORKING_SWITCH_ROW_PX + 1 }}
+      style={{ top: UNDER_HEADER, height: LIST_SWITCH_ROW_PX + 1 }}
     >
       <SegmentedControl
         size="md"
@@ -1038,7 +1038,9 @@ export function MobileBoard() {
   const pinnedHadRows = useRef(false)
   const pinnedEmptiedHere = onPinned && pinnedHadRows.current
   // The same for the Working tab's Running list: its last row leaving while the list is open plays its
-  // empty state's entrance again (WorkingEmpty).
+  // empty state's entrance again (WorkingEmpty). Only when Snoozed and Done are empty too, as on a new
+  // account whose first thread has just rested: with rows anywhere else, settledView moves the switch there
+  // once the last row has folded, and the card is drawn only for a Running tapped while already empty.
   const onRunning = tab === "working" && !statusView && workingView === "running"
   const runningHadRows = useRef(false)
   const runningEmptiedHere = onRunning && runningHadRows.current
@@ -1285,7 +1287,8 @@ export function MobileBoard() {
                 list and the scope, as the Queue's: another list is drawn as it is. */}
             <div><ThreadRows key={rowsKey} rows={rows ?? []} list={workingView} rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
             {/* The empty Running list is the tab's empty card (WorkingEmpty), the one the Queue and Pinned
-                tabs' empty states match; the other two lists say so in a line. */}
+                tabs' empty states match; the other two lists say so in a line. It shows when the whole tab is
+                empty, or when Running is tapped while empty (settledView). */}
             {listShownEmpty ? (
               workingView === "running"
                 ? <EmptyStage><WorkingEmpty emptiedHere={runningEmptiedHere} /></EmptyStage>

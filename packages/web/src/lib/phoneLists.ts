@@ -153,7 +153,7 @@ export function phoneColumnOrder(list: PhoneList): ColumnOrder {
   return PHONE_COLUMNS[list].order
 }
 
-/** The Working tab's three lists, each a segment of its switch (MobileBoard WorkingSwitch). */
+/** The Working tab's three lists, each a segment of its switch (MobileBoard ListSwitch). */
 export type WorkingView = "running" | "snoozed" | "done"
 export const WORKING_VIEWS: readonly WorkingView[] = ["running", "snoozed", "done"]
 

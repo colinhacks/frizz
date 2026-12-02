@@ -284,12 +284,20 @@ export async function markAllDoneFromList(threads: readonly ThreadView[]): Promi
     }
   }
   await Promise.all(Array.from({ length: Math.min(MARK_ALL_CONCURRENCY, threads.length) }, worker))
-  const left = held + failed
-  const text = done.length === 0
-    ? "Couldn’t mark any done"
-    : `Marked ${done.length} ${done.length === 1 ? "thread" : "threads"} done${left ? ` · ${left} still open` : ""}`
+  const text = markAllDoneText(done.length, held, failed)
   showToast(text, done.length ? { action: { label: "Undo", run: () => void undoMarkAllDone(done) } } : undefined)
   return done.length
+}
+
+/**
+ * The toast after "Mark all done". A held row is a turn still going or a cut-off worker (needsConfirmation),
+ * which the row's own swipe explains the same way: not an error, so "Couldn’t" is kept for a request that
+ * failed.
+ */
+export function markAllDoneText(done: number, held: number, failed: number): string {
+  if (done === 0) return failed ? "Couldn’t mark any done" : "Still running — open each thread to finish it"
+  const left = held + failed
+  return `Marked ${done} ${done === 1 ? "thread" : "threads"} done${left ? ` · ${left} still open` : ""}`
 }
 
 async function undoMarkAllDone(slugs: readonly string[]): Promise<void> {

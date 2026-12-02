@@ -1,5 +1,5 @@
 // THE PHONE PAGE HEADER'S HEIGHT, in one place: the board's header (MobileBoard) draws a row of this height
-// and its hairline, and whatever sticks under it (the Working tab's switch, the Projects list's add row) takes
+// and its hairline, and whatever sticks under it (a tab's list switch, the Projects list's add row) takes
 // `UNDER_HEADER` as its `top`. Two copies of 56 + 1 had already been written by 2026-12-01 (colinhacks/frizz#137).
 export const HEADER_ROW_PX = 56
 /** The row and its 1px hairline. */
@@ -14,6 +14,6 @@ export const BAR_SLOTS_PX = 49
 /** The slots and their 1px hairline. */
 export const BAR_PX = BAR_SLOTS_PX + 1
 
-// THE WORKING TAB'S SWITCH (MobileBoard WorkingSwitch), which sticks at UNDER_HEADER: its row is the switch's
-// 44px touch target, the 28px track with 8px above and below, then its 1px hairline.
-export const WORKING_SWITCH_ROW_PX = 44
+// A TAB'S LIST SWITCH, on the Queue and Working tabs (MobileBoard ListSwitch), which sticks at UNDER_HEADER:
+// its row is the switch's 44px touch target, the 28px track with 8px above and below, then its 1px hairline.
+export const LIST_SWITCH_ROW_PX = 44

@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ThreadView } from "@frizz/shared"
 import { sectionThreads } from "../groups.ts"
-import { carryWalk, nextThreadNeedingYou, phoneBands, phoneQueue, walkWithin } from "./mobileTriage.ts"
+import { carryWalk, markAllDoneText, nextThreadNeedingYou, phoneBands, phoneQueue, walkWithin } from "./mobileTriage.ts"
 
 // Rows the way the board sends them: `needsYou` means a queue card; `pendingAsk` also covers native asks.
 const row = (id: string, over: Partial<ThreadView> = {}) => ({
@@ -125,4 +125,13 @@ test("a Queue list's walk is the thread's it was set for, carried along the walk
   } finally {
     walkWithin("", null)
   }
+})
+
+// Every row held (a turn still going, a cut-off worker) is not an error: the toast says why, as the row's own
+// swipe does (Pullfrog on colinhacks/frizz#176).
+test("Mark all done names held rows apart from failed ones", () => {
+  assert.equal(markAllDoneText(0, 3, 0), "Still running — open each thread to finish it")
+  assert.equal(markAllDoneText(0, 2, 1), "Couldn’t mark any done")
+  assert.equal(markAllDoneText(4, 1, 1), "Marked 4 threads done · 2 still open")
+  assert.equal(markAllDoneText(1, 0, 0), "Marked 1 thread done")
 })
