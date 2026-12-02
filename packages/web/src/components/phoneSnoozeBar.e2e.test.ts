@@ -17,7 +17,8 @@ const baseUrl = process.env.FRIZZ_PHONE_SNOOZE_BAR_E2E_URL
 //   2. The Snooze is the resting row's alone: focusing the field turns the bar into a prompt without it,
 //      and without a Done.
 //   3. It is offered exactly where the card would offer it: not on a worker's own `watching` park (the
-//      card states that park instead, and the bar's verb is Done), not on a steps rest, and wherever the
+//      card states that park instead, and the bar's verb is Done), not on a thread already snoozed on the
+//      clock (Done there too), not on a steps rest, and wherever the
 //      desktop prompt box draws (a desktop, or /full at a phone's width) the card keeps its button.
 //      The card drops its button only while the bar carries one, so a read-and-answer session's phone,
 //      whose prompt box has no bar verbs, keeps the card's (pullfrog on colinhacks/frizz#162).
@@ -125,6 +126,10 @@ test("a phone snoozes a resting thread from its bottom bar", {
     assert.equal(await present("[data-phone-done]"), true, "so its bar's verb is Done")
     const doneFill = await page.$eval("[data-phone-done]", (b) => getComputedStyle(b).backgroundColor)
     assert.equal(snoozeFill, doneFill, "and the Snooze, where it is the verb, wears Done's solid fill")
+    // A thread already snoozed on the clock is parked: no second Snooze to swap that time away, so Done.
+    await open("watch=one&phone=1&until=1", "[data-mobile-thread-more]")
+    await page.waitForSelector("[data-phone-done]")
+    assert.equal(await present("[data-phone-snooze]"), false, "a clock-snoozed thread offers no bar Snooze")
     await open("steps=1&phone=1")
     await page.waitForSelector("[data-awaiting-steps]")
     assert.equal(await present("[data-phone-snooze]"), false, "a steps rest waits on the reader, so it offers no snooze")
