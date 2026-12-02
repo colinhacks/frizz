@@ -1,11 +1,15 @@
 import { Plus } from "lucide-react"
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Link } from "react-router"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { hasAllProjects } from "../lib/allProjects.ts"
 import { CONSOLE_SCOPE, type PhoneScope } from "../lib/phoneScope.ts"
-import { useLongPress } from "../lib/longPress.ts"
+import { useLongPress, type PressDrag } from "../lib/longPress.ts"
+import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
+import { rpc } from "../api/rpc.ts"
+import { showToast } from "../store.ts"
 import { prefersReducedMotion } from "../lib/sheet.ts"
 import { HEADER_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
@@ -66,6 +70,7 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
     onPickCurrent()
   }
   const sheet = useProjectSheet(home)
+  const order = useRowReorder(projects, sheet.close)
   const add = useAddProject({ inline: true })
   const browsing = add?.browsing ?? false
   const panes = usePaneSwap(browsing ? "browser" : "projects")
@@ -105,9 +110,9 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
           {/* No browser menu on a long-press anywhere in the list. A project's row opens its own sheet
               (useLongPress); All projects has no actions, so its long-press does nothing, where it used to
               raise the browser's "Open in new tab" menu over the one row that had none of its own. */}
-          <ul className="m-0 list-none select-none p-0 [-webkit-touch-callout:none]" onContextMenu={(event) => event.preventDefault()}>
+          <ul ref={order.listRef} className="m-0 list-none select-none p-0 [-webkit-touch-callout:none]" onContextMenu={(event) => event.preventDefault()}>
             <MobileAllProjectsRow projects={projects} counts={counts} current={current === CONSOLE_SCOPE} onClick={pickCurrent(CONSOLE_SCOPE)} />
-            {projects.map((project) => (
+            {order.pinned.map((project) => (
               <ProjectRow
                 key={project.id}
                 project={project}
@@ -116,6 +121,19 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
                 current={current === project.slug}
                 onClick={pickCurrent(project.slug)}
                 onLongPress={sheet.open}
+              />
+            ))}
+            {order.movable.map((project, index) => (
+              <ProjectRow
+                key={project.id}
+                project={project}
+                home={home}
+                counts={counts?.[project.id]}
+                current={current === project.slug}
+                onClick={pickCurrent(project.slug)}
+                onLongPress={sheet.open}
+                onDrag={() => order.pickUp(project.id)}
+                offset={order.offsetFor(index)}
               />
             ))}
           </ul>
@@ -180,27 +198,168 @@ function usePaneSwap(pane: Pane): { current: Pane; leaving: Pane | null; arrivin
 }
 
 /**
- * One project's row. A long-press opens the project's sheet (MobileProjectActionsSheet): its icon, its
- * name, removing it — what the desktop keeps in the project's dropdown.
+ * MOVING A PROJECT ON A PHONE: hold its row, and keep the finger moving (2026-12-02). The hold opens the
+ * project's sheet as it always has; a finger that then travels past the hold's slop closes the sheet and
+ * picks the row up, the way an iOS home-screen icon's menu gives way once the icon is moved. The row follows
+ * the finger, the rows it passes slide aside, the page scrolls when the finger nears the header or the tab
+ * bar, and the lift writes the whole order (`projectsReorder`), the one the desktop rail draws from. No
+ * handles or arrows: every row would wear one for a thing done rarely, and the sheet already says a hold
+ * does something.
+ *
+ * It is the rail's and the sidebar's pinned band's drag (lib/railReorder.ts), measured per row as the band's
+ * is. The built-in Home stays first and does not move, as on the rail; neither do the add row and All projects.
  */
-function ProjectRow({ project, home, counts, current, onClick, onLongPress }: {
+interface RowDrag {
+  fromIndex: number
+  toIndex: number
+  deltaY: number
+  /** How far a passed row slides: the held row's height. */
+  step: number
+  /** The list the drag picked up, which is drawn until the lift whatever the server sends meanwhile. */
+  list: readonly ProjectCard[]
+}
+
+function useRowReorder(projects: readonly ProjectCard[], onPickUp: () => void): {
+  listRef: RefObject<HTMLUListElement | null>
+  pinned: readonly ProjectCard[]
+  movable: readonly ProjectCard[]
+  pickUp: (id: string) => PressDrag | null
+  offsetFor: (index: number) => RowOffset | null
+} {
+  const queryClient = useQueryClient()
+  const listRef = useRef<HTMLUListElement>(null)
+  const [drag, setDrag] = useState<RowDrag | null>(null)
+  const [optimistic, setOptimistic] = useState<readonly ProjectCard[] | null>(null)
+  const write = useMutation({
+    mutationFn: (ids: string[]) => rpc.projectsReorder({ ids }),
+    // Cleared once the refetch has landed, not on success: clearing first draws the old order for the frame
+    // in between, a visible snap-back on every drop (the rail's reason).
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+      setOptimistic(null)
+    },
+    onError: (error) => {
+      setOptimistic(null)
+      showToast(`Could not save the new order: ${error instanceof Error ? error.message : String(error)}`, { duration: 7000 })
+    },
+  })
+  const pinned = projects.filter((project) => project.builtin !== undefined)
+  const movable = drag?.list ?? optimistic ?? projects.filter((project) => project.builtin === undefined)
+  // The drag outlives the render it started in, so it reads the list and the writer from here.
+  const latest = useRef({ pinned, movable, write: write.mutate, onPickUp })
+  latest.current = { pinned, movable, write: write.mutate, onPickUp }
+
+  const pickUp = (id: string): PressDrag | null => {
+    const { movable: list } = latest.current
+    const index = list.findIndex((project) => project.id === id)
+    if (index < 0 || list.length < 2) return null
+    const rows = listRef.current?.querySelectorAll<HTMLElement>(":scope > [data-mobile-project-reorderable]")
+    if (!rows || rows.length !== list.length) return null
+    const slots: RowSlot[] = [...rows].map((row) => {
+      const box = row.getBoundingClientRect()
+      return { top: box.top, height: box.height }
+    })
+    latest.current.onPickUp()
+    navigator.vibrate?.(10)
+    const bounds = phoneChromeBounds()
+    const startScroll = window.scrollY
+    let startY: number | null = null
+    let fingerY = 0
+    let frame = 0
+    // The finger's travel since the pick-up plus whatever the page has scrolled under it, so the row stays
+    // under the finger while the page scrolls. From the pick-up, not the hold: the hold's slop is not a jump.
+    const deltaFor = (clientY: number) => clampToSlots(slots, index, clientY - (startY ?? clientY) + (window.scrollY - startScroll))
+    const apply = () => {
+      frame = 0
+      const velocity = edgeScrollVelocity(fingerY, bounds)
+      if (velocity) window.scrollBy(0, velocity)
+      const deltaY = deltaFor(fingerY)
+      setDrag({ fromIndex: index, toIndex: nearestSlot(slots, index, deltaY), deltaY, step: heldStep(slots, index), list })
+      // The edge keeps scrolling while the finger is held still in it, which a move-driven update never would.
+      if (velocity) frame = requestAnimationFrame(apply)
+    }
+    return {
+      move: (clientY) => {
+        startY ??= clientY
+        fingerY = clientY
+        if (!frame) frame = requestAnimationFrame(apply)
+      },
+      end: (clientY, dropped) => {
+        cancelAnimationFrame(frame)
+        setDrag(null)
+        if (!dropped || startY === null) return
+        // From the lift itself rather than the last frame, which may not have run yet.
+        const toIndex = nearestSlot(slots, index, deltaFor(clientY))
+        if (toIndex === index) return
+        const next = moveItem(list, index, toIndex)
+        setOptimistic(next)
+        latest.current.write([...latest.current.pinned, ...next].map((project) => project.id))
+      },
+    }
+  }
+
+  const offsetFor = (index: number): RowOffset | null => {
+    if (!drag) return null
+    if (index === drag.fromIndex) return { y: drag.deltaY, held: true }
+    return { y: shiftFor(index, drag.fromIndex, drag.toIndex, drag.step), held: false }
+  }
+  return { listRef, pinned, movable, pickUp, offsetFor }
+}
+
+/** Where a row is drawn while another is held: `held` is the one under the finger. */
+interface RowOffset {
+  y: number
+  held: boolean
+}
+
+/**
+ * The band of the window the list shows through: under the page's header and over the board's tab bar. The
+ * drag scrolls the page when the finger comes near either edge.
+ */
+function phoneChromeBounds(): { top: number; bottom: number } {
+  const header = document.querySelector("[data-mobile-board-header], [data-mobile-projects-page] > header")
+  const bar = document.querySelector("[data-mobile-bottom-bar]")
+  return {
+    top: header?.getBoundingClientRect().bottom ?? 0,
+    bottom: bar?.getBoundingClientRect().top ?? window.innerHeight,
+  }
+}
+
+/**
+ * One project's row. A long-press opens the project's sheet (MobileProjectActionsSheet): its icon, its
+ * name, removing it — what the desktop keeps in the project's dropdown. On a row that can move (`onDrag`),
+ * carrying on from the hold moves it (useRowReorder).
+ */
+function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDrag, offset }: {
   project: ProjectCard
   home: string | undefined
   counts: ProjectRailCounts | undefined
   current: boolean
   onClick: (e: React.MouseEvent) => void
   onLongPress: ((project: ProjectCard) => void) | null
+  onDrag?: () => PressDrag | null
+  offset?: RowOffset | null
 }) {
-  const press = useLongPress(() => onLongPress?.(project))
+  const press = useLongPress(() => onLongPress?.(project), { onDrag })
+  const held = offset?.held === true
   return (
-    <li>
+    <li
+      data-mobile-project-reorderable={onDrag ? "" : undefined}
+      data-mobile-project-held={held || undefined}
+      // Held, the row is lifted off the list: the raised fill is what lifts it in the dark theme, where a
+      // shadow on the near-black page does not show, and the shadow is what lifts it in the light one. Only
+      // the rows sliding aside ease, and only while one is held: the lift moves every row to its new place in
+      // the same commit that clears the offsets, so that must not ease.
+      className={held ? "relative z-10 bg-elevated shadow-lg shadow-shadow-ink/40" : undefined}
+      style={offset ? { transform: offset.y ? `translateY(${offset.y}px)` : undefined, transition: held ? undefined : "transform 160ms ease" } : undefined}
+    >
       <Link
         to={projectHref(project.slug)}
         onClick={onClick}
-        {...(onLongPress ? press : {})}
+        {...(onLongPress || onDrag ? press : {})}
         data-mobile-project-row={project.slug}
         aria-current={current ? "page" : undefined}
-        className={`flex min-h-[62px] select-none items-center gap-3 border-b border-border/70 px-[18px] py-2 [-webkit-touch-callout:none] active:bg-hover ${project.stale ? "opacity-60" : ""}`}
+        className={`flex min-h-[62px] select-none items-center gap-3 border-b border-border/70 px-[18px] py-2 [-webkit-touch-callout:none] ${held ? "" : "active:bg-hover"} ${project.stale ? "opacity-60" : ""}`}
       >
         <span className={`shrink-0 ${project.stale ? "grayscale" : ""}`}>
           <ProjectSquare project={project} size={ROW_ICON} />

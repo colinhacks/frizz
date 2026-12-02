@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef } from "react"
 
 // LONG-PRESS A ROW FOR ITS ACTIONS — a thread's ⋯ sheet from a board row (MobileBoard), so every verb a
 // swipe offers (and the ones it does not) has a tap-and-hold path too, and a project's sheet from a row
@@ -8,8 +8,29 @@ import { useEffect, useRef } from "react"
 // The press is cancelled by anything that says the finger meant something else: a move past the slop (a
 // scroll, or the swipe claiming the row), the finger lifting, the browser cancelling the pointer. When it
 // DOES fire, the click the lift would otherwise deliver is swallowed, or the row would also open.
-const LONG_PRESS_MS = 500
+//
+// 350MS, NOT 500 (2026-12-02: "it takes too long … it doesn't feel too responsive"). A row's only other
+// gestures are a tap, which lifts long before this, and a scroll or a swipe, which move past the slop long
+// before it, so nothing is waiting to be told apart for the extra 150ms. Android's own long-press is 400ms.
+const LONG_PRESS_MS = 350
 const LONG_PRESS_SLOP = 8
+
+// ONCE THE HOLD HAS FIRED, THE FINGER NO LONGER SCROLLS THE PAGE. It used to: the sheet rose, and moving the
+// finger still held on the row scrolled the list under the sheet's scrim (2026-12-02). Whatever the finger
+// does next belongs to the hold: it lifts, or, on a row that can be moved, it drags the row (`onDrag`), the
+// way an iOS home-screen icon's menu gives way to moving the icon. So every touchmove of that touch is
+// cancelled, from a listener on the row itself: the touch's events go to the row it started on whatever is
+// over it now, and a listener registered before the touch began is one the browser waits on (Chrome treats a
+// touch with no blocking listener in its path as uncancelable from its start).
+/** How far the finger travels after the hold before the row is picked up rather than just held. */
+const DRAG_SLOP = 6
+
+/** A row picked up after its hold: told where the finger is, and where it let go. */
+export interface PressDrag {
+  move: (clientY: number) => void
+  /** `dropped` is false when the browser took the touch away (a system gesture, an app switch). */
+  end: (clientY: number, dropped: boolean) => void
+}
 
 // WHILE A FINGER HOLDS A ROW, NOTHING ON THE PAGE CAN BE SELECTED. The row itself is unselectable, but
 // that is not enough: iOS's own hold-to-select fires at about the same 500ms as the sheet opens, and it
@@ -79,28 +100,108 @@ function selectionInField(doc: Document, selection: Selection): boolean {
   return !!el?.closest(FIELD)
 }
 
-export function useLongPress(onLongPress: () => void) {
+/**
+ * `onDrag` makes the row movable: when the finger, still down after the hold, travels past DRAG_SLOP, it is
+ * called once with where the hold began, and the drag it returns follows the finger until it lifts. Returning
+ * null leaves the row where it is. The props carry a `ref`, which is where the touch listeners live.
+ */
+export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (start: { x: number; y: number }) => PressDrag | null } = {}) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const origin = useRef<{ x: number; y: number } | null>(null)
+  const origin = useRef<{ x: number; y: number; pointerId: number; touch: boolean } | null>(null)
   const fired = useRef(false)
   const hold = useRef<(() => void) | null>(null)
+  /** The hold that fired, while its finger (or mouse button) is still down. */
+  const held = useRef<{ x: number; y: number; touch: boolean; drag: PressDrag | null; refused: boolean; stop: () => void } | null>(null)
+  const onDragRef = useRef(onDrag)
+  onDragRef.current = onDrag
   const cancel = () => {
     if (timer.current) clearTimeout(timer.current)
     timer.current = null
     origin.current = null
   }
+  const heldMove = useRef((x: number, y: number) => {
+    const h = held.current
+    if (!h) return
+    if (!h.drag) {
+      if (h.refused || Math.hypot(x - h.x, y - h.y) <= DRAG_SLOP) return
+      h.drag = onDragRef.current?.({ x: h.x, y: h.y }) ?? null
+      if (!h.drag) {
+        h.refused = true
+        return
+      }
+    }
+    h.drag.move(y)
+  }).current
+  const heldEnd = useRef((y: number, dropped: boolean) => {
+    const h = held.current
+    if (!h) return
+    held.current = null
+    h.stop()
+    h.drag?.end(y, dropped)
+  }).current
   // A row unmounted mid-press (a swipe that took it off the board) gives the page back at once.
-  useEffect(() => () => hold.current?.(), [])
+  useEffect(() => () => {
+    hold.current?.()
+    heldEnd(0, false)
+  }, [heldEnd])
+  // The touch's own events, on the row: see DRAG_SLOP above for why here, and why registered up front.
+  const ref = useCallback((el: HTMLElement | null) => {
+    if (!el) return
+    const move = (event: TouchEvent) => {
+      if (!held.current?.touch) return
+      if (event.cancelable) event.preventDefault()
+      const touch = event.changedTouches[0]
+      if (touch) heldMove(touch.clientX, touch.clientY)
+    }
+    const end = (event: TouchEvent) => {
+      if (!held.current?.touch) return
+      heldEnd(event.changedTouches[0]?.clientY ?? 0, event.type === "touchend")
+    }
+    el.addEventListener("touchmove", move, { passive: false })
+    el.addEventListener("touchend", end)
+    el.addEventListener("touchcancel", end)
+    return () => {
+      el.removeEventListener("touchmove", move)
+      el.removeEventListener("touchend", end)
+      el.removeEventListener("touchcancel", end)
+    }
+  }, [heldMove, heldEnd])
   return {
+    ref,
     onPointerDown: (e: React.PointerEvent) => {
       if (e.pointerType === "mouse" && e.button !== 0) return
       fired.current = false
-      origin.current = { x: e.clientX, y: e.clientY }
-      if (e.pointerType !== "mouse") hold.current = holdPage()
+      heldEnd(e.clientY, false)
+      const touch = e.pointerType !== "mouse"
+      origin.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId, touch }
+      if (touch) hold.current = holdPage()
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(() => {
+        const o = origin.current
         timer.current = null
         fired.current = true
+        if (o) {
+          // A mouse has no touch events, so its held moves come from the window, the button's release with them.
+          const mouseMove = (event: PointerEvent) => { if (event.pointerId === o.pointerId) heldMove(event.clientX, event.clientY) }
+          const mouseUp = (event: PointerEvent) => { if (event.pointerId === o.pointerId) heldEnd(event.clientY, event.type === "pointerup") }
+          if (!o.touch) {
+            window.addEventListener("pointermove", mouseMove)
+            window.addEventListener("pointerup", mouseUp)
+            window.addEventListener("pointercancel", mouseUp)
+          }
+          held.current = {
+            x: o.x,
+            y: o.y,
+            touch: o.touch,
+            drag: null,
+            refused: false,
+            stop: () => {
+              window.removeEventListener("pointermove", mouseMove)
+              window.removeEventListener("pointerup", mouseUp)
+              window.removeEventListener("pointercancel", mouseUp)
+            },
+          }
+        }
         // A short tick where the platform offers one (Android); iOS Safari has no vibration API.
         navigator.vibrate?.(10)
         onLongPress()
@@ -108,7 +209,7 @@ export function useLongPress(onLongPress: () => void) {
     },
     onPointerMove: (e: React.PointerEvent) => {
       const o = origin.current
-      if (o && Math.hypot(e.clientX - o.x, e.clientY - o.y) > LONG_PRESS_SLOP) cancel()
+      if (o && timer.current && Math.hypot(e.clientX - o.x, e.clientY - o.y) > LONG_PRESS_SLOP) cancel()
     },
     onPointerUp: cancel,
     onPointerCancel: cancel,

@@ -74,25 +74,41 @@ const sheetLabel = (label: string) => label.replace(/…$/u, "")
  * The sheet's opener and the element to render for it. A session that may not change projects
  * (useMayChangeProjects) gets no sheet at all, so neither door opens one.
  */
-export function useProjectSheet(home: string | undefined): { open: ((project: ProjectCard) => void) | null; element: ReactNode } {
+export function useProjectSheet(home: string | undefined): {
+  open: ((project: ProjectCard) => void) | null
+  /** Close the sheet if it is up, as its scrim would: the Projects list's drag, which the sheet gives way to. */
+  close: () => void
+  element: ReactNode
+} {
   const mayChange = useMayChangeProjects()
   const [target, setTarget] = useState<{ project: ProjectCard; key: number; shown: boolean } | null>(null)
-  if (!mayChange) return { open: null, element: null }
+  const closeSheet = useRef<((then: () => void) => void) | null>(null)
+  const close = useCallback(() => closeSheet.current?.(() => {}), [])
+  if (!mayChange) return { open: null, close, element: null }
   return {
     open: (project) => setTarget({ project, key: Date.now(), shown: true }),
+    close,
     element: target ? (
       <ProjectSheetHost
         key={target.key}
         project={target.project}
         home={home}
         shown={target.shown}
+        closeRef={closeSheet}
         onClose={() => setTarget((t) => (t ? { ...t, shown: false } : t))}
       />
     ) : null,
   }
 }
 
-function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectCard; home: string | undefined; shown: boolean; onClose: () => void }) {
+function ProjectSheetHost({ project, home, shown, closeRef, onClose }: {
+  project: ProjectCard
+  home: string | undefined
+  shown: boolean
+  /** Where the sheet's close is published while it is up, for `useProjectSheet`'s `close`. */
+  closeRef: RefObject<((then: () => void) => void) | null>
+  onClose: () => void
+}) {
   const actions = useProjectActions(project, home)
   // THE REMOVAL AND THE RENAME LIVE HERE, NOT IN THE SHEET, because either can outlast the sheet: a phone's
   // Back closes the sheet through its own history entry (lib/backDismiss), whatever the sheet would rather,
@@ -102,7 +118,8 @@ function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectC
   const closeSheet = useRef<((then: () => void) => void) | null>(null)
   const registerClose = useCallback((close: ((then: () => void) => void) | null) => {
     closeSheet.current = close
-  }, [])
+    closeRef.current = close
+  }, [closeRef])
   const afterSheet = (then: () => void) => {
     if (shown && closeSheet.current) closeSheet.current(then)
     else then()
