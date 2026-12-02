@@ -409,6 +409,12 @@ export interface ParsedQuestion {
   // (lib/registeredQuestion.ts) carries these: a fence's options are one-liners by grammar, and a
   // native tool call has no such field. Absent for the other two producers, so the card is unchanged there.
   optionBodies?: (string | undefined)[]
+  // How many FOLLOW-UP questions picking each option opens, parallel to `options`. The row says so before
+  // it is picked ("Asks 2 more questions"), so a question that appears under a pick is never a surprise —
+  // the card draws a follow-up on the same left edge as its parent, with no rule or label tying it to the
+  // option (maintainer 2026-12-02: "it should be self-communicating from the design"). Only a REGISTERED
+  // question carries follow-ups, and only when one of its options has some.
+  optionFollowUps?: number[]
   // Group headings INSIDE the option run, parallel to `options`: a worker who groups its choices
   // ("Thread / loom family:" over A–C, "Melee family:" over D–F) writes a prose line between them.
   // `optionHeadings[i]` is the prose that introduces option i (undefined for most). Present only when

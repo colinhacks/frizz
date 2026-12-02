@@ -119,17 +119,18 @@ test("references inside a question card are live, and clicking one does not pick
     })
     await page.mouse.click(a0.x, a0.y)
     assert.deepEqual(await chips(page), [0])
-    assert.equal(await page.$eval(A, (n) => n.classList.contains("border-selection-border")), true)
-    // And the "Recommended" badge is part of the row's hit area too.
-    await mouseClick(page, `${A} .float-right`)
+    assert.equal(await page.$eval(`${A} > button`, (b) => b.getAttribute("aria-pressed")), "true")
+    // And the recommended star is part of the row's hit area too.
+    await mouseClick(page, `${A} [data-recommended]`)
     assert.deepEqual(await chips(page), [0, 0])
 
-    // The row's button is what a keyboard reaches, and it is named by the option's text.
-    const named = await page.$eval(`${A} > button`, (b) => {
-      const id = b.getAttribute("aria-labelledby") ?? ""
-      return (document.getElementById(id)?.textContent ?? "").replace(/\s+/g, " ").trim()
-    })
-    assert.match(named, /^Recommended ?Yes — it's in cloudflare-ask\.md/)
+    // The row's button is what a keyboard reaches: named by the option's label, described by its trade-off.
+    const [named, described] = await page.$eval(`${A} > button`, (b) => ["aria-labelledby", "aria-describedby"].map((attr) => {
+      const id = b.getAttribute(attr) ?? ""
+      return (document.getElementById(id)?.textContent ?? "").replace(/[\s\u2060]+/g, " ").trim()
+    }))
+    assert.equal(named, "Yes Recommended")
+    assert.match(described, /^it's in cloudflare-ask\.md/)
 
     // ── A PAST question: the row is inert, its references are not ──
     const ro = "[data-case='readonly']"

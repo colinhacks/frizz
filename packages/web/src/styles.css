@@ -1175,6 +1175,26 @@ a[href] {
   }
 }
 
+/* THE ANSWERED CARD A REPLY'S TAP BROUGHT INTO VIEW (AnswersCard): a ring in the accent that fades, so
+   the eye lands on the card the receipt meant once the scroll stops. Reduced motion keeps the ring and
+   drops the fade's movement: it simply shows, then goes. */
+@keyframes frizz-question-flash {
+  0%, 35% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 70%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+[data-question-flash] {
+  animation: frizz-question-flash 1.5s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-question-flash] {
+    animation-timing-function: steps(1, end);
+  }
+}
+
 /* THE TRANSCRIPT'S FLOATING CONTROLS COME AND GO (ui/PresenceFrame): "Jump to latest", and on a touch
    screen the Comment bar a selection raises and the pending-comments pill. A short rise and fade in, a
    quicker sink and fade out, so none of them pops in or out. Only the paint moves: none
@@ -1747,8 +1767,10 @@ a[href] {
    worker's trailing "Note: …" lost its 12px the same way. Both rules match `.card-md .md-body`'s
    specificity and come after it. */
 [data-question-option] .md-body {
-  --md-step: 11.5px;
-  font-size: 11.5px;
+  /* The trade-off line's size since 2026-12-02 (13px label, 12px trade-off), so a multi-line body reads
+     as the same layer of the row as a one-line trade-off does. */
+  --md-step: 12px;
+  font-size: 12px;
 }
 [data-question-note] .md-body {
   --md-step: 12px;

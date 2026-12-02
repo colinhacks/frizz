@@ -24,7 +24,7 @@ async function launch() {
 }
 
 // Click the control whose visible text contains `needle`, within `scope`. Contains, not startsWith: a
-// recommended chip leads with its "Recommended" badge, which is part of the row's text content. An
+// row's text opens with its key letter, and a recommended row carries its star's title. An
 // answer chip is a `[data-question-option]` ROW whose button is empty and stretched over the text
 // (QuestionBlockCard's Chip), so the row is what carries the text and its button is what takes the click.
 const clickByText = (scope: string, needle: string) => `(() => {
@@ -52,19 +52,26 @@ test("answering a one-question ask renders the Answers card, not a flat bubble",
     const wire = await page.$eval("[data-sent-wire]", (n) => n.textContent ?? "")
     assert.equal(wire, "Answers:\n1. A. Yes, delete them")
 
-    // …and it rendered as the structured card, carrying its question and its answer.
-    const card = await page.$eval("[data-live-thread] [data-answers-card]", (n) => (n.textContent ?? "").replace(/\s+/g, " ").trim())
-    assert.match(card, /^Answers/)
+    // …and it rendered as the answers receipt (2026-12-02), which carries its question and its answer:
+    // an unregistered fence's card never fills in with the answer, so a tap opens them in the bubble.
+    const receipt = "[data-live-thread] [data-answers-receipt]"
+    assert.equal(await page.$eval(receipt, (n) => (n.textContent ?? "").trim()), "Answered 1 question")
+    const opened = async (scope: string) => {
+      await page.click(`${scope} [data-answers-receipt]`)
+      return page.$eval(`${scope} [data-answers-list]`, (n) => (n.textContent ?? "").replace(/\s+/g, " ").trim())
+    }
+    const card = await opened("[data-live-thread] [data-answers-card]")
     assert.match(card, /Delete the orphaned hardlinked binaries\?/)
-    assert.match(card, /A\. Yes, delete them/)
+    assert.match(card, /Yes, delete them/)
 
     // The LEGACY pair: a bare answer matching an option cards up; a freeform reply keeps its bubble.
     const legacy = await page.$$eval("[data-legacy-thread] [data-answers-card]", (nodes) =>
       nodes.map((n) => ({ id: n.getAttribute("data-frizz-msg"), text: (n.textContent ?? "").replace(/\s+/g, " ").trim() })))
     assert.equal(legacy.length, 1, "only the option-matching bare answer is recovered")
     assert.equal(legacy[0].id, "legacy-answer")
-    assert.match(legacy[0].text, /Delete the orphaned hardlinked binaries\?/)
-    assert.match(legacy[0].text, /A\. Yes, delete them/)
+    const legacyText = await opened("[data-legacy-thread] [data-answers-card]")
+    assert.match(legacyText, /Delete the orphaned hardlinked binaries\?/)
+    assert.match(legacyText, /Yes, delete them/)
 
     assert.deepEqual(errors, [])
   } finally {

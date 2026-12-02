@@ -65,6 +65,7 @@ export function toParsedQuestion(spec: AskedQuestion): { question: ParsedQuestio
       options: parts.map((p) => p.line),
       recommendedIdxs: options.flatMap((o, i) => (o.recommended ? [i] : [])),
       ...(parts.some((p) => p.body) ? { optionBodies: parts.map((p) => p.body) } : {}),
+      ...(options.some((o) => o.followUps?.length) ? { optionFollowUps: options.map((o) => o.followUps?.length ?? 0) } : {}),
     },
     optionLabels: options.map((o) => o.label),
   }
@@ -152,15 +153,15 @@ export function registeredAnswer(
   return build(view.spec, ROOT_PATH)
 }
 
-/** One question of an ANSWERED registration as its settled card draws it: the ask, and ONLY the
- *  option(s) the human picked — lettered as they were, so "C." still says which one — with whatever
- *  they typed beside them. The options nobody picked are dropped rather than dimmed: the card is a
- *  record of the answer now, and a full option list reads as a question still waiting (maintainer
- *  2026-09-25: "show the selected answer, as opposed to showing all the answers"). */
+/** One question of an ANSWERED registration as its settled card draws it: the ask, the option(s) the
+ *  human picked, lettered as they were, and whatever they typed beside them. The card draws ONLY the
+ *  picks (maintainer 2026-09-25: "show the selected answer, as opposed to showing all the answers") and
+ *  folds the rest behind one "other options" line, so the node keeps the WHOLE option list and says which
+ *  were picked — the card, not this walk, decides what is out of sight. */
 export interface SettledQuestionNode {
   path: string
   question: ParsedQuestion
-  /** QuestionBlockCard's settled state over `question`'s TRIMMED options: every one of them is a pick. */
+  /** QuestionBlockCard's settled state over `question`'s options: the indices that were picked. */
   settled: { chosenIdxs: number[]; text?: string }
   depth: number
 }
@@ -183,17 +184,7 @@ export function settledQuestionNodes(spec: AskedQuestion, answer: QuestionAnswer
     }
     kept.sort((a, b) => a - b)
     const text = [unmatched.join(", "), said.text?.trim()].filter(Boolean).join(" — ") || undefined
-    out.push({
-      path,
-      question: {
-        ...question,
-        options: kept.map((i) => question.options[i]),
-        recommendedIdxs: kept.flatMap((i, j) => (question.recommendedIdxs.includes(i) ? [j] : [])),
-        ...(question.optionBodies ? { optionBodies: kept.map((i) => question.optionBodies![i]) } : {}),
-      },
-      settled: { chosenIdxs: kept.map((_, j) => j), ...(text ? { text } : {}) },
-      depth,
-    })
+    out.push({ path, question, settled: { chosenIdxs: kept, ...(text ? { text } : {}) }, depth })
     // Only a single-select can open a branch (see takenOption), and registeredAnswer lists the taken
     // option's follow-ups in order — so the i-th follow-up answer IS the i-th follow-up.
     if (node.kind === "multi" || kept.length !== 1) return

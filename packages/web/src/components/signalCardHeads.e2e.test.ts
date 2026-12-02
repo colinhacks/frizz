@@ -20,8 +20,9 @@ const baseUrl = process.env.FRIZZ_SIGNAL_CARD_HEADS_E2E_URL
 //   4. a bare done card draws no rule, and its Mark-as-done band's border sits where the rule would;
 //   5. the QUESTION card's kinds paint one ink height: "Select multiple" drew a 7px list glyph beside the
 //      10px circle of "Question" until 2026-10-13 (KindLabel's `evenInk`);
-//   6. an answered question keeps the kind its live card wore: a settled `multi` read "Question" until
-//      2026-10-13, so the card changed its name as it greyed in place.
+//   6. an answered card is headed "Answered", whatever kind its live card wore, with its check on the
+//      same cap band (2026-12-02: the card fills in with the answer and is the record of it; until then
+//      it kept its live kind and greyed in place, and a follow-up was a card of its own).
 const MEASURE = () => {
   const ctx = document.createElement("canvas").getContext("2d")!
   const metrics = (node: Text) => {
@@ -78,7 +79,7 @@ const MEASURE = () => {
       glyphVsCap: capMid - (glyph.top + glyph.bottom) / 2,
       glyphInk: glyph.bottom - glyph.top,
       question: !!kind.closest(".bg-question"),
-      settled: !!kind.closest("[data-settled-question]"),
+      settled: !!kind.closest("[data-question-settled]"),
       glyphToWord: word.inkLeft - glyph.right,
       xVsCap: x ? capMid - (ink(x).top + ink(x).bottom) / 2 : null,
     }
@@ -148,9 +149,13 @@ test("every block type heads with its kind over its title, at one rhythm", {
     const inks = asked.map((c) => c.glyphInk)
     assert.ok(Math.max(...inks) - Math.min(...inks) < 1, `question kind glyphs' ink heights: ${asked.map((c) => `${c.kind} ${c.glyphInk.toFixed(2)}`).join(", ")}`)
 
-    // 6. Settled cards are headed as their live cards were; only a follow-up is named by its position.
+    // 6. Answered cards are headed Answered; a follow-up answered under its question is in the same card.
     const answered = (await read("registered-question-fixture.html?fence=settled")).filter((c) => c.settled)
-    assert.deepEqual(answered.map((c) => c.kind), ["Question", "Follow-up", "Select multiple"])
+    assert.deepEqual(answered.map((c) => c.kind), ["Answered", "Answered"])
+    for (const c of answered) {
+      near(c.glyphVsCap, 0, 0.35, "Answered: the check's ink centre against the word's cap band")
+      assert.ok(c.glyphToWord >= 5.4 && c.glyphToWord <= 6.8, `Answered: glyph ink to word ${c.glyphToWord}`)
+    }
 
     assert.deepEqual(errors, [])
   } finally {

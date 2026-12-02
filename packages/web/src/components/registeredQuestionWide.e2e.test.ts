@@ -31,14 +31,14 @@ test("a registered multi over thirty options letters every row past Z, toggles e
     await page.goto(`${baseUrl}/registered-question-fixture.html?wide=1`, { waitUntil: "networkidle0" })
     await page.waitForSelector(OPTION)
 
-    // All thirty rows render, in order, lettered `A.`…`Z.` and then `AA.`…`AD.`.
-    const rows = await page.$$eval(OPTION, (ns) => ns.map((n) => (n.textContent ?? "").replace(/\s+/g, " ").trim()))
+    // All thirty rows render, in order, keyed `A`…`Z` and then `AA`…`AD`.
+    const rows = await page.$$eval(OPTION, (ns) => ns.map((n) => `${n.querySelector("[data-option-key]")!.textContent} ${n.querySelector("[id]")!.textContent}`.replace(/\s+/g, " ").trim()))
     assert.equal(rows.length, 30)
-    assert.match(rows[0], /^A\. ?Finding 1\b/)
-    assert.match(rows[8], /^I\. ?Finding 9\b/)
-    assert.match(rows[25], /^Z\. ?Finding 26\b/)
-    assert.match(rows[26], /^AA\. ?Finding 27\b/)
-    assert.match(rows[29], /^AD\. ?Finding 30\b/)
+    assert.match(rows[0], /^A Finding 1\b/)
+    assert.match(rows[8], /^I Finding 9\b/)
+    assert.match(rows[25], /^Z Finding 26\b/)
+    assert.match(rows[26], /^AA Finding 27\b/)
+    assert.match(rows[29], /^AD Finding 30\b/)
 
     // The card's writes are echoed onto the window by the fixture; collect them before anything is sent.
     await page.evaluate(() => {
@@ -50,7 +50,7 @@ test("a registered multi over thirty options letters every row past Z, toggles e
 
     // Toggle every chip. A chip is a row whose stretched, empty button takes the click.
     await page.$$eval(OPTION, (ns) => { for (const n of ns) (n.querySelector("button") as HTMLButtonElement).click() })
-    const selected = await page.$$eval(OPTION, (ns) => ns.flatMap((n, i) => (n.classList.contains("border-selection-border") ? [i] : [])))
+    const selected = await page.$$eval(OPTION, (ns) => ns.flatMap((n, i) => (n.classList.contains("bg-selection") ? [i] : [])))
     assert.deepEqual(selected, Array.from({ length: 30 }, (_, i) => i), "every one of the thirty rows wears the selection border")
 
     // The answers leave through the prompt box's own Send (the card has no "Send answers" of its own

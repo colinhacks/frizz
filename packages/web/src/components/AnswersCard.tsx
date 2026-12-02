@@ -1,53 +1,102 @@
-import type { ReactNode } from "react"
-import { Check, ListChecks } from "lucide-react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { ArrowUp, Check, ChevronDown, ListChecks } from "lucide-react"
 import { answersForDisplay, splitAnswerPicks, type PairedAnswer } from "../lib/answersMessage.ts"
 import { LinkifiedText } from "./LinkifiedText.tsx"
 import { BLOCK_RADIUS, CardContent, CardHead } from "./TranscriptCard.tsx"
 
 // THE HUMAN'S ANSWER, on their own side of the conversation. Three different acts compose the message
 // this renders — answering a ```question fence, answering a native ask, and answering a question the
-// worker REGISTERED (`frizzctl ask`) — and all three write the one wire form `parseAnswersCard`
-// reads, so all three land here rather than in three shapes of bubble.
+// worker REGISTERED (`frizzctl ask`) — and all three write the one wire form `parseAnswersCard` reads, so
+// all three land here rather than in three shapes of bubble. The registered path draws it from the same
+// bytes while the answer is in flight (RegisteredQuestionStack, board.answersInFlight), dimmed.
 //
-// It lived inside ChatView until 2026-08-27, when the registered path needed it too: that path's answer
-// is stored on the server and DELIVERED a moment later, so the seconds in between have to draw the same
-// card from the same bytes (RegisteredQuestionStack, board.answersInFlight) or the answer visibly
-// disappears and comes back.
+// A RECEIPT, NOT A SECOND COPY. Until 2026-12-02 this was a full card restating every question and every
+// pick, directly under the question card that had just turned into the same record — everything on screen
+// twice (reviewer: "Why does Answered show everything twice though?"). The question card is the record
+// now (RegisteredQuestionCards' AnsweredCard), so the reply is the human's own bubble saying what they
+// did, "Answered 3 questions", and a tap on it brings the answered card into view. When no answered card
+// is on the page to bring — an ask from an older grammar whose card never fills in, or one scrolled out of
+// the loaded transcript — the tap opens the answers inside the bubble instead, so nothing is ever lost.
 export function AnswersCard({ answers, queued, sourceId }: { answers: PairedAnswer[]; queued?: boolean; sourceId?: string }) {
+  const shown = answersForDisplay(answers)
+  const ref = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [card, setCard] = useState(false)
+  // Whether the tap has a card to go to, for the arrow it wears: read after every render, since a card
+  // placed by its anchor can mount a beat after this message.
+  useLayoutEffect(() => {
+    const found = ref.current ? answeredCardFor(ref.current, shown) !== null : false
+    setCard((was) => (was === found ? was : found))
+  })
+  const count = shown.length
+  const go = () => {
+    const target = ref.current ? answeredCardFor(ref.current, shown) : null
+    if (!target) {
+      setOpen((v) => !v)
+      return
+    }
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches
+    target.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" })
+    // A short ring on the card says which one the tap meant once the scroll stops (styles.css).
+    target.removeAttribute("data-question-flash")
+    void target.offsetWidth
+    target.setAttribute("data-question-flash", "")
+    window.setTimeout(() => target.removeAttribute("data-question-flash"), 1600)
+  }
   return (
-    <ReplyCard label="Answers" queued={queued} sourceId={sourceId} data-answers-card>
-      <div className="flex flex-col gap-2.5">
-        {answersForDisplay(answers).map((a, i) => (
-          // A FOLLOW-UP sits under the answer that opened it, behind the same rule every nested
-          // question in this app wears (RegisteredQuestionCards). The wire form is flat — an
-          // indented line there reads as a continuation of the row above (see questionAnswerMessage)
-          // — so this indent is the only place the tree survives into the reading.
-          //
-          // THE WORKER'S ID FOR THE QUESTION IS NOT DRAWN. A fence-asked question's row carries it
-          // on the wire (shared answerRowId) so the worker can tell two same-worded questions
-          // apart; the human asked nothing by id, and reads the question restated right here. It
-          // stays on the row as an attribute, for a verifier and for whoever inspects the card.
-          <div key={i} data-answer-id={a.handle} className={a.followUp ? "ml-3 flex flex-col gap-1 border-l border-border pl-3" : "flex flex-col gap-1"}>
-            {a.question && (
-              <div title={a.question} className="line-clamp-2 min-w-0 [overflow-wrap:anywhere] text-[11px] leading-snug text-muted">
-                {a.question}
+    <div ref={ref} data-answers-card data-frizz-msg={sourceId} className={`flex max-w-[85%] flex-col items-end self-end ${queued ? "opacity-50" : ""}`}>
+      <div className={`flex min-w-0 flex-col ${BLOCK_RADIUS} rounded-br-sm bg-user-bubble text-user-bubble-fg`}>
+        <button
+          type="button"
+          data-answers-receipt
+          aria-expanded={card ? undefined : open}
+          onClick={go}
+          className={`flex min-w-0 items-center gap-2 ${BLOCK_RADIUS} rounded-br-sm px-3.5 py-2.5 text-left text-[14px] font-medium leading-5 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg`}
+        >
+          <Check aria-hidden size={15} strokeWidth={2.6} className="shrink-0 opacity-60" />
+          <span className="min-w-0">{count === 1 ? "Answered 1 question" : `Answered ${count} questions`}</span>
+          {card
+            ? <ArrowUp aria-hidden size={15} strokeWidth={2.2} className="shrink-0 opacity-50" />
+            : <ChevronDown aria-hidden size={15} strokeWidth={2.2} className={`shrink-0 opacity-50 transition-transform ${open ? "rotate-180" : ""}`} />}
+        </button>
+        {open && !card && (
+          <div data-answers-list className="flex flex-col gap-2.5 border-t border-current/10 px-3.5 pb-3 pt-2.5">
+            {shown.map((a, i) => (
+              // The worker's id is not drawn: the human reads the question restated right here. It stays on
+              // the row as an attribute, for a verifier and for whoever inspects the card.
+              <div key={i} data-answer-id={a.handle} className="flex min-w-0 flex-col gap-0.5">
+                {a.question && <div className="line-clamp-2 text-[12px] leading-4 opacity-60 [overflow-wrap:anywhere]">{a.question}</div>}
+                <AnswerPicks answer={a.answer} />
               </div>
-            )}
-            <div className="flex items-start gap-2">
-              {!a.question && (
-                <span className="mt-1.5 shrink-0 text-[10px] uppercase tabular-nums tracking-wide text-muted-70">{a.n}</span>
-              )}
-              <AnswerChips answer={a.answer} />
-            </div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
-    </ReplyCard>
+    </div>
   )
 }
 
-/** The frame of a reply the human answered a card with, on their side of the conversation: the Answers
- *  card, and the to-do list's report (AwaitingSteps StepsReportCard). */
+/** The answered card a reply answers, if one is on the page: the one carrying a reply row's own id, else
+ *  the nearest answered card ABOVE this reply with no other reply between them. A card further up than
+ *  the previous reply belongs to that one, so a reply never claims a card it did not answer. */
+export function answeredCardFor(reply: HTMLElement, answers: readonly PairedAnswer[]): HTMLElement | null {
+  const doc = reply.ownerDocument
+  for (const a of answers) {
+    if (!a.handle) continue
+    const named = doc.querySelector<HTMLElement>(`[data-settled-question][data-question-handle="${CSS.escape(a.handle)}"]`)
+    if (named) return named.closest<HTMLElement>("[data-question-settled]") ?? named
+  }
+  const marks = [...doc.querySelectorAll<HTMLElement>("[data-question-settled], [data-answers-card]")]
+  const at = marks.indexOf(reply)
+  for (let i = at - 1; i >= 0; i--) {
+    if (marks[i].hasAttribute("data-answers-card")) return null
+    return marks[i]
+  }
+  return null
+}
+
+/** The frame of a reply the human answered a card with, on their side of the conversation: the to-do
+ *  list's report (AwaitingSteps StepsReportCard). */
 export function ReplyCard({ label, queued, sourceId, children, ...data }: { label: string; queued?: boolean; sourceId?: string; children: ReactNode } & { [attr: `data-${string}`]: boolean }) {
   return (
     <div {...data} data-frizz-msg={sourceId} className={`self-end flex w-full max-w-[85%] flex-col items-end ${queued ? "opacity-50" : ""}`}>
@@ -59,47 +108,26 @@ export function ReplyCard({ label, queued, sourceId, children, ...data }: { labe
   )
 }
 
-
-// Neutral recessed chip — a SETTLED answer, not "awaiting you". The bright yellow accent is reserved
-// solely for the awaiting-you motif (see styles.css); a past choice reads quiet: a darker inset panel
-// with a soft left rule to still mark it as the reply. The 12px is the family's CHIP scale (the question
-// card's options), not its 13px body.
-const CHIP = "min-w-0 [overflow-wrap:anywhere] rounded-md border border-border-strong border-l-2 border-l-accent/40 bg-bg/50 px-2.5 py-1.5 text-[12px] leading-snug text-fg"
-
-// A multi-select's answer is SEVERAL picks and maybe a note, so its chip is a checked list — each pick
-// on its own line, boxed the way the settled question card checks it (QuestionBlockCard's settled multi
-// chip: same box, same classes) — with the note under a hairline. Still ONE chip, because it is one
-// question's one answer, like every other row of this card. It was one comma-joined line until
-// 2026-10-08, which ran five long labels and the human's note together into a paragraph (see
-// answerPicksText).
-function AnswerChips({ answer }: { answer: string }) {
+// A multi-select's answer is SEVERAL picks and maybe a note: each pick on its own line, the note under
+// them. One line otherwise.
+function AnswerPicks({ answer }: { answer: string }) {
   const { picks, note } = splitAnswerPicks(answer)
   if (picks.length === 0) {
     return (
-      <span className={`${CHIP} flex-1 whitespace-pre-wrap`}>
+      <span className="whitespace-pre-wrap text-[14px] font-medium leading-5 [overflow-wrap:anywhere]">
         <LinkifiedText text={answer} />
       </span>
     )
   }
   return (
-    <div className={`${CHIP} flex flex-1 flex-col`}>
-      <ul className="flex flex-col gap-1">
-        {picks.map((pick, i) => (
-          <li key={i} className="flex items-baseline gap-2">
-            <span aria-hidden className="mt-px flex h-3.5 w-3.5 shrink-0 self-start items-center justify-center rounded-[3px] border border-control-strong text-fg">
-              <Check size={10} strokeWidth={3} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <LinkifiedText text={pick} />
-            </span>
-          </li>
-        ))}
-      </ul>
-      {note && (
-        <div className="mt-1.5 whitespace-pre-wrap border-t border-border pt-1.5">
-          <LinkifiedText text={note} />
+    <div className="flex flex-col gap-0.5 text-[14px] font-medium leading-5 [overflow-wrap:anywhere]">
+      {picks.map((pick, i) => (
+        <div key={i} className="flex items-baseline gap-1.5">
+          <Check aria-hidden size={12} strokeWidth={3} className="shrink-0 translate-y-px opacity-60" />
+          <span className="min-w-0"><LinkifiedText text={pick} /></span>
         </div>
-      )}
+      ))}
+      {note && <div className="whitespace-pre-wrap font-normal"><LinkifiedText text={note} /></div>}
     </div>
   )
 }

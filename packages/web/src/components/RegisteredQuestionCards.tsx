@@ -19,9 +19,9 @@
 // that surface reads it through context. Picks and text are shared through the tab's draft store
 // across providers and remounts; secrets, errors and send state remain per hook instance. A stack
 // mounted with no provider above it (a surface that never places) owns its own hook instance.
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, isValidElement, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { X } from "lucide-react"
+import { AlertTriangle, Check, CircleHelp, X } from "lucide-react"
 import { nameQuestionAnswer, runAt } from "@frizz/shared"
 import type { AskedQuestion, ClosedQuestionSpecView, ClosedQuestionView, NamedQuestionAnswer, QuestionAnswer, RegisteredQuestionView, SettledQuestionView, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -40,7 +40,8 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { decodeQuestionPick, encodeQuestionPick, questionSpecAt } from "../lib/registeredPicks.ts"
 import { AnswersCard } from "./AnswersCard.tsx"
 import { QueueDismissContext } from "../lib/threadContexts.ts"
-import { QuestionBlockCard } from "./QuestionBlockCard.tsx"
+import { OtherOptionsToggle, QuestionBlockCard, QuestionBody, hiddenOptionCount, questionKindOf } from "./QuestionBlockCard.tsx"
+import { TranscriptCard } from "./TranscriptCard.tsx"
 import { CompactQuestionList, usePhoneQuestions } from "./PhoneQuestionCards.tsx"
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
 import { usePresence, type PresencePhase } from "../lib/presence.ts"
@@ -381,46 +382,80 @@ export function openQuestionsOf(thread: ThreadView | undefined, settled: readonl
   return open.some((q) => ids.has(q.id)) ? open.filter((q) => !ids.has(q.id)) : open
 }
 
-/** ONE answered registration, in the slot its open card filled: the same card, the same branch rule,
- *  greyed, and carrying only what was picked or typed. Read-only — the answer has been sent. */
-export function SettledQuestionCard({ s, copy }: { s: SettledQuestion; copy?: boolean }) {
+/** The QUESTIONS of one answered registration, as a card's body draws them: the root and the follow-ups
+ *  its answer opened, each with its picks, on one left edge (no rule, no label: a follow-up is simply the
+ *  next question). `number` heads the root when the card holds several registrations. */
+// The names an answered question's element carries: which row it is (or which row it is a read-only COPY
+// of), the worker's own id for it (what the human's reply names it by: AnswersCard), and that it is answered.
+function settledNames(s: SettledQuestion, copy?: boolean): Record<`data-${string}`, string> {
+  return {
+    ...(copy ? { "data-question-copy": s.id } : { "data-question-id": s.id }),
+    ...(s.spec.handle ? { "data-question-handle": s.spec.handle } : {}),
+    "data-settled-question": "",
+  }
+}
+
+function SettledSection({ s, number, showAll }: { s: SettledQuestion; number?: number; showAll: boolean }) {
   const nodes = useMemo(() => settledQuestionNodes(s.spec, s.answer), [s.spec, s.answer])
-  const card = (node: (typeof nodes)[number]) => (
-    <QuestionBlockCard
-      key={node.path}
-      question={node.question}
-      // THE KIND THE LIVE CARD NAMED — "Question", "Select multiple" or "Secret", the card's own default —
-      // so answering a question does not rename it. A settled `multi` read "Question" until 2026-10-13, on
-      // the reasoning that "Select multiple" is an instruction nobody can act on any more; but the line
-      // is the card's KIND, it sits over the same checked boxes, and a card that changed its name as it
-      // greyed read as a different question.
-      label={node.depth > 1 ? "Follow-up" : undefined}
-      settled={node.settled}
-    />
-  )
-  const branch = nodes.slice(1)
   return (
-    <article {...(copy ? { "data-question-copy": s.id } : { "data-question-id": s.id })} data-settled-question aria-label="Answered question" className="flex min-w-0 flex-col gap-2 opacity-60">
-      {card(nodes[0])}
-      {branch.length > 0 && (
-        <div className="ml-3 flex flex-col gap-2 border-l border-border pl-3">
-          {branch.map((node) => (
-            <div key={node.path} className={node.depth > 2 ? "ml-3 border-l border-border pl-3" : undefined}>
-              {card(node)}
-            </div>
-          ))}
-        </div>
-      )}
-    </article>
+    <div className="flex min-w-0 flex-col gap-5">
+      {nodes.map((node, i) => (
+        <QuestionBody
+          key={node.path}
+          question={node.question}
+          settled={node.settled}
+          number={i === 0 ? number : undefined}
+          indent={i > 0 && number !== undefined}
+          showAll={showAll}
+          groupLabel="Answered question"
+        />
+      ))}
+    </div>
   )
 }
 
-/** Several answered registrations anchored after one message. */
+/** How many options an answered registration keeps out of sight, across its whole tree. */
+function settledHidden(s: SettledQuestion): number {
+  return settledQuestionNodes(s.spec, s.answer).reduce((n, node) => n + hiddenOptionCount(node.question, node.settled), 0)
+}
+
+/** The card an ANSWER reads back in: headed "Answered", its picks drawn as the record and every other
+ *  option behind one line at the foot. It is the one place the answer is drawn in full — the human's own
+ *  reply draws as a one-line receipt that points back here (AnswersCard), so nothing reads twice
+ *  (2026-12-02). It wore the asking card's own kind word, greyed to 60%, until then. */
+function AnsweredCard({ questions, copy }: { questions: readonly SettledQuestion[]; copy?: boolean }) {
+  const [showAll, setShowAll] = useState(false)
+  const hidden = useMemo(() => questions.reduce((n, s) => n + settledHidden(s), 0), [questions])
+  const numbered = questions.length > 1
+  return (
+    <TranscriptCard surface="question" icon={Check} kind="Answered" label={null} data-question-settled="">
+      {questions.map((s, i) => (
+        <article
+          key={s.id}
+          {...settledNames(s, copy)}
+          aria-label="Answered question"
+          className={i > 0 ? "-mx-4 mt-5 block border-t border-border px-4 pt-5" : "block"}
+        >
+          <SettledSection s={s} number={numbered ? i + 1 : undefined} showAll={showAll} />
+        </article>
+      ))}
+      {hidden > 0 && <OtherOptionsToggle count={hidden} open={showAll} onToggle={() => setShowAll((v) => !v)} />}
+    </TranscriptCard>
+  )
+}
+
+/** ONE answered registration, in the slot its open card filled. Read-only — the answer has been sent. */
+export function SettledQuestionCard({ s, copy }: { s: SettledQuestion; copy?: boolean }) {
+  return <AnsweredCard questions={[s]} copy={copy} />
+}
+
+/** Several answered registrations anchored after one message: ONE card, a numbered section each, as the
+ *  rest asked them. */
 export function SettledQuestionStack({ questions, className = "" }: { questions: readonly SettledQuestion[]; className?: string }) {
   if (questions.length === 0) return null
   return (
-    <section data-settled-questions aria-label={`${questions.length} answered question${questions.length === 1 ? "" : "s"}`} className={`flex min-w-0 flex-col gap-3 ${className}`}>
-      {questions.map((s) => <SettledQuestionCard key={s.id} s={s} />)}
+    <section data-settled-questions aria-label={`${questions.length} answered question${questions.length === 1 ? "" : "s"}`} className={`flex min-w-0 flex-col ${className}`}>
+      <AnsweredCard questions={questions} />
     </section>
   )
 }
@@ -624,127 +659,173 @@ export function RegisteredAnsweringProvider({ thread, children }: { thread: Thre
   return <RegisteredAnsweringContext.Provider value={answering}>{children}</RegisteredAnsweringContext.Provider>
 }
 
-/** ONE registered question: its root card and the follow-up branch the staged answer opens. Reads the
- *  surface's shared state through context, or the one a stack hands it. */
+/** The × that dismisses a registered question — the worker decides it itself. Never offered on a `danger`
+ *  question: a generic close icon is not consent for something irreversible, and declining is a real
+ *  option INSIDE that question. The server refuses one too, so this is the affordance and not the rule. */
+function DismissQuestion({ q, a }: { q: RegisteredQuestionView; a: RegisteredAnswering }) {
+  if (q.spec.danger || a.readAndAnswerHost) return null
+  return (
+    <button
+      type="button"
+      data-dismiss-question
+      aria-label="Dismiss this question"
+      title="Dismiss — the worker decides it itself"
+      disabled={a.dismissing}
+      onClick={() => a.dismiss(q.id)}
+      // `p-1 -m-1` cancels exactly, so the layout box is the bare 16px svg while the hit area stays 24px.
+      // HORIZONTALLY the trim is deeper than the padding, because lucide's X paints only 8 of its 16 box
+      // px: `-mx-2` collapses the padding AND that inset, so the layout box IS the ink box and the ink
+      // lands flush on the card's right content edge. `flex`: a block-level box has no baseline to ride.
+      className="icon-focus-outline -mx-2 -my-1 flex rounded-md p-1 text-muted-70 outline-none transition-colors hover:bg-hover-strong hover:text-fg disabled:opacity-40"
+    >
+      <X size={16} />
+    </button>
+  )
+}
+
+/** ONE registered question's live questions inside a card: its root, then the follow-ups the staged
+ *  answer opened, each opening and closing with the pick (FollowUps). `number` heads the root in a card
+ *  of several, and then the × rides the root's first line instead of the card's kind line. */
+function LiveSection({ q, a, number }: { q: RegisteredQuestionView; a: RegisteredAnswering; number?: number }) {
+  if (a.readAndAnswerHost && questionNeedsMachine(q.spec)) {
+    return (
+      <div className="flex min-w-0 flex-col gap-2">
+        <QuestionBody question={toParsedQuestion(q.spec).question} number={number} groupLabel="Question" />
+        <ReadAndAnswerCardNote className="text-[12px] text-muted">This question has to be answered on {a.readAndAnswerHost}.</ReadAndAnswerCardNote>
+      </div>
+    )
+  }
+  const nodes = liveQuestionNodes(q.spec, a.answersOf(q))
+  const body = (node: (typeof nodes)[number]) => {
+    const root = node.depth === 1
+    return (
+      <QuestionBody
+        key={node.path}
+        question={node.question}
+        number={root ? number : undefined}
+        indent={!root && number !== undefined}
+        aside={root && number !== undefined ? <DismissQuestion q={q} a={a} /> : undefined}
+        groupLabel={questionKindOf(node.question).label}
+        interactive={{
+          answer: a.answerFor(q, node.path),
+          onChip: (optIdx) => a.onChip(q, node.path, node.spec.kind === "multi", optIdx),
+          onText: (text) => a.onText(q, node.path, node.spec.kind === "multi", text),
+          onSubmit: a.submit,
+          ...(a.readAndAnswerHost ? { optionsOnly: true } : {}),
+        }}
+      />
+    )
+  }
+  return (
+    <div className="flex min-w-0 flex-col">
+      {body(nodes[0])}
+      <FollowUps nodes={nodes.slice(1)} body={body} />
+    </div>
+  )
+}
+
+/** ONE registered question in a card of its own: the kind line names the root's kind, and the × rides it. */
 export function RegisteredQuestionCard({ q, answering: given }: { q: RegisteredQuestionView; answering?: RegisteredAnswering }) {
   const shared = useContext(RegisteredAnsweringContext)
   const phone = usePhoneQuestions()
   const a = given ?? shared
+  const root = useMemo(() => toParsedQuestion(q.spec).question, [q.spec])
   if (!a || !a.slug) return null
   // On the phone thread page the card is a reading surface; the sheet answers it (PhoneQuestionCards).
   if (phone) return <CompactQuestionList questions={[q]} />
-  if (a.readAndAnswerHost && questionNeedsMachine(q.spec)) {
-    return (
-      <article data-question-id={q.id} className="flex min-w-0 flex-col gap-2">
-        <QuestionBlockCard question={toParsedQuestion(q.spec).question} />
-        <ReadAndAnswerCardNote className="text-[12px] text-muted">This question has to be answered on {a.readAndAnswerHost}.</ReadAndAnswerCardNote>
-      </article>
-    )
-  }
-  const nodes = liveQuestionNodes(q.spec, a.answersOf(q))
-  const card = (node: (typeof nodes)[number]) => (
-    <QuestionBlockCard
-      key={node.path}
-      question={node.question}
-      // Named for what it IS, so the relationship survives even where the rule is subtle.
-      label={node.depth > 1 ? "Follow-up" : undefined}
-      // The ×, on the ROOT card's title row only — one registration is one thing to dismiss, and a
-      // follow-up cannot be declined separately from the answer that opened it. It is NEVER offered on
-      // a `danger` question: a generic close icon is not consent for something irreversible, and
-      // declining is a real option INSIDE that question. The server refuses one too, so this is the
-      // affordance and not the rule.
-      aside={node.depth === 1 && !q.spec.danger && !a.readAndAnswerHost ? (
-        <button
-          type="button"
-          data-dismiss-question
-          aria-label="Dismiss this question"
-          title="Dismiss — the worker decides it itself"
-          disabled={a.dismissing}
-          onClick={() => a.dismiss(q.id)}
-          // PLACED BY CONSTRUCTION, not by a fitted constant. `p-1 -m-1` cancels exactly, so the
-          // button's layout box is the bare 16px svg while its hit area stays 24px; at 16px lucide's X
-          // paints 8px of ink centred in its box, and `card-icon-offset` centres that ink on the
-          // title's cap block, with nothing to re-measure when the type scale moves.
-          // Hand-placed at `-my-1` with a 13px glyph first: the x rode 2.40px above where the offset
-          // now puts it. (It shared the corner with the card's HelpCircle kind glyph until 2026-08-31,
-          // when the glyph was dropped — a full-strength decoration beside the muted control read as
-          // the actionable thing — so the × is the corner mark now.)
-          //
-          // `flex` is load-bearing: a button is inline-block by default, so inside the head's
-          // `leading-6` aside span it sits on that span's BASELINE — which moves with the font and put
-          // the x 1.00px high under sans while reading 0.00 under mono. A block-level box has no
-          // baseline to sit on, and both settings then measure 0.00.
-          //
-          // HORIZONTALLY the trim is DEEPER than the padding, because lucide's X paints only 8 of its
-          // 16 box px: `-mx-2` collapses the padding AND that inset, so the layout box IS the ink box
-          // — which now lands the ×'s ink flush on the card's right content edge (the p-4 inset),
-          // where the dropped glyph's ink sat 1.33px shy of it.
-          className="icon-focus-outline card-icon-offset -mx-2 -my-1 flex rounded-md p-1 text-muted-70 outline-none transition-colors hover:bg-hover-strong hover:text-fg disabled:opacity-40"
-        >
-          <X size={16} />
-        </button>
-      ) : undefined}
-      interactive={{
-        answer: a.answerFor(q, node.path),
-        onChip: (optIdx) => a.onChip(q, node.path, node.spec.kind === "multi", optIdx),
-        onText: (text) => a.onText(q, node.path, node.spec.kind === "multi", text),
-        onSubmit: a.submit,
-        ...(a.readAndAnswerHost ? { optionsOnly: true } : {}),
-      }}
-    />
-  )
+  const kind = questionKindOf(root)
   return (
-    <article data-question-id={q.id} className="flex min-w-0 flex-col">
-      {card(nodes[0])}
-      <FollowUpBranch nodes={nodes.slice(1)} card={card} />
+    <article data-question-id={q.id} className="block min-w-0">
+      <TranscriptCard tone={root.danger ? "risk" : "neutral"} surface="question" icon={kind.icon} kind={kind.label} label={null} aside={<DismissQuestion q={q} a={a} />}>
+        <LiveSection q={q} a={a} />
+      </TranscriptCard>
     </article>
   )
 }
 
+/** Several registered questions a rest asked together, in ONE card: a numbered section each, divided by
+ *  the card's own rule, every follow-up inside its parent's section with no number of its own — so which
+ *  question a follow-up belongs to is said by where it sits, with no indent and no label. */
+function RegisteredQuestionsCard({ questions, a }: { questions: readonly RegisteredQuestionView[]; a: RegisteredAnswering }) {
+  const danger = questions.some((q) => q.spec.danger)
+  return (
+    <TranscriptCard tone={danger ? "risk" : "neutral"} surface="question" icon={danger ? AlertTriangle : CircleHelp} kind={`${questions.length} questions`} label={null}>
+      {questions.map((q, i) => (
+        <article key={q.id} data-question-id={q.id} className={i > 0 ? "-mx-4 mt-5 block border-t border-border px-4 pt-5" : "block"}>
+          <LiveSection q={q} a={a} number={i + 1} />
+        </article>
+      ))}
+    </TranscriptCard>
+  )
+}
+
+/** Several OPEN questions whose fences sat back to back in one message (ChatView merges the adjacent
+ *  cards): one card, a numbered section each, the way a rest's questions under one paragraph belong
+ *  together. On the phone, the compact list of them all. */
+export function RegisteredQuestionGroup({ questions }: { questions: readonly RegisteredQuestionView[] }) {
+  const a = useContext(RegisteredAnsweringContext)
+  const phone = usePhoneQuestions()
+  if (!a || !a.slug) return null
+  if (phone) return <CompactQuestionList questions={questions} />
+  return <RegisteredQuestionsCard questions={questions} a={a} />
+}
+
+/** Several ANSWERED questions whose fences sat back to back in one message: one "Answered" card. */
+export function SettledQuestionGroup({ questions, copy }: { questions: readonly SettledQuestion[]; copy?: boolean }) {
+  return <AnsweredCard questions={questions} copy={copy} />
+}
+
+/** A card ChatView is about to draw right after another, merged with it when both are question cards of
+ *  the same kind — open with open, answered with answered (and a read-only copy only with a copy) — so
+ *  back-to-back fences read as one numbered card. Null when the two stay apart. */
+export function mergeQuestionCards(before: ReactNode, next: ReactNode): ReactNode | null {
+  if (!isValidElement(before) || !isValidElement(next)) return null
+  const open = (el: ReactElement): readonly RegisteredQuestionView[] | null =>
+    el.type === RegisteredQuestionCard && !(el.props as { answering?: unknown }).answering ? [(el.props as { q: RegisteredQuestionView }).q]
+    : el.type === RegisteredQuestionGroup ? (el.props as { questions: readonly RegisteredQuestionView[] }).questions
+    : null
+  const answered = (el: ReactElement): { questions: readonly SettledQuestion[]; copy: boolean } | null =>
+    el.type === SettledQuestionCard ? { questions: [(el.props as { s: SettledQuestion }).s], copy: Boolean((el.props as { copy?: boolean }).copy) }
+    : el.type === SettledQuestionGroup ? { questions: (el.props as { questions: readonly SettledQuestion[] }).questions, copy: Boolean((el.props as { copy?: boolean }).copy) }
+    : null
+  const a = open(before)
+  const b = open(next)
+  if (a && b) return <RegisteredQuestionGroup key={before.key} questions={[...a, ...b]} />
+  const c = answered(before)
+  const d = answered(next)
+  if (c && d && c.copy === d.copy) return <SettledQuestionGroup key={before.key} questions={[...c.questions, ...d.questions]} copy={c.copy || undefined} />
+  return null
+}
+
 const nodePath = (node: { path: string }) => node.path
 
-/** The follow-ups the staged answer opened under a live question, each one opening and closing with the
+/** The follow-ups the staged answer opened under a live question, each opening and closing with the
  *  pick rather than popping in and out (lib/presence). Its own component so the hook sits below every
- *  early return of the card.
- *
- *  THE WHOLE BRANCH SITS BEHIND ONE CONTINUOUS RULE, opened by the first follow-up and closed by the
- *  last — everything below the root belongs to the single option that was taken. A rule per card (the
- *  first cut) drew that one branch as a stack of unrelated indents, because the article's own gap broke
- *  the line between every pair. Depth 3 nests its own rule inside this one, which is where the tree
- *  stops (ASK_MAX_DEPTH).
- *
- *  THE SPACING RIDES INSIDE EACH ROW, as an 8px top pad, rather than a `gap`: a gap would appear and
- *  vanish whole while the row it separates grows from nothing. So the rule is drawn rather than a
- *  border, inset 8px from the top so it still starts level with the first card, and ending with the
- *  branch, so it grows and shrinks with the rows. Laid out to the pixel as the `gap-2` + `border-l`
- *  branch was, which the answered card (SettledQuestionCard) still draws: 12px, the 1px rule, 12px. */
-function FollowUpBranch<N extends { path: string; depth: number }>({ nodes, card }: { nodes: readonly N[]; card: (node: N) => ReactNode }) {
+ *  early return of the card. THE SPACING RIDES INSIDE EACH ROW, as a top pad, rather than a `gap`: a gap
+ *  would appear and vanish whole while the row it separates grows from nothing. */
+function FollowUps<N extends { path: string }>({ nodes, body }: { nodes: readonly N[]; body: (node: N) => ReactNode }) {
   const { entries, settle } = usePresence(nodes, nodePath)
   if (entries.length === 0) return null
   return (
-    <div data-question-branch className="relative ml-3 pl-[13px]">
-      <span aria-hidden className="absolute bottom-0 left-0 top-2 w-px bg-border" />
+    <>
       {entries.map(({ key, item: node, phase }) => (
         <FollowUpRow key={key} rowKey={key} phase={phase} settle={settle}>
-          <div className="pt-2">{node.depth > 2 ? <div className="ml-3 border-l border-border pl-3">{card(node)}</div> : card(node)}</div>
+          <div className="pt-5">{body(node)}</div>
         </FollowUpRow>
       ))}
-    </div>
+    </>
   )
 }
 
 /** ONE follow-up, in the frame that opens and closes it: a one-row grid whose track runs between `0fr` and
  *  `1fr`, which is how CSS animates a height it does not know (styles.css `.question-followup`). A leaving
  *  row takes no clicks (styles.css) and is hidden from assistive tech. NOT `inert`, which would also keep
- *  the focus out: Chrome gives an inert textarea no baseline, so the free-text row of every follow-up
- *  with options stretched 4.5px the moment it started to close (QuestionBlockCard's pending row has the
- *  same note), and the collapse began with a jump. */
+ *  the focus out mid-collapse. */
 function FollowUpRow({ rowKey, phase, settle, children }: { rowKey: string; phase: PresencePhase; settle: (key: string) => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
-  // Settled when the frame's OWN transitions finish (not the subtree's: the cards inside run transitions
-  // of their own), and at once when there are none, which is what reduced motion leaves. Read off the
-  // animations rather than a `transitionend` and a timer, so it holds at any playback rate. A phase that
-  // changes mid-flight cancels them, and the next run of this effect waits on the reversed ones instead.
+  // Settled when the frame's OWN transitions finish (not the subtree's), and at once when there are none,
+  // which is what reduced motion leaves. Read off the animations rather than a `transitionend` and a timer,
+  // so it holds at any playback rate.
   useEffect(() => {
     const el = ref.current
     if (phase === "static" || !el) return
@@ -847,7 +928,7 @@ export function RegisteredQuestionStack({
       aria-label={questions.length > 0 ? `${questions.length} question${questions.length === 1 ? "" : "s"} waiting for an answer` : "Send the answers above"}
       className={`flex min-w-0 flex-col gap-3 ${className}`}
     >
-      {questions.map((q) => <RegisteredQuestionCard key={q.id} q={q} answering={a} />)}
+      {questions.length === 1 ? <RegisteredQuestionCard q={questions[0]} answering={a} /> : questions.length > 1 && <RegisteredQuestionsCard questions={questions} a={a} />}
       {a.error && <div role="alert" className="break-words text-[11px] leading-snug text-danger-soft">{a.error}</div>}
       {a.sending && (
         <div role="status" aria-live="polite" className="text-[11px] leading-snug text-muted">Sending…</div>
