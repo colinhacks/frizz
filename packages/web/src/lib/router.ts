@@ -213,7 +213,49 @@ export function applyPath(path: string, search = ""): void {
 // and it fires on the very render the board lands — the same render that replaces App's boot spinner
 // with the board, so the thread and the page around it appear together.
 export function primeRoute(path = location.pathname, search = currentSearch()): void {
-  applyPath(innerPath(path), search)
+  applyLocation(path, search)
+}
+
+// THE ADDRESS THE STORE HAS CAUGHT UP WITH: the last one applied to it, as the address bar spells it.
+// The two directions are not one step. The address bar moves first (Back, Forward, a link), and the
+// store follows a render later, when the route tree hands the new location to applyLocation; on the
+// Console, with every project's board behind it, that render is the slowest. A store write in between
+// (a board delta, a transcript arriving) ran the sync below against a store still showing the thread
+// Back had just closed, read the address bar's missing `?thread=` as that thread OPENING, and pushed it
+// back: Back from a thread on the All projects board reopened it a second later, on a phone and in the
+// desktop's pane alike (2026-12-03; poppedTo below is the other half). So the sync writes only from an
+// address the store has seen, one applied to it or one the sync wrote from it; past that it waits for
+// the store to catch up, and asks again once it has.
+let appliedAddress: string | null = null
+// The last address the route tree itself applied (applyLocation), which the page is drawn at.
+let landedAddress: string | null = null
+let resync: (() => void) | null = null
+
+/**
+ * The router took a Back or Forward to this address. Usually the route tree renders it and applies it
+ * (applyLocation), and nothing is done here. Except when it is the address the page is ALREADY drawn
+ * at: react-router renders a location in a transition, so a Back pressed before the thread it pops
+ * had rendered its `?thread=` folds both into one render of the address the page already showed. Its
+ * path and query did not change, so the route tree applies nothing, and the store (which opened the
+ * thread before the address bar named it) kept it open over a page whose address had closed it. No
+ * render follows, so the store catches up here.
+ */
+export function poppedTo(pathname: string, search: string): void {
+  const address = `${pathname}${search}`
+  if (address === appliedAddress || address !== landedAddress) return
+  applyLocation(pathname, search)
+}
+
+/**
+ * URL → store, for a location the router has landed on: the address bar's own path (not the inner one)
+ * and query. The route tree calls this on every change of either (routes.tsx useRouteToStore).
+ */
+export function applyLocation(pathname: string, search: string): void {
+  appliedAddress = landedAddress = `${pathname}${search}`
+  applyPath(innerPath(pathname), search)
+  // A store write the sync held while the address bar was ahead of the store may have nothing left to
+  // notify it, so it runs once now that the two agree.
+  resync?.()
 }
 
 /** This page's query, or `""` where there is no page (a node test, a stubbed location). */
@@ -278,6 +320,9 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     // `/console` were never exposed, since the board's destination is worked out from the address bar
     // (queueDestination). `/?thread=<slug>` is the launching project's board, and stays its to write.
     if (isGridAddress(location.pathname, currentSearch())) return
+    // Nor an address the store has not caught up with yet (appliedAddress): the store is still the page
+    // the address bar has left, and writing it would undo the move.
+    if (appliedAddress !== null && `${location.pathname}${currentSearch()}` !== appliedAddress) return
     const thread = currentThread()
     // The pane's layout is written only where there is a pane: a drawer's address is its query alone.
     const pane = thread !== null && paneEnabled()
@@ -290,12 +335,16 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     // taking its `/project/<slug>` prefix once the board names it, the sidebar or the rail put away or
     // brought back) replace.
     const opening = thread !== null && thread !== addressedThread(location.pathname, currentSearch())
-    navigate(`${pathname}${search}`, { replace: !opening })
+    // The address this writes is the store's own, so the store has seen it.
+    appliedAddress = `${pathname}${search}`
+    navigate(appliedAddress, { replace: !opening })
   }
   const stopStore = subscribe(store, sync)
   const stopPane = subscribe(paneProto, sync)
+  resync = sync
   return () => {
     stopStore()
     stopPane()
+    if (resync === sync) resync = null
   }
 }

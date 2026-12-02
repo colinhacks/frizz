@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, store } from "../store.ts"
-import { appPushedCurrentEntry, boardThreadHref, isGridAddress, primeRoute, queueDestination, startRouter, threadParam, withThreadParam } from "./router.ts"
+import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, poppedTo, primeRoute, queueDestination, startRouter, threadParam, withThreadParam } from "./router.ts"
 import { paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 
 // A stubbed address bar for a URL the router wrote: its path and its query, as the browser splits them.
@@ -286,6 +286,99 @@ test("the store→URL sync never writes over a phone's fullscreen page", async (
     stopBoard()
     assert.deepEqual(navigated, ["/project/demo?thread=focus"])
   } finally {
+    restore()
+    globals.location = previous
+    resetStore()
+  }
+})
+
+// BACK IS THE ADDRESS BAR'S BEFORE IT IS THE STORE'S. The router hands a popped location to the store a
+// render later (applyLocation), and on the Console that render took most of a second. A store write in
+// between read the thread the store still showed against an address without it, took that for the
+// thread OPENING, and pushed it back: Back from a Done thread reopened it (2026-12-03).
+for (const where of [{ name: "a phone's drawer", phone: true }, { name: "a desktop's pane", width: 1440 }]) {
+  test(`a store write between Back and the store catching up does not reopen the thread (${where.name})`, async () => {
+    resetStore()
+    const globals = globalThis as typeof globalThis & { location?: Location }
+    const previous = globals.location
+    const writes: string[] = []
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+    globals.location = at("/console/status/archived?thread=alpha~done")
+    const restore = mountPage(where)
+    const stop = startRouter((path) => {
+      writes.push(path)
+      globals.location = at(path)
+    })
+    try {
+      if (where.phone) store.drawers = [{ id: 1, kind: "thread", slug: "alpha~done" } as never]
+      else store.paneSlug = "alpha~done"
+      await settle()
+      assert.deepEqual(writes, [] as string[], "the address already names the open thread")
+
+      // Back: the address bar has moved, the store has not heard yet, and a board delta lands.
+      globals.location = at("/console/status/archived")
+      store.board = { threads: [] } as unknown as BoardSnapshot
+      await settle()
+      assert.deepEqual(writes, [] as string[], "nothing written while the store is behind the address bar")
+
+      // The route tree catches the store up: the thread closes, and the address stays where Back put it.
+      applyLocation("/console/status/archived", "")
+      await settle()
+      assert.deepEqual(writes, [] as string[], "Back stays Back")
+      assert.equal(store.paneSlug, null)
+      assert.deepEqual(store.drawers, [])
+
+      // CONTROL: once caught up, the store drives the address again.
+      if (where.phone) store.drawers = [{ id: 2, kind: "thread", slug: "alpha~next" } as never]
+      else store.paneSlug = "alpha~next"
+      await settle()
+      assert.deepEqual(writes, ["/console/status/archived?thread=alpha~next"])
+    } finally {
+      stop()
+      restore()
+      globals.location = previous
+      resetStore()
+    }
+  })
+}
+
+// A BACK THAT NO RENDER SHOWS. react-router renders a location in a transition, so Back pressed before a
+// thread's `?thread=` had rendered folds both into one render of the address the page already showed: the
+// route tree sees no new path or query and applies nothing, while the store, which opened the thread
+// before the address named it, still has it open. poppedTo is the router telling the store anyway.
+test("Back that lands on the address the page already showed closes the thread the store opened", async () => {
+  resetStore()
+  const globals = globalThis as typeof globalThis & { location?: Location }
+  const previous = globals.location
+  const writes: string[] = []
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  globals.location = at("/console/status/archived")
+  const restore = mountPage({ phone: true })
+  const stop = startRouter((path) => {
+    writes.push(path)
+    globals.location = at(path)
+  })
+  try {
+    // A row opens its thread: the store first, then the sync names it in the address.
+    store.drawers = [{ id: 1, kind: "thread", slug: "alpha~done" } as never]
+    await settle()
+    assert.deepEqual(writes, ["/console/status/archived?thread=alpha~done"])
+
+    // Back, before the route tree rendered `?thread=`: the router is back on the page's own address.
+    globals.location = at("/console/status/archived")
+    poppedTo("/console/status/archived", "")
+    await settle()
+    assert.deepEqual(store.drawers, [], "the thread Back closed is closed")
+    assert.deepEqual(writes, ["/console/status/archived?thread=alpha~done"], "and nothing pushed it back")
+
+    // A pop to a NEW address is the route tree's to apply when it renders it: poppedTo leaves it alone.
+    store.drawers = [{ id: 2, kind: "thread", slug: "alpha~next" } as never]
+    await settle()
+    globals.location = at("/console")
+    poppedTo("/console", "")
+    assert.equal(store.drawers.length, 1, "left for the render that will show /console")
+  } finally {
+    stop()
     restore()
     globals.location = previous
     resetStore()
