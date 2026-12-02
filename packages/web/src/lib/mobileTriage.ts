@@ -69,15 +69,28 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
 // three lists at a time (Needs you, Finished, Resting: lib/phoneLists.ts QueueView), so a thread opened from
 // Needs you walks on to the next ask, not to whatever handoff comes next in the whole Queue, and one opened
 // from Finished walks the finished reports. MobileBoard names the segment as it opens a row from it
-// (`walkWithin`); a row opened from any other tab, or a thread reached any other way, clears it, and the
-// walk is the whole Queue as before. When the segment has nothing left the walk ends on the board, where
-// the segment says it is empty. Module state, not the store: it is the board's last word on where the
-// reader came from, read once per Done, and a reload rightly forgets it.
-let walkFilter: ((t: ThreadView) => boolean) | null = null
+// (`walkWithin`), and the segment belongs to THAT thread: it carries on to each thread the walk opens
+// (`carryWalk`), and a thread reached any other way (a row of another tab, a toast's Open, a link in a
+// transcript, a status list) is not the thread it was set for, so its walk is the whole Queue as before.
+// It was a bare filter until review (#176): the last segment tapped outlived the tap, and Done from a
+// thread opened by a link walked the wrong list or ended early. When the segment has nothing left the walk
+// ends on the board, where the segment says it is empty. Module state, not the store: it is the board's
+// last word on where the reader came from, read once per Done, and a reload rightly forgets it.
+let walk: { slug: string; filter: (t: ThreadView) => boolean } | null = null
 
-/** The Queue segment a thread was opened from, as a predicate over a row, or null for the whole Queue. */
-export function walkWithin(filter: ((t: ThreadView) => boolean) | null): void {
-  walkFilter = filter
+/** Opening `slug` from a Queue segment: its walk stays in rows `filter` accepts. Null for a walk of the whole Queue. */
+export function walkWithin(slug: string, filter: ((t: ThreadView) => boolean) | null): void {
+  walk = filter ? { slug, filter } : null
+}
+
+/** The segment `slug`'s walk stays in, or null when it was not opened from one. */
+export function walkFilterFor(slug: string): ((t: ThreadView) => boolean) | null {
+  return walk?.slug === slug ? walk.filter : null
+}
+
+/** The walk moved from `from` to `to`: the segment goes with it. */
+export function carryWalk(from: string, to: string): void {
+  if (walk?.slug === from) walk = { slug: to, filter: walk.filter }
 }
 
 /**
@@ -93,7 +106,7 @@ export function nextThreadNeedingYou(
   fromSlug: string,
   direction = prefs.queueOrder,
   archivingAt: Readonly<Record<string, number>> = archivingAtNow(),
-  within: ((t: ThreadView) => boolean) | null = walkFilter,
+  within: ((t: ThreadView) => boolean) | null = walkFilterFor(fromSlug),
 ): ThreadView | undefined {
   const overlaid = threads.map((t) => optimisticallyArchived(t, archivingAt[t.id]))
   // Within a segment the walk is that segment's rows of the Queue tab: the Pinned tab is not one of them.
@@ -115,6 +128,7 @@ export function nextThreadNeedingYou(
 export function leaveFiledThread(slug: string): void {
   const threads = (store.board?.threads ?? []) as ThreadView[]
   const next = nextThreadNeedingYou(threads, slug)
+  if (next) carryWalk(slug, next.id)
   if (appPushedCurrentEntry()) {
     if (next) afterBack(() => setTimeout(() => openThread(next.id), 0))
     history.back()

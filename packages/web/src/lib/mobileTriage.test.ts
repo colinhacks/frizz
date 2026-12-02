@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ThreadView } from "@frizz/shared"
 import { sectionThreads } from "../groups.ts"
-import { nextThreadNeedingYou, phoneBands, phoneQueue } from "./mobileTriage.ts"
+import { carryWalk, nextThreadNeedingYou, phoneBands, phoneQueue, walkWithin } from "./mobileTriage.ts"
 
 // Rows the way the board sends them: `needsYou` means a queue card; `pendingAsk` also covers native asks.
 const row = (id: string, over: Partial<ThreadView> = {}) => ({
@@ -100,4 +100,29 @@ test("Done from a Queue list opens the next row of that list, and ends when it h
   assert.equal(nextThreadNeedingYou(threads, "a1", "fifo", { current: Date.now() }, asks), undefined, "the last ask: back to the board")
   const resting = (t: ThreadView) => queueViewOf(t) === "resting"
   assert.equal(nextThreadNeedingYou(threads, "current", "fifo", {}, resting)?.id, "r1")
+})
+
+// THE SEGMENT BELONGS TO THE THREAD IT WAS SET FOR (review of #176). Opening a row of a Queue list names the
+// list for that thread; the walk carries it to each thread it opens; and a thread reached any other way (a
+// toast's Open, a link in a transcript, a status list's row) walks the whole Queue, whatever was tapped last.
+test("a Queue list's walk is the thread's it was set for, carried along the walk, and no other thread's", async () => {
+  const { queueViewOf } = await import("./phoneLists.ts")
+  const pinnedAsk = row("pinned-ask", { pendingAsk, lastAssistantAt: "2026-09-30T07:00:00.000Z", pinnedAt: "2026-09-29T09:00:00Z" })
+  const threads = [pinnedAsk, rested("r1", "2026-09-30T09:00:00.000Z"), ask("a1", "2026-09-30T09:30:00.000Z"), ask("current", "2026-09-30T08:00:00.000Z"), rested("linked", "2026-09-30T10:00:00.000Z")]
+  const asks = (t: ThreadView) => queueViewOf(t) === "needs-you"
+  try {
+    walkWithin("current", asks)
+    assert.equal(nextThreadNeedingYou(threads, "current", "fifo", {})?.id, "a1", "opened from Needs you: the next ask")
+    // A link in that thread's transcript opens another thread: no row named a list for it.
+    assert.equal(nextThreadNeedingYou(threads, "linked", "fifo", {})?.id, "pinned-ask", "a thread opened any other way walks the whole Queue")
+    // Done moves the walk on to a1, and the list goes with it: past the last ask the walk ends.
+    carryWalk("current", "a1")
+    assert.equal(nextThreadNeedingYou(threads, "a1", "fifo", { current: Date.now() }), undefined, "still within Needs you after one step")
+    assert.equal(nextThreadNeedingYou(threads, "current", "fifo", {})?.id, "pinned-ask", "the thread it left keeps nothing")
+    // A row opened from another tab names no list.
+    walkWithin("a1", null)
+    assert.equal(nextThreadNeedingYou(threads, "a1", "fifo", { current: Date.now() })?.id, "pinned-ask")
+  } finally {
+    walkWithin("", null)
+  }
 })

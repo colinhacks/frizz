@@ -312,7 +312,7 @@ export function SwipeRow({
 interface RowListProps {
   project: (t: ThreadView) => ProjectCard | undefined
   /** Called as a row opens its thread, before it does: where the triage walk starts from (lib/mobileTriage walkWithin). */
-  onOpen?: () => void
+  onOpen?: (t: ThreadView) => void
   openSwipe: string | null
   setOpenSwipe: (id: string | null) => void
   openActions: (id: string) => void
@@ -345,7 +345,7 @@ function MobileThreadRow({
 }: {
   t: ThreadView
   list: PhoneList
-  onOpen?: () => void
+  onOpen?: (t: ThreadView) => void
   last?: boolean
   /** The row's project, on the all-projects board alone (see the square below). */
   project?: ProjectCard
@@ -398,7 +398,7 @@ function MobileThreadRow({
         data-mobile-row-list={list}
         {...press}
         onClick={() => {
-          onOpen?.()
+          onOpen?.(t)
           openThread(t.id)
         }}
         // No callout, no text selection: a hold on a row is the actions gesture, not a copy.
@@ -1119,9 +1119,9 @@ export function MobileBoard() {
     openActions: setActionsFor,
     // The triage walk from a thread opened here stays in the Queue list it was opened from (lib/mobileTriage
     // walkWithin); from any other tab it walks the whole Queue, as it did.
-    onOpen: () => {
+    onOpen: (opened: ThreadView) => {
       const view = queueView
-      walkWithin(tab === "queue" && !statusView ? (t) => queueViewOf(t) === view : null)
+      walkWithin(opened.id, tab === "queue" && !statusView ? (t) => queueViewOf(t) === view : null)
     },
   }
   const onProjects = tab === "projects" && !statusView
