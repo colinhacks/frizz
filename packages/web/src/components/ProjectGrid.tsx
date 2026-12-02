@@ -16,18 +16,16 @@
 // databases opened. Answering a list request by opening forty projects is exactly the cost lazy
 // activation exists to avoid. (The server does open them all in the background about a second after
 // boot — server/tenant-prime.ts — but on its own clock, never on a request's.)
-import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode, type RefObject } from "react"
 import { Ellipsis, Loader2, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link } from "react-router"
 import { useSnapshot } from "valtio"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
-import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { hasAllProjects } from "../lib/allProjects.ts"
 import { useIsMobile } from "../lib/mobile.ts"
-import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
+import { useProjectCounts, useProjectsList, useProjectsReorder } from "../lib/projectsQueries.ts"
 import { cellShift, edgeScrollVelocity, moveItem, nearestCell, rowNeighbour, type CellSlot } from "../lib/railReorder.ts"
 import { showToast, store } from "../store.ts"
 import { useAddProject, type AddProject } from "./AddProjectDialog.tsx"
@@ -487,22 +485,8 @@ function fromTileBody(event: { currentTarget: HTMLElement; target: EventTarget }
  * Alt+arrows on a focused tile move it one place (←/→) or one row (↑/↓).
  */
 function useTileReorder(data: readonly ProjectCard[] | undefined, gridRef: RefObject<HTMLDivElement | null>): TileReorder {
-  const queryClient = useQueryClient()
   const [drag, setDrag] = useState<TileDrag | null>(null)
-  const [optimistic, setOptimistic] = useState<readonly ProjectCard[] | null>(null)
-  const write = useMutation({
-    mutationFn: (ids: string[]) => rpc.projectsReorder({ ids }),
-    // Cleared once the refetch has landed, not on success: clearing first draws the old order for the
-    // frame in between, a visible snap-back on every drop (the rail's reason).
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-      setOptimistic(null)
-    },
-    onError: (error) => {
-      setOptimistic(null)
-      showToast(`Could not save the new order: ${error instanceof Error ? error.message : String(error)}`, { duration: 7000 })
-    },
-  })
+  const { optimistic, write } = useProjectsReorder()
   const pinned = (data ?? []).filter((project) => project.builtin !== undefined)
   const movableData = data?.filter((project) => project.builtin === undefined)
   const movable = drag?.list ?? optimistic ?? movableData ?? []
@@ -516,9 +500,7 @@ function useTileReorder(data: readonly ProjectCard[] | undefined, gridRef: RefOb
     })
 
   const commit = (list: readonly ProjectCard[], from: number, to: number) => {
-    const next = moveItem(list, from, to)
-    setOptimistic(next)
-    write.mutate([...pinned.map((project) => project.id), ...next.map((project) => project.id)])
+    write(pinned, moveItem(list, from, to))
   }
 
   const onPointerDown = (event: PointerEvent_<HTMLDivElement>, index: number) => {

@@ -129,3 +129,50 @@ test("holding a phone Projects row and moving reorders the projects, and the pag
     await browser.close()
   }
 })
+
+// A hold whose finger never lifts as far as the page can tell (an app switch, a system gesture) still gives
+// the page back when the page leaves the foreground, or every later touch would stay cancelled: no scroll,
+// no pinch-zoom, until some finger happened to lift.
+test("a held Projects row gives the page back when the window loses the foreground", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const projects = ((await createRpcClient(`${baseUrl}/`).query("projectsList")) as Card[]).filter((p) => !p.builtin)
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 390, height: 640, isMobile: true, hasTouch: true })
+    await page.goto(`${baseUrl}/project/${projects[0]!.slug}`, { waitUntil: "networkidle2" })
+    await page.click('[data-mobile-tab="projects"]')
+    const row = `[data-mobile-project-row="${projects[2]!.slug}"]`
+    await page.waitForSelector(row, { visible: true })
+    const prevented = () => page.evaluate(() => (window as unknown as { prevented: boolean[] }).prevented.splice(0))
+    const swipe = async () => {
+      const finger = await page.touchscreen.touchStart(40, 600)
+      for (let step = 1; step <= 4; step++) await finger.move(40, 600 - step * 15)
+      await finger.end()
+    }
+    const box = (await (await page.$(row))!.boundingBox())!
+    const held = await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
+    await page.waitForSelector("[data-mobile-project-sheet]", { visible: true, timeout: 2_000 })
+    // Picked up, so the sheet (whose scroll lock cancels touches of its own) is gone and the block is the hold's.
+    for (let step = 1; step <= 3; step++) await held.move(box.x + box.width / 2, box.y + box.height / 2 + step * 8)
+    await page.waitForFunction(() => !document.querySelector("[data-mobile-project-sheet]"), { timeout: 3_000 })
+    // Whether the hold's block cancelled each touchmove: a window capture listener added after the block runs
+    // right after it and before anything on the document, such as a closing sheet's own scroll lock.
+    await page.evaluate(() => {
+      const w = window as unknown as { prevented: boolean[] }
+      w.prevented = []
+      window.addEventListener("touchmove", (event) => w.prevented.push(event.defaultPrevented), { capture: true, passive: true })
+    })
+    await swipe()
+    assert.ok((await prevented()).every(Boolean), "while the row is held, another finger's moves are cancelled")
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")))
+    await swipe()
+    const after = await prevented()
+    assert.ok(after.length > 0 && after.every((p) => !p), `once the window loses the foreground, nothing is cancelled: ${JSON.stringify(after)}`)
+    assert.equal(await page.$("[data-mobile-project-held]"), null, "and the row is put back")
+    await held.end()
+  } finally {
+    await browser.close()
+  }
+})

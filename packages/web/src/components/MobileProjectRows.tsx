@@ -1,15 +1,13 @@
 import { Plus } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Link } from "react-router"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { hasAllProjects } from "../lib/allProjects.ts"
 import { CONSOLE_SCOPE, type PhoneScope } from "../lib/phoneScope.ts"
 import { useLongPress, type PressDrag } from "../lib/longPress.ts"
 import { clampToSlots, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
-import { rpc } from "../api/rpc.ts"
-import { showToast } from "../store.ts"
+import { useProjectsReorder } from "../lib/projectsQueries.ts"
 import { prefersReducedMotion } from "../lib/sheet.ts"
 import { HEADER_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
@@ -230,28 +228,14 @@ function useRowReorder(projects: readonly ProjectCard[], onPickUp: () => void): 
   pickUp: (id: string) => PressDrag | null
   offsetFor: (index: number) => RowOffset | null
 } {
-  const queryClient = useQueryClient()
   const listRef = useRef<HTMLUListElement>(null)
   const [drag, setDrag] = useState<RowDrag | null>(null)
-  const [optimistic, setOptimistic] = useState<readonly ProjectCard[] | null>(null)
-  const write = useMutation({
-    mutationFn: (ids: string[]) => rpc.projectsReorder({ ids }),
-    // Cleared once the refetch has landed, not on success: clearing first draws the old order for the frame
-    // in between, a visible snap-back on every drop (the rail's reason).
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-      setOptimistic(null)
-    },
-    onError: (error) => {
-      setOptimistic(null)
-      showToast(`Could not save the new order: ${error instanceof Error ? error.message : String(error)}`, { duration: 7000 })
-    },
-  })
+  const { optimistic, write } = useProjectsReorder()
   const pinned = projects.filter((project) => project.builtin !== undefined)
   const movable = drag?.list ?? optimistic ?? projects.filter((project) => project.builtin === undefined)
   // The drag outlives the render it started in, so it reads the list and the writer from here.
-  const latest = useRef({ pinned, movable, write: write.mutate, onPickUp })
-  latest.current = { pinned, movable, write: write.mutate, onPickUp }
+  const latest = useRef({ pinned, movable, write, onPickUp })
+  latest.current = { pinned, movable, write, onPickUp }
 
   const pickUp = (id: string): PressDrag | null => {
     const { movable: list } = latest.current
@@ -288,9 +272,7 @@ function useRowReorder(projects: readonly ProjectCard[], onPickUp: () => void): 
         // From the lift itself rather than the last frame, which may not have run yet.
         const toIndex = nearestSlot(slots, index, deltaFor(clientY))
         if (toIndex === index) return
-        const next = moveItem(list, index, toIndex)
-        setOptimistic(next)
-        latest.current.write([...latest.current.pinned, ...next].map((project) => project.id))
+        latest.current.write(latest.current.pinned, moveItem(list, index, toIndex))
       },
     }
   }

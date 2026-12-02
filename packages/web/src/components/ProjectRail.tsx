@@ -25,7 +25,7 @@ import {
   touchProjectIcon,
   useProjectIconCopy,
 } from "../lib/projectIconSeen.ts"
-import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
+import { useProjectCounts, useProjectsList, useProjectsReorder } from "../lib/projectsQueries.ts"
 import { iconCornerAlphas, iconFillsTile } from "../lib/projectIconFit.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
@@ -719,14 +719,13 @@ function useRailCounts(currentSlug: string | undefined, projects: readonly Proje
 }
 
 export function ProjectRail() {
-  const queryClient = useQueryClient()
   const { data } = useProjectsList()
   const current = projectSlug()
   /** The dotted square's press, its panel and its folder browser: the grid's and the phone's too. */
   const addProject = useAddProject()
   const [drag, setDrag] = useState<DragState | null>(null)
   /** The order the operator is looking at, which leads the server for the whole round trip. */
-  const [optimistic, setOptimistic] = useState<ProjectCard[] | null>(null)
+  const { optimistic, write: reorder } = useProjectsReorder()
   /** The square last right-clicked, and where: its menu (RailProjectMenu). A new `key` per click reopens it. */
   const [menu, setMenu] = useState<{ project: ProjectCard; x: number; y: number; key: number } | null>(null)
   const openMenu = useCallback((event: MouseEvent_<HTMLAnchorElement>, project: ProjectCard) => {
@@ -737,17 +736,6 @@ export function ProjectRail() {
   // to it (remote-gate.ts), so the rail's menu would offer nothing that works beyond the links.
   const onContextMenu = useMayChangeProjects() ? openMenu : undefined
   const bandRef = useRef<HTMLDivElement>(null)
-  const reorder = useMutation({
-    mutationFn: (ids: string[]) => rpc.projectsReorder({ ids }),
-    // Hold the operator's arrangement on screen until the refetch that CONFIRMS it has landed.
-    // Clearing on success instead would drop back to the previous server order for the frame between
-    // the mutation resolving and the query settling — a visible snap-back on every drop.
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-      setOptimistic(null)
-    },
-    onError: () => setOptimistic(null), // the server order is the truth if we could not write ours
-  })
 
   // Built-in Home stays pinned first; only user projects participate in drag reordering.
   const pinned = (data ?? []).filter((project) => project.builtin !== undefined)
@@ -805,7 +793,6 @@ export function ProjectRail() {
     const anchor = event.currentTarget
     const startY = event.clientY
     const list = movable
-    const pinnedIds = pinned.map((project) => project.id)
     let started = false
     let latest: DragState | null = null
     let frame = 0
@@ -862,8 +849,7 @@ export function ProjectRail() {
       lastDragEndedAt = Date.now()
       const next = moveItem(list, latest.fromIndex, latest.toIndex)
       if (latest.fromIndex === latest.toIndex) return
-      setOptimistic(next)
-      reorder.mutate([...pinnedIds, ...next.map((project) => project.id)])
+      reorder(pinned, next)
     }
 
     window.addEventListener("pointermove", onMove, { passive: false })
@@ -885,8 +871,7 @@ export function ProjectRail() {
     const to = index + (event.key === "ArrowUp" ? -1 : 1)
     if (index < 0 || to < 0 || to >= movable.length) return
     const next = moveItem(movable, index, to)
-    setOptimistic(next)
-    reorder.mutate([...pinned.map((project) => project.id), ...next.map((project) => project.id)])
+    reorder(pinned, next)
     // Focus follows the square, not the slot — otherwise a second press moves whatever landed here.
     requestAnimationFrame(() => {
       bandRef.current?.querySelectorAll<HTMLElement>("a[data-rail-reorderable]")[to]?.focus()
