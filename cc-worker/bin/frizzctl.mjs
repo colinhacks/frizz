@@ -182,10 +182,17 @@ function parseArgs(tool, argv) {
   /** @type {string[]} */
   const bare = []
   let flagsOver = false
+  // The flag whose value runs on over the bare words after it, up to the next flag. Unquoted,
+  // `threads --find renamed flaky` gave "flaky" to the project slot, and `--find` then refused a
+  // project nobody had named (2026-12-02).
+  /** @type {string | null} */
+  let runsOn = null
 
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i]
+    if (!flagsOver && runsOn && !tok.startsWith("--")) { fromFlags[runsOn] = `${fromFlags[runsOn]} ${tok}`; continue }
     if (flagsOver || !tok.startsWith("--")) { bare.push(tok); continue }
+    runsOn = null
     if (tok === "--") { flagsOver = true; continue }
     const eq = tok.indexOf("=")
     const flag = under((eq < 0 ? tok : tok.slice(0, eq)).slice(2).toLowerCase())
@@ -203,7 +210,10 @@ function parseArgs(tool, argv) {
     if (flag === "input") {
       fromJson = { ...fromJson, ...jsonInput(tool, readSource(take(), "--input"), "--input") }
     } else if (flag in props) {
-      if (props[flag].type !== "boolean") fromFlags[flag] = coerce(tool, flag, take())
+      if (props[flag].type !== "boolean") {
+        fromFlags[flag] = coerce(tool, flag, take())
+        if (flag === spec.words) runsOn = flag
+      }
       else if (inline !== undefined) fromFlags[flag] = coerce(tool, flag, inline)
       else if (i + 1 < argv.length && /^(true|false)$/i.test(argv[i + 1])) fromFlags[flag] = coerce(tool, flag, argv[++i])
       else fromFlags[flag] = true

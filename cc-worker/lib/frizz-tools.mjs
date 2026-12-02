@@ -3173,6 +3173,8 @@ async function addPersistentWatch(slug, command, forValue, description) {
  *   then       — further positionals that depend on the first one's value, for the commands that
  *                switch on an `action` (`frizzctl timer cancel tmr_ab12`).
  *   wrap       — the one array argument a bare JSON array, or a single item, is taken to be.
+ *   words      — the one string flag whose value runs on over the bare words after it, up to the next
+ *                flag, so a phrase needs no quotes (`frizzctl threads --find cache thread`).
  *   retired    — the text a retired command prints instead of running: its refusal, and its `--help`.
  *   examples   — real invocations, shown under the command's own help.
  *
@@ -3340,6 +3342,7 @@ const CLI = {
     group: "Other threads",
     summary: "List a project's threads, or find one by name on every project: slug, title and where it sits",
     positional: ["project"],
+    words: "find",
     examples: ["frizzctl threads", "frizzctl threads nub", "frizzctl threads --all --json", "frizzctl threads --find releaser"],
   },
   steer: {
