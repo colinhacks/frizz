@@ -72,6 +72,9 @@ const wantRemote = params.get("remote") === "1"
 // ?activity=1 — the thread already parked UNTIL ACTIVITY (the card's event-snooze), so the ⋯ sheet's Snooze
 // states that park and offers Wake now.
 const wantActivityPark = params.get("activity") === "1"
+// ?until=1 — the thread already snoozed on the CLOCK, an hour out: the snooze rung holds the slot, so the
+// phone bar's verb is Done, not a second Snooze.
+const wantClockPark = params.get("until") === "1"
 // Shells are the DEFAULT shape; ?agents=1 swaps them for sub-agents, and ?watch=1 for a lone watcher.
 // ?watching=1 — A WORKER'S OWN PARK (2026-11-13): a quiet `status: watching` fence on two timers, so the
 // thread already sits in Snoozed and the card's footer states that park instead of offering a Snooze.
@@ -107,6 +110,7 @@ const thread = {
   needsYou: !wantWatching,
   awaitingBackground: true,
   bgSnoozed: wantActivityPark,
+  ...(wantClockPark ? { snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() } : {}),
   ...(wantWatching ? { waitStatus: "watching" } : {}),
   ready: false,
   dependsOn: [],

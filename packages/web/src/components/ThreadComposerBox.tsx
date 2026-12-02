@@ -20,14 +20,12 @@ import { useEagerFollowUp, type EagerFollowUpCallbacks } from "../lib/eagerCompo
 import { backendFollowUps } from "@frizz/shared"
 import { canInterruptAndSend } from "../lib/composerKeyboard.ts"
 import { useIsMobile } from "../lib/mobile.ts"
-import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
-import { PhoneDoneButton, PhoneSnoozeButton } from "./PhoneDoneButton.tsx"
-import { offersRestSnooze } from "./AwaitingBackgroundCard.tsx"
+import { PhoneDoneButton, PhoneSnoozeButton, phoneRestVerb } from "./PhoneDoneButton.tsx"
 import { RecurringPromptControl } from "./RecurringPromptControl.tsx"
 import type { PhoneBarApi } from "./Composer.tsx"
 import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
 import { SendScopeContext } from "../lib/sendScope.tsx"
-import { owesSteps, useStepsAnswer } from "../lib/stepsAnswer.ts"
+import { useStepsAnswer } from "../lib/stepsAnswer.ts"
 import { sendPlaceholder, setSendMode, useSendMode } from "../lib/sendMode.ts"
 import { QueueDismissContext, RestSnoozeInBarContext } from "../lib/threadContexts.ts"
 import { QueuedRunContext } from "../lib/threadContexts.ts"
@@ -202,20 +200,17 @@ function LocalThreadComposerBox({
   // preempted — `runtime === "running"` is exactly "process alive, turn in flight". The backend policy
   // (Claude only; Codex steers, ACP queues) lives in canInterruptAndSend, pinned by its test.
   const canInterrupt = canInterruptAndSend(thread)
-  // THE PHONE BAR — the drawer's composer below the phone breakpoint. Its right-hand verb follows the thread: Done while it rests and can be completed,
-  // Send once there is text, a dimmed ↑ while a turn runs.
+  // THE PHONE BAR — the drawer's composer below the phone breakpoint. Its right-hand verb follows the thread: while it rests, Done or
+  // Snooze (phoneRestVerb), Send once there is text, a dimmed ↑ while a turn runs.
   const isMobile = useIsMobile()
   // NOT on /full at a narrow width: that page keeps the desktop header, so its box is the desktop box
   // too — the Goal rides this rail and nowhere else on desktop chrome, and the phone bar has no rail.
   const phoneBar = phoneChrome ?? isMobile
   const turnRunning = thread?.runtime === "running" || thread?.runtime === "spawning"
-  // NOT WHILE THE THREAD OWES STEPS (owesSteps). The list above is ticked to say "I did this"; a check
-  // beside it would mean "archive the thread", and on a phone the two read as one.
-  const stepsOpen = owesSteps(thread)
-  const canComplete = thread ? threadLifecycleAvailability(thread).archive && !turnRunning && !stepsOpen : false
-  // THE RESTING CARD'S SNOOZE rides the bar beside Done on a phone (PhoneSnoozeButton), in the resting
-  // row only: once the field opens, the bar is a prompt.
-  const canSnooze = canComplete && thread ? offersRestSnooze(thread) : false
+  // The resting row's ONE verb (phoneRestVerb): Done, or the resting card's Snooze where the rest wakes by
+  // itself, never both. The Snooze rides the resting row only: once the field opens, the bar is a prompt.
+  const restVerb = thread ? phoneRestVerb(thread as ThreadView) : null
+  const canSnooze = restVerb === "snooze"
   // …and the card drops its own button while it does (RestSnoozeInBarContext). Not while a `phoneBarOverride`
   // ("Answer N questions", an approval) takes the resting row: the bar draws no Snooze then, so the card's
   // stays. A layout effect, so the card never paints a frame with both. Focusing the field hides the bar's
@@ -237,8 +232,11 @@ function LocalThreadComposerBox({
     // go through its own sheet (PhoneQuestionCards), which this bar never registered a send for.
     const answers = phoneBar ? null : registered?.take() ?? null
     const fenced = phoneBar ? null : scope?.takeFenced() ?? null
-    // On the phone the list keeps its own Send, as the questions keep their sheet.
-    const steps = phoneBar ? null : stepsAnswer.take()
+    // The ticks on the list ride this send on the phone too, and the list's own Send there is this same
+    // send (`scope.reply`, below), so whichever is pressed, the ticks and the words leave as one reply. A
+    // tick report is an ordinary follow-up, so it has none of the race that keeps the questions' answers
+    // on their own sheet (RegisteredAnswerSheet `ReviewFooter`).
+    const steps = stepsAnswer.take()
     const commentsWaiting = (transcriptComments?.comments.length ?? 0) > 0
     if (!text && !answers && !fenced && !steps && !commentsWaiting) return
     // `/login` / `/logout` are frizz-owned account actions for THIS thread's backend — invoked
@@ -327,13 +325,24 @@ function LocalThreadComposerBox({
   // closes over the current draft and staged answers, and is a new function every render.
   const sendRef = useRef(send)
   sendRef.current = send
+  // A send from OUTSIDE the box waits for an upload, as Enter and ↑ inside it do (Composer `canSend`): sent
+  // mid-upload, the words would leave without the path, and the file would land in an emptied box.
+  const uploadingRef = useRef(false)
+  const onUploadingChange = (uploading: boolean) => { uploadingRef.current = uploading }
   const composerHandle = phoneBar ? undefined : scope?.composer
+  const replyHandle = scope?.reply
   useEffect(() => {
-    if (!composerHandle) return
-    const run = () => sendRef.current()
-    composerHandle.set(run)
-    return () => composerHandle.set(null)
-  }, [composerHandle])
+    const run = () => {
+      if (uploadingRef.current) showToast("An attachment is still uploading — send once it lands")
+      else sendRef.current()
+    }
+    composerHandle?.set(run)
+    replyHandle?.set(run)
+    return () => {
+      composerHandle?.set(null)
+      replyHandle?.set(null)
+    }
+  }, [composerHandle, replyHandle])
 
   if (phoneBar) {
     return (
@@ -356,17 +365,17 @@ function LocalThreadComposerBox({
           placeholder={thread?.foreign ? placeholder : turnRunning ? (steerable ? "Steer…" : "Queue…") : "Reply…"}
           busy={controls.busy}
           fileDrop={fileDrop}
+          onUploadingChange={onUploadingChange}
           phone={{
             layout: "bar",
             tools: controls.phoneTools,
-            idlePrimary: canComplete && thread
-              ? (compact) => (
-                  <>
-                    {barSnooze && !compact && <PhoneSnoozeButton thread={thread as ThreadView} />}
-                    <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
-                  </>
-                )
-              : undefined,
+            // `null` in the open box's toolbar on a snoozing rest: the Snooze is the resting row's alone, and
+            // the toolbar falls back to its dimmed send.
+            idlePrimary: restVerb === "done" && thread
+              ? (compact) => <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
+              : barSnooze && thread
+                ? (compact) => (compact ? null : <PhoneSnoozeButton thread={thread as ThreadView} />)
+                : undefined,
             override: phoneBarOverride,
             onLongPressSend: canInterrupt ? () => send(true) : undefined,
           }}
@@ -403,6 +412,7 @@ function LocalThreadComposerBox({
         footer={controls.footer}
         railLead={goal}
         fileDrop={fileDrop}
+        onUploadingChange={onUploadingChange}
         // An external session keeps the ↑: sending there takes the session over, and there is no turn
         // of Frizz's to steer or queue behind until it has.
         send={thread?.foreign ? undefined : { mode, onMode: setSendMode, running: behind, staged, steerable }}

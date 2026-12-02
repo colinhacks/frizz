@@ -82,10 +82,10 @@ export const store = proxy({
   // same entry so App can render its sheet without a board lookup after the operation finishes.
   drawers: [] as {
     id: number
-    kind: "thread" | "doc" | "subagent" | "shell" | "monitor" | "timer" | "markdown"
+    kind: "thread" | "doc" | "subagent" | "shell" | "monitor" | "timer" | "markdown" | "changelog"
     slug: string
     routed?: boolean // URL/deep-link-created thread: visible on first paint, never an invisible animated backdrop
-    subId?: string // subagent/shell: the launch tool_use id (the RPC handle + dedupe key); monitor: its `cmw_…` id; timer: its `tmr_…` id
+    subId?: string // changelog: the release to scroll to, `server@0.15.69` / subagent/shell: the launch tool_use id (the RPC handle + dedupe key); monitor: its `cmw_…` id; timer: its `tmr_…` id
     label?: string // subagent: the dispatch description (header title) / markdown: the basename
     path?: string // markdown: the absolute file path
     subagentType?: string // subagent: the model+effort cell tag
@@ -229,6 +229,9 @@ function stacksOver(below: Drawer, next: Pick<Drawer, "kind" | "slug">): boolean
   // prose the link was read from. It stacks over anything, its own kind included — following a doc's
   // link to a sibling doc and pressing Esc to come back is the whole point of a reader.
   if (next.kind === "markdown") return true
+  // The changelog is opened from wherever the reader is (a toast, the palette, Settings), and is read and
+  // closed again: it stacks over the thread under it rather than closing that thread.
+  if (next.kind === "changelog") return true
   if (next.kind === "subagent" || next.kind === "shell" || next.kind === "monitor" || next.kind === "timer") return (below.kind === "thread" || below.kind === "doc") && below.slug === next.slug
   if (next.kind === "doc") return below.kind === "thread" && below.slug === next.slug
   if (next.kind === "thread") {
@@ -456,6 +459,12 @@ export function pushMarkdownDrawer(path: string): void {
     return
   }
   openOrRaiseDrawer({ kind: "markdown", slug: path, path, label: basename(path) })
+}
+
+// Frizz's own release notes (ChangelogDrawer.tsx). One layer however it is opened; `at` names the release
+// to bring into view (`server@0.15.69`), so a second open from the update toast moves the open layer there.
+export function pushChangelogDrawer(at?: { package: "server" | "shell"; version: string }): void {
+  openOrRaiseDrawer({ kind: "changelog", slug: "changelog", label: "Changelog", subId: at ? `${at.package}@${at.version}` : undefined })
 }
 
 // ── the /full split file viewer ──────────────────────────────────────────────────────────────────

@@ -133,6 +133,31 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     await page.click("[data-steps-send]")
     await page.waitForFunction(() => (window as unknown as { __sent: string[] }).__sent.length > 0, { timeout: 10_000 })
     assert.deepEqual(await sent(), [BOTH_DONE], "one reply, the checklist of both")
+
+    // …AND WHAT IS IN THE BAR GOES WITH IT, whichever Send is pressed (2026-12-02: a phone ticked the step
+    // that asked for a screenshot with the screenshot already attached in the bar, and the card's Send left
+    // it behind). An attachment is a path line in the draft, so a typed line and one attached path stand for
+    // both. The control is the first send above: an empty bar adds nothing under the report.
+    const NOTE = "Here is the screenshot.\n/Users/me/Library/Application Support/Frizz/projects/p/attachments/1-ab/IMG_7647.png"
+    const bar = "textarea"
+    const barText = () => page.$eval(bar, (el) => (el as HTMLTextAreaElement).value)
+    for (const press of ["[data-steps-send]", "[data-phone-send]"]) {
+      await read("rest&drawer=1")
+      await recordSends()
+      await tick()
+      await page.click(bar)
+      await page.keyboard.type("Here is the screenshot.")
+      await page.keyboard.down("Shift")
+      await page.keyboard.press("Enter")
+      await page.keyboard.up("Shift")
+      await page.keyboard.type("/Users/me/Library/Application Support/Frizz/projects/p/attachments/1-ab/IMG_7647.png")
+      await page.waitForSelector(press)
+      await page.click(press)
+      await page.waitForFunction(() => (window as unknown as { __sent: string[] }).__sent.length > 0, { timeout: 10_000 })
+      assert.deepEqual(await sent(), [`${BOTH_DONE}\n\n${NOTE}`], `${press}: one reply, the report with the bar's words and attachment under it`)
+      await page.waitForFunction((sel) => !(document.querySelector(sel) as HTMLTextAreaElement | null)?.value, { timeout: 10_000 }, bar)
+      assert.equal(await barText(), "", `${press}: the bar is empty once it went`)
+    }
     await page.setViewport({ width: 900, height: 1000 })
 
     // SENT, worker mid-turn: the card stays where it was, its box ticked and no longer a control.

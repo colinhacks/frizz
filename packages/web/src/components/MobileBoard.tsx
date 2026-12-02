@@ -24,7 +24,7 @@ import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
-import { phoneTabMemory } from "../lib/phoneTabMemory.ts"
+import { landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { keptProjectCard } from "../lib/projectCardKept.ts"
@@ -42,7 +42,8 @@ import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { canUpdateRestart } from "../api/restart.ts"
+import { canUpdateRestart, isPreparingUpdate } from "../api/restart.ts"
+import { bootViewFraction } from "./BootProgress.tsx"
 import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
@@ -123,12 +124,11 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 type Tab = "queue" | "working" | "pinned" | "projects"
 
 // THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT, AND A RELOAD. A thread's full-screen page replaces the board,
-// and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. Kept
-// per scope, so picking another project in the Projects tab opens that project's Queue, and per history
-// entry, so Back from the board the Projects tab opened comes back on the Projects tab it was picked from.
-// In sessionStorage, so a reload on a thread opened from the Working tab still has Working under it
-// (lib/phoneTabMemory.ts).
-const tabMemory = phoneTabMemory<Tab>(["queue", "working", "pinned", "projects"])
+// and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. An
+// entry opens on the tab it showed, any other board on the last list tab shown, so picking another project
+// in the Projects tab opens it on the list that was open before (changed 2026-12-02; it opened the Queue).
+// In sessionStorage, so a reload keeps both (lib/phoneTabMemory.ts has the rule and every way it is met).
+const tabMemory = phoneTabMemory<Tab>(["queue", "working", "pinned", "projects"], ["queue", "working", "pinned"])
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
@@ -712,6 +712,41 @@ function WorkingSection({ id, label, count, children }: { id: string; label: str
 // Re-measure if the gear's size or stroke moves.
 const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[5px] rounded-full bg-accent"
 
+// THE GEAR WHILE AN UPDATE GETS READY (2026-12-02). Tapping Update in Settings starts a download that runs
+// with the sheet closed, and once the sheet was closed nothing on the board said so: the gear kept its
+// still dot until the restart overlay cut in. Now a thin ring circles the gear and fills with the
+// download, as the desktop button's ring does (RestartFrizzButton.tsx PrepareRing); with no total yet a
+// quarter arc turns instead. It circles the whole gear rather than wearing a ring on the dot, which has no
+// room in the teeth's notch (GEAR_DOT above). 30px across, so its 1.5px pen clears the gear's 19.1px of
+// ink by about 4px a side and stays inside the 44px press.
+const GEAR_RING_RADIUS = 14.25
+const GEAR_RING_CIRCUMFERENCE = 2 * Math.PI * GEAR_RING_RADIUS
+function GearPrepareRing({ fraction }: { fraction: number | undefined }) {
+  const known = typeof fraction === "number"
+  const filled = known ? Math.max(0.02, Math.min(1, fraction)) : 0.25
+  return (
+    <svg
+      aria-hidden="true"
+      data-mobile-update-ring={known ? Math.round(filled * 100) : "indeterminate"}
+      viewBox="0 0 30 30"
+      className={`pointer-events-none absolute inset-0 m-auto size-[30px] -rotate-90 ${known ? "" : "animate-spin motion-reduce:animate-none"}`}
+    >
+      <circle cx="15" cy="15" r={GEAR_RING_RADIUS} fill="none" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.5" />
+      <circle
+        cx="15"
+        cy="15"
+        r={GEAR_RING_RADIUS}
+        fill="none"
+        className="stroke-accent transition-[stroke-dashoffset] duration-[400ms]"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeDasharray={GEAR_RING_CIRCUMFERENCE}
+        strokeDashoffset={GEAR_RING_CIRCUMFERENCE * (1 - filled)}
+      />
+    </svg>
+  )
+}
+
 // THE HEADER'S MEASURE (lib/phoneHeader.ts): the header's row is drawn at HEADER_ROW_PX, the list pads its
 // top by UNDER_HEADER, and a Working section's header sticks at it, so the three cannot drift apart
 // (mobileStickySections.e2e.test.ts checks the painted edges agree).
@@ -766,6 +801,8 @@ export function MobileBoard() {
   // gear opens: the gear is the phone's only sign of an update (updateNews has the rule and its history).
   const supervisor = useSupervisorStatus().data ?? null
   const updateBadge = updateNews({ update: canUpdateRestart(supervisor), version: supervisor?.version, updateVersion: supervisor?.updateVersion }) !== "none"
+  // An update downloading ahead of its restart, from this tab or another: the gear wears its ring.
+  const preparing = isPreparingUpdate(supervisor) ? supervisor?.progress : undefined
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
@@ -781,9 +818,9 @@ export function MobileBoard() {
   // phone asks for them, and the first Codex read can start a server.
   const queryClient = useQueryClient()
   useEffect(() => prefetchUsage(queryClient), [queryClient])
-  const { key: entryKey } = useLocation()
-  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, scope) ?? "queue")
-  useEffect(() => tabMemory.remember(entryKey, scope, tab), [scope, tab, entryKey])
+  const { key: entryKey, state: entryState } = useLocation()
+  const [tab, setTabState] = useState<Tab>(() => tabMemory.initial(entryKey, landsOnAsks(entryState) ? "queue" : null) ?? "queue")
+  useEffect(() => tabMemory.remember(entryKey, tab), [tab, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
@@ -1030,13 +1067,15 @@ export function MobileBoard() {
             )}
           </div>
           <button
-            aria-label={updateBadge ? "Settings, update available" : "Settings"}
+            aria-label={preparing ? `Settings, ${preparing.title}` : updateBadge ? "Settings, update available" : "Settings"}
             data-mobile-settings
             onClick={() => (store.showSettings = true)}
             className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${HEADER_HIT_Y} before:right-[-2px]`}
           >
             <SettingsIcon size={21} strokeWidth={1.9} />
-            {updateBadge ? (
+            {preparing ? (
+              <GearPrepareRing fraction={bootViewFraction(preparing)} />
+            ) : updateBadge ? (
               <span data-mobile-update-notification aria-hidden className={GEAR_DOT} />
             ) : null}
           </button>
@@ -1072,7 +1111,7 @@ export function MobileBoard() {
             icons this device kept (lib/projectIconSeen.ts). */}
         {projectsShown.current ? (
           <div className={onProjects ? "contents" : "hidden"}>
-            <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab("queue")} />
+            <ProjectsTab registry={registry} counts={projectCounts.data} current={scope ?? undefined} onPickCurrent={() => selectTab(tabMemory.lastList() ?? "queue")} />
           </div>
         ) : null}
         {onProjects ? null : statusView && !allDone ? (
@@ -1201,8 +1240,8 @@ export function MobileBoard() {
 
 /**
  * The Projects tab: the Projects page's rows (MobileProjectRows), the scope in view checked. A row opens
- * that project's board on its Queue, All projects the Console's; the checked one goes back to this
- * board's Queue rather than reloading it.
+ * that project's board, All projects the Console's, on the list tab open before the Projects tab; the
+ * checked one goes back to that list on this board rather than reloading it.
  */
 function ProjectsTab({ registry, counts, current, onPickCurrent }: {
   registry: UseQueryResult<ProjectCard[]>

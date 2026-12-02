@@ -48,6 +48,7 @@ import { rpc } from "../api/rpc.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { SHELL_WATCHED_NOTE } from "../lib/threadOps.ts"
 import { RestSnoozeInBarContext } from "../lib/threadContexts.ts"
+import { restingCardWins, type RungThread } from "./runtimeStatusRung.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -1267,19 +1268,24 @@ export function AwaitingWaitTable({ thread, divider, hints }: {
 // too (queueOpsCounts): a to-do list the card carries is not counted a second time over the box.
 export { showsRestingCard }
 
-type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence" | "humanTodos">
-
 /** What the resting card's snooze slot holds for this rest: its Snooze (the event-snooze, "until new
  *  activity"), the readout of a park the worker already made (`watching`), or nothing. ONE rule, read by
  *  the card and by the phone's bottom bar, which carries the verb in the card's place (PhoneSnoozeButton):
  *  the bar used to restate the card's conditions, which is how two doors drift. Read off the thread's
- *  `lastFence`, the fence the resting card states; the card's comment on `slot` gives each exclusion. */
+ *  `lastFence`, the fence the resting card states; the card's comment on `slot` gives each exclusion.
+ *
+ *  restingCardWins, not showsRestingCard: the resting card must be the rung that HOLDS the slot, not merely
+ *  one that would draw if nothing outranked it. A thread snoozed on the clock draws the snooze card there
+ *  instead, and the bar offered a second Snooze over it that would swap the wake time for "until activity"
+ *  (colinhacks/frizz#165). The card itself only renders on that rung, so this changes nothing for it. */
+type RestSnoozeThread = RungThread & Pick<ThreadView, "kind" | "state" | "archived" | "waitStatus" | "humanTodos">
+
 export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" | "parked" | null {
   if (!thread) return null
   const hints = thread.lastFence?.kind === "awaiting" ? thread.lastFence.hints : NO_HINTS
   // A rest that names steps, or carries the list an earlier one left owed (carriesOwedSteps), waits on the
   // reader, so it takes no Snooze: parking it would hide what the thread is queued on.
-  if (awaitingSteps(hints).length > 0 || carriesOwedSteps(thread) || !showsRestingCard(thread) || !threadLifecycleAvailability(thread).snooze) return null
+  if (awaitingSteps(hints).length > 0 || carriesOwedSteps(thread) || !restingCardWins(thread, false) || !threadLifecycleAvailability(thread).snooze) return null
   return thread.waitStatus === "watching" ? "parked" : "snooze"
 }
 
@@ -1381,7 +1387,7 @@ function AwaitingParkedReadout() {
   )
 }
 
-export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed, onReplied, onReplyFailed, stepsDone }: {
+export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSnoozeFailed, onReplied, onReplyFailed, stepsDone }: {
   // `id` joins the Pick because the rows OPEN things now: a shell's output drawer and a sub-agent's
   // transcript are both addressed by the parent thread's slug. `lastFence` joined on 2026-08-24: the
   // fence's prose is this card's opening stratum, so the card reads it directly off the thread.
@@ -1393,7 +1399,7 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   //
   // OPTIONAL since 2026-09-04: a fence card in a SUB-AGENT's own transcript has no owning thread, so it
   // has no rows and no verb — but it is still this card, at this heading, with this prose.
-  thread?: Pick<ThreadView, "id" | "sessionId" | "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "subAgents" | "bgShells" | "watches" | "lastFence" | "humanTodos">
+  thread?: RestSnoozeThread & Pick<ThreadView, "id" | "sessionId" | "subAgents" | "bgShells" | "watches">
   /** The fence this card STATES, when it is not the one the board is holding. Defaults to the thread's
    *  own `lastFence` — which is the at-rest case, and the only one until 2026-09-04.
    *
@@ -1406,6 +1412,10 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
    *  any more — the tailer clears `lastFence` on the very user record that bumps it — so the caller that
    *  parsed it out of the message hands it in here instead of a second renderer growing around it. */
   fence?: { body: string; hints: readonly AwaitingHint[] }
+  /** THE HANDOFF A TITLE-ONLY RE-REST STANDS ON (2026-12-02, lib/restatedFences restingCardFence): the body of
+   *  the kept sign-off whose title the resting fence repeats with no words of its own. The card opens on it
+   *  when its own fence has no prose, and that sign-off draws nothing, so one wait is one card. */
+  handoff?: string
   // The QUEUE's optimistic card exit, and queue-only: the drawer and the full-screen page have no card
   // to fade. Their absence no longer decides whether the Snooze RENDERS — see AwaitingSnooze.
   onSnooze?: () => void
@@ -1441,7 +1451,7 @@ export function AwaitingBackgroundCard({ thread, fence, onSnooze, onSnoozeFailed
   // FenceCard now renders THIS card rather than one of its own, so the prose lives here or nowhere.
   // Null for a rest with no awaiting fence (a bare sub-agent rest, a shell-only rest) or a fence with
   // no prose; the divider comes and goes with it.
-  const prose = awaitingProseBlock(stated?.body)
+  const prose = awaitingProseBlock(stated?.body) ?? awaitingProseBlock(handoff)
   const proseHtml = useMarkdownHtml(prose ?? "")
   // Live-ticking, so a shell's "running · 4m" keeps counting while the board sends nothing (a quiet
   // child pushes no delta). One clock read for the whole card rather than one per row.

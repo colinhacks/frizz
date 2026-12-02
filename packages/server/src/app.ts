@@ -6,7 +6,7 @@ import { Readable } from "node:stream"
 import { mountRouter } from "@frizz/rpc/server"
 import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER, type ServerEvent, frizzRoute } from "@frizz/shared"
 import { createRouter } from "./router.ts"
-import { ATTACHMENT_INVALID_JSON, storeAttachment } from "./attachment-intake.ts"
+import { ATTACHMENT_INVALID_JSON, attachmentAnswer, intakeAttachment } from "./attachment-intake.ts"
 import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
 import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, sameOriginVouchHolds, VOUCHED_HEADER } from "./local-origin.ts"
@@ -351,16 +351,18 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // Attachment intake (attachment-intake.ts). The launcher answers a browser's upload itself, so this route
   // serves what the launcher passes on: a caller it would not answer for, a project it could not name, and every
   // upload through a launcher older than that split.
-  app.post(frizzRoute("/attach"), async (c) => {
-    let body: unknown
-    try {
-      body = await c.req.json()
-    } catch {
-      return c.json({ error: ATTACHMENT_INVALID_JSON }, 400)
-    }
-    const result = await storeAttachment(ctx.project.stateDir, body)
-    return result.status === 200 ? c.json({ path: result.path }) : c.json({ error: result.error }, 400)
-  })
+  for (const [path, route] of [["/attach", "whole"], ["/attach/piece", "piece"], ["/attach/commit", "commit"]] as const) {
+    app.post(frizzRoute(path), async (c) => {
+      let body: unknown
+      try {
+        body = await c.req.json()
+      } catch {
+        return c.json({ error: ATTACHMENT_INVALID_JSON }, 400)
+      }
+      const result = await intakeAttachment(ctx.project.stateDir, route, body)
+      return c.json(attachmentAnswer(result), result.status)
+    })
+  }
 
   // Delta SSE — the FALLBACK board transport, for a page whose server has no /ws (api/sse.ts). The /ws
   // board channel carries deltas only and resumes from a board read over HTTP (app-socket.ts); SSE keeps

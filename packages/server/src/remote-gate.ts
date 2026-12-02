@@ -78,6 +78,7 @@ export const REMOTE_ACCESS = {
   runtimeDownloads: "allow",
   runtimeDownloadChips: "allow",
   codexModels: "allow",
+  changelog: "allow",
   acpAgents: "allow",
   quota: (input: { force?: unknown } | undefined) => input?.force ? onThisMachine("Refreshing the quota") : null,
   // Like `quota`: it runs `opencode stats`, which only reads the ledger OpenCode already keeps.
@@ -365,8 +366,8 @@ export function remoteGate(options: RemoteGateOptions): RouterGuard {
  * has, and the health probe. `suffix` is the part after the route prefix, as Hono decoded and routed it.
  */
 const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/events", "/project-icon", "/local-visualization", "/local-image", "/local-file"])
-/** The prompt box's attachment intake, which writes to disk. */
-const FULL_CONTROL_ROUTES: ReadonlySet<string> = new Set(["/attach"])
+/** The prompt box's attachment intake, which writes to disk: a whole file, or one in pieces (attachment-intake.ts). */
+const FULL_CONTROL_ROUTES: ReadonlySet<string> = new Set(["/attach", "/attach/piece", "/attach/commit"])
 
 export function remoteRouteAllowed(suffix: string, access: RelayAccess): boolean {
   return REMOTE_ROUTES.has(suffix) || suffix.startsWith("/rpc/") || (access === "full" && FULL_CONTROL_ROUTES.has(suffix))

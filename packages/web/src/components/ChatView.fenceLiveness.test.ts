@@ -51,7 +51,9 @@ test("a fence the resting card states never reaches the card either", () => {
   const helper = source.match(/export function rendersNothingIn[\s\S]*?\n}/)?.[0]
   assert.ok(helper, "rendersNothingIn must exist")
   assert.match(helper, /restingCardShown = false/, "it takes the resting-card reason")
-  assert.match(helper, /entry\.messageIndex === awaitingCut \|\| restated\.has\(entry\.messageIndex\)\) stated\.add\(entry\.message\)/, "…and marks the last message, and the ones it restates, as stated")
+  // In the same shape as `hidesAwaiting`: the last message only while the resting card draws, and the restated
+  // ones on their own (2026-12-02: with a snooze in the slot, a title-only re-rest folds into the sign-off's card).
+  assert.match(helper, /\(restingCardShown && entry\.messageIndex === awaitingCut\) \|\| restated\.has\(entry\.messageIndex\)\) stated\.add\(entry\.message\)/, "…and marks the last message, and the ones it restates, as stated")
   assert.match(helper, /messageRendersNothing\(message, stale\.has\(message\), stated\.has\(message\)\)/, "…as its own reason, not one more stale member")
   assert.equal(chat.match(/rendersNothingIn\([a-zA-Z]+, awaitingCut, restingShown, heldIdx, restated\)/g)?.length, 2, "every rendersNothingIn call passes it, the held handoff and the restated fences")
 })
@@ -284,7 +286,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // predicate is restSnoozeSlot, which the phone's bottom bar reads too (colinhacks/frizz#162): the card
   // adds only its own exclusion, the fence handed in.
   const slotRule = cardSource.slice(cardSource.indexOf("export function restSnoozeSlot("), cardSource.indexOf("export function offersRestSnooze("))
-  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| carriesOwedSteps\(thread\) \|\| !showsRestingCard\(thread\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
+  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| carriesOwedSteps\(thread\) \|\| !restingCardWins\(thread, false\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
   assert.match(slotRule, /return thread\.waitStatus === "watching" \? "parked" : "snooze"/)
   assert.match(code, /const slot = fence === undefined \? restSnoozeSlot\(thread\) : null/)
   assert.match(code, /const parkedByWorker = slot === "parked"/)

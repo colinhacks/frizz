@@ -9,6 +9,8 @@ import test from "node:test"
 //   nub scripts/adhoc-stack.mjs --port=<port>        (prints the board url and the sandbox HOME)
 //   nub scripts/seed-done-thread.mjs --home=<HOME> --port=<port>
 //   FRIZZ_MOBILE_THREAD_BACK_E2E_URL=http://127.0.0.1:<port>/project/<slug> nub run test <this file>
+// The All projects case reads the same stack's /console, which lists a project once its board has been
+// opened (any RPC to it, or a visit).
 const url = process.env.FRIZZ_MOBILE_THREAD_BACK_E2E_URL
 const recordingDir = process.env.FRIZZ_MOBILE_THREAD_BACK_RECORD_DIR
 
@@ -295,6 +297,55 @@ test("The Done list's ← pops to the Working tab, however the page was reached"
     await page.goto(`${url}/status/archived`, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-mobile-status-back]")
     await back(0, "a cold link")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// ALL PROJECTS (the Console): Back from a thread opened off one of its lists stays Back. It reopened the
+// thread a second later (2026-12-03): the Console's render is the slowest, so Back often landed before
+// the opening `?thread=` had rendered. The router folded the two into one render of the address the page
+// already showed, which applied nothing, and the store kept the thread open; the next store write then
+// pushed its `?thread=` back. Both the browser's Back and the ←, at once and once the thread has drawn.
+// The Console lists every project the server has open, so the stack's board must have been opened once.
+test("On All projects, Back from a thread opened off a list stays on the list", { skip: !url, timeout: 180_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", error => errors.push(String(error)))
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    const consoleUrl = `${new URL(url!).origin}/console`
+    const lists = [["the Queue", consoleUrl], ["the Done list", `${consoleUrl}/status/archived`]] as const
+    const backs = [
+      ["Back", () => page.goBack()],
+      ["the ←", () => page.click("[data-mobile-thread-back]")],
+    ] as const
+    for (const [list, listUrl] of lists) {
+      for (const [how, back] of backs) {
+        for (const settled of [false, true]) {
+          const name = `${how} from a thread off ${list}${settled ? ", once it has drawn" : ", at once"}`
+          await page.goto(listUrl, { waitUntil: "networkidle2" })
+          const row = await page.waitForSelector("[data-mobile-board-list] [data-mobile-thread-row]")
+          const listAddress = await page.evaluate(() => location.pathname)
+          await row!.click()
+          await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
+          if (settled) await new Promise(resolve => setTimeout(resolve, 1_500))
+          await back()
+          // The reopen came a second after Back; three is past it.
+          await new Promise(resolve => setTimeout(resolve, 3_000))
+          const now = await page.evaluate(() => ({
+            path: location.pathname,
+            thread: new URLSearchParams(location.search).get("thread"),
+            open: !!document.querySelector("[data-mobile-thread-back]"),
+            board: !!document.querySelector("[data-mobile-board]"),
+          }))
+          assert.deepEqual(now, { path: listAddress, thread: null, open: false, board: true }, name)
+        }
+      }
+    }
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

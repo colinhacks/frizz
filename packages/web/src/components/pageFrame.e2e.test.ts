@@ -25,7 +25,7 @@ import test from "node:test"
 // The test writes the stack's `notifications` setting and leaves it off.
 const baseUrl = process.env.FRIZZ_PAGE_FRAME_E2E_URL
 
-const OVERLAY = '[role="alertdialog"][aria-label="Updating and restarting Frizz"]'
+const OVERLAY = '[role="alertdialog"][data-restart-overlay]'
 const WAKE = "frizz:supervisor-status-wake"
 const ARMED = "frizz:reload-after-update-restart"
 
