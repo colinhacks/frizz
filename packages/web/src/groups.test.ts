@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activeBandThread, type ThreadView } from "@frizz/shared"
+import { activeBandThread, boardAskThread, type ThreadView } from "@frizz/shared"
 import { needsAction, queued, orderQueue, orderByInteraction, orderRunning, partitionActive, sectionOf, sectionThreads, isSnoozed, sessionIndicatorKind, offersRetry, restIsWorking, workingWithOpenQuestion, titleIsProvisional, displayTitle, lastActiveLabelAt, SPINNING_UP_TITLE, UNTITLED_THREAD_TITLE } from "./groups.ts"
 
 // Minimal ThreadView fixture — the same shape board-delta.test.ts uses, defaulting to a live/active
@@ -1379,4 +1379,33 @@ test("the Done band: the thread marked done most recently is on top; one archive
     done("legacy", undefined, "2026-10-22T09:00:00.000Z"),
   ]
   assert.deepEqual(sectionThreads(rows).inactive.map((t) => t.id), ["marked-just-now", "marked-between", "rested-last", "legacy"])
+})
+
+// A REST ON `steps:` IS AN ASK (2026-12-02). The shape is the board's own, read off a seeded thread that
+// rested on an awaiting fence with one step: the server queues it (needsYou) and lists the step on the
+// to-do list, and until this the client read it as a background wait — the bare-rest mark, and no "need
+// you" badge anywhere counted it.
+test("a rest on steps the human still owes is an ask: the [?] mark, and counted wherever asks are", () => {
+  const steps = thread({
+    kind: "session",
+    needsYou: true,
+    awaitingBackground: true,
+    runtime: "turn-idle",
+    lastFence: { kind: "awaiting", body: "", hints: [{ kind: "title", value: "Approve the sign-in" }, { kind: "step", value: "Open the sign-in page and approve it." }] },
+    humanTodos: [{ id: "a", text: "Open the sign-in page and approve it.", done: false, staged: false }],
+  })
+  assert.equal(needsAction(steps), true)
+  assert.equal(boardAskThread(steps), true)
+  assert.equal(sessionIndicatorKind(steps), "needs-input")
+  // Every step ticked and sent: nothing is owed, so it is no longer an ask.
+  const ticked = thread({ ...steps, humanTodos: [{ id: "a", text: "Open the sign-in page and approve it.", done: true, staged: false }] })
+  assert.equal(needsAction(ticked), false)
+  assert.notEqual(sessionIndicatorKind(ticked), "needs-input")
+  // Mid-turn the worker is still moving: its spinner, and not an ask yet.
+  assert.equal(needsAction(thread({ ...steps, runtime: "running" })), false)
+  assert.equal(sessionIndicatorKind(thread({ ...steps, runtime: "running", awaitingBackground: false })), "working")
+  // The operator's own snooze still outranks it, as it outranks a question.
+  const snoozed = thread({ ...steps, snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() })
+  assert.equal(needsAction(snoozed), false)
+  assert.equal(sessionIndicatorKind(snoozed), "snoozed")
 })

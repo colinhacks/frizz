@@ -317,13 +317,14 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
 const SQUARE = 40
 
 /**
- * The tail of a square's tooltip: `1 running, 2 in the queue`. The two words are the sidebar's own band
- * headings (RUNNING, QUEUE), so the rail names what it counts the way the rows it counts are labelled.
- * The badge draws the queue alone (see RailLink), so this is where the rail still says that a project
- * has work in flight.
+ * The tail of a square's tooltip: `2 need you, 1 running, 5 in the queue`. "Running" and "queue" are the
+ * sidebar's own band headings, so the rail names what it counts the way the rows it counts are labeled,
+ * and "need you" is what the badge counts (see RailLink). The badge draws the asks alone, so this is
+ * where the rail still says that a project has work in flight or rows that ask nothing.
  */
-export function railCountsLabel(queued: number, running: number): string {
+export function railCountsLabel(queued: number, running: number, asks = 0): string {
   const parts: string[] = []
+  if (asks) parts.push(`${asks} need you`)
   if (running) parts.push(`${running} running`)
   if (queued) parts.push(`${queued} in the queue`)
   return parts.join(", ")
@@ -333,26 +334,26 @@ export function railCountsLabel(queued: number, running: number): string {
  * A project square's tooltip, `zod — 1 running, 2 in the queue`: the rail's, and the home screen's tile
  * (ProjectGrid), so the two say a project's state in one sentence.
  */
-export function projectSquareLabel(project: ProjectCard, queued: number, running: number): string {
-  const inPlay = railCountsLabel(queued, running)
+export function projectSquareLabel(project: ProjectCard, queued: number, running: number, asks = 0): string {
+  const inPlay = railCountsLabel(queued, running, asks)
   return project.stale ? `${project.name} — directory is missing` : inPlay ? `${project.name} — ${inPlay}` : project.name
 }
 
 /**
- * A queue count on the rail's bottom-right corner of a project's square: CountBadge at the rail's size.
+ * The asks on the rail's bottom-right corner of a project's square: CountBadge at the rail's size.
  *
  * The cut-out is a WHOLE 1px. It was `border-[1.5px]`, and Chrome floors a fractional border to whole
  * CSS pixels at every scale (computed `1px` at dsf 1, 2 and 3, 2026-09-24), so the face painted 14px
  * where the numbers said 13. 1px is what Chrome was already drawing, so nothing moved there; it makes
  * every browser draw the same.
  */
-function QueueBadge({ count, className }: { count: number; className: string }) {
+function AsksBadge({ count, className }: { count: number; className: string }) {
   return (
     <CountBadge
       count={count}
       size="rail"
-      label={`${count} in the queue`}
-      data-rail-queue-count={count}
+      label={`${count} need you`}
+      data-rail-asks-count={count}
       className={`pointer-events-none absolute border border-bg ${className}`}
     />
   )
@@ -364,7 +365,7 @@ function QueueBadge({ count, className }: { count: number; className: string }) 
  * was a desktop's only way there, so from a board the Console was the house and then the tile.
  *
  * It wears a square's furniture and a square's rules, so it reads as one of them: the pill on the
- * Console, the 75% rest, the lift on hover, and the queue badge, here the sum of the squares' badges
+ * Console, the 75% rest, the lift on hover, and the asks badge, here the sum of the squares' badges
  * below it, with the running count in the tooltip. It is not a project, so it takes no ⌘ chord, no
  * menu and no drag, and it is drawn only while there are two open projects for it to gather
  * (lib/allProjects.ts).
@@ -376,11 +377,13 @@ function RailAllProjects({ projects, counts, current }: {
 }) {
   let queued = 0
   let running = 0
+  let asks = 0
   for (const c of Object.values(counts)) {
     queued += c.queued
     running += c.running
+    asks += c.asks
   }
-  const split = railCountsLabel(queued, running)
+  const split = railCountsLabel(queued, running, asks)
   return (
     <Tooltip side="right" label={split ? `${CONSOLE_LABEL} — ${split}` : CONSOLE_LABEL}>
       <Link
@@ -404,7 +407,7 @@ function RailAllProjects({ projects, counts, current }: {
         >
           <AllProjectsFolder projects={projects} counts={counts} size={SQUARE} />
         </span>
-        {queued ? <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" /> : null}
+        {asks ? <AsksBadge count={asks} className="-bottom-[5px] right-[3px]" /> : null}
       </Link>
     </Tooltip>
   )
@@ -445,6 +448,7 @@ export function RailLink({
 }) {
   const held = !pinned && drag?.fromIndex === index
   const queued = counts?.queued ?? 0
+  const asks = counts?.asks ?? 0
   // The held square follows the pointer; everything between its old slot and its new one slides one
   // step to open the gap. `shiftFor` owns which is which — see lib/railReorder.ts. A pinned square
   // never moves.
@@ -461,7 +465,7 @@ export function RailLink({
     <Tooltip
       side="right"
       disabled={drag !== null}
-      label={projectSquareLabel(project, queued, counts?.running ?? 0)}
+      label={projectSquareLabel(project, queued, counts?.running ?? 0, asks)}
       shortcut={hint}
     >
       <Link
@@ -514,12 +518,16 @@ export function RailLink({
         >
           <ProjectSquare project={project} size={SQUARE} />
         </span>
-        {queued ? (
-          // THE QUEUE BADGE — how many threads in this project are waiting on the human, and nothing
-          // else. From 2026-09-24 the number was the queue PLUS the threads in flight, with a spinner
-          // lapping the badge while any were (issue #41); the maintainer took both back out on
-          // 2026-10-11 ("showing just the number of threads in the queue is probably more useful for
-          // what the average person needs"). Work in flight is named in the square's tooltip instead.
+        {asks ? (
+          // THE ASKS BADGE — how many threads in this project need the human: a question to answer or
+          // steps only they can perform (shared boardAskThread), and nothing else. From 2026-09-24 the
+          // number was the queue PLUS the threads in flight, with a spinner lapping the badge while any
+          // were (issue #41); the maintainer took both back out on 2026-10-11 ("showing just the number
+          // of threads in the queue is probably more useful for what the average person needs"). Then
+          // from 2026-12-02 the asks alone, the number the phone's Projects list has always drawn: with
+          // 22 projects every square wore an accent badge, so the accent no longer said where to go,
+          // and the same project read 28 here and 10 on the phone. Rows that ask nothing, and work in
+          // flight, are named in the square's tooltip instead.
           //
           // THE PLACEMENT is Discord's: on the square's bottom-right corner, overlapping it, with a cut-out
           // border in the rail's own colour so it reads as sitting ON the square rather than beside it.
@@ -529,7 +537,7 @@ export function RailLink({
           // centred in it), so `right-[3px]` puts the badge 5px past the square's right edge and
           // `-bottom-[5px]` 5px past its bottom — into the 8px gap, clear of the next square, and
           // inside the band's bottom padding for the last one.
-          <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" />
+          <AsksBadge count={asks} className="-bottom-[5px] right-[3px]" />
         ) : null}
       </Link>
     </Tooltip>
@@ -920,7 +928,7 @@ export function ProjectRail() {
         data-scroll-view="one"
         ref={bandRef}
         data-overflowing={overflowing || undefined}
-        // `pb-1.5` absorbs the last square's queue badge (5px below its square): without it the badge
+        // `pb-1.5` absorbs the last square's asks badge (5px below its square): without it the badge
         // extends the scroll height, which the bottom fade reads as "there is more" and dims the square.
         // The band starts 10px under the hairline and clips there, so the strip between the two is the
         // house's to hit, not a square's (lib/railControls.ts RAIL_HIT_HEAD).

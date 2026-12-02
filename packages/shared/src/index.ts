@@ -5092,7 +5092,19 @@ export function hasLiveOps(t: ThreadView): boolean {
   if (watchingRest(t)) return false
   if (hasLiveSubAgents(t)) return true
   if (t.waitStatus === "working" && t.runtime === "turn-idle") return true
-  return t.awaitingBackground === true && !parkedOnArmedTimerAlone(t)
+  return t.awaitingBackground === true && !parkedOnArmedTimerAlone(t) && !parkedOnHumanStepsAlone(t)
+}
+
+// STEPS THE HUMAN OWES ARE NOT LIVE WORK EITHER. The server sets `awaitingBackground` for a rest on
+// `steps:` (board.ts hasDeclaredWait → hasHumanSteps) so the resting card can draw the to-do list, and
+// read as live ops that flag kept the operator's own snooze from parking the row: deriveNeedsYou dequeued
+// it while the client still drew it in the Queue. Since 2026-12-02 such a rest is an ask (needsAction),
+// so the same gap would also have counted a snoozed one among the asks. Only when nothing else is out:
+// a running shell, an armed watch or a live sub-agent alongside the steps is still live work.
+export function parkedOnHumanStepsAlone(t: ThreadView): boolean {
+  if (t.awaitingBackground !== true || !owesHumanSteps(t)) return false
+  if (hasLiveSubAgents(t) || (t.bgShells ?? []).some((s) => s.state === "running")) return false
+  return !(t.watches ?? []).some((w) => w.state === "armed")
 }
 
 /** At rest on a wait its worker called `watching`, which the server honoured — so the thread is
@@ -5399,6 +5411,15 @@ export function hasStandingQuestion(t: { readonly questions?: readonly { readonl
   return (t.questions ?? []).some((q) => q.standing !== false)
 }
 
+/**
+ * Whether the thread's to-do list for the human has a step not yet ticked. The server builds `humanTodos`
+ * from the newest `steps:` and the ticks the human sent (board.ts humanTodoView), and an archived thread
+ * carries none, so this is the board's own reading of "an act is still owed".
+ */
+export function owesHumanSteps(t: { readonly humanTodos?: readonly { readonly done: boolean }[] }): boolean {
+  return (t.humanTodos ?? []).some((todo) => !todo.done)
+}
+
 // Moved here from web/src/groups.ts (which re-exports it) on 2026-09-30 so the SERVER can count a
 // project's asks for the phone's projects list with the rule the phone board's tab badges use.
 // A thread "needs action" when it is genuinely waiting on the human — and ONLY once the agent has
@@ -5447,6 +5468,12 @@ export function needsAction(t: ThreadView): boolean {
   // STANDING ones only (hasStandingQuestion): a question the worker has rested past since is still
   // open, but it is not what queues the thread, so it is not what makes the row an ask.
   if (hasStandingQuestion(t) && t.runtime !== "running" && t.runtime !== "spawning") return true
+  // STEPS THE HUMAN OWES (an `awaiting` fence's `steps:`, kept on the thread's to-do list as `humanTodos`)
+  // are as much an ask as a question: the thread cannot move until the human performs them, and the server
+  // already queues it for them (deriveNeedsYou). Until 2026-12-02 this predicate left them out, so a
+  // sign-in only the human could approve wore the bare-rest mark and no "need you" badge counted it.
+  // Same rest-gate as the questions above.
+  if (owesHumanSteps(t) && t.runtime !== "running" && t.runtime !== "spawning") return true
   // CRASH / STALL net (replaces the old `unread`-gated clause — `unread` no longer drives anything).
   // A thread whose status still claims WORK IN FLIGHT (active or planning) but whose backing agent
   // PROCESS is gone — `exited` (session row present, worker process dead) or `none` (registry lost the row)
@@ -8554,12 +8581,11 @@ export type ProjectCard = z.infer<typeof ProjectCard>
 /**
  * One project's rail counts: its queue (`queuedThread`) and its Active band (`activeBandThread`).
  *
- * The rail's badge draws `queued` alone; `running` is named in the square's tooltip and on the phone's
- * projects list. A project absent from the map has no board open on this server — no badge, not a zero.
- *
- * `asks` is the phone's number, not the rail's: the threads waiting on a human ANSWER (`boardAskThread`,
- * the rule the phone's Pinned and Projects tab badges count with), a subset of `queued` that leaves out
- * rested handoffs. The phone's projects list draws it in the accent; the desktop rail does not read it.
+ * `asks` is the badge, on the desktop rail and the phone's projects list alike: the threads waiting on a
+ * human answer or act (`boardAskThread`, the rule the phone's Pinned and Projects tab badges count with),
+ * a subset of `queued` that leaves out rested handoffs. Until 2026-12-02 the rail's badge drew `queued`
+ * instead, so one project read two numbers on two devices. `queued` and `running` are named in the
+ * square's tooltip. A project absent from the map has no board open on this server — no badge, not a zero.
  */
 export const ProjectRailCounts = z.object({
   queued: z.number().int().nonnegative(),
