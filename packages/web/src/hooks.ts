@@ -7,6 +7,7 @@ import { boardThreadsNow, store, threadBySlug, threadSnapshotBySlug } from "./st
 import { queued } from "./groups.ts"
 import { partitionBoard } from "./lib/boardPartition.ts"
 import { childThreadsOf } from "./lib/childThreads.ts"
+import { carriesOwedSteps, showsRestingCard } from "./lib/awaitingPresentation.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
 import { mergeOptimistic, preserveMessageIdentity, isTranscriptStale, newestRenderedAt } from "./lib/transcript-sync.ts"
@@ -184,6 +185,15 @@ export function useThreadSnapshot(slug: string | null | undefined): ThreadView |
  *  not on every delta to a running thread. */
 export function useThreadHumanTodos(slug: string | null | undefined): ThreadView["humanTodos"] {
   return useSyncExternalStore(onStoreChange, () => threadSnapshotBySlug(slug)?.humanTodos)
+}
+
+/** Does the thread's resting card carry its owed to-do list (lib/awaitingPresentation carriesOwedSteps)?
+ *  Read as one boolean, for the same reason as the list above: an earlier steps card asks it. */
+export function useRestingCardCarriesSteps(slug: string | null | undefined): boolean {
+  return useSyncExternalStore(onStoreChange, () => {
+    const thread = threadSnapshotBySlug(slug)
+    return thread !== undefined && showsRestingCard(thread) && carriesOwedSteps(thread)
+  })
 }
 
 // True once the /ws multiplex is the transcript source (server pushes into the cache). Components read
