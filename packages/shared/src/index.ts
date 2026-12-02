@@ -98,6 +98,33 @@ export const CodexModel = z.object({
 })
 export type CodexModel = z.infer<typeof CodexModel>
 
+// The repository Frizz's release notes are published in: what the server reads them from, and what a bare
+// `#123` in them links to on the board. Fixed, so no caller of the `changelog` query can name another.
+export const CHANGELOG_REPO = "colinhacks/frizz"
+
+// One published release of Frizz, read from the project's GitHub releases (server/src/changelog.ts).
+// `package` says which of the two npm packages it is: the server, which the Update button installs, or
+// the `npx frizz` command, which only a restart from the terminal replaces. `body` is the release notes
+// as published, Markdown; `summary` is their opening paragraph, when they open with one.
+export const ChangelogEntry = z.object({
+  package: z.enum(["server", "shell"]),
+  version: z.string(),
+  publishedAt: z.string(),
+  url: z.string(),
+  body: z.string(),
+  summary: z.string().optional(),
+})
+export type ChangelogEntry = z.infer<typeof ChangelogEntry>
+
+// Newest first. `fetchedAt` is when GitHub last answered (epoch ms), absent before it ever has; `error`
+// says why the latest look failed, beside whatever the cache still holds.
+export const ChangelogResult = z.object({
+  entries: z.array(ChangelogEntry),
+  fetchedAt: z.number().optional(),
+  error: z.string().optional(),
+})
+export type ChangelogResult = z.infer<typeof ChangelogResult>
+
 // One selectable Claude Code model, as the pinned Claude runtime RESOLVES it (the claudeModels RPC).
 // `alias` is the `claude --model` word Frizz dispatches with and keys every preference on ("opus");
 // `label` is the resolved edition the operator should read in the picker ("Opus 5.5"), derived from

@@ -78,6 +78,7 @@ export const REMOTE_ACCESS = {
   runtimeDownloads: "allow",
   runtimeDownloadChips: "allow",
   codexModels: "allow",
+  changelog: "allow",
   acpAgents: "allow",
   quota: (input: { force?: unknown } | undefined) => input?.force ? onThisMachine("Refreshing the quota") : null,
   // Like `quota`: it runs `opencode stats`, which only reads the ledger OpenCode already keeps.

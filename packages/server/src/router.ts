@@ -86,6 +86,7 @@ import {
   TranscriptPage,
   TranscriptEarlierInput,
   ClaudeModel,
+  ChangelogResult,
   CodexModel,
   ProviderQuota,
   OpencodeUsage,
@@ -258,6 +259,7 @@ import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
 import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
+import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { deliverableInputText } from "./backend/claude-agent-sdk-protocol.ts"
 import { claudeModelStanding, claudeModelUpgradeBlock, claudeModelUpgradeDue, claudeModelUpgradeRefusal, claudeUpgradeCandidate, SERVER_STARTED_AT_MS } from "./backend/claude-model-upgrade.ts"
@@ -5850,6 +5852,20 @@ export function createRouter(ctx: AppContext) {
     codexModels: query({
       output: z.array(CodexModel),
       handler: async () => readCodexModels(undefined, ctx.codexVersion),
+    }),
+
+    // Frizz's release notes, from its GitHub releases (changelog.ts). Machine-wide: every project's router
+    // answers from the one cache. `want` is a server version the caller needs (the update on offer, the
+    // release the update toast opens), so its notes do not wait out the hour the cache is fresh for; the
+    // reader throttles it, and nothing here skips that. `bodies: false` leaves the notes out and keeps the
+    // summaries: the update popover quotes two lines, and the full history is hundreds of KB.
+    changelog: query({
+      input: z.object({ want: z.string().max(64).optional(), bodies: z.boolean().optional() }).optional(),
+      output: ChangelogResult,
+      handler: async ({ input }) => {
+        const result = await sharedChangelogReader().read({ want: input?.want })
+        return input?.bodies === false ? { ...result, entries: result.entries.map((entry) => ({ ...entry, body: "" })) } : result
+      },
     }),
 
     // The Claude aliases with the EDITION the pinned runtime resolves each to ("Opus 5.5"), asked of the
