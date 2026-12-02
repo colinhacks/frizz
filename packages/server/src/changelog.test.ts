@@ -114,6 +114,24 @@ describe("createChangelogReader", () => {
     const result = await reader.read()
     assert.equal(result.entries.length, 1)
     assert.match(result.error ?? "", /Couldn't reach GitHub: fetch failed/)
+    // The throttled reads that follow answer from the same cache, and still say why.
+    clock += 60_000
+    assert.match((await reader.read()).error ?? "", /Couldn't reach GitHub/)
+    // Until a look succeeds.
+    up = true
+    clock += 5 * 60_000
+    assert.equal((await reader.read()).error, undefined)
+  })
+
+  test("a first fetch that fails says why on every read, with nothing cached", async () => {
+    let clock = 0
+    const request = (async () => { throw new TypeError("fetch failed") }) as typeof fetch
+    const reader = createChangelogReader({ request, cachePath: cachePath(), token: async () => undefined, now: () => clock })
+    assert.match((await reader.read()).error ?? "", /fetch failed/)
+    clock = 60_000
+    const again = await reader.read()
+    assert.equal(again.entries.length, 0)
+    assert.match(again.error ?? "", /fetch failed/)
   })
 
   test("sends a token when one is held", async () => {

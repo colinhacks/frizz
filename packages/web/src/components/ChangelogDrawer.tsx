@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRight } from "lucide-react"
 import { CHANGELOG_REPO, type ChangelogEntry } from "@frizz/shared"
@@ -64,7 +64,9 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
   }, [queryClient, wanted.data])
   const changelog = listed
   const status = useSupervisorStatus().data
-  const entries = changelog.data?.entries ?? []
+  // The by-name look's answer first: it reaches the list's cache only in an effect, and the page must not
+  // read the older list in between and decide the release is missing.
+  const entries = (wanted.data ?? changelog.data)?.entries ?? []
   const entry = nav.release ? entries.find((candidate) => entryKey(candidate) === nav.release) : undefined
   const scroller = useRef<HTMLDivElement>(null)
   // A release's page opens at its top, and the list keeps its place across one: back lands where the reader
@@ -77,8 +79,21 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
     el.scrollTop = nav.release ? 0 : listTop.current
   }, [nav.release, nav.product])
 
+  // A release asked for by name that the changelog does not have, once the server has looked: its notes are
+  // not published yet. That is the common case for the update toast's "What's new", since the notes follow
+  // npm serving the version, which is also what offers the update. So the sheet goes back to the list and
+  // says so there, rather than holding the reader on an empty page.
+  const [unpublished, setUnpublished] = useState<string | null>(null)
+  const asking = missing !== undefined && wanted.isFetching
+  useEffect(() => {
+    if (!nav.release || entry || !listed.data || asking || (missing !== undefined && !wanted.isFetched)) return
+    setUnpublished(nav.release)
+    nav.back()
+  }, [nav, entry, listed.data, asking, missing, wanted.isFetched])
+
   const open = (key: string) => {
     if (!nav.release) listTop.current = scroller.current?.scrollTop ?? 0
+    setUnpublished(null)
     nav.open(key)
   }
   const switchProduct = (product: Product) => {
@@ -97,9 +112,10 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
       ) : entries.length === 0 ? (
         <Notice>{changelog.data?.error ?? "No releases yet."}</Notice>
       ) : nav.release ? (
-        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <Notice>This release isn’t in the changelog yet.</Notice>
+        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <Notice>Loading…</Notice>
       ) : (
         <div className="px-5 pb-5 pt-3 phone:px-4">
+          {unpublished ? <p data-changelog-unpublished className="mb-3 text-[13px] text-muted">{`The notes for ${releaseTitle(unpublished)} aren’t published yet.`}</p> : null}
           <SegmentedControl label="Package" value={nav.product} options={PRODUCT_OPTIONS} onChange={switchProduct} size="auto" className="w-full" />
           <ul data-changelog-list className="mt-2">
             {entries.filter((candidate) => candidate.package === nav.product).map((candidate) => (

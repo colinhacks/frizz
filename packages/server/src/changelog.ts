@@ -138,12 +138,16 @@ export function createChangelogReader(deps: ChangelogDeps = {}) {
   const cachePath = () => deps.cachePath ?? join(frizzRoots().cache, "changelog.json")
   let memo: CacheFile | undefined
   let inflight: Promise<ChangelogResult> | undefined
+  // Why the last look failed, kept until a look succeeds. Every answer carries it, the throttled ones that
+  // follow a failure included: they serve the same cache the failure left, and without it a sheet reopened
+  // within five minutes read "No releases yet." after a first fetch that never landed. Not written to disk.
+  let lastError: string | undefined
 
   const load = (): CacheFile => (memo ??= readCache(cachePath()))
-  const answer = (cache: CacheFile, error?: string): ChangelogResult => ({
+  const answer = (cache: CacheFile): ChangelogResult => ({
     entries: cache.entries,
     ...(cache.fetchedAt !== undefined ? { fetchedAt: cache.fetchedAt } : {}),
-    ...(error ? { error } : {}),
+    ...(lastError ? { error: lastError } : {}),
   })
 
   const get = async (url: string, headers: Record<string, string>): Promise<Response> => {
@@ -174,6 +178,7 @@ export function createChangelogReader(deps: ChangelogDeps = {}) {
       let response = await get(url, first && cache.etag ? { ...headers, "if-none-match": cache.etag } : headers)
       if (response.status === 304) {
         memo = { ...cache, fetchedAt: asked, askedAt: asked }
+        lastError = undefined
         writeCache(cachePath(), memo)
         return answer(memo)
       }
@@ -192,12 +197,14 @@ export function createChangelogReader(deps: ChangelogDeps = {}) {
         response = await get(url, headers)
       }
       memo = { ...(etag ? { etag } : {}), fetchedAt: asked, askedAt: asked, entries: mergeEntries(cache.entries, fresh) }
+      lastError = undefined
       writeCache(cachePath(), memo)
       return answer(memo)
     } catch (error) {
       memo = { ...cache, askedAt: asked }
       const reason = error instanceof Error && error.name === "AbortError" ? "GitHub did not answer in time" : error instanceof Error ? error.message : String(error)
-      return answer(memo, `Couldn't reach GitHub: ${reason}`)
+      lastError = `Couldn't reach GitHub: ${reason}`
+      return answer(memo)
     }
   }
 
