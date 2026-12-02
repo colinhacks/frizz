@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { BoardSnapshot, CodexModel, DispatchPreferences, SetDispatchPreferenceInput } from "@frizz/shared"
 import { DispatchForm, NewThreadDialog } from "./components/NewThreadModal.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
+import { SheetPresence } from "./lib/sheetMotion.tsx"
 import { useKeyboardPanGuard } from "./lib/touchPanGuard.ts"
 import { store } from "./store.ts"
 import "./styles.css"
@@ -23,8 +24,20 @@ const writes: SetDispatchPreferenceInput[] = []
 // The project settings the model picker's gear edits (AgentSettingsPopover). Every settingsSet the
 // panel makes is recorded, in order, so a test can prove a pick writes once and writes the whole
 // object — and `?settingsDelay=N` holds each write for N ms, which is how the dispatch gate is driven.
-let settings: Record<string, unknown> = { permissionMode: "bypassPermissions", notifications: true, autoCompactWindow: 500000, promptCacheTtl: "auto" }
+// `?permission=auto` starts the project in Auto instead (the phone page's PhonePermissionNote).
+let settings: Record<string, unknown> = { permissionMode: params().get("permission") === "auto" ? "auto" : "bypassPermissions", notifications: true, autoCompactWindow: 500000, promptCacheTtl: "auto" }
 const settingsWrites: Record<string, unknown>[] = []
+function params() {
+  return new URL(window.location.href).searchParams
+}
+// THE PHONE PAGE'S PERMISSION LINE (phoneNewThreadFacts.e2e.test.ts). `?github` puts the
+// project in a GitHub repo, so the tool row carries its "Issue or PR" chip. `?project=<name>` names the project,
+// with its square, in the page's header; `?project=long` names it something that has to truncate.
+const projectParam = params().get("project")
+const projectName = projectParam === "long" ? "a-project-with-a-name-long-enough-to-truncate" : projectParam
+const fixtureProject = projectName
+  ? { id: "id-fixture", slug: "fixture", name: projectName, path: "/fixture/dispatch-composer", lastOpenedAt: "2026-11-30T00:00:00.000Z", stale: false, iconStatus: "none" }
+  : undefined
 const settingsDelay = Number(new URL(window.location.href).searchParams.get("settingsDelay") ?? 0)
 const outcome = new URL(window.location.href).searchParams.get("outcome") === "failure" ? "failure" : "success"
 
@@ -55,6 +68,8 @@ window.fetch = async (input, init) => {
     return json(preferences)
   }
   if (url.pathname === "/_frizz/rpc/settingsGet") return json(settings)
+  if (url.pathname === "/_frizz/rpc/githubStatus") return json({ inRepo: params().has("github"), authed: true })
+  if (url.pathname === "/_frizz/rpc/projectsList") return json(fixtureProject ? [fixtureProject] : [])
   if (url.pathname === "/_frizz/rpc/settingsSet") {
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
     if (settingsDelay > 0) await new Promise((resolve) => window.setTimeout(resolve, settingsDelay))
@@ -64,7 +79,9 @@ window.fetch = async (input, init) => {
   }
   // An attachment the phone page's tray picks (phoneAttachTray.e2e.test.ts): stored nowhere, answered after
   // 400ms so "Uploading…" can be seen, and named back as the path the chip shows.
-  if (url.pathname === "/_frizz/attach") {
+  // A large file goes up in pieces (lib/attachmentUpload.ts): each piece is taken, and the commit names the file.
+  if (url.pathname === "/_frizz/attach/piece") return new Response(JSON.stringify({ piece: 0 }), { headers: { "content-type": "application/json" } })
+  if (url.pathname === "/_frizz/attach" || url.pathname === "/_frizz/attach/commit") {
     const { name } = JSON.parse(String(init?.body ?? "{}")) as { name?: string }
     await new Promise((resolve) => window.setTimeout(resolve, 400))
     return new Response(JSON.stringify({ path: `/tmp/frizz-att/${name ?? "file"}` }), { headers: { "content-type": "application/json" } })
@@ -84,7 +101,7 @@ function json(result: unknown): Response {
   return new Response(JSON.stringify({ result }), { headers: { "content-type": "application/json", "x-frizz-boot": "fixture" } })
 }
 
-store.board = { projectDir: "/fixture/dispatch-composer" } as BoardSnapshot
+store.board = { projectDir: "/fixture/dispatch-composer", ...(fixtureProject ? { projectSlug: fixtureProject.slug, projectLabel: fixtureProject.name } : {}) } as BoardSnapshot
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
 
@@ -123,7 +140,8 @@ function PhonePage() {
           </section>
         </>
       )}
-      {open && <NewThreadDialog onClose={() => setOpen(false)} />}
+      {/* Held while it leaves, as App.tsx holds it: a phone's page slides away before it unmounts. */}
+      <SheetPresence>{open && <NewThreadDialog onClose={() => setOpen(false)} />}</SheetPresence>
     </main>
   )
 }

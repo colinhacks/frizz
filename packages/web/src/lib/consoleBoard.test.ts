@@ -4,8 +4,8 @@ import type { ThreadView } from "@frizz/shared"
 import { consoleCardOrder, consoleDone, consolePinPlacements, consoleSnoozed, projectBlocks } from "./consoleBoard.ts"
 
 const t = (id: string): ThreadView => ({ id }) as ThreadView
-const pinned = (id: string, consolePinnedAt: string, over: Partial<ThreadView> = {}): ThreadView =>
-  ({ id, kind: "session", consolePinnedAt, ...over }) as ThreadView
+const pinned = (id: string, pinnedAt: string, over: Partial<ThreadView> = {}): ThreadView =>
+  ({ id, kind: "session", pinnedAt, ...over }) as ThreadView
 
 test("by project, the Queue band and its cards group into the rail's order, keeping each project's queue order", () => {
   // As the queue orders them: oldest first across every project.
@@ -45,27 +45,26 @@ test("a thread that is starting opens its project's block, in the rail's order, 
   assert.deepEqual(projectBlocks([t("b~w")], [t("a~r")], ["a", "b", "c"]).map((b) => b.project), ["a", "b"])
 })
 
-test("by status, the Console-pinned cards lead in the shelf's order; a project's own pin moves nothing", () => {
+test("in both groupings, pinned cards lead in pin order ahead of the remaining queue", () => {
   const waiting = [
     t("b~1"),
     pinned("a~1", "2026-10-02T00:00:00.000Z"),
-    { ...t("c~1"), kind: "session", pinnedAt: "2026-10-01T00:00:00.000Z" } as ThreadView,
-    pinned("a~2", "2026-10-01T00:00:00.000Z"),
+    pinned("c~1", "2026-10-01T00:00:00.000Z"),
+    t("a~2"),
     t("b~2"),
   ]
-  assert.deepEqual(consoleCardOrder(waiting, "status", ["a", "b", "c"]).map((x) => x.id), ["a~2", "a~1", "b~1", "c~1", "b~2"])
-  // By project the Console's shelf plays no part: each block keeps its queue order.
-  assert.deepEqual(consoleCardOrder(waiting, "project", ["a", "b", "c"]).map((x) => x.id), ["a~1", "a~2", "b~1", "b~2", "c~1"])
+  assert.deepEqual(consoleCardOrder(waiting, "status", ["a", "b", "c"]).map((x) => x.id), ["c~1", "a~1", "b~1", "a~2", "b~2"])
+  assert.deepEqual(consoleCardOrder(waiting, "project", ["a", "b", "c"]).map((x) => x.id), ["c~1", "a~1", "a~2", "b~1", "b~2"])
 })
 
 // The band as the board would sort it: by instant, then key.
 function apply(shelf: ThreadView[], writes: { id: string; at: string }[]): string[] {
-  const at = new Map(shelf.map((x) => [x.id, x.consolePinnedAt!]))
+  const at = new Map(shelf.map((x) => [x.id, x.pinnedAt!]))
   for (const w of writes) at.set(w.id, w.at)
   return [...at].sort(([a, x], [b, y]) => x.localeCompare(y) || a.localeCompare(b)).map(([id]) => id)
 }
 
-test("a drag in the Console's pinned band is ONE write when there is room between the new neighbours", () => {
+test("a drag in All projects' pinned band is ONE write when there is room between the new neighbours", () => {
   const shelf = [
     pinned("a~x", "2026-10-01T00:00:00.000Z"),
     pinned("b~y", "2026-10-02T00:00:00.000Z"),
@@ -102,7 +101,7 @@ test("with no room between the neighbours, the shelf's own instants are dealt ag
   const next = ["p~a", "q~b", "p~e", "p~c", "q~d"] // e up between the tied b and c
   const writes = consolePinPlacements(shelf, next)
   assert.deepEqual(apply(shelf, writes), next)
-  const at = new Map([...shelf.map((x) => [x.id, x.consolePinnedAt!] as const), ...writes.map((w) => [w.id, w.at] as const)])
+  const at = new Map([...shelf.map((x) => [x.id, x.pinnedAt!] as const), ...writes.map((w) => [w.id, w.at] as const)])
   const instants = next.map((id) => at.get(id)!)
   assert.ok(instants.every((v, i) => i === 0 || v > instants[i - 1]!), "no two rows are left tied")
   assert.ok(writes.every((w) => w.at <= "2026-10-04T00:00:00.000Z"), "no instant passes the shelf's latest, so a new pin still lands last")
@@ -119,31 +118,28 @@ const session = (id: string, over: Partial<ThreadView> = {}): ThreadView =>
 const later = "2099-01-01T00:00:00.000Z"
 const archived = (id: string, archivedAt: string, over: Partial<ThreadView> = {}) => session(id, { state: "archived", archivedAt, ...over })
 
-test("Snoozed holds every project's snoozed threads, most recently active first; a Console pin lifts one out and a board pin does not", () => {
+test("Snoozed holds every project's snoozed threads, most recently active first; a pin lifts one out", () => {
   const threads = [
     session("a~resting"),
     session("a~old", { snoozedUntil: later, lastAssistantAt: "2026-10-01T00:00:00.000Z" }),
     session("b~new", { snoozedUntil: later, lastAssistantAt: "2026-10-03T00:00:00.000Z" }),
-    session("b~board-pinned", { snoozedUntil: later, lastAssistantAt: "2026-10-02T00:00:00.000Z", pinnedAt: "2026-10-02T00:00:00.000Z" }),
-    session("c~console-pinned", { snoozedUntil: later, consolePinnedAt: "2026-10-02T00:00:00.000Z" }),
+    session("b~pinned", { snoozedUntil: later, lastAssistantAt: "2026-10-02T00:00:00.000Z", pinnedAt: "2026-10-02T00:00:00.000Z" }),
     session("c~foreign", { snoozedUntil: later, foreign: true }),
   ]
-  assert.deepEqual(consoleSnoozed(threads).map((x) => x.id), ["b~new", "b~board-pinned", "a~old"])
+  assert.deepEqual(consoleSnoozed(threads).map((x) => x.id), ["b~new", "a~old"])
 })
 
-test("Done holds every project's finished threads, most recently finished first, and none still running", () => {
+test("Done holds every project's finished unpinned threads, most recently finished first, and none still running", () => {
   const threads = [
     archived("a~1", "2026-10-01T00:00:00.000Z"),
     session("a~open"),
     archived("b~3", "2026-10-03T00:00:00.000Z"),
     // Archived but mid-turn: it spins in Running until it rests.
     archived("b~running", "2026-10-04T00:00:00.000Z", { runtime: "running" }),
-    // Pinned on its board, so the partition keeps it live; this view ignores the board's pin.
-    archived("c~board-pinned", "2026-10-02T00:00:00.000Z", { pinnedAt: "2026-10-02T00:00:00.000Z" }),
-    // Settled, but on the Console's shelf: the Pinned band shows it instead.
-    archived("c~console-pinned", "2026-10-05T00:00:00.000Z", { consolePinnedAt: "2026-10-05T00:00:00.000Z" }),
+    // Pinned: the Pinned band shows it instead.
+    archived("c~pinned", "2026-10-02T00:00:00.000Z", { pinnedAt: "2026-10-02T00:00:00.000Z" }),
   ]
-  assert.deepEqual(consoleDone(threads).map((x) => x.id), ["b~3", "c~board-pinned", "a~1"])
+  assert.deepEqual(consoleDone(threads).map((x) => x.id), ["b~3", "a~1"])
 })
 
 test("Done is the same list across deltas that leave every finished thread alone", () => {

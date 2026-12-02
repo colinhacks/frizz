@@ -89,6 +89,11 @@ export function useUnqueueFollowUp(slug: string | null): {
     // keeps the request from being made with a knowingly stale id.
     const sessionId = threadBySlug(store.board, slug)?.sessionId
     if (!sessionId) { showToast("This thread has no live session to unqueue from"); return }
+    // The prompt box takes the caret NOW, inside the tap, so a phone raises its keyboard for it
+    // (lib/focusInTap.ts); the words land in it when the provider lets go of them. Focused after the
+    // answer, the box took the caret with the keyboard down. A refusal leaves the caret in an empty box,
+    // which is where a correcting message gets typed.
+    focusComposerNear(input.from)
     setPending(true)
     void rpc.unqueueFollowUp({ slug, sessionId, deliveryId: input.deliveryId }).then(
       (result) => {
@@ -99,7 +104,6 @@ export function useUnqueueFollowUp(slug: string | null): {
         // waiting on that round trip.
         removeQueuedMessage(queryClient, slug, input.rawText, input.deliveryId)
         restoreDraft(projectDir, slug, sessionId, input.text)
-        focusComposerNear(input.from)
       },
       (error: unknown) => {
         setPending(false)

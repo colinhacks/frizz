@@ -30,15 +30,20 @@ export const SUPERVISOR_STATUS_KEY = ["supervisorStatus"] as const
 /**
  * Fast while a transition is in flight — server-confirmed, OR optimistically raised by the button that
  * asked for it, which is the window where the supervisor has not yet answered but the overlay is up.
+ *
+ * `overlay` is the page still showing a restart. No answer at all under it is the launcher handing over
+ * to its successor, which is the middle of the handoff, not rest: until 2026-12-02 that silence fell back
+ * to the resting 8s, so the new launcher's checklist went unseen and the board opened up to 8s after the
+ * new server answered.
  */
-export function supervisorPollMs(state: FrizzSupervisorStatus["state"] | undefined, restartPending: boolean, preparing = false): number {
-  if (state === "restarting") return HANDOFF_MS
+export function supervisorPollMs(state: FrizzSupervisorStatus["state"] | undefined, restartPending: boolean, preparing = false, overlay = false): number {
+  if (state === "restarting" || (state === undefined && overlay)) return HANDOFF_MS
   if (preparing) return PREPARING_MS
   return restartPending ? HANDOFF_MS : AT_REST_MS
 }
 
 function pollMs(data: FrizzSupervisorStatus | null | undefined): number {
-  return supervisorPollMs(data?.state, store.controlPlaneRestartAttempt !== null, isPreparingUpdate(data))
+  return supervisorPollMs(data?.state, store.controlPlaneRestartAttempt !== null, isPreparingUpdate(data), store.controlPlaneState === "restarting")
 }
 
 export const supervisorStatusQueryOptions = queryOptions({

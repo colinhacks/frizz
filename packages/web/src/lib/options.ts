@@ -50,6 +50,19 @@ export const CLAUDE_DISPATCH_PERMISSION_OPTIONS: SelectOption[] = (["auto", "byp
   title: PERMISSION_MODE_LABELS[m],
 }))
 
+/** What the mode new Claude threads start in means, in the new-thread box's words: the desktop selector's
+ *  hover title and the phone's read-only line's tap panel (PhoneNewThreadFacts.tsx) read this one copy. */
+export const CLAUDE_LAUNCH_PERMISSION_HELP: Record<"auto" | "bypassPermissions", string> = {
+  auto: "New Claude threads in this project start in Auto: a classifier reviews each action, and what it won't decide becomes an approval card.",
+  bypassPermissions: "New Claude threads in this project start in Bypass: nothing is checked.",
+}
+
+/** The phone's read-only line under the project name: the selector's own label, and the word Settings files it under. */
+export const CLAUDE_LAUNCH_PERMISSION_LINE: Record<"auto" | "bypassPermissions", string> = {
+  auto: `${PERMISSION_SHORT.auto} permissions`,
+  bypassPermissions: `${PERMISSION_SHORT.bypassPermissions} permissions`,
+}
+
 // An OpenCode thread's four real modes (ARCHITECTURE.md § OpenCode backend). `auto` is not one: OpenCode
 // has no classifier to give it meaning.
 export const OPENCODE_PERMISSION_OPTIONS: SelectOption[] = [

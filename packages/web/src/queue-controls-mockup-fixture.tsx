@@ -205,7 +205,7 @@ function Bands({ where, s, first }: { where: Where; s: State; first?: ReactNode 
   const queue = sorted(consoleRows ? CONSOLE_QUEUE : BOARD_QUEUE, s.order)
   const run = consoleRows ? CONSOLE_RUNNING : BOARD_RUNNING
   const row = (r: Row, waiting: boolean, square: boolean) => (
-    <ThreadRow key={r.t.id} t={r.t} restedAge={waiting} shelf={consoleRows ? "console" : "board"} leading={square ? <RowSquare p={r.project} /> : undefined} />
+    <ThreadRow key={r.t.id} t={r.t} restedAge={waiting} leading={square ? <RowSquare p={r.project} /> : undefined} />
   )
   if (where === "board" || s.group === "status") {
     return (

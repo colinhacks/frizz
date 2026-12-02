@@ -1,13 +1,14 @@
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, forwardRef } from "react"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
-import { useBackgroundShellLines, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
+import { useBackgroundShellLines, usePendingInteractions, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
 import { rpc } from "../api/rpc.ts"
 import { stripFrontmatter } from "../lib/markdown.ts"
 import { useMarkdownHtml, useInlineMarkdownHtml } from "../lib/useMarkdown.ts"
@@ -50,6 +51,8 @@ import { MobileAnswerSheet } from "./MobileAnswerSheet.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { questionNeedsMachine } from "../lib/registeredQuestion.ts"
 import { PhoneAnswerBar, PhoneQuestionsContext, type PhoneQuestions } from "./PhoneQuestionCards.tsx"
+import { PhoneApprovalBar, PhoneApprovalSheet } from "./PhoneApprovals.tsx"
+import { PhoneApprovalsContext, phoneApprovalForBar, phoneApprovalRecords, type PhoneApprovals } from "../lib/phoneApprovals.ts"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { limitResumeWhen, limitWindowName } from "../lib/stopReason.ts"
@@ -122,9 +125,10 @@ import { settledAskView } from "../lib/interactionQuestion.ts"
 // header for why it spans the message width rather than shrink-wrapping each picture.
 import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
 // The resting card (see its module header for the actions each surface hands it).
-import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, showsRestingCard, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
-import { SnoozeCard, showsSnoozeCard } from "./SnoozeCard.tsx"
-import { drawsWorking, frozenPendingAsk } from "../lib/operatorBlock.ts"
+import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
+import { SnoozeCard } from "./SnoozeCard.tsx"
+import { frozenPendingAsk } from "../lib/operatorBlock.ts"
+import { restingCardWins, runtimeStatusRung, type RuntimeStatusRung, type RuntimeStatusState } from "./runtimeStatusRung.ts"
 // Re-exported from their new homes so existing importers (the fixtures) keep one import path while
 // the definitions live where both question producers can reach them.
 export { CARD_BODY, CARD_PRIMARY_BUTTON, CardActions, TranscriptCard } from "./TranscriptCard.tsx"
@@ -146,6 +150,7 @@ import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
+import { ThreadLoader } from "./FrizzLoader.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
 // Answer types moved to lib/questionBlocks.ts (shared by the thread view and the answering
@@ -324,6 +329,30 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   // (lib/steering.ts useTurnHeldForTranscript).
   const thread = useTurnHeldForTranscript(steered, presentationMessages)
   const running = thread?.runtime === "running" || thread?.runtime === "spawning"
+  // ON A PHONE AN APPROVAL IS ANSWERED FROM THE BOTTOM BAR (lib/phoneApprovals): the bar answers the oldest
+  // waiting request, a tap on a card or the bar's ⌃ opens a sheet of every choice, and the cards drop their
+  // buttons. The list is the one InteractionStack reads (the same query key), and all of it is the siblings
+  // that decide whether a response releases the turn. A read-and-answer session cannot answer one at all, so
+  // its cards keep saying where to.
+  const pendingInteractions = usePendingInteractions(phone ? thread : undefined).data?.interactions
+  const phoneApprovalList = useMemo(
+    () => (phone && !readAndAnswerHost ? phoneApprovalRecords(pendingInteractions ?? []) : []),
+    [phone, readAndAnswerHost, pendingInteractions],
+  )
+  const barApproval = phoneApprovalForBar(phoneApprovalList)
+  const [approvalSheetId, setApprovalSheetId] = useState<string | undefined>(undefined)
+  const phoneApprovals = useMemo<PhoneApprovals | null>(
+    () => (phoneApprovalList.length > 0
+      ? {
+          positionOf: (id) => {
+            const index = phoneApprovalList.findIndex((record) => record.id === id)
+            return index === -1 ? undefined : { index: index + 1, count: phoneApprovalList.length }
+          },
+          open: setApprovalSheetId,
+        }
+      : null),
+    [phoneApprovalList],
+  )
   // …and the Working line's clock starts at that send. Until the turn lands, the newest landed message
   // is the rest's own, which would caption the fresh run with the hours since the agent last spoke.
   const steerSince = steered !== boardThread ? steered?.lastUserAt : undefined
@@ -385,9 +414,10 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
     <ThreadSurface surface={surface} className="flex-1 min-h-0 flex flex-col">
     {header}
     <PhoneQuestionsContext.Provider value={phoneQuestions}>
+    <PhoneApprovalsContext.Provider value={phoneApprovals}>
     <div
       data-drawer-scroll-ready={q.isPending ? "false" : "true"}
-      className="flex-1 min-h-0 flex flex-col overflow-hidden outline-none"
+      className="flex-1 min-h-0 flex flex-col overflow-clip outline-none"
     >
       {/* The scroll viewport's own coordinate frame: `relative` here (rather than on the scroller) is
           what lets the floating "Jump to latest" overlay below sit still while the transcript scrolls.
@@ -463,7 +493,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         <div className="flex-1 flex items-center justify-center text-sm text-muted">
           {/* Which of the six, and why in that order: lib/emptyTranscript.ts. */}
           {empty === "loading" ? (
-            <span className="flex items-center gap-2"><Dots /> Loading…</span>
+            <ColumnCenteredThreadLoader />
           ) : empty === "failed" ? (
             <TranscriptReadFailed error={q.error} retry={() => q.refetch()} />
           ) : empty === "starting" ? (
@@ -529,7 +559,10 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           // (maintainer 2026-11-11: "I don't think it makes sense to put the human facing todos in the
           // artifact sidebar at all").
           above={phone || !thread ? undefined : <QueueOpsSummary thread={thread} transcriptShells={transcriptShells} only={railBeside ? TODO_ONLY : undefined} />}
-          phoneBarOverride={phone && sheetQuestions.length > 0
+          // An approval comes before the questions: the turn is blocked on it, and a question waits for a rest.
+          phoneBarOverride={phone && barApproval
+            ? (api) => <PhoneApprovalBar key={barApproval.id} record={barApproval} siblings={pendingInteractions ?? []} position={phoneApprovals?.positionOf(barApproval.id)} onMore={() => setApprovalSheetId(barApproval.id)} onReply={api.editReply} />
+            : phone && sheetQuestions.length > 0
             ? (api) => <PhoneAnswerBar count={sheetQuestions.length} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
             : undefined}
           // The box matches the header above it: the phone bar under the phone's chrome, the desktop box
@@ -538,8 +571,18 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         />
         </TranscriptOverlayContext.Provider>
       </div>
-      {phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}
+      <SheetPresence>{phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}</SheetPresence>
+      <SheetPresence>
+        {phone && approvalSheetId !== undefined && (
+          <PhoneApprovalSheet
+            record={phoneApprovalList.find((record) => record.id === approvalSheetId)}
+            siblings={pendingInteractions ?? []}
+            onClose={() => setApprovalSheetId(undefined)}
+          />
+        )}
+      </SheetPresence>
     </div>
+    </PhoneApprovalsContext.Provider>
     </PhoneQuestionsContext.Provider>
     </ThreadSurface>
   )
@@ -635,6 +678,40 @@ export function TranscriptSyncFallbackBanner({ fallback, isFetching, onRefresh, 
       <button type="button" onClick={onRetryLive} className="shrink-0 rounded-md border border-border px-2 py-1 text-[11px] text-fg/90 transition-colors hover:bg-panel">
         Retry live
       </button>
+    </div>
+  )
+}
+/**
+ * The transcript's loader, held on the CENTER OF THE THREAD'S COLUMN rather than of the transcript between
+ * the header and the prompt box. Every loader before it on a cold landing (the board's, the thread chunk's,
+ * the route's) stands at the column's center, because the header and the prompt box are not drawn yet; this
+ * one mounts with both around it, and centered on the space between them it stood 8px (phone) to 31px
+ * (desktop pane) higher, so the mark jumped as the thread arrived. Measured off the column, not off the
+ * header's and footer's heights, which differ by surface and by width.
+ */
+function ColumnCenteredThreadLoader() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [offset, setOffset] = useState(0)
+  useLayoutEffect(() => {
+    const own = ref.current
+    // The loader's untransformed center is its parent's, a flex box that centers it.
+    const area = own?.parentElement
+    const column = own?.closest<HTMLElement>("[data-thread-surface]")
+    if (!own || !area || !column) return
+    const measure = () => {
+      const c = column.getBoundingClientRect()
+      const a = area.getBoundingClientRect()
+      setOffset(c.top + c.height / 2 - (a.top + a.height / 2))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(column)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div ref={ref} style={offset ? { transform: `translateY(${offset}px)` } : undefined}>
+      <ThreadLoader />
     </div>
   )
 }
@@ -762,60 +839,9 @@ function rowGapUnder(above: VirtualThreadRow | undefined, gap: number): number {
   return endsInBlock(above) ? Math.max(gap, STEP) : gap
 }
 
-// THE RUNTIME-STATUS LADDER — ONE slot at the transcript's end, nine mutually exclusive rungs, hardest
-// reading first, and ONE renderer for all of it.
-//
-// Every surface draws this slot as the thread view's `runtime-status` row, RuntimeStatusSlot, off one
-// model (useRuntimeTail, below). The queue card (the board's surface until 2026-11-09) kept a seventh,
-// hand-rolled copy until 2026-10-09,
-// and it had drifted exactly the way this comment predicts: no provider-failure cards at all (so a
-// failed Codex thread sat in the queue reading as an ordinary rest), several rungs able to draw at once,
-// and the policy-denial card on the other side of the ending card.
-// Both drew their own copy of the ladder, and each ALSO carried its own copy of two derived facts — is
-// any rung showing (the slot's gate), and is `working` the rung that won (the spacing above it, which is
-// a quiet meta line for that rung and a card's STEP for every other). Six hand-mirrored copies of one
-// ladder, and the rung order repeated inside four of them.
-//
-// That is the awaiting card's own bug (2026-09-04: "it'll re-render the awaiting card in a totally
-// different fucking way") one level up: the SAME slot, drawn by more than one piece of code, so which
-// one you get depends on the thread's state rather than on anything the reader did. Nothing had drifted
-// yet — the copies still agreed, rung for rung — but every one of them had to be edited in lockstep
-// forever, and that is not a property to rely on. So the ladder is stated ONCE, here: `runtimeStatusRung`
-// decides which rung wins, and everything else is derived from that answer rather than re-deriving it.
-export type RuntimeStatusRung = "provider-fault" | "provider-error" | "limit-pause" | "pending-ask" | "working" | "snooze" | "resting" | "registered-done" | "rested"
-
-/** What each caller knows that the ladder cannot work out for itself. `registeredDone`/`restedCard` are
- *  keyed on the final assistant message, which each path computes off its own list. */
-export interface RuntimeStatusState {
-  thread: ThreadViewData | undefined
-  showWorking: boolean
-  registeredDone: boolean
-  restedCard: boolean
-  errorVisible?: boolean
-}
-
-/** WHICH RUNG WINS, or null when the slot draws nothing at all. The order is the ladder: a provider auth
- *  fault outranks everything (nothing in the thread can make progress until the credential is restored),
- *  a foreign session's frozen ask outranks the Working… spinner, the human's own park outranks the benign
- *  resting card, and `rested` is the residual. Background sub-agents and shells are NOT here: they live
- *  in the anchored ops strip, which stays visible mid-turn. There is no permission-prompt rung: a prompt
- *  is the ask row's own card, and what this slot may say around one is lib/operatorBlock.ts. */
-export function runtimeStatusRung({ thread, showWorking, registeredDone, restedCard, errorVisible }: RuntimeStatusState): RuntimeStatusRung | null {
-  if (thread?.providerError?.retrying) return "provider-error"
-  if (thread?.providerFault && !thread.foreign) return "provider-fault"
-  if (thread?.limitPause && !thread.foreign) return "limit-pause"
-  if (frozenPendingAsk(thread)) return "pending-ask"
-  if (drawsWorking(thread, showWorking)) return "working"
-  if (thread?.providerError) return errorVisible ? null : "provider-error"
-  if (showsSnoozeCard(thread)) return "snooze"
-  // showsRestingCard, NOT the raw awaitingBackground flag: gating on the bare flag opened the slot for a
-  // bg-snoozed thread, every rung then drew null, and the slot was an empty gap at the transcript's end
-  // (the gate-vs-renderer mismatch of 2026-08-25 — which is exactly what one predicate for both prevents).
-  if (showsRestingCard(thread)) return "resting"
-  if (registeredDone) return "registered-done"
-  if (restedCard) return "rested"
-  return null
-}
+// THE RUNTIME-STATUS LADDER is components/runtimeStatusRung.ts: `runtimeStatusRung` decides which rung
+// wins, and everything below is derived from that answer rather than re-deriving it.
+export type { RuntimeStatusRung, RuntimeStatusState }
 
 /** The SPACE above the slot. Only the Working… rung is a quiet meta line rather than a card, so only it
  *  joins the tight run under a meta tail; every card rung keeps STEP. */
@@ -864,7 +890,7 @@ export function RuntimeStatusLadder({
     case "snooze":
       return <SnoozeCard thread={thread!} />
     case "resting":
-      return <AwaitingBackgroundCard thread={thread!} onSnooze={onRestingExit} onSnoozeFailed={onRestingExitFailed} onReplied={onRestingReplied ?? onRestingExit} onReplyFailed={onRestingExitFailed} />
+      return <AwaitingBackgroundCard thread={thread!} handoff={state.restingHandoff} onSnooze={onRestingExit} onSnoozeFailed={onRestingExitFailed} onReplied={onRestingReplied ?? onRestingExit} onReplyFailed={onRestingExitFailed} />
     // THE THREAD'S OWN ENDING, for a sign-off that came in as a tool call rather than a fence: the same
     // card the fence draws, in the slot the fence would have occupied at the transcript's end. Below
     // everything because `done` refuses while anything above could still be true — an open question or an
@@ -916,7 +942,7 @@ export function useRuntimeTail(
   drawn: readonly ToolActivityMessage[],
   steerSince?: string,
 ): RuntimeTail {
-  const { thread, messages, running, lastAgentIdx } = transcript
+  const { thread, messages, running, lastAgentIdx, restingHandoff } = transcript
   const projectDir = useProjectDir()
   const lastAskIdx = useMemo(() => lastAskIndex(messages), [messages])
   return useMemo(() => {
@@ -933,6 +959,7 @@ export function useRuntimeTail(
       registeredDone: showsRegisteredDoneCard(thread, last?.text),
       restedCard: showsRestedCard(thread, last?.text, last?.refusedFences),
       errorVisible: providerErrorVisible(coalesced.map((entry) => entry.message), thread?.providerError),
+      restingHandoff,
     }
     const rung = runtimeStatusRung(state)
     // The run the shimmer stands for, and its newest call (the one it NAMES): the run is what expanding
@@ -949,7 +976,7 @@ export function useRuntimeTail(
       liveActivityLabel: liveToolActivity ? toolActivityLabel(liveToolActivity, projectDir) : undefined,
       liveToolRun: running ? liveToolActivityRun(coalesced) : undefined,
     }
-  }, [thread, messages, running, lastAgentIdx, lastAskIdx, coalesced, drawn, steerSince, projectDir])
+  }, [thread, messages, running, lastAgentIdx, restingHandoff, lastAskIdx, coalesced, drawn, steerSince, projectDir])
 }
 
 /** THE SLOT, as every surface draws it: the space above it, the one rung that won, and the policy-denial
@@ -2758,13 +2785,14 @@ function laterInstant(a: string | undefined, b: string | undefined): string | un
 // stable only within one coalesced list, while the entry's `messageIndex` still points at the original.
 //
 // `restingCardShown` is the same cut from the other side: when the resting card at the tail states the
-// LAST message's wait (showsRestingCard), that message's fence draws nothing either — the card owns it —
+// LAST message's wait (restingCardWins: the card takes the slot), that message's fence draws nothing either — the card owns it —
 // so a fence-only last message is as empty as a settled one. Its own set rather than one more member of
 // `stale`, because the two differ on one shape: a settled steps fence keeps its card, a stated one does not.
 //
 // `awaitingCut` is the index a fence goes stale BELOW — past every message while the thread is running,
-// else the last assistant message (ChatView's `awaitingCut`). `restated` names the earlier messages whose
-// fence the resting card restates (lib/restatedFences), which it states as surely as the last one's.
+// else the last assistant message (ChatView's `awaitingCut`). `restated` names the messages whose fence another
+// card states (lib/restatedFences restingStatement): the resting card, or, when a rung above it takes the
+// slot, the sign-off a title-only re-rest folds into. Read as the transcript's own `hidesAwaiting` reads it.
 export function rendersNothingIn<T extends { message: ChatMessage; messageIndex: number }>(
   entries: readonly T[],
   awaitingCut: number,
@@ -2775,7 +2803,7 @@ export function rendersNothingIn<T extends { message: ChatMessage; messageIndex:
   const stale = new WeakSet<ChatMessage>()
   const stated = new WeakSet<ChatMessage>()
   if (awaitingCut >= 0) for (const entry of entries) if (entry.messageIndex < awaitingCut && entry.messageIndex !== heldIdx) stale.add(entry.message)
-  if (awaitingCut >= 0 && restingCardShown) for (const entry of entries) if (entry.messageIndex === awaitingCut || restated.has(entry.messageIndex)) stated.add(entry.message)
+  if (awaitingCut >= 0) for (const entry of entries) if ((restingCardShown && entry.messageIndex === awaitingCut) || restated.has(entry.messageIndex)) stated.add(entry.message)
   return (message) => messageRendersNothing(message, stale.has(message), stated.has(message))
 }
 const NONE_RESTATED: ReadonlySet<number> = new Set()
@@ -4078,7 +4106,7 @@ function SendMessageCard({ to, summary, body, type, status, durationMs }: { to?:
                   13px) so a peer message reads like prose, not a code dump — through LinkedHtml, so a gallery
                   or a diagram in it is drawn as one. The clamp caps a long body at ~320px until "Show all"
                   expands it. */}
-              <div className={`px-2.5 py-2${long && !expanded ? " frizz-bash-clamp" : ""}`}>
+              <div className={`px-2.5 py-2 ${long && !expanded ? "frizz-bash-clamp" : ""}`}>
                 <LinkedHtml className="md-body" html={html} />
               </div>
               {long && (
@@ -4462,9 +4490,11 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
       {/* Gated on `unqueueable` too: a message that stops being take-back-able while its sheet is up takes the
           sheet with it, rather than leaving an action that can only fail. (Delivery itself remounts the
           bubble out of the queued group, which closes the sheet anyway.) */}
-      {actionsOpen && unqueueable && unqueueSlug && (
-        <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
-      )}
+      <SheetPresence>
+        {actionsOpen && unqueueable && unqueueSlug && (
+          <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
+        )}
+      </SheetPresence>
     </div>
   )
 }
@@ -4524,7 +4554,7 @@ export function ThreadMessage({ m, index, showSendButton }: { m: ChatMessage; in
 // the one the human answers, because answering it settles the row. Undefined for every message at a rest
 // with no registration, which keeps the memo boundary intact.
 // `restingCardShown` — the resting card at the transcript's tail is stating THIS message's ```awaiting
-// fence (showsRestingCard on the owning thread), so the fence block is skipped here exactly as a settled
+// fence (restingCardWins on the owning thread: the card takes the slot), so the fence block is skipped here exactly as a settled
 // one is. It has to be a skip at this level and not a null from FenceCard: the block list is interleaved
 // with explicit spacers, and a card that renders null still spent one — a 14px gap dangling under the
 // prose, above the resting card (maintainer 2026-08-28, with a screenshot of the gap). Only the last
@@ -4582,7 +4612,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // An event line (a sub-agent completion) is transcript PUNCTUATION — a quiet full-width line, not a
   // bubble or a tool band. Rendered before the role branches (its role field is nominal).
   if (m.providerError) return <ThreadProviderErrorCard error={m.providerError} />
-  if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} sourceId={m.sourceId} at={m.at} />
+  if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} humanInteraction={m.humanInteraction} sourceId={m.sourceId} at={m.at} />
   // A model-reasoning summary (Codex, and every ACP agent's coalesced turn block) — quiet punctuation
   // like an event line, but CLICKABLE to expand the full reasoning. Rendered before the role branches
   // (its role field is nominal, like an event).
@@ -4733,7 +4763,10 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
         // awaiting card. A fence that names questions keeps only its prose, which is all it draws when it
         // is live, and so does a quiet park, kept since 2026-11-17 for its words alone (server sign-offs.ts).
         // So does a fence whose card would have nothing to say without its thread: no prose, title, steps or
-        // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30).
+        // watched ref (lib/awaitingPresentation awaitingBareWithoutThread, 2026-11-30). And a newest sign-off
+        // whose title the resting fence repeats with no words of its own never reaches here: it is one wait,
+        // so the resting card opens on this fence's body and this fence is `restingCardShown` (lib/restatedFences
+        // restingCardFence, 2026-12-02).
         if (fseg.fenceKind === "awaiting" && staleAwaiting && !m.fenceRefused && !restingCardShown && m.keptSignOff) {
           if (m.keptSignOff === "earlier" || awaitingDefersToQuestions(fseg.hints) || quietPark(fseg.hints) || awaitingBareWithoutThread(fseg)) {
             const prose = awaitingProseBlock(fseg.body)
@@ -4990,9 +5023,11 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
     <div data-frizz-msg={m.sourceId} data-commentable="" className="flex flex-col text-[13px] min-w-0">
       <DiffCommentScope sourceId={m.sourceId} tools={m.tools} parts={m.parts}>
         {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
-        {answerSheetOpen && answering && askBlocks.length > 0 ? (
-          <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
-        ) : null}
+        <SheetPresence>
+          {answerSheetOpen && answering && askBlocks.length > 0 ? (
+            <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
+          ) : null}
+        </SheetPresence>
       </DiffCommentScope>
     </div>
   )
@@ -5330,8 +5365,11 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   // the flag — and it must stay a null rather than a second card, or the tail's card and this one draw
   // the same wait twice. Only the fence the resting card STATES is that wait: a held handoff
   // (ThreadView.heldHandoff) is an earlier fence, drawn above the resting card of the quiet park that
-  // could not take it back, so it gets its own card.
-  if (fenceThread && showsRestingCard(fenceThread) && statesFence(fenceThread.lastFence, body, hints)) return null
+  // could not take it back, so it gets its own card. And only while the resting card TAKES THE SLOT
+  // (runtimeStatusRung restingCardWins, 2026-12-02): under a snooze, a fault or a frozen ask nothing at the
+  // tail states this fence, so it draws here. `running` is false because the answer cannot depend on it: the
+  // resting card needs a thread at `turn-idle`, which is never running.
+  if (fenceThread && restingCardWins(fenceThread, false) && statesFence(fenceThread.lastFence, body, hints)) return null
   return <AwaitingBackgroundCard thread={fenceThread} fence={{ body, hints }} />
 }
 
@@ -5934,7 +5972,7 @@ function SendMessageLine({ to, type, dispatchId, targetLabel, sourceId, at }: { 
 // A quiet transcript annotation (a context-compaction note, an "Agent … finished" line), or — with
 // `boundary` — the wake divider a background task/shell completion emits. Muted, no bubble, no icon
 // chrome, sitting at the same message rhythm as everything around it.
-function EventLine({ text, boundary, sourceId, at }: { text: string; boundary?: TranscriptMessage["boundary"]; sourceId?: string; at?: string }) {
+function EventLine({ text, boundary, humanInteraction, sourceId, at }: { text: string; boundary?: TranscriptMessage["boundary"]; humanInteraction?: TranscriptMessage["humanInteraction"]; sourceId?: string; at?: string }) {
   // A turn BOUNDARY: a centered divider rule carrying the cause label ON it, so two consecutive
   // assistant turns don't read as one bubble. This IS the section break the plain event line
   // deliberately avoids.
@@ -5948,16 +5986,22 @@ function EventLine({ text, boundary, sourceId, at }: { text: string; boundary?: 
   // bare rule does not make (maintainer 2026-08-02, on the ellipsis this shipped with). It is far rarer
   // now that lib/restDividers.ts drops the ones that only restate their neighbours, and the bare rule is
   // still right: what survives sits directly above the human's own next message, where a glyph would
-  // compete with the bubble rather than quietly close the turn under it.
+  // compete with the bubble rather than quietly close the turn under it. A `human` lifecycle divider
+  // takes the same glyph as its header button (`AlarmClock` for Snooze, `Check` for Mark as done).
   if (boundary) {
     // `Lead «title» outcome (note)`, the shape `backgroundWakeLabel` writes. Greedy on the title, so a
     // description that itself contains a guillemet still ends at the LAST one.
     const quoted = boundary === "wake" ? /^([^«]+?) «(.+)» ([^»(]+?)(?: (\([^»]*\)))?$/.exec(text) : null
+    const icon = boundary === "wake"
+      ? TerminalSquare
+      : boundary === "human"
+      ? (humanInteraction === "snooze" ? AlarmClock : humanInteraction === "done" ? Check : undefined)
+      : undefined
     return (
       <WakeDivider
-        icon={boundary === "wake" ? TerminalSquare : undefined}
+        icon={icon}
         sourceId={sourceId}
-        marker={boundary === "rest" ? "rest" : "event"}
+        marker={boundary === "rest" ? "rest" : boundary === "human" ? "human" : "event"}
         ariaLabel={text}
         // The rest divider takes the age too, glyph-less as it is: the rests that survive
         // lib/restDividers.ts sit above a human reply, and "how long did it sit there before they

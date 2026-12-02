@@ -1,14 +1,17 @@
 import {
   importClaimPublicKey,
   isNavigation,
+  relayUnavailableHeaders,
   relayUnavailablePage,
+  type RelayUnavailableKind,
   RELAY_KEEPALIVE_PING,
   RELAY_KEEPALIVE_PONG,
+  RELAY_MAX_VISITOR_BODY,
   relayHandshakeInput,
   type RelayHandshake,
 } from "@frizz/shared"
-import { BoardSocket } from "./board-socket.ts"
-import { headersForBoard, headersForVisitor, ISSUED_HEADER, keyTagOf, OWNER_HEADER } from "./visitor-headers.ts"
+import { BoardSocket, RelayFailure } from "./board-socket.ts"
+import { CLAIMED_AT_HEADER, headersForBoard, headersForVisitor, ISSUED_HEADER, keyTagOf, OWNER_HEADER } from "./visitor-headers.ts"
 
 /**
  * The relay: one wildcard hostname in front of every board.
@@ -45,20 +48,11 @@ export interface RelayEnv {
 /** How long a handshake may sit before the relay stops believing it. Matches the claim protocol. */
 const HANDSHAKE_MAX_AGE_MS = 5 * 60_000
 
-/**
- * The largest request body a visitor may send a board through the relay. A little over the largest body a
- * board accepts at all (an attachment, ATTACHMENT_MAX_BASE64_CHARS plus its envelope), so it refuses
- * nothing a board would take. Without it a stranger who knew the name had the Durable Object read a body of
- * any size into memory, and the board decode it in one frame, before the board was asked about a session:
- * 96 MB held the object for 43 seconds on local workerd (security review 2, finding 10).
- */
-const RELAY_MAX_VISITOR_BODY = 26 * 1024 * 1024
-
-/** The answer for a body past RELAY_MAX_VISITOR_BODY. */
+/** The answer for a body past RELAY_MAX_VISITOR_BODY (@frizz/shared relay-protocol.ts, which has why). */
 const tooLarge = () =>
   new Response("That request is larger than a Frizz board accepts.", {
     status: 413,
-    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   })
 
 /** The request body, or null once it passes `limit` bytes; the rest is never read. */
@@ -122,7 +116,7 @@ export async function handshakeAccepted(
   // The key must be the one on record. Without this any well-formed self-signed handshake would be
   // accepted, and a board could serve a name it never claimed.
   if (!ownerPubkey || candidate.pubkey !== ownerPubkey) return false
-  if (Math.abs(now - candidate.issuedAt) > HANDSHAKE_MAX_AGE_MS) return false
+  if (!Number.isFinite(candidate.issuedAt) || Math.abs(now - candidate.issuedAt) > HANDSHAKE_MAX_AGE_MS) return false
 
   const key = await importClaimPublicKey(candidate.pubkey)
   if (!key) return false
@@ -161,30 +155,40 @@ export function visitorResponseInit(status: number, headers: Array<[string, stri
 }
 
 /**
- * The relay's own answer when it cannot serve a request: a page that loads the board again by itself for a
- * page load (relayUnavailablePage), plain text for anything else, which the app reads as a failed request.
+ * The relay's own answer when it cannot serve a request: for a page load, a page that says which and, unless
+ * the name is unclaimed, loads the board again by itself (relayUnavailablePage); plain text for anything else,
+ * which the app reads as a failed request.
  */
-function unavailable(request: Request, status: number, text: string, page: { headline: string; detail: string }): Response {
-  const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" }
+function unavailable(request: Request, status: number, text: string, kind: RelayUnavailableKind): Response {
   if (isNavigation(request.method, request.headers)) {
-    return new Response(relayUnavailablePage(page.headline, page.detail), { status, headers: { ...headers, "content-type": "text/html; charset=utf-8" } })
+    return new Response(relayUnavailablePage(kind, new URL(request.url).hostname), { status, headers: relayUnavailableHeaders() })
   }
-  return new Response(text, { status, headers: { ...headers, "content-type": "text/plain; charset=utf-8" } })
+  return new Response(text, {
+    status,
+    headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "content-type": "text/plain; charset=utf-8" },
+  })
 }
 
 /** Statuses the Fetch spec forbids a body on; `new Response(body, { status })` throws for them. */
 const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([101, 204, 205, 304])
 
-/** The owning pubkey the registrar recorded for a name, or null if the name is unclaimed. */
-export async function ownerPubkeyFor(env: RelayEnv, name: string): Promise<string | null> {
+/** The owning pubkey and claim epoch recorded for a name, or null if unclaimed. */
+export async function ownerRecordFor(env: RelayEnv, name: string): Promise<{ pubkey: string; claimedAt: number } | null> {
   const raw = await env.CLAIMS.get(`claim:${name}`)
   if (!raw) return null
   try {
-    const record = JSON.parse(raw) as { pubkey?: unknown }
-    return typeof record.pubkey === "string" ? record.pubkey : null
+    const record = JSON.parse(raw) as { pubkey?: unknown; claimedAt?: unknown }
+    if (typeof record.pubkey !== "string") return null
+    const claimedAt = typeof record.claimedAt === "number" && Number.isFinite(record.claimedAt) ? record.claimedAt : 0
+    return { pubkey: record.pubkey, claimedAt }
   } catch {
     return null
   }
+}
+
+/** The owning pubkey the registrar recorded for a name, or null if the name is unclaimed. */
+export async function ownerPubkeyFor(env: RelayEnv, name: string): Promise<string | null> {
+  return (await ownerRecordFor(env, name))?.pubkey ?? null
 }
 
 /** One board's Durable Object: it holds the socket and answers visitors from it. */
@@ -204,6 +208,10 @@ const WEBSOCKET_OPEN = 1
 
 /** Where the Durable Object keeps the newest handshake it accepted from a key (`Board.fetch`). */
 const handshakeKey = (pubkey: string) => `handshake-issued:${pubkey}`
+/** Monotonic owner epoch persisted in DO storage so a PoP with stale KV cache cannot kick the new owner. */
+const OWNER_EPOCH_KEY = "owner-epoch"
+/** Max queued TransformStream chunks before aborting a slow-reading visitor stream to bound DO memory. */
+const MAX_QUEUED_STREAM_CHUNKS = 32
 /** Close codes a Close frame may not carry: no status, an abnormal end, a failed TLS handshake. */
 const RESERVED_CLOSE_CODES: ReadonlySet<number> = new Set([1004, 1005, 1006, 1015])
 
@@ -381,10 +389,29 @@ export class Board {
     const url = new URL(request.url)
     // Set by the Worker on every request it forwards, after reading the registry: never a visitor's.
     const owner = request.headers.get(OWNER_HEADER)
+    const claimedAtRaw = request.headers.get(CLAIMED_AT_HEADER)
+    const claimedAt = claimedAtRaw !== null && claimedAtRaw !== "" ? Number(claimedAtRaw) : undefined
+    const isUpgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket"
+
+    // Guard against stale KV edge caches (up to 60s): once this DO has observed a strictly newer
+    // `claimedAt` epoch, refuse any older epoch from another PoP so an evicted key can neither kick the
+    // new owner (`4003`) nor re-attach and capture visitor traffic.
+    if (owner && claimedAt !== undefined && Number.isFinite(claimedAt)) {
+      const stored = await this.state.storage.get<{ pubkey: string; claimedAt: number }>(OWNER_EPOCH_KEY)
+      if (stored && claimedAt < stored.claimedAt) {
+        if (url.pathname === "/_relay/connect" && isUpgrade) {
+          return new Response("handshake rejected: stale claim", { status: 401, headers: { "x-content-type-options": "nosniff" } })
+        }
+        return unavailable(request, 503, "This board recently changed ownership; please retry.", "not-answering")
+      }
+      if (!stored || claimedAt > stored.claimedAt || (claimedAt === stored.claimedAt && stored.pubkey !== owner)) {
+        await this.state.storage.put(OWNER_EPOCH_KEY, { pubkey: owner, claimedAt })
+      }
+    }
 
     // The board dialling in. The Worker has checked its handshake against the owner already.
-    if (url.pathname === "/_relay/connect" && request.headers.get("upgrade") === "websocket") {
-      if (!owner) return new Response("handshake rejected", { status: 401 })
+    if (url.pathname === "/_relay/connect" && isUpgrade) {
+      if (!owner) return new Response("handshake rejected", { status: 401, headers: { "x-content-type-options": "nosniff" } })
       // A HANDSHAKE IS SPENT ON USE (2026-11-12). It rides in the connect URL and is good for five minutes, so
       // anyone who saw one URL (a TLS-inspecting proxy, a log of request URLs) could connect as the board as
       // often as they liked, each time replacing it, and answer its visitors: one captured URL answered 74 of
@@ -392,9 +419,9 @@ export class Board {
       // fresh one (connectRelay), so only a strictly newer one than the last accepted from that key is taken.
       // Storage calls hold the object's input gate, so two connects with one handshake cannot both pass.
       const issuedAt = Number(request.headers.get(ISSUED_HEADER))
-      if (!Number.isFinite(issuedAt)) return new Response("handshake rejected", { status: 401 })
+      if (!Number.isFinite(issuedAt)) return new Response("handshake rejected", { status: 401, headers: { "x-content-type-options": "nosniff" } })
       const last = (await this.state.storage.get<number>(handshakeKey(owner))) ?? 0
-      if (issuedAt <= last) return new Response("handshake already used", { status: 401 })
+      if (issuedAt <= last) return new Response("handshake already used", { status: 401, headers: { "x-content-type-options": "nosniff" } })
       await this.state.storage.put(handshakeKey(owner), issuedAt)
 
       const pair = new WebSocketPair()
@@ -428,8 +455,8 @@ export class Board {
     // A visitor's WebSocket — a terminal. The board opens its own end locally and the two are linked
     // frame by frame. Without this a relayed board renders and streams but cannot be worked in, which
     // is most of what Frizz is for.
-    if (request.headers.get("upgrade") === "websocket") {
-      if (!boardHere) return new Response("This Frizz board is not running right now.", { status: 502 })
+    if (isUpgrade) {
+      if (!boardHere) return new Response("This Frizz board is not running right now.", { status: 502, headers: { "x-content-type-options": "nosniff" } })
       const pair = new WebSocketPair()
       const visitor = pair[1]!
       this.state.acceptWebSocket(visitor, ["visitor"])
@@ -442,7 +469,7 @@ export class Board {
         } catch {
           // Already gone.
         }
-        return new Response("The board did not open a terminal.", { status: 502 })
+        return new Response("The board did not open a terminal.", { status: 502, headers: { "x-content-type-options": "nosniff" } })
       }
       // The id has to ride ON the socket: after a wake this instance has no map to look it up in.
       visitor.serializeAttachment({ role: "visitor", id } satisfies SocketRole)
@@ -452,10 +479,7 @@ export class Board {
     if (!boardHere) {
       // The name exists but nothing is serving it. Said plainly, because "this board is offline" is a
       // different problem from "no such board" and the visitor can act on one of them.
-      return unavailable(request, 502, "This Frizz board is not running right now.", {
-        headline: "This Frizz board is not running right now.",
-        detail: "This page tries again on its own.",
-      })
+      return unavailable(request, 502, "This Frizz board is not running right now.", "offline")
     }
 
     const body = await readAtMost(request, RELAY_MAX_VISITOR_BODY)
@@ -467,8 +491,9 @@ export class Board {
     // A visitor that hangs up cancels the readable, and the write after that rejects. The chunk
     // AFTER that one then throws, which BoardSocket reads as "drop this request and tell the board
     // to abort" — the only signal there is, because a TransformStream reports a gone reader no
-    // earlier than the next write.
+    // earlier than the next write. Also cap queued chunks so a slow reader cannot OOM the DO.
     let visitorGone = false
+    let queuedChunks = 0
 
     try {
       const response = await this.relay.request(
@@ -481,9 +506,18 @@ export class Board {
         {
           push: (chunk) => {
             if (visitorGone) throw new Error("the visitor hung up")
-            void writer.write(chunk).catch(() => {
+            if (queuedChunks >= MAX_QUEUED_STREAM_CHUNKS) {
               visitorGone = true
-            })
+              throw new Error("the visitor fell too far behind")
+            }
+            queuedChunks += 1
+            void writer.write(chunk).then(
+              () => { queuedChunks -= 1 },
+              () => {
+                queuedChunks -= 1
+                visitorGone = true
+              },
+            )
           },
           // A body cut short ERRORS the visitor's response, which a browser neither shows as whole nor
           // caches. Closing it would hand over a short body that reads as complete (RelayedStream).
@@ -491,6 +525,7 @@ export class Board {
         },
         boardKey
       )
+      const responseHeaders = headersForVisitor(response.headers, keyTag)
       // No body to stream, so answer with none. A null-body status MUST — the Response constructor
       // throws on one given any body, even an empty stream, so a browser revalidating a page it still
       // holds (the back button, above all) got its 304 turned into a 504. And a whole answer that
@@ -498,22 +533,32 @@ export class Board {
       // stream open, and the request loading, forever.
       if (NULL_BODY_STATUSES.has(response.status) || (response.end && response.body === null)) {
         void writer.close().catch(() => {})
-        return new Response(null, visitorResponseInit(response.status, headersForVisitor(response.headers, keyTag)))
+        return new Response(null, visitorResponseInit(response.status, responseHeaders))
       }
-      // An inline body is the whole response, so write it and close. Otherwise the writer stays open
-      // for chunks still to come — for the board's event feed, that is the normal case and it never
-      // closes at all.
+      // Unary response: return the body directly without TransformStream overhead or unhandled rejections.
+      if (response.end) {
+        void writer.close().catch(() => {})
+        return new Response(response.body as unknown as BodyInit, visitorResponseInit(response.status, responseHeaders))
+      }
+      // Streamed response that also carried an initial body chunk: write without closing the writer.
       if (response.body !== null) {
-        void writer.write(response.body).then(() => writer.close().catch(() => {}))
+        queuedChunks += 1
+        void writer.write(response.body).then(
+          () => { queuedChunks -= 1 },
+          () => {
+            queuedChunks -= 1
+            visitorGone = true
+          },
+        )
       }
-      return new Response(readable, visitorResponseInit(response.status, headersForVisitor(response.headers, keyTag)))
+      return new Response(readable, visitorResponseInit(response.status, responseHeaders))
     } catch (error) {
       void writer.close().catch(() => {})
-      const reason = error instanceof Error ? error.message : String(error)
-      return unavailable(request, 504, `The board did not answer: ${reason}`, {
-        headline: "The board did not answer.",
-        detail: `${reason.charAt(0).toUpperCase()}${reason.slice(1)}. This page tries again on its own.`,
-      })
+      // The reason goes to the app, which reads the text, and only when the relay wrote it (RelayFailure):
+      // anything else thrown here, such as the runtime refusing a header the board sent, is not repeated
+      // to whoever asked. The page leaves the reason out (relayUnavailablePage).
+      const reason = error instanceof RelayFailure ? error.message : "it sent an answer the relay could not pass on"
+      return unavailable(request, 504, `The board did not answer: ${reason}`, "not-answering")
     }
   }
 }
@@ -527,30 +572,31 @@ export default {
       // and from a routing mistake, which is exactly the confusion worth spending a line to avoid.
       return new Response(`${url.hostname} is not a board name under ${env.FRIZZ_ZONE}.`, {
         status: 404,
-        headers: { "content-type": "text/plain; charset=utf-8" },
+        headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff" },
       })
     }
 
     // NO SERVICE WORKER, EVER. Frizz registers none, and one registered by whoever served a name before
     // would sit between the next holder's page and its board, and see its sign-in link first. A browser asks
-    // for a worker's script with this header, so refusing it here keeps any board from installing one.
-    if (request.headers.has("service-worker")) {
-      return new Response("Frizz boards do not register service workers.", { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } })
+    // for a worker's script with `Service-Worker: script` and `Sec-Fetch-Dest: serviceworker`, so refusing
+    // both here keeps any board from installing one.
+    if (request.headers.has("service-worker") || request.headers.get("sec-fetch-dest")?.toLowerCase() === "serviceworker") {
+      return new Response("Frizz boards do not register service workers.", {
+        status: 403,
+        headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff" },
+      })
     }
     if (Number(request.headers.get("content-length") ?? "0") > RELAY_MAX_VISITOR_BODY) return tooLarge()
 
-    const owner = await ownerPubkeyFor(env, name)
-    if (!owner) {
-      return new Response("No Frizz board has claimed this name.", {
-        status: 404,
-        headers: { "content-type": "text/plain; charset=utf-8" },
-      })
-    }
-    // The owner rides to the Durable Object on every request, so it can drop a board whose key it no longer
-    // is (Board.board). Set here, after anything a visitor sent under these names is gone.
+    const ownerRecord = await ownerRecordFor(env, name)
+    if (!ownerRecord) return unavailable(request, 404, "No Frizz board has claimed this name.", "unclaimed")
+    const { pubkey: owner, claimedAt } = ownerRecord
+    // The owner and its claim epoch ride to the Durable Object on every request, so it can drop a board
+    // whose key it no longer is (Board.board) without letting a stale KV PoP kick a newer owner.
     const forwarded = new Headers(request.headers)
     forwarded.delete(ISSUED_HEADER)
     forwarded.set(OWNER_HEADER, owner)
+    forwarded.set(CLAIMED_AT_HEADER, String(claimedAt))
 
     // A board dialling in proves itself BEFORE reaching the Durable Object, so an unproven socket
     // never occupies a name's object at all.
@@ -563,12 +609,24 @@ export default {
         handshake = null
       }
       if (!(await handshakeAccepted(handshake, owner, Date.now()))) {
-        return new Response("handshake rejected", { status: 401 })
+        return new Response("handshake rejected", { status: 401, headers: { "x-content-type-options": "nosniff" } })
       }
       if ((handshake as RelayHandshake).name !== name) {
-        return new Response("handshake is for a different name", { status: 401 })
+        return new Response("handshake is for a different name", { status: 401, headers: { "x-content-type-options": "nosniff" } })
       }
       forwarded.set(ISSUED_HEADER, String((handshake as RelayHandshake).issuedAt))
+      return env.BOARD.get(env.BOARD.idFromName(name)).fetch(new Request(request, { headers: forwarded }))
+    }
+
+    // Enforce the streaming body cap in the stateless Worker before waking/buffering inside the DO, so
+    // chunked oversized POSTs from strangers cannot exhaust the board's Durable Object memory.
+    const isUpgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket"
+    const hasBody = !isUpgrade && request.method !== "GET" && request.method !== "HEAD" && request.body !== null
+    if (hasBody) {
+      const buffered = await readAtMost(request, RELAY_MAX_VISITOR_BODY)
+      if (buffered === null) return tooLarge()
+      forwarded.set("content-length", String(buffered.byteLength))
+      return env.BOARD.get(env.BOARD.idFromName(name)).fetch(new Request(request.url, { method: request.method, headers: forwarded, body: buffered as unknown as BodyInit }))
     }
 
     return env.BOARD.get(env.BOARD.idFromName(name)).fetch(new Request(request, { headers: forwarded }))

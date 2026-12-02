@@ -49,14 +49,19 @@ test("leaving replaces the history entry, so Back cannot return to the board", (
   assert.deepEqual(moves, [["/", true]])
 })
 
-test("leaving forgets the project icons and the usage readings this browser kept, and nothing else", () => {
+test("leaving forgets project icons, usage, drafts, prefs, and sessionStorage, while keeping visual theme", () => {
   const store = new Map([
     ["frizz-project-icon:p:0123456789abcdef@68", "1 data:image/png;base64,AAAA"],
+    ["frizz-project-icons-seen-v3", JSON.stringify({ "p:abc": true })],
+    ["frizz-drafts:v1", JSON.stringify({ "p:s": "secret prompt draft" })],
+    ["frizz.prefs.v1", JSON.stringify({ wrapCode: true })],
     ["frizz.usage.v1", JSON.stringify({ auth: { at: 1, value: { claude: "authed", codex: "authed", emails: { claude: "someone@example.com" } } } })],
     ["frizz:theme", "dark"],
   ])
-  const globals = globalThis as { localStorage?: unknown }
+  let sessionCleared = false
+  const globals = globalThis as { localStorage?: unknown; sessionStorage?: unknown }
   const previous = globals.localStorage
+  const prevSession = globals.sessionStorage
   globals.localStorage = {
     get length() { return store.size },
     key: (i: number) => [...store.keys()][i] ?? null,
@@ -64,10 +69,15 @@ test("leaving forgets the project icons and the usage readings this browser kept
     setItem: (k: string, v: string) => void store.set(k, v),
     removeItem: (k: string) => void store.delete(k),
   }
+  globals.sessionStorage = {
+    clear: () => { sessionCleared = true },
+  }
   try {
     leaveAfterSignOut(() => true)
     assert.deepEqual([...store.keys()], ["frizz:theme"])
+    assert.equal(sessionCleared, true)
   } finally {
     globals.localStorage = previous
+    globals.sessionStorage = prevSession
   }
 })

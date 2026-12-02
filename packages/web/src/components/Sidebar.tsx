@@ -3,17 +3,15 @@ import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useSnapshot } from "valtio"
 import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourglass, Loader2, Pin, PinOff, Radio, RotateCcw, Timer } from "lucide-react"
-import { hasLiveSubAgents, type BoardSnapshot, type ThreadView } from "@frizz/shared"
+import { boardQueuedThread, hasLiveSubAgents, type BoardSnapshot, type ThreadView } from "@frizz/shared"
 import { store, openThread, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
 import { prefs } from "../lib/prefs.ts"
-import { CONSOLE_LABEL } from "../lib/base-path.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
-import type { PinShelf } from "../groups.ts"
-import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, pinnedOn, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
+import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
 import { limitResumeWhen, limitWindowName, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -42,8 +40,8 @@ import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRail
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
+import { useInPaneSidebar } from "../lib/threadPane.ts"
 import { RailViewChips } from "./RailViewChips.tsx"
-import { queuedOnShelf } from "../lib/consoleBoard.ts"
 import { matchesShortcut } from "../lib/shortcuts.ts"
 import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
 
@@ -111,6 +109,7 @@ export function usePaneMarker(): { railRef: RefObject<HTMLDivElement | null>; ac
 }
 
 export function Sidebar() {
+  const inPane = useInPaneSidebar()
   const snap = useSnapshot(store)
   // A just-sent steer is folded into the board BEFORE anything is derived from it, so the row's
   // spinner and its POSITION land together. Consulting the hint further down (in the indicator alone,
@@ -180,14 +179,14 @@ export function Sidebar() {
     // 34vw is smallest and the workpane is squeezed hardest — 320px claimed ~39% of an 820px viewport
     // for nav and left the queue with the remainder. 272px still holds the dispatch composer's profile
     // chip and its icon buttons on one line, and hands the difference back to the queue.
-    <aside ref={stackedRailAnchor} className={`${SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`}>
+    <aside ref={inPane ? undefined : stackedRailAnchor} className={inPane ? "flex h-full w-full flex-col py-3" : `${SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`}>
       {/* The content column FILLS the aside track (no narrow inner cap). Its cap reserves the 52px top
           inset and 16px below, and under it the column grows and then scrolls INTERNALLY. The reserve used to be 44px a side, holding open the band the FIXED
           status bar occupied in the page's top-left corner so a long thread list could not push the
           composer up underneath it. That bar is gone — its contents are the StatusRow at the top of
           this very column now — so the lane it needed goes with it and the rail gets the 56px back.
           Short boards are unaffected: they never reach the cap. */}
-      <div className="flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-columns:max-h-none">
+      <div className={inPane ? "flex min-h-0 min-w-0 w-full flex-col" : "flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-columns:max-h-none"}>
         {/* THE PROMPT BOX lives at the sidebar top (it replaced the New-thread pill — maintainer
             2026-07-09): always present, type + Enter dispatches a new thread. A brand-new repo shows
             this same box CENTERED as the whole screen (App hides the sidebar); the first dispatch
@@ -212,7 +211,7 @@ export function Sidebar() {
             the scroller, a row scrolled up was cut off 20px short of the box in a strip of page colour
             (maintainer 2026-10-20: "should look like they scroll behind the prompt box. no black padding
             under it"). At rest nothing moves: the first row sits where it did. */}
-        <div data-scroll-view="one" ref={railRef} data-sidebar-rail className="-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 max-columns:overflow-y-visible">
+        <div data-scroll-view="one" ref={railRef} data-sidebar-rail className={`-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 ${inPane ? "" : "max-columns:overflow-y-visible"}`}>
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
           <RailViewChips queued={rested.length > 0} />
@@ -386,9 +385,9 @@ export function Sidebar() {
 // band while the rows it passes slide aside; the drop writes the band's whole order and holds it on
 // screen until the board carries it back. Alt+↑/↓ on a focused row moves it one slot, as on the rail.
 //
-// THE CONSOLE'S "BY STATUS" VIEW DRAWS ONE TOO (ConsoleSidebar.tsx), for its own shelf: `shelf` says
-// which pin the rows speak for, `leading` carries each row's project square, and `onReorder` is how
-// that shelf is written — one call to this project here, one per project there.
+// ALL PROJECTS DRAWS ONE TOO (ConsoleSidebar.tsx), across every project: `leading` carries each row's
+// project square, and `onReorder` writes each project's share of the moved instants instead of one
+// project's whole-list reorder.
 const PIN_DRAG_THRESHOLD_PX = 4
 /** How long a drop is drawn while the board has not caught up with it, before the board is believed again. */
 const PIN_ARRANGEMENT_HOLD_MS = 10_000
@@ -420,12 +419,10 @@ function reorderBoardPins(ids: readonly string[]): Promise<unknown> {
 /** The band's members, order aside: a pin or an unpin changes them, a reorder does not. */
 const membersKey = (ids: readonly string[]) => [...ids].sort().join("\n")
 
-export function PinnedBand({ threads, railRef, activeId, shelf = "board", leading, onReorder = reorderBoardPins }: {
+export function PinnedBand({ threads, railRef, activeId, leading, onReorder = reorderBoardPins }: {
   threads: readonly ThreadView[]
   railRef: RefObject<HTMLDivElement | null>
   activeId: string | null
-  /** Which pin the rows speak for: the project board's, or the Console's (groups.ts pinnedOn). */
-  shelf?: PinShelf
   /** A mark before each row's indicator — the Console's project square. */
   leading?: (t: ThreadView) => ReactNode
   /** Write the band's new order, top first. */
@@ -588,7 +585,7 @@ export function PinnedBand({ threads, railRef, activeId, shelf = "board", leadin
             {/* Undated only while it SPINS: actively running and holding no queue card. A queued row with
                 live work out (an open question beside a running sub-agent) wears the queue's glyph, not a
                 spinner, and the cue would date it — so it is dated here too. */}
-            <ThreadRow t={t} active={activeId === t.id} shelf={shelf} leading={leading?.(t)} restedAge={t.needsYou === true || !isActivelyRunning(t)} queueDot={queuedOnShelf(t, shelf)} />
+            <ThreadRow t={t} active={activeId === t.id} leading={leading?.(t)} restedAge={t.needsYou === true || !isActivelyRunning(t)} queueDot={boardQueuedThread(t)} />
             <SubAgentRows t={t} />
           </div>
         )
@@ -629,8 +626,9 @@ export function StartingRow({ entry, leading }: { entry: PendingDispatchEntry; l
 
 // A section header: an optional collapse caret, the label, and the count. ONE source of truth for
 // every band header so they can never visually drift apart again. Running (since 2026-11-11), Snoozed,
-// Done and External are collapsible; Pinned and Queue omit onToggle and render as a static div with a
-// caret-width spacer, so a non-collapsible label still aligns with the collapsible ones.
+// Done, External, and All projects' Pinned band (since 2026-12-01) are collapsible; a project board's
+// Pinned and every board's Queue omit onToggle and render as a static div with a caret-width spacer, so a
+// non-collapsible label still aligns with the collapsible ones.
 export function SectionHeader({ label, count, collapsed, onToggle }: { label: string; count: number; collapsed?: boolean; onToggle?: () => void }) {
   const inner = (
     <>
@@ -860,7 +858,6 @@ export const ThreadRow = memo(function ThreadRow({
   active = false,
   restedAge = false,
   leading,
-  shelf = "board",
   queueDot = false,
 }: {
   t: ThreadView
@@ -874,9 +871,6 @@ export const ThreadRow = memo(function ThreadRow({
   restedAge?: boolean
   /** A mark before the indicator — the Console's project square (ConsoleSidebar.tsx). */
   leading?: ReactNode
-  /** Which pin the row's mark and pin verb speak for: its project board's, or the Console's "By status"
-   *  shelf (groups.ts isConsolePinned). One row shows ONE shelf's pin, never both. */
-  shelf?: PinShelf
 }) {
   // Through the context, not useQueryClient, which throws where no provider is mounted: the rail's render
   // tests and fixture pages draw a row alone (ExpandThreadLink reads it the same way).
@@ -905,7 +899,7 @@ export const ThreadRow = memo(function ThreadRow({
   // read the SAME helper, so no surface can disagree with the rail about which threads offer Retry.
   const canRestart = !legacy && offersRetry(t)
   // A pinned row places the unpin verb rightmost in the hover strip, where its rest time sits at rest.
-  const pinned = !legacy && pinnedOn(t, shelf)
+  const pinned = !legacy && isPinned(t)
   // The queue dot, while the rest it marks is unread and its thread is not the one open (see the dot below).
   const showsQueueDot = queueDot && !active && unreadRest(t)
   // A ROW IS ITS TITLE, AND NOTHING ELSE (maintainer 2026-08-19: "there should never ever be any fucking
@@ -1082,10 +1076,10 @@ export const ThreadRow = memo(function ThreadRow({
               side so the strip reads ONE gap — pin→door 10px after the trim. The unpin needs no trim: it
               is the strip's last mark and its 11px ink already sits 10.5px from Retry. RE-MEASURE rather
               than re-guess if a glyph, its size or the gap changes. */}
-          {!foreign && !pinned && <RowPinButton t={t} shelf={shelf} className="-mr-0.5" />}
+          {!foreign && !pinned && <RowPinButton t={t} className="-mr-0.5" />}
           <ExpandThreadLink slug={t.id} size={12} className={ROW_ACTION_CLASS} />
           {canRestart && <RowRetryButton slug={t.id} />}
-          {!foreign && pinned && <RowPinButton t={t} shelf={shelf} />}
+          {!foreign && pinned && <RowPinButton t={t} />}
         </div>
       )}
       {/* Live children render as SIBLING rows under this one, not inside it — see SubAgentRows, which
@@ -1182,40 +1176,20 @@ function RowRetryButton({ slug }: { slug: string }) {
 // that the icons are consistent everywhere"; 2026-09-03: "the pin icon should be unfilled for unpinned
 // threads").
 //
-// On the Console's "By status" view the same verb writes the CONSOLE's shelf instead, and says so: two
-// shelves now exist, and a tooltip that read the same on both would not tell the human which one a click
-// changes.
-const PIN_COPY: Record<PinShelf, { pin: string; unpin: string; pinLabel: string; unpinLabel: string }> = {
-  board: {
-    pin: "Pin — keep this thread at the very top",
-    unpin: "Unpin — return this thread to the rail's bands",
-    pinLabel: "Pin thread",
-    unpinLabel: "Unpin thread",
-  },
-  console: {
-    pin: `Pin to ${CONSOLE_LABEL} — keep this thread at the top here`,
-    unpin: `Unpin from ${CONSOLE_LABEL} — return this thread to its band`,
-    pinLabel: `Pin thread to ${CONSOLE_LABEL}`,
-    unpinLabel: `Unpin thread from ${CONSOLE_LABEL}`,
-  },
-}
-
 // The click moves the row and flips this button at once (lib/optimisticPin); a refusal moves it back.
-function RowPinButton({ t, shelf, className = "" }: { t: ThreadView; shelf: PinShelf; className?: string }) {
-  const pinned = pinnedOn(t, shelf)
-  const copy = PIN_COPY[shelf]
+function RowPinButton({ t, className = "" }: { t: ThreadView; className?: string }) {
+  const pinned = isPinned(t)
   return (
-    <Tooltip label={pinned ? copy.unpin : copy.pin}>
+    <Tooltip label={pinned ? "Unpin — return this thread to the rail's bands" : "Pin — keep this thread at the very top"}>
       <button
         data-sidebar-pin={t.id}
-        data-pin-shelf={shelf}
-        aria-label={pinned ? copy.unpinLabel : copy.pinLabel}
+        aria-label={pinned ? "Unpin thread" : "Pin thread"}
         // Same two guards as Retry: keep DOM focus off the button so the hover reveal doesn't outlive
         // the pointer, and stop the press from reaching the row (which would also open the thread).
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation()
-          setPinned(t, shelf, !pinned)
+          setPinned(t, !pinned)
             .catch((error: unknown) => showToast(`${pinned ? "Unpin" : "Pin"} failed: ${String(error instanceof Error ? error.message : error).slice(0, 80)}`))
         }}
         // `className` carries a layout trim the strip decides per position (see ThreadRow's readings).

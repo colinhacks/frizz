@@ -10,13 +10,14 @@ import { showToast, store } from "../store.ts"
 import { Composer } from "./Composer.tsx"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { NewThreadAgentMarks } from "./AgentMarks.tsx"
+import { PhonePermissionNote } from "./PhoneNewThreadFacts.tsx"
 import { ProfileGridSelector } from "./ProfileGridSelector.tsx"
 import { SETTINGS_WRITE_KEY, settingsQuery, useSettingsAutosave } from "../hooks/useSettingsAutosave.tsx"
 import { LogoutConfirmModal, SignInModal } from "./SignInModal.tsx"
 import { Select } from "./ui/Select.tsx"
 import { PromptControlGroup } from "./ui/PromptControlGroup.tsx"
 import { dispatchProfileGroups, dispatchProfileUpdate, dispatchProfileValue } from "../lib/dispatchPreferences.ts"
-import { CLAUDE_DISPATCH_PERMISSION_OPTIONS } from "../lib/options.ts"
+import { CLAUDE_DISPATCH_PERMISSION_OPTIONS, CLAUDE_LAUNCH_PERMISSION_HELP } from "../lib/options.ts"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
@@ -37,6 +38,8 @@ import { pickConsoleDispatchProject } from "../lib/consoleDispatchProject.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
+import { useSheetPhase } from "../lib/sheetMotion.tsx"
+import { handKeyboardTo } from "../lib/focusInTap.ts"
 
 // One element for every desktop form, so it never invalidates the footer's memo below.
 const NEW_THREAD_MARKS = <NewThreadAgentMarks />
@@ -95,7 +98,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
     void queryClient.invalidateQueries({ queryKey: settingsQuery(project).queryKey })
   }, [settingsSaveState, project, queryClient])
   // A stored mode outside the two reads as Auto, which is exactly what would be dispatched (workerDispatchPermission).
-  const permissionMode = settings.data ? (settings.data.permissionMode === "bypassPermissions" ? "bypassPermissions" : "auto") : null
+  const permissionMode: "auto" | "bypassPermissions" | null = settings.data ? (settings.data.permissionMode === "bypassPermissions" ? "bypassPermissions" : "auto") : null
   // When submit is gated, the built dispatch is stashed here and the sign-in modal opens for this
   // backend; a successful re-check runs the stashed dispatch unchanged.
   const [signInFor, setSignInFor] = useState<AccountBackend | null>(null)
@@ -304,9 +307,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
                 onValueChange={(mode) => changePermission(mode as PermissionMode)}
                 options={CLAUDE_DISPATCH_PERMISSION_OPTIONS}
                 ariaLabel="New thread permission mode"
-                title={permissionMode === "bypassPermissions"
-                  ? "New Claude threads in this project start in Bypass: nothing is checked."
-                  : "New Claude threads in this project start in Auto: a classifier reviews each action, and what it won't decide becomes an approval card."}
+                title={CLAUDE_LAUNCH_PERMISSION_HELP[permissionMode]}
                 className="shrink-0"
               />
             )}
@@ -358,6 +359,10 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
     // The draft's key, which the box keeps its caret under as well (Composer `draftKey`): a box reopened
     // over a kept draft comes back with the selection it was left with, or the caret at the end.
     promptKey,
+    // What the phone's page reads back instead of drawing the selector: the mode a new Claude thread starts in
+    // (PhonePermissionNote), and the agent, since only Claude's threads start in it. Null and undefined until loaded.
+    permissionMode,
+    backend: resolved?.backend,
   }
 }
 
@@ -432,7 +437,9 @@ function PendingDispatch({ prompt, className = "" }: { prompt: string; className
 // new-thread screen never appears without the keyboard, and a card at the top of a blurred board left
 // the prompt a third of the screen. × closes; "Start" in the header sends, disabled until there is text;
 // the prompt fills the page at 17px; the tool row — attach, the model chip, the GitHub picker — rides
-// on the keyboard. Start returns to the board when the server has the thread, as the dialog does.
+// on the keyboard. Start returns to the board when the server has the thread, as the dialog does. It draws
+// no quota gauge: the maintainer rejected one between the chips (2026-12-01).
+// Under the project's name, a Claude thread's page says which permission mode it starts in (PhoneNewThreadFacts.tsx).
 //
 // The header's title is the project the thread will run in (PhoneProjectTitle). On All projects it is also
 // the picker: its list drops into the band between the header and the keyboard, and the keyboard stays up.
@@ -480,6 +487,8 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
     }
   }, [listOpen, escapeFirst, closeList])
   const pickable = consoleTarget !== undefined && consoleTarget.projects.length > 1
+  // Claude's only, as the desktop's selector is: Codex's axis is a sandbox, and the other agents keep their own.
+  const permission = form.backend === "claude" ? form.permissionMode : null
   // The list stops where the keyboard starts. The page's bottom is the layout viewport's, as useKeyboardInset needs.
   const pageRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(pageRef, listOpen)
@@ -500,16 +509,19 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           </button>
         </RadixDialog.Close>
         <RadixDialog.Title className="sr-only">{projectName ? `New thread in ${projectName}` : "New thread"}</RadixDialog.Title>
-        {/* `pr-2`: a name long enough to truncate keeps its chevron 13px of ink clear of Start, not 5px. */}
+        {/* `pr-2`: a name long enough to truncate keeps its chevron 13px of ink clear of Start, not 5px.
+            Under the name, for a Claude thread, the mode it starts in (PhonePermissionNote): the project's setting,
+            so it reads as the project's, and a second line here costs the prompt no height. */}
         <div className="flex min-w-0 flex-1 pl-1 pr-2">
-          {projectName && (
+          {projectName ? (
             <PhoneProjectTitle
               project={titleProject}
               name={projectName}
               open={listOpen}
               onToggle={pickable ? () => setListOpen((open) => !open) : undefined}
+              subtitle={permission ? <PhonePermissionNote mode={permission} /> : undefined}
             />
-          )}
+          ) : permission && <PhonePermissionNote mode={permission} />}
         </div>
         <button
           type="button"
@@ -531,7 +543,8 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
         {form.pendingDispatch && <PendingDispatch prompt={form.pendingDispatch} className="mx-3 mt-3 shrink-0" />}
         <Composer
           surface="newComposer"
-          autoFocus
+          // Not on mount: the page is still below the screen then. NewThreadDialog focuses the prompt once
+          // the page has arrived, taking the keyboard the tap raised (lib/focusInTap.ts holdKeyboard).
           value={form.prompt}
           onChange={form.setPrompt}
           onSubmit={form.submit}
@@ -544,10 +557,12 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           onUploadingChange={setUploading}
           phone={{
             layout: "page",
-            // `[&>*]:flex-initial`: the shared footer strip is `flex-1` for the desktop box, which here
-            // would shove "Issue or PR" to the far edge instead of beside the model chip.
+            // `[&>:first-child]:flex-initial`: the shared footer strip is `flex-1` for the desktop box, which
+            // here would shove "Issue or PR" to the far edge instead of beside the model chip. The footer alone:
+            // set on every child, it also undid the GitHub chip's `shrink-0`, so on a 375px
+            // screen a Codex model's name squeezed "Issue or PR" onto two lines instead of truncating.
             tools: (
-              <div className="flex min-w-0 items-center gap-2 [&>*]:flex-initial">
+              <div className="flex min-w-0 items-center gap-2 [&>:first-child]:flex-initial">
                 {form.footer}
                 <GithubTrigger variant="phoneChip" />
               </div>
@@ -573,6 +588,25 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   const onConsole = isConsolePath()
   const target = useConsoleDispatchTarget(onConsole)
   const contentRef = useRef<HTMLDivElement>(null)
+  // A PHONE'S PAGE SLIDES UP OVER THE BOARD AND BACK DOWN (lib/sheetMotion.tsx), as an iOS modal page
+  // does; App.tsx holds it in <SheetPresence> while it leaves, whatever closed it: ×, Escape, or Start.
+  // The prompt lets go of its focus as the exit starts, so the keyboard goes down WITH the page rather
+  // than after it, over the board. The desktop's dialog does not move, and goes at once.
+  const { phase, settled, onTransitionEnd } = useSheetPhase({ animated: isMobile })
+  // A PHONE'S PROMPT IS FOCUSED ONCE THE PAGE HAS ARRIVED, never on mount. Focused while the page still sat
+  // a screen below the viewport, iOS scrolled the view down to it, and the page came to rest with its
+  // header and prompt off the top. The tap that opened it raised the keyboard on a stand-in at the top of
+  // the screen (openNewThread), and the prompt takes it from there.
+  useEffect(() => {
+    if (!isMobile || !settled || phase === "leaving") return
+    handKeyboardTo(contentRef.current?.querySelector<HTMLTextAreaElement>("textarea"))
+    // Not keyed on `phase`: once per opening, and the exit going to "leaving" must not focus it again.
+  }, [isMobile, settled])
+  useEffect(() => {
+    if (phase !== "leaving") return
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && contentRef.current?.contains(focused)) focused.blur()
+  }, [phase])
   // A panel the phone's page draws inside itself (its project list) closes before the page does. Its
   // Escape comes through this dialog's handler and not a listener of its own, because Radix runs the
   // handler only while this dialog is the top layer: with the sign-in modal open over the page, the
@@ -600,20 +634,27 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
       <DispatchForm autoFocus onDispatched={onClose} projectPicker={target.chip} pendingCard={false} />
     </>
   )
-  useEffect(() => () => {
-    const opener = openerRef.current
-    window.setTimeout(() => {
-      if (opener?.isConnected) opener.focus({ preventScroll: true })
-    }, 0)
-  }, [])
+  // The opener comes back in onCloseAutoFocus alone, which Radix runs as the dialog unmounts. An unmount
+  // effect restored it too until 2026-12-02, without that handler's check: once a phone's page unmounted at
+  // the end of its slide, it took the focus (and on iOS the keyboard) from a field tapped as the page left.
   return (
-    <RadixDialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
-      <RadixDialog.Portal>
+    <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) onClose() }}>
+      {/* Drawn through a phone's exit, closed (lib/sheetMotion keepMovedFocus). */}
+      <RadixDialog.Portal forceMount>
         {/* Frosted glass: heavy blur + saturation over a light black wash, so the board reads as a
             texture behind the dialog rather than going fully dark. */}
-        <RadixDialog.Overlay className={`fixed inset-0 ${Z_MODAL} bg-scrim-30 backdrop-blur-md backdrop-saturate-150`} />
+        {/* On a phone the page covers the board, so its scrim is only ever seen while the page moves: a plain
+            dim, without the desktop's blur, which would cost a full-screen filter on every frame of the slide. */}
+        <RadixDialog.Overlay
+          data-sheet-phase={phase}
+          className={isMobile
+            ? `phone-page-scrim fixed inset-0 ${Z_MODAL} bg-scrim-40`
+            : `fixed inset-0 ${Z_MODAL} bg-scrim-30 backdrop-blur-md backdrop-saturate-150`}
+        />
         <RadixDialog.Content
           ref={contentRef}
+          data-sheet-phase={phase}
+          onTransitionEnd={onTransitionEnd}
           aria-modal="true"
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => {
@@ -625,17 +666,21 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
+            // Not over a focus that went somewhere while a phone's page slid away (lib/sheetMotion).
+            const active = document.activeElement
+            if (active && active !== document.body) return
             const opener = openerRef.current
             if (opener?.isConnected) opener.focus({ preventScroll: true })
           }}
           onOpenAutoFocus={(event) => {
             event.preventDefault()
-            contentRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true })
+            // The phone's page focuses its prompt once it has arrived (above).
+            if (!isMobile) contentRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true })
           }}
           // A PAGE ON A PHONE: full screen, under the device's top inset (PhoneNewThreadPage). Above the
           // phone breakpoint nothing changes.
           className={isMobile
-            ? `fixed inset-0 ${Z_MODAL} flex flex-col bg-bg pt-[env(safe-area-inset-top)] outline-none`
+            ? `phone-page fixed inset-0 ${Z_MODAL} flex flex-col bg-bg pt-[env(safe-area-inset-top)] outline-none`
             : `fixed left-1/2 top-1/2 ${Z_MODAL} w-[640px] max-w-[86vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none phone:top-[calc(env(safe-area-inset-top)+56px)] phone:w-[calc(100vw-24px)] phone:max-w-none phone:translate-y-0`}
         >
           {onConsole ? <ProjectScope project={target.project?.slug}>{form}</ProjectScope> : form}

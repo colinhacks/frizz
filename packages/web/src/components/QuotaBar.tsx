@@ -258,7 +258,7 @@ export function QuotaGauge({ selected, side, panel }: { selected: GaugeModel; si
         // The account helper's list puts addresses beside a reading, which needs the wider panel (#156).
         className={`${reading?.helperAccounts?.accounts.length ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(17rem,calc(100vw-1.5rem))]"} overflow-hidden p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border`}
       >
-        <UsageCard phone={false} lead={backend} reading={window?.key} rechecking={rechecking ? backend : undefined} />
+        <UsageCard phone={false} lead={backend} activeModel={model} reading={window?.key} rechecking={rechecking ? backend : undefined} />
       </PopoverContent>
     </Popover>
   )

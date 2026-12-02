@@ -22,23 +22,26 @@ test("a request target that is not a same-origin path can never become the retry
   assert.equal(retryTarget("/thread/demo?tab=terminal"), "/thread/demo?tab=terminal")
   assert.equal(retryTarget("/"), "/")
   // Absolute-form and authority-form request targets are both legal on the wire, and neither is a
-  // link back to this board. The protocol-relative spelling is the one that looks like a path.
+  // link back to this board. The protocol-relative and backslash-prefixed spellings look like paths.
   assert.equal(retryTarget("//evil.invalid/"), "/")
+  assert.equal(retryTarget("/\\evil.invalid/"), "/")
   assert.equal(retryTarget("http://evil.invalid/"), "/")
   assert.equal(retryTarget("javascript:alert(1)"), "/")
   assert.equal(retryTarget(""), "/")
 })
 
 test("the recovery page escapes its target into both the link and the script's data attribute", () => {
-  const page = recoveryPage('/thread/"><img src=x onerror=alert(1)>?a=1&b=2')
+  // safeSameOriginTarget URL-normalizes `"`, `<`, `>` in the path (%22%3E%3C) and escapeHtml then
+  // escapes `'` and `&` so neither href nor body[data-target] can break out of its attribute.
+  const page = recoveryPage('/thread/\'"><img src=x onerror=alert(1)>?a=1&b=2')
   assert.doesNotMatch(page, /<img src=x/)
-  assert.match(page, /href="\/thread\/&quot;&gt;&lt;img/)
+  assert.match(page, /href="\/thread\/&#39;%22%3E%3Cimg%20src=x%20onerror=alert\(1\)%3E\?a=1&amp;b=2"/)
   // The script reads its target from body[data-target] rather than from an interpolated JS literal,
   // so there is no script-string escaping to get wrong.
-  assert.match(page, /<body data-target="\/thread\/&quot;/)
-  assert.match(page, /&amp;b=2/)
+  assert.match(page, /<body data-target="\/thread\/&#39;%22%3E%3Cimg%20src=x%20onerror=alert\(1\)%3E\?a=1&amp;b=2"/)
   // A hostile target must not survive anywhere as a bare href.
   assert.doesNotMatch(recoveryPage("http://evil.invalid/"), /evil\.invalid/)
+  assert.doesNotMatch(recoveryPage("/\\evil.invalid/"), /evil\.invalid/)
 })
 
 test("each recovery variant states its own cause, and both offer the same two ways out", () => {

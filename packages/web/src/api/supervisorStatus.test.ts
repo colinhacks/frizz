@@ -95,6 +95,9 @@ test("the poll runs gently at rest and promptly across a handoff", () => {
   assert.equal(supervisorPollMs("ready", false, true), 1_000)
   assert.equal(supervisorPollMs("ready", true, true), 1_000, "the clicking tab's held attempt does not double it")
   assert.equal(supervisorPollMs("restarting", true, true), 500, "the drain itself is still a handoff")
+  // Nothing answers while the page shows a restart: the launcher is replacing itself, mid-handoff.
+  assert.equal(supervisorPollMs(undefined, false, false, true), 500)
+  assert.equal(supervisorPollMs(undefined, false, false, false), 8_000, "no answer and no restart is rest")
 })
 
 test("a page offers less only on a session limited to read and answer", () => {

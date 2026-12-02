@@ -17,8 +17,21 @@ const groups = [
   { id: "g-routes-r", name: "Workers Routes Read", scopes: [ZONE] },
   { id: "g-kv-r", name: "Workers KV Storage Read", scopes: [ACCOUNT] },
   { id: "g-settings-r", name: "Account Settings Read", scopes: [ACCOUNT] },
+  { id: "g-acct-rulesets-r", name: "Account Rulesets Read", scopes: [ACCOUNT] },
+  { id: "g-tunnel-r", name: "Cloudflare Tunnel Read", scopes: [ACCOUNT] },
+  { id: "g-pages-r", name: "Pages Read", scopes: [ACCOUNT] },
+  { id: "g-workers-ci-r", name: "Workers CI Read", scopes: [ACCOUNT] },
   { id: "g-zone-r", name: "Zone Read", scopes: [ZONE] },
   { id: "g-dns-r", name: "DNS Read", scopes: [ZONE] },
+  { id: "g-pagerules-r", name: "Page Rules Read", scopes: [ZONE] },
+  { id: "g-zaraz-r", name: "Zaraz Read", scopes: [ZONE] },
+  { id: "g-ssl-r", name: "SSL and Certificates Read", scopes: [ZONE] },
+  { id: "g-waf-r", name: "Zone WAF Read", scopes: [ZONE] },
+  { id: "g-transform-r", name: "Transform Rules Read", scopes: [ZONE] },
+  { id: "g-redirects-r", name: "Dynamic URL Redirects Read", scopes: [ZONE] },
+  { id: "g-config-r", name: "Config Settings Read", scopes: [ZONE] },
+  { id: "g-cache-r", name: "Cache Settings Read", scopes: [ZONE] },
+  { id: "g-origin-r", name: "Origin Read", scopes: [ZONE] },
   // The same name at the wrong scope must never be picked.
   { id: "g-zone-r-account", name: "Zone Read", scopes: [ACCOUNT] },
 ]
@@ -51,8 +64,8 @@ test("the drift token holds the reads its check needs, and can never write or se
   const plan = planToken(spec("drift"), { groups, accountId: "acct", zoneId: "zone1" })
   assert.deepEqual(plan.missing, [])
   assert.deepEqual(ids(plan), [
-    { resources: [`${ACCOUNT}.acct`], groups: ["g-scripts-r", "g-settings-r"] },
-    { resources: [`${ZONE}.zone1`], groups: ["g-zone-r", "g-dns-r", "g-routes-r"] },
+    { resources: [`${ACCOUNT}.acct`], groups: ["g-scripts-r", "g-settings-r", "g-acct-rulesets-r", "g-tunnel-r", "g-pages-r", "g-workers-ci-r"] },
+    { resources: [`${ZONE}.zone1`], groups: ["g-zone-r", "g-dns-r", "g-routes-r", "g-pagerules-r", "g-zaraz-r", "g-ssl-r", "g-waf-r", "g-transform-r", "g-redirects-r", "g-config-r", "g-cache-r", "g-origin-r"] },
   ])
   const names = [...spec("drift").account, ...spec("drift").zone]
   assert.deepEqual(names.filter((name) => !/ Read\??$/.test(name) || /tail|log/i.test(name)), [])
@@ -127,7 +140,7 @@ test("a snapshot saves every read it can, records each refusal, and covers a Wor
     assert.ok(saved.some((s) => s.name === "routes"), "a zone's reads run under the zone Cloudflare named")
     assert.ok(asked.includes("/zones/zone1/workers/routes"))
     assert.ok(asked.includes("/accounts/acct/builds/workers/tag1/triggers"), "a Workers Builds connection is read through the Worker's tag")
-    assert.equal(readFileSync(join(outDir, "claim-colin.value"), "utf8"), "code of /accounts/acct/storage/kv/namespaces/aa4a9c11473d4511a556e3e3a6857058/values/claim:colin")
+    assert.equal(readFileSync(join(outDir, "claim-colinhacks.value"), "utf8"), "code of /accounts/acct/storage/kv/namespaces/aa4a9c11473d4511a556e3e3a6857058/values/claim:colinhacks")
     assert.equal(statSync(join(outDir, "audit-log.json")).mode & 0o077, 0, "evidence is readable by its owner alone")
     assert.deepEqual(tokensAsked.map((path) => path.split("?")[0]), ["/accounts/acct/tokens", "/user/tokens"], "token lists use the credential that can read them")
     assert.ok(!asked.some((path) => path.includes("/tokens")), "and the everyday token is never asked for them")
@@ -146,15 +159,16 @@ test("every group a token names has its OAuth scope known, and only an optional 
   }
 })
 
-test("a deploy sitting asks to write Workers scripts, the registrar's database and to read, and nothing else", () => {
+test("a deploy sitting asks to write Workers scripts and to read, and nothing else; registrar-db holds d1.write", () => {
   const deploy = scopesForJob("deploy")
   for (const scope of [...MINTER_SCOPES, "workers-scripts.write", "dns.read"]) assert.ok(deploy.includes(scope), scope)
-  assert.equal(deploy.filter((scope) => /\.(write|edit|admin)$/.test(scope)).sort().join(" "), "account-api-tokens.write d1.write workers-scripts.write")
-  assert.ok(deploy.includes("d1.write"), "a deploy sitting can create the registrar's database")
+  assert.equal(deploy.filter((scope) => /\.(write|edit|admin)$/.test(scope)).sort().join(" "), "account-api-tokens.write workers-scripts.write")
+  assert.equal(deploy.includes("d1.write"), false, "routine deploy sittings do not ask for d1.write")
+  assert.ok(scopesForJob("registrar-db").includes("d1.write"), "registrar-db sitting can create the registrar's database")
   assert.equal(scopesForJob("audit").includes("d1.write"), false)
   assert.equal(scopesForJob("audit").includes("workers-scripts.write"), false)
   assert.equal(scopesForJob("drift").includes("workers-scripts.write"), false)
-  assert.deepEqual(Object.keys(JOBS).sort(), ["audit", "deploy", "drift"])
+  assert.deepEqual(Object.keys(JOBS).sort(), ["audit", "deploy", "drift", "registrar-db"])
   assert.throws(() => scopesForJob("everything"), /no such sitting/)
 })
 

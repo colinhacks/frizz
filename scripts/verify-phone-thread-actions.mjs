@@ -131,8 +131,14 @@ const buttonByText = (text) => `xpath///button[normalize-space(.)=${JSON.stringi
   await shot(page, "touch-2-queued-sheet")
   const rows = await page.$$eval("[data-queued-message-sheet] [data-queued-action]", (els) => els.map((e) => ({ action: e.dataset.queuedAction, h: e.getBoundingClientRect().height })))
   check(rows.some((r) => r.action === "take-back") && rows.every((r) => r.h >= 44), `the sheet's rows are 44px or more (${JSON.stringify(rows)})`)
-  await tap(page, `[data-queued-action="take-back"]`)
-  // Waited for, not slept on: the take-back runs after the sheet's history entry pops (lib/backDismiss).
+  // The tap focuses the prompt box before it returns, so a phone raises the keyboard for it
+  // (lib/focusInTap.ts): the focus is read in the click's own task, before any frame or timer.
+  const caretInTap = await page.evaluate(() => {
+    document.querySelector(`[data-queued-action="take-back"]`).click()
+    return Boolean(document.activeElement?.closest("[data-thread-composer-box]"))
+  })
+  check(caretInTap, "Take back to edit puts the caret in the prompt box inside its tap")
+  // Waited for, not slept on: the words come back once the server lets go of the message.
   // The fixture drops a taken-back delivery from the transcript it serves, as the server does; it served
   // the bubble back on its next 1.5s poll until 2026-12-01, so this check passed or failed on that poll's phase.
   const gone = (sel) => page.waitForFunction((s) => !document.querySelector(s), { timeout: 5000 }, sel).then(() => true, () => false)

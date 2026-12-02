@@ -205,8 +205,10 @@ export async function handleClaim(body: unknown, deps: ClaimDeps): Promise<Claim
 
   const { name, port, pubkey } = verdict.payload
   const hostname = `${name}.${deps.zone}`
-  const anonymous = isAnonymousClaimName(name)
   const existing = await deps.store.read(name)
+  // A 20-character `[a-z2-7]` GitHub username carrying a GitHub token (or already bound to a GitHub id)
+  // is a custom claim, not an anonymous name — otherwise its owner could never claim or take it back.
+  const anonymous = isAnonymousClaimName(name) && verdict.payload.github === undefined && existing?.githubId === undefined
 
   // A RANDOM NAME IS NEVER REUSED (maintainer, 2026-11-07: "there's plenty to go around"). Phones and
   // bookmarks keep pointing at a name after its board leaves it, and they send it their session cookies;

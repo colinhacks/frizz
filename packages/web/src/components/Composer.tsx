@@ -15,11 +15,12 @@ import { useDictation } from "../lib/dictation.ts"
 import { prefs } from "../lib/prefs.ts"
 import { DictationLevel } from "./DictationLevel.tsx"
 import { apiBase, projectApiBase } from "../lib/base-path.ts"
+import { uploadAttachment, type AttachmentUploadResult } from "../lib/attachmentUpload.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { localImageUrl } from "../lib/markdownTargets.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { basename } from "../lib/paths.ts"
-import { useKeyboardInset } from "../lib/keyboardInset.ts"
+import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { attachTrayDrawn, attachTrayHeight, keyboardHeightFrom, keyboardSlot, latchKeyboard, yieldDelay, type AttachTrayState, type KeyboardLatch } from "../lib/attachTray.ts"
 import { PhoneAttachTray, type AttachTrayRow } from "./PhoneAttachTray.tsx"
 import { useFileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
@@ -38,11 +39,12 @@ const LEAD_GAP = 6
 // App's window handler). Keyboard handling is entirely LOCAL: the focus machine that used to
 // arbitrate boundary keys was deleted with the mouse-only sidebar. `surface` remains only as a
 // data- tag the e2e tests target a surface's textarea by.
-// Upload a dropped/pasted/picked file and return its server-side absolute path. The path goes INTO the
-// message text: workers open it with their Read/file tool; the chat renders images via /local-image and
+// Upload a dropped/pasted/picked file and return its server-side absolute path, or why it failed. The path goes
+// INTO the message text: workers open it with their Read/file tool; the chat renders images via /local-image and
 // non-image files as an openable chip. The shared extension allowlist (images, docs/text/code, office,
-// data and archive formats) is enforced server-side too — the /attach route is the trust gate.
-async function uploadAttachment(file: File, name: string, project: string | undefined): Promise<string | null> {
+// data and archive formats) is enforced server-side too — the /attach route is the trust gate. A file larger
+// than one piece goes up in pieces (lib/attachmentUpload.ts).
+async function uploadToBoard(file: File, name: string, project: string | undefined): Promise<AttachmentUploadResult> {
   // The project this upload is FOR, resolved before the file is read rather than after. `apiBase()`
   // answers for whatever the address bar says at the instant it is called, and reading a large file is
   // long enough for the operator to switch projects: the attachment then landed in the state directory
@@ -50,18 +52,7 @@ async function uploadAttachment(file: File, name: string, project: string | unde
   // started from. Anything read across an await has to be captured on THIS side of it.
   // On the Console the page names no project, so the composer's own scope does (lib/projectScope.tsx).
   const base = project ? projectApiBase(project) : apiBase()
-  const buf = await file.arrayBuffer()
-  let bin = ""
-  const bytes = new Uint8Array(buf)
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  const res = await fetch(`${base}/attach`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name, data: btoa(bin) }),
-  })
-  if (!res.ok) return null
-  const json = (await res.json()) as { path?: string }
-  return json.path ?? null
+  return uploadAttachment(file, name, base)
 }
 
 // A staged context reference in the prose is the literal `@guide.md:3` token the ⌘I flow splices in
@@ -340,11 +331,11 @@ export function Composer({
     const paths: string[] = []
     try {
       for (const { file, name } of allowed) {
-        const path = await uploadAttachment(file, name, project)
-        // A null means /attach rejected it (decode/write failure — the type allowlist already ran
-        // client-side above). Don't leave the user guessing why nothing appeared.
-        if (path) paths.push(path)
-        else showToast(`Could not attach ${name}`)
+        const result = await uploadToBoard(file, name, project)
+        // The type allowlist and the size cap already ran above, so a refusal here is the board's or the
+        // network's, and its reason is the one clue the person has: say it rather than leave them guessing.
+        if ("path" in result) paths.push(result.path)
+        else showToast(`Could not attach ${name}: ${result.error}`)
       }
     } finally {
       setUploading(false)
@@ -688,6 +679,9 @@ export function Composer({
   const [held, setHeld] = useState(false)
   const phoneRootRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(phoneRootRef, Boolean(phone))
+  // iOS pans the page to reveal the prompt as the keyboard rises, taking the header off the top; undone
+  // while the prompt has the focus, so the inset lifts the bar instead (lib/keyboardInset).
+  useUndoKeyboardPan(phoneRootRef, Boolean(phone))
   const pressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const longPressedRef = useRef(false)
   useEffect(() => () => clearTimeout(pressTimerRef.current), [])

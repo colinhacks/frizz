@@ -1,17 +1,12 @@
 import { useEffect, useRef, useState } from "react"
-import { AlertTriangle, RefreshCw, X } from "lucide-react"
+import { AlertTriangle, X } from "lucide-react"
 import type { BootView } from "@frizz/shared"
 import { Z_RESTART } from "../lib/layers.ts"
 import { isAppWindow } from "../lib/displayMode.ts"
 import { pressesShortcut } from "../lib/shortcuts.ts"
 import { requestFrizzOpenNow } from "../api/restart.ts"
+import { restartCardView } from "../lib/restartCardView.ts"
 import { BootProgressCard } from "./BootProgress.tsx"
-
-// The default copy shown while the supervisor rebuilds and promotes a fresh Frizz artifact. The
-// supervisor may hand us a more specific `message`; when it does we show that as the sub-line.
-const RESTART_HEADING = "Updating and restarting Frizz"
-const RESTART_BODY =
-  "This may take a moment while the new build is being prepared. All of your threads will continue running normally."
 
 // The copy once the hold has run past its deadline (finding 1, audit 2026-09-11): the old process is
 // gone, nothing answers on the port, and the only remedy is the terminal. `silentFor` is the house
@@ -66,6 +61,7 @@ export function RestartOverlay({
   stalled = false,
   silentFor,
   progress,
+  ready = false,
 }: {
   open: boolean
   message?: string | null
@@ -73,8 +69,13 @@ export function RestartOverlay({
   stalled?: boolean
   /** How long nothing has answered, already spelled in the house grammar (`3m`). */
   silentFor?: string
-  /** What the restart is doing, when the launcher reports it (api/restart.ts `progress`): drawn as a checklist. */
+  /**
+   * What the restart is doing, drawn as a checklist: the launcher's view, or the first frame PageFrame
+   * builds before the launcher says anything (lib/restartCardView.ts).
+   */
   progress?: BootView
+  /** The restart is over and the card holds its last frame for a beat (PageFrame READY_BEAT_MS). */
+  ready?: boolean
 }) {
   const cardRef = useRef<HTMLDivElement>(null)
   // Dismissal is per stall: a board that answers again and then goes silent again earns a fresh notice.
@@ -154,56 +155,41 @@ export function RestartOverlay({
     )
   }
 
-  if (progress) {
-    const requestOpenNow = () => {
-      setOpenNow({ sent: true })
-      void requestFrizzOpenNow().then((answer) => {
-        if (!answer.ok) setOpenNow({ sent: false, error: answer.message })
-      })
-    }
-    return (
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-label={progress.title}
-        // The same blocking scrim as the card below: see its comment.
-        className={`pointer-events-auto fixed inset-0 ${Z_RESTART} flex items-center justify-center bg-scrim-55 px-4 backdrop-blur-md backdrop-saturate-150`}
-      >
-        <BootProgressCard view={progress} cardRef={cardRef} onOpenNow={requestOpenNow} openNowSent={openNow.sent} openNowError={openNow.error} />
-      </div>
-    )
-  }
-
-  // A cleaned-up supervisor message reads as a status sub-line under the default body; drop anything
-  // that is empty or just repeats the heading noise.
+  // ONE CARD FOR THE WHOLE RESTART (2026-12-02): there is no plain spinner card any more. PageFrame hands
+  // over a view from the first frame, and a caller that has none (a fixture, a page cold-loaded mid-restart
+  // with nothing recorded) gets the same first frame with nothing known.
+  const view = progress ?? restartCardView({ startedAt: Date.now(), kind: "restart" }, undefined, Date.now())
+  // A supervisor's status line, when it sends one, reads under the card's sentence; blank ones are dropped.
   const detail = message?.trim() ? message.trim() : null
-
+  const requestOpenNow = () => {
+    setOpenNow({ sent: true })
+    void requestFrizzOpenNow().then((answer) => {
+      if (!answer.ok) setOpenNow({ sent: false, error: answer.message })
+    })
+  }
   return (
     <div
       role="alertdialog"
       aria-modal="true"
-      aria-label={RESTART_HEADING}
+      aria-label={view.title}
+      data-restart-overlay=""
       // z-[300] beats the shared Radix Dialog (z-[200]) so a dialog already open when a
       // supervisor-initiated restart begins is covered, not tied. A heavier black wash than the
       // frosted dialogs (black/55 vs /30) reads as a genuine block; the scrim captures pointer events —
       // `pointer-events-auto` said outright, because a modal Radix layer underneath (a phone drawer,
       // Settings, ⌘K) makes <body> click-through, and an inherited `none` let clicks through the block.
-      className={`pointer-events-auto fixed inset-0 ${Z_RESTART} flex items-center justify-center bg-scrim-55 px-4 backdrop-blur-md backdrop-saturate-150`}
+      // `restart-overlay-in` fades the scrim in and lifts the card (styles.css): it used to cut in mid-tap.
+      className={`restart-overlay-in pointer-events-auto fixed inset-0 ${Z_RESTART} flex items-center justify-center bg-scrim-55 px-4 backdrop-blur-md backdrop-saturate-150`}
     >
-      <div
-        ref={cardRef}
-        tabIndex={-1}
-        className="w-[min(26rem,calc(100vw-2rem))] rounded-2xl border border-border-strong bg-elevated p-6 text-center shadow-2xl shadow-shadow-ink/60 outline-none"
-      >
-        <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-fg/10 text-fg">
-          <RefreshCw size={20} strokeWidth={2.25} className="animate-spin" aria-hidden="true" />
-        </span>
-        <h2 className="mt-4 text-[15px] font-semibold tracking-[-0.01em] text-fg pointer-coarse:text-[17px]">{RESTART_HEADING}</h2>
-        <p className="mt-2 text-[12.5px] leading-relaxed text-muted pointer-coarse:text-[15px]">{RESTART_BODY}</p>
-        {/* Only the supervisor's changing status line is a live region, so a screen reader isn't
-            re-read the whole dialog each poll; alertdialog already announces the rest once on open. */}
-        {detail && <p aria-live="polite" className="mt-2 text-[11.5px] leading-relaxed text-muted-80 pointer-coarse:text-[13px]">{detail}</p>}
-      </div>
+      <BootProgressCard
+        view={view}
+        cardRef={cardRef}
+        ready={ready}
+        detail={detail}
+        onOpenNow={requestOpenNow}
+        openNowSent={openNow.sent}
+        openNowError={openNow.error}
+      />
     </div>
   )
 }

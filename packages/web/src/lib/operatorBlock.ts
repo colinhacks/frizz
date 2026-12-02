@@ -1,7 +1,7 @@
 import type { PendingAsk, ThreadView } from "@frizz/shared"
 
 // What the bottom of a thread says while a worker is blocked on a PERSON — the two decisions the
-// runtime-status ladder (ChatView `runtimeStatusRung`) needs and must not get wrong, kept here so they
+// runtime-status ladder (components/runtimeStatusRung) needs and must not get wrong, kept here so they
 // are importable by a test.
 //
 // Both used to assume a terminal. A permission prompt drew "respond in your external terminal", and so

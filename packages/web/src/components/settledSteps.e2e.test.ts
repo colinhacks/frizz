@@ -133,6 +133,31 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     await page.click("[data-steps-send]")
     await page.waitForFunction(() => (window as unknown as { __sent: string[] }).__sent.length > 0, { timeout: 10_000 })
     assert.deepEqual(await sent(), [BOTH_DONE], "one reply, the checklist of both")
+
+    // …AND WHAT IS IN THE BAR GOES WITH IT, whichever Send is pressed (2026-12-02: a phone ticked the step
+    // that asked for a screenshot with the screenshot already attached in the bar, and the card's Send left
+    // it behind). An attachment is a path line in the draft, so a typed line and one attached path stand for
+    // both. The control is the first send above: an empty bar adds nothing under the report.
+    const NOTE = "Here is the screenshot.\n/Users/me/Library/Application Support/Frizz/projects/p/attachments/1-ab/IMG_7647.png"
+    const bar = "textarea"
+    const barText = () => page.$eval(bar, (el) => (el as HTMLTextAreaElement).value)
+    for (const press of ["[data-steps-send]", "[data-phone-send]"]) {
+      await read("rest&drawer=1")
+      await recordSends()
+      await tick()
+      await page.click(bar)
+      await page.keyboard.type("Here is the screenshot.")
+      await page.keyboard.down("Shift")
+      await page.keyboard.press("Enter")
+      await page.keyboard.up("Shift")
+      await page.keyboard.type("/Users/me/Library/Application Support/Frizz/projects/p/attachments/1-ab/IMG_7647.png")
+      await page.waitForSelector(press)
+      await page.click(press)
+      await page.waitForFunction(() => (window as unknown as { __sent: string[] }).__sent.length > 0, { timeout: 10_000 })
+      assert.deepEqual(await sent(), [`${BOTH_DONE}\n\n${NOTE}`], `${press}: one reply, the report with the bar's words and attachment under it`)
+      await page.waitForFunction((sel) => !(document.querySelector(sel) as HTMLTextAreaElement | null)?.value, { timeout: 10_000 }, bar)
+      assert.equal(await barText(), "", `${press}: the bar is empty once it went`)
+    }
     await page.setViewport({ width: 900, height: 1000 })
 
     // SENT, worker mid-turn: the card stays where it was, its box ticked and no longer a control.
@@ -211,6 +236,53 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     assert.deepEqual(moved.cards[1].ticks, [], "and carries no box")
     assert.equal(moved.shellProse, false)
     assert.equal(moved.stepsProse, 1)
+
+    // NOBODY REPLIED, AND THE WORKER PARKED AGAIN on its PR, naming no steps (2026-12-02, of a queued phone
+    // thread whose newest card named only its PR: "How come this thread is in Queue yet I have no action to
+    // do anything about it?"). The resting card carries the owed list as live boxes, under the human's
+    // kind and over the PR it names, and the prompt box does not count the list a second time. The steps
+    // card that asked becomes the record, so the list is live once and a phone has one Send (pullfrog on
+    // colinhacks/frizz#163). `moved` above is the control: a list all reported done carries nothing.
+    //
+    // `held` is the same park as `status: watching`, with the board holding the steps rest as the handoff
+    // the thread still queues on, which draws that card live just above the resting one unless it defers.
+    const parkedCard = { kind: "Awaiting human", title: "acme/app#391 with the maintainer, and the npm sign-in for 4.2.0", steps: STEPS, ticks: [false, false], controls: 2 }
+    const askedRecord = { ...stepsCard, ticks: [false, false], controls: 0, send: false }
+    const liveOnce = async () => page.evaluate((sel) => {
+      const cards = [...document.querySelectorAll(sel)]
+      const last = cards[cards.length - 1] as HTMLElement
+      return {
+        pr: !!last.querySelector("a[href*='acme/app/pull/391']"),
+        todoCount: !!document.querySelector("[data-ops-count=todo]"),
+        controls: document.querySelectorAll("[data-awaiting-steps] button[role=checkbox]").length,
+        sends: document.querySelectorAll("[data-steps-send]").length,
+      }
+    }, CARD)
+    for (const at of ["parked", "held"]) {
+      const parked = await read(at)
+      assert.deepEqual(parked.cards, [askedRecord, { ...parkedCard, send: false }], `${at}: the asking card is the record, and the resting card carries the owed steps`)
+      assert.deepEqual(await liveOnce(), { pr: true, todoCount: false, controls: 2, sends: 0 }, `${at}: the PR stays on the card, the boxes are live once, and the to-dos are not counted over the box`)
+    }
+
+    // ON A PHONE, where that card and the bottom bar are the whole page, it draws the one Send, and a tick
+    // on it is the list's.
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    for (const at of ["parked", "held"]) {
+      const parkedPhone = await read(`${at}&drawer=1`)
+      assert.deepEqual(parkedPhone.cards, [askedRecord, { ...parkedCard, send: true }], `${at}: one Send, on the resting card`)
+      assert.deepEqual(await liveOnce(), { pr: true, todoCount: false, controls: 2, sends: 1 })
+    }
+    await recordSends()
+    const barVerbs = () => page.evaluate(() => ({ done: !!document.querySelector("[data-phone-done]"), snooze: !!document.querySelector("[data-phone-snooze]") }))
+    assert.deepEqual(await barVerbs(), { done: false, snooze: false }, "the bar stands down while the steps are owed")
+    await tick()
+    // …AND WHILE THE TICKS ARE STILL UNSENT (pullfrog on colinhacks/frizz#163): the card's Send is the verb,
+    // not an archive or a snooze beside it.
+    assert.deepEqual(await barVerbs(), { done: false, snooze: false }, "and while every box is ticked but not sent")
+    await page.click("[data-steps-send]")
+    await page.waitForFunction(() => (window as unknown as { __sent: string[] }).__sent.length > 0, { timeout: 10_000 })
+    assert.deepEqual(await sent(), [BOTH_DONE], "one reply, the checklist of both")
+    await page.setViewport({ width: 900, height: 1000 })
 
     assert.deepEqual(errors, [], "no console or page errors")
   } finally {

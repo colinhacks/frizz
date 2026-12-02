@@ -61,6 +61,16 @@ export const ATTACHMENT_MAX_BASE64_CHARS = 25_000_000
 // oversized file with a clear message before it spends time encoding a doomed upload.
 export const ATTACHMENT_MAX_BYTES = Math.floor(ATTACHMENT_MAX_BASE64_CHARS / 4) * 3
 
+// A file larger than one piece goes up in PIECES, each its own request, and a last request joins them. The
+// frizz.sh relay refuses any request body past 700 KiB (RELAY_MAX_VISITOR_BODY in relay-protocol.ts),
+// and an upload is base64 inside JSON, so one request could carry only ~537 KB of file: a phone's full-screen
+// screenshot, 1–3 MB of PNG, was refused with a 413. 384 KiB of file is 512 KiB of base64, which leaves the
+// envelope (the upload id and the piece's number) ~188 KiB of room under that cap.
+export const ATTACHMENT_PIECE_BYTES = 384 * 1024
+export const ATTACHMENT_PIECE_MAX_BASE64_CHARS = Math.ceil(ATTACHMENT_PIECE_BYTES / 3) * 4
+// The most pieces one upload may have: enough for the largest file a single request may carry.
+export const ATTACHMENT_MAX_PIECES = Math.ceil(ATTACHMENT_MAX_BYTES / ATTACHMENT_PIECE_BYTES)
+
 const ATTACHMENT_EXT_SET: ReadonlySet<string> = new Set(ATTACHMENT_EXTENSIONS)
 // Lowercased extension (no dot) of a filename, or "" when it has none.
 export function attachmentExtension(name: string): string {

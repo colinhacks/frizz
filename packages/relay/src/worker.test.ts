@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { generateClaimIdentity, exportClaimPublicKey, parseFrame, relayHandshakeInput, serializeFrame, encodeBody } from "@frizz/shared"
 import { Board, boardNameFor, handshakeAccepted, ownerPubkeyFor, visitorResponseInit, type RelayEnv } from "./worker.ts"
-import { ISSUED_HEADER, OWNER_HEADER } from "./visitor-headers.ts"
+import { CLAIMED_AT_HEADER, ISSUED_HEADER, OWNER_HEADER } from "./visitor-headers.ts"
 
 const NOW = 1_800_000_000_000
 
@@ -323,6 +323,19 @@ test("a body cut short by a drop fails the visitor's response instead of ending 
   await assert.rejects(visitor.text(), "a truncated body read as complete")
 })
 
+test("a board answer the relay cannot pass on is a 504 in the relay's own words, not the runtime's", async () => {
+  // The runtime's message for a header it refuses quotes the header, which is whatever the board sent.
+  const { board, connect } = liveBoard()
+  const socket = await connect("key-a", 100)
+  const response = board.fetch(new Request("https://ada.frizz.sh/_frizz/rpc/boardState", { headers: { [OWNER_HEADER]: "key-a", "sec-fetch-mode": "cors" } }))
+  await tick()
+  const id = (requestsOn(socket)[0] as unknown as { id: string }).id
+  board.webSocketMessage(socket as unknown as WorkerWebSocket, serializeFrame({ t: "res", id, status: 200, headers: [["x-board", "a\u0000b"]], end: true }))
+  const answer = await response
+  assert.equal(answer.status, 504)
+  assert.equal(await answer.text(), "The board did not answer: it sent an answer the relay could not pass on")
+})
+
 test("a page load the relay cannot serve gets a page that loads the board again by itself, and a fetch gets text", async () => {
   // A line of plain text ran nothing, and a board opened from the home screen has no reload button.
   const { board } = liveBoard()
@@ -330,11 +343,37 @@ test("a page load the relay cannot serve gets a page that loads the board again 
   assert.equal(page.status, 502)
   assert.match(page.headers.get("content-type") ?? "", /text\/html/)
   assert.equal(page.headers.get("cache-control"), "no-store")
-  assert.match(await page.text(), /location\.reload\(\)/)
+  assert.match(page.headers.get("content-security-policy") ?? "", /default-src .none./)
+  const html = await page.text()
+  assert.match(html, /data-kind="offline"/)
+  assert.match(html, /ada\.frizz\.sh/)
+  assert.match(html, /location\.reload\(\)/)
 
   const read = await board.fetch(new Request("https://ada.frizz.sh/_frizz/rpc/boardState", { headers: { [OWNER_HEADER]: "key-a", "sec-fetch-mode": "cors" } }))
   assert.equal(read.status, 502)
   assert.equal(await read.text(), "This Frizz board is not running right now.")
+})
+
+test("an unclaimed name gets a page saying so for a page load, and the same text as before for anything else", async () => {
+  const workerDefault = (await import("./worker.ts")).default
+  const env = {
+    FRIZZ_ZONE: "frizz.sh",
+    CLAIMS: { get: async () => null },
+    BOARD: { idFromName: () => "id", get: () => assert.fail("an unclaimed name reached the Durable Object") },
+  } as unknown as RelayEnv
+
+  const page = await workerDefault.fetch(new Request("https://nobody.frizz.sh/", { headers: { "sec-fetch-mode": "navigate" } }), env)
+  assert.equal(page.status, 404)
+  assert.match(page.headers.get("content-type") ?? "", /text\/html/)
+  assert.match(page.headers.get("content-security-policy") ?? "", /default-src .none./)
+  const html = await page.text()
+  assert.match(html, /data-kind="unclaimed"/)
+  assert.match(html, /nobody\.frizz\.sh/)
+  assert.doesNotMatch(html, /id="retry"/)
+
+  const read = await workerDefault.fetch(new Request("https://nobody.frizz.sh/_frizz/rpc/boardState", { headers: { "sec-fetch-mode": "cors" } }), env)
+  assert.equal(read.status, 404)
+  assert.equal(await read.text(), "No Frizz board has claimed this name.")
 })
 
 test("a woken relay tells the board to close every terminal whose visitor it just closed", async () => {
@@ -390,4 +429,62 @@ for (const method of ["GET", "HEAD"]) {
     assert.equal(forwarded.get("sec-fetch-site"), "cross-site")
   })
 }
+
+test("a stale KV claim epoch cannot kick a newer board (4003) or re-attach the old key", async () => {
+  const { board, connect } = liveBoard()
+  // New owner K_new connects at claimedAt = 2000.
+  await board.fetch(new Request("https://ada.frizz.sh/_relay/connect?h=x", {
+    headers: { upgrade: "WebSocket", [OWNER_HEADER]: "key-new", [CLAIMED_AT_HEADER]: "2000", [ISSUED_HEADER]: "100" },
+  }))
+  // Stale PoP caching K_old (claimedAt = 1000) sends a visitor request — must get 503 and NOT kick key-new.
+  const staleVisit = await board.fetch(new Request("https://ada.frizz.sh/", {
+    headers: { [OWNER_HEADER]: "key-old", [CLAIMED_AT_HEADER]: "1000" },
+  }))
+  assert.equal(staleVisit.status, 503)
+  // Stale PoP lets K_old try to connect — must be refused 401.
+  const staleConnect = await board.fetch(new Request("https://ada.frizz.sh/_relay/connect?h=x", {
+    headers: { upgrade: "websocket", [OWNER_HEADER]: "key-old", [CLAIMED_AT_HEADER]: "1000", [ISSUED_HEADER]: "200" },
+  }))
+  assert.equal(staleConnect.status, 401)
+  // New owner is still connected and answers cleanly.
+  assert.ok(connect)
+})
+
+test("worker rejects Sec-Fetch-Dest: serviceworker and oversized chunked bodies before calling the DO", async () => {
+  const workerDefault = (await import("./worker.ts")).default
+  let doCalled = false
+  const env = {
+    FRIZZ_ZONE: "frizz.sh",
+    CLAIMS: { get: async () => JSON.stringify({ pubkey: "KEY", claimedAt: 1000 }) },
+    BOARD: {
+      idFromName: () => "id",
+      get: () => ({ fetch: async () => { doCalled = true; return new Response("ok") } }),
+    },
+  } as unknown as RelayEnv
+
+  const swRes = await workerDefault.fetch(new Request("https://ada.frizz.sh/sw.js", {
+    headers: { "sec-fetch-dest": "serviceworker" },
+  }), env)
+  assert.equal(swRes.status, 403)
+  assert.equal(swRes.headers.get("x-content-type-options"), "nosniff")
+  assert.equal(doCalled, false)
+
+  // Chunked body exceeding 700 KiB without content-length must be refused 413 in the stateless Worker.
+  const bigChunk = new Uint8Array(800 * 1024)
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(bigChunk)
+      controller.close()
+    },
+  })
+  const bigRes = await workerDefault.fetch(new Request("https://ada.frizz.sh/_frizz/rpc/dispatch", {
+    method: "POST",
+    body: stream,
+    // @ts-expect-error duplex required by Node undici Request for ReadableStream body
+    duplex: "half",
+  }), env)
+  assert.equal(bigRes.status, 413)
+  assert.equal(bigRes.headers.get("x-content-type-options"), "nosniff")
+  assert.equal(doCalled, false)
+})
 

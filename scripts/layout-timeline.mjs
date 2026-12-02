@@ -317,7 +317,7 @@ try {
       // Its group headings ("Sub-agents", "Background shells", …) by name and top, so a group that
       // stayed can be told apart from the one that came or went.
       const sideHeads = sideRail ? [...sideRail.querySelectorAll('[class*="uppercase"]')].map((e) => [(e.textContent ?? "").replace(/[0-9\s]+$/, "").trim(), Math.round(e.getBoundingClientRect().top)]) : []
-      const overlay = Boolean(document.querySelector('[role="alertdialog"][aria-label="Updating and restarting Frizz"]'))
+      const overlay = Boolean(document.querySelector('[role="alertdialog"][data-restart-overlay]'))
       if (read) {
         const { scroller, pane } = read
         const xs = new Set()

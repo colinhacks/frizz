@@ -90,7 +90,10 @@ const runner = spawn(
     // test sandboxed. Every server a test boots runs the machine's PATH `claude`/`codex` unless the
     // test names a stand-in, exactly as before 2026-09-04; runtimes.test.ts covers the provisioner
     // itself against a local registry. Set FRIZZ_RUNTIMES yourself to override.
-    env: { FRIZZ_RUNTIMES: "path", ...process.env, FRIZZ_TEST_LEDGER: ledgerPath },
+    // Tests make throwaway repos and commit in them, so the developer's own git config (a global
+    // commit.gpgsign above all) must not reach them: CI has none, and a signer that cannot sign
+    // unattended failed every such test on a contributor's Mac (colinhacks/frizz#148).
+    env: { FRIZZ_RUNTIMES: "path", ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", FRIZZ_TEST_LEDGER: ledgerPath },
   },
 );
 

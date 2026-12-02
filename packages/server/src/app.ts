@@ -6,7 +6,8 @@ import { Readable } from "node:stream"
 import { mountRouter } from "@frizz/rpc/server"
 import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER, type ServerEvent, frizzRoute } from "@frizz/shared"
 import { createRouter } from "./router.ts"
-import { ATTACHMENT_INVALID_JSON, storeAttachment } from "./attachment-intake.ts"
+import { ATTACHMENT_INVALID_JSON, attachmentAnswer, intakeAttachment } from "./attachment-intake.ts"
+import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
 import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, sameOriginVouchHolds, VOUCHED_HEADER } from "./local-origin.ts"
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
@@ -82,6 +83,9 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
       "x-forwarded-host": c.req.header("x-forwarded-host"),
       "x-forwarded-port": c.req.header("x-forwarded-port"),
       "x-forwarded-proto": c.req.header("x-forwarded-proto"),
+      "cf-connecting-ip": c.req.header("cf-connecting-ip"),
+      "x-real-ip": c.req.header("x-real-ip"),
+      "true-client-ip": c.req.header("true-client-ip"),
     }, port, allowMissingOrigin)) {
       return c.text("Forbidden", 403)
     }
@@ -200,7 +204,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // reads it from the 0600 owner record and health proves only its project-bound SHA-256 digest.
   app.post(frizzRoute("/control/stop"), (c) => {
     const supplied = c.req.header("x-frizz-launch-token")
-    if (!options.controlToken || !supplied || supplied !== options.controlToken) return c.text("Forbidden", 403)
+    if (!options.controlToken || !supplied || !secretsMatch(supplied, options.controlToken)) return c.text("Forbidden", 403)
     if (!options.requestOwnerStop) return c.text("Owner control unavailable", 503)
     const stop = setTimeout(options.requestOwnerStop, 25)
     stop.unref()
@@ -214,7 +218,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   app.post(frizzRoute(LAUNCH_ROUTE_PATH), async (c) => {
     const supplied = c.req.header(LAUNCH_TOKEN_HEADER)
     const held = [options.controlToken, options.machineToken].filter((token): token is string => !!token)
-    if (!supplied || !held.includes(supplied)) return c.text("Forbidden", 403)
+    if (!supplied || !held.some((token) => secretsMatch(supplied, token))) return c.text("Forbidden", 403)
     const request = parseLaunchRouteRequest(await c.req.json().catch(() => undefined))
     if ("error" in request) return c.json({ error: request.error }, 400)
     const home = options.launchRouting?.home
@@ -243,16 +247,21 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   app.post(frizzRoute(REMOTE_SETUP_PATH), async (c) => {
     const supplied = c.req.header(LAUNCH_TOKEN_HEADER)
     const held = [options.controlToken, options.machineToken].filter((token): token is string => !!token)
-    if (!supplied || !held.includes(supplied)) return c.text("Forbidden", 403)
+    if (!supplied || !held.some((token) => secretsMatch(supplied, token))) return c.text("Forbidden", 403)
     const answered = await remoteSetup.handle(await c.req.json().catch(() => undefined))
     return c.json(answered.body, answered.status as 200 | 400 | 404)
   })
 
   // Pictures AND videos (a ```lightbox gallery plays both), in byte ranges — see local-image.ts.
   app.get(frizzRoute("/local-image"), (c) => {
+    const rawPath = c.req.query("path")
     // One 404 for a remote caller's refusal, as for a missing file: the answer says nothing about the disk.
-    if (accessIn(c) === "read-and-answer" && !mayReadRemotely(c.req.query("path") ?? "")) return c.text("404", 404)
-    const r = resolveLocalImage(c.req.query("path"), c.req.header("range"), restoreToolImage)
+    // Thread the canonical path straight into the resolver so a symlink swap cannot race the gate.
+    const effectivePath = accessIn(c) === "read-and-answer"
+      ? remoteReadablePath(rawPath ?? "", remoteProjectDirs(ctx.project.dir))
+      : rawPath
+    if (accessIn(c) === "read-and-answer" && !effectivePath) return c.text("404", 404)
+    const r = resolveLocalImage(effectivePath ?? undefined, c.req.header("range"), restoreToolImage)
     if (r.status === 416) return c.body(null, 416, { "content-range": `bytes */${r.size}`, "accept-ranges": "bytes" })
     if (r.status === 400 || r.status === 404) return c.text(String(r.status), r.status)
     // Hono answers a HEAD by running this handler and dropping the body, so open no file for one.
@@ -268,8 +277,12 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   app.get(frizzRoute("/local-file"), (c) => {
     let file
     try {
-      if (accessIn(c) === "read-and-answer" && !mayReadRemotely(c.req.query("path") ?? "")) return c.text("404", 404)
-      file = resolveServedLocalFile(c.req.query("path") ?? "", openableFileRoots(ctx.project, registeredWorktreeRoots(ctx.storage)))
+      const rawPath = c.req.query("path") ?? ""
+      const effectivePath = accessIn(c) === "read-and-answer"
+        ? remoteReadablePath(rawPath, remoteProjectDirs(ctx.project.dir))
+        : rawPath
+      if (accessIn(c) === "read-and-answer" && !effectivePath) return c.text("404", 404)
+      file = resolveServedLocalFile(effectivePath ?? "", openableFileRoots(ctx.project, registeredWorktreeRoots(ctx.storage)))
     } catch {
       return c.text("404", 404)
     }
@@ -338,16 +351,18 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // Attachment intake (attachment-intake.ts). The launcher answers a browser's upload itself, so this route
   // serves what the launcher passes on: a caller it would not answer for, a project it could not name, and every
   // upload through a launcher older than that split.
-  app.post(frizzRoute("/attach"), async (c) => {
-    let body: unknown
-    try {
-      body = await c.req.json()
-    } catch {
-      return c.json({ error: ATTACHMENT_INVALID_JSON }, 400)
-    }
-    const result = await storeAttachment(ctx.project.stateDir, body)
-    return result.status === 200 ? c.json({ path: result.path }) : c.json({ error: result.error }, 400)
-  })
+  for (const [path, route] of [["/attach", "whole"], ["/attach/piece", "piece"], ["/attach/commit", "commit"]] as const) {
+    app.post(frizzRoute(path), async (c) => {
+      let body: unknown
+      try {
+        body = await c.req.json()
+      } catch {
+        return c.json({ error: ATTACHMENT_INVALID_JSON }, 400)
+      }
+      const result = await intakeAttachment(ctx.project.stateDir, route, body)
+      return c.json(attachmentAnswer(result), result.status)
+    })
+  }
 
   // Delta SSE — the FALLBACK board transport, for a page whose server has no /ws (api/sse.ts). The /ws
   // board channel carries deltas only and resumes from a board read over HTTP (app-socket.ts); SSE keeps

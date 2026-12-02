@@ -155,7 +155,7 @@ test("a square drawn before is drawn from its kept picture in the first frame, s
     assert.match(html, /object-cover/)
     // Kept bytes and no remembered fit: the network's copy, faded in, so it cannot land in the wrong shape.
     resetProjectIconSeenForTests()
-    localStorage.removeItem("frizz-project-icons-seen-v2")
+    localStorage.removeItem("frizz-project-icons-seen-v3")
     const unseen = renderToStaticMarkup(createElement(ProjectSquare, { project, size: 34 }))
     assert.match(unseen, /src="\/_frizz\/project-icon\?id=p-cached/)
     assert.match(unseen, /opacity-0/)
@@ -186,11 +186,12 @@ function withLocalStorage(initial: Record<string, string>, fn: (store: Map<strin
   }
 }
 
-test("projectIconSeen reads v2 entries, drops v1, and does not adopt stale entries across iconVersion changes", () => {
+test("projectIconSeen reads v3 entries, drops v1 and v2, and does not adopt stale entries across iconVersion changes", () => {
   withLocalStorage(
     {
       "frizz-project-icons-seen": '{"old:1":true}',
-      "frizz-project-icons-seen-v2": JSON.stringify({
+      "frizz-project-icons-seen-v2": '{"old:2":false}',
+      "frizz-project-icons-seen-v3": JSON.stringify({
         "p:": true,
         "p:h1": true,
       }),
@@ -201,6 +202,7 @@ test("projectIconSeen reads v2 entries, drops v1, and does not adopt stale entri
       assert.equal(seenProjectIcon("p:h1"), true)
       assert.equal(seenProjectIcon("p:h2"), undefined, "a new iconVersion never adopts an older or unversioned entry")
       assert.equal(store.has("frizz-project-icons-seen"), false, "retired v1 key is removed")
+      assert.equal(store.has("frizz-project-icons-seen-v2"), false, "retired v2 key is removed")
     },
   )
 })

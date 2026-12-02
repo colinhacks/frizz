@@ -435,7 +435,8 @@ export function RestartActionButton({
     <button
       type="button"
       aria-describedby="update-restart-popover"
-      aria-label={checks ? "Check for updates" : current ? (rejected ? UPDATE_UNDONE : "Frizz is up to date") : update ? "Update Frizz" : "Restart Frizz"}
+      // An undone update keeps its name even where a click checks again: the rollback is the news.
+      aria-label={current && rejected ? UPDATE_UNDONE : checks ? "Check for updates" : current ? "Frizz is up to date" : update ? "Update Frizz" : "Restart Frizz"}
       disabled={busy}
       aria-busy={busy || checking || undefined}
       // aria-disabled, not the native attribute, for the same reason as AiRenameButton: the popover
@@ -482,7 +483,7 @@ function PrepareRing({ fraction }: { fraction: number | undefined }) {
   const filled = known ? Math.max(0.02, Math.min(1, fraction)) : 0.25
   return (
     <span className="relative flex h-5 w-5 items-center justify-center" data-prepare-ring={known ? Math.round(filled * 100) : "indeterminate"}>
-      <svg aria-hidden="true" viewBox="0 0 20 20" className={`absolute inset-0 h-5 w-5 -rotate-90${known ? "" : " animate-spin"}`}>
+      <svg aria-hidden="true" viewBox="0 0 20 20" className={`absolute inset-0 h-5 w-5 -rotate-90 ${known ? "" : "animate-spin"}`}>
         <circle cx="10" cy="10" r={RING_RADIUS} fill="none" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.5" />
         <circle
           cx="10"

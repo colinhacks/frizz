@@ -28,6 +28,7 @@
 /** The request and response header names the relay sets between the Worker and the Durable Object. Never a visitor's. */
 export const OWNER_HEADER = "x-frizz-relay-owner"
 export const ISSUED_HEADER = "x-frizz-relay-issued"
+export const CLAIMED_AT_HEADER = "x-frizz-relay-claimed-at"
 
 /** A short, stable tag of a key: enough that two keys never share one, and valid inside an ETag. */
 export function keyTagOf(pubkey: string): string {
@@ -35,7 +36,26 @@ export function keyTagOf(pubkey: string): string {
 }
 
 const CONDITIONAL_BY_DATE = new Set(["if-modified-since", "if-unmodified-since", "if-range"])
-const INTERNAL = new Set([OWNER_HEADER, ISSUED_HEADER])
+const INTERNAL = new Set([OWNER_HEADER, ISSUED_HEADER, CLAIMED_AT_HEADER])
+
+/**
+ * Response headers stripped unconditionally: date validators (a previous holder can pin them in the future),
+ * service worker scope widening, persistent origin-wide reporting/alt-service policies (which outlive a key
+ * handover and can leak `?frizz_code=` URLs on transient 502/504 errors), CDN-specific cache overrides, and
+ * `Clear-Site-Data` (Frizz never sends it, and `frizz.sh` is not on the PSL so cookie-clearing hits every board).
+ */
+const STRIPPED_VISITOR_HEADERS = new Set([
+  "expires",
+  "last-modified",
+  "service-worker-allowed",
+  "nel",
+  "report-to",
+  "reporting-endpoints",
+  "alt-svc",
+  "cdn-cache-control",
+  "cloudflare-cdn-cache-control",
+  "clear-site-data",
+])
 
 /** A visitor's request headers as the board should see them. */
 export function headersForBoard(headers: Array<[string, string]>, keyTag: string): Array<[string, string]> {
@@ -63,7 +83,7 @@ export function headersForVisitor(headers: Array<[string, string]>, keyTag: stri
       cacheControl = cacheControl === null ? value : `${cacheControl}, ${value}`
       continue
     }
-    if (lower === "expires" || lower === "last-modified" || lower === "service-worker-allowed") continue
+    if (STRIPPED_VISITOR_HEADERS.has(lower)) continue
     if (lower === "etag") {
       const tagged = wrapTag(value, keyTag)
       if (tagged) out.push([name, tagged])
@@ -73,17 +93,16 @@ export function headersForVisitor(headers: Array<[string, string]>, keyTag: stri
       out.push([name, withoutDomain(value)])
       continue
     }
-    if (lower === "clear-site-data") {
-      const kept = value
-        .split(",")
-        .map((part) => part.trim())
-        .filter((part) => part && !/^"(cookies|\*)"$/i.test(part))
-      if (kept.length) out.push([name, kept.join(", ")])
-      continue
-    }
     out.push([name, value])
   }
-  out.push(["cache-control", cacheControl !== null && /(^|[,\s])no-store([,\s]|$)/i.test(cacheControl) ? cacheControl : "no-cache"])
+  // Never emit the board's raw Cache-Control header: an interim holder could pair an unknown extension
+  // containing `no-store` with `public, max-age=31536000, immutable` and poison the browser cache across
+  // a key handover. Parse comma-delimited tokens strictly and emit only canonical literal directives.
+  const directives = cacheControl === null ? [] : cacheControl.split(",").map((d) => d.trim().toLowerCase())
+  const hasNoStore = directives.includes("no-store")
+  const hasNoTransform = directives.includes("no-transform")
+  const policy = hasNoStore ? "no-store" : "no-cache"
+  out.push(["cache-control", hasNoTransform ? `${policy}, no-transform` : policy])
   return out
 }
 

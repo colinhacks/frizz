@@ -2036,6 +2036,19 @@ test("the launcher takes an upload with the child frozen or gone, under the same
     assert.equal(byId.status, 200, byId.body)
     assert.equal(project.stored(), 2)
 
+    // A file too large for one relayed request comes in pieces, each answered here too, then joined by its commit.
+    const upload = "00112233445566778899aabbccddeeff"
+    for (const [part, text] of [[1, "second half"], [0, "first half, "]] as const) {
+      const piece = await posted(port, `${route}/piece`, browser, JSON.stringify({ upload, part, data: Buffer.from(text).toString("base64") }))
+      assert.equal(piece.status, 200, piece.body)
+    }
+    assert.equal(project.stored(), 2, "a piece is not a file")
+    const joined = await posted(port, `${route}/commit`, browser, JSON.stringify({ upload, parts: 2, name: "IMG_7630.PNG" }))
+    assert.equal(joined.status, 200, joined.body)
+    assert.equal(readFileSync((JSON.parse(joined.body) as { path: string }).path, "utf8"), "first half, second half")
+    assert.equal(project.stored(), 3)
+    assert.equal((await posted(port, `${route}/piece`, {}, JSON.stringify({ upload, part: 0, data: "eA==" }))).status, 403, "a piece without browser authority")
+
     // Nobody who could not reach the child's route gets a write out of this one.
     assert.equal((await posted(port, route, {}, attachment("a.md", "x"))).status, 403, "no browser authority at all")
     assert.equal((await posted(port, route, { origin: "http://attacker.invalid" }, attachment("a.md", "x"))).status, 403)
@@ -2056,7 +2069,7 @@ test("the launcher takes an upload with the child frozen or gone, under the same
     assert.equal(await refusal(JSON.stringify({ name: "a.md", data: 7 })), "bad payload")
     assert.equal(await refusal(JSON.stringify({ name: "a.md", data: "x".repeat(ATTACHMENT_MAX_BASE64_CHARS + 1) })), "bad payload")
     assert.equal(await refusal(`{"name":"a.md","data":"${"x".repeat(ATTACHMENT_MAX_BODY_BYTES)}"}`), "bad payload", "past the body cap")
-    assert.equal(project.stored(), 2, "a refusal wrote something")
+    assert.equal(project.stored(), 3, "a refusal wrote something")
     assert.equal(reached, 0, "a refusal was passed on")
 
     // What it cannot name stays the child's to answer: an unregistered project, and the unprefixed spelling,
@@ -2068,7 +2081,7 @@ test("the launcher takes an upload with the child frozen or gone, under the same
 
     // And it needs no child at all, which is a restart's position.
     assert.equal((await posted(port, `${route}?retry=1`, browser, attachment("during-restart.md", "x"))).status, 200)
-    assert.equal(project.stored(), 3)
+    assert.equal(project.stored(), 4)
   } finally {
     await proxy.close().catch(() => undefined)
     await frozen.close().catch(() => undefined)

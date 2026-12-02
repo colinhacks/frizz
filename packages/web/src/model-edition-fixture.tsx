@@ -115,7 +115,8 @@ const antigravityModels: AntigravityModels | undefined = antigravityMode === "ul
         { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
         { id: "gemini-4-carbon", name: "Gemini 4 Carbon", efforts: ["low", "medium", "high"], defaultEffort: "high" },
         { id: "gemini-4-argon", name: "Gemini 4 Argon", efforts: ["low", "medium", "high"], defaultEffort: "high" },
-        { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
+        // No defaultEffort: agy reported no current level for it, so "" (its own default) names no step.
+        { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
         { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", efforts: [] },
         { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", efforts: [] },
         { id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", efforts: [] },
@@ -135,6 +136,10 @@ const initialProfile = params.get("selected") === "gemini"
     ? { provider: "antigravity", model: "antigravity:claude-opus-5-5", effort: "medium" }
     : params.get("selected") === "orchestrator"
       ? { provider: "antigravity", model: "antigravity:gemini-pro-orchestrator-neon", effort: "" }
+      : params.get("selected") === "unset-effort"
+        ? { provider: "antigravity", model: "antigravity:gemini-4-hydrogen", effort: "" }
+      : params.get("selected") === "default-effort"
+        ? { provider: "antigravity", model: "antigravity:gemini-4-neon", effort: "" }
       : params.get("selected") === "opencode"
         ? { provider: "opencode", model: "opencode:opencode-go/gpt-6-luna", effort: "high" }
         : { provider: "claude", model: "opus", effort: "high" }

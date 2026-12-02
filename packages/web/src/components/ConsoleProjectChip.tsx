@@ -1,6 +1,6 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
 import { useMemo, type ReactNode } from "react"
-import { ArrowUpRight, Check, ChevronDown } from "lucide-react"
+import { ArrowUpRight, ChevronDown } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { projectHref } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -8,6 +8,7 @@ import { consoleDispatchProject, pickConsoleDispatchProject, useConsoleDispatchP
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { CheckRow } from "./ui/CheckRow.tsx"
 
 // THE CONSOLE'S NEW-THREAD TARGET: which project a thread started on the Console runs in, and the chip
 // that says so. One hook for every surface that starts a thread there — the sidebar's prompt box
@@ -40,10 +41,12 @@ export function useConsoleDispatchTarget(enabled = true): { project: ProjectCard
 
 // In a prompt box the chip is a token on the text's first line, drawn as the composer's own inline tokens are
 // (a staged `@` reference: Composer's backdrop pill): a filled rounded box with an inset hairline, at the
-// prose's size. It is 20px tall, inside the line's 21px, with its 14px square 3px from each edge it meets. A
-// hover changes the fill and draws no edge. No chevron: the box's other dropdowns have none.
+// prose's size. It is 22px tall inside the line's 21.125px band, with its 18px square 2px from each edge it
+// meets (`pl-[2px]`), a whole-pixel `leading-4` (16px) so Chrome does not snap the baseline a full pixel low
+// on fractional `y` positions as `leading-none` (12.5px) did, and a trailing dropdown chevron. A hover changes
+// the fill and draws no edge.
 const INLINE_CHIP =
-  "group inline-flex h-5 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-panel-2 pl-[3px] pr-1.5 text-left text-[12.5px] leading-none text-fg/85 outline-none ring-1 ring-inset ring-border transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-border-strong data-[state=open]:bg-hover-strong data-[state=open]:text-fg"
+  "group inline-flex h-[22px] min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-panel-2 pl-[2px] pr-[3px] text-left text-[12.5px] leading-4 text-fg/85 outline-none ring-1 ring-inset ring-border transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-border-strong data-[state=open]:bg-hover-strong data-[state=open]:text-fg"
 
 /** The PROJECT chip: where a task typed in this box will run. Never on a phone, whose new-thread page names the
  *  project in its header instead (PhoneProjectTitle), and whose board draws no prompt box. */
@@ -60,14 +63,24 @@ function ProjectChip({ project, projects, onPick }: { project: ProjectCard; proj
         >
           {/* `shrink-0`: the square sizes itself by inline style, and a truncating name beside it squeezed it to 10px. */}
           <span className="shrink-0">
-            <ProjectSquare project={project} size={14} />
+            <ProjectSquare project={project} size={18} />
           </span>
-          <span className="min-w-0 truncate">{project.name}</span>
+          {/* Half a pixel up in sans (`leading-4`, 12.5px): puts lowercase names like `frizz` (+0.25px on x-height)
+              and mixed-case descenders like `Pullfrog` (0.00px) optically centred in the 22px pill. */}
+          <span className="min-w-0 -translate-y-[0.5px] truncate">{project.name}</span>
+          {/* Lucide's 12px chevron paints the middle 6px (3px dead space a side); `-ml-[3px]` hands the near
+              dead space back so the gap after the name matches the 6px after the square, and `pr-[3px]` on
+              the chip leaves 6px of ink clearance to the right border. */}
+          <ChevronDown
+            aria-hidden
+            size={12}
+            className="-ml-[3px] shrink-0 text-muted-70 transition-[color,transform] group-hover:text-fg/80 group-data-[state=open]:rotate-180 group-data-[state=open]:text-fg"
+          />
         </button>
       </RadixDropdown.Trigger>
       <RadixDropdown.Portal>
         {/* `alignOffset` puts the menu's squares under the chip's: a row's square stands 13px inside the menu
-            (its 1px border, 6px of padding and the row's own 6px), and the chip's 3px inside it. The width cap
+            (its 1px border, 6px of padding and the row's own 6px), and the chip's 2px inside it. The width cap
             gives a long name the room the crumb's menu does (ProjectCrumb.tsx), plus the rail's 36px. The left
             collision margin is the smaller one so that offset survives a box against the window's edge: when
             the chip stood in the status row, in the one-thread pane up to
@@ -75,7 +88,7 @@ function ProjectChip({ project, projects, onPick }: { project: ProjectCard; proj
             square. */}
         <RadixDropdown.Content
           align="start"
-          alignOffset={-10}
+          alignOffset={-11}
           side="bottom"
           sideOffset={5}
           collisionPadding={{ top: 8, right: 8, bottom: 8, left: 4 }}
@@ -117,7 +130,7 @@ function ProjectChip({ project, projects, onPick }: { project: ProjectCard; proj
                   <a
                     href={projectHref(p.slug)}
                     target="_blank"
-                    rel="noopener"
+                    rel="noopener noreferrer"
                     aria-label={`Open ${p.name} in a new tab`}
                     title="Open in a new tab"
                     data-console-project-open={p.slug}
@@ -142,13 +155,35 @@ function ProjectChip({ project, projects, onPick }: { project: ProjectCard; proj
 // header's (lib/phoneTitle.ts).
 
 /** The header's title on the phone's new-thread page. With `onToggle` (All projects) it opens the project
- *  list; without it (a project's own page, where the thread can only start in that project) it is text. */
-export function PhoneProjectTitle({ project, name, open = false, onToggle }: { project?: ProjectCard; name: string; open?: boolean; onToggle?: () => void }) {
+ *  list; without it (a project's own page, where the thread can only start in that project) it is text.
+ *
+ *  `subtitle` is a line under the name: the mode a new Claude thread starts in (PhoneNewThreadFacts.tsx
+ *  PhonePermissionNote), a fact about the project the line above names, not a repeat of it. The square then
+ *  stands beside BOTH lines, centered on them, so it stays on the header's center line with Close and Start and
+ *  the two lines start at one edge. The subtitle is its own control, so it is never inside the picker's button. */
+export function PhoneProjectTitle({ project, name, open = false, onToggle, subtitle }: { project?: ProjectCard; name: string; open?: boolean; onToggle?: () => void; subtitle?: ReactNode }) {
   const mark = project ? (
     <span className={`flex shrink-0 ${project.stale ? "grayscale" : ""}`}>
       <ProjectSquare project={project} size={PHONE_TITLE_MARK} />
     </span>
   ) : null
+  if (subtitle) {
+    return (
+      <div className="flex min-w-0 max-w-full items-center gap-2.5">
+        {mark}
+        <div className="flex min-w-0 flex-col items-start">
+          {onToggle ? (
+            <PhoneProjectTitleButton name={name} open={open} onToggle={onToggle} overMark={mark !== null} />
+          ) : (
+            <div data-phone-new-thread-title className={PHONE_TITLE}>
+              <span className="truncate">{name}</span>
+            </div>
+          )}
+          {subtitle}
+        </div>
+      </div>
+    )
+  }
   if (!onToggle) {
     return (
       <div data-phone-new-thread-title className={PHONE_TITLE}>
@@ -157,6 +192,10 @@ export function PhoneProjectTitle({ project, name, open = false, onToggle }: { p
       </div>
     )
   }
+  return <PhoneProjectTitleButton name={name} open={open} onToggle={onToggle} mark={mark} />
+}
+
+function PhoneProjectTitleButton({ name, open, onToggle, mark, overMark = false }: { name: string; open: boolean; onToggle: () => void; mark?: ReactNode; overMark?: boolean }) {
   return (
     <button
       type="button"
@@ -168,8 +207,9 @@ export function PhoneProjectTitle({ project, name, open = false, onToggle }: { p
       // keyboard, and the page would reflow under the list as it opened. Start keeps the caret the same way.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onToggle}
-      // The hit area runs the header's full height (56px), as the board header's title does.
-      className={`${PHONE_TITLE} relative rounded text-left outline-none active:opacity-70 before:absolute before:inset-x-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2`}
+      // The hit area runs the header's full height (56px), as the board header's title does. Beside a subtitle the
+      // square is outside the button, and the hit area reaches back over it (the square and PHONE_TITLE's gap).
+      className={`${PHONE_TITLE} relative rounded text-left outline-none active:opacity-70 before:absolute before:inset-x-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 ${overMark ? "before:-left-[36px]" : ""}`}
     >
       {mark}
       <span className="flex min-w-0 items-center gap-[3px]">
@@ -200,27 +240,23 @@ export function PhoneProjectList({ project, projects, onPick, onClose, bottom }:
         {projects.map((p) => {
           const checked = p.slug === project?.slug
           return (
-            <button
+            <CheckRow
               key={p.id}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              data-console-project-option={p.slug}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
+              checked={checked}
+              data={{ "data-console-project-option": p.slug }}
+              onSelect={() => {
                 onPick(p.slug)
                 onClose()
               }}
-              className={`flex min-h-[48px] w-full items-center gap-3 px-[18px] text-left text-[15.5px] text-fg active:bg-hover ${checked ? "font-semibold" : ""}`}
+              leading={
+                <span className={`flex shrink-0 ${p.stale ? "grayscale" : ""}`}>
+                  <ProjectSquare project={p} size={20} />
+                </span>
+              }
+              className={`text-[15.5px] text-fg ${checked ? "font-semibold" : ""}`}
             >
-              <span className={`flex shrink-0 ${p.stale ? "grayscale" : ""}`}>
-                <ProjectSquare project={p} size={20} />
-              </span>
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              {/* Half a pixel down: `items-center` left the check's ink 0.5px above the name's cap band at a
-                  real 3x and 0.25px at 2x; with it, 0 and 0.25px low (sans, 15.5px, 2026-11-30). */}
-              {checked && <Check aria-hidden size={18} strokeWidth={2.6} className="shrink-0 translate-y-[0.5px]" />}
-            </button>
+              {p.name}
+            </CheckRow>
           )
         })}
       </div>

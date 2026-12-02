@@ -44,6 +44,88 @@ export function keyboardInsetFrom({ pinnedBottom, visual }: ViewportReading): nu
 }
 
 /**
+ * The bottom of `el` where it comes to rest: its box less every vertical translate on it and its
+ * ancestors. A panel that slides in (lib/sheetMotion.tsx) is measured on its first frame, when the
+ * phone's new-thread page still sits a whole screen below the viewport, and its raw bottom read as a
+ * keyboard 844px tall: the spacer took the page's height and the prompt was squeezed to nothing, with
+ * no later event to measure it again. Translations are all this app moves a panel by; a scale or a
+ * rotation would still be read as drawn.
+ */
+export function restingBottom(el: Element): number {
+  let bottom = el.getBoundingClientRect().bottom
+  for (let e: Element | null = el; e; e = e.parentElement) {
+    const transform = getComputedStyle(e).transform
+    if (transform && transform !== "none") bottom -= new DOMMatrixReadOnly(transform).m42
+  }
+  return bottom
+}
+
+// THE PAN IS UNDONE, while the phone's prompt has the focus. iOS scrolls the page to reveal a field the
+// keyboard is about to cover, and the bar is exactly such a field: it sits at the bottom of the layout
+// viewport until the inset lifts it. The inset copes with the pan (it subtracts `offsetTop`), but the page
+// above moved with it, so a phone thread's header sat above the top of the screen for as long as the
+// keyboard was up (2026-12-02, on a real iPhone). The pages that mount the prompt do not scroll the
+// document: the transcript is its own scroller, the thread page is one screen tall, and the new-thread page
+// opens over a list the overlay lock has pinned. So an offset on a page with no scroll range of its own is
+// iOS's, and scrolling back to the top puts the header where it was. The inset then reads the whole keyboard
+// and lifts the bar above it, so the caret stays in view and iOS has no reason to pan again.
+//
+// THE READER'S OFFSETS ARE NEVER TOUCHED, and that is checked here rather than assumed of every page that
+// mounts a composer: a page taller than the layout viewport has a scroll range the reader may have used, so
+// it is left alone (a probe that grew the thread page to 2171px, scrolled it to 300 and focused the bar saw it
+// snapped to 0 before this check), and so is a zoomed page, whose offset is the reader's pinch. The layout
+// viewport is the root's `clientHeight`, which neither the keyboard nor a zoom changes on either engine.
+
+/** Whether the page holds an offset iOS left while revealing a focused field. Pure. */
+export function strayPan({ scrollY, visual, page }: {
+  scrollY: number
+  visual: ViewportReading["visual"]
+  // The document's height and the layout viewport's (the root's `scrollHeight` and `clientHeight`).
+  page: { scrollHeight: number; clientHeight: number }
+}): boolean {
+  if (visual && Math.abs(visual.scale - 1) > 0.01) return false
+  if (page.scrollHeight > page.clientHeight + 1) return false
+  return scrollY > 0.5 || (visual !== null && visual.offsetTop > 0.5)
+}
+
+/** Scroll the page back to its top whenever iOS pans it while a field inside `ref` has the focus. */
+export function useUndoKeyboardPan(ref: RefObject<HTMLElement | null>, enabled: boolean): void {
+  useLayoutEffect(() => {
+    if (!enabled || typeof window === "undefined") return
+    let frame = 0
+    const check = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const el = ref.current
+        const active = document.activeElement
+        if (!el || !(active instanceof HTMLElement) || !el.contains(active) || !active.matches("textarea, input")) return
+        const vv = window.visualViewport
+        const root = document.documentElement
+        if (strayPan({
+          scrollY: window.scrollY,
+          visual: vv ? { offsetTop: vv.offsetTop, height: vv.height, scale: vv.scale } : null,
+          page: { scrollHeight: root.scrollHeight, clientHeight: root.clientHeight },
+        })) {
+          window.scrollTo(0, 0)
+        }
+      })
+    }
+    const vv = window.visualViewport
+    vv?.addEventListener("scroll", check)
+    vv?.addEventListener("resize", check)
+    window.addEventListener("scroll", check)
+    window.addEventListener("focusin", check)
+    return () => {
+      cancelAnimationFrame(frame)
+      vv?.removeEventListener("scroll", check)
+      vv?.removeEventListener("resize", check)
+      window.removeEventListener("scroll", check)
+      window.removeEventListener("focusin", check)
+    }
+  }, [ref, enabled])
+}
+
+/**
  * The keyboard's inset over `ref`'s box. `ref` must be an element whose BOTTOM is pinned to the bottom
  * of the fixed panel (the bar's own wrapper, with the spacer inside it) — so growing the spacer never
  * moves the edge it measures, and the reading cannot feed back on itself.
@@ -64,7 +146,7 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
         if (!el) return
         const vv = window.visualViewport
         setInset(keyboardInsetFrom({
-          pinnedBottom: el.getBoundingClientRect().bottom,
+          pinnedBottom: restingBottom(el),
           visual: vv ? { offsetTop: vv.offsetTop, height: vv.height, scale: vv.scale } : null,
         }))
         // A READING TAKEN MID-MOTION IS READ AGAIN when the motion ends. The box is measured where it is

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
-import { flushSync } from "react-dom"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { ExternalLink, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
 import { useBoard } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
+import { focusInTap } from "../lib/focusInTap.ts"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter, SheetPageTitle } from "./MobileBottomSheet.tsx"
 import { shortPath } from "./MobileProjectRows.tsx"
 import {
@@ -56,7 +57,7 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // THE RENAME FIELD IS FOCUSED INSIDE THE TAP. iOS raises the keyboard only for a focus made inside the
 // tap, and the desktop's dialog mounted after the sheet had closed, a history pop later: its field took the
 // focus with no keyboard, and the operator had to tap it again. So "Rename" commits its page synchronously
-// (flushSync) and focuses the field before the tap's handler returns, and the act rides the keyboard up.
+// (lib/focusInTap.ts) and focuses the field before the tap's handler returns; the act rides the keyboard up.
 
 /**
  * The thread sheet's row (MobileThreadActionsSheet ROW_CLASS), so the phone's two action sheets read alike —
@@ -73,25 +74,41 @@ const sheetLabel = (label: string) => label.replace(/…$/u, "")
  * The sheet's opener and the element to render for it. A session that may not change projects
  * (useMayChangeProjects) gets no sheet at all, so neither door opens one.
  */
-export function useProjectSheet(home: string | undefined): { open: ((project: ProjectCard) => void) | null; element: ReactNode } {
+export function useProjectSheet(home: string | undefined): {
+  open: ((project: ProjectCard) => void) | null
+  /** Close the sheet if it is up, as its scrim would: the Projects list's drag, which the sheet gives way to. */
+  close: () => void
+  element: ReactNode
+} {
   const mayChange = useMayChangeProjects()
   const [target, setTarget] = useState<{ project: ProjectCard; key: number; shown: boolean } | null>(null)
-  if (!mayChange) return { open: null, element: null }
+  const closeSheet = useRef<((then: () => void) => void) | null>(null)
+  const close = useCallback(() => closeSheet.current?.(() => {}), [])
+  if (!mayChange) return { open: null, close, element: null }
   return {
     open: (project) => setTarget({ project, key: Date.now(), shown: true }),
+    close,
     element: target ? (
       <ProjectSheetHost
         key={target.key}
         project={target.project}
         home={home}
         shown={target.shown}
+        closeRef={closeSheet}
         onClose={() => setTarget((t) => (t ? { ...t, shown: false } : t))}
       />
     ) : null,
   }
 }
 
-function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectCard; home: string | undefined; shown: boolean; onClose: () => void }) {
+function ProjectSheetHost({ project, home, shown, closeRef, onClose }: {
+  project: ProjectCard
+  home: string | undefined
+  shown: boolean
+  /** Where the sheet's close is published while it is up, for `useProjectSheet`'s `close`. */
+  closeRef: RefObject<((then: () => void) => void) | null>
+  onClose: () => void
+}) {
   const actions = useProjectActions(project, home)
   // THE REMOVAL AND THE RENAME LIVE HERE, NOT IN THE SHEET, because either can outlast the sheet: a phone's
   // Back closes the sheet through its own history entry (lib/backDismiss), whatever the sheet would rather,
@@ -101,7 +118,8 @@ function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectC
   const closeSheet = useRef<((then: () => void) => void) | null>(null)
   const registerClose = useCallback((close: ((then: () => void) => void) | null) => {
     closeSheet.current = close
-  }, [])
+    closeRef.current = close
+  }, [closeRef])
   const afterSheet = (then: () => void) => {
     if (shown && closeSheet.current) closeSheet.current(then)
     else then()
@@ -111,7 +129,7 @@ function ProjectSheetHost({ project, home, shown, onClose }: { project: ProjectC
   if (!actions) return null
   return (
     <>
-      {shown ? <ProjectSheet project={project} home={home} actions={actions} removal={removal} rename={rename} registerClose={registerClose} onClose={onClose} /> : null}
+      <SheetPresence>{shown ? <ProjectSheet project={project} home={home} actions={actions} removal={removal} rename={rename} registerClose={registerClose} onClose={onClose} /> : null}</SheetPresence>
       {actions.host}
     </>
   )
@@ -148,18 +166,16 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
   // Not mid-act: coming back in resets the page (startRename, startRemove), and a reset would drop the call
   // in flight, freeing its button for a second one.
   const back = () => { if (!removal.pending && !rename.pending) setPage("actions") }
-  // INSIDE THE TAP: the page is committed by the time flushSync returns, so the focus below is the tap's
-  // own, the one iOS raises the keyboard for. Each visit starts from the project's name, selected, so
-  // typing replaces it, as on the desktop.
-  const startRename = () => {
-    flushSync(() => {
-      rename.reset()
-      setPage("rename")
+  // INSIDE THE TAP (lib/focusInTap.ts), the focus iOS raises the keyboard for. Each visit starts from the
+  // project's name, selected, so typing replaces it, as on the desktop.
+  const startRename = () =>
+    focusInTap(() => nameField.current, {
+      commit: () => {
+        rename.reset()
+        setPage("rename")
+      },
+      select: true,
     })
-    const field = nameField.current
-    field?.focus()
-    field?.setSelectionRange(0, field.value.length)
-  }
   const startRemove = () => {
     // Every confirmation starts where the first did: the threads kept, and no earlier error.
     removal.reset()
@@ -169,7 +185,10 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
     <MobileBottomSheet
       title={page === "rename" ? `Rename ${project.name}` : page === "remove" ? `Remove ${project.name}?` : `${project.name} actions`}
       // An act in flight finishes with the sheet up, so its error has somewhere to show.
-      onRequestClose={() => { if (!removal.pending && !rename.pending) dismiss() }}
+      onRequestClose={() => {
+        if (removal.pending || rename.pending) return false
+        dismiss()
+      }}
       dataAttr="data-mobile-project-sheet"
       scrollKey={page}
       // The act sits under the page, on the keyboard when the page has a field (SheetKeyboardFooter).

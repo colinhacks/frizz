@@ -109,6 +109,17 @@ const CANCEL: DecisionSpec = {
   durable: false,
   scope: "Cancels this pending request.",
 }
+// On a command or file approval, Codex's `cancel` is not a withdrawn request: it denies AND interrupts the
+// turn ("The turn will also be immediately interrupted", app-server protocol v2), where `decline` denies and
+// lets the turn go on. "Cancel request" said less than it did until 2026-12-01.
+const DENY_AND_STOP: DecisionSpec = {
+  semantic: "cancel",
+  label: "Deny and stop",
+  order: 80,
+  tone: "danger",
+  durable: false,
+  scope: "Rejects this request and stops the turn.",
+}
 
 function specFor(payload: InteractionPayload, decision: InteractionDecision): DecisionSpec | undefined {
   const { id, semantic } = decision
@@ -116,7 +127,7 @@ function specFor(payload: InteractionPayload, decision: InteractionDecision): De
     if ((id === "accept" || id === "approve-once") && semantic === "approve") return ONCE_APPROVE
     if (id === "acceptForSession" && semantic === "approve") return SESSION_APPROVE
     if ((id === "decline" || id === "deny") && semantic === "deny") return DENY
-    if (id === "cancel" && semantic === "cancel") return CANCEL
+    if (id === "cancel" && semantic === "cancel") return DENY_AND_STOP
     return undefined
   }
   if (payload.kind === "permission-approval") {

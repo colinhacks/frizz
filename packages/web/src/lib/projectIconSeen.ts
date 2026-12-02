@@ -15,9 +15,9 @@ import type { ProjectCard } from "@frizz/shared"
 // `fills`), so a remembered square starts with the right fit too, instead of jumping on load.
 // Kept in localStorage so it outlives a reload, and capped so it cannot grow without bound.
 
-// `-v2`: the fit rule changed (lib/projectIconFit.ts), so a transparent mark remembered as filling
-// would draw cropped for a frame before its load corrected it.
-const KEY = "frizz-project-icons-seen-v2"
+// `-v3`: the corner-inset sample moved from 3px to 4px (lib/projectIconFit.ts) after <32px renditions of
+// inset rounded plates like Frizz's `icon-512.png` were cached as non-filling (`false`) and padded.
+const KEY = "frizz-project-icons-seen-v3"
 const LIMIT = 200
 
 let seen: Map<string, boolean> | undefined
@@ -28,8 +28,9 @@ function load(): Map<string, boolean> {
   try {
     const stored = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>
     for (const [key, fills] of Object.entries(stored)) if (typeof fills === "boolean") seen.set(key, fills)
-    // The key before `-v2`, which nothing reads any more.
+    // Keys retired by earlier fit rules, which nothing reads any more.
     localStorage.removeItem("frizz-project-icons-seen")
+    localStorage.removeItem("frizz-project-icons-seen-v2")
   } catch {
     // Unreadable or absent: every square fades in once, as it always did.
   }

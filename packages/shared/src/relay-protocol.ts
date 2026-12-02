@@ -16,6 +16,9 @@
 
 export const RELAY_PROTOCOL_VERSION = 1
 
+// The page drawn when a page load cannot be served; its own module because it is mostly markup.
+export { relayUnavailableHeaders, relayUnavailablePage, type RelayUnavailableKind } from "./relay-unavailable-page.ts"
+
 /** Frames the relay sends DOWN to the board. */
 export type RelayDownFrame =
   /** A visitor request. `body` is base64; absent means no body. */
@@ -90,9 +93,14 @@ export function stripHopByHop(headers: Array<[string, string]>): Array<[string, 
 
 /** base64 for a body, so one JSON frame carries any bytes without a second channel. */
 export function encodeBody(bytes: Uint8Array): string {
-  let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
+  // Slice in chunks rather than concatenating one character at a time: a 512 KiB body otherwise builds
+  // 524k intermediate strings and risks blowing CPU/memory budgets in a Durable Object.
+  const CHUNK = 0x8000
+  const parts: string[] = []
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + CHUNK)))
+  }
+  return btoa(parts.join(""))
 }
 
 export function decodeBody(value: string): Uint8Array<ArrayBuffer> {
@@ -110,6 +118,18 @@ export function decodeBody(value: string): Uint8Array<ArrayBuffer> {
  * so there is one streaming implementation rather than two.
  */
 export const RELAY_MAX_FRAME_BODY = 512 * 1024
+
+/**
+ * The largest request body a visitor may send a board through the relay; packages/relay/src/worker.ts answers a
+ * larger one 413. A `req` frame carries the whole body base64-encoded (4/3 expansion plus JSON and headers), and
+ * the stateless Worker enforces this before invoking the board's Durable Object, so a stranger who knows a
+ * board's name cannot make it buffer a huge body before the board checks for a session (540b854ee).
+ *
+ * Here rather than in the relay because the board's own pages have to fit under it: a file the prompt box sends
+ * goes up in pieces that do (ATTACHMENT_PIECE_BYTES in attachments.ts), and attachmentUpload.test.ts holds every
+ * request it makes to this value.
+ */
+export const RELAY_MAX_VISITOR_BODY = 700 * 1024
 
 /**
  * The largest slice of a nested WebSocket message carried in ONE frame, in UTF-16 code units.
@@ -165,8 +185,22 @@ export class WsMessageAssembler {
 
   /** Returns the complete message, or null while more is still to come (or once the run overflowed). */
   push(id: string, data: string, more?: boolean): string | null {
+    if (typeof data !== "string") {
+      // A malformed non-string chunk would turn `size` into NaN (or negative) and disable maxBytes forever.
+      this.parts.delete(id)
+      this.sizes.delete(id)
+      if (more) this.poisoned.add(id)
+      return null
+    }
     if (this.poisoned.has(id)) {
       if (!more) this.poisoned.delete(id)
+      return null
+    }
+    const size = (this.sizes.get(id) ?? 0) + data.length
+    if (size > this.maxBytes) {
+      this.parts.delete(id)
+      this.sizes.delete(id)
+      if (more) this.poisoned.add(id)
       return null
     }
     if (!more) {
@@ -178,13 +212,6 @@ export class WsMessageAssembler {
       return held.join("")
     }
     const held = this.parts.get(id) ?? []
-    const size = (this.sizes.get(id) ?? 0) + data.length
-    if (size > this.maxBytes) {
-      this.parts.delete(id)
-      this.sizes.delete(id)
-      this.poisoned.add(id)
-      return null
-    }
     held.push(data)
     this.parts.set(id, held)
     this.sizes.set(id, size)
@@ -198,13 +225,57 @@ export class WsMessageAssembler {
   }
 }
 
+function isHeaderList(value: unknown): value is Array<[string, string]> {
+  if (!Array.isArray(value)) return false
+  for (const pair of value) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || typeof pair[1] !== "string") return false
+  }
+  return true
+}
+
 export function parseFrame(raw: string): RelayFrame | null {
   try {
-    const value = JSON.parse(raw) as RelayFrame
-    if (typeof value !== "object" || value === null) return null
-    if (typeof (value as { t?: unknown }).t !== "string") return null
-    if (typeof (value as { id?: unknown }).id !== "string") return null
-    return value
+    const value = JSON.parse(raw) as Record<string, unknown>
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+    if (typeof value.t !== "string" || typeof value.id !== "string") return null
+    switch (value.t) {
+      case "req":
+        if (typeof value.method !== "string" || typeof value.url !== "string" || !isHeaderList(value.headers)) return null
+        if (value.body !== undefined && typeof value.body !== "string") return null
+        return value as unknown as RelayFrame
+      case "res":
+        if (typeof value.status !== "number" || !Number.isInteger(value.status) || value.status < 100 || value.status > 599) return null
+        if (!isHeaderList(value.headers) || typeof value.end !== "boolean") return null
+        if (value.body !== undefined && typeof value.body !== "string") return null
+        return value as unknown as RelayFrame
+      case "res-chunk":
+        if (typeof value.data !== "string") return null
+        return value as unknown as RelayFrame
+      case "res-end":
+        if (value.aborted !== undefined && typeof value.aborted !== "boolean") return null
+        return value as unknown as RelayFrame
+      case "ws-open":
+        if (typeof value.url !== "string" || !isHeaderList(value.headers)) return null
+        return value as unknown as RelayFrame
+      case "ws-ack":
+        if (typeof value.ok !== "boolean") return null
+        if (value.status !== undefined && (typeof value.status !== "number" || !Number.isInteger(value.status))) return null
+        return value as unknown as RelayFrame
+      case "ws-msg":
+        if (typeof value.data !== "string") return null
+        if (value.binary !== undefined && typeof value.binary !== "boolean") return null
+        if (value.more !== undefined && typeof value.more !== "boolean") return null
+        return value as unknown as RelayFrame
+      case "ws-close":
+        if (value.code !== undefined && (typeof value.code !== "number" || !Number.isInteger(value.code))) return null
+        return value as unknown as RelayFrame
+      case "ping":
+      case "pong":
+      case "req-cancel":
+        return value as unknown as RelayFrame
+      default:
+        return null
+    }
   } catch {
     return null
   }
@@ -271,36 +342,4 @@ export function isNavigation(method: string, headers: Iterable<[string, string]>
     if (lower === "accept") accept = value
   }
   return accept.includes("text/html")
-}
-
-const escapeHtml = (text: string): string =>
-  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
-
-/**
- * The page a browser gets instead of the board when a page load fails at the relay or on the board's way to
- * it, and which loads the board again by itself.
- *
- * A failed load used to be a line of plain text. Nothing on it ran, and a board opened from the home screen
- * has no reload button, so the phone stayed on "The board did not answer" until the app was killed. This
- * reloads on a backoff (1s, doubling, to 30s, for about five minutes of failures in a row), at once when the
- * page comes back into view or the network returns, and on the button.
- */
-export function relayUnavailablePage(headline: string, detail: string): string {
-  const script =
-    `(()=>{const k="frizz-relay-retry",now=Date.now();let s=null;try{s=JSON.parse(sessionStorage.getItem(k)||"null")}catch{}` +
-    `const n=s&&now-s.at<120000?s.n+1:0;try{sessionStorage.setItem(k,JSON.stringify({n,at:now}))}catch{}` +
-    `const go=()=>location.reload();let t=n<12?setTimeout(go,Math.min(30000,1000*2**n)*(0.75+Math.random()/2)):0;` +
-    `document.getElementById("retry").addEventListener("click",go);addEventListener("online",go);` +
-    `document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){clearTimeout(t);t=setTimeout(go,300)}})})()`
-  return (
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
-    `<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">` +
-    `<title>Frizz</title><style>` +
-    `body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box;` +
-    `font:15px/1.5 system-ui,-apple-system,sans-serif;background:Canvas;color:CanvasText}` +
-    `main{max-width:28rem}p{margin:0 0 12px}.detail{opacity:.65;font-size:13px}` +
-    `button{font:inherit;font-size:14px;padding:6px 14px;border-radius:6px;border:1px solid;background:none;color:inherit}` +
-    `</style></head><body><main><p>${escapeHtml(headline)}</p><p class="detail">${escapeHtml(detail)}</p>` +
-    `<button type="button" id="retry">Try again</button></main><script>${script}</script></body></html>`
-  )
 }

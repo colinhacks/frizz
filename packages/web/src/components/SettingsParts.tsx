@@ -108,54 +108,6 @@ export function SettingsSwitch({ phone, ...props }: { checked: boolean; onChange
 }
 
 /**
- * Two or three choices, all on screen at once. Equal columns, so the thumb that marks the choice is one
- * column wide and slides by whole columns: nothing to measure, and the same in every font.
- */
-export function SettingsSegmented<V extends string>({
-  value,
-  options,
-  onChange,
-  label,
-  phone,
-}: {
-  value: V
-  options: readonly { value: V; label: string }[]
-  onChange: (value: V) => void
-  label: string
-  phone: boolean
-}) {
-  const index = Math.max(0, options.findIndex((o) => o.value === value))
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className="relative grid shrink-0 rounded-[9px] bg-inset p-0.5 inset-ring inset-ring-border"
-      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
-    >
-      <span
-        aria-hidden
-        className="absolute bottom-0.5 left-0.5 top-0.5 rounded-[7px] bg-elevated shadow-[0_1px_3px_rgb(0_0_0/0.18)] ring-1 ring-border-strong/70 transition-transform duration-[250ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
-        style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(${index * 100}%)` }}
-      />
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={o.value === value}
-          onClick={() => onChange(o.value)}
-          className={`relative whitespace-nowrap rounded-[7px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${o.value === value ? "text-fg" : "text-muted hover:text-fg"} ${
-            phone ? "h-7 px-[11px] text-[13px] after:absolute after:inset-x-0 after:-inset-y-2 after:content-['']" : "h-6 px-2.5 text-[12px]"
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-/**
  * A longer list on the phone: the value and a chevron, with an invisible native `<select>` over the
  * WHOLE ROW, so a tap anywhere on it raises the platform's own wheel or list. Rendered as the row's
  * control; the select covers the row because the row is `relative` and this wrapper is not.

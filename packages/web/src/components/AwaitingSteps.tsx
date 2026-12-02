@@ -11,9 +11,9 @@
 // settled card's record of one past rest (StepsList), whose boxes are controls only for what the list
 // still owes, and the human's reply (StepsReportCard), what one send said.
 import { useContext, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
-import { Check } from "lucide-react"
+import { Check, ChevronsDownUp, ChevronsUpDown } from "lucide-react"
 import type { AwaitingStep, HumanTodo } from "@frizz/shared"
-import { useThreadHumanTodos } from "../hooks.ts"
+import { useRestingCardCarriesSteps, useThreadHumanTodos } from "../hooks.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
@@ -52,24 +52,31 @@ const owed = (todo: HumanTodo) => !todo.done || todo.staged
  *  beside this rest's own steps, and the human ticks and sends them together. Drawing only the fence's
  *  own steps once the rest was over took that row away the moment Send was pressed. So the card the
  *  reply answered (`done`) also draws, first, as the list orders them, every other box that one send
- *  reported, which the list stamps with the same instant. */
+ *  reported, which the list stamps with the same instant.
+ *
+ *  NOT WHILE THE RESTING CARD CARRIES THE LIST (2026-12-02, lib/awaitingPresentation carriesOwedSteps).
+ *  A quiet park after a steps rest now draws the owed list live on the card at the thread's tail, so this
+ *  card, a day up the transcript or held just above it, is the record of the rest that asked: one live
+ *  copy of the list on a surface, and one Send on a phone, not two (pullfrog on colinhacks/frizz#163).
+ *  Its boxes take ticks again the moment the tail stops carrying them. */
 export function StepsList({ steps, done }: { steps: readonly AwaitingStep[]; done?: StepsReply | null }) {
   // From the surface, not a prop: a settled card is drawn inside a memoized message, and the list moves
   // without the message changing. Null in a tree that is no thread's own (a sub-agent's transcript).
   const slug = useContext(ThreadSlugContext)
   const listed = useThreadHumanTodos(slug)
+  const carriedBelow = useRestingCardCarriesSteps(slug)
   const thread = useMemo(() => (slug && listed ? { id: slug, humanTodos: listed } : undefined), [slug, listed])
   const todos = useHumanTodos(thread)
   const own = steps.map((step) => ({ step, todo: todos.find((todo) => sameStep(todo.text, step.text)) }))
   const rows = done ? [...sentAlongside(todos, own.map(({ todo }) => todo)), ...own] : own
   const list = (onTicked?: (event: MouseEvent<HTMLButtonElement>) => void) => (
     <ul className="frizz-todos">
-      {rows.map(({ step, todo }, i) => thread && todo && owed(todo)
+      {rows.map(({ step, todo }, i) => thread && todo && owed(todo) && !carriedBelow
         ? <TodoRow key={i} slug={thread.id} todo={todo} onTicked={onTicked} />
         : <RecordRow key={i} step={step} done={todo?.done === true || done === "all" || done?.has(step.text) === true} />)}
     </ul>
   )
-  if (!thread || !rows.some(({ todo }) => todo && owed(todo))) return <div data-awaiting-steps className={LIST_FRAME}>{list()}</div>
+  if (!thread || carriedBelow || !rows.some(({ todo }) => todo && owed(todo))) return <div data-awaiting-steps className={LIST_FRAME}>{list()}</div>
   return <TickFrame thread={thread}>{list}</TickFrame>
 }
 
@@ -202,9 +209,13 @@ export function LiveSteps({ thread, onReplied, onReplyFailed }: {
               aria-expanded={showEarlier}
               onClick={() => setShowEarlier((shown) => !shown)}
               onMouseDown={(event) => event.preventDefault()}
-              className="mb-2 block rounded text-[12px] leading-[18px] text-muted-70 outline-none hover:text-fg/85 focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+              className="mb-2 flex w-fit items-baseline gap-2 rounded text-[12px] leading-[18px] text-muted-70 outline-none transition-colors hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
             >
-              {showEarlier ? "Hide completed" : `Show ${earlier.length} completed`}
+              {/* The expand/collapse pair the header's collapse button wears, in the boxes' 16px column
+                  (2px either side of its 1em) so the words start where the steps' do. Set on the cap band
+                  the way transcriptMetaChevronClass derives it: baseline, then up by 0.5em - 0.5cap. */}
+              <ExpandIcon open={showEarlier} />
+              <span>{showEarlier ? "Hide completed" : `Show ${earlier.length} completed`}</span>
             </button>
           )}
           <ul className="frizz-todos">
@@ -217,6 +228,11 @@ export function LiveSteps({ thread, onReplied, onReplyFailed }: {
   )
 }
 
+function ExpandIcon({ open }: { open: boolean }) {
+  const Icon = open ? ChevronsDownUp : ChevronsUpDown
+  return <Icon aria-hidden="true" className="mx-[2px] size-[1em] shrink-0 self-baseline -mt-[calc(1em_-_1cap)] translate-y-[calc(0.5em_-_0.5cap)]" />
+}
+
 /** A list whose boxes answer: Enter on a ticked box sends, and with no prompt box in reach the list draws
  *  its own Send. The resting card's and a settled card's, which differ only in which rows they hold. */
 function TickFrame({ thread, onReplied, onReplyFailed, children }: {
@@ -226,9 +242,8 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
   children: (onTicked: (event: MouseEvent<HTMLButtonElement>) => void) => ReactNode
 }) {
   const { staged } = useStepsAnswer(thread)
-  const sendScope = useContext(SendScopeContext)
   const promptBoxSends = usePromptBoxSends()
-  const sendAlone = useSendAlone(thread, onReplied, onReplyFailed)
+  const send = useStepsSend(thread, onReplied, onReplyFailed)
   const frame = useRef<HTMLDivElement>(null)
 
   // ENTER ON A TICKED BOX IS THE SURFACE'S SEND, as on a ticked option. Enter on an open box keeps the
@@ -240,7 +255,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
     if (target.closest("button[role=checkbox]")?.getAttribute("aria-checked") === "false") return
     event.preventDefault()
     event.stopPropagation()
-    if (!sendScope?.composer.run()) sendAlone()
+    send()
   }
   // A mouse tick parks focus on the list, so Enter sends right after it. Not when the box already holds
   // focus (a keyboard tick keeps its ring), and not out of a text box: a caret there is the human writing
@@ -254,7 +269,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
       <div ref={frame} data-awaiting-steps tabIndex={-1} onKeyDown={onKeyDown} className={`${LIST_FRAME} outline-none`}>
         {children(onTicked)}
       </div>
-      {!promptBoxSends && <SendBar staged={staged} send={sendAlone} />}
+      {!promptBoxSends && <SendBar staged={staged} send={send} />}
     </>
   )
 }
@@ -263,7 +278,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
 // short of the sheet's edges: this is the sheet's own submit, the one its Snooze has.
 function StepsSend({ thread }: { thread: TodoThread }) {
   const { staged } = useStepsAnswer(thread)
-  const send = useSendAlone(thread)
+  const send = useStepsSend(thread)
   return (
     <button
       type="button"
@@ -292,6 +307,19 @@ function SendBar({ staged, send }: { staged: boolean; send: () => void }) {
       </button>
     </CardActions>
   )
+}
+
+/** EVERY SEND OF THE LIST: the Enter on a ticked box, the card's Send, the phone sheet's Send. Through the
+ *  surface's prompt box whenever one is mounted (lib/sendScope `reply`), so the ticks and whatever is in
+ *  the box leave as one reply, built in one place (ThreadComposerBox `send`), on the desktop and the phone
+ *  bar alike. Until 2026-12-02 the phone's list sent a reply of its own, and a screenshot attached in the
+ *  bar for the step that asked for it stayed behind while the "Done" went out. */
+function useStepsSend(thread: TodoThread, onReplied?: () => void, onReplyFailed?: () => void): () => void {
+  const reply = useContext(SendScopeContext)?.reply
+  const sendAlone = useSendAlone(thread, onReplied, onReplyFailed)
+  return () => {
+    if (!reply?.run()) sendAlone()
+  }
 }
 
 /** The report on its own, with no prompt box to carry it. `useStepsAnswer` stops staging it the moment the

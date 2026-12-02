@@ -8,6 +8,7 @@ import { displayTitle, needsAction, orderQueue, partitionActive, sectionThreads,
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
+import { settleCompletion } from "./completionPins.ts"
 
 // THE PHONE'S TRIAGE LOOP: open the top row, read, answer or Done, repeat — without the board in
 // between (the approved phone design, 2026-09-30). Done files the thread and opens the next one that
@@ -178,6 +179,35 @@ export async function markDoneAndAdvance(thread: ThreadView, opts: { terminateLi
 }
 
 /**
+ * Mark `thread` done from a LIST, where nothing can ask the operator a question: the phone board's swipe
+ * and the command palette. The session-first completion, as the header's check (never the legacy
+ * `markComplete`, which 500s on a session thread with no `.frizz/<slug>.md` and stops no worker: the
+ * palette's "complete" called it until 2026-12-01 and swallowed the error, so it did nothing at all).
+ *
+ * A turn still running, or one cut off, is a decision with a dialog behind it, which a list cannot hold:
+ * the row goes back and a toast hands the decision to the thread.
+ */
+export async function markDoneFromList(thread: ThreadView): Promise<boolean> {
+  markArchived(thread.id) // the same optimism the desktop's check runs on, so the row leaves the Queue at once
+  try {
+    const result = await rpc.completeThread({ slug: thread.id, sessionId: thread.sessionId ?? "", terminateLive: false })
+    if (result.needsConfirmation) {
+      clearArchived(thread.id)
+      showToast(result.hold?.cutOff
+        ? "Cut off mid-turn — open the thread to retry it, or to mark it done anyway"
+        : "Still running — open the thread to finish it", { link: { label: "Open", slug: thread.id } })
+      return false
+    }
+    settleCompletion("Marked as done", thread) // keeps a pin, with "Unpin" on offer (lib/completionPins.ts)
+    return true
+  } catch (error) {
+    clearArchived(thread.id)
+    showToast(error instanceof Error ? error.message.slice(0, 100) : "Could not mark as done")
+    return false
+  }
+}
+
+/**
  * Put a thread marked done back where it was, and reopen it.
  *
  * Frizz has no Reopen verb in its UI — sending a thread a message is what reopens it — but the server has
@@ -194,6 +224,41 @@ export async function undoMarkDone(slug: string): Promise<void> {
   try {
     await rpc.setThreadState({ slug, state: "open" })
     clearArchived(slug)
+    openThread(slug)
+  } catch (error) {
+    showToast(`Couldn’t undo: ${(error as Error).message.slice(0, 80)}`)
+  }
+}
+
+/**
+ * The triage loop's SNOOZE: the resting card's event-snooze ("until new activity"), then on to the next
+ * thread, as Done does. Two doors fire it, the bottom bar's Snooze (PhoneSnoozeButton) and the Snooze in
+ * Done's "End this session?" dialog, so it lives here beside Done rather than in each.
+ *
+ * Its toast carries Undo, as Done's does: the Snooze sits right beside Done in the bar, and once the loop
+ * has moved on, Undo is the only way back to a thread snoozed by a mis-tap. Undo is Wake now
+ * (setThreadSnooze with no time, which clears the event-snooze too), then the thread again.
+ *
+ * Resolves false where the server refused (the rest it was bound to ended between the render and the
+ * tap: a turn started, or nothing can wake it any more); the thread stays open, and the toast says why.
+ */
+export async function snoozeUntilActivityAndAdvance(thread: ThreadView): Promise<boolean> {
+  const slug = thread.id
+  const sessionId = thread.sessionId ?? ""
+  try {
+    await rpc.snoozeAwaitingBackground({ slug, sessionId })
+  } catch (error) {
+    showToast(`Couldn’t snooze: ${(error instanceof Error ? error.message : String(error)).slice(0, 80)}`)
+    return false
+  }
+  leaveFiledThread(slug)
+  showToast("Snoozed until activity", { action: { label: "Undo", run: () => void undoSnooze(slug, sessionId) } })
+  return true
+}
+
+async function undoSnooze(slug: string, sessionId: string): Promise<void> {
+  try {
+    await rpc.setThreadSnooze({ slug, sessionId, until: null, prompt: null })
     openThread(slug)
   } catch (error) {
     showToast(`Couldn’t undo: ${(error as Error).message.slice(0, 80)}`)

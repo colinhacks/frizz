@@ -2,7 +2,7 @@ import { request as httpRequest } from "node:http";
 // The WHATWG `WebSocket` global cannot set request headers, and the visitor's Host, Origin and session
 // cookie are exactly what the board's upgrade gate reads. `ws` is already in the published bundle.
 import { WebSocket as WsWebSocket } from "ws";
-import { chunkWsMessage, decodeBody, encodeBody, isNavigation, RELAY_MAX_FRAME_BODY, relayUnavailablePage, serializeFrame, stripHopByHop, WsMessageAssembler, type RelayDownFrame, type RelayUpFrame } from "@frizz/shared/relay-protocol";
+import { chunkWsMessage, decodeBody, encodeBody, isNavigation, RELAY_MAX_FRAME_BODY, relayUnavailableHeaders, relayUnavailablePage, serializeFrame, stripHopByHop, WsMessageAssembler, type RelayDownFrame, type RelayUpFrame } from "@frizz/shared/relay-protocol";
 
 /**
  * The board's half of the relay: it answers requests that arrive down the socket.
@@ -27,13 +27,23 @@ export interface ServeOptions {
    * judges a caller by, so nothing a frame carries is trusted to set it: see visitorHeaders.
    */
   publicOrigin: string;
+  /** Current outbound socket backlog in bytes, used to apply pause/resume backpressure on streamed responses. */
+  bufferedAmount?: () => number;
 }
 
 /**
  * What a frame may not say about itself: which host it arrived at, who called, or what a proxy before
  * it saw. The frame's author is the relay, and the board does not trust the relay with any of that.
+ * Strips every `x-frizz-*` header except `x-frizz-call` (the RPC call marker).
  */
-const FRAME_CLAIMS = /^(?:host|x-frizz-caller|forwarded|x-forwarded-.*)$/;
+const FRAME_CLAIMS = /^(?:host|forwarded|x-forwarded-.*|x-frizz-(?!call$).*)$/;
+
+/** Cap on base64 request body length before decoding (~768 KiB decoded, above the relay's 700 KiB visitor limit). */
+const MAX_REQUEST_BODY_B64 = 1024 * 1024;
+
+/** Pause reading from the local response when the outbound relay socket has queued more than this. */
+const RELAY_BACKPRESSURE_HIGH_WATER = 2 * 1024 * 1024;
+const RELAY_BACKPRESSURE_POLL_MS = 25;
 
 /**
  * A frame's headers as the one request they may describe: each name once, in lower case, none of
@@ -97,6 +107,10 @@ export function serveRelayRequest(frame: Extract<RelayDownFrame, { t: "req" }>, 
   try {
     target = new URL(frame.url);
     headers = visitorHeaders(frame.headers, new URL(options.publicOrigin));
+    if (frame.body && frame.body.length > MAX_REQUEST_BODY_B64) {
+      options.send({ t: "res", id: frame.id, status: 413, headers: [], end: true });
+      return { done: Promise.resolve(), cancel: () => {} };
+    }
     body = frame.body ? Buffer.from(decodeBody(frame.body)) : undefined;
   } catch {
     options.send(badFrameAnswer(frame.id));
@@ -112,6 +126,21 @@ export function serveRelayRequest(frame: Extract<RelayDownFrame, { t: "req" }>, 
     const send = (upFrame: RelayUpFrame) => {
       if (!cancelled) options.send(upFrame);
     };
+    let headSent = false;
+    let settled = false;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearDrain = () => {
+      if (drainTimer !== undefined) {
+        clearTimeout(drainTimer);
+        drainTimer = undefined;
+      }
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearDrain();
+      resolve();
+    };
 
     const req = httpRequest(
       {
@@ -126,89 +155,133 @@ export function serveRelayRequest(frame: Extract<RelayDownFrame, { t: "req" }>, 
         const outHeaders = Object.entries(res.headers).flatMap(([name, value]) =>
           value === undefined ? [] : Array.isArray(value) ? value.map((v) => [name, v] as [string, string]) : [[name, String(value)] as [string, string]],
         );
-        const streaming = shouldStream(outHeaders);
-
-        if (streaming) {
-          send({ t: "res", id: frame.id, status: res.statusCode ?? 502, headers: outHeaders, end: false });
-          res.on("data", (chunk: Buffer) => {
-            // Chunked on the way out too: one oversized frame would be dropped by the relay rather
-            // than delivered, and a silently truncated event stream is very hard to diagnose.
-            for (let at = 0; at < chunk.length; at += RELAY_MAX_FRAME_BODY) {
-              send({
-                t: "res-chunk",
-                id: frame.id,
-                data: encodeBody(new Uint8Array(chunk.subarray(at, at + RELAY_MAX_FRAME_BODY))),
-              });
-            }
-          });
-          res.on("end", () => {
-            send({ t: "res-end", id: frame.id });
-            resolve();
-          });
-          // Broken off part-way: said so, or the relay ends the visitor's copy as though it were whole.
-          res.on("error", () => {
-            send({ t: "res-end", id: frame.id, aborted: true });
-            resolve();
-          });
-          return;
-        }
-
+        const status = res.statusCode ?? 502;
+        let streaming = shouldStream(outHeaders);
         const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => {
-          const body = Buffer.concat(chunks);
-          if (body.byteLength <= RELAY_MAX_FRAME_BODY) {
-            send({
-              t: "res",
-              id: frame.id,
-              status: res.statusCode ?? 502,
-              headers: outHeaders,
-              ...(body.byteLength > 0 ? { body: encodeBody(new Uint8Array(body)) } : {}),
-              end: true,
-            });
-            resolve();
-            return;
-          }
-          // Too big for one frame, so it takes the streaming path instead of being dropped. This is
-          // why there is one streaming implementation rather than a separate one for large bodies.
-          send({ t: "res", id: frame.id, status: res.statusCode ?? 502, headers: outHeaders, end: false });
-          for (let at = 0; at < body.byteLength; at += RELAY_MAX_FRAME_BODY) {
+        let bufferedBytes = 0;
+
+        const emitChunk = (buf: Buffer) => {
+          // Chunked on the way out too: one oversized frame would be dropped by the relay rather
+          // than delivered, and a silently truncated event stream is very hard to diagnose.
+          for (let at = 0; at < buf.length; at += RELAY_MAX_FRAME_BODY) {
             send({
               t: "res-chunk",
               id: frame.id,
-              data: encodeBody(new Uint8Array(body.subarray(at, at + RELAY_MAX_FRAME_BODY))),
+              data: encodeBody(new Uint8Array(buf.subarray(at, at + RELAY_MAX_FRAME_BODY))),
             });
           }
-          send({ t: "res-end", id: frame.id });
-          resolve();
+        };
+
+        const applyBackpressure = () => {
+          if (!options.bufferedAmount || cancelled || settled || drainTimer !== undefined) return;
+          if (options.bufferedAmount() <= RELAY_BACKPRESSURE_HIGH_WATER) return;
+          res.pause();
+          const poll = () => {
+            drainTimer = undefined;
+            if (cancelled || settled) return;
+            if ((options.bufferedAmount?.() ?? 0) > RELAY_BACKPRESSURE_HIGH_WATER) {
+              drainTimer = setTimeout(poll, RELAY_BACKPRESSURE_POLL_MS);
+              drainTimer.unref?.();
+              return;
+            }
+            res.resume();
+          };
+          drainTimer = setTimeout(poll, RELAY_BACKPRESSURE_POLL_MS);
+          drainTimer.unref?.();
+        };
+
+        if (streaming) {
+          headSent = true;
+          send({ t: "res", id: frame.id, status, headers: outHeaders, end: false });
+        }
+
+        res.on("data", (chunk: Buffer) => {
+          if (cancelled || settled) return;
+          if (streaming) {
+            emitChunk(chunk);
+            applyBackpressure();
+            return;
+          }
+          if (bufferedBytes + chunk.length <= RELAY_MAX_FRAME_BODY) {
+            chunks.push(chunk);
+            bufferedBytes += chunk.length;
+            return;
+          }
+          // Too big for one frame: switch to incremental streaming immediately instead of buffering
+          // an entire multi-megabyte file in RAM before sending the first chunk.
+          streaming = true;
+          headSent = true;
+          send({ t: "res", id: frame.id, status, headers: outHeaders, end: false });
+          if (chunks.length > 0) {
+            emitChunk(Buffer.concat(chunks, bufferedBytes));
+            chunks.length = 0;
+            bufferedBytes = 0;
+          }
+          emitChunk(chunk);
+          applyBackpressure();
         });
+
+        res.on("end", () => {
+          if (cancelled || settled) return;
+          if (streaming) {
+            send({ t: "res-end", id: frame.id });
+            finish();
+            return;
+          }
+          const whole = chunks.length === 0 ? Buffer.alloc(0) : Buffer.concat(chunks, bufferedBytes);
+          headSent = true;
+          send({
+            t: "res",
+            id: frame.id,
+            status,
+            headers: outHeaders,
+            ...(whole.byteLength > 0 ? { body: encodeBody(new Uint8Array(whole)) } : {}),
+            end: true,
+          });
+          finish();
+        });
+
+        // Broken off part-way: said so, or the relay ends the visitor's copy as though it were whole.
         res.on("error", () => {
-          send({ t: "res", id: frame.id, status: 502, headers: [], end: true });
-          resolve();
+          if (cancelled || settled) return;
+          if (headSent) {
+            send({ t: "res-end", id: frame.id, aborted: true });
+          } else {
+            headSent = true;
+            send({ t: "res", id: frame.id, status: 502, headers: [], end: true });
+          }
+          finish();
         });
       },
     );
 
     req.on("error", (error) => {
+      if (cancelled || settled) return;
+      if (headSent) {
+        send({ t: "res-end", id: frame.id, aborted: true });
+        finish();
+        return;
+      }
+      headSent = true;
       // The board is on the same machine, so this is almost always "it just went down". Answer rather
       // than leaving the visitor to time out, and say something they can act on. A page load gets a page
       // that loads the board again by itself, since Frizz is usually back within seconds of going down.
+      // NEITHER ANSWER CARRIES THE ERROR'S MESSAGE: "connect ECONNREFUSED 127.0.0.1:9393" told anyone who asked
+      // while Frizz was down this machine's loopback port. The plain text keeps only the code.
       const page = isNavigation(frame.method, frame.headers);
+      const code = (error as NodeJS.ErrnoException).code;
       const text = page
-        ? relayUnavailablePage("Frizz is not answering on this machine.", `${error.message}. This page tries again on its own.`)
-        : `Frizz is not answering on this machine: ${error.message}`;
+        ? relayUnavailablePage("not-answering", new URL(options.publicOrigin).hostname)
+        : `Frizz is not answering on this machine${typeof code === "string" && /^E[A-Z]+$/.test(code) ? ` (${code})` : ""}.`;
       send({
         t: "res",
         id: frame.id,
         status: 502,
-        headers: [
-          ["content-type", page ? "text/html; charset=utf-8" : "text/plain; charset=utf-8"],
-          ["cache-control", "no-store"],
-        ],
+        headers: page ? relayUnavailableHeaders() : [["content-type", "text/plain; charset=utf-8"], ["cache-control", "no-store"]],
         body: encodeBody(new TextEncoder().encode(text)),
         end: true,
       });
-      resolve();
+      finish();
     });
 
     if (body) req.write(body);
@@ -219,7 +292,7 @@ export function serveRelayRequest(frame: Extract<RelayDownFrame, { t: "req" }>, 
     // the `cancelled` flag the caller sets before invoking this.
     abort = () => {
       req.destroy();
-      resolve();
+      finish();
     };
   }).catch(() => {
     // Node refused what the frame asked for: a method or a header value it will not write.
@@ -290,12 +363,14 @@ export function serveRelayWebSocket(
   }
 
   let acked = false;
+  let ended = false;
   socket.addEventListener("open", () => {
+    if (ended) return;
     acked = true;
     options.send({ t: "ws-ack", id: frame.id, ok: true });
   });
   socket.addEventListener("message", (event: { data: unknown }) => {
-    if (typeof event.data !== "string") return;
+    if (ended || typeof event.data !== "string") return;
     // CHUNKED, because a board frame may be four times what one relay message may carry. Sending it
     // whole would have it dropped in transit and the visitor's board would quietly stop updating.
     const parts = chunkWsMessage(event.data);
@@ -304,6 +379,8 @@ export function serveRelayWebSocket(
     );
   });
   const gone = () => {
+    if (ended) return;
+    ended = true;
     // If it never opened, the ack is a REFUSAL. Sending ok:true first and closing immediately after
     // would leave the visitor with a terminal that opened and then died for no stated reason.
     if (!acked) {

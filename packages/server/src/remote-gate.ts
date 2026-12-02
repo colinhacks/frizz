@@ -95,8 +95,7 @@ export const REMOTE_ACCESS = {
   snoozeAwaitingBackground: "allow",
   setThreadPinned: "allow",
   reorderPinnedThreads: "allow",
-  setThreadConsolePinned: "allow",
-  reorderConsolePinnedThreads: "allow",
+  placePinnedThreads: "allow",
   projectsReorder: "allow",
   // A snooze with a prompt is a message to the worker, sent later: the scheduler resumes the thread with
   // it when the snooze ends, in whatever permission mode that thread runs.
@@ -174,7 +173,10 @@ export const REMOTE_ACCESS = {
   projectIconClear: "full",
   settingsSet: "full",
   dispatchPreferenceSet: "full",
+  // Kept `"full"` so the REMOTE_ACCESS invariant holds (the web client references both); router.ts refuses
+  // launching host desktop apps / osascript when `pickerOnAnotherScreen()` is true (public/network caller).
   openLocalFile: "full",
+  localFileApps: "full",
 
   // WHAT NO PAGE CALLS. A worker's own surface, which it reaches over its direct path, and a few procedures
   // only scripts use. Refused because a page has no reason to ask, and because several act out of sight: a
@@ -363,8 +365,8 @@ export function remoteGate(options: RemoteGateOptions): RouterGuard {
  * has, and the health probe. `suffix` is the part after the route prefix, as Hono decoded and routed it.
  */
 const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/events", "/project-icon", "/local-visualization", "/local-image", "/local-file"])
-/** The prompt box's attachment intake, which writes to disk. */
-const FULL_CONTROL_ROUTES: ReadonlySet<string> = new Set(["/attach"])
+/** The prompt box's attachment intake, which writes to disk: a whole file, or one in pieces (attachment-intake.ts). */
+const FULL_CONTROL_ROUTES: ReadonlySet<string> = new Set(["/attach", "/attach/piece", "/attach/commit"])
 
 export function remoteRouteAllowed(suffix: string, access: RelayAccess): boolean {
   return REMOTE_ROUTES.has(suffix) || suffix.startsWith("/rpc/") || (access === "full" && FULL_CONTROL_ROUTES.has(suffix))

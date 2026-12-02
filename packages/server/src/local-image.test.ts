@@ -72,6 +72,7 @@ test("a video resolves like a picture, and answers a range with exactly those by
       "content-type": "video/webm",
       "content-length": "100",
       "accept-ranges": "bytes",
+      "x-content-type-options": "nosniff",
       "cache-control": "private, max-age=60",
       "content-range": "bytes 100-199/1000",
     })

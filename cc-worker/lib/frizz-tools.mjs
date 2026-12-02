@@ -1278,7 +1278,9 @@ async function steer(args) {
   const href = result.project ? `/project/${result.project}/thread/${result.slug}` : `/thread/${result.slug}`
   return (
     `Delivered to «${result.title}» (\`${result.slug}\`)${where}. ${how}\n\n` +
-    "Its reply, if it sends one, arrives as your next input and wakes you — do not rest waiting for it. " +
+    "Its reply, if it sends one, arrives as your next input and wakes you. If you need it before you can go on, " +
+    `do what does not depend on it, then rest on it: \`threads: [${result.slug}]\` in your \`\`\`awaiting fence, with ` +
+    "`status: watching` and a `for:`. The reply ends the park. " +
     `Link for your handoff: [${result.title}](${href})`
   )
 }

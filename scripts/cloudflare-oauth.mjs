@@ -175,10 +175,19 @@ async function main(args) {
   const { code } = await listenForCode({ state })
   console.log(`Open this link and select Authorize, with the Frizz account picked:\n\n${authorizeUrl({ clientId: CLIENT_ID, state, challenge, scopes })}\n`)
   const session = await exchangeCode({ clientId: CLIENT_ID, code: await code, verifier })
-  const revoke = async () => {
-    const tokens = [session.token, session.refreshToken].filter(Boolean)
-    const results = await Promise.all(tokens.map((token) => revokeToken({ clientId: CLIENT_ID, token }).catch(() => false)))
-    console.log(results.every(Boolean) ? "revoked the sign-in" : "COULD NOT revoke the sign-in: it ends when it expires, or at Manage OAuth authorizations on the profile page")
+  // If Cloudflare unexpectedly returned a refresh token despite no `offline_access`, revoke it immediately.
+  if (session.refreshToken) {
+    const revokedRefresh = await revokeToken({ clientId: CLIENT_ID, token: session.refreshToken }).catch(() => false)
+    if (revokedRefresh) session.refreshToken = null
+  }
+  let revoking = null
+  const revoke = () => {
+    revoking ??= (async () => {
+      const tokens = [session.token, session.refreshToken].filter(Boolean)
+      const results = await Promise.all(tokens.map((token) => revokeToken({ clientId: CLIENT_ID, token }).catch(() => false)))
+      console.log(results.every(Boolean) ? "revoked the sign-in" : "COULD NOT revoke the sign-in: it ends when it expires, or at Manage OAuth authorizations on the profile page")
+    })()
+    return revoking
   }
   const missing = missingScopes(session.scopes, scopes)
   if (missing.length) {
@@ -186,15 +195,19 @@ async function main(args) {
     throw new Error(`the sign-in lacks ${missing.join(", ")}: authorize again with every permission on`)
   }
   const expiresAt = session.expiresIn ? new Date(Date.now() + session.expiresIn * 1000).toISOString() : "unknown"
-  console.log(`signed in for a ${job} sitting, expires ${expiresAt}, ${session.scopes.length || "no reported"} scopes${session.refreshToken ? ", and Cloudflare sent a refresh token anyway, which is dropped" : ""}`)
+  console.log(`signed in for a ${job} sitting, expires ${expiresAt}, ${session.scopes.length || "no reported"} scopes${session.refreshToken ? ", and Cloudflare sent a refresh token that could not be revoked immediately" : ""}`)
 
   const holder = spawn("bash", [join(dirname(fileURLToPath(import.meta.url)), "cloudflare-sitting.sh"), "-", resolve(dir), "oauth", expiresAt, (session.scopes.length ? session.scopes : scopes).join(" ")], { stdio: ["pipe", "inherit", "inherit"] })
   holder.stdin.end(`${session.token}\n`)
-  const stop = () => holder.kill("SIGTERM")
-  process.once("SIGTERM", stop)
-  process.once("SIGINT", stop)
+  // Keep signal listeners installed across repeated SIGINT/SIGTERM so a second Ctrl-C during token
+  // revocation cannot kill the process before `revoke()` finishes.
+  const stop = () => { try { holder.kill("SIGTERM") } catch { /* already gone */ } }
+  process.on("SIGTERM", stop)
+  process.on("SIGINT", stop)
   const status = await new Promise((resolve) => holder.once("close", (exit) => resolve(exit ?? 1)))
   await revoke()
+  process.off("SIGTERM", stop)
+  process.off("SIGINT", stop)
   return status
 }
 

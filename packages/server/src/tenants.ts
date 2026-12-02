@@ -182,7 +182,7 @@ export function createTenantMap<App = unknown>(options: TenantMapOptions<App>): 
       ["subscriptions", cleanups.subscriptions],
       ["scheduler", cleanups.scheduler],
       ["board", cleanups.board],
-      ["Codex app-server bridge", cleanups.bridge],
+      ["runtime bridges", cleanups.bridges],
       ["storage", cleanups.storage],
     ] as const) {
       const began = performance.now()

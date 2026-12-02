@@ -34,7 +34,7 @@ import {
 } from "@frizz/shared"
 import { projectTranscriptSessionPeers, type SessionPeerThread } from "./session-peer.ts"
 import type { Project } from "./project.ts"
-import type { SessionRow, Storage } from "./storage.ts"
+import type { SessionRow, Storage, ThreadHumanInteractionRow } from "./storage.ts"
 import { claudeTranscriptRetention } from "./claude-retention.ts"
 import { CLAUDE_WORKER_ENV, type AgentBackend, type NormalizedEvent } from "./backend/types.ts"
 import { parseDeliveryLedger, projectDeliveryLedger, suppressCancelledDeliveries, attachmentPromptText, isPromptDeliveryAttachment } from "./delivery-ledger.ts"
@@ -3434,7 +3434,7 @@ function countBoundedStart(messages: readonly TranscriptMessage[], sizeOf: (mess
   let boundary = -1
   for (let i = tail - 1; i >= 0; i--) {
     const m = messages[i]
-    if (m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) {
+    if ((m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) || (m.kind === "event" && m.boundary === "human")) {
       boundary = i
       break
     }
@@ -4807,13 +4807,68 @@ function fixedSnapshot(source: TranscriptSourceBinding): FixedTranscriptSnapshot
   }
 }
 
+/** Splice durable human lifecycle interactions (Snooze / Mark as done) chronologically into a projected
+ *  transcript as `boundary: "human"` dividers. Runs BEFORE `projectSignOffs` over the whole projection so
+ *  sign-off restatement checks, pagination cursors and the web's stretch-folding all agree on the exact
+ *  same list. Multiple actions landing at the same slot with no transcript messages between them coalesce
+ *  onto the latest one so rapid re-snoozes or snooze → done never stack duplicate hairlines. */
+export function spliceHumanInteractions(
+  messages: readonly TranscriptMessage[],
+  interactions: readonly ThreadHumanInteractionRow[],
+): TranscriptMessage[] {
+  if (interactions.length === 0 || messages.length === 0) return [...messages]
+  let firstMs: number | undefined
+  let lastMs: number | undefined
+  const times: (number | undefined)[] = messages.map((m) => {
+    const t = m.at ? Date.parse(m.at) : NaN
+    if (Number.isFinite(t)) {
+      if (firstMs === undefined) firstMs = t
+      lastMs = lastMs === undefined ? t : Math.max(lastMs, t)
+    }
+    return lastMs
+  })
+  if (firstMs === undefined) return [...messages]
+
+  const atSlot = new Map<number, ThreadHumanInteractionRow>()
+  for (const ev of interactions) {
+    const evMs = Date.parse(ev.at)
+    if (!Number.isFinite(evMs) || evMs < firstMs) continue
+    let slot = -1
+    for (let i = 0; i < times.length; i++) {
+      if (times[i] !== undefined && times[i]! <= evMs) slot = i
+    }
+    if (slot >= 0) atSlot.set(slot, ev)
+  }
+  if (atSlot.size === 0) return [...messages]
+
+  const out: TranscriptMessage[] = []
+  for (let i = 0; i < messages.length; i++) {
+    out.push(messages[i])
+    const ev = atSlot.get(i)
+    if (ev) {
+      out.push({
+        sourceId: `human-interaction:${ev.id}`,
+        role: "assistant",
+        kind: "event",
+        boundary: "human",
+        humanInteraction: ev.kind,
+        text: ev.kind === "done" ? "Marked as done" : "Snoozed",
+        tools: [],
+        parts: [],
+        at: ev.at,
+      })
+    }
+  }
+  return out
+}
+
 // The paged reader's projection. readLatestThreadTranscriptPage used to re-fold the WHOLE JSONL from
 // byte 0 on every threadTranscript RPC — measured at 2.3–3.9s for a 30 MB session, synchronously on the
 // event loop, which is most of why opening a thread drawer sat on its spinner (9.4s observed; worse on a
 // busy board, where these queue behind each other and behind the tailer tick). It now shares the SAME
 // retained fold as readTranscript (see retainedFoldEntry): an unchanged file costs no parse work, a live
 // one costs only the appended delta, and the two readers no longer fold the same bytes twice.
-function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false): TranscriptMessage[] {
+function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false, humanInteractions: readonly ThreadHumanInteractionRow[] = []): TranscriptMessage[] {
   const prefix = `${snapshot.backend}:${snapshot.nativeId}`
   // The codex projector parses a rollout whole — no incremental fold to retain, and rollouts are small.
   // It emits no queued bubbles today (codex's gray bubbles come only from the delivery ledger, which
@@ -4823,13 +4878,13 @@ function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false): Trans
   // Every branch ends in projectSignOffs, over the WHOLE projection before any page is cut from it: which
   // message a rest signed off on can depend on the rest after it (sign-offs.ts), and an earlier page must
   // carry the same answer the latest one did.
-  if (snapshot.backend === "codex") return projectSignOffs(retireStaleQueuedBubbles(projectCodexTranscript(snapshot.raw, prefix)))
+  if (snapshot.backend === "codex") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectCodexTranscript(snapshot.raw, prefix)), humanInteractions))
   // Same whole-file shape for an ACP transcript: frizz writes it, it is small, and its records are
   // already NormalizedEvents (acp-transcript.ts), so there is no claude fold to retain.
-  if (snapshot.backend === "acp") return projectSignOffs(retireStaleQueuedBubbles(projectAcpTranscript(snapshot.raw, prefix, acpUserRecordProjector)))
-  if (snapshot.backend === "opencode") return projectSignOffs(retireStaleQueuedBubbles(projectOpencodeTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)))
+  if (snapshot.backend === "acp") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectAcpTranscript(snapshot.raw, prefix, acpUserRecordProjector)), humanInteractions))
+  if (snapshot.backend === "opencode") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectOpencodeTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)), humanInteractions))
   // An Antigravity transcript is the same file shape, its tool records in the same vocabulary.
-  if (snapshot.backend === "antigravity") return projectSignOffs(retireStaleQueuedBubbles(projectAntigravityTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)))
+  if (snapshot.backend === "antigravity") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectAntigravityTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)), humanInteractions))
 
   // A cold read (readLatestThreadTranscriptPageRead's coldAt) folds from byte 0 into a fold of its own.
   const retained = cold ? undefined : retainedFoldEntry(snapshot.path, prefix, snapshot.fileKey, snapshot.size).entry
@@ -4847,7 +4902,7 @@ function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false): Trans
   // the array it is handed), which would otherwise pollute the RETAINED projection across reads.
   // retireStaleQueuedBubbles runs HERE rather than further down: it must see the fold's OWN bubbles and
   // not the ledger's synthetic ones, which carry their own aging (ageDeliveries) and states.
-  return projectSignOffs(retireStaleQueuedBubbles([...entry.fold.allMessages()]))
+  return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles([...entry.fold.allMessages()]), humanInteractions))
 }
 
 // A COLD FOLD, A SLICE AT A TIME.
@@ -5099,7 +5154,7 @@ export function pageProjectedTranscript(
   let boundary = 0
   for (let i = anchor - 1; i >= 0; i--) {
     const m = messages[i]
-    if (m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) {
+    if ((m.role === "user" && !m.wake && !m.queued && !m.agentInstruction && !m.sessionPeer) || (m.kind === "event" && m.boundary === "human")) {
       boundary = i
       break
     }
@@ -5273,7 +5328,8 @@ function readLatestThreadPage(
     snapshot = truncatedSnapshot(snapshot, coldAt)
   }
   const cold = coldAt !== undefined
-  let projected = projectSnapshot(snapshot, cold)
+  const humanInteractions = storage.listHumanInteractions(slug)
+  let projected = projectSnapshot(snapshot, cold, humanInteractions)
   // Match the legacy reader's gated, bounded drift recovery for old Claude sessions whose real file
   // was minted under a different native id. The cursor binds that discovered id; the follow-up read
   // repeats the same sentinel proof until the tailer persists the re-link.
@@ -5283,7 +5339,7 @@ function readLatestThreadPage(
     if (discoveredSnapshot && !cold) {
       source = discovered!
       snapshot = discoveredSnapshot
-      projected = projectSnapshot(snapshot)
+      projected = projectSnapshot(snapshot, false, humanInteractions)
     }
   }
   // The cursor has to name the window's REAL head, not the raw MAX_MESSAGES cut: once the window reaches
@@ -5343,7 +5399,7 @@ export function readEarlierThreadTranscriptPage(
   if (digestPrefix(snapshot, payload.snapshotBytes) !== payload.prefixDigest) {
     throw new Error("transcript cursor is stale because prior transcript bytes changed")
   }
-  const projected = projectSnapshot(snapshot)
+  const projected = projectSnapshot(snapshot, false, storage.listHumanInteractions(slug))
   const anchor = projected.findIndex((message) => message.sourceId === payload.anchorSourceId)
   if (anchor < 0) throw new Error("transcript cursor boundary is no longer present")
   const page = pageProjectedTranscript(projected, anchor)

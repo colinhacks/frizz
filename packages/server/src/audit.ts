@@ -187,6 +187,15 @@ export type AuditAction =
   | "settingsSet"
   /** A remote caller asked for what only this machine may do: remote-gate.ts. `detail` says what. */
   | "remoteRefused"
+  /** Remote access authentication and supervisor lifecycle events (restart-supervisor.ts). */
+  | "accessCodeIssue"
+  | "sessionSignIn"
+  | "sessionSignInFailed"
+  | "sessionRevoke"
+  | "supervisorRestart"
+  | "supervisorUpdate"
+  | "attach"
+  | "localImage"
 
 export interface AuditRecord {
   /** UTC, ISO 8601. */
@@ -252,11 +261,14 @@ function originSummary(origin: RequestOrigin): string {
   return parts.join(" ")
 }
 
+/** Strip C0/C1 control characters so untrusted fields cannot forge plaintext log lines or emit ANSI escapes. */
+const stripLogControls = (value: string): string => value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+
 /** The one line the run log carries for a record. */
 export function auditSummary(record: AuditRecord): string {
   const target = [record.project.dir ?? record.project.id, record.thread].filter(Boolean).join(" ")
   const outcome = record.outcome === "ok" ? "ok" : `refused: ${record.error ?? "unknown error"}`
-  return `${record.action} ${outcome}${target ? ` — ${target}` : ""} — via ${originSummary(record.origin)}`
+  return stripLogControls(`${record.action} ${outcome}${target ? ` — ${target}` : ""} — via ${originSummary(record.origin)}`)
 }
 
 /** The settings keys whose values an audit record may carry: enums that decide what a later action does. */

@@ -24,18 +24,26 @@ import {
   isTrustedLocalHttpRequest,
   LOOPBACK_BIND_HOST,
   parseLocalHost,
+  safeSameOriginTarget,
   unlistedHostName,
   rejectWebSocketUpgrade,
   VOUCHED_HEADER,
   type LocalAuthorityPolicy,
 } from "./local-origin.ts"
-import { ATTACHMENT_BAD_PAYLOAD, ATTACHMENT_INVALID_JSON, ATTACHMENT_MAX_BODY_BYTES, storeAttachment } from "./attachment-intake.ts"
+import {
+  ATTACHMENT_BAD_PAYLOAD,
+  ATTACHMENT_INVALID_JSON,
+  ATTACHMENT_MAX_BODY_BYTES,
+  attachmentAnswer,
+  intakeAttachment,
+  type AttachmentRoute,
+} from "./attachment-intake.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { findProjectBySegment } from "./project-registry.ts"
 import { recoveryPage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
 import type { BootView } from "./boot-view.ts"
-import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditLog, type CallerVia } from "./audit.ts"
+import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditAction, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
 import { refuseTransforms } from "./no-transform.ts"
 import { answerThrows, dropOnThrow } from "./raw-listener.ts"
@@ -334,9 +342,10 @@ function isLocalImageRequest(req: IncomingMessage): boolean {
 // that happens to end in the same segment.
 const LOCAL_IMAGE_PATH = new RegExp(`^${FRIZZ_ROUTE_PREFIX}(?:/[^/]+)?/local-image$`)
 
-// `/_frizz/<project>/attach`, on the raw request target. The unprefixed spelling names the launching
-// project, which only the child knows, so it stays the child's to answer.
-const ATTACH_PATH = new RegExp(`^${FRIZZ_ROUTE_PREFIX}/([^/?#]+)/attach(?:\\?.*)?$`, "u")
+// `/_frizz/<project>/attach`, and its `/piece` and `/commit` (attachment-intake.ts), on the raw request target.
+// The unprefixed spelling names the launching project, which only the child knows, so it stays the child's to
+// answer.
+const ATTACH_PATH = new RegExp(`^${FRIZZ_ROUTE_PREFIX}/([^/?#]+)/attach(?:/(piece|commit))?(?:\\?.*)?$`, "u")
 
 /**
  * The whole of an upload's body, or null past `limit`. The rest of an oversized body is read and dropped, not
@@ -367,10 +376,14 @@ function hostOf(origin: string | undefined): string | undefined {
 async function readJsonBody(req: IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown> | null> {
   const chunks: Buffer[] = []
   let size = 0
-  for await (const chunk of req) {
-    size += (chunk as Buffer).byteLength
-    if (size > limit) return null
-    chunks.push(chunk as Buffer)
+  try {
+    for await (const chunk of req) {
+      size += (chunk as Buffer).byteLength
+      if (size > limit) return null
+      chunks.push(chunk as Buffer)
+    }
+  } catch {
+    return null
   }
   if (chunks.length === 0) return {}
   try {
@@ -419,6 +432,7 @@ export class RestartSupervisorProxy {
    * working until it happened to drop. Signing out is the incident-response step; it has to mean now.
    */
   private readonly sessionHolds = new Map<string, Set<() => void>>()
+  private sessionSweepTimer: NodeJS.Timeout | null = null
 
   constructor(options: RestartSupervisorProxyOptions) {
     this.options = options
@@ -441,6 +455,19 @@ export class RestartSupervisorProxy {
     })
     this.access.setHost(hostOf(this.publicOrigin))
     this.policy = this.buildPolicy()
+    // Periodically close long-lived WS/SSE streams whose 30-day session has naturally expired.
+    this.sessionSweepTimer = setInterval(() => this.sweepExpiredSessionHolds(), 60_000)
+    this.sessionSweepTimer.unref()
+  }
+
+  private sweepExpiredSessionHolds(): void {
+    const now = Date.now()
+    for (const id of [...this.sessionHolds.keys()]) {
+      const rec = this.access.sessions.get(id)
+      if (!rec || rec.revokedAt !== undefined || (rec.expiresAt !== undefined && now >= rec.expiresAt)) {
+        this.dropSessionHolds(id)
+      }
+    }
   }
 
   /**
@@ -624,6 +651,10 @@ export class RestartSupervisorProxy {
   }
 
   async close(): Promise<void> {
+    if (this.sessionSweepTimer) {
+      clearInterval(this.sessionSweepTimer)
+      this.sessionSweepTimer = null
+    }
     const servers = [this.server, this.relayServer].filter((server) => server !== null)
     this.server = null
     this.relayServer = null
@@ -788,6 +819,7 @@ export class RestartSupervisorProxy {
         responseJson(res, 409, { error: "this board has no public origin, so there is nothing to link to" })
         return
       }
+      this.auditSupervisorEvent(req, "accessCodeIssue", "ok", { expiresAt: link.expiresAt })
       responseJson(res, 200, { url, expiresAt: link.expiresAt })
       return
     }
@@ -810,7 +842,9 @@ export class RestartSupervisorProxy {
       const id = typeof body?.id === "string" ? body.id : undefined
       if (body?.all === true) {
         // signOutAll, not the records alone: it also rotates the key. See signOutOlderSessionEpoch.
-        responseJson(res, 200, { signedOut: this.access.signOutAll() })
+        const signedOut = this.access.signOutAll()
+        this.auditSupervisorEvent(req, "sessionRevoke", "ok", { all: true, signedOut })
+        responseJson(res, 200, { signedOut })
         return
       }
       if (!id) {
@@ -823,6 +857,7 @@ export class RestartSupervisorProxy {
         responseJson(res, 404, { error: `no signed-in device has the id ${id}` })
         return
       }
+      this.auditSupervisorEvent(req, "sessionRevoke", "ok", { targetSession: id })
       responseJson(res, 200, { signedOut: 1 })
       return
     }
@@ -903,10 +938,12 @@ export class RestartSupervisorProxy {
       // Building and re-executing the durable owner can outlive (and intentionally close) this
       // response. Acknowledge ownership of the transition immediately; /status remains the source
       // of truth until a successor is ready or the candidate fails.
+      this.auditSupervisorEvent(req, "supervisorUpdate", "ok")
       void this.runAction(this.options.updateRestart!, "update")
       responseJson(res, 202, { protocol: SUPERVISOR_CONTROL_PROTOCOL, state: "restarting" })
       return
     }
+    this.auditSupervisorEvent(req, "supervisorRestart", "ok")
     const result = await this.runAction(this.options.restart, "restart")
     responseJson(res, result.state === "ready" ? 202 : 503, { protocol: SUPERVISOR_CONTROL_PROTOCOL, ...result })
   }
@@ -930,17 +967,19 @@ export class RestartSupervisorProxy {
    * project the registry cannot name, and anyone who may not upload, whose refusal the child writes to the audit
    * trail. Asked before the body is read, so the child still receives a request it is passed intact.
    */
-  private attachmentStateDir(req: IncomingMessage): string | undefined {
+  private attachmentTarget(req: IncomingMessage): { stateDir: string; route: AttachmentRoute } | undefined {
     if (req.method !== "POST") return undefined
-    const segment = ATTACH_PATH.exec(req.url ?? "")?.[1]
-    if (!segment) return undefined
+    const match = ATTACH_PATH.exec(req.url ?? "")
+    const segment = match?.[1]
+    if (!match || !segment) return undefined
     if (this.callerVia(req) !== "loopback" && this.remoteAccess(req) !== "full") return undefined
     const home = this.options.registryHome ?? homedir()
     const project = findProjectBySegment(segment, home)
-    return project && projectStateDir(project.id, home)
+    if (!project) return undefined
+    return { stateDir: projectStateDir(project.id, home), route: (match[2] as "piece" | "commit" | undefined) ?? "whole" }
   }
 
-  private async handleAttach(req: IncomingMessage, res: ServerResponse, stateDir: string): Promise<void> {
+  private async handleAttach(req: IncomingMessage, res: ServerResponse, stateDir: string, route: AttachmentRoute): Promise<void> {
     if (this.refuseUnlessSameOrigin(req, res)) return
     try {
       const raw = await readCappedBody(req, ATTACHMENT_MAX_BODY_BYTES)
@@ -951,8 +990,12 @@ export class RestartSupervisorProxy {
       } catch {
         return responseJson(res, 400, { error: ATTACHMENT_INVALID_JSON })
       }
-      const result = await storeAttachment(stateDir, body)
-      responseJson(res, result.status, result.status === 200 ? { path: result.path } : { error: result.error })
+      const result = await intakeAttachment(stateDir, route, body)
+      // A file is written down once, when it lands: a piece is not a file yet.
+      if (result.status === 200 && "path" in result && this.callerVia(req) !== "loopback") {
+        this.auditSupervisorEvent(req, "attach", "ok", { path: result.path })
+      }
+      responseJson(res, result.status, attachmentAnswer(result))
     } catch {
       // The client went away mid-body, or the disk refused the write.
       if (res.headersSent) return void res.destroy()
@@ -964,7 +1007,8 @@ export class RestartSupervisorProxy {
     if (this.refuseUnlessSameOrigin(req, res)) return
 
     const url = new URL(req.url ?? "/", "http://frizz.invalid")
-    const result = resolveLocalImage(url.searchParams.get("path") ?? undefined, req.headers.range)
+    const requestedPath = url.searchParams.get("path") ?? undefined
+    const result = resolveLocalImage(requestedPath, req.headers.range)
     const origin = typeof req.headers.origin === "string"
       ? allowedLocalCorsOrigin(req.headers.origin, this.options.port, this.policy)
       : undefined
@@ -983,6 +1027,9 @@ export class RestartSupervisorProxy {
       res.end(String(result.status))
       return
     }
+    if (this.callerVia(req) !== "loopback") {
+      this.auditSupervisorEvent(req, "localImage", "ok", { path: result.file })
+    }
     res.writeHead(result.status, { ...sharedHeaders, ...localImageHeaders(result) })
     const stream = req.method === "HEAD" ? null : localImageStream(result)
     if (!stream) {
@@ -990,6 +1037,10 @@ export class RestartSupervisorProxy {
       return
     }
     // A media element abandons ranges constantly; `pipeline` closes the file whichever side ends first.
+    res.once("close", this.holdForSession(req, () => {
+      stream.destroy()
+      res.destroy()
+    }))
     pipeline(stream, res, () => undefined)
   }
 
@@ -1004,16 +1055,11 @@ export class RestartSupervisorProxy {
     const declared = this.publicOrigin
     if (!declared) return false
     const host = parseLocalHost(req.headers.host, this.options.port, this.policy)
-    return !!host && !LOOPBACK_HOSTNAMES.has(host.hostname)
+    if (!host) return false
+    const declaredHost = new URL(declared).hostname.toLowerCase().replace(/^\[|\]$/g, "")
+    return host.hostname === declaredHost
   }
 
-  /**
-   * Bearer check for the public origin. Two ways in: the cookie the exchange below sets, or the
-   * one-time `?frizz_token=` in the URL the operator was handed at launch.
-   *
-   * Compared with `timingSafeEqual` on equal-length buffers — a plain `===` on a secret leaks its
-   * prefix to a patient attacker, and this secret is the only thing between the internet and a shell.
-   */
   /**
    * Is this request carrying a session this process minted?
    *
@@ -1028,12 +1074,34 @@ export class RestartSupervisorProxy {
 
   /**
    * How a request reached this proxy, and the one word everything remote-or-local keys on. `network` is
-   * another machine naming a loopback Host, or an address on an exposed bind, and it is as remote as
-   * `public`: arrivedPublicly alone would call it local.
+   * another machine naming a loopback Host, an address on an exposed bind, or a non-loopback Host (e.g.
+   * mDNS `<short>.local` or `/etc/hosts` `127.0.1.1`) arriving on a loopback socket: only a loopback socket
+   * naming a loopback Host (`localhost`, `127.0.0.1`, `::1`) earns `loopback` full local authority.
    */
   private callerVia(req: IncomingMessage): CallerVia {
     if (this.arrivedPublicly(req)) return "public"
-    return isLoopbackAddress(req.socket.remoteAddress ?? null) ? "loopback" : "network"
+    if (!isLoopbackAddress(req.socket.remoteAddress ?? null)) return "network"
+    const host = parseLocalHost(req.headers.host, this.options.port, this.policy)
+    return host && LOOPBACK_HOSTNAMES.has(host.hostname) ? "loopback" : "network"
+  }
+
+  private auditSupervisorEvent(
+    req: IncomingMessage,
+    action: AuditAction,
+    outcome: "ok" | "refused",
+    detail?: Record<string, unknown>,
+  ): void {
+    const origin = requestOriginFrom({
+      caller: this.callerStamp(req),
+      userAgent: req.headers["user-agent"],
+      socketRemote: req.socket.remoteAddress,
+    })
+    withRequestOrigin(origin, () => recordAudit(this.options.audit, () => ({
+      action,
+      outcome,
+      project: { id: null, dir: null },
+      ...(detail ? { detail } : {}),
+    })))
   }
 
   /**
@@ -1120,6 +1188,7 @@ export class RestartSupervisorProxy {
     }
     const outcome = this.access.signOutSession(readCookie(req.headers.cookie, SESSION_COOKIE))
     if (outcome.result === "revoked") {
+      this.auditSupervisorEvent(req, "sessionRevoke", "ok", { targetSession: outcome.id, self: true })
       reply(200, { protocol: SUPERVISOR_CONTROL_PROTOCOL, result: "signed-out", id: outcome.id }, true)
       return
     }
@@ -1137,18 +1206,28 @@ export class RestartSupervisorProxy {
     const code = url.searchParams.get(ACCESS_CODE_PARAM)
     if (code === null) return false
 
+    // Only real top-level GET navigations may redeem a single-use link: HEAD (link previewers/unfurlers),
+    // POST/other methods, mismatched cross-origin requests, and prefetch/preview hints must never burn a code.
+    if (req.method !== "GET") return false
+    if (req.headers.origin !== undefined && !this.authorityAccepted(req, false)) return false
+    const purpose = `${firstHeader(req.headers["sec-purpose"]) ?? ""} ${firstHeader(req.headers.purpose) ?? ""}`.toLowerCase()
+    if (/\b(?:prefetch|preview)\b/.test(purpose)) return false
+
     // The User-Agent is the only thing a board ever records about a visitor's browser, and it exists
     // so `frizz --sessions` can say "iPhone" instead of an opaque id nobody can match to a device.
     const redeemed = this.access.redeem(code, describeDevice(req.headers["user-agent"]))
     if (!redeemed?.ok) {
+      this.auditSupervisorEvent(req, "sessionSignInFailed", "refused", { reason: redeemed?.reason ?? "unknown" })
       // Say WHICH failure. "This link was already used" and "no such link" send a person to very
       // different next actions, and the store keeps consumed codes precisely so we can tell them apart.
       res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(unauthorizedPage(redeemed?.reason))
       return true
     }
+    const label = this.access.sessions.get(redeemed.id)?.label ?? "unknown device"
+    this.auditSupervisorEvent(req, "sessionSignIn", "ok", { mintedSession: redeemed.id, device: label })
     this.options.onDeviceSignedIn?.({
-      label: this.access.sessions.get(redeemed.id)?.label ?? "unknown device",
+      label,
       devices: liveSessions(this.access.sessions).length,
     })
     const cookie = `${SESSION_COOKIE}=${redeemed.session}`
@@ -1156,17 +1235,15 @@ export class RestartSupervisorProxy {
     const maxAge = Math.max(0, Math.floor((redeemed.expiresAt - Date.now()) / 1000))
 
     url.searchParams.delete(ACCESS_CODE_PARAM)
-    // A path on this origin, never another host. `/.//evil.example/` normalizes to the pathname
-    // `//evil.example/`, and a Location that opens with two slashes names an authority: the visitor
-    // who just signed in would land on someone else's page. It needs a valid code to get this far.
-    const path = url.pathname.replace(/^[/\\]{2,}/, "/")
-    const target = `${path}${url.search}${url.hash}` || "/"
+    const cleanPath = url.pathname.replace(/^[/\\]+/, "/")
+    const target = safeSameOriginTarget(`${cleanPath}${url.search}${url.hash}`)
     // Secure + SameSite=Lax: the origin is https through the tunnel, and Lax still permits the
     // top-level navigation that lands here while refusing cross-site writes.
     res.writeHead(302, {
       location: target,
       "set-cookie": `${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`,
       "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
     })
     res.end()
     return true
@@ -1182,7 +1259,14 @@ export class RestartSupervisorProxy {
       return
     }
     if (isControlRequest(req)) {
-      void this.handleControl(req, res)
+      void this.handleControl(req, res).catch(() => {
+        if (!res.headersSent) {
+          res.writeHead(500, { "content-type": "text/plain; charset=UTF-8" })
+          res.end("Internal Server Error")
+        } else {
+          res.destroy()
+        }
+      })
       return
     }
     // Exchange FIRST: the arriving link carries the credential, so judging before redeeming would
@@ -1214,9 +1298,9 @@ export class RestartSupervisorProxy {
     }
     // Same reason, and the prompt box's spinner is the one who pays: an upload is one small write that has no
     // need of the child's thread, and it finishes through a stall or a restart this way (attachment-intake.ts).
-    const attachmentStateDir = this.attachmentStateDir(req)
-    if (attachmentStateDir) {
-      void this.handleAttach(req, res, attachmentStateDir)
+    const attachment = this.attachmentTarget(req)
+    if (attachment) {
+      void this.handleAttach(req, res, attachment.stateDir, attachment.route)
       return
     }
     const childPort = this.options.childPort()
