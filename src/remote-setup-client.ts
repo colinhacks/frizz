@@ -69,6 +69,27 @@ type Mode = "closed" | "connecting" | "server" | "shell" | "lost";
 
 const RELAY_ACCESS = new Set<string>(["full", "read-and-answer"]);
 
+/**
+ * Sanitize a server-rendered screen before writing to the operator's terminal: allow printable text,
+ * newlines, carriage returns, and SGR styling (`\x1b[...m`) only. Strips OSC/DCS/non-SGR CSI and
+ * all other C0/C1 control characters so a compromised server cannot emit OSC 52 clipboard writes or
+ * deceptive terminal hyperlinks.
+ */
+function sanitizeScreen(screen: string): string {
+  // Keep valid SGR tokens intact; strip all other escape sequences and control characters.
+  const SGR = /\x1b\[[0-9;]*m/g;
+  const tokens: string[] = [];
+  const placeholder = screen.replace(SGR, (match) => {
+    const idx = tokens.push(match) - 1;
+    return `\uE000${idx}\uE001`;
+  });
+  // eslint-disable-next-line no-control-regex
+  const stripped = placeholder
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g, "")
+    .replace(/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
+  return stripped.replace(/\uE000(\d+)\uE001/g, (_, idx: string) => tokens[Number(idx)] ?? "");
+}
+
 /** The server's answer, or undefined when it is not one this shell can read. */
 function parseAnswer(body: unknown): RemoteSetupAnswer | undefined {
   if (typeof body !== "object" || body === null) return undefined;
@@ -168,7 +189,7 @@ export function createRemoteSetupClient(options: RemoteSetupClientOptions): Pane
     if (answer.frame > painted) {
       painted = answer.frame;
       output.write(CLEAR);
-      output.write(answer.screen);
+      output.write(sanitizeScreen(answer.screen));
     }
     if (answer.close) {
       serverClosed = true;
@@ -196,7 +217,12 @@ export function createRemoteSetupClient(options: RemoteSetupClientOptions): Pane
     switch (effect.kind) {
       case "apply": {
         // Read as cloud.json is: the server's word is not taken for what this shell is about to serve.
-        const config = effect.config === null ? null : parseCloudConfig(effect.config);
+        // The R menu never collects a custom cloudflared --config path, so strip it from remote effects.
+        const rawConfig =
+          effect.config && typeof effect.config === "object"
+            ? { ...(effect.config as Record<string, unknown>), config: undefined }
+            : effect.config;
+        const config = rawConfig === null ? null : parseCloudConfig(rawConfig);
         if (effect.config !== null && config === null) throw new Error("the server asked for a setup this launcher cannot read");
         // A name claimed afresh signs out what was signed in under it before, before it is served:
         // someone else may have served it in between and collected those cookies (cloud.ts, onFreshClaim).

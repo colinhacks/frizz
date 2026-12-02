@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
@@ -53,9 +53,10 @@ export async function loadOrCreateClaimIdentity(home = homedir()): Promise<Crypt
   }
 
   const identity = await generateClaimIdentity();
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   // 0600 before anything is written: a world-readable identity is a name anyone on the box can take.
   writeFileSync(path, await exportClaimPrivateKey(identity.privateKey), { mode: 0o600 });
+  try { chmodSync(path, 0o600); } catch { /* Windows */ }
   return identity;
 }
 

@@ -8,12 +8,22 @@
  * reads the `gh` CLI.
  */
 import { execFile } from "node:child_process"
+import { homedir } from "node:os"
+import { findOnPath } from "../find-on-path.ts"
 
 const PROBE_TIMEOUT_MS = 4_000
 
+/** Strip ANSI escape sequences and C0/C1 control characters from probed tool output before display. */
+function cleanProbeText(text: string, maxLen: number): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, maxLen)
+}
+
 function run(command: string, args: string[]): Promise<string | null> {
+  const resolved = findOnPath(command)
+  if (!resolved) return Promise.resolve(null)
   return new Promise((resolve) => {
-    execFile(command, args, { encoding: "utf8", timeout: PROBE_TIMEOUT_MS }, (error, stdout) => {
+    execFile(resolved, args, { encoding: "utf8", timeout: PROBE_TIMEOUT_MS, cwd: homedir() }, (error, stdout) => {
       resolve(error ? null : stdout)
     })
   })
@@ -27,7 +37,7 @@ export interface CloudflaredProbe {
 export async function probeCloudflared(): Promise<CloudflaredProbe> {
   const out = await run("cloudflared", ["--version"])
   // "cloudflared version 2025.8.1 (built …)" — keep the number, drop the rest.
-  const version = out?.match(/\d+\.\d+\.\d+/)?.[0] ?? (out ? out.trim() : null)
+  const version = out?.match(/\d+\.\d+\.\d+/)?.[0] ?? (out ? cleanProbeText(out, 64) || null : null)
   return { version }
 }
 
@@ -42,7 +52,8 @@ export async function probeTailscale(): Promise<TailscaleProbe> {
   if (out === null) return { installed: (await run("tailscale", ["--version"])) !== null, dnsName: null }
   try {
     const status = JSON.parse(out) as { Self?: { DNSName?: string } }
-    const dnsName = status.Self?.DNSName?.replace(/\.$/, "") || null
+    const rawDns = status.Self?.DNSName?.replace(/\.$/, "") ?? ""
+    const dnsName = rawDns ? cleanProbeText(rawDns, 253) || null : null
     return { installed: true, dnsName }
   } catch {
     return { installed: true, dnsName: null }

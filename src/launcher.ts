@@ -421,10 +421,23 @@ function shareCredentials(realHome: string, home: string, realEnv: NodeJS.Proces
     const sandboxGithub = join(frizzPaths({ home, env: sandboxEnv }).data, "github");
     mkdirSync(dirname(sandboxGithub), { recursive: true });
     link(realGithub, sandboxGithub);
-    // The credential is encrypted with a key in the real login keychain, which a sandbox HOME can't find
-    // on its own. Named by path, so nothing ever looks for a keychain under the sandbox HOME.
+    // Prevent destructive sign-out or re-authentication inside a sandbox from wiping or replacing the
+    // operator's real GitHub credential.
+    sandboxEnv.FRIZZ_GITHUB_SANDBOX_SHARED = "1";
+    // The credential is encrypted with a key in the real login keychain on macOS, or a 0600 file in
+    // the real state root on Linux/Windows. Link whichever backs it so an App token refresh inside the
+    // sandbox never re-encrypts the real credential under a throwaway sandbox key.
     const keychain = join(realHome, "Library", "Keychains", "login.keychain-db");
-    if (process.platform === "darwin" && existsSync(keychain)) sandboxEnv.FRIZZ_GITHUB_KEYCHAIN = keychain;
+    if (process.platform === "darwin" && existsSync(keychain)) {
+      sandboxEnv.FRIZZ_GITHUB_KEYCHAIN = keychain;
+    } else {
+      const realGithubKey = join(frizzPaths({ home: realHome, env: realEnv }).state, "github-credential.key");
+      const sandboxGithubKey = join(frizzPaths({ home, env: sandboxEnv }).state, "github-credential.key");
+      if (existsSync(realGithubKey)) {
+        mkdirSync(dirname(sandboxGithubKey), { recursive: true, mode: 0o700 });
+        link(realGithubKey, sandboxGithubKey);
+      }
+    }
   }
   const cloudflared = join(realHome, ".cloudflared");
   if (existsSync(cloudflared)) {
