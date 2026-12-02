@@ -88,3 +88,18 @@ test("with one row of the pair, the landing is that row's", () => {
   assert.deepEqual(landingOffset({ steer: undefined, signOff: 100, fallback: undefined, paneHeight: 800 }), { top: 0 })
   assert.deepEqual(landingOffset({ steer: undefined, signOff: undefined, fallback: 700, paneHeight: 800 }), { top: 700 })
 })
+
+test("a Snooze or Mark as done with later activity lands on the action and its new sign-off; trailing lands on the prior stretch", () => {
+  const snoozed: LandingMsgLike = { role: "assistant", kind: "event", boundary: "human", text: "Snoozed" }
+  const afterActivity = [human("earlier"), signed("old sign-off"), snoozed, wake(), said("lead"), signed("new sign-off")]
+  const rowsAfter = [HEAD, row(0), row(1), row(2), row(3), row(4), row(5), TAIL]
+  const landingAfter = landingRows(rowsAfter, afterActivity, 5)
+  assert.equal(landingAfter.steer, 3, "lands on the Snoozed divider")
+  assert.equal(landingAfter.signOff, 6, "lands on the sign-off after the snooze, not the old one")
+
+  const trailing = [human("earlier"), signed("old sign-off"), snoozed]
+  const rowsTrailing = [HEAD, row(0), row(1), row(2), TAIL]
+  const landingTrailing = landingRows(rowsTrailing, trailing, 1)
+  assert.equal(landingTrailing.steer, 1, "trailing snooze with no new work keeps the prior steer")
+  assert.equal(landingTrailing.signOff, 2, "and keeps the prior sign-off in view")
+})

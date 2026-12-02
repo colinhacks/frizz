@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createRoot } from "react-dom/client"
 import { MemoryRouter } from "react-router"
 import type { BoardSnapshot, CodexModel, DispatchPreferences, ThreadView as ThreadViewModel, TranscriptMessage } from "@frizz/shared"
+import { ConsoleSidebar } from "./components/ConsoleSidebar.tsx"
 import { Sidebar } from "./components/Sidebar.tsx"
 import { PaneLayout } from "./components/ThreadPane.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
@@ -72,20 +73,28 @@ const params = new URL(window.location.href).searchParams
 const width = params.get("width")
 prefs.threadWidth = isThreadWidth(width) ? width : "standard"
 paneProto.folded = params.get("folded") === "1"
+const many = params.get("many") === "1"
+const useConsole = params.get("console") === "1"
+const extraCards = many
+  ? Array.from({ length: 36 }, (_, i) => ({ id: `task-${i + 1}`, title: `Queued task number ${i + 1} with a long enough title to wrap` }))
+  : []
+const allCards = [...CARDS, ...extraCards].map((c) => (useConsole ? { ...c, id: `acme~${c.id}` } : c))
+const selected = many ? allCards[allCards.length - 1]! : allCards[0]!
 
 const FILE = "src/auth/refresh.ts"
 const shell = { id: "toolu_shell1", taskId: "b7w140a81", label: "Sampling request latency every minute for an hour", startedAt: new Date(T0).toISOString(), state: "running" }
 store.board = {
   projectDir: "/fixture/acme",
-  threads: CARDS.map((c, i) => makeThread(c.id, c.title, i, i === 0 ? ({ bgShells: [shell] } as unknown as Partial<ThreadViewModel>) : {})),
+  projectSlug: useConsole ? undefined : "acme",
+  threads: allCards.map((c, i) => makeThread(c.id, c.title, i, c.id === selected.id ? ({ bgShells: [shell] } as unknown as Partial<ThreadViewModel>) : {})),
 } as BoardSnapshot
 store.drawers = []
-store.paneSlug = CARDS[0].id
+store.paneSlug = selected.id
 if (params.get("file") === "1") store.filePanels = [{ id: 1, path: `/fixture/acme/${FILE}` }]
 
 function transcriptFor(slug: string) {
-  const n = Math.max(0, CARDS.findIndex((c) => c.id === slug))
-  const card = CARDS[n]
+  const n = Math.max(0, allCards.findIndex((c) => c.id === slug))
+  const card = allCards[n] ?? selected
   const messages: TranscriptMessage[] = [
     { sourceId: `${slug}-u1`, role: "user", text: `Please handle: ${card.title}.`, tools: [], parts: [] },
     { sourceId: `${slug}-a1`, role: "assistant", text: reply(n + 1), tools: [], parts: [{ kind: "text", text: reply(n + 1) }] },
@@ -116,12 +125,12 @@ window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, window.location.origin)
   const rpc = /^\/_frizz\/(?:[\w-]+\/)?rpc\/(\w+)/.exec(url.pathname)?.[1]
   if (!rpc) return nativeFetch(input, init)
-  if (rpc === "projectsList") return json([])
+  if (rpc === "projectsList") return json(useConsole ? [{ id: "acme-id", slug: "acme", name: "acme", dir: "/fixture/acme", open: true }] : [])
   if (rpc === "dispatchPreferencesGet") return json(preferences)
   if (rpc === "codexModels") return json(codexModels)
   if (rpc === "acpAgents") return json([])
   if (rpc === "settingsGet") return json({ permissionMode: "bypassPermissions", notifications: true, autoCompactWindow: 500000, promptCacheTtl: "auto" })
-  if (rpc === "threadTranscript" || rpc === "threadTranscriptEarlier") return json(transcriptFor(slugOf(url, init) ?? CARDS[0].id))
+  if (rpc === "threadTranscript" || rpc === "threadTranscriptEarlier") return json(transcriptFor(slugOf(url, init) ?? selected.id))
   if (rpc === "threadSettledQuestions") return json({ questions: [] })
   if (rpc === "localFile") return json({ path: `/fixture/acme/${FILE}`, text: source, truncated: false, binary: false, modifiedAt: T0 })
   return json(null)
@@ -133,8 +142,8 @@ createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <MemoryRouter>
-        <div className="relative min-h-screen bg-bg text-fg text-sm">
-          <PaneLayout sidebar={<Sidebar />} />
+        <div className="relative h-dvh overflow-clip bg-bg text-fg text-sm">
+          <PaneLayout sidebar={useConsole ? <ConsoleSidebar /> : <Sidebar />} />
         </div>
       </MemoryRouter>
     </TooltipProvider>

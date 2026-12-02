@@ -69,7 +69,7 @@ async function recordDispatch(page: Page, box: string, words: string, marker: st
         t: round(performance.now() - t0),
         open: surface?.dataset.threadSurface ?? null,
         starting: (document.body.textContent ?? "").includes("Session starting"),
-        loading: text.includes("Loading…"),
+        loading: text.includes("Loading…") || scroller?.querySelector('[aria-label="Loading thread"]') != null,
         bubble,
         working: workingEl ? { top: round(workingEl.getBoundingClientRect().top), text: workingEl.innerText.trim() } : null,
       })

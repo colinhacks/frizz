@@ -263,6 +263,41 @@ test("codex daemon: a notification emitted while nobody is attached is queued, n
   }
 })
 
+// A client that destroys its attachment loses whatever the daemon had already written to it. One
+// that releases (half-closes) reads to the end of the daemon's stream, and the daemon queues the rest
+// for the next client: across the two, every line arrives exactly once.
+test("codex daemon: a client that releases mid-stream loses nothing, and the next client gets the rest", async () => {
+  const h = harness()
+  try {
+    const count = 5_000
+    const first = await daemonCodexAppServerHost(options(h))
+    const c1 = client(first.process)
+    await c1.request("initialize", {})
+    const ended = new Promise<void>((resolve) => first.process.stdout.on("end", () => resolve()))
+    // Let go on the first chunk of the flood, while the rest of it is still on its way.
+    let released = false
+    first.process.stdout.on("data", (chunk: Buffer) => {
+      if (chunk.includes("turn/delta") && !released) { released = true; first.process.release!() }
+    })
+    await c1.request("flood", { count, afterMs: 0 })
+    await ended
+
+    const second = await daemonCodexAppServerHost(options(h))
+    assert.equal(second.droppedWhileDetached, 0)
+    const c2 = client(second.process)
+    const indices = (notifications: Record<string, unknown>[]) => notifications
+      .filter((n) => n.method === "turn/delta").map((n) => (n.params as { i: number }).i)
+    for (let i = 0; i < 400 && indices(c1.notifications).length + indices(c2.notifications).length < count; i++) await delay(10)
+    const before = indices(c1.notifications)
+    const after = indices(c2.notifications)
+    assert.ok(before.length > 0 && after.length > 0, `the release fell mid-stream (${before.length} before, ${after.length} after)`)
+    assert.deepEqual([...before, ...after], Array.from({ length: count }, (_, i) => i), "every line once, in order")
+    second.process.kill()
+  } finally {
+    killCodexAppServerDaemon(h.stateDir, PROJECT)
+  }
+})
+
 test("codex daemon: an oversized provider record reports loss without killing the worker or losing the next line", async () => {
   const h = harness()
   try {

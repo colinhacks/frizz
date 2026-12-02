@@ -140,12 +140,16 @@ export function resolveLegacyThreadFile(projectDir: string, value: unknown): Leg
   const parsed = ThreadSlug.safeParse(value)
   if (!parsed.success) return null
   try {
-    const projectRoot = realpathSync(projectDir)
-    const frizzPath = join(projectRoot, ".frizz")
-    const frizzStat = lstatSync(frizzPath)
+    const projectRoot = (realpathSync.native ?? realpathSync)(projectDir)
+    const expectedFrizz = projectFrizzDir(projectRoot)
+    const frizzStat = lstatSync(expectedFrizz)
     if (!frizzStat.isDirectory() || frizzStat.isSymbolicLink()) return null
-    const realFrizz = realpathSync(frizzPath)
-    if (dirname(realFrizz) !== projectRoot || basename(realFrizz) !== ".frizz") return null
+    const realFrizz = (realpathSync.native ?? realpathSync)(expectedFrizz)
+    if (isHomeDirectory(projectRoot)) {
+      if (realFrizz !== (realpathSync.native ?? realpathSync)(homeProjectFrizzDir())) return null
+    } else if (dirname(realFrizz) !== projectRoot || basename(realFrizz) !== ".frizz") {
+      return null
+    }
 
     const path = join(realFrizz, `${parsed.data}.md`)
     const before = lstatSync(path)

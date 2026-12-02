@@ -1,3 +1,5 @@
+import { safeSameOriginTarget } from "./local-origin.ts"
+
 // The pages the DURABLE launcher draws itself, with no disposable child behind it: the recovery page a
 // restart puts up, and the two refusals an exposed board answers with.
 //
@@ -35,7 +37,7 @@ function escapeHtml(value: string): string {
  * is not a plain same-origin path, including the protocol-relative `//host` spelling, becomes `/`.
  */
 export function retryTarget(url: string): string {
-  return url.startsWith("/") && !url.startsWith("//") ? url : "/"
+  return safeSameOriginTarget(url)
 }
 
 // THE ANONYMOUS HALF. Tokens, page frame and prose only — every rule the 401 needs and nothing else.

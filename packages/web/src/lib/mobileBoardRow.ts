@@ -76,7 +76,9 @@ export function handoffLine(text: string | undefined, exact = false): RowLine | 
 /** The fences that are Frizz's own blocks, never code: each has its own reading (`rowSecondLine`). */
 const OWN_FENCES = new Set(["done", "awaiting", "question", "lightbox"])
 /** A colour escape, as the byte or spelled out the way an ```ansi block may carry it. */
-const ANSI = /(?:\x1b|\\x1b|\\u001b|\\033|\\e)\[[0-9;]*m/g
+const ANSI = /(?:\x1b|\ufffd|\\x1[bB]|\\u001[bB]|\\u\{1[bB]\}|\\033|\\e|\^\[|\u241b)\[[0-9:;]*m/g
+/** Bare SGR tokens emitted when a model drops raw ESC inside an explicit ```ansi fence. */
+const BARE_ANSI = /\[[0-9:;]{0,64}m(?!\])/g
 
 /**
  * The line for a message whose first line opens a code block; `undefined` when it does not, so the caller
@@ -97,7 +99,9 @@ export function codeLedLine(line: string | undefined, preview: string | undefine
   const title = /\btitle=(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(opener[3]!)
   if (title) return { text: (title[1] ?? title[2] ?? title[3])! }
   if (opener[2] === "mermaid") return null
-  const code = (close ? rest.slice(0, close.index) : rest).replace(ANSI, "").replace(/\s+/g, " ").trim()
+  const raw = close ? rest.slice(0, close.index) : rest
+  const stripped = opener[2] === "ansi" ? raw.replace(ANSI, "").replace(BARE_ANSI, "") : raw.replace(ANSI, "")
+  const code = stripped.replace(/\s+/g, " ").trim()
   const diff = /^(?:diff --git \S+ \S+ )?(?:index \S+ )?--- \S+ \+\+\+ (?:b\/)?(\S+)/.exec(code)
   if (diff) return { text: diff[1]! }
   return code ? { text: code } : null

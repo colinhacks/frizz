@@ -1,9 +1,8 @@
 import { proxy, useSnapshot } from "valtio"
 import type { ThreadView } from "@frizz/shared"
 import { activeBandThread, boardQueuedThread } from "@frizz/shared"
-import { isConsolePinned, orderByInteraction, orderDone, orderQueue, orderRunning, queued, sectionOf } from "../groups.ts"
-import type { PinShelf, QueueDirection } from "../groups.ts"
-import { isConsolePath } from "./base-path.ts"
+import { isPinned, orderByInteraction, orderDone, orderQueue, orderRunning, sectionOf } from "../groups.ts"
+import type { QueueDirection } from "../groups.ts"
 import { CONSOLE_BAND_SCOPE, readBandFolds, setBandFolded, type FoldingBand } from "./sidebarBands.ts"
 import type { PendingDispatchEntry } from "./pendingDispatch.ts"
 import { partitionBoard } from "./boardPartition.ts"
@@ -12,8 +11,8 @@ import { keyProject } from "./threadKey.ts"
 // THE CONSOLE'S BANDS AND ITS TWO GROUPINGS.
 //
 // The Console is a queue first: it draws the threads waiting on the operator (a project's Queue band,
-// `queued`) and the ones in flight (its Running band, `activeBandThread`) — the same two predicates the
-// rail counts with, so a square's badge and the Console's rows for that project agree.
+// `boardQueuedThread`) and the ones in flight (its Running band, `activeBandThread`) — the same two
+// predicates the rail counts with, so a square's badge and the Console's rows for that project agree.
 //
 // GROUPED BY STATUS, the bands hold every project's rows mixed, each row wearing its project's square,
 // and Snoozed and Done follow Running, as on a project's board. Both are COLLAPSED until opened and then
@@ -26,14 +25,13 @@ import { keyProject } from "./threadKey.ts"
 // its waiting rows first and its running rows after (RUNNING_CAP of them until asked for more). It has no
 // Snoozed and no Done. The cards follow whichever the sidebar draws.
 //
-// PINS. "By status" has a shelf of its OWN (groups.ts isConsolePinned; maintainer 2026-10-19: "a
-// separate pin system specifically for the By Status page"), apart from every project board's. A thread
-// pinned there leaves Queue and Running for a Pinned band at the top, in the shelf's order, whatever its
-// state — the project board's rule — and if it is waiting, its card leads the cards in that same order,
-// so the card at the top is still the row at the top and the scroll marker still walks straight down
-// the column. A project's own pins play no part in "By status". "By project" is each project's board in
-// miniature, so it is the other way round there: nothing is lifted, and a row wears its board's pin in
-// the band its state puts it in.
+// PINS. There is ONE pin per thread (`pinnedAt`), shared across every project board, All projects and the
+// phone (maintainer 2026-12-01: "there should just be a thread to either be pinned or not pinned",
+// retiring the separate By-status shelf from 2026-10-19). On All projects, BOTH "By project" and "By
+// status" lift every pinned thread into a collapsible Pinned band at the top, in pin order, whatever its
+// state — the project board's rule — and its asks lead the pane's queue in that same order, so `j` walks
+// straight down the column. Because every view shows pinned threads on a Pinned band or tab, a pinned
+// thread's plain report never queues anywhere (`boardQueuedThread`).
 
 export type ConsoleGroup = "status" | "project"
 
@@ -112,53 +110,24 @@ export function showMoreOfBand(band: ConsoleFoldedBand): void {
   state.shown[band] += BAND_PAGE
 }
 
-// Both bands are asked of the LIVE threads only (lib/boardPartition.ts): a settled thread is archived and
-// at rest, so it is neither waiting nor running, and the merged board holds every project's Done
-// history. Asking all of them was 0.9ms of every delta at 5,000 threads (CPU profile, a streaming turn
-// with its drawer open on the Console), and it grew with each project's history.
+// All bands are asked of the LIVE threads only (lib/boardPartition.ts): a settled thread is archived,
+// at rest, and unpinned, so it is neither pinned, waiting nor running, and the merged board holds every
+// project's Done history. Asking all of them was 0.9ms of every delta at 5,000 threads (CPU profile, a
+// streaming turn with its drawer open on the Console), and it grew with each project's history.
 
-// A PINNED THREAD'S REPORT LOSES ITS CARD ONLY WHERE A PINNED ROW SHOWS IT INSTEAD, so nothing is ever in
-// neither place. On a project's board that is the board's pin (shared boardQueuedThread). On "By status"
-// it is the Console's own pin, since a project's pin is no part of that view and its row sits on no shelf
-// there. "By project" lifts nothing, whichever pin a thread wears, so a report keeps its card.
-export function holdsCardOnConsole(t: ThreadView, group: ConsoleGroup): boolean {
-  return queued(t) && !(group === "status" && t.plainReport === true && isConsolePinned(t))
+/** Every project's waiting threads in the queue (pinned plain reports excluded), in the queue's order. */
+export function consoleQueue(threads: readonly ThreadView[], direction: QueueDirection): ThreadView[] {
+  return orderQueue(partitionBoard(threads).live.filter(boardQueuedThread), direction)
 }
 
-/** Is a row on this Pinned shelf in the queue the pane steps through? A project board's shelf asks the
- *  board's queue; the Console's shelf exists only on "By status", so it asks that view's. The row wears
- *  the yellow queue dot when it is, until the human opens it (Sidebar.tsx ThreadRow `queueDot`). */
-export function queuedOnShelf(t: ThreadView, shelf: PinShelf): boolean {
-  return shelf === "console" ? holdsCardOnConsole(t, "status") : boardQueuedThread(t)
+/** The pinned shelf's order: oldest pin first, the key on a tie (the project board's rule). */
+function byPin(a: ThreadView, b: ThreadView): number {
+  return (a.pinnedAt ?? "").localeCompare(b.pinnedAt ?? "") || a.id.localeCompare(b.id)
 }
 
-/** Does this thread draw a queue card on the page on screen? `needsYou` says it is waiting to be read;
- *  this says where. A row with no card here opens a drawer instead of scrolling to one. */
-export function holdsCardHere(t: ThreadView, group: ConsoleGroup = state.group): boolean {
-  return isConsolePath() ? holdsCardOnConsole(t, group) : boardQueuedThread(t)
-}
-
-/** Every project's waiting threads with a card on `group`, in the queue's own order. */
-export function consoleQueue(threads: readonly ThreadView[], direction: QueueDirection, group: ConsoleGroup): ThreadView[] {
-  return orderQueue(partitionBoard(threads).live.filter((t) => holdsCardOnConsole(t, group)), direction)
-}
-
-/** The Console's shelf order: oldest pin first, the key on a tie (the project board's rule). */
-function byConsolePin(a: ThreadView, b: ThreadView): number {
-  return (a.consolePinnedAt ?? "").localeCompare(b.consolePinnedAt ?? "") || a.id.localeCompare(b.id)
-}
-
-// A Console-pinned thread that is archived and at rest is a SETTLED one (lib/boardPartition reads only
-// the project pin), so the band asks the settled list too — once per settled array, which a delta
-// almost never replaces, rather than walking every project's history on every delta.
-const settledPins = new WeakMap<readonly ThreadView[], ThreadView[]>()
-
-/** The Console's Pinned band: every thread pinned on the Console, in any state, in the shelf's order. */
+/** All projects' Pinned band: every pinned thread across every project, in any state, in pin order. */
 export function consolePinned(threads: readonly ThreadView[]): ThreadView[] {
-  const { live, settled } = partitionBoard(threads)
-  let pinnedSettled = settledPins.get(settled)
-  if (!pinnedSettled) settledPins.set(settled, (pinnedSettled = settled.filter(isConsolePinned)))
-  return [...live.filter(isConsolePinned), ...pinnedSettled].sort(byConsolePin)
+  return partitionBoard(threads).live.filter(isPinned).sort(byPin)
 }
 
 /** Every project's running threads, the one that most recently switched to running first — a project
@@ -167,28 +136,28 @@ export function consoleRunning(threads: readonly ThreadView[]): ThreadView[] {
   return orderRunning(partitionBoard(threads).live.filter(activeBandThread))
 }
 
-// SNOOZED AND DONE, "By status" only, so a Console pin lifts a row out of them as it does out of Queue and
-// Running, and a project board's pin does not (it is no part of this view). Classified as a project board
-// classifies them (groups.ts sectionThreads): sectionOf's "snoozed" and "inactive", foreign sessions never.
+// SNOOZED AND DONE, "By status" only: a pin lifts a row out of them as it does out of Queue and Running.
+// Classified as a project board classifies them (groups.ts sectionThreads): sectionOf's "snoozed" and
+// "inactive", foreign sessions never.
 
 /** "By status"'s Snoozed band: every project's snoozed threads, the most recently active first. */
 export function consoleSnoozed(threads: readonly ThreadView[]): ThreadView[] {
-  return orderByInteraction(partitionBoard(threads).live.filter((t) => t.foreign !== true && !isConsolePinned(t) && sectionOf(t) === "snoozed"))
+  return orderByInteraction(partitionBoard(threads).live.filter((t) => t.foreign !== true && !isPinned(t) && sectionOf(t) === "snoozed"))
 }
 
 // The settled threads are nearly all of Done, and their list is the SAME array from one delta to the next
-// (lib/boardPartition.ts), so they are filtered and sorted once per settled array rather than on every
-// delta. A settled thread may still be pinned on the Console (the partition reads only the board's pin).
+// (lib/boardPartition.ts), so they are sorted once per settled array rather than on every delta. A settled
+// thread is never pinned (boardPartition.settledThread excludes `pinnedAt`).
 const settledDone = new WeakMap<readonly ThreadView[], ThreadView[]>()
 
 /** "By status"'s Done band: every project's finished threads, the most recently finished first. */
 export function consoleDone(threads: readonly ThreadView[]): ThreadView[] {
   const { live, settled } = partitionBoard(threads)
   let done = settledDone.get(settled)
-  if (!done) settledDone.set(settled, (done = orderDone(settled.filter((t) => !isConsolePinned(t)))))
-  // A live thread in Done is rare — one pinned on its project's board, or archived with a delivery still
-  // in flight — so the merge sorts afresh only when there is one.
-  const liveDone = live.filter((t) => t.foreign !== true && !isConsolePinned(t) && sectionOf(t) === "inactive")
+  if (!done) settledDone.set(settled, (done = orderDone([...settled])))
+  // A live unpinned thread in Done is rare — archived with a delivery still in flight — so the merge sorts
+  // afresh only when there is one.
+  const liveDone = live.filter((t) => t.foreign !== true && !isPinned(t) && sectionOf(t) === "inactive")
   return liveDone.length === 0 ? done : orderDone([...liveDone, ...done])
 }
 
@@ -228,11 +197,13 @@ export function projectBlocks(
   return [...blocks.values()].sort((a, b) => (rank.get(a.project) ?? order.length) - (rank.get(b.project) ?? order.length))
 }
 
-/** The Queue band's rows — and so the cards — in the order the sidebar draws them for `group`. */
+/** The Queue band's rows — and so the pane's queue — in the order the sidebar draws them for `group`. */
 export function consoleCardOrder(waiting: readonly ThreadView[], group: ConsoleGroup, order: readonly string[]): ThreadView[] {
-  // By status, the pinned rows' cards lead, in the shelf's order: the Pinned band sits above Queue.
-  if (group === "status") return [...waiting.filter(isConsolePinned).sort(byConsolePin), ...waiting.filter((t) => !isConsolePinned(t))]
-  return projectBlocks(waiting, [], order).flatMap((b) => b.waiting)
+  // Both groupings lift pinned threads into the Pinned band at the top, so pinned asks lead in pin order.
+  const pinnedWaiting = waiting.filter(isPinned).sort(byPin)
+  const rest = waiting.filter((t) => !isPinned(t))
+  if (group === "status") return [...pinnedWaiting, ...rest]
+  return [...pinnedWaiting, ...projectBlocks(rest, [], order).flatMap((b) => b.waiting)]
 }
 
 export interface ConsolePinPlacement {
@@ -246,7 +217,7 @@ export interface ConsolePinPlacement {
 const TOP_STEP_MS = 60_000
 
 /**
- * THE WRITES A DRAG IN THE CONSOLE'S PINNED BAND COMES TO. The band is ordered by its instants, and it
+ * THE WRITES A DRAG IN ALL PROJECTS' PINNED BAND COMES TO. The band is ordered by `pinnedAt`, and it
  * spans every project, so no one project's storage can re-deal it the way a board's reorder does (server
  * storage.ts reorderPinned); the browser works out the new instants and each project is sent its own.
  *
@@ -261,7 +232,7 @@ const TOP_STEP_MS = 60_000
  * order to make. An id `next` does not name keeps its place after the ones it does, as on the board.
  */
 export function consolePinPlacements(shelf: readonly ThreadView[], next: readonly string[]): ConsolePinPlacement[] {
-  const instants = new Map(shelf.map((t) => [t.id, Date.parse(t.consolePinnedAt ?? "")]))
+  const instants = new Map(shelf.map((t) => [t.id, Date.parse(t.pinnedAt ?? "")]))
   const current = shelf.map((t) => t.id)
   const listed = [...new Set(next)].filter((id) => instants.has(id))
   const named = new Set(listed)

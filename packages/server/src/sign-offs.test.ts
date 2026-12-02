@@ -182,6 +182,23 @@ test("a rest on the sign-off's own fence again, word for word, leaves that sign-
   // Once the human comes in — typing, or answering a question — the fence again is a reply to them.
   assert.equal(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), human("Which screen is it on?"), rest(steps))).length, 2)
   assert.equal(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), wake(`${BURIED_ANSWERS_HEADER}\n1. \`keep-justworks\` → Stay on Justworks`), rest(steps))).length, 2)
+  // Snooze or Mark as done divides stretches too: a repeated fence after it is not suppressed as restating
+  // pre-action history, while a short quiet-park one-liner after it still folds (the human did not speak).
+  const before = project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`))
+  const after = project(wake("Reminder"), rest(steps))
+  const snoozed: TranscriptMessage = {
+    sourceId: "human-interaction:hi_1",
+    role: "assistant",
+    kind: "event",
+    boundary: "human",
+    humanInteraction: "snooze",
+    text: "Snoozed",
+    tools: [],
+    parts: [],
+  }
+  assert.equal(marked([...before, snoozed, ...after]).length, 2)
+  const quietAfter = project(wake("CI passed"), rest(`No findings.\n\n${QUIET}`))
+  assert.deepEqual(marked([...before, snoozed, ...quietAfter]), [writeUp])
 })
 
 test("projectSignOffs copies what it marks and clears a stale mark", () => {

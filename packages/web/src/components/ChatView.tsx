@@ -1,9 +1,10 @@
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, forwardRef } from "react"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -148,6 +149,7 @@ import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
+import { ThreadLoader } from "./FrizzLoader.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
 // Answer types moved to lib/questionBlocks.ts (shared by the thread view and the answering
@@ -414,7 +416,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
     <PhoneApprovalsContext.Provider value={phoneApprovals}>
     <div
       data-drawer-scroll-ready={q.isPending ? "false" : "true"}
-      className="flex-1 min-h-0 flex flex-col overflow-hidden outline-none"
+      className="flex-1 min-h-0 flex flex-col overflow-clip outline-none"
     >
       {/* The scroll viewport's own coordinate frame: `relative` here (rather than on the scroller) is
           what lets the floating "Jump to latest" overlay below sit still while the transcript scrolls.
@@ -490,7 +492,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         <div className="flex-1 flex items-center justify-center text-sm text-muted">
           {/* Which of the six, and why in that order: lib/emptyTranscript.ts. */}
           {empty === "loading" ? (
-            <span className="flex items-center gap-2"><Dots /> Loading…</span>
+            <ColumnCenteredThreadLoader />
           ) : empty === "failed" ? (
             <TranscriptReadFailed error={q.error} retry={() => q.refetch()} />
           ) : empty === "starting" ? (
@@ -568,14 +570,16 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         />
         </TranscriptOverlayContext.Provider>
       </div>
-      {phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}
-      {phone && approvalSheetId !== undefined && (
-        <PhoneApprovalSheet
-          record={phoneApprovalList.find((record) => record.id === approvalSheetId)}
-          siblings={pendingInteractions ?? []}
-          onClose={() => setApprovalSheetId(undefined)}
-        />
-      )}
+      <SheetPresence>{phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}</SheetPresence>
+      <SheetPresence>
+        {phone && approvalSheetId !== undefined && (
+          <PhoneApprovalSheet
+            record={phoneApprovalList.find((record) => record.id === approvalSheetId)}
+            siblings={pendingInteractions ?? []}
+            onClose={() => setApprovalSheetId(undefined)}
+          />
+        )}
+      </SheetPresence>
     </div>
     </PhoneApprovalsContext.Provider>
     </PhoneQuestionsContext.Provider>
@@ -673,6 +677,40 @@ export function TranscriptSyncFallbackBanner({ fallback, isFetching, onRefresh, 
       <button type="button" onClick={onRetryLive} className="shrink-0 rounded-md border border-border px-2 py-1 text-[11px] text-fg/90 transition-colors hover:bg-panel">
         Retry live
       </button>
+    </div>
+  )
+}
+/**
+ * The transcript's loader, held on the CENTER OF THE THREAD'S COLUMN rather than of the transcript between
+ * the header and the prompt box. Every loader before it on a cold landing (the board's, the thread chunk's,
+ * the route's) stands at the column's center, because the header and the prompt box are not drawn yet; this
+ * one mounts with both around it, and centered on the space between them it stood 8px (phone) to 31px
+ * (desktop pane) higher, so the mark jumped as the thread arrived. Measured off the column, not off the
+ * header's and footer's heights, which differ by surface and by width.
+ */
+function ColumnCenteredThreadLoader() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [offset, setOffset] = useState(0)
+  useLayoutEffect(() => {
+    const own = ref.current
+    // The loader's untransformed center is its parent's, a flex box that centers it.
+    const area = own?.parentElement
+    const column = own?.closest<HTMLElement>("[data-thread-surface]")
+    if (!own || !area || !column) return
+    const measure = () => {
+      const c = column.getBoundingClientRect()
+      const a = area.getBoundingClientRect()
+      setOffset(c.top + c.height / 2 - (a.top + a.height / 2))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(column)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div ref={ref} style={offset ? { transform: `translateY(${offset}px)` } : undefined}>
+      <ThreadLoader />
     </div>
   )
 }
@@ -4500,9 +4538,11 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
       {/* Gated on `unqueueable` too: a message that stops being take-back-able while its sheet is up takes the
           sheet with it, rather than leaving an action that can only fail. (Delivery itself remounts the
           bubble out of the queued group, which closes the sheet anyway.) */}
-      {actionsOpen && unqueueable && unqueueSlug && (
-        <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
-      )}
+      <SheetPresence>
+        {actionsOpen && unqueueable && unqueueSlug && (
+          <QueuedMessageSheet text={note.trim() || prose} onTakeBack={() => takeBack(bubbleRef.current)} onClose={() => setActionsOpen(false)} />
+        )}
+      </SheetPresence>
     </div>
   )
 }
@@ -4620,7 +4660,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // An event line (a sub-agent completion) is transcript PUNCTUATION — a quiet full-width line, not a
   // bubble or a tool band. Rendered before the role branches (its role field is nominal).
   if (m.providerError) return <ThreadProviderErrorCard error={m.providerError} />
-  if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} sourceId={m.sourceId} at={m.at} />
+  if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} humanInteraction={m.humanInteraction} sourceId={m.sourceId} at={m.at} />
   // A model-reasoning summary (Codex, and every ACP agent's coalesced turn block) — quiet punctuation
   // like an event line, but CLICKABLE to expand the full reasoning. Rendered before the role branches
   // (its role field is nominal, like an event).
@@ -5028,9 +5068,11 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
     <div data-frizz-msg={m.sourceId} data-commentable="" className="flex flex-col text-[13px] min-w-0">
       <DiffCommentScope sourceId={m.sourceId} tools={m.tools} parts={m.parts}>
         {withSpacers(blocks, pictureAwareGap(pictureEdges, STEP))}
-        {answerSheetOpen && answering && askBlocks.length > 0 ? (
-          <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
-        ) : null}
+        <SheetPresence>
+          {answerSheetOpen && answering && askBlocks.length > 0 ? (
+            <MobileAnswerSheet blocks={askBlocks} answering={answering} onClose={() => setAnswerSheetOpen(false)} />
+          ) : null}
+        </SheetPresence>
       </DiffCommentScope>
     </div>
   )
@@ -5972,7 +6014,7 @@ function SendMessageLine({ to, type, dispatchId, targetLabel, sourceId, at }: { 
 // A quiet transcript annotation (a context-compaction note, an "Agent … finished" line), or — with
 // `boundary` — the wake divider a background task/shell completion emits. Muted, no bubble, no icon
 // chrome, sitting at the same message rhythm as everything around it.
-function EventLine({ text, boundary, sourceId, at }: { text: string; boundary?: TranscriptMessage["boundary"]; sourceId?: string; at?: string }) {
+function EventLine({ text, boundary, humanInteraction, sourceId, at }: { text: string; boundary?: TranscriptMessage["boundary"]; humanInteraction?: TranscriptMessage["humanInteraction"]; sourceId?: string; at?: string }) {
   // A turn BOUNDARY: a centered divider rule carrying the cause label ON it, so two consecutive
   // assistant turns don't read as one bubble. This IS the section break the plain event line
   // deliberately avoids.
@@ -5986,16 +6028,22 @@ function EventLine({ text, boundary, sourceId, at }: { text: string; boundary?: 
   // bare rule does not make (maintainer 2026-08-02, on the ellipsis this shipped with). It is far rarer
   // now that lib/restDividers.ts drops the ones that only restate their neighbours, and the bare rule is
   // still right: what survives sits directly above the human's own next message, where a glyph would
-  // compete with the bubble rather than quietly close the turn under it.
+  // compete with the bubble rather than quietly close the turn under it. A `human` lifecycle divider
+  // takes the same glyph as its header button (`AlarmClock` for Snooze, `Check` for Mark as done).
   if (boundary) {
     // `Lead «title» outcome (note)`, the shape `backgroundWakeLabel` writes. Greedy on the title, so a
     // description that itself contains a guillemet still ends at the LAST one.
     const quoted = boundary === "wake" ? /^([^«]+?) «(.+)» ([^»(]+?)(?: (\([^»]*\)))?$/.exec(text) : null
+    const icon = boundary === "wake"
+      ? TerminalSquare
+      : boundary === "human"
+      ? (humanInteraction === "snooze" ? AlarmClock : humanInteraction === "done" ? Check : undefined)
+      : undefined
     return (
       <WakeDivider
-        icon={boundary === "wake" ? TerminalSquare : undefined}
+        icon={icon}
         sourceId={sourceId}
-        marker={boundary === "rest" ? "rest" : "event"}
+        marker={boundary === "rest" ? "rest" : boundary === "human" ? "human" : "event"}
         ariaLabel={text}
         // The rest divider takes the age too, glyph-less as it is: the rests that survive
         // lib/restDividers.ts sit above a human reply, and "how long did it sit there before they

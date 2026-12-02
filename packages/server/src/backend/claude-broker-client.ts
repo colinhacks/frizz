@@ -91,6 +91,16 @@ export interface ClaudeBrokerClient {
    */
   isClosed(): boolean
   close(): void
+  /**
+   * close(), but without dropping what the broker has already sent. close() destroys the socket, and
+   * every frame still in flight to it goes too: on a restart, a `result` among them never retired the
+   * turn's leftover permission cards. release() half-closes instead (the broker queues everything after
+   * that for the next server), keeps handing the events, diagnostics and withdrawals it reads to their
+   * handlers until the broker closes its side, and destroys the socket after `graceMs` at most.
+   * Permission requests read now are left alone: the broker re-sends every pending one on the next
+   * attach. Resolves once the socket is gone.
+   */
+  release(graceMs: number): Promise<void>
 }
 
 interface Options {
@@ -143,6 +153,8 @@ export function connectClaudeBroker(
   const mcpReloadTimeoutMs = options.mcpReloadTimeoutMs ?? 90_000
   let sock: net.Socket | null = null
   let closed = false
+  // release(): reading what is left of the broker's stream, after close()'s bookkeeping has run.
+  let releasing = false
   let buf = ""
   // Frames queued while not connected (e.g. the first prompt sent right after spawn), each with the
   // callback that learns when it actually reached a socket — deliverInput's "written" signal.
@@ -190,6 +202,16 @@ export function connectClaudeBroker(
       if (!line.trim()) continue
       let frame: Record<string, unknown>
       try { frame = JSON.parse(line) } catch { continue }
+      if (releasing) {
+        // Nothing waits on a reply any more, and a request cannot be answered on a closing socket.
+        // Hygiene on the way out, so a handler that throws must not escape a socket listener.
+        try {
+          if (frame.t === "event") handlers.onEvent?.(frame.event as ClaudeQueryEvent)
+          else if (frame.t === "diagnostic") handlers.onDiagnostic?.(frame.diagnostic as ClaudeDiagnostic)
+          else if (frame.t === "permission-withdrawn") handlers.onPermissionWithdrawn?.(frame.requestId as string)
+        } catch {}
+        continue
+      }
       switch (frame.t) {
         case "hello": handlers.onHello?.(frame.sessionId as string); break
         case "event": handlers.onEvent?.(frame.event as ClaudeQueryEvent); break
@@ -268,6 +290,8 @@ export function connectClaudeBroker(
     if (closed) return
     const next = net.connect(socketPath)
     next.on("connect", () => {
+      // A reconnect that lands after close() or release() is nobody's: leave the broker to the next server.
+      if (closed) { next.destroy(); return }
       sock = next; buf = ""; firstConnectDeadline = Number.POSITIVE_INFINITY
       while (outbound.length) { const { line, onWritten } = outbound.shift()!; next.write(line, onWritten) }
       handlers.onConnect?.()
@@ -395,21 +419,37 @@ export function connectClaudeBroker(
     setPermissionMode: (mode: string) => send({ t: "set-mode", mode }),
     connected: () => sock !== null && !sock.destroyed,
     isClosed: () => closed,
-    close: () => {
-      closed = true
-      failPendingInputs()
-      for (const [, entry] of pendingCancels) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the unqueue was answered")) }
-      pendingCancels.clear()
-      for (const [, entry] of pendingStops) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the stop was answered")) }
-      pendingStops.clear()
-      for (const [, entry] of pendingRenames) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the rename was answered")) }
-      pendingRenames.clear()
-      for (const [, entry] of pendingSkills) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the skill listing was answered")) }
-      pendingSkills.clear()
-      for (const [, entry] of pendingMcp) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the MCP request was answered")) }
-      pendingMcp.clear()
-      pendingStops.clear()
-      sock?.destroy(); sock = null
+    close: () => shut(),
+    release: (graceMs) => {
+      const current = sock
+      shut(current ?? undefined)
+      if (!current || current.destroyed) return Promise.resolve()
+      releasing = true
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(() => current.destroy(), graceMs)
+        if (timer.unref) timer.unref()
+        current.once("close", () => { clearTimeout(timer); releasing = false; resolve() })
+        current.end()
+      })
     },
+  }
+
+  // Everything close() does. `keep` is a socket release() is about to half-close rather than destroy.
+  function shut(keep?: net.Socket): void {
+    closed = true
+    failPendingInputs()
+    for (const [, entry] of pendingCancels) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the unqueue was answered")) }
+    pendingCancels.clear()
+    for (const [, entry] of pendingStops) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the stop was answered")) }
+    pendingStops.clear()
+    for (const [, entry] of pendingRenames) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the rename was answered")) }
+    pendingRenames.clear()
+    for (const [, entry] of pendingSkills) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the skill listing was answered")) }
+    pendingSkills.clear()
+    for (const [, entry] of pendingMcp) { clearTimeout(entry.timer); entry.fail(new Error("the broker connection closed before the MCP request was answered")) }
+    pendingMcp.clear()
+    pendingStops.clear()
+    if (sock !== keep) sock?.destroy()
+    sock = null
   }
 }

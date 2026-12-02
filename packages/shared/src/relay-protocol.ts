@@ -90,9 +90,14 @@ export function stripHopByHop(headers: Array<[string, string]>): Array<[string, 
 
 /** base64 for a body, so one JSON frame carries any bytes without a second channel. */
 export function encodeBody(bytes: Uint8Array): string {
-  let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
+  // Slice in chunks rather than concatenating one character at a time: a 512 KiB body otherwise builds
+  // 524k intermediate strings and risks blowing CPU/memory budgets in a Durable Object.
+  const CHUNK = 0x8000
+  const parts: string[] = []
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + CHUNK)))
+  }
+  return btoa(parts.join(""))
 }
 
 export function decodeBody(value: string): Uint8Array<ArrayBuffer> {
@@ -165,8 +170,22 @@ export class WsMessageAssembler {
 
   /** Returns the complete message, or null while more is still to come (or once the run overflowed). */
   push(id: string, data: string, more?: boolean): string | null {
+    if (typeof data !== "string") {
+      // A malformed non-string chunk would turn `size` into NaN (or negative) and disable maxBytes forever.
+      this.parts.delete(id)
+      this.sizes.delete(id)
+      if (more) this.poisoned.add(id)
+      return null
+    }
     if (this.poisoned.has(id)) {
       if (!more) this.poisoned.delete(id)
+      return null
+    }
+    const size = (this.sizes.get(id) ?? 0) + data.length
+    if (size > this.maxBytes) {
+      this.parts.delete(id)
+      this.sizes.delete(id)
+      if (more) this.poisoned.add(id)
       return null
     }
     if (!more) {
@@ -178,13 +197,6 @@ export class WsMessageAssembler {
       return held.join("")
     }
     const held = this.parts.get(id) ?? []
-    const size = (this.sizes.get(id) ?? 0) + data.length
-    if (size > this.maxBytes) {
-      this.parts.delete(id)
-      this.sizes.delete(id)
-      this.poisoned.add(id)
-      return null
-    }
     held.push(data)
     this.parts.set(id, held)
     this.sizes.set(id, size)
@@ -198,13 +210,57 @@ export class WsMessageAssembler {
   }
 }
 
+function isHeaderList(value: unknown): value is Array<[string, string]> {
+  if (!Array.isArray(value)) return false
+  for (const pair of value) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || typeof pair[1] !== "string") return false
+  }
+  return true
+}
+
 export function parseFrame(raw: string): RelayFrame | null {
   try {
-    const value = JSON.parse(raw) as RelayFrame
-    if (typeof value !== "object" || value === null) return null
-    if (typeof (value as { t?: unknown }).t !== "string") return null
-    if (typeof (value as { id?: unknown }).id !== "string") return null
-    return value
+    const value = JSON.parse(raw) as Record<string, unknown>
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+    if (typeof value.t !== "string" || typeof value.id !== "string") return null
+    switch (value.t) {
+      case "req":
+        if (typeof value.method !== "string" || typeof value.url !== "string" || !isHeaderList(value.headers)) return null
+        if (value.body !== undefined && typeof value.body !== "string") return null
+        return value as unknown as RelayFrame
+      case "res":
+        if (typeof value.status !== "number" || !Number.isInteger(value.status) || value.status < 100 || value.status > 599) return null
+        if (!isHeaderList(value.headers) || typeof value.end !== "boolean") return null
+        if (value.body !== undefined && typeof value.body !== "string") return null
+        return value as unknown as RelayFrame
+      case "res-chunk":
+        if (typeof value.data !== "string") return null
+        return value as unknown as RelayFrame
+      case "res-end":
+        if (value.aborted !== undefined && typeof value.aborted !== "boolean") return null
+        return value as unknown as RelayFrame
+      case "ws-open":
+        if (typeof value.url !== "string" || !isHeaderList(value.headers)) return null
+        return value as unknown as RelayFrame
+      case "ws-ack":
+        if (typeof value.ok !== "boolean") return null
+        if (value.status !== undefined && (typeof value.status !== "number" || !Number.isInteger(value.status))) return null
+        return value as unknown as RelayFrame
+      case "ws-msg":
+        if (typeof value.data !== "string") return null
+        if (value.binary !== undefined && typeof value.binary !== "boolean") return null
+        if (value.more !== undefined && typeof value.more !== "boolean") return null
+        return value as unknown as RelayFrame
+      case "ws-close":
+        if (value.code !== undefined && (typeof value.code !== "number" || !Number.isInteger(value.code))) return null
+        return value as unknown as RelayFrame
+      case "ping":
+      case "pong":
+      case "req-cancel":
+        return value as unknown as RelayFrame
+      default:
+        return null
+    }
   } catch {
     return null
   }

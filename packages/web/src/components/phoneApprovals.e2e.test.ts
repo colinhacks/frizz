@@ -103,10 +103,10 @@ test("the bar answers the oldest request, the sheet the rest, and a tap never la
     assert.equal(await page.$eval("[data-approval-sheet] [data-approval-choice]", (b) => b.getAttribute("data-approval-choice")), "grant-turn")
     const cancel = await page.evaluateHandle(() => [...document.querySelectorAll("[data-approval-sheet] button")].find((b) => b.textContent === "Cancel")!)
     await (cancel as unknown as { tap: () => Promise<void> }).tap()
-    await page.waitForSelector("[data-approval-sheet]", { hidden: true, timeout: 5_000 })
-    // A SHEET OVER THE BAR GOES AWAY: the bar it uncovers holds the same request, but a tap aimed at the
-    // sheet's footer lands on its pills, and does nothing.
+    // A SHEET OVER THE BAR GOES AWAY: it takes no taps while it slides off, and the bar it uncovers holds
+    // the same request, but a tap aimed at the sheet's footer lands on its pills, and does nothing.
     await page.tap('[data-phone-approval-bar] [data-interaction-decision="grant-turn"]').catch(() => {})
+    await page.waitForSelector("[data-approval-sheet]", { hidden: true, timeout: 5_000 })
     assert.equal((await resolved()).length, 2, "a tap within the settle time of a sheet leaving is refused")
 
     // ANSWERED ELSEWHERE: the request the bar showed leaves the list, and a tap on its way lands on the next one's pills.

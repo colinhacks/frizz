@@ -99,7 +99,7 @@ export function resolveProjectDir(cwd = process.cwd()): string {
       env: { ...process.env, LC_ALL: "C" },
       stdio: ["ignore", "pipe", "pipe"],
     }).trim()
-    return realpathSync(root)
+    return (realpathSync.native ?? realpathSync)(root)
   } catch (error) {
     // A malformed config or unsafe ownership still fails closed — those mean a REAL repository we
     // could not read, and inventing a namespace for it would strand its board. "Not a repository" and
@@ -110,7 +110,7 @@ export function resolveProjectDir(cwd = process.cwd()): string {
     }
     const root = discoverProjectRoot(cwd)
     try {
-      return realpathSync(root)
+      return (realpathSync.native ?? realpathSync)(root)
     } catch {
       return resolve(root)
     }

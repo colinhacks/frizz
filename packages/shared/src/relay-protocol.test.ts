@@ -25,9 +25,39 @@ test("a frame survives the round trip unchanged", () => {
 
 test("junk on the wire is rejected rather than trusted", () => {
   // Both ends feed this straight from a socket anyone can open.
-  for (const junk of ["", "{", "null", "[]", '"str"', "42", '{"id":"1"}', '{"t":"req"}', '{"t":1,"id":"1"}']) {
+  for (const junk of [
+    "",
+    "{",
+    "null",
+    "[]",
+    '"str"',
+    "42",
+    '{"id":"1"}',
+    '{"t":"req"}',
+    '{"t":1,"id":"1"}',
+    '{"t":"ws-msg","id":"1","data":{},"more":true}',
+    '{"t":"res","id":"1","status":"200","headers":[],"end":true}',
+    '{"t":"res","id":"1","status":200,"headers":"bad","end":true}',
+    '{"t":"req","id":"1","method":"GET","url":"/","headers":[["a",1]]}',
+  ]) {
     assert.equal(parseFrame(junk), null, JSON.stringify(junk))
   }
+})
+
+test("WsMessageAssembler refuses non-string chunks and enforces maxBytes on final chunk", async () => {
+  const { WsMessageAssembler } = await import("./relay-protocol.ts")
+  const asm = new WsMessageAssembler(10)
+  // Non-string chunk must never poison sizes to NaN.
+  assert.equal(asm.push("s1", {} as unknown as string, true), null)
+  assert.equal(asm.push("s1", "hello", false), null)
+  // Oversized final chunk after a valid partial chunk must be rejected.
+  assert.equal(asm.push("s2", "123456", true), null)
+  assert.equal(asm.push("s2", "789012", false), null)
+  // Single oversized chunk must be rejected.
+  assert.equal(asm.push("s3", "12345678901", false), null)
+  // Valid chunked message still succeeds.
+  assert.equal(asm.push("s4", "12345", true), null)
+  assert.equal(asm.push("s4", "67890", false), "1234567890")
 })
 
 test("a body of arbitrary bytes survives base64", () => {

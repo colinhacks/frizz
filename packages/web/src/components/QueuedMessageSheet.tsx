@@ -1,4 +1,5 @@
 import type { ReactElement } from "react"
+import { flushSync } from "react-dom"
 import { Pencil } from "lucide-react"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
@@ -14,6 +15,12 @@ import { MobileBottomSheet } from "./MobileBottomSheet.tsx"
 //
 // MOUNTED MEANS OPEN, as every phone sheet: the caller renders it while it wants it and drops it in
 // `onClose`, and it takes a history entry so a phone's Back closes it before the thread (lib/backDismiss).
+//
+// TAKE BACK CLOSES THE SHEET ITSELF, NOT THROUGH BACK. The take-back focuses the prompt box, and iOS
+// raises the keyboard only for a focus made inside the tap (lib/focusInTap.ts). `dismiss(then)` runs
+// `then` after the history pop, a task later, so the box took the caret with the keyboard down. So the
+// row unmounts the sheet at once (flushSync), which lets go of its focus trap, and takes the message back
+// in the same tap. The sheet's history entry still comes off: useBackDismiss pops it on unmount.
 export function QueuedMessageSheet({ text, onTakeBack, onClose }: {
   /** The message's words, quoted at the sheet's top so it is plain which bubble was tapped. */
   text: string
@@ -26,7 +33,10 @@ export function QueuedMessageSheet({ text, onTakeBack, onClose }: {
       <p className="mx-[18px] mb-2 mt-1 line-clamp-3 whitespace-pre-wrap text-center text-[13.5px] leading-[19px] text-muted">
         “{text.trim()}”
       </p>
-      <button type="button" data-queued-action="take-back" onClick={() => dismiss(onTakeBack)} className={ROW_CLASS}>
+      <button type="button" data-queued-action="take-back" onClick={() => {
+          flushSync(onClose)
+          onTakeBack()
+        }} className={ROW_CLASS}>
         <Pencil size={19} aria-hidden className="shrink-0 text-muted" />
         Take back to edit
       </button>

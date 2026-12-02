@@ -27,8 +27,8 @@ function withStorage(run: (stored: Map<string, string>) => Promise<void> | void)
   }
 }
 
-test("Running opens by default; Snoozed, Done and External open folded", () => {
-  assert.deepEqual({ ...DEFAULT_BAND_FOLDS }, { running: false, snoozed: true, inactive: true, external: true })
+test("Pinned and Running open by default; Snoozed, Done and External open folded", () => {
+  assert.deepEqual({ ...DEFAULT_BAND_FOLDS }, { pinned: false, running: false, snoozed: true, inactive: true, external: true })
   assert.deepEqual(parseBandFolds(null), DEFAULT_BAND_FOLDS)
 })
 
@@ -42,7 +42,9 @@ test("the scope is the project the URL names, the Console, or the unprefixed lau
 test("a fold is written to this project's own key, and another project keeps its defaults", withStorage((stored) => {
   setBandFolded("running", true, "alpha")
   toggleBandFold("snoozed", "alpha")
-  assert.deepEqual(JSON.parse(stored.get("frizz.sidebarBands.v1:alpha")!), { running: true, snoozed: false, inactive: true, external: true })
+  toggleBandFold("pinned", "@console")
+  assert.deepEqual(JSON.parse(stored.get("frizz.sidebarBands.v1:alpha")!), { pinned: false, running: true, snoozed: false, inactive: true, external: true })
+  assert.deepEqual(JSON.parse(stored.get("frizz.sidebarBands.v1:@console")!), { pinned: true, running: false, snoozed: true, inactive: true, external: true })
   assert.deepEqual(readBandFolds("beta"), DEFAULT_BAND_FOLDS)
   assert.equal(stored.has("frizz.sidebarBands.v1:beta"), false, "reading a project writes nothing")
 }))
@@ -62,5 +64,5 @@ test("a reload reads each project's folds back from storage", withStorage(async 
 test("a corrupt or partial entry falls back band by band", () => {
   assert.deepEqual(parseBandFolds("{not json"), DEFAULT_BAND_FOLDS)
   assert.deepEqual(parseBandFolds("[true]"), DEFAULT_BAND_FOLDS)
-  assert.deepEqual(parseBandFolds(JSON.stringify({ running: true, snoozed: "no", pinned: false })), { ...DEFAULT_BAND_FOLDS, running: true })
+  assert.deepEqual(parseBandFolds(JSON.stringify({ running: true, snoozed: "no", pinned: true, extra: true })), { ...DEFAULT_BAND_FOLDS, running: true, pinned: true })
 })

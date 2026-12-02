@@ -316,7 +316,8 @@ test("`steer` POSTs steerThread from the CALLING thread, to a slug read out of a
       }, to)
       assert.match(sent.result.content[0].text, /Delivered to «Back up the Mac» \(`back-up-the-mac`\)/)
       assert.match(sent.result.content[0].text, /woke it/)
-      assert.match(sent.result.content[0].text, /do not rest waiting for it/)
+      // A reply it needs is a park on the thread it steered, by the slug the receipt names (2026-12-01).
+      assert.match(sent.result.content[0].text, /rest on it: `threads: \[back-up-the-mac\]`/)
     }
     reply = { slug: "back-up-the-mac", title: "Back up the Mac", delivery: "running" }
     rpc.send({ jsonrpc: "2.0", id: 20, method: "tools/call", params: { name: "steer", arguments: { to: "back-up-the-mac", message: "x" } } })

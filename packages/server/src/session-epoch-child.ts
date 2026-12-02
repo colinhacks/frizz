@@ -34,24 +34,29 @@ export async function signOutOlderSessionEpoch(options: {
   if (!advance.advanced || !advance.rotatedKey) return { advance, signedOut: 0 }
   const port = supervisorPort(options.stateDir, options.supervisorPid)
   if (port === undefined) return { advance, signedOut: null }
-  try {
-    const response = await (options.fetcher ?? fetch)(`http://127.0.0.1:${port}${SUPERVISOR_SESSIONS_PATH}`, {
-      method: "POST",
-      // Node's fetch sends no Origin, and the control plane wants one on a POST: name the loopback
-      // authority, as `frizz --sign-out` does.
-      headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" },
-      body: JSON.stringify({ all: true }),
-      signal: AbortSignal.timeout(5_000),
-    })
-    // 409 is "no public origin": nothing remote can reach the board right now, and the rotated file
-    // covers the next start. Anything else non-2xx is a launcher we could not ask.
-    if (response.status === 409) return { advance, signedOut: 0 }
-    if (!response.ok) return { advance, signedOut: null }
-    const body = (await response.json().catch(() => undefined)) as { signedOut?: unknown } | undefined
-    return { advance, signedOut: typeof body?.signedOut === "number" ? body.signedOut : null }
-  } catch {
-    return { advance, signedOut: null }
+  const fetcher = options.fetcher ?? fetch
+  // Try IPv4 loopback first, then IPv6 `[::1]` in case the launcher bound to IPv6 loopback.
+  for (const host of ["127.0.0.1", "[::1]"]) {
+    try {
+      const response = await fetcher(`http://${host}:${port}${SUPERVISOR_SESSIONS_PATH}`, {
+        method: "POST",
+        // Node's fetch sends no Origin, and the control plane wants one on a POST: name the loopback
+        // authority, as `frizz --sign-out` does.
+        headers: { origin: `http://${host}:${port}`, "content-type": "application/json" },
+        body: JSON.stringify({ all: true }),
+        signal: AbortSignal.timeout(5_000),
+      })
+      // 409 is "no public origin": nothing remote can reach the board right now, and the rotated file
+      // covers the next start. Anything else non-2xx is a launcher we could not ask.
+      if (response.status === 409) return { advance, signedOut: 0 }
+      if (!response.ok) return { advance, signedOut: null }
+      const body = (await response.json().catch(() => undefined)) as { signedOut?: unknown } | undefined
+      return { advance, signedOut: typeof body?.signedOut === "number" ? body.signedOut : null }
+    } catch {
+      // Try next loopback family.
+    }
   }
+  return { advance, signedOut: null }
 }
 
 function supervisorPort(stateDir: string, supervisorPid: number): number | undefined {

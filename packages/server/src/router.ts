@@ -1,6 +1,5 @@
 import { readFileSync, realpathSync, statSync, type Stats } from "node:fs"
-
-import { join, resolve } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
@@ -72,8 +71,7 @@ import {
   type ThreadTimerView,
   SetThreadPinnedInput,
   ReorderPinnedThreadsInput,
-  SetThreadConsolePinnedInput,
-  ReorderConsolePinnedThreadsInput,
+  PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
   GithubStatus,
   GithubAccount,
@@ -250,7 +248,7 @@ import {
 } from "./transcript.ts"
 import { readSubAgentContextUsage, readSubAgentLastActivityAt } from "./subagent-facts.ts"
 import { openExternalUrl } from "./open-external.ts"
-import { openLocalFile, readLocalMarkdown, resolveOpenableFile, readLocalTextFile } from "./local-file.ts"
+import { localFileApps, openLocalFile, readLocalMarkdown, resolveOpenableFile, readLocalTextFile } from "./local-file.ts"
 import { openableFileRoots } from "./project.ts"
 import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } from "./worktree-changes.ts"
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
@@ -275,11 +273,11 @@ import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
 import { threadProfileOptions, validateThreadProfile } from "./backend/thread-profiles.ts"
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
-import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
+import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
 import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
-import { liveChildThreads } from "./child-threads.ts"
+import { liveChildThreads, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
@@ -1124,6 +1122,10 @@ export function createRouter(ctx: AppContext) {
       ? { sender: sent.sender.permissionMode, receiver: receiver.permissionMode }
       : undefined
     await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message: formatThreadMessage(sent.from, sent.message, { tighter }) })
+    // A REPLY ENDS THE WAIT ON IT: if the receiver steered the sender earlier, a `threads:` park naming the
+    // sender is over (child-threads.ts awaitedThreads), and this message is the wake. Recorded after the
+    // delivery, so a message that never reached the receiver ends nothing.
+    ctx.storage.recordThreadSteerReply({ slug: target.slug, fromProject: sent.from.project ?? projectSlugOf(ctx.project.id), fromSlug: sent.from.slug, atMs: Date.now() })
     return { slug: target.slug, title: threadTitleOf(target), delivery }
   }
   ctx.threadInbox = receiveThreadMessage
@@ -3526,14 +3528,33 @@ export function createRouter(ctx: AppContext) {
           }
         }
         const target = resolveSteerTarget(input.to, input.project)
+        // THE SENDER NOW WAITS ON A REPLY (2026-12-01): its ```awaiting fence may name the target under
+        // `threads:` until the target steers back (child-threads.ts awaitedThreads). Recorded BEFORE the
+        // delivery, so a reply quick enough to land while this call is still returning finds the row to end.
+        const sentAtMs = Date.now()
         if (!target) {
-          if (input.from === (threadNamed(ctx.storage, input.to)?.slug ?? input.to)) {
+          const local = threadNamed(ctx.storage, input.to)
+          if (input.from === (local?.slug ?? input.to)) {
             throw new RpcRefusal("That is your own thread. `frizzctl steer` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory")
           }
+          const toProject = projectSlugOf(ctx.project.id)
+          if (local) ctx.storage.recordThreadSteer({ slug: sender.slug, toProject, toSlug: local.slug, sentAtMs })
           return receiveThreadMessage({ from: { slug: sender.slug, title: threadTitleOf(sender) }, to: input.to, message: input.message, sender: threadPermissionOf(sender) })
+            .catch((err: unknown) => {
+              // A message that never arrived is no wait: end it as answered, so a park naming it is refused.
+              if (local) ctx.storage.recordThreadSteerReply({ slug: sender.slug, fromProject: toProject, fromSlug: local.slug, atMs: Date.now() })
+              throw err
+            })
         }
         const from = { slug: sender.slug, title: threadTitleOf(sender), project: projectSlugOf(ctx.project.id) }
-        const receipt = await target.inbox({ from, to: input.to, message: input.message, sender: threadPermissionOf(sender) })
+        const remote = otherOpenProjects().find((open) => projectSlugOf(open.project.id) === target.project)
+        const remoteRow = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
+        const toSlug = remoteRow?.slug ?? threadFenceKey(input.to)
+        ctx.storage.recordThreadSteer({ slug: sender.slug, toProject: target.project, toSlug, sentAtMs })
+        const receipt = await target.inbox({ from, to: input.to, message: input.message, sender: threadPermissionOf(sender) }).catch((err: unknown) => {
+          ctx.storage.recordThreadSteerReply({ slug: sender.slug, fromProject: target.project, fromSlug: toSlug, atMs: Date.now() })
+          throw err
+        })
         return { ...receipt, project: target.project }
       }),
     }),
@@ -4240,6 +4261,8 @@ export function createRouter(ctx: AppContext) {
         // answered success while the card stayed exactly where it was. Caught 2026-08-08 archiving a
         // thread over the RPC: `archived = 1` in SQLite, `archived: false` on the board, forever.
         ctx.storage.setState(input.slug, "archived")
+        ctx.storage.recordHumanInteraction(input.slug, "done")
+        ctx.transcriptChange?.emit([input.slug])
         const t = (await ctx.board.snapshot()).threads.find((x) => x.id === input.slug)
         if (!isAutoTitledSession(input.slug) && t && t.status !== "done" && t.status !== "dismissed") {
           await runThreadUpdate(ctx.project.dir, input.slug, ["--status", "done"]).catch(() => {})
@@ -4278,6 +4301,10 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => {
         if (!ctx.storage.getSession(input.slug)) throw new Error(`no session registered for ${input.slug}`)
         ctx.storage.setState(input.slug, input.state)
+        if (input.state === "archived") {
+          ctx.storage.recordHumanInteraction(input.slug, "done")
+          ctx.transcriptChange?.emit([input.slug])
+        }
         ctx.board.refresh() // storage-only change — overlay is enough
       },
     }),
@@ -4298,6 +4325,8 @@ export function createRouter(ctx: AppContext) {
         )
         if (!result.needsConfirmation) {
           if (input.leavePinned && !row.leave_pinned_at) ctx.storage.setLeavePinnedAt(input.slug, new Date().toISOString())
+          ctx.storage.recordHumanInteraction(input.slug, "done")
+          ctx.transcriptChange?.emit([input.slug])
           ctx.board.refresh()
           // Whatever an ACP thread was still holding fails now, not at the next sweep.
           if (backendUsesAcpTransport(row.backend)) void releaseHeldFollowUps(input.slug)
@@ -4331,6 +4360,10 @@ export function createRouter(ctx: AppContext) {
         // from whichever park it is in, and a clock picked over an activity snooze replaces it rather
         // than sitting beside it (see snoozeAwaitingBackground).
         if (row.bg_snooze_rested_at != null) ctx.storage.setBgSnoozeRestedAtIfCurrent(input.slug, row.session_id, row.runtime_generation ?? 0, null)
+        if (input.until !== null) {
+          ctx.storage.recordHumanInteraction(input.slug, "snooze")
+          ctx.transcriptChange?.emit([input.slug])
+        }
         ctx.board.refresh()
       },
     }),
@@ -4360,27 +4393,13 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
-    // The CONSOLE's pin — the "By status" view's own shelf, kept apart from the project board's pin
-    // above (ThreadView.consolePinnedAt). Same gate as the project pin: a session Frizz owns, in any
-    // state, so the Console's pin outranks Done as the board's does.
-    setThreadConsolePinned: mutation({
-      input: SetThreadConsolePinnedInput,
-      handler: async ({ input }) => {
-        currentOwnedSession(input.slug, input.sessionId)
-        const thread = (await ctx.board.snapshot()).threads.find((candidate) => candidate.id === input.slug)
-        if (!thread || thread.kind !== "session" || thread.foreign) throw new Error(`thread ${input.slug} is not editable`)
-        ctx.storage.setConsolePinnedAt(input.slug, input.pinned ? new Date().toISOString() : null)
-        ctx.board.refresh()
-      },
-    }),
-
-    // A drag in the Console's pinned band, as THIS project's share of it: the new instants of its own
+    // A drag in All projects' pinned band, as THIS project's share of it: the new instants of its own
     // threads that moved. The browser deals them, because the band spans every project and no one
-    // project's storage holds the whole shelf (shared ReorderConsolePinnedThreadsInput).
-    reorderConsolePinnedThreads: mutation({
-      input: ReorderConsolePinnedThreadsInput,
+    // project's storage holds the whole shelf (shared PlacePinnedThreadsInput).
+    placePinnedThreads: mutation({
+      input: PlacePinnedThreadsInput,
       handler: async ({ input }) => {
-        ctx.storage.placeConsolePins(input.pins)
+        ctx.storage.placePins(input.pins)
         ctx.board.refresh()
       },
     }),
@@ -4623,6 +4642,15 @@ export function createRouter(ctx: AppContext) {
         for (const child of children) {
           if (!liveChildren.has(child.slug)) continue
           activity.push({ kind: "thread", id: child.slug, label: threadTitleOf(child), since: child.spawned_at })
+        }
+        // …and the threads it steered and has not heard back from, which a `threads:` line may name too
+        // (child-threads.ts awaitedThreads).
+        const nowMs = Date.now()
+        for (const steer of ctx.storage.listThreadSteers(input.slug)) {
+          if (!steerAwaitingReply(steer, nowMs) || liveChildren.has(steer.to_slug)) continue
+          const here = steer.to_project === projectSlugOf(ctx.project.id) ? ctx.storage.getSession(steer.to_slug) : undefined
+          const name = here ? threadTitleOf(here) : `${steer.to_project}/${steer.to_slug}`
+          activity.push({ kind: "thread", id: steer.to_slug, label: `${name} (steered; waiting on its reply)`, since: new Date(steer.sent_at).toISOString() })
         }
         // The WATCHES are already readable: each armed one rides its live item as `watchId`, and the
         // scheduler settles a watch the tick its target stops being live, so an armed row always has an
@@ -5506,6 +5534,8 @@ export function createRouter(ctx: AppContext) {
           throw new Error("This thread changed before it could be snoozed")
         }
         if (row.snoozed_until) ctx.storage.setSnoozedUntil(input.slug, null)
+        ctx.storage.recordHumanInteraction(input.slug, "snooze")
+        ctx.transcriptChange?.emit([input.slug])
         ctx.board.refresh()
       },
     }),
@@ -5554,15 +5584,46 @@ export function createRouter(ctx: AppContext) {
     // A local file can be opened only after its canonical real path is contained by the openable roots
     // (home-and-below + temp + project). The HTTP layer already rejects non-local/mismatched origins;
     // this gate means the endpoint never becomes arbitrary remote-origin or whole-filesystem access.
+    // `with` and `app` are the reader's Open menu: the OS default, the file manager, or one of the apps
+    // `localFileApps` offers. Each overrides the `localFileOpener` preference for that one open.
     openLocalFile: mutation({
-      input: z.object({ path: z.string(), image: z.boolean().optional() }).strict(),
+      input: z.object({
+        path: z.string(),
+        image: z.boolean().optional(),
+        with: z.enum(["system", "reveal"]).optional(),
+        app: z.string().max(4096).optional(),
+      }).strict(),
       output: z.object({ action: z.enum(["opened", "copy"]), path: z.string(), revealed: z.boolean().optional() }),
-      handler: async ({ input }) => openLocalFile(
-        input.path,
-        ctx.getSettings().localFileOpener ?? "system",
-        openRoots(),
-        { forceSystem: input.image === true },
-      ),
+      handler: async ({ input }) => {
+        const origin = currentRequestOrigin()
+        if (origin.via === "public" || origin.via === "network") {
+          throw new RpcRefusal("Opening local files runs only on the computer running Frizz.")
+        }
+        return openLocalFile(
+          input.path,
+          ctx.getSettings().localFileOpener ?? "system",
+          openRoots(),
+          { forceSystem: input.image === true || input.with === "system", reveal: input.with === "reveal", app: input.app },
+        )
+      },
+    }),
+
+    // The apps the OS says can open a file, for the reader's Open menu, under the same gate as opening
+    // it. It runs osascript on macOS, so it is a computer-side call like the open itself.
+    localFileApps: query({
+      input: z.object({ path: z.string().max(4096) }).strict(),
+      output: z.object({
+        apps: z.array(z.object({ path: z.string(), name: z.string(), icon: z.string().optional() })),
+        defaultApp: z.string().nullable(),
+        reveal: z.object({ label: z.string(), icon: z.string().optional() }),
+      }),
+      handler: async ({ input }) => {
+        const origin = currentRequestOrigin()
+        if (origin.via === "public" || origin.via === "network") {
+          throw new RpcRefusal("Listing local opener apps runs only on the computer running Frizz.")
+        }
+        return localFileApps(input.path, openRoots())
+      },
     }),
 
     // A local Markdown file's source, for the built-in reader. Same openable-root gate as openLocalFile
@@ -5601,7 +5662,19 @@ export function createRouter(ctx: AppContext) {
         const resolved = input.paths.map((raw) => {
           if (!memo.has(raw)) {
             const path = resolveOpenableFile(raw, ctx.project.dir, roots)
-            memo.set(raw, path && (!confined || remoteReadablePath(path, dirs)) ? path : null)
+            if (!path) {
+              memo.set(raw, null)
+            } else if (!confined) {
+              memo.set(raw, path)
+            } else {
+              // Check BOTH the pre-realpath expanded path (so symlinks named `.env` are refused) and the canonical target.
+              const trimmed = raw.trim().replace(/:\d+(?::\d+)?$/, "")
+              const expanded = trimmed === "~" ? homedir()
+                : /^~[\/\\]/.test(trimmed) ? join(homedir(), trimmed.slice(2))
+                  : isAbsolute(trimmed) ? trimmed
+                    : resolve(ctx.project.dir, trimmed)
+              memo.set(raw, remoteReadablePath(expanded, dirs) && remoteReadablePath(path, dirs) ? path : null)
+            }
           }
           return { input: raw, path: memo.get(raw) ?? null }
         })

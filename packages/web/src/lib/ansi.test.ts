@@ -28,11 +28,52 @@ test("an ansi fence resolves to its own renderer; no file path does", () => {
 // The Claude runtime turns a raw ESC into U+FFFD before it reaches the browser, and an agent writing a
 // fence by hand spells the escape the way source code does. Every one of those is the same sequence.
 test("every spelling of the escape introducer draws the same colour", () => {
-  for (const introducer of ["\x1b", "\ufffd", "\\x1b", "\\x1B", "\\u001b", "\\033", "\\e", "^["]) {
+  for (const introducer of ["\x1b", "\ufffd", "\\x1b", "\\x1B", "\\u001b", "\\u{1b}", "\\u{1B}", "\\033", "\\e", "^[", "\u241b"]) {
     const html = renderAnsi(`${introducer}[1;32mok${introducer}[0m done`)
     assert.equal(visible(html), "ok done", introducer)
     assert.match(html, /<span class="ansi-fg-green ansi-bold">ok<\/span>/, introducer)
   }
+})
+
+// Models frequently drop raw ESC (0x1B) when reproducing terminal output, leaving bare `[2m$[0m` inside
+// an explicit ```ansi fence. Every real bare SGR shape renders cleanly while literal bracketed tokens
+// like `[2m]` or `[2m ago]` stay untouched.
+test("bare SGR codes render when a fence has no ESC introducers", () => {
+  const lint = [
+    "[2m$[0m reylo lint queries",
+    "[1mqueries/calls_by_status.sql:1:20:[0m Postgres reads every row",
+    "                     [33m^^^^^[0m",
+    "[31m✗[0m 4 of 8 statements",
+  ].join("\n")
+  const html = renderAnsi(lint)
+  assert.equal(source(html), lint, "DOM textContent stays byte-identical for the copy button")
+  assert.equal(visible(html), [
+    "$ reylo lint queries",
+    "queries/calls_by_status.sql:1:20: Postgres reads every row",
+    "                     ^^^^^",
+    "✗ 4 of 8 statements",
+  ].join("\n"))
+  assert.match(html, /<span class="ansi-dim">\$<\/span>/)
+  assert.match(html, /<span class="ansi-bold">queries\/calls_by_status\.sql:1:20:<\/span>/)
+  assert.match(html, /<span class="ansi-fg-yellow">\^\^\^\^\^<\/span>/, "five carets before [0m are not mistaken for caret notation")
+  assert.match(html, /<span class="ansi-fg-red">✗<\/span>/)
+
+  // 256-colour combined fg+bg, stacked codes, empty [m reset, and coloured text inside literal brackets.
+  const rich = "posts.[38;5;217;48;5;52mtitle[0m[38;5;157;48;5;22mheading[m [1m[33mwarn:[0m [[32mPASS[0m]"
+  const richHtml = renderAnsi(rich)
+  assert.equal(visible(richHtml), "posts.titleheading warn: [PASS]")
+  assert.match(richHtml, /<span style="color:#ffafaf;background-color:#5f0000">title<\/span>/)
+  assert.match(richHtml, /<span style="color:#afffaf;background-color:#005f00">heading<\/span>/)
+  assert.match(richHtml, /<span class="ansi-fg-yellow ansi-bold">warn:<\/span>/)
+  assert.match(richHtml, /\[<span class="ansi-esc">\[32m<\/span><span class="ansi-fg-green">PASS<\/span><span class="ansi-esc">\[0m<\/span>\]/)
+})
+
+test("bare SGR fallback keeps log durations, invalid codes, and explicit-ESC blocks literal", () => {
+  assert.equal(renderAnsi("elapsed [2m] ([2m ago], [10m], [30m], [m])"), "elapsed [2m] ([2m ago], [10m], [30m], [m])")
+  assert.equal(renderAnsi("[38;5;300mbad [15mfont"), "[38;5;300mbad [15mfont")
+  // Once a block carries explicit escape sequences, bare `[31m` in its text stays literal.
+  const mixed = "\\e[32mok\\e[0m literal [31mred[0m"
+  assert.equal(visible(renderAnsi(mixed)), "ok literal [31mred[0m")
 })
 
 test("the escape sequences stay in the DOM, hidden, so the text content is the source verbatim", () => {

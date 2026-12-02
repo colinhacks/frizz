@@ -18,7 +18,7 @@ import { useOptimisticallySteered } from "../lib/steering.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
 import {
-  advanceFrom, nextQueuedAfter, openFirstQueued, PANE_SIDEBAR_MAX_PX, PANE_THREAD_PX, paneAfterSend, paneProto, paneRailWanted, publishPaneQueue, reinstate,
+  advanceFrom, nextQueuedAfter, openFirstQueued, PANE_SIDEBAR_MAX_PX, PANE_THREAD_PX, paneAfterSend, paneProto, paneRailWanted, PaneSidebarContext, publishPaneQueue, reinstate,
   setPaneFolded, setPaneRailShown, stepPane, takeComposerFocus, usePaneSplit, usePaneWide,
 } from "../lib/threadPane.ts"
 import { store } from "../store.ts"
@@ -31,6 +31,7 @@ import { Tooltip } from "./Tooltip.tsx"
 import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { matchesShortcut, shortcutHint, targetOwnsKeys } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
+import { ThreadLoader } from "./FrizzLoader.tsx"
 
 // THE ONE-THREAD PANE (see lib/threadPane.ts): the board as a sidebar and one thread at full
 // height. The thread is the same ThreadView the drawer and /full draw; everything a queue card did about
@@ -65,7 +66,7 @@ export function usePaneQueue(): readonly ThreadRow[] {
   const projects = useConsoleProjectList(onConsole)
   const order = useSnapshot(prefs).queueOrder
   // What had a card, not everything queued: a pinned thread's plain report is read off its pinned row and
-  // never queues (lib/consoleBoard holdsCardHere), so the pane neither counts it as waiting nor steps onto it.
+  // never queues (shared boardQueuedThread), so the pane neither counts it as waiting nor steps onto it.
   const overlaid = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useQueueCards())))
   const slugs = projects.projects.map((p) => p.slug).join("\n")
   return useMemo(() => {
@@ -84,6 +85,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   const threadPx = THREAD_WIDTH_PX[useSnapshot(prefs).threadWidth]
   publishPaneQueue(queue.map((t) => t.id))
   const slug = snap.paneSlug
+  const shownSlug = slug ?? snap.routeThreadSlug
   // With nothing selected there is nothing to be full screen about. A thread whose address is still settling
   // counts as selected: a cold link to a full-screen thread drew the sidebar for the frames before the board
   // arrived, then took it away.
@@ -160,7 +162,10 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   return (
     <div
       data-pane-layout={folded ? "folded" : wide ? "wide" : "narrow"}
-      className={`flex h-dvh w-full overflow-hidden ${folded || fileBeside ? "" : "justify-center"}`}
+      // `overflow-clip`, not `overflow-hidden`: a hidden overflow is still a programmatic scroll container
+      // that `scrollIntoView`, focus or find-in-page can scroll — pushing the thread header off screen with
+      // no way to wheel back. Clip keeps scrollTop locked at 0.
+      className={`flex h-dvh w-full overflow-clip ${folded || fileBeside ? "" : "justify-center"}`}
     >
       {/* The sidebar never unmounts: not across the wide line, where it is the same docked column at every
           width, and not across full screen, where the same element waits off the left edge and a pointer
@@ -190,12 +195,14 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
         onMouseLeave={folded ? () => setPeek(false) : undefined}
         className={
           folded
-            ? `fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh border-r border-border bg-bg px-4 shadow-2xl ${peekSlides ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
-            : `h-full px-4 [view-transition-name:pane-sidebar] [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`
+            ? `fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh w-[clamp(272px,34vw,680px)] max-w-[calc(100vw-var(--rail-inset,0px))] overflow-clip border-r border-border bg-bg px-4 shadow-2xl ${peekSlides ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
+            : `h-full overflow-clip px-4 [view-transition-name:pane-sidebar] [&>aside]:!h-full [&>aside]:!w-full ${CENTRED_SIDEBAR} ${boardTop}`
         }
         style={folded ? undefined : { flex: sidebarFlex, minWidth: sidebarMin, maxWidth: PANE_SIDEBAR_MAX_PX }}
       >
-        {sidebar}
+        <PaneSidebarContext.Provider value={true}>
+          {sidebar}
+        </PaneSidebarContext.Provider>
       </div>
       <main
         id="workpane"
@@ -206,13 +213,16 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
         // 62vw overran the window by 17px until 2026-11-10, half under the rail and half past the right edge.
         style={{ flex: "1 1 0", maxWidth: folded || fileBeside ? undefined : threadPx + railPx }}
       >
-        {slug ? <PaneThread key={slug} slug={slug} folded={folded} wide={wide} threadPx={threadPx} /> : <PaneEmpty parked={snap.routeThreadSlug !== null} queue={queue} />}
+        {/* A thread URL still settling draws its column already, loader and all (App.tsx lays the pane out
+            before the board on such a landing): the board's arrival then puts the same slug in the pane, so
+            the column is not remounted and its loader stays where it stood. */}
+        {shownSlug ? <PaneThread key={shownSlug} slug={shownSlug} parked={slug === null} folded={folded} wide={wide} threadPx={threadPx} /> : <PaneEmpty queue={queue} />}
       </main>
     </div>
   )
 }
 
-function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: boolean; wide: boolean; threadPx: number }) {
+function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; parked: boolean; folded: boolean; wide: boolean; threadPx: number }) {
   const snap = useSnapshot(store)
   const { artifacts } = useSnapshot(paneProto)
   const split = usePaneSplit()
@@ -220,7 +230,12 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
   const thread = useThreadSnapshot(slug)
   // The row the snapshot already read, not a walk of the tracked board, which would make every board
   // delta pay to wrap the threads array (trackedThreadLookup.guard.test.ts); as ThreadSheet does.
-  const route = resolveThreadRoute(board, slug, () => thread)
+  const resolved = resolveThreadRoute(board, slug, () => thread)
+  // A slug still parked is not the pane's to call missing: store.resolveRoutedThread decides that, and keeps a
+  // Console key parked until its project's first keyframe (a merged board can be published on its deadline
+  // before then). Until it settles the column keeps its loader, and MissingThread, which starts relocating
+  // the page, never mounts for the frame before resolveRoutedThread's own navigation.
+  const route = parked && resolved.kind === "missing" ? ({ kind: "loading" } as const) : resolved
   const queryClient = useQueryClient()
   const threeColumns = wide && !folded
   // The rail has room beside the thread full screen (from the split width up, as on /full) and in the three
@@ -339,7 +354,7 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
             // and what reads that column reads this one: Escape in its prompt box leaves full screen rather
             // than blurring the box (Composer).
             data-standalone-thread={folded ? "" : undefined}
-            className="flex h-full w-full min-w-0 flex-col overflow-hidden border-x border-border bg-panel [view-transition-name:thread-chat]"
+            className="flex h-full w-full min-w-0 flex-col overflow-clip border-x border-border bg-panel [view-transition-name:thread-chat]"
           >
             {route.kind === "found" ? (
               // One thread's render error stays in this column: the sidebar is still there, and picking
@@ -355,7 +370,7 @@ function PaneThread({ slug, folded, wide, threadPx }: { slug: string; folded: bo
                 ? <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted" role="status">Thread “{slug}” was not found in this project.</div>
                 : <MissingThread slug={slug} />
             ) : (
-              <div className="flex flex-1 items-center justify-center"><span className="block h-5 w-5 animate-spin rounded-full border-2 border-muted/50 border-t-transparent" /></div>
+              <div className="flex flex-1 items-center justify-center"><ThreadLoader /></div>
             )}
           </div>
           <PaneEdgeToggle side="left" hidden={folded} onToggle={() => setPaneFolded(!folded)} />
@@ -406,9 +421,7 @@ function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hi
   )
 }
 
-function PaneEmpty({ parked, queue }: { parked: boolean; queue: readonly ThreadRow[] }) {
-  // A thread URL still settling has a thread coming, so the prompt would only flash.
-  if (parked) return null
+function PaneEmpty({ queue }: { queue: readonly ThreadRow[] }) {
   if (queue.length === 0) {
     return (
       <div data-pane-empty className="flex h-full flex-col items-center justify-center gap-2">

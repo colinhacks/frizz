@@ -8,7 +8,7 @@ import test from "node:test"
 // An isolated adhoc-stack seeded by scripts/seed-done-thread.mjs. Never point at a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port>        (prints the board url and the sandbox HOME)
 //   nub scripts/seed-done-thread.mjs --home=<HOME> --port=<port>
-//   FRIZZ_MOBILE_THREAD_BACK_E2E_URL=http://127.0.0.1:<port>/project/<slug> nub --test <this file>
+//   FRIZZ_MOBILE_THREAD_BACK_E2E_URL=http://127.0.0.1:<port>/project/<slug> nub run test <this file>
 const url = process.env.FRIZZ_MOBILE_THREAD_BACK_E2E_URL
 const recordingDir = process.env.FRIZZ_MOBILE_THREAD_BACK_RECORD_DIR
 

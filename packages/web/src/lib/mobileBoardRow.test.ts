@@ -48,6 +48,8 @@ test("a message that opens on a code block reads as what follows it, its title, 
   assert.deepEqual(codeLedLine('```ts title="src/upload.ts" {4}', '```ts title="src/upload.ts" {4} export async function upload(file: File) { for (let attempt = 0;…'), { text: "src/upload.ts" })
   assert.deepEqual(codeLedLine('```ts title="src/upload.ts"', '```ts title="src/upload.ts" export const a = 1 ``` Run…'), { text: "src/upload.ts" })
   assert.deepEqual(codeLedLine("```ansi", "```ansi \\x1b[42;30m PASS \\x1b[0m src/upload.test.ts \x1b[41;37m FAIL \x1b[0m src/sync.test.ts ```"), { text: "PASS src/upload.test.ts FAIL src/sync.test.ts" })
+  assert.deepEqual(codeLedLine("```ansi", "```ansi [2m$[0m reylo lint queries [31m✗[0m 4 of 8 ```"), { text: "$ reylo lint queries ✗ 4 of 8" })
+  assert.deepEqual(codeLedLine("```ansi", "```ansi \ufffd[33mcommit 6c7dcb78\ufffd[m ^[[32mok^[[0m ```"), { text: "commit 6c7dcb78 ok" })
   assert.deepEqual(codeLedLine("```ts-diff", "```ts-diff --- a/src/upload.ts +++ b/src/upload.ts @@ -12,6 +12,6 @@ export async function…"), { text: "src/upload.ts" })
   assert.deepEqual(codeLedLine("```bash npm", "```bash npm npm install left-pad ```"), { text: "npm install left-pad" })
   // A diagram's source says nothing in a line; what follows it does.

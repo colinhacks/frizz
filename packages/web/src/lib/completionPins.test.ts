@@ -17,7 +17,7 @@ test("an unpinned thread's completion toast has no action", () => {
   assert.equal(store.toast?.action, undefined)
 })
 
-test("a pinned thread nobody asked about keeps its pin, and its toast's Unpin unpins each shelf it was on", async () => {
+test("a pinned thread nobody asked about keeps its pin, and its toast's Unpin clears it", async () => {
   const calls: { name: string; body: unknown }[] = []
   const previousFetch = globalThis.fetch
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -25,22 +25,15 @@ test("a pinned thread nobody asked about keeps its pin, and its toast's Unpin un
     return new Response(JSON.stringify({ result: null }), { headers: { "content-type": "application/json" } })
   }) as typeof fetch
   try {
-    settleCompletion("Done", { id: "both", sessionId: "sid-both", pinnedAt: "2026-10-01T09:00:00.000Z", consolePinnedAt: "2026-10-02T09:00:00.000Z" })
+    settleCompletion("Done", { id: "pinned", sessionId: "sid-pinned", pinnedAt: "2026-10-01T09:00:00.000Z" })
     assert.equal(store.toast?.text, "Done")
     assert.equal(store.toast?.action?.label, "Unpin")
     store.toast?.action?.run()
     for (let i = 0; i < 50 && toastText() !== "Unpinned"; i++) await new Promise((r) => setTimeout(r, 10))
     assert.equal(store.toast?.text, "Unpinned")
     assert.deepEqual(calls, [
-      { name: "setThreadPinned", body: { slug: "both", sessionId: "sid-both", pinned: false } },
-      { name: "setThreadConsolePinned", body: { slug: "both", sessionId: "sid-both", pinned: false } },
+      { name: "setThreadPinned", body: { slug: "pinned", sessionId: "sid-pinned", pinned: false } },
     ])
-
-    calls.length = 0
-    settleCompletion("Marked as done", { id: "console-only", sessionId: "sid-c", consolePinnedAt: "2026-10-02T09:00:00.000Z" })
-    store.toast?.action?.run()
-    for (let i = 0; i < 50 && toastText() !== "Unpinned"; i++) await new Promise((r) => setTimeout(r, 10))
-    assert.deepEqual(calls.map((c) => c.name), ["setThreadConsolePinned"], "a shelf the thread was not on is left alone")
   } finally {
     globalThis.fetch = previousFetch
   }

@@ -7,6 +7,7 @@ import { showToast } from "../store.ts"
 import { Overlay, OverlayTitle } from "./ui/Overlay.tsx"
 import { ProfileGridSelector } from "./ProfileGridSelector.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
+import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { GithubPromptPopover } from "./GithubPromptPopover.tsx"
 import { SETTINGS_WRITE_KEY } from "../hooks/useSettingsAutosave.tsx"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
@@ -279,7 +280,10 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
 
         {/* Controls: tabs (Issues | PRs) left, sort (Recent | Reactions) right */}
         <div className="mb-3 flex items-center justify-between gap-3">
-          <Segmented
+          <SegmentedControl
+            label="Show"
+            size="auto"
+            layout="fit"
             value={kind}
             onChange={(v) => switchKind(v)}
             options={[
@@ -290,7 +294,10 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
           <div className="flex items-center gap-2">
             {/* Gone on a narrow screen, where the two controls and this label overran the row by 7px at 390. */}
             <span className="petite-caps text-[11px] text-muted-70 max-sm:hidden">Sort</span>
-            <Segmented
+            <SegmentedControl
+              label="Sort"
+              size="auto"
+              layout="fit"
               value={sort}
               onChange={switchSort}
               options={[
@@ -478,36 +485,6 @@ function RepoLink({ nameWithOwner, compact }: { nameWithOwner: string; compact?:
       <span className="truncate underline-offset-2 group-hover:underline group-focus-visible:underline">{nameWithOwner}</span>
       <ArrowUpRight aria-hidden="true" className="-mx-[0.29em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]" />
     </a>
-  )
-}
-
-// A binary/ternary segmented control in the app's rounded-rect / panel-2 idiom — the selected pill
-// lifts to `elevated` with the fg text; the rest read muted until hover. Used for the tabs and sort.
-function Segmented<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T
-  onChange: (v: T) => void
-  options: { value: T; label: string }[]
-}) {
-  return (
-    <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-panel-2 p-0.5">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          onClick={() => onChange(o.value)}
-          aria-pressed={value === o.value}
-          onMouseDown={(e) => e.preventDefault()}
-          className={`rounded-md px-3 py-1 text-[12px] font-medium outline-none transition-colors pointer-coarse:h-[34px] ${
-            value === o.value ? "bg-elevated text-fg shadow-sm shadow-shadow-ink/20" : "text-muted hover:text-fg"
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
   )
 }
 

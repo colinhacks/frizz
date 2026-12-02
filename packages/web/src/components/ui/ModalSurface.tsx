@@ -40,8 +40,10 @@ export const ModalSurface = forwardRef<
   ({ label: string; ownTitle?: false } | { ownTitle: true; label?: undefined }) & {
     /** Asked as the surface closes. False leaves the focus alone; absent, it goes back to the opener. */
     returnsFocus?: () => boolean
+    /** Still drawn while it animates away, but closed: no focus trap, no block on taps (lib/sheetMotion). */
+    leaving?: boolean
   } & Omit<ComponentPropsWithoutRef<typeof RadixDialog.Content>, "asChild" | "forceMount">
->(function ModalSurface({ label, ownTitle, returnsFocus, children, className = "", ...props }, ref) {
+>(function ModalSurface({ label, ownTitle, returnsFocus, leaving = false, children, className = "", ...props }, ref) {
   // Read on the FIRST render, which is the surface opening: by its first effect Radix has already
   // moved the focus inside.
   const [openers] = useState(openerChain)
@@ -54,8 +56,8 @@ export const ModalSurface = forwardRef<
     [openers, ref],
   )
   return (
-    <RadixDialog.Root open>
-      <RadixDialog.Portal>
+    <RadixDialog.Root open={!leaving}>
+      <RadixDialog.Portal forceMount>
         <RadixDialog.Content
           ref={surfaceRef}
           // How an opener is asked which surface it sits in (lib/restoreFocus.ts).

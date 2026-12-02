@@ -2621,6 +2621,17 @@ test("an update re-execs with the port alone; how the board is reached lives in 
   assert.deepEqual(durableReexecArgs({ entry: "/opt/frizz/src/index.js", port: 9393 }), ["/opt/frizz/src/index.js", "--port", "9393"]);
 });
 
+// The successor of either re-exec is an internal launch, which refuses to start without --port. `--dev`
+// reused its own command line until 2026-12-01, and `frizz-dev --dev` is started without one.
+test("both re-execs parse back as an internal launch with its port, and --dev keeps its mode", () => {
+  for (const dev of [false, true]) {
+    const [, ...args] = durableReexecArgs({ entry: "/opt/frizz/src/index.ts", port: 9494, dev });
+    const parsed = parseCliArgs(args);
+    assert.equal(parsed.port, 9494);
+    assert.equal(parsed.dev, dev);
+  }
+});
+
 test("--sessions and --sign-out are parsed, in both the spaced and the = spelling", () => {
   assert.equal(parseCliArgs(["--sessions"]).sessions, true);
   assert.equal(parseCliArgs(["--sign-out", "abc123"]).signOut, "abc123");

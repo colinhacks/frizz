@@ -61,6 +61,7 @@ function seed(storage: Storage): void {
   storage.upsertThreadLink({ id: `${storage.projectId}-link`, slug: "alpha-thread", kind: "link", label: "Preview", target: "http://localhost:5173/", createdAtMs: 1 })
   storage.askThreadQuestion({ id: `${storage.projectId}-q`, slug: "alpha-thread", spec: "{}", askedAtMs: 1 })
   storage.markThreadDone("alpha-thread", "done body", 1)
+  storage.recordHumanInteraction("alpha-thread", "snooze", "2026-08-27T00:05:00.000Z", `${storage.projectId}-hi`)
   storage.recordSubAgentSteer({
     slug: "alpha-thread",
     subAgentId: "child",
@@ -110,6 +111,7 @@ test("two projects in one database never see each other's rows", () => {
   assert.equal(a.getCommandWatch("project-a-cmw2")!.last_exit, 1, "the registration's first check is on the row")
   assert.equal(a.getThreadQuestion("project-b-q"), undefined)
   assert.deepEqual(a.listSubAgentSteers("alpha-thread", "child").map((s) => s.delivery_id), ["project-a-steer"])
+  assert.deepEqual(a.listHumanInteractions("alpha-thread").map((h) => h.id), ["project-a-hi"])
   assert.equal(a.dueThreadTimers(1e13).length, 1)
   assert.equal(a.expiredPrWatches(1e13).length, 1)
   assert.equal(a.expiredThreadWatches(1e13).length, 1)
@@ -185,6 +187,7 @@ test("every mutating method touches only its own project", () => {
     ["withdrawThreadQuestion", () => a.withdrawThreadQuestion("alpha-thread", "project-b-q", 5)],
     ["clearThreadDone", () => a.clearThreadDone("alpha-thread")],
     ["markThreadDone", () => a.markThreadDone("beta-thread", "b", 2)],
+    ["recordHumanInteraction", () => a.recordHumanInteraction("beta-thread", "done", "2026-08-27T01:00:00.000Z", "project-a-hi-2")],
     ["recordSubAgentSteer", () => a.recordSubAgentSteer({ slug: "beta-thread", subAgentId: "child", deliveryId: "project-a-steer-2", message: "new", sentAtMs: 2 })],
     ["retireOp", () => a.retireOp("beta-thread", "sess-beta-thread", "op-2")],
     ["unretireOp", () => a.unretireOp("alpha-thread", "sess-alpha-thread", "op-1")],

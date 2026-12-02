@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { activeBandThread, boardAskThread, drawnUnderParent, isChildThread, sectionOf, threadBandAt, type ThreadView } from "@frizz/shared"
-import { isConsolePinned, isPinned, queued, sectionThreads } from "../groups.ts"
+import { isPinned, queued, sectionThreads } from "../groups.ts"
 import { consoleDone, consolePinned, consoleQueue, consoleRunning, consoleSnoozed } from "./consoleBoard.ts"
 import { phoneBands } from "./mobileTriage.ts"
 import { settledThread } from "./boardPartition.ts"
@@ -52,7 +52,7 @@ const childShapes: ThreadView[] = [
   thread("c-handoff", { parentSlug: "parent", handoffToParent: true, needsYou: false }),
   thread("c-quiet-park", { parentSlug: "parent", waitStatus: "watching", awaitingBackground: true }),
   thread("c-snoozed", { parentSlug: "parent", snoozedUntil: "2026-11-05T00:00:00.000Z" as ThreadView["snoozedUntil"] }),
-  thread("c-pinned", { parentSlug: "parent", pinnedAt: "2026-11-04T09:00:00.000Z", consolePinnedAt: "2026-11-04T09:00:00.000Z" }),
+  thread("c-pinned", { parentSlug: "parent", pinnedAt: "2026-11-04T09:00:00.000Z" }),
   thread("c-archived", { parentSlug: "parent", state: "archived", archived: true, archivedAt: "2026-11-04T11:00:00.000Z" }),
   thread("c-archived-pinned", { parentSlug: "parent", state: "archived", archived: true, pinnedAt: "2026-11-04T09:00:00.000Z" }),
   thread("c-crashed", { parentSlug: "parent", runtime: "exited", crashed: true }),
@@ -78,8 +78,7 @@ test("a child drawn under its parent is in no band, no count and no pin, on any 
     assert.equal(activeBandThread(c), false, `${c.id}: not counted as running`)
     assert.equal(boardAskThread(c), false, `${c.id}: not an ask`)
     assert.equal(queued(c), false, `${c.id}: not queued`)
-    assert.equal(isPinned(c), false, `${c.id}: no board pin`)
-    assert.equal(isConsolePinned(c), false, `${c.id}: no Console pin`)
+    assert.equal(isPinned(c), false, `${c.id}: no pin`)
     assert.equal(settledThread(c), false, `${c.id}: never filed as Done by the partition`)
   }
   const board = [parent, ...childShapes]
@@ -92,7 +91,7 @@ test("a child drawn under its parent is in no band, no count and no pin, on any 
   assert.deepEqual(ids(pinned), [])
   assert.deepEqual(ids(queue), [])
   assert.deepEqual(ids(running), ["parent"], "the phone board rows the parent alone")
-  assert.deepEqual(ids(consoleQueue(board, "fifo", "project")), [])
+  assert.deepEqual(ids(consoleQueue(board, "fifo")), [])
   assert.deepEqual(ids(consoleRunning(board)), ["parent"])
   assert.deepEqual(ids(consolePinned(board)), [])
   assert.deepEqual(ids(consoleSnoozed(board)), [])
@@ -105,7 +104,7 @@ test("a child at a hard gate queues as a card of its own, and counts as the ask 
   assert.equal(sectionOf(gated), "active")
   assert.equal(threadBandAt(gated, NOW), "rested")
   assert.deepEqual(ids(sectionThreads(board).active).sort(), ["c-perm-prompt", "parent"])
-  assert.deepEqual(ids(consoleQueue(board, "fifo", "project")), ["c-perm-prompt"])
+  assert.deepEqual(ids(consoleQueue(board, "fifo")), ["c-perm-prompt"])
 })
 
 test("childThreadIndex lists a parent's open children, oldest dispatch first, and skips the archived", () => {

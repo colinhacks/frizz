@@ -16,6 +16,9 @@ export const FORWARDED_HEADERS = [
   "x-forwarded-host",
   "x-forwarded-port",
   "x-forwarded-proto",
+  "cf-connecting-ip",
+  "x-real-ip",
+  "true-client-ip",
 ] as const
 
 type HeaderValue = string | string[] | undefined
@@ -28,6 +31,9 @@ export interface LocalRequestHeaders {
   "x-forwarded-host"?: HeaderValue
   "x-forwarded-port"?: HeaderValue
   "x-forwarded-proto"?: HeaderValue
+  "cf-connecting-ip"?: HeaderValue
+  "x-real-ip"?: HeaderValue
+  "true-client-ip"?: HeaderValue
 }
 
 export interface ParsedLocalAuthority {
@@ -110,7 +116,24 @@ export const DOCUMENT_ISOLATION_HEADERS = {
   "x-frame-options": "DENY",
   "content-security-policy": "frame-ancestors 'none'",
   "cross-origin-opener-policy": "same-origin",
+  "referrer-policy": "no-referrer",
 } as const
+
+/**
+ * Reduce a request target or redirect path to a guaranteed same-origin relative path.
+ * Rejects protocol-relative (`//host`), backslash-relative (`/\host`), absolute URLs, and ASCII controls.
+ */
+export function safeSameOriginTarget(raw: string): string {
+  if (!raw || !raw.startsWith("/") || /^[/\\]{2}/.test(raw) || /[\u0000-\u001f\u007f]/.test(raw)) return "/"
+  try {
+    const parsed = new URL(raw, "http://frizz.invalid")
+    if (parsed.origin !== "http://frizz.invalid") return "/"
+    const cleanPath = parsed.pathname.replace(/^[/\\]+/, "/")
+    return `${cleanPath}${parsed.search}${parsed.hash}` || "/"
+  } catch {
+    return "/"
+  }
+}
 
 /**
  * The policy a BUILT dashboard document is served with: frames refused as above, and scripts only from
@@ -123,7 +146,8 @@ export const DOCUMENT_ISOLATION_HEADERS = {
  * each attempt is a `securitypolicyviolation` the browser reports instead.
  *
  * Scripts and nothing else, on purpose. The built app loads one module graph from `/assets`, writes no
- * inline script but the theme bootstrap in index.html, calls no `eval` and starts no worker, so this
+ * inline script but index.html's own (the theme bootstrap, the boot watchdog and the phone's boot mark),
+ * calls no `eval` and starts no worker, so this
  * costs it nothing. Styles, images, frames and connections are left as they were: Mermaid and the
  * highlighter write inline styles, and how a browser matches a WebSocket against `'self'` has differed
  * between them. Not sent by the Vite dev server, whose own inline scripts change with every edit.
@@ -255,7 +279,9 @@ export function parseLocalHost(
   // port is either absent (the scheme default) or the proxy's own. Never this server's loopback port.
   const declared = publicAuthority(policy)
   if (declared && hostname === declared.hostname) {
-    return url.port === "" || Number(url.port) === declared.port ? declared : null
+    const defaultPort = declared.scheme === "https" ? 443 : 80
+    const portMatches = url.port === "" ? declared.port === defaultPort : Number(url.port) === declared.port
+    return portMatches ? declared : null
   }
   if (!acceptsHostname(hostname, policy) || explicitPort(url) !== expectedPort) return null
   return { hostname, port: expectedPort, authority: url.host.toLowerCase(), scheme: "http" }
@@ -324,7 +350,7 @@ export function isTrustedLocalHttpRequest(
   if (!forwardedAuthorityAllowed(headers, host, policy)) return false
   if (headers.origin === undefined) return allowMissingOrigin
   const origin = parseLocalHttpOrigin(headers.origin, expectedPort, policy)
-  return !!origin && host.hostname === origin.hostname && host.port === origin.port
+  return !!origin && host.scheme === origin.scheme && host.hostname === origin.hostname && host.port === origin.port
 }
 
 /** Return the exact origin for CORS reflection, or undefined for every non-local/prefix/port trick. */
@@ -352,7 +378,7 @@ export function isTrustedLocalWebSocketRequest(
   const host = parseLocalHost(headers.host, expectedPort, policy)
   if (!host || !forwardedAuthorityAllowed(headers, host, policy)) return false
   const origin = parseLocalHttpOrigin(headers.origin, expectedPort, policy)
-  return !!origin && host.hostname === origin.hostname && host.port === origin.port
+  return !!origin && host.scheme === origin.scheme && host.hostname === origin.hostname && host.port === origin.port
 }
 
 /** Frizz's default bind address. Nothing off this machine can reach a port bound here. */

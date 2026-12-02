@@ -26,6 +26,7 @@
     "./boot-view": "./src/boot-view.ts",
     "./provision-ahead": "./src/provision-ahead.ts",
     "./frizz-paths": "./src/frizz-paths.ts",
+    "./find-on-path": "./src/find-on-path.ts",
     "./logging": "./src/logging.ts",
     "./claude-retention": "./src/claude-retention.ts"
   },

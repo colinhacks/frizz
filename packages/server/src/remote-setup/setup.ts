@@ -56,9 +56,16 @@ export const CUSTOM_NAMES_PAUSED =
 
 /** Strip a scheme, path or trailing dot someone pastes in, so `https://x.dev/` and `x.dev` both work. */
 export function normalizeHostname(raw: string): string {
-  const trimmed = raw.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").replace(/\.$/, "")
-  if (!trimmed || !trimmed.includes(".")) {
-    throw new Error(`invalid hostname: ${raw} (expected something like colin.frizz.sh)`)
+  // eslint-disable-next-line no-control-regex
+  const safe = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim()
+  const trimmed = safe.replace(/^https?:\/\//i, "").replace(/\/.*$/, "").replace(/\.$/, "")
+  const valid =
+    trimmed.length > 0 &&
+    trimmed.length <= 253 &&
+    trimmed.includes(".") &&
+    trimmed.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+  if (!valid) {
+    throw new Error(`invalid hostname: ${safe} (expected something like colin.frizz.sh)`)
   }
   return trimmed.toLowerCase()
 }

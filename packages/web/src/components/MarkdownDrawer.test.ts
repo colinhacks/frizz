@@ -35,7 +35,7 @@ test("frontmatter renders as indentation-preserving, syntax-highlighted YAML", (
 // Through the plain `rpc` the Console refuses `openLocalFile` outright, and every click toasted
 // "needs a project on the Console".
 test("on the Console, Open asks the project whose directory holds the file", async () => {
-  const { openOutsideFrizz } = await import("./MarkdownDrawer.tsx")
+  const { openOutsideFrizz } = await import("./OpenWithButton.tsx")
   const { setFileProjects } = await import("../lib/consoleProjects.ts")
   const { store } = await import("../store.ts")
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, "location")
@@ -50,7 +50,8 @@ test("on the Console, Open asks the project whose directory holds the file", asy
   store.toast = null
   try {
     await openOutsideFrizz("/w/billing/README.md")
-    assert.deepEqual(sent, ["/_frizz/billing/rpc/openLocalFile"])
+    await openOutsideFrizz("/w/billing/README.md", { app: "/Applications/Zed.app" })
+    assert.deepEqual(sent, ["/_frizz/billing/rpc/openLocalFile", "/_frizz/billing/rpc/openLocalFile"])
     assert.equal(store.toast, null, "no failure toast")
   } finally {
     setFileProjects([])

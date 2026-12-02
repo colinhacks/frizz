@@ -86,7 +86,7 @@ const ROWS: [string, string, string, number, Partial<ThreadView>, boolean][] = [
 
 const PIN = at(10)
 const threads = ROWS.map(([project, slug, title, rested, over, pinned]) => {
-  const pin = pinned ? (surface === "console" ? { consolePinnedAt: PIN } : { pinnedAt: PIN }) : {}
+  const pin = pinned ? { pinnedAt: PIN } : {}
   return thread(surface === "console" ? threadKey(project, slug) : slug, title, rested, { ...over, ...pin })
 })
 

@@ -455,6 +455,76 @@ test("supervisor rejects a forged ready PID even when the child registered its r
   }
 })
 
+// The reload is an internal launch, which refuses to start without --port, and `frizz-dev --dev` is
+// started without one: re-execing this process's own argv exited the board on its first launcher edit.
+test("a launcher-source edit reloads the launcher with the command line its caller gave", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "frizz-dev-supervisor-reload-argv-"))
+  const stateDir = join(workspace, "state")
+  const childEntry = join(workspace, "ready-child.mjs")
+  const launcherSource = join(workspace, "src", "index.ts")
+  mkdirSync(stateDir, { recursive: true })
+  mkdirSync(join(workspace, "src"), { recursive: true })
+  writeFileSync(launcherSource, "export {}\n")
+  writeFileSync(childEntry, `
+    import {
+      projectLaunchOwnerTokenFromEnvironment,
+      projectLaunchTargetFromEnvironment,
+      registerProjectLaunchDelegate,
+    } from ${JSON.stringify(projectLaunchUrl)}
+    const target = projectLaunchTargetFromEnvironment(process.env)
+    const token = projectLaunchOwnerTokenFromEnvironment(process.env)
+    if (!target || !token) process.exit(70)
+    const lease = registerProjectLaunchDelegate(target, token)
+    process.send?.({
+      type: "frizz-ready",
+      pid: process.pid,
+      processStart: lease.processStart,
+      port: Number(process.env.FRIZZ_DEV_PORT),
+      bootId: "reload-argv",
+    })
+    const stop = () => { lease.release(); process.exit(0) }
+    process.on("SIGTERM", stop)
+    process.on("disconnect", stop)
+    setInterval(() => {}, 1000)
+  `)
+  const reloadArgv = [process.execPath, join(workspace, "src", "index.ts"), "--port", "49173", "--dev"]
+  const reexecs: Parameters<NonNullable<DevSupervisorOptions["reexec"]>>[0][] = []
+  let notify: Parameters<NonNullable<DevSupervisorOptions["watchSubscribe"]>>[1] | undefined
+  const launchTarget = { projectId: randomUUID(), projectDir: workspace, stateDir }
+  const owner = acquireProjectLaunchOwner(launchTarget, "supervisor")
+  let supervisor: DevSupervisor | undefined
+  try {
+    supervisor = await startDevSupervisor({
+      port: 49_173,
+      cwd: workspace,
+      stateDir,
+      launchTarget,
+      launchOwnerToken: owner.token,
+      watchRoots: [workspace],
+      debounceMs: 1,
+      childEntry,
+      watchSubscribe: async (_root, callback) => {
+        notify = callback
+        return { unsubscribe: async () => {} }
+      },
+      reexec: (request) => { reexecs.push(request) },
+      reloadArgv,
+      log: () => {},
+      error: () => {},
+    })
+    await supervisor.firstBoot
+    assert.ok(notify, "watch subscription is active")
+    notify(null, [{ path: launcherSource, type: "update" }])
+    const [request] = await eventually(() => (reexecs.length > 0 ? reexecs : undefined), "launcher reload")
+    assert.deepEqual(request.argv, reloadArgv)
+    assert.notDeepEqual(request.argv, process.argv)
+  } finally {
+    await supervisor?.close()
+    owner.release()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
 interface SupervisorStatus {
   pid: number
   childPid?: number

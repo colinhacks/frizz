@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ChevronRight, Loader2 } from "lucide-react"
-import type { AccountList, HelperAccount, OpencodeUsage, ProviderAuth, ProviderQuota, QuotaWindow } from "@frizz/shared"
+import { antigravityModelId, type AccountList, type HelperAccount, type OpencodeUsage, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
-import { HEALTHY_MIN, gaugeWindow } from "../lib/quotaGauge.ts"
+import { HEALTHY_MIN, gaugeWindow, windowsMetering } from "../lib/quotaGauge.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { useGlide } from "../lib/glide.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -19,10 +19,12 @@ import { ProviderMark } from "./ProviderMark.tsx"
 // same numbers the same way. Which providers it shows, and how it opens at its full height before a reading
 // lands, is lib/usage.ts.
 //
-// A block is the provider's name and plan, the account, then each window with what is left, when it resets
-// and a bar. The bar and the number turn amber when a window runs low and red when it is nearly empty, the
-// gauge's own tones (lib/quotaGauge.ts HEALTHY_MIN). OpenCode reports no limits, so its block is a bill:
-// today's cost and tokens, from OpenCode's own ledger (server: backend/opencode-usage.ts).
+// Each block leads with the harness name and its mark right after it, with the short plan name ("Ultra",
+// "Max", "Pro") tucked into a subtle pill in the upper right. Each window is one aligned tabular row —
+// label, inline micro-bar, remaining percent, reset time — so every column lines up vertically and the
+// active chat's provider carries clear visual priority over inactive providers below it. The bar and the
+// number turn amber when a window runs low and red when it is nearly empty (lib/quotaGauge.ts HEALTHY_MIN).
+// OpenCode reports no limits, so its block is a bill: today's cost and tokens (backend/opencode-usage.ts).
 //
 // Every line is one line: a label that does not fit truncates rather than wrapping, so a fresh reading
 // can only change text, never the card's height.
@@ -30,9 +32,13 @@ import { ProviderMark } from "./ProviderMark.tsx"
 /** The surface's scale: the phone's Settings rows, or the desktop panel's 11px. */
 interface Scale {
   block: string
+  inactiveBlock: string
   head: string
+  sub: string
   plan: string
   row: string
+  reset: string
+  grid: string
   gap: string
   note: string
   more: string
@@ -43,11 +49,13 @@ interface Scale {
 
 const PHONE: Scale = {
   block: "px-[14px] pb-3.5 pt-3",
-  head: "text-[15.5px] leading-[21px]",
-  // Its own line height, shorter than the name's: the head aligns on the baseline (BlockHead), and a 13px
-  // run on the name's 21px line reached a pixel past it, so the block grew when the plan arrived.
-  plan: "text-[13px] leading-[17px]",
+  inactiveBlock: "px-[14px] pb-3.5 pt-3",
+  head: "min-h-[21px] text-[15.5px] leading-[21px]",
+  sub: "text-[13px] leading-[17px]",
+  plan: "h-[20px] px-2 pb-0.5 text-[11px]",
   row: "text-[13.5px] leading-[18px]",
+  reset: "text-[12.5px] leading-[18px]",
+  grid: "grid-cols-[minmax(52px,max-content)_minmax(48px,1fr)_40px_54px] gap-x-2.5 gap-y-2.5",
   gap: "gap-2.5",
   note: "text-[12.5px] leading-[17px]",
   more: "px-[14px] py-3 text-[14px] leading-[19px]",
@@ -55,11 +63,15 @@ const PHONE: Scale = {
 }
 
 const DESKTOP: Scale = {
-  block: "px-3 pb-3 pt-2.5",
-  head: "text-[12px] leading-[17px]",
-  plan: "text-[11px] leading-[15px]",
+  block: "px-3 pb-[11px] pt-2.5",
+  inactiveBlock: "px-3 pb-2.5 pt-[9px]",
+  head: "min-h-[17px] text-[12px] leading-[17px]",
+  sub: "text-[10.5px] leading-[15px]",
+  plan: "h-[17px] px-1.5 pb-0.5 text-[10px]",
   row: "text-[11px] leading-[15px]",
-  gap: "gap-2",
+  reset: "text-[10.5px] leading-[15px]",
+  grid: "grid-cols-[minmax(44px,max-content)_minmax(40px,1fr)_34px_46px] gap-x-2 gap-y-1.5",
+  gap: "gap-1.5",
   note: "text-[11px] leading-[15px]",
   more: "px-3 py-2 text-[11px] leading-[15px]",
   reserveNote: false,
@@ -70,10 +82,12 @@ const POLL_MS = 30_000
 /** The fold's motion: the phone sheet's curve, at the length of its quicker moves. */
 const FOLD_MOTION = "duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
 
-export function UsageCard({ phone, lead, reading, rechecking }: {
+export function UsageCard({ phone, lead, activeModel, reading, rechecking }: {
   phone: boolean
   /** Drawn first: the desktop panel's own provider. */
   lead?: UsageProvider
+  /** Selected model slug on the desktop prompt box, used to scope Antigravity's pool. */
+  activeModel?: string
   /** The window the desktop gauge is reading, drawn in full foreground. */
   reading?: string
   /** A forced recheck of this provider is running. */
@@ -101,17 +115,22 @@ export function UsageCard({ phone, lead, reading, rechecking }: {
 
   const block = (p: UsageProvider) => {
     const fetching = rechecking === p
-    if (p === "opencode") return <SpendBlock key={p} usage={opencode.data} fetching={fetching} scale={scale} />
+    const inactive = lead !== undefined && p !== lead
+    if (p === "opencode") return <SpendBlock key={p} usage={opencode.data} inactive={inactive} fetching={fetching} scale={scale} />
     const signedIn: ProviderAuth | undefined = p === "antigravity" ? undefined : auth.data?.[p]
     return (
       <LimitsBlock
         key={p}
         provider={p}
+        phone={phone}
         quota={p === "antigravity" ? antigravity.data : quota.data?.[p]}
         checkedAt={p === "antigravity" ? antigravity.dataUpdatedAt : quota.dataUpdatedAt}
         signedIn={signedIn}
         email={p === "antigravity" ? undefined : auth.data?.emails?.[p]}
+        inactive={inactive}
+        activeModel={p === lead ? activeModel : undefined}
         reading={p === lead ? reading : undefined}
+        highlightReading={lead !== undefined}
         fetching={fetching}
         scale={scale}
       />
@@ -156,52 +175,81 @@ export function UsageCard({ phone, lead, reading, rechecking }: {
   )
 }
 
-function BlockHead({ provider, plan, fetching, scale }: { provider: UsageProvider; plan?: string; fetching: boolean; scale: Scale }) {
+function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale }: {
+  provider: UsageProvider
+  plan?: string
+  subtitle?: string
+  email?: string
+  inactive: boolean
+  fetching: boolean
+  scale: Scale
+}) {
   return (
-    <div className={`flex items-baseline gap-1.5 ${scale.head}`}>
-      {/* ON THE NAME'S CAP BAND, at either scale (2026-12-01). The marks keep their sidebar sizes, whose ink
-          is about a cap tall beside a 15.5px name, but centering their BOX on the line left Claude's asterisk
-          0.96px low on the phone: its `translate-y-px` is the sidebar's nudge for an 11px title. Here the
-          box's bottom sits on the baseline and lifts by half its own height less half a cap, which the
-          browser resolves per font and size, so no nudge applies. */}
-      <span className="flex shrink-0 self-baseline translate-y-[calc(50%_-_0.5cap)] [&>span]:translate-y-0">
-        <ProviderMark backend={provider} />
+    <div className={`flex items-center justify-between gap-2 ${scale.head}`} title={email}>
+      <span className="inline-flex min-w-0 items-baseline gap-[5px]">
+        <span className={`truncate font-medium ${inactive ? "text-fg/65" : "text-fg"}`}>{USAGE_LABEL[provider]}</span>
+        {/* ON THE NAME'S CAP BAND, at either scale (2026-12-01). The mark sits right after the harness
+            name so every provider aligns on one left axis; the box's bottom sits on the baseline and
+            lifts by half its own height less half a cap, resolved per font and size. */}
+        <span className={`flex shrink-0 self-baseline translate-y-[calc(50%_-_0.5cap)] [&>span]:translate-y-0 ${inactive ? "opacity-65" : ""}`}>
+          <ProviderMark backend={provider} />
+        </span>
+        {subtitle && <span className={`min-w-0 truncate text-muted ${scale.sub}`}>· {subtitle}</span>}
+        {fetching && <Loader2 size={11} className="shrink-0 self-center animate-spin text-muted" aria-label="Rechecking" />}
       </span>
-      <span className="font-medium text-fg">{USAGE_LABEL[provider]}</span>
-      {plan && <span className={`min-w-0 truncate text-muted ${scale.plan}`}>· {plan}</span>}
-      {fetching && <Loader2 size={11} className="shrink-0 animate-spin text-muted" aria-label="Rechecking" />}
+      {plan && (
+        <span
+          data-quota-plan=""
+          className={`inline-flex shrink-0 items-center rounded-full border font-medium leading-none ${scale.plan} ${
+            inactive
+              ? "border-fg/[0.07] bg-fg/[0.04] text-muted"
+              : "border-fg/[0.09] bg-fg/[0.08] text-fg/80"
+          }`}
+        >
+          {plan}
+        </span>
+      )}
     </div>
   )
 }
 
-function LimitsBlock({ provider, quota, checkedAt, signedIn, email, reading, fetching, scale }: {
+function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inactive, activeModel, reading, highlightReading, fetching, scale }: {
   provider: UsageProvider
+  phone: boolean
   quota: ProviderQuota | undefined
   /** When this reading was read: now for a fresh one, the kept one's own time for a reading the device kept. */
   checkedAt: number
   signedIn: ProviderAuth | undefined
   email: string | undefined
+  inactive: boolean
+  activeModel: string | undefined
   reading: string | undefined
+  /** Desktop mode: only the single active gauge window takes full foreground. Phone highlights all equally. */
+  highlightReading: boolean
   fetching: boolean
   scale: Scale
 }) {
   // A signed-out account has no plan: the reading the plan came from is the last account's.
-  const plan = quota?.planType && signedIn !== "signed-out" ? `${cap(quota.planType)} plan` : undefined
+  const plan = quota?.planType && signedIn !== "signed-out" ? shortPlan(quota.planType) : undefined
+  const scoped = quota?.status === "ok" && quota.windows.length > 0
+    ? visibleWindows(provider, quota.windows, { phone, active: !inactive, activeModel })
+    : undefined
   let body
   if (signedIn === "signed-out") body = <p className={`m-0 text-muted ${scale.note}`}>Signed out</p>
   else if (!quota) body = <Placeholder rows={2} note={scale.reserveNote} scale={scale} />
-  else if (quota.status !== "ok" || quota.windows.length === 0) body = <p className={`m-0 truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail ?? "No reading yet"}</p>
+  else if (!scoped || scoped.windows.length === 0) body = <p className={`m-0 truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail ?? "No reading yet"}</p>
   else {
     body = (
-      <ul className={`m-0 flex list-none flex-col p-0 ${scale.gap}`}>
-        {quota.windows.map((w, i) => {
-          // A provider with several windows per family of models (Antigravity on a paid plan) names the
-          // family once, above its rows, and each row is then its span.
-          const heads = w.group !== undefined && w.group !== quota.windows[i - 1]?.group
+      <ul className={`m-0 grid list-none p-0 ${scale.grid}`}>
+        {scoped.windows.map((w, i) => {
+          // Phone Settings shows every Antigravity pool; the desktop popover scopes to one pool so no group
+          // subheading interrupts the tabular columns.
+          const heads = w.group !== undefined && w.group !== scoped.windows[i - 1]?.group
+          const current = highlightReading ? (!inactive && w.key === reading) : true
           return (
             <Fragment key={w.key}>
-              {heads && <li data-quota-group={w.group} className={`petite-caps -mb-1 font-medium text-muted ${scale.row}`}>{w.group}</li>}
-              <WindowRow window={w} account={`${provider}:${email ?? ""}`} current={reading === undefined || w.key === reading} scale={scale} />
+              {heads && <li data-quota-group={w.group} className={`col-span-4 petite-caps -mb-1 font-medium text-muted ${scale.row}`}>{w.group}</li>}
+              <WindowRow window={w} account={`${provider}:${email ?? ""}`} current={current} emphasized={highlightReading && current} inactive={inactive} scale={scale} />
             </Fragment>
           )
         })}
@@ -213,17 +261,17 @@ function LimitsBlock({ provider, quota, checkedAt, signedIn, email, reading, fet
             also tells a kept reading from hours ago from a fresh one, and Settings never moves. The desktop
             panel draws the note alone: a hover panel growing by a line is not the page moving. */}
         {quota.detail
-          ? <li data-quota-detail="" className={`truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail}</li>
+          ? <li data-quota-detail="" className={`col-span-4 truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail}</li>
           : scale.reserveNote && <CheckedLine at={checkedAt} scale={scale} />}
       </ul>
     )
   }
   return (
-    <div data-usage-provider={provider} className={scale.block}>
-      <BlockHead provider={provider} plan={plan} fetching={fetching} scale={scale} />
-      {/* Which account, an auth fact read while reading the numbers. Selectable, so a long address stays
-          copyable past the truncation. */}
-      {email && signedIn !== "signed-out" && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
+    <div data-usage-provider={provider} data-usage-active={inactive ? undefined : ""} className={inactive ? scale.inactiveBlock : scale.block}>
+      <BlockHead provider={provider} plan={plan} subtitle={scoped?.subtitle} email={signedIn !== "signed-out" ? email : undefined} inactive={inactive} fetching={fetching} scale={scale} />
+      {/* Phone Settings has no hover tooltip, so the signed-in account stays visible there; desktop carries
+          it on the header's title to keep the hover popover scannable. */}
+      {phone && email && signedIn !== "signed-out" && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
       <div className="mt-2">{body}</div>
       {signedIn !== "signed-out" && quota?.status === "ok" && quota.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
         <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined)} scale={scale} />
@@ -257,7 +305,7 @@ function AccountsBlock({ list, window, scale }: { list: AccountList; window: Quo
         <span className="petite-caps">Accounts</span>
         <span>{window.label}</span>
       </div>
-      <ul className={`m-0 flex list-none flex-col p-0 ${scale.gap === "gap-2" ? "gap-1" : "gap-1.5"}`}>
+      <ul className={`m-0 flex list-none flex-col p-0 ${scale.gap === "gap-1.5" ? "gap-1" : "gap-1.5"}`}>
         {list.accounts.map((account) => {
           const active = account.id === list.active
           // Only the window named in the heading: an account that does not report it shows a dash, never
@@ -275,7 +323,7 @@ function AccountsBlock({ list, window, scale }: { list: AccountList; window: Quo
               </span>
               <span className="shrink-0 tabular-nums">
                 {account.state === "ok"
-                  ? left !== undefined ? <span className={tone}>{left}% left</span> : <span className="text-muted" title={`No ${window.label} reading for this account`}>—</span>
+                  ? left !== undefined ? <span className={tone}>{left}%</span> : <span className="text-muted" title={`No ${window.label} reading for this account`}>—</span>
                   : <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state]}</span>}
               </span>
             </li>
@@ -286,11 +334,13 @@ function AccountsBlock({ list, window, scale }: { list: AccountList; window: Quo
   )
 }
 
-function WindowRow({ window: w, account, current, scale }: {
+function WindowRow({ window: w, account, current, emphasized, inactive, scale }: {
   window: QuotaWindow
   /** Whose reading this is: a row that changes account shows the new one's number at once (lib/glide.ts). */
   account: string
   current: boolean
+  emphasized: boolean
+  inactive: boolean
   scale: Scale
 }) {
   const left = clampPct(100 - w.usedPercent)
@@ -302,15 +352,9 @@ function WindowRow({ window: w, account, current, scale }: {
   const reset = resetText(w)
   const tone = shownPct <= 8 ? "danger" : shownPct <= HEALTHY_MIN ? "accent" : undefined
   return (
-    <li data-quota-window-row={w.key} className={scale.row}>
-      <span className="flex items-baseline justify-between gap-3">
-        <span className={`min-w-0 truncate ${current ? "text-fg" : "text-muted"}`}>{w.label}</span>
-        <span className="shrink-0 tabular-nums text-muted">
-          <span className={`transition-colors duration-200 motion-reduce:transition-none ${tone === "danger" ? "text-danger" : tone === "accent" ? "text-accent" : "text-fg/80"}`}>{shownPct}% left</span>
-          {reset && <> · resets {reset}</>}
-        </span>
-      </span>
-      <span className="relative mt-1 block h-1 overflow-hidden rounded-full bg-border" aria-hidden>
+    <li data-quota-window-row={w.key} className={`col-span-4 grid grid-cols-subgrid items-center ${scale.row}`}>
+      <span className={`max-w-[96px] truncate ${current ? (emphasized ? "font-medium text-fg" : "text-fg") : "text-muted"}`}>{w.label}</span>
+      <span className="relative block h-1 overflow-hidden rounded-full bg-border" aria-hidden>
         {/* THE TRAIL: what the drop spent stays in a faint fill for a moment while the bar glides down, then
             drains after it, so how much went still reads once the number has settled. It follows the reading
             itself, not the glide, on a CSS delay, so under a rising bar it trails behind out of sight. Keyed
@@ -322,31 +366,49 @@ function WindowRow({ window: w, account, current, scale }: {
           style={{ width: `${left}%` }}
         />
         <span
-          className={`relative block h-full rounded-full transition-colors duration-200 motion-reduce:transition-none ${tone === "danger" ? "bg-danger" : tone === "accent" ? "bg-accent" : "bg-fg/70"}`}
+          className={`relative block h-full rounded-full transition-colors duration-200 motion-reduce:transition-none ${
+            tone === "danger" ? "bg-danger" : tone === "accent" ? "bg-accent" : inactive ? "bg-fg/35" : "bg-fg/75"
+          }`}
           style={{ width: `${shown}%` }}
         />
+      </span>
+      <span
+        className={`text-right tabular-nums transition-colors duration-200 motion-reduce:transition-none ${
+          tone === "danger"
+            ? "font-medium text-danger"
+            : tone === "accent"
+              ? "font-medium text-accent"
+              : inactive
+                ? "text-muted"
+                : "font-medium text-fg/85"
+        }`}
+      >
+        {shownPct}%
+      </span>
+      <span className={`truncate text-right tabular-nums text-muted ${scale.reset}`} title={reset ? `Resets ${reset}` : undefined}>
+        {reset ?? <span className="opacity-45" aria-hidden>—</span>}
       </span>
     </li>
   )
 }
 
-function SpendBlock({ usage, fetching, scale }: { usage: OpencodeUsage | undefined; fetching: boolean; scale: Scale }) {
+function SpendBlock({ usage, inactive, fetching, scale }: { usage: OpencodeUsage | undefined; inactive: boolean; fetching: boolean; scale: Scale }) {
   let body
   if (!usage) body = <Placeholder rows={1} bar={false} scale={scale} />
   else if (usage.status !== "ok") body = <p className={`m-0 truncate text-muted ${scale.note}`} title={usage.detail}>{usage.detail ?? "No reading yet"}</p>
   else {
     body = (
       <div data-usage-spend="" className={`flex items-baseline justify-between gap-3 ${scale.row}`}>
-        <span className="text-fg">Today</span>
+        <span className={inactive ? "text-muted" : "text-fg"}>Today</span>
         <span className="shrink-0 tabular-nums text-muted">
-          <span className="text-fg/80">{dollars(usage.cost ?? 0)}</span> · {tokens(usage.tokens ?? 0)} tokens
+          <span className={inactive ? "text-muted" : "font-medium text-fg/85"}>{dollars(usage.cost ?? 0)}</span> · {tokens(usage.tokens ?? 0)} tokens
         </span>
       </div>
     )
   }
   return (
-    <div data-usage-provider="opencode" className={scale.block}>
-      <BlockHead provider="opencode" fetching={fetching} scale={scale} />
+    <div data-usage-provider="opencode" data-usage-active={inactive ? undefined : ""} className={inactive ? scale.inactiveBlock : scale.block}>
+      <BlockHead provider="opencode" inactive={inactive} fetching={fetching} scale={scale} />
       <div className="mt-2">{body}</div>
     </div>
   )
@@ -360,7 +422,7 @@ function CheckedLine({ at, scale }: { at: number; scale: Scale }) {
   const opened = useRef(age)
   const fades = age !== opened.current
   return (
-    <li data-quota-detail="checked" className={`truncate text-muted ${scale.note}`}>
+    <li data-quota-detail="checked" className={`col-span-4 truncate text-muted ${scale.note}`}>
       Checked <span key={age} className={fades ? "animate-[overlay-in_200ms_ease-out] motion-reduce:animate-none" : undefined}>{age}</span>
     </li>
   )
@@ -368,20 +430,92 @@ function CheckedLine({ at, scale }: { at: number; scale: Scale }) {
 
 /** The shape of a reading before the first one lands: the same rows, in the border's gray. */
 function Placeholder({ rows, bar = true, note = false, scale }: { rows: number; bar?: boolean; note?: boolean; scale: Scale }) {
+  if (!bar) {
+    return (
+      <div data-usage-placeholder="" aria-label="Loading usage" role="status" className={`flex flex-col ${scale.gap}`}>
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className={`flex items-baseline justify-between gap-3 ${scale.row}`} aria-hidden>
+            <span className="rounded bg-border text-transparent">Today</span>
+            <span className="rounded bg-border text-transparent">$0.00 · 000k tokens</span>
+          </div>
+        ))}
+        {note && <div aria-hidden className={scale.note}>{"\u00a0"}</div>}
+      </div>
+    )
+  }
   return (
-    <div data-usage-placeholder="" aria-label="Loading usage" role="status" className={`flex flex-col ${scale.gap}`}>
+    <div data-usage-placeholder="" aria-label="Loading usage" role="status" className={`grid ${scale.grid}`}>
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className={scale.row} aria-hidden>
-          <span className="flex items-baseline justify-between gap-3">
-            <span className="rounded bg-border text-transparent">Weekly</span>
-            <span className="rounded bg-border text-transparent">00% left · resets 0:00pm</span>
-          </span>
-          {bar && <span className="mt-1 block h-1 rounded-full bg-border" />}
+        <div key={i} className={`col-span-4 grid grid-cols-subgrid items-center ${scale.row}`} aria-hidden>
+          <span className="rounded bg-border text-transparent">Weekly</span>
+          <span className="block h-1 rounded-full bg-border" />
+          <span className="rounded bg-border text-right text-transparent">00%</span>
+          <span className={`rounded bg-border text-right text-transparent ${scale.reset}`}>0:00pm</span>
         </div>
       ))}
-      {note && <div aria-hidden className={scale.note}>{"\u00a0"}</div>}
+      {note && <div aria-hidden className={`col-span-4 ${scale.note}`}>{"\u00a0"}</div>}
     </div>
   )
+}
+
+/** Compact plan label for the header pill: "Google AI Ultra" → "Ultra", "max" → "Max". */
+export function shortPlan(planType: string | undefined): string | undefined {
+  if (!planType) return undefined
+  const trimmed = planType
+    .trim()
+    .replace(/^(?:google\s+ai|antigravity)\s+/i, "")
+    .replace(/\s+(?:quota|plan)$/i, "")
+    .trim()
+  return trimmed ? cap(trimmed) : undefined
+}
+
+/** Relabels Google's shared third-party pool ("Claude and GPT") so it never reads as merged Claude + Codex blocks. */
+export function displayGroupName(group: string | undefined): string | undefined {
+  if (!group) return undefined
+  if (/\bclaude\b/i.test(group) && /\bgpt\b/i.test(group)) return "Third-party"
+  return group
+}
+
+/**
+ * The windows a provider block draws, plus an optional quiet subtitle for a non-default Antigravity pool.
+ * Desktop scopes Antigravity to the active model's pool (or the account's default pool when inactive) so
+ * Google's shared third-party bucket does not collide with the separate Claude and Codex blocks below it.
+ * Phone Settings has no active chat model and lists every Antigravity pool, with the third-party label cleaned up.
+ */
+export function visibleWindows(
+  provider: UsageProvider,
+  windows: readonly QuotaWindow[],
+  opts: { phone: boolean; active: boolean; activeModel?: string },
+): { windows: QuotaWindow[]; subtitle?: string } {
+  if (provider !== "antigravity") return { windows: [...windows] }
+  if (opts.phone) {
+    return {
+      windows: windows.map((w) => ({
+        ...w,
+        ...(w.group !== undefined ? { group: displayGroupName(w.group) } : { label: displayGroupName(w.label) ?? w.label }),
+      })),
+    }
+  }
+  const modelId = opts.active ? (antigravityModelId(opts.activeModel) ?? "") : ""
+  let picked = windowsMetering(windows, modelId)
+  const firstGroup = picked[0]?.group
+  if (firstGroup !== undefined && picked.some((w) => w.group !== firstGroup)) {
+    picked = picked.filter((w) => w.group === firstGroup)
+  } else if (firstGroup === undefined && picked.length > 1) {
+    picked = [picked[0]!]
+  }
+  const rawPool = picked[0]?.group ?? (picked.length === 1 ? picked[0]?.label : undefined)
+  const pretty = displayGroupName(rawPool)
+  const subtitle = pretty && !/^gemini$/i.test(pretty)
+    ? pretty.replace(/^Gemini\s+\d+(?:\.\d+)?\s+/i, "")
+    : undefined
+  return {
+    subtitle,
+    windows: picked.map(({ group, ...w }) => ({
+      ...w,
+      label: group === undefined && w.span ? cap(w.span) : w.label,
+    })),
+  }
 }
 
 function clampPct(n: number): number {

@@ -206,7 +206,17 @@ function liveKey(i: AwaitingItem): string {
     return ref ? githubStatusKey(ref) : i.value
   }
   if (i.kind === "run") return runFenceKey(i.value) ?? i.value
+  if (i.kind === "thread") return threadFenceKey(i.value)
   return i.value
+}
+
+/** A `threads:` entry as the live set spells it: the bare slug. A worker steers a thread on another board
+ *  by its link (`/project/<project>/thread/<slug>`) or as `<project>/<slug>`, and names it in the fence
+ *  however it addressed it, so every one of those spellings answers to the slug (2026-12-01). */
+export function threadFenceKey(value: string): string {
+  const v = value.trim().replace(/[?#].*$/, "").replace(/\/+$/, "")
+  const cut = v.lastIndexOf("/")
+  return cut < 0 ? v : v.slice(cut + 1)
 }
 
 /** A `runs:` entry as the run live set spells it (runWatchLiveKeys): a run by id or URL as its canonical
@@ -307,6 +317,88 @@ export function needsInputParkHolds(hints: readonly AwaitingHint[], live: LiveAc
   if (!parkIsHonoured(park, live)) return false
   const expiresAt = parkExpiresAt(park, fenceAtMs)
   return expiresAt !== null && nowMs < expiresAt
+}
+
+/** SOURCE 12's cap on CORRECTIVE bumps (scheduler evalParkIntegrity): three corrected rests in a row, and
+ *  the next one is not corrected. Here rather than in the scheduler since 2026-12-01, because the board
+ *  reads it too: a refused quiet park stays out of the queue only while a correction is still owed
+ *  (refusedParkInCorrection). The count comes back for an honoured park, a ```question fence that
+ *  registers, and a message the human types (scheduler evalParkBumpRelease). */
+export const PARK_BUMP_MAX = 3
+
+/**
+ * Is this thread's corrective allowance spent, as far as a correction for `restedAt` is concerned?
+ *
+ * ONE REST SPENDS ONE BUMP (2026-10-13). Every counted correction anchors its count on the REST it
+ * corrects (storage countParkBump is a no-op for an anchor it has already counted), so a rest with two
+ * things wrong costs what a rest with one does. Until then each correction counted for itself: a broken
+ * ```question fence beside an ```awaiting fence naming a dead shell drew SOURCE 14's correction and
+ * SOURCE 12's, spent two of the three bumps, and a second such rest silenced the thread.
+ *
+ * The rest that took the LAST bump is therefore not spent for its own second correction: the count says
+ * three rests were corrected, and this is still the third. A rest draws at most one correction per cause
+ * (the delivery id), so that is bounded by the handful of causes there are.
+ */
+export function parkCapSpent(row: { park_bumps?: number | null; park_bump_anchor?: string | null }, restedAt: string): boolean {
+  return (row.park_bumps ?? 0) >= PARK_BUMP_MAX && row.park_bump_anchor !== restedAt
+}
+
+/** How long the board keeps a refused quiet park out of the queue while Frizz corrects the worker
+ *  (refusedParkInCorrection). The scheduler ticks every 10s and waits up to 60s for a finished shell's or
+ *  sub-agent's own completion notice before it says so itself (OWN_COMPLETION_NOTICE_GRACE_MS), and a
+ *  delivered correction starts a turn within seconds, which takes the thread off the at-rest rules
+ *  altogether. A rest still sitting there after this long was not corrected, and goes to the human. */
+export const PARK_CORRECTION_HOLD_MS = 3 * 60_000
+
+/**
+ * A REFUSED QUIET PARK IS A CORRECTION FOR THE WORKER, NOT NEWS FOR THE HUMAN (2026-12-01).
+ *
+ * The worker said `status: working` or `status: watching`: this rest is not for the human. Frizz could
+ * not honour the park (a name it cannot see, no `for:`, a `for:` that ran out, PRs that wait on this
+ * side), and the scheduler is already telling the worker so (SOURCE 12) or waking it to re-check. Until
+ * 2026-12-01 the board queued the thread the moment the park failed, so the human got a card with nothing
+ * on it while Frizz and the worker sorted out a fence between themselves (reported from the Reylo board:
+ * a worker named the Copywriter thread it had steered under `threads:`, was refused, and the human asked
+ * "This is not actionable for a human").
+ *
+ * The thread is held out while a correction is still owed — the rest has not spent the corrective cap
+ * (parkCapSpent) — and for PARK_CORRECTION_HOLD_MS after the park stopped holding. A worker that keeps
+ * writing a park Frizz cannot honour spends the cap, and the next rest queues; a rest nothing corrects
+ * queues once the window is out. So the worker's word cannot hide a thread nothing will wake, which is
+ * the rule the quiet park was built on (needsInputParkHolds).
+ *
+ * `finished` is the fold's retired shells and sub-agents: a park whose named work finished under it
+ * stopped holding when that work ended, not when the worker rested, and the runtime's own completion
+ * notice is about to wake the worker.
+ */
+export function refusedParkInCorrection(input: {
+  hints: readonly AwaitingHint[]
+  live: LiveActivity
+  row: { park_bumps?: number | null; park_bump_anchor?: string | null }
+  restedAt: string | undefined
+  nowMs: number
+  finished?: readonly { id?: string; taskId?: string; label?: string; finishedAt?: string }[]
+}): boolean {
+  if (awaitingNeedsInput(input.hints) !== false || !input.restedAt) return false
+  const restMs = Date.parse(input.restedAt)
+  if (!Number.isFinite(restMs)) return false
+  const park = readAwaitingPark(input.hints)
+  if (parkOnHuman(park)) return false
+  const honoured = parkIsHonoured(park, input.live)
+  const expiresAt = parkExpiresAt(park, restMs)
+  const expired = expiresAt !== null && input.nowMs >= expiresAt
+  if (honoured && !expired) return false
+  let refusedAt = honoured && expiresAt !== null ? expiresAt : restMs
+  if (!honoured) {
+    const named = new Set(park.items.map((i) => i.value))
+    for (const done of input.finished ?? []) {
+      const at = Date.parse(done.finishedAt ?? "")
+      if (Number.isFinite(at) && at > refusedAt && [done.id, done.taskId, done.label].some((h) => h && named.has(h))) refusedAt = at
+    }
+  }
+  if (input.nowMs - refusedAt >= PARK_CORRECTION_HOLD_MS) return false
+  // An expiry is not a correction: the scheduler wakes the worker to re-check whatever the count says.
+  return (honoured && expired) || !parkCapSpent(input.row, input.restedAt)
 }
 
 /** The ceiling this park's `for:` may reach, which depends on WHAT IT NAMES.

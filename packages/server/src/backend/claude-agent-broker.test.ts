@@ -424,6 +424,32 @@ test("a delivery to a socket nothing listens on rejects when the client gives up
   client.close()
 })
 
+// A stopping server releases each session's client instead of destroying its socket: the broker stops
+// writing at the FIN and queues the rest for the next server, and what it had already written is still
+// read. A `result` among it then retires the turn's cards here rather than being lost with the socket.
+test("a released client hands over every event the broker had already sent, and answers no request", { timeout: 15_000 }, async () => {
+  const socketPath = shortSocket()
+  const count = 5_000
+  const server = net.createServer((sock) => {
+    sock.write(`${JSON.stringify({ t: "hello", sessionId: "released" })}\n`)
+    for (let i = 0; i < count; i++) sock.write(`${JSON.stringify({ t: "event", event: { kind: "status", i } })}\n`)
+    sock.write(`${JSON.stringify({ t: "permission-request", requestId: "late", request: {} })}\n`)
+    sock.write(`${JSON.stringify({ t: "permission-withdrawn", requestId: "earlier" })}\n`)
+  })
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve))
+  try {
+    const c = clientWith(socketPath)
+    await c.waitEvent(() => true)
+    await c.client.release(5_000)
+    assert.equal(c.client.isClosed(), true)
+    assert.deepEqual(c.cap.events.map((e) => (e as unknown as { i: number }).i), Array.from({ length: count }, (_, i) => i))
+    assert.deepEqual(c.cap.perms, [], "a request read on the way out is left for the next server")
+    assert.deepEqual(c.cap.withdrawn, ["earlier"])
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
 // Two daemons for ONE session bind ONE socket path; the second unlinks the first's file and binds its
 // own. Closing a unix-socket server makes libuv unlink its PATH, by name — so before the fix the first
 // daemon's teardown deleted the SECOND's socket file, and the survivor ran on, recorded and unreachable

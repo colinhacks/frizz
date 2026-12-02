@@ -14,20 +14,15 @@ import { showToast, type ToastAction } from "../store.ts"
 // The unpin is the CLIENT's second write after the completion, not part of it: the server's verb stays
 // one meaning for every caller.
 
-// Pinned on either shelf, the project board's or the Console's.
-export function isPinned(thread: Pick<ThreadView, "pinnedAt" | "consolePinnedAt">): boolean {
-  return typeof thread.pinnedAt === "string" || typeof thread.consolePinnedAt === "string"
+export function isPinned(thread: Pick<ThreadView, "pinnedAt">): boolean {
+  return typeof thread.pinnedAt === "string"
 }
 
-type PinnedThread = Pick<ThreadView, "id" | "sessionId" | "pinnedAt" | "consolePinnedAt">
+type PinnedThread = Pick<ThreadView, "id" | "sessionId" | "pinnedAt">
 
-// Lift the pin from every shelf the thread was on, so "unpin" means off the pinned list everywhere. The
-// row leaves the shelf on the click (lib/optimisticPin), and the toast waits for the server.
+// Lift the pin. The row leaves the shelf on the click (lib/optimisticPin), and the toast waits for the server.
 async function unpin(thread: PinnedThread): Promise<void> {
-  await Promise.all([
-    typeof thread.pinnedAt === "string" ? setPinned(thread, "board", false) : undefined,
-    typeof thread.consolePinnedAt === "string" ? setPinned(thread, "console", false) : undefined,
-  ])
+  if (typeof thread.pinnedAt === "string") await setPinned(thread, false)
 }
 
 // The completion toast's "Unpin" action, offered when the completion kept the pin without asking.

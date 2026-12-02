@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { questionAnswerMessage, questionsCancelledWakeMessage, wakeDeliveryToken } from "@frizz/shared"
-import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "./messagePresentation.ts"
+import { isHumanInteraction, isHumanTurn, lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "./messagePresentation.ts"
 
 test("messagePresentationText prefers a validated display projection without changing full text", () => {
   const message = { text: "compact\n\n<!-- boundary -->\n\nlarge machine tail", displayText: "compact" }
@@ -84,4 +84,28 @@ test("lastHumanTurnIndex: every other user record frizz or a child wrote is skip
   // Nothing the human wrote yet → the whole loaded window, so the card never opens mid-conversation.
   assert.equal(lastHumanTurnIndex([reply, goal, report, instruction]), 0)
   assert.equal(lastHumanTurnIndex([]), 0)
+})
+
+test("Snooze and Mark as done count as human interactions once activity follows, and stay quiet at the tail", () => {
+  const snoozed = { role: "assistant" as const, kind: "event" as const, boundary: "human" as const, text: "Snoozed" }
+  const done = { role: "assistant" as const, kind: "event" as const, boundary: "human" as const, text: "Marked as done" }
+  const wake = delivered("CI passed")
+
+  assert.equal(isHumanInteraction(snoozed), true)
+  assert.equal(isHumanTurn(snoozed), true)
+  assert.equal(isHumanTurn(done), true)
+  // Never a retryable text ask.
+  assert.equal(lastAskIndex([ask, reply, snoozed]), 0)
+  assert.equal(lastAskIndex([ask, reply, done]), 0)
+  // Activity after Snooze / Mark as done: the interaction is the new stretch's boundary.
+  assert.equal(lastHumanTurnIndex([ask, reply, snoozed, wake, reply]), 2)
+  assert.equal(lastHumanTurnIndex([ask, reply, done, wake, reply]), 2)
+  // Trailing Snooze / Mark as done with nothing after it yet: keeps the stretch before it in view
+  // (e.g. a timed snooze expiring with no new activity, or reopening a Done thread to re-read it).
+  assert.equal(lastHumanTurnIndex([ask, reply, snoozed]), 0)
+  assert.equal(lastHumanTurnIndex([ask, reply, done]), 0)
+  // A queued send after it hasn't landed yet, so it still holds the prior stretch.
+  assert.equal(lastHumanTurnIndex([ask, reply, snoozed, { role: "user" as const, text: "next", queued: true }]), 0)
+  // A real human message after it wins immediately.
+  assert.equal(lastHumanTurnIndex([ask, reply, snoozed, { role: "user" as const, text: "next" }]), 3)
 })

@@ -17,8 +17,10 @@ import test from "node:test"
 //   · A Console over projects that have never run a thread is the centred first-task box, as a new project's
 //     board is (maintainer 2026-11-10), with the Console's house over it and the chip inside it. The first task sent from it
 //     goes to the project the chip names, and the Console becomes the sidebar and the pane, a reload included.
-//   · With only the built-in Home project remaining, the grid hides the All projects tile (since Home is
-//     the only project) and refuses deleting Home.
+//   · A board reaches the Console from its rail's first square, or, with the rail off, from the first row of
+//     the project crumb's menu (ProjectRail.tsx RailAllProjects, ProjectCrumb.tsx).
+//   · With only the built-in Home project remaining, the grid, the rail and the crumb's menu all drop All
+//     projects (since Home is the only project, lib/allProjects.ts), and deleting Home is refused.
 //
 // Real server, one project with no threads, and the scripted stand-in for `claude` (it holds no login, so it
 // raises no keychain dialog). The test adds a second project, sends one scripted task to it, takes the
@@ -157,6 +159,11 @@ test("no switcher: the grid links to the Console once there are two projects, an
     await page.goto(`${baseUrl}/project/${launching.slug}`, { waitUntil: "domcontentloaded" })
     const boardHouse = '[data-status-row] a[aria-label="Projects"]'
     await page.waitForSelector(boardHouse)
+    // With the rail off, the project crumb's menu is the board's other way to the Console: its first row.
+    await page.click("[data-project-crumb]")
+    await page.waitForSelector("[data-project-crumb-menu] [data-project-crumb-console]")
+    assert.equal(await page.$eval("[data-project-crumb-console]", (a) => a.getAttribute("href")), "/console")
+    await page.keyboard.press("Escape")
     await page.click(boardHouse)
     await onGrid(page)
     assert.equal(await at(page), "/")
@@ -194,6 +201,15 @@ test("no switcher: the grid links to the Console once there are two projects, an
       await onGrid(page)
       await page.waitForSelector(`[data-home-tile="${home.slug}"]`)
       assert.equal(await page.$("[data-home-console]"), null, "one project: the Console would be its board again")
+      // Nor do the crumb's menu and the rail offer it.
+      await page.goto(`${baseUrl}/project/${home.slug}`, { waitUntil: "networkidle2" })
+      await page.click("[data-project-crumb]")
+      await page.waitForSelector(`[data-project-crumb-option="${home.slug}"]`)
+      assert.equal(await page.$("[data-project-crumb-console]"), null, "one project: no All projects row")
+      await api.mutate("settingsSet", { ...settings, projectRail: true })
+      await page.reload({ waitUntil: "networkidle2" })
+      await page.waitForSelector(`[data-project-rail] a[href="/project/${home.slug}"]`, { visible: true })
+      assert.equal(await page.$("[data-rail-console]"), null, "one project: no All projects square")
     } finally {
       await api.mutate("projectAdd", { path: launching.path })
     }
@@ -222,6 +238,13 @@ test("the rail stays out of the grid, and its house lands on a plain /", { skip:
     await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-rail-home]")
     assert.equal(await page.$eval("[data-rail-home]", (a) => a.getAttribute("aria-current")), null, "the house is not the Console")
+    // The Console's own square leads the band (ProjectRail.tsx RailAllProjects): launching + Home are two.
+    await page.waitForSelector("[data-rail-console]")
+    assert.deepEqual(
+      await page.$eval("[data-rail-console]", (a) => [a.getAttribute("href"), a.getAttribute("aria-current")]),
+      ["/console", "page"],
+      "All projects is the rail's current square on the Console",
+    )
     assert.equal(await page.$("[data-rail-home] [aria-label$='in the queue']"), null, "the house wears no queue count")
     await page.click("[data-rail-home]")
     await onGrid(page)

@@ -435,7 +435,8 @@ export function RestartActionButton({
     <button
       type="button"
       aria-describedby="update-restart-popover"
-      aria-label={checks ? "Check for updates" : current ? (rejected ? UPDATE_UNDONE : "Frizz is up to date") : update ? "Update Frizz" : "Restart Frizz"}
+      // An undone update keeps its name even where a click checks again: the rollback is the news.
+      aria-label={current && rejected ? UPDATE_UNDONE : checks ? "Check for updates" : current ? "Frizz is up to date" : update ? "Update Frizz" : "Restart Frizz"}
       disabled={busy}
       aria-busy={busy || checking || undefined}
       // aria-disabled, not the native attribute, for the same reason as AiRenameButton: the popover
