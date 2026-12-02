@@ -9,6 +9,9 @@ import test from "node:test"
 //   · Finished's "Mark all done" empties Finished: every one of its threads leaves the Queue and is in the
 //     Working tab's Done list. Undo in its toast puts them all back.
 //   · The picked segment survives a reload.
+//   · An empty segment never stays picked while another has rows (lib/phoneLists settledView): Finished,
+//     emptied by "Mark all done", gives way to Needs you once its rows have folded; a reload on an emptied
+//     pick lands on Needs you; and a segment tapped while already empty stays until the reader leaves.
 //
 // An isolated adhoc-stack with enough of each kind. Never point at a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo>   (its json line names `home` and `launcher`)
@@ -53,9 +56,11 @@ test("the Queue splits into Needs you, Finished and Resting, and Finished clears
 
     // Each list holds exactly its count, and only its kind.
     const seen = new Set<string>()
+    let asksBefore: string[] = []
     for (const view of ["needs-you", "finished", "resting"]) {
       await pick(view)
       const now = await shown()
+      if (view === "needs-you") asksBefore = now.rows.map((r) => r.id)
       assert.equal(now.rows.length, before[view], `${view}: the count is the list's length`)
       for (const row of now.rows) {
         assert.ok(!seen.has(row.id), `${row.id} is in one list only`)
@@ -68,21 +73,38 @@ test("the Queue splits into Needs you, Finished and Resting, and Finished clears
       }
     }
 
-    // Finished → Mark all done: the list empties and says so, and its threads are in Done.
+    // Finished → Mark all done: the list empties, and the switch moves to Needs you once its rows have folded.
     await pick("finished")
     const finished = (await shown()).rows.map((r) => r.id)
     await page.tap("[data-mobile-mark-all-done]")
     await page.waitForFunction(() => document.querySelector('[data-mobile-queue-view="finished"] [data-segment-count]')?.textContent === "0", { timeout: 20_000 })
-    await page.waitForFunction(() => document.querySelector("[data-empty-band]")?.textContent === "Nothing finished.", { timeout: 10_000 })
+    await page.waitForSelector('[data-mobile-board-list="queue:needs-you"]', { timeout: 10_000 })
+      .catch(() => assert.fail("an emptied Finished stayed picked while Needs you had rows"))
     await page.waitForFunction((n) => document.querySelector("[data-toast]")?.textContent?.includes(`Marked ${n} threads done`), { timeout: 20_000 }, finished.length)
-    assert.equal((await counts())["needs-you"], before["needs-you"], "Needs you is untouched")
+    // Needs you is untouched: every ask is still there. Not its count, which a seeded worker stalling
+    // meanwhile ("The agent exited mid-turn") raises on the server's own schedule.
+    const asksAfter = new Set((await shown()).rows.map((r) => r.id))
+    assert.deepEqual(asksBefore.filter((id) => !asksAfter.has(id)), [], "Needs you is untouched")
     // Undo puts every one back.
     await page.tap("[data-toast-action]")
     await page.waitForFunction((n) => document.querySelector('[data-mobile-queue-view="finished"] [data-segment-count]')?.textContent === String(n), { timeout: 20_000 }, finished.length)
       .catch(() => assert.fail("Undo did not bring every finished thread back"))
+    // Undo leaves the reader where the switch moved them; Finished is a tap away with its rows back.
+    assert.equal((await shown()).view, "needs-you", "Undo does not pull the reader back")
     // Again, and this time it stays: the threads leave the board's Queue for the Working tab's Done list.
+    await pick("finished")
     await page.tap("[data-mobile-mark-all-done]")
     await page.waitForFunction(() => document.querySelector('[data-mobile-queue-view="finished"] [data-segment-count]')?.textContent === "0", { timeout: 20_000 })
+    await page.waitForSelector('[data-mobile-board-list="queue:needs-you"]', { timeout: 10_000 })
+    // Finished tapped while already empty: the reader asked to see it, so it stays and says so.
+    await pick("finished")
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    assert.equal((await shown()).list, "queue:finished", "a tapped empty segment stays picked")
+    assert.equal(await page.evaluate(() => document.querySelector("[data-empty-band]")?.textContent), "Nothing finished.")
+    // …until the reader leaves: a reload on it lands on the first segment with rows.
+    await page.reload({ waitUntil: "networkidle2" })
+    await page.waitForSelector('[data-mobile-board-list="queue:needs-you"]')
+      .catch(() => assert.fail("a reload on an emptied segment did not land on Needs you"))
     await page.tap('[data-mobile-tab="working"]')
     await page.tap('[data-mobile-working-view="done"]')
     await page.waitForSelector('[data-mobile-board-list="working:done"]')

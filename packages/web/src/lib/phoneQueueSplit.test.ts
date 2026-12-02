@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ThreadView } from "@frizz/shared"
 import { sectionThreads } from "../groups.ts"
-import { firstQueueView, phoneLists, queueViewOf, splitQueue } from "./phoneLists.ts"
+import { firstQueueView, phoneLists, QUEUE_VIEWS, queueViewOf, settledView, splitQueue } from "./phoneLists.ts"
 
 // THE QUEUE TAB'S THREE SEGMENTS (lib/phoneLists.ts QueueView): Needs you is the badge's predicate, Finished
 // is a rest on a ```done fence, Resting is the rest; each keeps the Queue's order.
@@ -57,4 +57,17 @@ test("the Queue tab opens on the first segment with rows", () => {
   assert.equal(firstQueueView({ "needs-you": [], finished: [t], resting: [t] }), "finished")
   assert.equal(firstQueueView({ "needs-you": [], finished: [], resting: [t] }), "resting")
   assert.equal(firstQueueView({ "needs-you": [], finished: [], resting: [] }), "needs-you")
+})
+
+test("a switch shows its pick unless that list is empty while another has rows", () => {
+  const counts = (c: Record<string, number>) => (view: string) => c[view] ?? 0
+  // A pick with rows stays, even when an ask arrives in Needs you.
+  assert.equal(settledView("resting", QUEUE_VIEWS, counts({ "needs-you": 1, resting: 2 })), "resting")
+  // An emptied pick gives way to the first list with rows, in the switch's order.
+  assert.equal(settledView("resting", QUEUE_VIEWS, counts({ "needs-you": 1 })), "needs-you")
+  assert.equal(settledView("needs-you", QUEUE_VIEWS, counts({ resting: 3, finished: 1 })), "finished")
+  // …but not while its last row is still folding away on screen.
+  assert.equal(settledView("resting", QUEUE_VIEWS, counts({ "needs-you": 1 }), false), "resting")
+  // With every list empty the pick stays, and the tab draws its empty state.
+  assert.equal(settledView("finished", QUEUE_VIEWS, counts({})), "finished")
 })

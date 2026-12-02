@@ -22,7 +22,7 @@ import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
 import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
-import { firstQueueView, firstWorkingView, phoneColumnReading, phoneLineReading, phoneLists, QUEUE_VIEWS, queueViewOf, rowInMotion, splitQueue, WORKING_VIEWS, type PhoneList, type QueueView, type WorkingView } from "../lib/phoneLists.ts"
+import { firstQueueView, firstWorkingView, phoneColumnReading, phoneLineReading, phoneLists, QUEUE_VIEWS, queueViewOf, rowInMotion, settledView, splitQueue, WORKING_VIEWS, type PhoneList, type QueueView, type WorkingView } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
 import { landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
@@ -933,10 +933,25 @@ export function MobileBoard() {
   useEffect(() => {
     if (!openedOnQueue) forgoAuroraEntrance()
   }, [openedOnQueue])
-  const workingView = chosenWorkingView ?? firstWorkingView(lists)
+  // WHICH LIST EACH SWITCH SHOWS: the pick, unless it is empty while another list has rows
+  // (lib/phoneLists settledView, changed 2026-12-03). Settled here, in render, so an arrival on an emptied
+  // list (Back from a thread, a reload, another project) draws the list with rows in its first frame rather
+  // than flashing the empty one; the effects below then write it back as the pick.
+  //
+  // Whether the list on screen draws no row, leaving rows included (ThreadRows): a list emptying under the
+  // reader moves only once its last row has folded away. Keyed by the list, so another list's report reads
+  // as nothing known, which is empty.
+  const [shownEmpty, setShownEmpty] = useState<{ key: string; empty: boolean } | null>(null)
+  // A list the reader tapped while it was already empty is the one exception: they asked to see it, so it
+  // stays until they leave the tab or the board.
+  const heldEmpty = useRef<string | null>(null)
+  const settles = (list: string) => heldEmpty.current !== list && (shownEmpty?.key === `${scope ?? ""}|${list}` ? shownEmpty.empty : true)
+  const pickedWorkingView = chosenWorkingView ?? firstWorkingView(lists)
+  const workingView = settledView(pickedWorkingView, WORKING_VIEWS, (view) => lists[view].length, settles(`working:${pickedWorkingView}`))
   useEffect(() => {
-    if (chosenWorkingView === null && board && tab === "working" && !statusView) setWorkingView(firstWorkingView(lists))
-  }, [chosenWorkingView, board, tab, statusView, lists])
+    if (!board || tab !== "working" || statusView) return
+    if (chosenWorkingView === null || chosenWorkingView !== workingView) setWorkingView(workingView)
+  }, [chosenWorkingView, workingView, board, tab, statusView])
   // The old Done address, reached however it was (a reload, a deep link, Back or Forward to an entry it
   // wrote): the Working tab, Done picked.
   useEffect(() => {
@@ -954,12 +969,14 @@ export function MobileBoard() {
   }, [archivedRoute, boardLoaded])
   // The Queue's three lists, each in the Queue's own order. The tab opens on the first with rows, once it
   // has any: a wholly empty Queue is the aurora's, and picks nothing. A list the reader is on that empties
-  // under them stays picked, and says it is empty: nothing moves the reader to another.
+  // under them gives way to the first with rows once its last row has folded (settledView above).
   const queueSplit = useMemo(() => splitQueue(lists.queue), [lists.queue])
-  const queueView = chosenQueueView ?? firstQueueView(queueSplit)
+  const pickedQueueView = chosenQueueView ?? firstQueueView(queueSplit)
+  const queueView = settledView(pickedQueueView, QUEUE_VIEWS, (view) => queueSplit[view].length, settles(`queue:${pickedQueueView}`))
   useEffect(() => {
-    if (chosenQueueView === null && board && tab === "queue" && !statusView && lists.queue.length > 0) setQueueView(firstQueueView(queueSplit))
-  }, [chosenQueueView, board, tab, statusView, lists.queue.length, queueSplit])
+    if (!board || tab !== "queue" || statusView || lists.queue.length === 0) return
+    if (chosenQueueView === null || chosenQueueView !== queueView) setQueueView(queueView)
+  }, [chosenQueueView, queueView, board, tab, statusView, lists.queue.length])
   // Leaving a status list replaces its entry with the board's, as it always has.
   const leaveStatus = () => spaNavigate(queueDestination("/"), { replace: true })
   // EACH LIST OF A TAB'S SWITCH KEEPS ITS PLACE while the tab stays open: picking Snoozed and then Running
@@ -979,8 +996,14 @@ export function MobileBoard() {
     listLanding.current = listPlaces.current.get(next) ?? 0
     apply()
   }
-  const selectWorkingView = (next: WorkingView) => switchList(`working:${workingView}`, `working:${next}`, () => setWorkingView(next))
-  const selectQueueView = (next: QueueView) => switchList(`queue:${queueView}`, `queue:${next}`, () => setQueueView(next))
+  const selectWorkingView = (next: WorkingView) => switchList(`working:${workingView}`, `working:${next}`, () => {
+    heldEmpty.current = lists[next].length === 0 ? `working:${next}` : null
+    setWorkingView(next)
+  })
+  const selectQueueView = (next: QueueView) => switchList(`queue:${queueView}`, `queue:${next}`, () => {
+    heldEmpty.current = queueSplit[next].length === 0 ? `queue:${next}` : null
+    setQueueView(next)
+  })
   // "Mark all done" on the Finished list: one sweep at a time.
   const [markingAll, setMarkingAll] = useState(false)
   const markAllFinished = async () => {
@@ -995,6 +1018,7 @@ export function MobileBoard() {
   }
   const selectTab = (next: Tab) => {
     setOpenSwipe(null)
+    heldEmpty.current = null
     setTabState(next)
     listPlaces.current.clear()
     // A tab is a different list: it starts at its top, and so does a tab picked again. Leaving a status
@@ -1058,7 +1082,6 @@ export function MobileBoard() {
   // WHOLE Queue to be empty and that list to have folded, and the badge, which counts Needs you, holds
   // its count while the Needs you list folds its last ask.
   const rowsKey = `${scope ?? ""}|${listKey}`
-  const [shownEmpty, setShownEmpty] = useState<{ key: string; empty: boolean } | null>(null)
   const onShownEmptyChange = useCallback((empty: boolean | null) => {
     if (empty === null) setShownEmpty((prev) => (prev?.key === rowsKey ? null : prev))
     else setShownEmpty({ key: rowsKey, empty })

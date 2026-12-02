@@ -160,8 +160,8 @@ export const WORKING_VIEWS: readonly WorkingView[] = ["running", "snoozed", "don
 /**
  * The segment the Working tab opens on when nothing remembers one: Running when anything runs, else
  * Snoozed when anything is parked, else Done, so a first visit never opens on an empty list while another
- * one has rows. Chosen once, when the tab is first shown with the board loaded, and remembered from then on
- * (lib/phoneTabMemory), so a list emptying under the reader does not move them to another.
+ * one has rows. Chosen when the tab is first shown with the board loaded, and remembered from then on
+ * (lib/phoneTabMemory) for as long as it has rows (settledView).
  */
 export function firstWorkingView(lists: Pick<Record<PhoneList, readonly ThreadView[]>, "running" | "snoozed">): WorkingView {
   if (lists.running.length > 0) return "running"
@@ -199,4 +199,28 @@ export function splitQueue(queue: readonly ThreadView[]): Record<QueueView, Thre
 /** The segment the Queue tab opens on when nothing remembers one: the first with rows, Needs you first. */
 export function firstQueueView(split: Record<QueueView, readonly ThreadView[]>): QueueView {
   return QUEUE_VIEWS.find((view) => split[view].length > 0) ?? "needs-you"
+}
+
+/**
+ * THE LIST A TAB'S SWITCH SHOWS: the one picked, unless it is empty while another has rows; then the first
+ * with rows, in the switch's own order (Needs you · Finished · Resting, Running · Snoozed · Done).
+ *
+ * CHANGED 2026-12-03: a pick stuck even when its list was empty, so clearing Resting left the reader on an
+ * empty Resting while a new ask sat in Needs you, and picking another project carried a list that project
+ * had nothing in (Lubos: "it would've been way more beneficial to show needs input"). Two rules had been
+ * running, a first visit picking the first list with rows and every later arrival keeping the pick, and the
+ * reader could not tell which. Now one rule holds on every arrival and while the reader looks:
+ *
+ * - A list with rows is never left on its own: a new ask does not pull the reader off a Resting that still
+ *   has rows. The Needs you count says it is there.
+ * - An emptied list waits for its last row to fold away (`pickedShownEmpty`, MobileBoard's listShownEmpty),
+ *   so a swipe or "Mark all done" finishes on screen before the switch moves.
+ * - With every list empty the pick stays, and the tab draws its empty state.
+ *
+ * MobileBoard writes the result back as the pick, so the move is remembered like a tap and a row returning
+ * to the old list does not pull the reader back.
+ */
+export function settledView<V extends string>(picked: V, views: readonly V[], count: (view: V) => number, pickedShownEmpty = true): V {
+  if (count(picked) > 0 || !pickedShownEmpty) return picked
+  return views.find((view) => count(view) > 0) ?? picked
 }
