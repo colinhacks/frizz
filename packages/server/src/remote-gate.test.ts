@@ -371,6 +371,8 @@ test("outside RPC, a remote caller reaches what the list names and nothing else"
     ["GET", "/_frizz/health"],
     ["POST", "/_frizz/control/stop"],
     ["POST", "/_frizz/attach"],
+    ["POST", "/_frizz/attach/piece"],
+    ["POST", "/_frizz/attach/commit"],
     ["POST", "/_frizz/control/launch"],
     ["GET", "/_frizz/no-such-route"],
     ["GET", "/_frizz/%68ealth"],
@@ -381,12 +383,12 @@ test("outside RPC, a remote caller reaches what the list names and nothing else"
     assert.equal(((await response.json()) as { code: string }).code, "remote_refused", path)
   }
   assert.ok(records.every((record) => record.action === "remoteRefused" && typeof record.detail?.route === "string"))
-  assert.equal(records.length, 7)
+  assert.equal(records.length, 9)
   assert.equal((await get("/_frizz/health", LOOPBACK)).status, 200)
   assert.equal((await get("/_frizz/health")).status, 200)
 })
 
-test("full control gets the attachment route back, and the launcher's routes stay the machine's", async () => {
+test("full control gets the attachment routes back, and the launcher's routes stay the machine's", async () => {
   const { get } = gateApp()
   for (const [method, path] of [
     ["GET", "/_frizz/health"],
@@ -400,8 +402,10 @@ test("full control gets the attachment route back, and the launcher's routes sta
     assert.equal(((await response.json()) as { code: string }).code, "remote_refused", path)
   }
   for (const stamp of [FULL_CONTROL, OLDER_LAUNCHER]) {
-    const attach = await get("/_frizz/attach", stamp, "POST")
-    assert.doesNotMatch(await attach.text(), /remote_refused/, "the route answers for itself")
+    for (const route of ["/_frizz/attach", "/_frizz/attach/piece", "/_frizz/attach/commit"]) {
+      const attach = await get(route, stamp, "POST")
+      assert.doesNotMatch(await attach.text(), /remote_refused/, `${route} answers for itself`)
+    }
   }
 })
 

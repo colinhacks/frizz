@@ -120,6 +120,18 @@ export function decodeBody(value: string): Uint8Array<ArrayBuffer> {
 export const RELAY_MAX_FRAME_BODY = 512 * 1024
 
 /**
+ * The largest request body a visitor may send a board through the relay; packages/relay/src/worker.ts answers a
+ * larger one 413. A `req` frame carries the whole body base64-encoded (4/3 expansion plus JSON and headers), and
+ * the stateless Worker enforces this before invoking the board's Durable Object, so a stranger who knows a
+ * board's name cannot make it buffer a huge body before the board checks for a session (540b854ee).
+ *
+ * Here rather than in the relay because the board's own pages have to fit under it: a file the prompt box sends
+ * goes up in pieces that do (ATTACHMENT_PIECE_BYTES in attachments.ts), and attachmentUpload.test.ts holds every
+ * request it makes to this value.
+ */
+export const RELAY_MAX_VISITOR_BODY = 700 * 1024
+
+/**
  * The largest slice of a nested WebSocket message carried in ONE frame, in UTF-16 code units.
  *
  * A board's own frames go up to 4 MiB (`APP_SOCKET_MAX_LOGICAL_FRAME_BYTES`) — four times what a

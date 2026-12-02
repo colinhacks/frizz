@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path"
 import { createApp, resolveLocalImage, type AppOptions } from "./app.ts"
 import type { AppContext } from "./context.ts"
 import { CALLER_HEADER, encodeCallerStamp } from "./audit.ts"
+import { ATTACHMENT_MAX_PIECES, ATTACHMENT_PIECE_BYTES, ATTACHMENT_PIECE_MAX_BASE64_CHARS } from "@frizz/shared/attachments"
 
 // A 1x1 PNG's leading bytes are enough — the route serves the bytes verbatim, it doesn't decode.
 const PNG = Buffer.from("89504e470d0a1a0a", "hex")
@@ -677,6 +678,60 @@ test("/_frizz/attach accepts the allowlist (docs, office, data, archives), rejec
 
   // The base64 payload cap is enforced (ATTACHMENT_MAX_BASE64_CHARS = 25_000_000).
   assert.equal((await attach({ name: "big.pdf", data: "A".repeat(25_000_001) })).status, 400)
+})
+
+test("/_frizz/attach/piece and /commit join a file sent in pieces, in any order, and refuse one that does not add up", async () => {
+  const port = 49_237
+  const stateDir = mkdtempSync(join(tmpdir(), "frizz-attach-pieces-"))
+  const app = originTestApp(port, undefined, {}, stateDir)
+  const post = async (route: string, body: unknown) => {
+    const res = await app.request(`http://127.0.0.1:${port}/_frizz/${route}`, {
+      method: "POST",
+      headers: { host: `127.0.0.1:${port}`, "sec-fetch-site": "same-origin", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, json: (await res.json()) as { path?: string; piece?: number; error?: string } }
+  }
+  const upload = "0123456789abcdef0123456789abcdef"
+  const file = Buffer.alloc(ATTACHMENT_PIECE_BYTES * 2 + 1000)
+  for (let i = 0; i < file.length; i++) file[i] = (i * 7) % 251
+  const pieces = [0, 1, 2].map((part) => file.subarray(part * ATTACHMENT_PIECE_BYTES, (part + 1) * ATTACHMENT_PIECE_BYTES).toString("base64"))
+
+  // Out of order, as three pieces in flight at once arrive. A piece answers with its number and is no file yet.
+  for (const part of [2, 0]) assert.deepEqual(await post("attach/piece", { upload, part, data: pieces[part] }), { status: 200, json: { piece: part } })
+  assert.ok(!existsSync(join(stateDir, "attachments")), "a piece landed where a worker could be handed it")
+  // A commit before every piece is in is refused, and keeps what it has for the piece still coming.
+  assert.deepEqual(await post("attach/commit", { upload, parts: 3, name: "IMG_7630.PNG" }), { status: 400, json: { error: "missing piece" } })
+  assert.equal((await post("attach/piece", { upload, part: 1, data: pieces[1] })).status, 200)
+  const done = await post("attach/commit", { upload, parts: 3, name: "IMG_7630.PNG" })
+  assert.equal(done.status, 200, JSON.stringify(done.json))
+  assert.equal(basename(done.json.path ?? ""), "IMG_7630.PNG")
+  assert.equal(basename(dirname(dirname(done.json.path ?? ""))), "attachments")
+  assert.ok(readFileSync(done.json.path ?? "").equals(file), "the joined file is not the file sent")
+  assert.ok(!existsSync(join(stateDir, "attachment-pieces", upload)), "the pieces outlived their commit")
+  // Committed once: a second commit of the same upload has nothing to join.
+  assert.equal((await post("attach/commit", { upload, parts: 3, name: "IMG_7630.PNG" })).json.error, "missing piece")
+
+  // The commit holds the whole-file gates: the type allowlist, and pieces that are what the browser says they are.
+  const other = "fedcba9876543210fedcba9876543210"
+  assert.equal((await post("attach/piece", { upload: other, part: 0, data: pieces[0] })).status, 200)
+  assert.equal((await post("attach/commit", { upload: other, parts: 1, name: "tool.exe" })).json.error, "unsupported file type")
+  assert.equal((await post("attach/piece", { upload: other, part: 1, data: pieces[1] })).status, 200)
+  assert.equal((await post("attach/commit", { upload: other, parts: 1, name: "a.png" })).json.error, "bad payload", "a piece past the count")
+  assert.ok(!existsSync(join(stateDir, "attachment-pieces", other)), "a refused upload kept its pieces")
+
+  // A piece names its upload and its place exactly, and carries no more than a piece.
+  for (const body of [
+    { upload: "../../etc", part: 0, data: "eA==" },
+    { upload: upload.toUpperCase(), part: 0, data: "eA==" },
+    { upload, part: -1, data: "eA==" },
+    { upload, part: 1.5, data: "eA==" },
+    { upload, part: ATTACHMENT_MAX_PIECES, data: "eA==" },
+    { upload, part: 0, data: "" },
+    { upload, part: 0, data: "A".repeat(ATTACHMENT_PIECE_MAX_BASE64_CHARS + 4) },
+  ]) assert.deepEqual(await post("attach/piece", body), { status: 400, json: { error: "bad payload" } }, JSON.stringify(body).slice(0, 80))
+  assert.equal((await post("attach/commit", { upload, parts: ATTACHMENT_MAX_PIECES + 1, name: "a.png" })).json.error, "bad payload")
+  assert.equal((await post("attach/commit", { upload, parts: 0, name: "a.png" })).json.error, "bad payload")
 })
 
 // The /events board stream was the single reason a healthy Ctrl-C never finished: Hono wires

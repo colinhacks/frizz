@@ -6,6 +6,7 @@ import {
   type RelayUnavailableKind,
   RELAY_KEEPALIVE_PING,
   RELAY_KEEPALIVE_PONG,
+  RELAY_MAX_VISITOR_BODY,
   relayHandshakeInput,
   type RelayHandshake,
 } from "@frizz/shared"
@@ -47,15 +48,7 @@ export interface RelayEnv {
 /** How long a handshake may sit before the relay stops believing it. Matches the claim protocol. */
 const HANDSHAKE_MAX_AGE_MS = 5 * 60_000
 
-/**
- * The largest request body a visitor may send a board through the relay. Cloudflare WebSocket messages cap
- * at 1 MiB, and `req` frames carry the whole body base64-encoded (4/3 expansion plus JSON/header overhead),
- * so anything past ~700 KiB cannot cross the board socket anyway. Enforcing this in the stateless Worker
- * before invoking the Durable Object also keeps unauthenticated chunked POSTs from OOMing the DO isolate.
- */
-const RELAY_MAX_VISITOR_BODY = 700 * 1024
-
-/** The answer for a body past RELAY_MAX_VISITOR_BODY. */
+/** The answer for a body past RELAY_MAX_VISITOR_BODY (@frizz/shared relay-protocol.ts, which has why). */
 const tooLarge = () =>
   new Response("That request is larger than a Frizz board accepts.", {
     status: 413,

@@ -30,7 +30,14 @@ import {
   VOUCHED_HEADER,
   type LocalAuthorityPolicy,
 } from "./local-origin.ts"
-import { ATTACHMENT_BAD_PAYLOAD, ATTACHMENT_INVALID_JSON, ATTACHMENT_MAX_BODY_BYTES, storeAttachment } from "./attachment-intake.ts"
+import {
+  ATTACHMENT_BAD_PAYLOAD,
+  ATTACHMENT_INVALID_JSON,
+  ATTACHMENT_MAX_BODY_BYTES,
+  attachmentAnswer,
+  intakeAttachment,
+  type AttachmentRoute,
+} from "./attachment-intake.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { findProjectBySegment } from "./project-registry.ts"
@@ -335,9 +342,10 @@ function isLocalImageRequest(req: IncomingMessage): boolean {
 // that happens to end in the same segment.
 const LOCAL_IMAGE_PATH = new RegExp(`^${FRIZZ_ROUTE_PREFIX}(?:/[^/]+)?/local-image$`)
 
-// `/_frizz/<project>/attach`, on the raw request target. The unprefixed spelling names the launching
-// project, which only the child knows, so it stays the child's to answer.
-const ATTACH_PATH = new RegExp(`^${FRIZZ_ROUTE_PREFIX}/([^/?#]+)/attach(?:\\?.*)?$`, "u")
+// `/_frizz/<project>/attach`, and its `/piece` and `/commit` (attachment-intake.ts), on the raw request target.
+// The unprefixed spelling names the launching project, which only the child knows, so it stays the child's to
+// answer.
+const ATTACH_PATH = new RegExp(`^${FRIZZ_ROUTE_PREFIX}/([^/?#]+)/attach(?:/(piece|commit))?(?:\\?.*)?$`, "u")
 
 /**
  * The whole of an upload's body, or null past `limit`. The rest of an oversized body is read and dropped, not
@@ -959,17 +967,19 @@ export class RestartSupervisorProxy {
    * project the registry cannot name, and anyone who may not upload, whose refusal the child writes to the audit
    * trail. Asked before the body is read, so the child still receives a request it is passed intact.
    */
-  private attachmentStateDir(req: IncomingMessage): string | undefined {
+  private attachmentTarget(req: IncomingMessage): { stateDir: string; route: AttachmentRoute } | undefined {
     if (req.method !== "POST") return undefined
-    const segment = ATTACH_PATH.exec(req.url ?? "")?.[1]
-    if (!segment) return undefined
+    const match = ATTACH_PATH.exec(req.url ?? "")
+    const segment = match?.[1]
+    if (!match || !segment) return undefined
     if (this.callerVia(req) !== "loopback" && this.remoteAccess(req) !== "full") return undefined
     const home = this.options.registryHome ?? homedir()
     const project = findProjectBySegment(segment, home)
-    return project && projectStateDir(project.id, home)
+    if (!project) return undefined
+    return { stateDir: projectStateDir(project.id, home), route: (match[2] as "piece" | "commit" | undefined) ?? "whole" }
   }
 
-  private async handleAttach(req: IncomingMessage, res: ServerResponse, stateDir: string): Promise<void> {
+  private async handleAttach(req: IncomingMessage, res: ServerResponse, stateDir: string, route: AttachmentRoute): Promise<void> {
     if (this.refuseUnlessSameOrigin(req, res)) return
     try {
       const raw = await readCappedBody(req, ATTACHMENT_MAX_BODY_BYTES)
@@ -980,11 +990,12 @@ export class RestartSupervisorProxy {
       } catch {
         return responseJson(res, 400, { error: ATTACHMENT_INVALID_JSON })
       }
-      const result = await storeAttachment(stateDir, body)
-      if (result.status === 200 && this.callerVia(req) !== "loopback") {
+      const result = await intakeAttachment(stateDir, route, body)
+      // A file is written down once, when it lands: a piece is not a file yet.
+      if (result.status === 200 && "path" in result && this.callerVia(req) !== "loopback") {
         this.auditSupervisorEvent(req, "attach", "ok", { path: result.path })
       }
-      responseJson(res, result.status, result.status === 200 ? { path: result.path } : { error: result.error })
+      responseJson(res, result.status, attachmentAnswer(result))
     } catch {
       // The client went away mid-body, or the disk refused the write.
       if (res.headersSent) return void res.destroy()
@@ -1287,9 +1298,9 @@ export class RestartSupervisorProxy {
     }
     // Same reason, and the prompt box's spinner is the one who pays: an upload is one small write that has no
     // need of the child's thread, and it finishes through a stall or a restart this way (attachment-intake.ts).
-    const attachmentStateDir = this.attachmentStateDir(req)
-    if (attachmentStateDir) {
-      void this.handleAttach(req, res, attachmentStateDir)
+    const attachment = this.attachmentTarget(req)
+    if (attachment) {
+      void this.handleAttach(req, res, attachment.stateDir, attachment.route)
       return
     }
     const childPort = this.options.childPort()
