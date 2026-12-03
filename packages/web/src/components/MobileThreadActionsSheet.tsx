@@ -54,9 +54,10 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 //
 // It is opened from TWO places, which is why it takes a slug rather than a thread and owns its whole
 // lifecycle: the thread page's ⋯ (MobileThreadHeader), and a long-press on a board row (MobileBoard).
-// Neither caller needs a drawer underneath it. The list heads itself with the thread's title only for the
-// long-press, where it says which row was pressed; from the thread page the header names the thread just
-// above the sheet, so the page opens it `titled={false}` (2026-12-04).
+// Neither caller needs a drawer underneath it. From the thread page the sheet opens `underHeader`, and the
+// header stays in view above it, naming the thread, its model and its effort: so the list drops its title
+// and its footer drops the model, rather than draw either twice on one screen. The long-press keeps both,
+// since nothing else on the board says which row was pressed or what runs it (colinhacks/frizz#207).
 //
 //   <ThreadActionsSheet slug={t.id} onClose={() => setOpen(false)} />
 //
@@ -81,11 +82,11 @@ export interface ThreadActionsSheetProps {
   /** Where the sheet opens. The board's long-press opens the list; a caller that wants one sub-view
    *  straight away (a "files" affordance, say) can name it. */
   initialView?: ThreadActionsView
-  /** Head the list with the thread's title. Off where the caller already shows it (the thread page). */
-  titled?: boolean
+  /** Opened under the thread page's header, which already shows the title, model and effort. */
+  underHeader?: boolean
 }
 
-export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "actions", titled = true }: ThreadActionsSheetProps) {
+export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "actions", underHeader = false }: ThreadActionsSheetProps) {
   const snap = useSnapshot(store)
   const thread = threadBySlug(snap.board as BoardSnapshot | null, slug)
   const [view, setView] = useState<ThreadActionsView>(initialView)
@@ -110,7 +111,7 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
       footer={view === "rename" ? <RenameSave /> : undefined}
     >
       {view === "actions" ? (
-        <ActionsList thread={thread} title={titled ? title : null} setView={setView} startRename={startRename} dismiss={dismiss} onArchived={onArchived} />
+        <ActionsList thread={thread} title={title} underHeader={underHeader} setView={setView} startRename={startRename} dismiss={dismiss} onArchived={onArchived} />
       ) : view === "snooze" ? (
         <SnoozeView thread={thread} back={() => setView("actions")} custom={() => setView("snooze-custom")} dismiss={dismiss} />
       ) : view === "snooze-custom" ? (
@@ -130,9 +131,10 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
 
 // ── the list ──────────────────────────────────────────────────────────────────────────────────────
 
-function ActionsList({ thread, title, setView, startRename, dismiss, onArchived }: {
+function ActionsList({ thread, title, underHeader, setView, startRename, dismiss, onArchived }: {
   thread: ThreadView
-  title: string | null
+  title: string
+  underHeader: boolean
   setView: (view: ThreadActionsView) => void
   startRename: () => void
   dismiss: (then?: () => void) => void
@@ -154,7 +156,7 @@ function ActionsList({ thread, title, setView, startRename, dismiss, onArchived 
   const restart = offersRestartWorker(thread, devBuild)
   const modelEffort = useModelEffortLabel(thread)
   const context = contextLine(thread.context)
-  const foot = [context, modelEffort].filter(Boolean).join(" · ")
+  const foot = [context, underHeader ? null : modelEffort].filter(Boolean).join(" · ")
 
   const copyLink = () => {
     // The thread's own address, its full-screen page — the one that shows this thread wherever it is
@@ -169,14 +171,14 @@ function ActionsList({ thread, title, setView, startRename, dismiss, onArchived 
 
   return (
     <div data-thread-actions-list>
-      {title !== null && <SheetTitle>{title}</SheetTitle>}
+      {!underHeader && <SheetTitle>{title}</SheetTitle>}
       {lifecycle.snooze && (
         <ActionRow
           data="snooze"
           icon={<AlarmClock size={19} />}
           label="Snooze"
           // Only a snooze the thread HAS. The phone's default length (Settings → Snooze length) stood here
-          // until 2026-12-04, and "1w" beside Goal's "off" read as a state: snoozed for a week.
+          // until 2026-12-03, and "1d" beside Goal's "off" read as a state: snoozed for a day.
           value={snoozedUntil ? formatSnoozeWake(snoozedUntil) : activitySnoozed(thread) ? "Until activity" : undefined}
           chevron
           onClick={() => setView("snooze")}

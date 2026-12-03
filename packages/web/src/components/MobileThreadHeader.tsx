@@ -11,7 +11,7 @@ import { scrollTranscriptToTop } from "../lib/transcriptTop.ts"
 import { useShownTitle } from "../lib/pendingRename.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { MOBILE_STATE_WORD, mobileThreadAge, mobileThreadState, turnStartedAt } from "../lib/mobileThread.ts"
-import { ThreadActionsSheet } from "./MobileThreadActionsSheet.tsx"
+import { ThreadActionsSheet, useModelEffortLabel } from "./MobileThreadActionsSheet.tsx"
 
 // THE PHONE THREAD HEADER (mockup v2 §2). The desktop drawer's header is two rows — title and "Last
 // active", then an icon strip and a bordered × — and at 390pt it spent 91.5px on controls a phone either
@@ -37,14 +37,16 @@ import { ThreadActionsSheet } from "./MobileThreadActionsSheet.tsx"
 //
 // The subtitle leads with the STATE because that is what a phone reader opens a thread to learn:
 // "Needs you" in the accent (the one thing the accent is for), "Working" in the live green while a turn
-// runs, otherwise "Rested" — then the age. See lib/mobileThread.ts. It named the model and effort too
-// until 2026-12-04: a fact that does not change for the thread's life, the first thing the line cut off,
-// and drawn again in the ⋯ sheet's footer, so the open sheet showed it twice. The footer keeps it.
+// runs, otherwise "Rested" — then the age, then the model and effort. See lib/mobileThread.ts. The model
+// can change mid-thread (the prompt box's chip), and this line is where a phone reads it at rest, with the
+// chip folded away; the ⋯ sheet opened from here leaves it out of its footer (ThreadActionsSheet
+// `underHeader`).
 //
 // ON THE ALL-PROJECTS BOARD the subtitle also names the thread's PROJECT, its square and its name, after
 // the age: the one fact a thread there has that a project's own board never needs (the desktop header
 // leads its facts line with it, ThreadHeaderFacts). The phone's drew none until 2026-11-19, so a thread
-// opened from that board said nowhere whose it was.
+// opened from that board said nowhere whose it was. Before the model and effort, which is what gives way
+// when the line runs out.
 //
 // Everything the desktop header and the prompt box's rail hold — Snooze, Goal, the registered files,
 // Rename, Copy link, and Retry / Restart worker where the header offers them — is in the ⋯ sheet
@@ -59,6 +61,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
   // a running turn's age counts from the message that started it.
   const transcript = useTranscript(slug, { poll: running })
   const turnStart = useMemo(() => turnStartedAt(transcript.data?.messages ?? []), [transcript.data])
+  const modelEffort = useModelEffortLabel(thread)
   // A keyed id is the Console's (lib/threadKey.ts); a project's own board names none, and reads nothing.
   const projectSlug = thread ? keyProject(thread.id) : undefined
   const project = useConsoleProjectList(projectSlug !== undefined).bySlug.get(projectSlug ?? "")
@@ -112,6 +115,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
               </span>
             </>
           )}
+          {modelEffort && <> · {modelEffort}</>}
         </div>
         <button
           type="button"
@@ -134,7 +138,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
       </button>
       {/* Mark as done from the sheet leaves the thread the way the bottom bar's Done does — the next
           thread that needs you, or back to the board — not the desktop close (lib/mobileTriage). */}
-      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} titled={false} onClose={() => setSheetOpen(false)} onArchived={() => leaveFiledThread(slug)} />}</SheetPresence>
+      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader onClose={() => setSheetOpen(false)} onArchived={() => leaveFiledThread(slug)} />}</SheetPresence>
     </header>
   )
 }
