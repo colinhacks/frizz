@@ -338,10 +338,15 @@ export function SettingsBody({
     <>
       {/* The readings lead. The desktop's status row under the prompt box carries the connection and the
           version, and its gauge beside the model chip opens the same usage card, so its Status group holds
-          only the disk, which nothing else shows. The phone has none of those, and these are what it opens
-          Settings to check. */}
+          what nothing else on the page shows: the disk and the changelog. The phone has none of those, and
+          these are what it opens Settings to check. */}
       <SettingsGroup label="Status" phone={phone}>
-        {phone ? <StatusRows offerUpdate={offerUpdate} /> : <StorageRow phone={false} />}
+        {phone ? <StatusRows offerUpdate={offerUpdate} /> : (
+          <>
+            <StorageRow phone={false} />
+            <ChangelogRow phone={false} />
+          </>
+        )}
       </SettingsGroup>
       {phone ? (
         <SettingsGroup label="Usage" phone>
@@ -551,7 +556,7 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
       <ConnectionRow />
       <StorageRow phone />
       <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
-      <ChangelogRow />
+      <ChangelogRow phone />
     </>
   )
 }
@@ -588,12 +593,12 @@ function ConnectionRow() {
 }
 
 /**
- * The release notes, under the version they describe. On the phone the changelog opens as a page inside
- * Settings, so back returns to Settings (PhoneSettingsSheet). Phone only, with the rest of the Status group:
- * the desktop has no version row in Settings, and opens the changelog from ⌘K and from the toast an update
- * leaves. Without the sheet's pages it falls back to that sheet, over the page beneath.
+ * The release notes. On the phone the changelog opens as a page inside Settings, so back returns to Settings
+ * (PhoneSettingsSheet). The desktop has no pages, so it closes Settings and opens the changelog's own sheet,
+ * as ⌘K and the toast an update leaves do; it was phone-only until 2026-12-04, which left the desktop's
+ * Settings with no way to it.
  */
-function ChangelogRow() {
+function ChangelogRow({ phone }: { phone: boolean }) {
   const openPage = useContext(SettingsPages)
   const open = () => {
     if (openPage) return openPage()
@@ -602,23 +607,24 @@ function ChangelogRow() {
   }
   return (
     <SettingsRow
-      phone
+      phone={phone}
       setting="changelog"
-      leading={<ChangelogMark />}
+      leading={<ChangelogMark phone={phone} />}
       label="Changelog"
       onPress={open}
-      control={<SettingsAction phone data="data-changelog-open" onClick={open}>Open</SettingsAction>}
+      control={<SettingsAction phone={phone} data="data-changelog-open" onClick={open}>Open</SettingsAction>}
     />
   )
 }
 
 // Two ink corrections, read off 8x pixels in sans on a phone (2026-12-02): the megaphone's ink sat 0.69px low
 // in its circle, and on this one-line row the circle sat 0.375px high of the name's cap band. Within 0.125px
-// of both after.
-function ChangelogMark() {
+// of both after. The desktop's 28px circle (the GitHub row's size) takes the glyph's correction scaled to its
+// 14px; the circle's own shift was the phone's one-line row and is not carried over.
+function ChangelogMark({ phone }: { phone: boolean }) {
   return (
-    <span aria-hidden className="flex size-[30px] shrink-0 translate-y-[0.5px] items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg">
-      <Megaphone size={15} className="-translate-y-[0.7px]" />
+    <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg ${phone ? "size-[30px] translate-y-[0.5px]" : "size-7"}`}>
+      <Megaphone size={phone ? 15 : 14} className={phone ? "-translate-y-[0.7px]" : "-translate-y-[0.65px]"} />
     </span>
   )
 }

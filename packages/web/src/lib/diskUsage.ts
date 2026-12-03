@@ -60,7 +60,7 @@ function formatRate(bytes: number): string {
 
 /**
  * The line under the name: "54.2 GB free of 494 GB". While the disk is filling or freeing, the trend takes
- * the total's place ("54.2 GB free · using 2.3 GB a minute"): the percent beside the name still says how
+ * the total's place ("54.2 GB free · using 2.3 GB a minute"): the ring at the row's edge still says how
  * full it is, and the line fits a phone's row without being cut.
  */
 export function diskLine(d: DiskUsage, rate: number | undefined): string {

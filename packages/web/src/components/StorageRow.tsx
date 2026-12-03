@@ -37,41 +37,43 @@ export function StorageRow({ phone }: { phone: boolean }) {
       phone={phone}
       setting="storage"
       leading={<StorageMark phone={phone} />}
-      label={<StorageName used={used} tone={tone} />}
+      label="Storage"
       description={<span data-storage-line className="block truncate tabular-nums">{description}</span>}
-      control={used === undefined ? undefined : <FullnessBar used={used} tone={tone} phone={phone} />}
+      control={used === undefined ? undefined : <FullnessRing used={used} tone={tone} phone={phone} />}
     />
   )
 }
 
-const TONE_TEXT = { danger: "text-danger", accent: "text-accent" } as const
-const TONE_FILL = { danger: "bg-danger", accent: "bg-accent" } as const
+const TONE_STROKE = { danger: "text-danger", accent: "text-accent" } as const
 
 /**
- * "Storage" and how full, the way the Frizz row puts its version beside its name. The percent sits up here
- * rather than beside the bar so the line under it keeps the room for the free space and the trend.
+ * How full, as a battery widget draws its charge: the percent inside a ring that fills clockwise from the
+ * top, in the usage card's tones (amber with 15% left, red with 5%). The ring takes the row's right edge, as
+ * Open does on the Changelog row, so the line under the name keeps its width for the free space and trend.
  */
-function StorageName({ used, tone }: { used: number | undefined; tone: "danger" | "accent" | undefined }) {
+function FullnessRing({ used, tone, phone }: { used: number; tone: "danger" | "accent" | undefined; phone: boolean }) {
+  const pct = Math.round(used * 100)
+  const size = phone ? 38 : 32
+  const stroke = phone ? 3 : 2.5
+  const r = (size - stroke) / 2
+  const length = 2 * Math.PI * r
   return (
-    <span className="flex min-w-0 items-baseline gap-1.5">
-      <span className="shrink-0">Storage</span>
-      {used === undefined ? null : (
-        <span data-storage-percent className={`min-w-0 truncate tabular-nums ${tone ? `font-medium ${TONE_TEXT[tone]}` : "text-muted"}`}>
-          {Math.round(used * 100)}% full
-        </span>
-      )}
-    </span>
-  )
-}
-
-/** The share in use as a short bar, in the usage card's window-row style. The percent is in the name. */
-function FullnessBar({ used, tone, phone }: { used: number; tone: "danger" | "accent" | undefined; phone: boolean }) {
-  return (
-    <span data-storage-meter aria-hidden className={`relative block h-1 shrink-0 overflow-hidden rounded-full bg-border ${phone ? "w-10" : "w-14"}`}>
-      <span
-        className={`block h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${tone ? TONE_FILL[tone] : "bg-fg/75"}`}
-        style={{ width: `${Math.round(used * 100)}%` }}
-      />
+    <span data-storage-meter role="img" aria-label={`${pct}% full`} className="relative flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
+      <svg aria-hidden width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="absolute inset-0 -rotate-90">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-border" />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={`${(length * pct) / 100} ${length}`}
+          className={`transition-[stroke-dasharray] duration-300 motion-reduce:transition-none ${tone ? TONE_STROKE[tone] : "text-fg/75"}`}
+        />
+      </svg>
+      <span aria-hidden className={`relative font-medium tabular-nums tracking-[-0.02em] text-fg ${phone ? "text-[11px]" : "text-[10px]"}`}>{pct}%</span>
     </span>
   )
 }
