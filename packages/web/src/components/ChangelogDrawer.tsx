@@ -4,8 +4,9 @@ import { ChevronRight } from "lucide-react"
 import { CHANGELOG_REPO, type ChangelogEntry } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { changelogQueryKey, entryKey, neighbors, plainSummary, releaseNotes, releaseStanding, type ReleaseStanding } from "../lib/changelog.ts"
+import { changelogQueryKey, entryKey, neighbors, plainSummary, releaseInstant, releaseNotes, releaseStanding, releaseWhen, type ReleaseStanding } from "../lib/changelog.ts"
 import { useInnerHtml } from "../lib/innerHtml.ts"
+import { useNowMs } from "../lib/liveClock.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { PACKAGE_LABEL, releaseTitle, useChangelogNav, type ChangelogNav, type Product } from "../lib/changelogNav.ts"
 import { mdToHtml } from "../lib/markdown.ts"
@@ -133,13 +134,9 @@ function Notice({ children, danger = false }: { children: React.ReactNode; dange
   return <div className={`px-5 py-4 text-[13px] ${danger ? "text-danger-90" : "text-muted"}`}>{children}</div>
 }
 
-const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
-const DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" })
-
-function releaseDate(iso: string, full = false): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return !full && date.getFullYear() === new Date().getFullYear() ? DAY.format(date) : DATE.format(date)
+function ReleaseTime({ iso, full = false, className }: { iso: string; full?: boolean; className?: string }) {
+  const nowMs = useNowMs()
+  return <time dateTime={iso} title={releaseInstant(iso)} className={className}>{releaseWhen(iso, nowMs, full)}</time>
 }
 
 const STANDING_LABEL: Record<Exclude<ReleaseStanding, "none">, string> = {
@@ -176,9 +173,7 @@ function ReleaseRow({ entry, standing, onOpen }: { entry: ChangelogEntry; standi
           <div className="flex items-baseline gap-2">
             <span className="text-[13.5px] font-semibold tabular-nums text-fg phone:text-[16px]">{entry.version}</span>
             <Standing standing={standing} lift />
-            <time dateTime={entry.publishedAt} className="ml-auto shrink-0 text-[12px] tabular-nums text-muted phone:text-[13.5px]">
-              {releaseDate(entry.publishedAt)}
-            </time>
+            <ReleaseTime iso={entry.publishedAt} className="ml-auto shrink-0 text-[12px] tabular-nums text-muted phone:text-[13.5px]" />
           </div>
           {entry.summary ? <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-[1.45] text-muted phone:text-[14px]">{plainSummary(entry.summary)}</p> : null}
         </div>
@@ -199,7 +194,7 @@ function ReleasePage({ entry, entries, standing, onOpen }: { entry: ChangelogEnt
     <article data-release={entryKey(entry)} className="px-5 pb-5 pt-3 phone:px-4">
       <div className="mb-3 flex items-baseline gap-2 text-[12px] text-muted phone:text-[13.5px]">
         <Standing standing={standing} />
-        <time dateTime={entry.publishedAt} className="tabular-nums">{releaseDate(entry.publishedAt, true)}</time>
+        <ReleaseTime iso={entry.publishedAt} full className="tabular-nums" />
         <a href={entry.url} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-muted underline-offset-2 hover:text-fg hover:underline">
           View on GitHub
         </a>
