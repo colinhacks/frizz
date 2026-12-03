@@ -2167,7 +2167,8 @@ html[data-code-wrap="off"] {
    (scripts/verify-md-code-copy-button.mjs lays probes out that way) still resolves them. */
 .md-body .md-code,
 .md-body .md-code-copy,
-.md-body .md-quote-copy {
+.md-body .md-quote-copy,
+.inset-copy .md-code-copy {
   --md-copy-box: 1.7em;
   --md-copy-inset: 0.35em;
 }
@@ -2241,8 +2242,12 @@ html[data-code-wrap="off"] {
    card's .md-body renders at 13px): a 24px box holding a 14px lucide glyph at that 14px, which is what
    1.7em and 0.58 of the box are. Inset 0.35em sits the button inside the `pre`'s own 0.75em/1em padding,
    so it never overhangs the border. A quote's button (lib/quoteCopy.ts) is this same button, placed
-   differently — see `.md-quote-copy` below. */
-.md-body :is(.md-code-copy, .md-quote-copy) {
+   differently — see `.md-quote-copy` below. And a drawer field's value that is not Markdown (a shell's
+   command, a timer's prompt) takes this same button through `.inset-copy` (ui/InsetCopyBlock.tsx), so
+   every copy control on a block is the one inset icon (maintainer 2026-12-03, of a labeled Copy button on
+   the field's label line: "Everything else just has a clean copy icon that's inset in the upper right
+   corner"). */
+:is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy) {
   /* --md-copy-box and --md-copy-inset are declared just above. ONE inset, used three times, because the
      corner depends on it — see the radius below. */
   position: absolute;
@@ -2279,28 +2284,29 @@ html[data-code-wrap="off"] {
   transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 .md-body .md-code:hover .md-code-copy,
+.inset-copy:hover > .md-code-copy,
 .md-body .md-quote:hover > .md-quote-copy,
-.md-body :is(.md-code-copy, .md-quote-copy):focus-visible,
-.md-body :is(.md-code-copy, .md-quote-copy).is-copied {
+:is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy):focus-visible,
+:is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy).is-copied {
   opacity: 1;
 }
 /* Nothing to hover WITH: on a touch surface the button would be permanently invisible. */
 @media (hover: none) {
-  .md-body :is(.md-code-copy, .md-quote-copy) {
+  :is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy) {
     opacity: 1;
   }
 }
 /* UNDER A FINGER the 24px box answers from 40px around its centre. A pseudo-element, so the box the eye
    sees (and the corner it is concentric with) does not change. */
 @media (pointer: coarse) {
-  .md-body :is(.md-code-copy, .md-quote-copy)::after {
+  :is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy)::after {
     content: "";
     position: absolute;
     inset: -8px;
   }
 }
-.md-body :is(.md-code-copy, .md-quote-copy):hover,
-.md-body :is(.md-code-copy, .md-quote-copy).is-copied {
+:is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy):hover,
+:is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy).is-copied {
   color: var(--color-fg);
   border-color: color-mix(in srgb, var(--color-muted) 55%, transparent);
 }
@@ -2316,7 +2322,7 @@ html[data-code-wrap="off"] {
    gate); 2.4 puts the check at 3.09% (1.52×). Going further is the wrong lever — closing the RAW-AREA
    gap (still 2.53×) with the pen alone would need stroke ~3.9, heavier than any other glyph in the
    app; the tone step below is what actually carries it. */
-.md-body :is(.md-code-copy, .md-quote-copy)::after {
+:is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy)::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -2328,7 +2334,7 @@ html[data-code-wrap="off"] {
 /* Same `-0.5` viewBox shift the task list's check carries, and for the same reason: lucide's tick runs
    (20,6)→(9,17)→(4,12), so its ink centre sits half a unit above the viewBox centre and it renders
    riding high. Correcting it in the glyph's own coordinates costs no unit and cannot drift with size. */
-.md-body :is(.md-code-copy, .md-quote-copy).is-copied::after {
+:is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy).is-copied::after {
   --md-copy-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -0.5 24 24' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
 }
 /* ── Blockquote copy button ─────────────────────────────────────────────────────────────────────
