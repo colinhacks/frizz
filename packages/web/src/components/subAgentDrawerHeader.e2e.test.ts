@@ -37,6 +37,10 @@ test("the sub-agent drawer states its facts in the header and stops from the hea
       text: (element as HTMLElement).innerText,
       height: element.getBoundingClientRect().height,
       stop: !!element.querySelector("[data-stop-subagent]"),
+      // Whether the stop shows a word beside its glyph, and whether it has an accessible name either way.
+      // Not WHICH word: the copy is free to change (maintainer 2026-11-30, no tests that pin labels).
+      stopLabeled: !!(element.querySelector("[data-stop-subagent]") as HTMLElement | null)?.innerText.trim(),
+      stopNamed: !!element.querySelector("[data-stop-subagent]")?.getAttribute("aria-label"),
       outcome: element.querySelector("[data-subagent-outcome]")?.getAttribute("data-subagent-outcome") ?? null,
       // The check's INK, from the sheet's right edge: where the thread header's own check sits (21px).
       checkInset: (() => {
@@ -51,6 +55,8 @@ test("the sub-agent drawer states its facts in the header and stops from the hea
     assert.match(live.text, /Last active \d+s ago/)
     assert.match(live.text, /14% context/, "71,733 of 500,000 tokens")
     assert.ok(live.stop, "a stoppable child offers the check in its header")
+    assert.equal(live.stopLabeled, false, "a desktop check is a glyph alone; its tooltip names it")
+    assert.ok(live.stopNamed, "the bare check still has an accessible name")
     assert.equal(live.checkInset, 21)
     assert.equal(live.height, 48, "one pane-header row")
     assert.equal(await running.$("[data-subagent-lifecycle-footer]"), null, "no lifecycle footer under the prompt box")
@@ -71,6 +77,9 @@ test("the sub-agent drawer states its facts in the header and stops from the hea
     const phone = await header(await open("rich", 430))
     assert.equal(phone.height, 56, "the phone thread header's height")
     assert.ok(phone.stop)
+    // A touch screen shows no tooltip, so the phone's stop says what it does (2026-12-03).
+    assert.equal(phone.stopLabeled, true, "a phone's stop shows its word beside the glyph")
+    assert.ok(phone.stopNamed)
     assert.match(phone.text, /Last active \d+s ago/)
 
     for (const [state, outcome, word] of [["settled", "completed", "Finished"], ["stopped", "killed", "Stopped"], ["failed", "failed", "Failed"]] as const) {
