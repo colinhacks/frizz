@@ -79,17 +79,32 @@ test("a signed-in machine's menu says nothing", { skip: !baseUrl, timeout: 60_00
   }
 })
 
-test("the phone's sheet says it on the row that carries the provider's name", { skip: !baseUrl, timeout: 60_000 }, async () => {
+// The sheet's provider column became a heading over each group in #158, and the note moved with the name onto
+// it: the heading is the row that carries the provider's name now, and no model row says it.
+test("the phone's sheet says it on the heading that carries the provider's name", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors } = await openPage("&signedOut=codex", true)
   try {
     await page.waitForSelector("button")
     await page.tap("button")
-    await page.waitForSelector("[data-mobile-model-row]")
-    const rows = await page.$$eval("[data-mobile-model-row]", (rows) =>
-      rows.map((row) => ({ model: row.getAttribute("data-mobile-model-row"), note: row.querySelector("[data-mobile-model-signed-out]")?.textContent ?? null })),
+    await page.waitForSelector("[data-mobile-model-group]")
+    const groups = await page.$$eval("[data-mobile-model-group]", (rows) =>
+      rows.map((row) => {
+        const note = row.querySelector("[data-mobile-model-signed-out]")
+        return { group: row.getAttribute("data-mobile-model-group"), signedOut: Boolean(note?.textContent) }
+      }),
     )
-    assert.deepEqual(rows.filter((row) => row.note).map((row) => row.model), ["gpt-6-astra"], "once, on the Codex group's first row")
-    assert.equal(rows.find((row) => row.note)!.note, "Not signed in")
+    assert.deepEqual(groups, [{ group: "claude", signedOut: false }, { group: "codex", signedOut: true }])
+    assert.equal(await page.$$eval("[data-mobile-model-row] [data-mobile-model-signed-out]", (notes) => notes.length), 0, "once, on the heading, not again on a model")
+    // Its models can still be picked, as on the desktop: Send is where the sign-in is offered. The sheet slides up,
+    // and a tap on a row still below the fold lands on nothing, so the tap waits for it to come to rest: its phase
+    // reads "open" from the first frame of the slide, so the poll also waits out the transition itself.
+    await page.waitForFunction(() => {
+      const sheet = document.querySelector("[data-mobile-model-sheet]")
+      return sheet?.getAttribute("data-sheet-phase") === "open" && sheet.getAnimations().length === 0
+    })
+    await page.$eval("[data-mobile-model-row='gpt-6-astra']", (el) => el.scrollIntoView({ block: "center" }))
+    await page.tap("[data-mobile-model-row='gpt-6-astra']")
+    assert.equal(await page.$eval("[data-mobile-model-row='gpt-6-astra']", (row) => row.getAttribute("aria-checked")), "true")
     assert.deepEqual(errors, [])
   } finally {
     await page.close()
