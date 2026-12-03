@@ -1,7 +1,7 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
-import { store } from "../store.ts"
+import { overlayOverDrawersCloser, store } from "../store.ts"
 import { useBoard, useThreadSnapshot } from "../hooks.ts"
 import { rpc } from "../api/rpc.ts"
 import { displayTitle } from "../groups.ts"
@@ -214,8 +214,11 @@ export function ThreadSheet({ id, slug, depth, widthDepth, initiallyOpen }: { id
             }
             // Plain sheets are invisible to Radix's layer stack. Defer to DrawerStack when one
             // sits above this dialog, including its exit animation, or one Escape closes BOTH.
+            // So is an app overlay over the drawers (⌘K, Settings, New thread) for the frame or two
+            // before its layer registers with Radix, and an Escape then closed this drawer and left
+            // the overlay up: defer while the store has one open too (overlayOverDrawersCloser).
             // Do not stop propagation here: the top plain sheet still needs this key.
-            if (store.drawers.at(-1)?.id !== id) {
+            if (store.drawers.at(-1)?.id !== id || overlayOverDrawersCloser()) {
               event.preventDefault()
               return
             }

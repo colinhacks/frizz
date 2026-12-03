@@ -9,13 +9,19 @@
 //      hand. Left in the tree, its z ranks only inside the nearest stacking context, and this app is full
 //      of them: both sidebars are `position: sticky`, which is a stacking context with no z-index at all,
 //      a card's footer is sticky z-10, a drawer is translated. The update popover hung off the sidebar at
-//      z-50 and still went under the queue cards' z-10 headers that way (2026-10-30).
+//      z-50 and still went under the queue cards' z-10 headers that way (2026-10-30). So is every LAYER
+//      above `chrome`, whatever opens it: the page's root is a stacking context too while the phone's
+//      Settings sheet pins and scales `#root` to recede the page, and a toast and the update's restart card
+//      drawn inside it sat under that sheet (2026-12-03). The page's own chrome alone stays in the page,
+//      and recedes with it.
 //   3. A layer's place is decided by what it must COVER, written next to it below, and the order test
 //      pins every one of those relations, so moving a number that breaks one fails rather than ships.
 //   4. A z-index orders PAINT, and only paint. Every thread drawer is a Radix dialog (a modal one on the
 //      phone), and Radix keeps its own stack of layers that decides who gets Escape, the pointer and the
 //      focus. So a full-screen layer is a member of that stack too — a Radix dialog, or ui/ModalSurface
-//      for one the app draws itself — and nothing else portals to <body> by hand.
+//      for one the app draws itself — and nothing else portals to <body> by hand, but a NOTICE: a toast,
+//      the stalled-restart notice. It blocks nothing and takes no focus, so it goes through ui/TopLayer,
+//      a plain portal, since joining Radix's stack as a modal layer would make what is open under it inert.
 //
 // The bugs each rule answers, all found on 2026-11-01: a toast fired from inside the sign-in modal (or a
 // phone sheet, or the model sheet) was painted under it, so its Retry looked like it did nothing; the
@@ -61,9 +67,10 @@ export const LAYER = {
   /** A selector opened from INSIDE an anchored popover (the agent-settings panel's Selects). */
   selectInPopover: 260,
   /** Toasts. A notification has to be readable whatever is open, so it outranks every modal, dialog and
-   *  popover; a toast under the sign-in modal's scrim made Retry look dead. */
+   *  popover; a toast under the sign-in modal's scrim made Retry look dead. A notice: ui/TopLayer. */
   toast: 280,
-  /** The restart scrim, which alone must cover the whole app while Frizz restarts. */
+  /** The restart scrim, which alone must cover the whole app while Frizz restarts: a ModalSurface while it
+   *  blocks, and the stalled-restart notice through ui/TopLayer once it no longer does. */
   restart: 300,
   /** The panel index.html's navigation gate puts up when it refuses to reload the page again, or when the
    *  boot watchdog is waiting out a failed load: a page that stopped itself, so above everything, the

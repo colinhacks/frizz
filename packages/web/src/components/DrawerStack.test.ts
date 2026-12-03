@@ -19,13 +19,19 @@ test("the queue shell and the standalone /full page both mount the drawer stack"
 
 // The Escape chain lives WITH the stack for the same reason: /full needs the identical unwinding, and
 // two window-level listeners racing over one physical Escape would close two layers at once. App keeps
-// only the ⌘K/⌘I chords.
+// only the ⌘K/⌘I chords. The overlays over the drawers are one list in store.ts, which a thread drawer
+// also reads before it takes an Escape Radix hands it (ThreadSheet), so the two cannot disagree.
 test("the overlay Escape chain lives in DrawerStack, not in the queue shell", () => {
   const stack = read("./DrawerStack.tsx")
   assert.match(stack, /e\.key !== "Escape"/, "DrawerStack owns the Escape handler")
-  for (const guard of ["dismissOpenSelect", "showPalette", "showNewThread", "showGithubPicker", "closeSettingsAnimated", "closeDrawerAnimated"]) {
+  for (const guard of ["dismissOpenSelect", "overlayOverDrawersCloser()", "closeDrawerAnimated"]) {
     assert.ok(stack.includes(guard), `DrawerStack must keep the ${guard} step of the overlay precedence chain`)
   }
+  const overlays = read("../store.ts").match(/export function overlayOverDrawersCloser\(\)[\s\S]*?\n}/)?.[0] ?? ""
+  for (const step of ["showPalette", "showGithubPicker", "showNewThread", "closeSettingsAnimated"]) {
+    assert.ok(overlays.includes(step), `overlayOverDrawersCloser must keep the ${step} step`)
+  }
+  assert.ok(read("./ThreadSheet.tsx").includes("overlayOverDrawersCloser()"), "a thread drawer defers its Escape to an overlay over it")
   assert.ok(!read("../App.tsx").includes("closeSettingsAnimated"), "App must not run a second Escape chain")
 })
 
