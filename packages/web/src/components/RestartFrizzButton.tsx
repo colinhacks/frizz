@@ -98,7 +98,12 @@ export const UPDATE_UNDONE = "Update undone"
 // It is its own labelled section, with both of its versions, because its numbers are a different series
 // from the server's: a popover reading "0.15.68 → 0.15.70" under its heading and then "a newer version,
 // 0.13.28" in a sentence left an operator unable to tell which number was which (2026-12-02).
+//
+// A global install (FrizzSupervisorStatus.launcherGlobalInstall) gets its own sentence: there `npx frizz`
+// would run the new launcher once, and the `frizz` the operator types next would still be the old one.
+// A source checkout never names a launcher update, so it never shows this section.
 const LAUNCHER_COPY = "The npx frizz command that starts Frizz has its own version, and this button can't update it. Stop Frizz in its terminal, then run npx frizz again."
+const GLOBAL_LAUNCHER_COPY = "The frizz command installed with npm i -g has its own version, and this button can't update it. Stop Frizz in its terminal, run npm i -g frizz@latest, then start frizz again."
 // While an update downloads ahead of its restart (FrizzSupervisorStatus.progress, kind "prepare").
 export const PREPARING_COPY = "Frizz keeps running while the update gets ready. The restart afterwards takes a few seconds."
 const undoneCopy = (rejected: string, version: string | undefined) =>
@@ -228,6 +233,7 @@ export function UpdateRestartPopover({
   rejected,
   launcherVersion,
   launcherUpdate,
+  launcherGlobalInstall = false,
   preparing,
   side = "below",
   check,
@@ -247,6 +253,8 @@ export function UpdateRestartPopover({
   launcherVersion?: string
   /** A newer version of the launcher itself, which only starting Frizz again installs. */
   launcherUpdate?: string
+  /** The launcher is a global install, which `npx frizz` does not replace: the section says to reinstall it. */
+  launcherGlobalInstall?: boolean
   /** The update is downloading ahead of its restart: the launcher's checklist instead of the verb. */
   preparing?: BootView
   /** Which way the panel hangs off the button, and so which way its arrow points. */
@@ -316,7 +324,7 @@ export function UpdateRestartPopover({
             <span className="text-[12px] font-semibold text-fg">Launcher</span>
             <span className="font-mono text-[11px] text-muted">{launcherVersion ? `${launcherVersion} → ${launcherUpdate}` : `${launcherUpdate} available`}</span>
           </p>
-          <p className="mt-1 text-[12px] leading-relaxed text-muted">{LAUNCHER_COPY}</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-muted">{launcherGlobalInstall ? GLOBAL_LAUNCHER_COPY : LAUNCHER_COPY}</p>
         </div>
       )}
       {current && check ? (
@@ -763,6 +771,7 @@ export function useUpdateRestart() {
     /** The running launcher's version, and a newer one when npm has it. */
     launcherVersion: status?.launcherVersion,
     launcherUpdate: status?.launcherUpdate,
+    launcherGlobalInstall: status?.launcherGlobalInstall === true,
     /** The update downloading ahead of its restart, as the launcher reports it. */
     preparing,
     /** A click here updates without raising the overlay: the launcher reports the download first. */
@@ -962,7 +971,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
         </AnchoredPanel>
       ) : open ? (
         <AnchoredPanel side={side}>
-          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherVersion={control.launcherVersion} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} news={news} />
+          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherVersion={control.launcherVersion} launcherUpdate={control.launcherUpdate} launcherGlobalInstall={control.launcherGlobalInstall} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} news={news} />
         </AnchoredPanel>
       ) : null}
     </div>

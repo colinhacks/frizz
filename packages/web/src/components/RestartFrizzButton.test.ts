@@ -202,6 +202,10 @@ test("the popover says a newer launcher exists, and how to get it, in every stat
     // A status that names no running launcher still names the newer one, and nothing else.
     const unnamed = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherUpdate: "0.13.2" }))
     assert.match(unnamed, /<span[^>]*>0\.13\.2 available<\/span>/)
+    // A global install is not replaced by `npx frizz`: the `frizz` typed next would still be the old one.
+    const global = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherVersion: "0.13.1", launcherUpdate: "0.13.2", launcherGlobalInstall: true }))
+    assert.match(global, /The frizz command installed with npm i -g has its own version, and this button can&#x27;t update it\. Stop Frizz in its terminal, run npm i -g frizz@latest, then start frizz again\./)
+    assert.doesNotMatch(global, /npx frizz/)
     const without = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state }))
     assert.doesNotMatch(without, /npx frizz/)
     assert.equal((without.match(/<p /g) ?? []).length, 1)

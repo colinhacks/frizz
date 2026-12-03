@@ -596,16 +596,19 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   let launcherAnnounced: string | undefined;
   let launcherNoticeReady = false;
   const shellPackage = typeof (manifest as { name?: unknown }).name === "string" ? (manifest as { name: string }).name : "frizz";
+  // A global bin is not replaced by `npx frizz`: the next plain `frizz` is this version again, so it is
+  // told to reinstall instead.
+  const launcherHow = globalInstall ? `stop Frizz, run npm i -g ${shellPackage}@latest and start it again` : "stop Frizz and run npx frizz again";
   const announceLauncherUpdate = (): void => {
     if (!launcherNoticeReady || !launcherUpdate || launcherUpdate === launcherAnnounced) return;
     launcherAnnounced = launcherUpdate;
-    activityReadout?.notice("progress", "Launcher", `${PACKAGE_VERSION} → ${launcherUpdate} is available · stop Frizz and run npx frizz again to get it`);
+    activityReadout?.notice("progress", "Launcher", `${PACKAGE_VERSION} → ${launcherUpdate} is available · ${launcherHow} to get it`);
   };
   const refreshLauncherUpdate = async (): Promise<void> => {
     try {
       const latest = (await planRegistryUpdate(shellPackage, PACKAGE_VERSION, installer))?.latestVersion;
       if (latest && latest !== launcherUpdate)
-        logger.info("launcher", `Frizz launcher ${latest} is available and this one is ${PACKAGE_VERSION}: stop Frizz and run npx frizz again to get it`);
+        logger.info("launcher", `Frizz launcher ${latest} is available and this one is ${PACKAGE_VERSION}: ${launcherHow} to get it`);
       launcherUpdate = latest;
       announceLauncherUpdate();
     } catch {
@@ -705,6 +708,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     },
     version: () => active.version,
     launcherVersion: PACKAGE_VERSION,
+    launcherGlobalInstall: globalInstall,
     updateVersion: () => updateVersion,
     checkForUpdate,
     updateCheckedAt: () => updateCheckedAt,
