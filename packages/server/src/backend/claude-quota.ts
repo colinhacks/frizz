@@ -328,6 +328,17 @@ async function readSettingsEnv(configDir: string): Promise<Record<string, string
   }
 }
 
+/** The account a Claude Code session started with this environment reports its usage for: the sign-in
+ *  `.claude.json` names (`profileAccount`), unless a configured route outranks it. Claude Code prefers an
+ *  environment or settings credential to that sign-in, and nothing local says whose that credential is. */
+export async function sessionAccount(configDir: string, env: NodeJS.ProcessEnv, profileAccount: string | undefined): Promise<string | undefined> {
+  try {
+    return (await resolveConfiguredRoute(configDir, env)) ? undefined : profileAccount
+  } catch {
+    return undefined
+  }
+}
+
 export async function resolveConfiguredRoute(configDir: string, env: NodeJS.ProcessEnv = process.env): Promise<ConfiguredRoute | undefined> {
   const settings = await readSettingsEnv(configDir)
   const pick = (name: string): string | undefined => (settings[name] ?? env[name])?.trim() || undefined

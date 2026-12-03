@@ -46,6 +46,7 @@ import { createClaudeBrokerDiagnosticWriter, createClaudeBrokerExitWriter, type 
 import { claudeClosureFingerprint, claudePluginSyncEnabled, createClaudePluginSync } from "./claude-plugin-sync.ts"
 import { recordObservedClaudeQuota } from "./claude-quota-observed.ts"
 import { readClaudeAccountEmail } from "./auth-status.ts"
+import { sessionAccount } from "./claude-quota.ts"
 import { CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_INPUT_ACK, CLAUDE_BROKER_CAPABILITY_LIST_SKILLS, CLAUDE_BROKER_CAPABILITY_MCP, CLAUDE_BROKER_CAPABILITY_MCP_RELOAD, CLAUDE_BROKER_CAPABILITY_RELOAD_PLUGINS, CLAUDE_BROKER_CAPABILITY_RENAME, CLAUDE_BROKER_CAPABILITY_STOP_TASK, CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER, CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeMcpReload } from "./claude-agent-sdk-protocol.ts"
 import type {
   ClaudeDiagnostic,
@@ -222,7 +223,10 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   // (claude-quota-observed.ts): a session started before an account switch goes on reporting the old
   // account's numbers into the same file. Were it to pick up the new credential mid-session, its reports
   // would name the old account and only stop the new one's row from taking them, never mislabel them.
-  const startedAs = readClaudeAccountEmail(env.CLAUDE_CONFIG_DIR?.trim() ? join(env.CLAUDE_CONFIG_DIR.trim(), ".claude.json") : join(env.HOME || homedir(), ".claude.json"))
+  // A credential handed to it through its environment or its settings (a configured route: an OAuth
+  // token, a proxy) outranks the sign-in `.claude.json` describes, so its reports name no account.
+  const profileAccount = readClaudeAccountEmail(env.CLAUDE_CONFIG_DIR?.trim() ? join(env.CLAUDE_CONFIG_DIR.trim(), ".claude.json") : join(env.HOME || homedir(), ".claude.json"))
+  const startedAs = sessionAccount(closure.configDir, env, profileAccount)
   const pluginSync = claudePluginSyncEnabled()
     ? createClaudePluginSync({
         fingerprint: () => claudeClosureFingerprint(closure),
@@ -324,7 +328,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     // process because it is the one that sees the stream and it outlives the Frizz server; the server
     // only reads the file (claude-quota-observed.ts). Fire-and-forget: the recorder never rejects.
     onRateLimit: (info: unknown) => {
-      void recordObservedClaudeQuota(info, { cacheDir: join(frizzRoots().cache, "quota-cache"), configDir: closure.configDir, account: startedAs })
+      void startedAs.then((account) => recordObservedClaudeQuota(info, { cacheDir: join(frizzRoots().cache, "quota-cache"), configDir: closure.configDir, account }))
     },
     onDiagnostic: (diagnostic: ClaudeDiagnostic) => {
       // Persist FIRST, then relay. A `crashed` diagnostic is emitted with the process seconds from

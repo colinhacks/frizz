@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { parseCodexQuotaFromRollout, parseCodexQuotaFromRateLimits, queryCodexRateLimits, readCodexQuota, resetCodexQuotaMemo } from "./codex-quota.ts"
-import { parseClaudeUsage, parseClaudeUsageOutput, tokenFromCredentialsJson, readAccessToken, readClaudeQuota, refreshClaudeQuotaInBackground, claudeQuotaRefreshSettled, withObservedClaudeQuota, resolveConfiguredRoute } from "./claude-quota.ts"
+import { parseClaudeUsage, parseClaudeUsageOutput, tokenFromCredentialsJson, readAccessToken, readClaudeQuota, refreshClaudeQuotaInBackground, claudeQuotaRefreshSettled, withObservedClaudeQuota, resolveConfiguredRoute, sessionAccount } from "./claude-quota.ts"
 import { recordObservedClaudeQuota, resetObservedClaudeQuotaThrottle } from "./claude-quota-observed.ts"
 import { frizzRoots, resetFrizzRoots } from "../frizz-paths.ts"
 import { readQuota } from "../quota.ts"
@@ -1165,6 +1165,17 @@ test("configured route: the usage request goes where Claude Code's own requests 
       { ANTHROPIC_BASE_URL: "file:///etc/passwd", ANTHROPIC_AUTH_TOKEN: "b" },
       { ANTHROPIC_BASE_URL: "http://127.0.0.1:8080" },
     ]) assert.equal(await route(env), undefined, JSON.stringify(env))
+  })
+})
+
+test("claude quota: a session's reports name the profile's account only when no configured credential outranks it", async () => {
+  await withSettings(undefined, async (configDir) => {
+    assert.equal(await sessionAccount(configDir, {}, "b@example.com"), "b@example.com", "signed in through .claude.json alone")
+    assert.equal(await sessionAccount(configDir, { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-a" }, "b@example.com"), undefined, "a worker handed a's token in its environment")
+    assert.equal(await sessionAccount(configDir, { ANTHROPIC_BASE_URL: "http://127.0.0.1:8787", ANTHROPIC_AUTH_TOKEN: "placeholder" }, "b@example.com"), undefined, "a worker behind a proxy")
+  })
+  await withSettings({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-a" }, async (configDir) => {
+    assert.equal(await sessionAccount(configDir, {}, "b@example.com"), undefined, "a token in Claude Code's settings")
   })
 })
 
