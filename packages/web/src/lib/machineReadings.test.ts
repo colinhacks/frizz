@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { diskLine, diskTone, fillRate, formatBytes, keepReadings, usedFraction } from "./diskUsage.ts"
+import { busyShare, busyTone, diskLine, diskTone, fillRate, formatBytes, keepReadings, processorLine, usedFraction } from "./machineReadings.ts"
 
 const GB = 1e9
 const reading = (freeGb: number, atSec: number, totalGb = 494.4) => ({ totalBytes: totalGb * GB, freeBytes: freeGb * GB, readAt: atSec * 1000 })
@@ -42,4 +42,15 @@ test("the line names a trend only past 10 MB a minute, in the total's place", ()
   assert.equal(diskLine(d, 120e6), "54.2 GB free · using 120 MB a minute")
   assert.equal(diskLine(d, 2.304 * GB), "54.2 GB free · using 2.3 GB a minute")
   assert.equal(diskLine(d, -1.5 * GB), "54.2 GB free · freeing 1.5 GB a minute")
+})
+
+test("the processor reads busy as load over cores, capped, in the same tones", () => {
+  assert.equal(busyShare(6.8, 14).toFixed(2), "0.49")
+  assert.equal(busyShare(20, 14), 1)
+  assert.equal(busyShare(1, 0), 0)
+  assert.equal(busyTone(0.49), undefined)
+  assert.equal(busyTone(0.8), "accent")
+  assert.equal(busyTone(0.95), "danger")
+  assert.equal(processorLine(6.83, 14), "14 cores · load 6.8")
+  assert.equal(processorLine(0.2, 1), "1 core · load 0.2")
 })

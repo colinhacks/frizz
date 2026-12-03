@@ -1,6 +1,6 @@
 import { statfs } from "node:fs/promises"
-import { homedir } from "node:os"
-import type { DiskUsage } from "@frizz/shared"
+import { availableParallelism, homedir, loadavg, uptime } from "node:os"
+import type { DiskUsage, MachineStatus } from "@frizz/shared"
 
 /**
  * How full the disk holding the home folder is: where Frizz keeps its data and where the projects usually
@@ -14,4 +14,9 @@ import type { DiskUsage } from "@frizz/shared"
 export async function readDiskUsage(path = homedir()): Promise<DiskUsage> {
   const s = await statfs(path)
   return { totalBytes: s.blocks * s.bsize, freeBytes: s.bavail * s.bsize, readAt: Date.now() }
+}
+
+/** The disk, with how long the machine has been up and how busy it is: the kernel's counters, read as asked. */
+export async function readMachineStatus(): Promise<MachineStatus> {
+  return { disk: await readDiskUsage(), uptimeSec: uptime(), load: loadavg()[0] ?? 0, cpus: availableParallelism() }
 }

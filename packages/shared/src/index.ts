@@ -5746,8 +5746,7 @@ export const QuotaSnapshot = z.object({
 })
 export type QuotaSnapshot = z.infer<typeof QuotaSnapshot>
 
-// How full the disk holding the home folder is, on the machine running Frizz (server: disk-usage.ts).
-// Read on demand, only while Settings is open: one statfs call, no process and nothing kept between reads.
+// How full the disk holding the home folder is, on the machine running Frizz (server: machine-status.ts).
 export const DiskUsage = z.object({
   totalBytes: z.number(),
   freeBytes: z.number(),
@@ -5755,6 +5754,18 @@ export const DiskUsage = z.object({
   readAt: z.number(),
 })
 export type DiskUsage = z.infer<typeof DiskUsage>
+
+// The machine running Frizz, for Settings' computer page and its Storage row. Read on demand, only while
+// Settings is open: a statfs call and the kernel's own counters, no process and nothing kept between reads.
+export const MachineStatus = z.object({
+  disk: DiskUsage,
+  /** Seconds since the machine booted. */
+  uptimeSec: z.number(),
+  /** The one-minute load average: how many processes wanted a core, on average. */
+  load: z.number(),
+  cpus: z.number(),
+})
+export type MachineStatus = z.infer<typeof MachineStatus>
 
 // ---- Provider auth (local credential presence) ----
 // Whether a provider's LOCAL credential exists — the signal the new-thread dispatch gate keys on.

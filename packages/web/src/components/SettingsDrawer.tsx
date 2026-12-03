@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { Check, ChevronLeft, Copy, Laptop, Megaphone } from "lucide-react"
+import { Check, ChevronLeft, ChevronRight, Copy, Laptop, Megaphone } from "lucide-react"
 import { type Settings } from "@frizz/shared"
 import { pushChangelogDrawer, store, type ConnectionState } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
@@ -15,7 +15,9 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { UsageCard } from "./UsageCard.tsx"
-import { StorageRow } from "./StorageRow.tsx"
+import { ProcessorRow, StorageRow, UptimeRow } from "./MachineRows.tsx"
+import { useMachineStatus } from "../api/machineStatus.ts"
+import { formatBytes } from "../lib/machineReadings.ts"
 import { navigate } from "../lib/navigation.ts"
 import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { useTickingElapsed } from "./BootProgress.tsx"
@@ -180,13 +182,20 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
   useBackClosesLayer(true, closing, onClose)
   const changelog = useSettingsPage()
   const nav = useChangelogNav()
-  const openChangelog = () => {
+  // WHICH page slides in: the changelog, or the computer behind the Connected row. One at a time, so they
+  // share the one page slot and its motion; the kind is kept while it slides back out.
+  const [kind, setKind] = useState<SettingsPage>("changelog")
+  const machine = useSupervisorStatus().data?.remoteHost
+  const openPage = (page: SettingsPage) => {
+    setKind(page)
     nav.back()
     changelog.open()
   }
   // Each level of the page steps back one: a release to the changelog, the changelog to Settings.
-  const back = () => (nav.release ? nav.back() : changelog.close())
-  const title = changelog.shown ? (nav.release ? releaseTitle(nav.release) : "Changelog") : "Settings"
+  const back = () => (kind === "changelog" && nav.release ? nav.back() : changelog.close())
+  const title = !changelog.shown ? "Settings"
+    : kind === "computer" ? machine ?? "This computer"
+    : nav.release ? releaseTitle(nav.release) : "Changelog"
   return (
     <ModalSurface
       data-mobile-settings-page
@@ -217,7 +226,7 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
                 className="flex max-w-full items-center rounded-md py-2 pl-0.5 pr-2 text-[16px] text-accent outline-none focus-visible:ring-2 focus-visible:ring-focus active:opacity-60"
               >
                 <ChevronLeft aria-hidden size={24} strokeWidth={2.2} className="-mr-0.5 shrink-0" />
-                <span className="truncate">{nav.release ? "Changelog" : "Settings"}</span>
+                <span className="truncate">{kind === "changelog" && nav.release ? "Changelog" : "Settings"}</span>
               </button>
             ) : (
               <span className="pl-2">
@@ -245,7 +254,7 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
             className={`absolute inset-0 flex flex-col transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${changelog.shown ? "-translate-x-1/4 opacity-0" : ""}`}
           >
             <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">
-              <SettingsPages.Provider value={openChangelog}>{children}</SettingsPages.Provider>
+              <SettingsPages.Provider value={openPage}>{children}</SettingsPages.Provider>
             </div>
           </div>
           {changelog.mounted ? (
@@ -255,7 +264,7 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
               onTransitionEnd={(e) => e.target === e.currentTarget && changelog.settled()}
               className={`absolute inset-0 flex flex-col bg-bg pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${changelog.shown ? "translate-x-0" : "translate-x-full"}`}
             >
-              <ChangelogView nav={nav} />
+              {kind === "computer" ? <ComputerPage /> : <ChangelogView nav={nav} />}
             </div>
           ) : null}
           {/* The changelog's own step back to Settings; a release's page takes one more (ChangelogView). */}
@@ -266,8 +275,31 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
   )
 }
 
+type SettingsPage = "changelog" | "computer"
+
 /** Opens a page inside the phone Settings sheet. Null outside it (the desktop drawer has no pages). */
-const SettingsPages = createContext<(() => void) | null>(null)
+const SettingsPages = createContext<((page: SettingsPage) => void) | null>(null)
+
+/**
+ * THE COMPUTER BEHIND THE CONNECTED ROW (2026-12-04): what this phone is connected to, and how that machine is
+ * doing. Storage was its own Status row until then, and when the connection dropped two rows said so; the
+ * connection and the readings now sit together, and the Connected row keeps the free space on its line.
+ * Every reading here is asked only while the page is open (api/machineStatus.ts).
+ */
+function ComputerPage() {
+  return (
+    <div data-scroll-view="one" data-settings-computer className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">
+      <SettingsGroup label="Connection" phone>
+        <ConnectionRow />
+      </SettingsGroup>
+      <SettingsGroup label="Resources" phone>
+        <StorageRow phone />
+        <ProcessorRow phone />
+        <UptimeRow phone />
+      </SettingsGroup>
+    </div>
+  )
+}
 
 /**
  * A page pushed inside the Settings sheet: mounted off the right edge first, then slid in on the next frames,
@@ -554,7 +586,6 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
   return (
     <>
       <ConnectionRow />
-      <StorageRow phone />
       <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
       <ChangelogRow phone />
     </>
@@ -566,29 +597,52 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
  * until then: the address already in the address bar, which said nothing the dot did not. It names the
  * machine instead (the supervisor's `remoteHost`, "the Mac"), says what this session may do there, and
  * offers the one thing a phone can do about a dropped connection, which is to load the page again.
+ *
+ * In Settings it is also the way to the computer's page (2026-12-04): a press anywhere opens it, and the line
+ * carries the free space, the one reading worth a glance. On that page it is the plain row, with no way
+ * further in.
  */
 function ConnectionRow() {
   const { connection } = useSnapshot(store)
   const status = useSupervisorStatus().data
+  const openPage = useContext(SettingsPages)
+  const disk = useMachineStatus().status?.disk
   const conn = CONNECTION_WORD[connection]
   const machine = status?.remoteSession ? status.remoteHost ?? "the computer running Frizz" : undefined
   const label = connection === "open" ? `${conn.word}${machine ? ` to ${machine}` : ""}`
     : connection === "connecting" ? `${conn.word}${machine ? ` to ${machine}` : ""}…`
     : `${conn.word}${machine ? ` from ${machine}` : ""}`
-  const description = connection === "closed" ? "Threads stop updating until it reconnects"
+  const state = connection === "closed" ? "Threads stop updating until it reconnects"
     : connection === "connecting" ? "Threads catch up once it connects"
     : !machine ? "Threads update as they change"
     : status?.remoteAccess === "read-and-answer" ? "Can read threads and answer questions"
     : "Full control"
+  const description = openPage && disk ? `${state} · ${formatBytes(disk.freeBytes)} free` : state
+  const open = openPage ? () => openPage("computer") : undefined
   return (
     <SettingsRow
       phone
       setting="connection"
       leading={<ConnectionMark dot={conn.dot} />}
       label={label}
-      description={description}
-      control={connection === "closed" ? <SettingsAction phone data="data-connection-reload" onClick={() => navigate(null, { reason: "the phone's Settings asked to reconnect" })}>Reload</SettingsAction> : undefined}
+      description={<span className="block truncate tabular-nums">{description}</span>}
+      onPress={open}
+      control={connection === "closed" ? <SettingsAction phone data="data-connection-reload" onClick={() => navigate(null, { reason: "the phone's Settings asked to reconnect" })}>Reload</SettingsAction>
+        : open ? <PageChevron label="Open this computer's details" onClick={open} /> : undefined}
     />
+  )
+}
+
+/**
+ * The way into a page, as iOS Settings draws it: a chevron at the row's edge, the one control a keyboard or a
+ * screen reader reaches (the row's own press is hidden from them). Ink placed as the picker's chevron
+ * (SettingsParts' PhonePickerControl): it paints 6 of its 15 box px, so -mr-[5px] puts it on the card's inset.
+ */
+function PageChevron({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" aria-label={label} onClick={onClick} className="flex shrink-0 items-center self-stretch rounded-md text-muted outline-none focus-visible:ring-2 focus-visible:ring-focus">
+      <ChevronRight size={15} aria-hidden className="-mr-[5px]" />
+    </button>
   )
 }
 
@@ -601,7 +655,7 @@ function ConnectionRow() {
 function ChangelogRow({ phone }: { phone: boolean }) {
   const openPage = useContext(SettingsPages)
   const open = () => {
-    if (openPage) return openPage()
+    if (openPage) return openPage("changelog")
     if (!closeSettingsAnimated()) store.showSettings = false
     pushChangelogDrawer()
   }

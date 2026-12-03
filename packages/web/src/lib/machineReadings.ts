@@ -1,8 +1,8 @@
 import type { DiskUsage } from "@frizz/shared"
 
-// THE STORAGE ROW'S READINGS (components/StorageRow.tsx): how full the Frizz machine's disk is, and how fast
-// that is changing. The server answers one statfs call per ask and keeps nothing, so the rate is worked out
-// here, from the readings this page took while Settings was open.
+// THE MACHINE'S READINGS (components/MachineRows.tsx): how full the Frizz machine's disk is and how fast that
+// is changing, and how busy its processor is. The server answers each ask from the kernel's counters and
+// keeps nothing, so the rate is worked out here, from the readings this page took while Settings was open.
 
 /** How often Settings asks while it is open. */
 export const DISK_POLL_MS = 3_000
@@ -67,4 +67,19 @@ export function diskLine(d: DiskUsage, rate: number | undefined): string {
   const free = `${formatBytes(d.freeBytes)} free`
   if (rate === undefined || Math.abs(rate) < STEADY_BYTES_PER_MIN) return `${free} of ${formatBytes(d.totalBytes)}`
   return `${free} · ${rate > 0 ? "using" : "freeing"} ${formatRate(Math.abs(rate))} a minute`
+}
+
+/** How busy the processor is, from the one-minute load average over the cores: 0 to 1, capped at 1. */
+export function busyShare(load: number, cpus: number): number {
+  return cpus > 0 ? Math.min(1, Math.max(0, load / cpus)) : 0
+}
+
+/** The processor ring's color: amber from three quarters busy, red from nine tenths. */
+export function busyTone(share: number): "danger" | "accent" | undefined {
+  return share >= 0.9 ? "danger" : share >= 0.75 ? "accent" : undefined
+}
+
+/** "14 cores · load 6.8": what the ring's share is made of, for a reader who knows load averages. */
+export function processorLine(load: number, cpus: number): string {
+  return `${cpus} ${cpus === 1 ? "core" : "cores"} · load ${load.toFixed(1)}`
 }
