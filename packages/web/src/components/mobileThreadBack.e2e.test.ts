@@ -398,3 +398,80 @@ test("On All projects, a link to the board on screen folded into a thread's open
     await browser.close()
   }
 })
+
+// THE TRIAGE LOOP (lib/mobileTriage `leaveFiledThread`): Done opens the next thread that needs you in the
+// filed thread's own history entry, so Back from it goes where Back from the first thread would have, in one
+// step, and never to a thread already done. From the board the loop popped back to the board and pushed the
+// next thread, which iOS pictured under an edge swipe as the filed thread; from a link it popped onto that
+// first thread, done, every time (2026-12-03). The done thread is reopened for the loop's second turn.
+test("Done on a phone opens the next thread in place, so one Back leaves the loop", { skip: !url, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const origin = new URL(url!).origin
+  const headers = { origin, "content-type": "application/json" }
+  const setState = async (slug: string, state: "open" | "archived") => {
+    const res = await fetch(`${origin}/_frizz/rpc/setThreadState`, { method: "POST", headers, body: JSON.stringify({ slug, state }) })
+    assert.equal(res.status, 200, `setThreadState ${slug} ${state}`)
+  }
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", error => errors.push(String(error)))
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    const boardPath = new URL(url!).pathname
+    const outside = "data:text/html,<h1>Outside Frizz</h1>"
+    const pushes = () => page.evaluate(() => (window as unknown as { __pushes: string[] }).__pushes.splice(0))
+    await page.evaluateOnNewDocument(() => {
+      const w = window as unknown as { __pushes: string[] }
+      w.__pushes = []
+      const push = history.pushState.bind(history)
+      history.pushState = (state, title, href) => {
+        w.__pushes.push(String(href ?? ""))
+        push(state, title, href)
+      }
+    })
+    // On the thread, its drawer done sliding in (the one before it gone) and its Done under the finger.
+    const onThread = (slug: string) => page.waitForFunction(slug => {
+      if (new URLSearchParams(location.search).get("thread") !== slug) return false
+      if (document.querySelectorAll("[data-mobile-thread-back]").length !== 1) return false
+      if (document.getAnimations().some(animation => animation.playState === "running")) return false
+      const done = document.querySelector("[data-phone-done]")
+      if (!done) return false
+      const r = done.getBoundingClientRect()
+      return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("[data-phone-done]")
+    }, { timeout: 10_000 }, slug)
+    const loop = async (how: string, open: () => Promise<void>) => {
+      await setState("open-thread", "open")
+      await setState("done-thread", "open")
+      try {
+        await page.goto(outside)
+        await open()
+        await onThread("open-thread")
+        const before = await page.evaluate(() => ({ length: history.length, idx: (history.state as { idx?: number } | null)?.idx }))
+        await pushes()
+        await page.click("[data-phone-done]")
+        await onThread("done-thread").catch(() => assert.fail(`${how}: Done did not open the next thread`))
+        assert.deepEqual(await pushes(), [], `${how}: the next thread pushed an entry`)
+        assert.deepEqual(await page.evaluate(() => ({ length: history.length, idx: (history.state as { idx?: number } | null)?.idx })), before, `${how}: the history moved`)
+        await page.click("[data-mobile-thread-back]")
+        await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), { timeout: 10_000 }, boardPath)
+          .catch(() => assert.fail(`${how}: one ← did not land on the board`))
+        await page.goBack({ waitUntil: "load" })
+        assert.equal(page.url(), outside, `${how}: Back from the board did not leave Frizz`)
+      } finally {
+        await setState("open-thread", "open")
+        await setState("done-thread", "archived")
+      }
+    }
+    await loop("from the board", async () => {
+      await page.goto(url!, { waitUntil: "networkidle2" })
+      await page.click('[data-mobile-tab="queue"]')
+      await page.waitForSelector('[data-mobile-thread-row="open-thread"]')
+      await page.click('[data-mobile-thread-row="open-thread"]')
+    })
+    await loop("from a link", () => page.goto(`${url}?thread=open-thread`, { waitUntil: "networkidle2" }).then(() => undefined))
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

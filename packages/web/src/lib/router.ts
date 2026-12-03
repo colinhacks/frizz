@@ -230,6 +230,27 @@ let appliedAddress: string | null = null
 // The last address the route tree itself applied (applyLocation), which the page is drawn at.
 let landedAddress: string | null = null
 let resync: (() => void) | null = null
+// A thread whose opening REPLACES the entry the page is on rather than pushing one (`openInPlace`).
+let inPlace: string | null = null
+
+/**
+ * Have the store's next opening of `slug` take over the current history entry instead of pushing its
+ * own: the phone's triage loop moving from the thread it just filed to the next one (lib/mobileTriage
+ * `leaveFiledThread`). The filed thread's entry becomes the next thread's, so however many threads the
+ * loop runs through, the history under the open one is what it was under the first: Back, the edge
+ * swipe and the header's ← all land where the loop started, in one step.
+ *
+ * ONE TASK LONG. The store's notification reaches the sync a microtask after the opening, so by the next
+ * task it has been spent or will never be: an opening the sync skips (a drawer over a thread's own page,
+ * a slug the Console sends to its project's page) would otherwise leave it armed, and a later, unrelated
+ * opening of the same thread would replace the entry it should have pushed, losing a Back.
+ */
+export function openInPlace(slug: string): void {
+  inPlace = slug
+  setTimeout(() => {
+    if (inPlace === slug) inPlace = null
+  }, 0)
+}
 
 /**
  * The router came to rest at this address, by Back, Forward, a push or a replace. Usually the route tree
@@ -338,11 +359,13 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     // OPENING a thread pushes history — a URL naming a thread the address bar does not already name.
     // Unwinding, non-thread transitions and a rewrite that keeps the thread (the unprefixed `/?thread=x`
     // taking its `/project/<slug>` prefix once the board names it, the sidebar or the rail put away or
-    // brought back) replace.
+    // brought back) replace. So does an opening asked for in place (`openInPlace`).
     const opening = thread !== null && thread !== addressedThread(location.pathname, currentSearch())
+    const replacing = opening && thread === inPlace
+    if (opening) inPlace = null
     // The address this writes is the store's own, so the store has seen it.
     appliedAddress = `${pathname}${search}`
-    navigate(appliedAddress, { replace: !opening })
+    navigate(appliedAddress, { replace: !opening || replacing })
   }
   const stopStore = subscribe(store, sync)
   const stopPane = subscribe(paneProto, sync)
