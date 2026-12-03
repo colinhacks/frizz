@@ -19,6 +19,7 @@ import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import { sameStep, tickHumanTodo, useHumanTodos, useStepsAnswer, type StepsReply } from "../lib/stepsAnswer.ts"
 import { ThreadSlugContext } from "../lib/threadContexts.ts"
+import { useFingerTap } from "../lib/touch.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { ReplyCard } from "./AnswersCard.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -69,7 +70,7 @@ export function StepsList({ steps, done }: { steps: readonly AwaitingStep[]; don
   const todos = useHumanTodos(thread)
   const own = steps.map((step) => ({ step, todo: todos.find((todo) => sameStep(todo.text, step.text)) }))
   const rows = done ? [...sentAlongside(todos, own.map(({ todo }) => todo)), ...own] : own
-  const list = (onTicked?: (event: MouseEvent<HTMLButtonElement>) => void) => (
+  const list = (onTicked?: (event: MouseEvent<HTMLElement>) => void) => (
     <ul className="frizz-todos">
       {rows.map(({ step, todo }, i) => thread && todo && owed(todo) && !carriedBelow
         ? <TodoRow key={i} slug={thread.id} todo={todo} onTicked={onTicked} />
@@ -134,25 +135,32 @@ function RecordRow({ step, done }: { step: AwaitingStep; done: boolean }) {
   )
 }
 
-function TodoRow({ slug, todo, onTicked }: { slug: string; todo: HumanTodo; onTicked?: (event: MouseEvent<HTMLButtonElement>) => void }) {
+function TodoRow({ slug, todo, onTicked }: { slug: string; todo: HumanTodo; onTicked?: (event: MouseEvent<HTMLElement>) => void }) {
   const html = useMarkdownHtml(todo.text)
   const labelId = useId()
+  const tap = useFingerTap()
+  const tick = (event: MouseEvent<HTMLElement>) => {
+    tickHumanTodo(slug, todo.id, !todo.done)
+    onTicked?.(event)
+  }
   return (
-    <li data-human-todo data-done={todo.done} data-staged={todo.staged} className="frizz-todo">
+    // UNDER A FINGER THE WHOLE ROW IS THE TARGET (2026-12-03: "the only way to check [one] is by tapping the
+    // check box and that target is just too small for a thumb"). A tap on the title, or on the gutter beside
+    // and below the box, ticks it, as a tap on a settings row toggles its switch. A link in the title keeps
+    // its own tap, and the body stays out: it holds the commands to copy and the links the act needs. Under
+    // a mouse only the box ticks, so the text stays a thing to select and a click on it never moves state.
+    <li data-human-todo data-done={todo.done} data-staged={todo.staged} onPointerDown={tap.onPointerDown} onClick={(event) => { if (tap.fingerTap(event) && isRowTap(event)) tick(event) }} className="frizz-todo [-webkit-tap-highlight-color:transparent] pointer-coarse:cursor-pointer">
       <span className={boxClass(todo.done, todo.staged)}>
         {todo.done && <BoxCheck />}
-        {/* Only the box is the control: the text holds links to follow and commands to select. The
-            button hangs past the box so a 16px square is not a 16px target: 26px under a pointer, 36px
-            under a finger. */}
+        {/* The box is the control a keyboard and a screen reader reach; the row's tap above is a finger's
+            shortcut to it. The button hangs past the box so a 16px square is not a 16px target: 26px under
+            a pointer, 36px under a finger. */}
         <button
           type="button"
           role="checkbox"
           aria-checked={todo.done}
           aria-labelledby={labelId}
-          onClick={(event) => {
-            tickHumanTodo(slug, todo.id, !todo.done)
-            onTicked?.(event)
-          }}
+          onClick={tick}
           onMouseDown={(event) => event.preventDefault()}
           className="absolute -inset-[5px] rounded-md outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 pointer-coarse:-inset-[10px]"
         />
@@ -239,7 +247,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
   thread: TodoThread
   onReplied?: () => void
   onReplyFailed?: () => void
-  children: (onTicked: (event: MouseEvent<HTMLButtonElement>) => void) => ReactNode
+  children: (onTicked: (event: MouseEvent<HTMLElement>) => void) => ReactNode
 }) {
   const { staged } = useStepsAnswer(thread)
   const promptBoxSends = usePromptBoxSends()
@@ -260,7 +268,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
   // A mouse tick parks focus on the list, so Enter sends right after it. Not when the box already holds
   // focus (a keyboard tick keeps its ring), and not out of a text box: a caret there is the human writing
   // the note that rides this answer.
-  const onTicked = (event: MouseEvent<HTMLButtonElement>) => {
+  const onTicked = (event: MouseEvent<HTMLElement>) => {
     const active = document.activeElement
     if (active !== event.currentTarget && !isTextEntry(active)) frame.current?.focus()
   }
@@ -343,6 +351,15 @@ function useSendAlone(thread: TodoThread, onReplied?: () => void, onReplyFailed?
       },
     })
   }
+}
+
+/** A tap on a step's row outside its box: not on a link or another control, not in the body, and not the
+ *  tap that ends a text selection. Whether a finger made it is the press's to say (lib/touch useFingerTap). */
+function isRowTap(event: MouseEvent<HTMLElement>): boolean {
+  const target = event.target as Element
+  if (target.closest("a, button, input, .frizz-todo-body")) return false
+  const selection = window.getSelection()
+  return !selection || selection.isCollapsed || !event.currentTarget.contains(selection.anchorNode)
 }
 
 function isTextEntry(el: Element | null): boolean {
