@@ -1044,6 +1044,20 @@ test("claude quota: a machine whose token Frizz cannot read shows what its own s
   })
 }))
 
+test("claude quota: a session's report from another account, or from an unrecorded one, freshens the gauge but stops the reading naming the account", () => {
+  const T = 1791750000 * SEC
+  const served = { status: "ok" as const, account: "b@example.com", windows: [{ key: "5h", label: "5h", usedPercent: 12, resetsAt: 1791757200 }] }
+  const report = (account?: string) => ({ at: T + MIN, windows: [{ key: "5h", label: "5h", usedPercent: 99, resetsAt: 1791757200, at: T + MIN, ...(account ? { account } : {}) }] })
+  // A worker started under a before the switch to b reports a's 99% into the same file.
+  const fromA = withObservedClaudeQuota(served, T, report("a@example.com"), T + 2 * MIN)
+  assert.equal(fromA.windows[0]?.usedPercent, 99, "the gauge still takes the newer report, as before")
+  assert.equal(fromA.account, undefined, "but the reading no longer names b, so b's row keeps the helper's")
+  assert.equal(withObservedClaudeQuota(served, T, report(undefined), T + 2 * MIN).account, undefined, "nor does a report whose session recorded no account")
+  const fromB = withObservedClaudeQuota(served, T, report("B@example.com"), T + 2 * MIN)
+  assert.equal(fromB.account, "b@example.com", "a report from b's own session keeps the name")
+  assert.equal(JSON.stringify(fromB.windows).includes("account"), false, "and no window carries a session's account out")
+})
+
 test("claude quota: a session's report newer than the endpoint's reading takes over the windows it names, and only those", () => {
   const T = 1791750000 * SEC
   const served = {
@@ -1153,6 +1167,21 @@ test("configured route: the usage request goes where Claude Code's own requests 
     ]) assert.equal(await route(env), undefined, JSON.stringify(env))
   })
 })
+
+test("claude quota: a reading through a configured route names no account, whatever .claude.json says", () => withCache(async (cacheDir) => {
+  await withSettings({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-route" }, async (configDir) => {
+    const q = await readClaudeQuota("claude-test", {
+      cacheDir,
+      now: () => 0,
+      readToken: signedOut,
+      readAccount: () => "b@example.com",
+      readRoute: () => resolveConfiguredRoute(configDir, {}),
+      fetchImpl: usageResponse(200, endpointBody),
+    })
+    assert.equal(q.status, "ok", "the gauge still has the route's reading")
+    assert.equal(q.account, undefined)
+  })
+}))
 
 test("claude quota: with no readable token, the configured route is asked — never Claude Code — and a route that fails backs off", () => withCache(async (cacheDir) => {
   await withSettings({ ANTHROPIC_BASE_URL: "http://127.0.0.1:8787", ANTHROPIC_AUTH_TOKEN: "placeholder" }, async (configDir) => {

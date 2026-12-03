@@ -43,8 +43,10 @@ const WINDOW_IDENTITY: Record<string, readonly [key: string, label: string]> = {
   seven_day_sonnet: ["weekly-sonnet", "Weekly (Sonnet)"],
 }
 
-/** One window, with the instant (ms) a session last reported it. */
-export type ObservedWindow = QuotaWindow & { at: number }
+/** One window, with the instant (ms) a session last reported it, and the account that session's Claude
+ *  Code was signed in as when it started, when that was known. A worker started before an account switch
+ *  keeps reporting the old account's numbers into the same file, and only this tells them apart. */
+export type ObservedWindow = QuotaWindow & { at: number; account?: string }
 
 export interface ObservedClaudeQuota {
   /** The newest report in the record (ms). */
@@ -153,7 +155,7 @@ export async function readObservedClaudeQuota(cacheDir: string, configDir: strin
     const usedPercent = finite(w.usedPercent)
     const resetsAt = finite(w.resetsAt)
     if (typeof w.key !== "string" || typeof w.label !== "string" || at === undefined || usedPercent === undefined) continue
-    const window: ObservedWindow = { key: w.key, label: currentQuotaLabel(w.label), usedPercent, at, ...(resetsAt === undefined ? {} : { resetsAt }) }
+    const window: ObservedWindow = { key: w.key, label: currentQuotaLabel(w.label), usedPercent, at, ...(resetsAt === undefined ? {} : { resetsAt }), ...(typeof w.account === "string" ? { account: w.account } : {}) }
     if (live(window, now)) windows.push(window)
   }
   if (windows.length === 0) return undefined
@@ -174,21 +176,21 @@ export function resetObservedClaudeQuotaThrottle(): void {
  */
 export async function recordObservedClaudeQuota(
   info: unknown,
-  where: { cacheDir: string; configDir: string; now?: number },
+  where: { cacheDir: string; configDir: string; now?: number; account?: string },
 ): Promise<boolean> {
   try {
     const now = where.now ?? Date.now()
     const reported = windowsFromRateLimitInfo(info)
     if (reported.length === 0) return false
     const path = observedQuotaPath(where.cacheDir, where.configDir)
-    const signature = JSON.stringify(reported)
+    const signature = JSON.stringify([where.account, reported])
     const last = lastWritten.get(path)
     if (last && last.signature === signature && now - last.at < REWRITE_INTERVAL_MS) return false
     // A frame that names only the binding window must not erase the others a fuller frame left, so
     // the record is merged per window; each keeps the instant it was itself reported.
     const standing = await readObservedClaudeQuota(where.cacheDir, where.configDir, now)
     const windows = new Map<string, ObservedWindow>((standing?.windows ?? []).map((w) => [w.key, w]))
-    for (const window of reported) windows.set(window.key, { ...window, at: now })
+    for (const window of reported) windows.set(window.key, { ...window, at: now, ...(where.account ? { account: where.account } : {}) })
     await mkdir(where.cacheDir, { recursive: true, mode: 0o700 })
     const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
     try {

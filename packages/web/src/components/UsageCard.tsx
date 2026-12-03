@@ -274,7 +274,7 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
       {phone && email && signedIn !== "signed-out" && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
       <div className="mt-2">{body}</div>
       {signedIn !== "signed-out" && quota?.status === "ok" && quota.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
-        <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined)} scale={scale} />
+        <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined)} verified={!!email && quota.account?.toLowerCase() === email.toLowerCase()} scale={scale} />
       ) : null}
     </div>
   )
@@ -295,7 +295,13 @@ const ACCOUNT_STATE_WORDS: Record<Exclude<HelperAccount["state"], "ok">, string>
  * window the gauge would pick. The one in use is in full foreground with its own marker, and the helper's
  * reason for an account it cannot use rides the address's title.
  */
-function AccountsBlock({ list, window, scale }: { list: AccountList; window: QuotaWindow | undefined; scale: Scale }) {
+function AccountsBlock({ list, window, verified, scale }: {
+  list: AccountList
+  window: QuotaWindow | undefined
+  /** The gauge's reading names the signed-in account, so the server laid it over the in-use row. */
+  verified: boolean
+  scale: Scale
+}) {
   if (!window) return null
   return (
     <div data-helper-accounts={list.helper} className="mt-2.5 border-t border-border pt-2">
@@ -322,11 +328,12 @@ function AccountsBlock({ list, window, scale }: { list: AccountList; window: Quo
                 {active && <span className="shrink-0 whitespace-pre text-muted"> · in use</span>}
               </span>
               <span className="shrink-0 tabular-nums">
-                {/* The account in use shows its number whatever the helper last said of it: the server lays the
-                    gauge's own reading over this row, and a helper's "Spent" from before a reset would
-                    otherwise hide the headroom the gauge above already shows. The helper's word stays in
-                    the title. */}
-                {account.state === "ok" || (active && left !== undefined)
+                {/* The account in use shows its number whatever the helper last said of it, once the server
+                    has laid the gauge's own reading of that account over this row: a helper's "Spent" from
+                    before a reset would otherwise hide the headroom the gauge above already shows. The
+                    helper's word stays in the title. Without that reading the number is the helper's own,
+                    and its word ("Needs sign-in") is what the row shows. */}
+                {account.state === "ok" || (active && verified && left !== undefined)
                   ? left !== undefined ? <span className={tone} title={account.state === "ok" ? undefined : `Account helper: ${ACCOUNT_STATE_WORDS[account.state]}`}>{left}%</span> : <span className="text-muted" title={`No ${window.label} reading for this account`}>—</span>
                   : <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state]}</span>}
               </span>

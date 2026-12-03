@@ -490,8 +490,10 @@ async function refreshQuota(
 ): Promise<{ quota: ProviderQuota; cli?: CliRuns }> {
   const readAccount = deps.readAccount ?? (deps.readToken ? () => undefined : () => readClaudeAccountEmail())
   const before = readAccount()
-  const refreshed = await refreshQuotaUntagged(claudeBin, deps, now, standing)
-  const account = before !== undefined && readAccount() === before ? before : undefined
+  const { routed, ...refreshed } = await refreshQuotaUntagged(claudeBin, deps, now, standing)
+  // A configured route holds a credential of its own (an environment token, a proxy's sign-in), which
+  // `.claude.json` says nothing about, so its reading names no account.
+  const account = !routed && before !== undefined && readAccount() === before ? before : undefined
   const { account: _untrusted, ...quota } = refreshed.quota
   return { ...refreshed, quota: account && quota.status === "ok" ? { ...quota, account } : quota }
 }
@@ -501,7 +503,7 @@ async function refreshQuotaUntagged(
   deps: ClaudeQuotaDeps,
   now: number,
   standing: Pick<SharedQuota, "cli" | "configured"> | undefined,
-): Promise<{ quota: ProviderQuota; cli?: CliRuns }> {
+): Promise<{ quota: ProviderQuota; cli?: CliRuns; routed?: true }> {
   const cli = standing?.cli
   const doFetch = deps.fetchImpl ?? fetch
   const readToken = deps.readToken ?? readAccessToken
@@ -525,7 +527,7 @@ async function refreshQuotaUntagged(
       route = undefined
     }
     if (!route) throw new Error("Not signed in to Claude")
-    return { quota: await refreshThroughRoute(route, doFetch, now, standing?.configured) }
+    return { quota: await refreshThroughRoute(route, doFetch, now, standing?.configured), routed: true }
   }
   let res: Response
   try {
@@ -919,7 +921,7 @@ export function withObservedClaudeQuota(
   now: number,
 ): ProviderQuota {
   if (!observed) return served
-  const plain = ({ at: _at, ...window }: ObservedWindow): QuotaWindow => window
+  const plain = ({ at: _at, account: _account, ...window }: ObservedWindow): QuotaWindow => window
   if (served.status !== "ok") {
     return { status: "ok", windows: observed.windows.map(plain), detail: `From this machine's Claude sessions · ${agoLabel(now - observed.at)}` }
   }
@@ -931,8 +933,16 @@ export function withObservedClaudeQuota(
     return report ? plain(report) : w
   })
   const latest = Math.max(...[...newer.values()].map((w) => w.at))
+  // A report from a session of another account (one started before a switch), or of an account nobody
+  // recorded, still freshens the gauge as before; it only stops the reading naming the served account,
+  // so it is not laid over that account's row in the account list.
+  const foreign = served.account !== undefined && served.windows.some((w) => {
+    const report = newer.get(w.key)
+    return report !== undefined && report.account?.toLowerCase() !== served.account?.toLowerCase()
+  })
+  const { account: _account, ...unnamed } = served
   return {
-    ...served,
+    ...(foreign ? unnamed : served),
     windows,
     ...(served.detail ? { detail: `Updated from this machine's Claude sessions · ${agoLabel(now - latest)}` } : {}),
   }

@@ -94,6 +94,14 @@ test("observed quota: a report is kept per window — a frame naming only the bi
   assert.equal(((await stat(observedQuotaPath(cacheDir, where.configDir))).mode & 0o777).toString(8), "600")
 }))
 
+test("observed quota: each window keeps the account of the session that last reported it", () => withDir(async (cacheDir) => {
+  const where = { cacheDir, configDir: "/home/a/.claude" }
+  await recordObservedClaudeQuota(CAPTURED, { ...where, now: T0, account: "a@example.com" })
+  await recordObservedClaudeQuota({ rateLimitType: "five_hour", utilization: 0.1, resetsAt: 1791757200 }, { ...where, now: T0 + MIN, account: "b@example.com" })
+  const read = await readObservedClaudeQuota(cacheDir, where.configDir, T0 + 2 * MIN)
+  assert.deepEqual(read?.windows.map((w) => [w.key, w.account]), [["5h", "b@example.com"], ["weekly", "a@example.com"]])
+}))
+
 test("observed quota: a window is shown only until its own reset, and a report only for a day", () => withDir(async (cacheDir) => {
   const where = { cacheDir, configDir: "/home/a/.claude" }
   await recordObservedClaudeQuota(CAPTURED, { ...where, now: T0 })

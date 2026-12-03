@@ -132,4 +132,14 @@ test("the account in use shows its reading even when the helper last called it s
   const row = (id: string) => html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
   assert.match(row("a"), /title="Account helper: Spent"[^>]*>90%</, "the in-use row reads the gauge's headroom")
   assert.match(row("b"), />Spent</, "another spent account still says so")
+
+  // A gauge reading that names no account (or another one) was not laid over the row, so the helper's
+  // word stands: its stored percentage must not hide that the account needs signing in again.
+  const quota = client.getQueryData<{ claude: { account?: string; helperAccounts: { accounts: { state: string }[] } } }>(["quota"])!
+  quota.claude.account = undefined
+  quota.claude.helperAccounts.accounts[0]!.state = "needs-login"
+  client.setQueryData(["quota"], { ...quota })
+  const unverified = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
+  const rowA = unverified.slice(unverified.indexOf('data-helper-account="a"'), unverified.indexOf("</li>", unverified.indexOf('data-helper-account="a"')))
+  assert.match(rowA, />Needs sign-in</)
 })
