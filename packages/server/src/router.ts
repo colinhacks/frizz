@@ -227,7 +227,7 @@ import { isRuntimeDeferred, runtimeDownloads, runtimeDownloadStates } from "./ru
 import { runtimeDownloadChips } from "./boot-view.ts"
 import { sessionTitleLocked } from "./storage.ts"
 import { mayHaveLiveBackgroundWork, needsFreshProcessForLimit } from "./backend/usage-limit.ts"
-import { appServerTurnStalled, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle } from "./board.ts"
+import { appServerTurnStalled, doneEndsAt, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle } from "./board.ts"
 import { runThreadUpdate } from "./frizz.ts"
 import { repairThreadFile } from "./repair.ts"
 import { reopenArchivedThreadForFollowUp, resumeThread, wakeParkedThreadForFollowUp } from "./resume.ts"
@@ -2157,6 +2157,128 @@ export function createRouter(ctx: AppContext) {
     ctx.transcriptChange.emit([threadSlug])
     ctx.board.refresh()
   })
+
+  // MARK AS DONE, the whole act after the runtime question is answered: stop the worker, archive the row,
+  // draw the "Marked as done" line. The button (completeThread) and a thread marking itself done
+  // (selfArchive, below) both run exactly this, so the two leave the same thread behind.
+  async function completeThreadAsDone(row: SessionRow, terminateLive: boolean, leavePinned?: boolean): Promise<{ needsConfirmation: boolean; hold?: CompletionHold }> {
+    const result = await completeRegisteredThread(
+      ctx.storage, row, terminateLive, cachedLivenessTerminator, ctx.tailer.get(row.slug), ctx.codexAppServer, ctx.claudeBroker, acpTransportTerminator(ctx), ctx.opencodeBridge,
+    )
+    if (!result.needsConfirmation) {
+      if (leavePinned && !row.leave_pinned_at) ctx.storage.setLeavePinnedAt(row.slug, new Date().toISOString())
+      ctx.storage.recordHumanInteraction(row.slug, "done")
+      ctx.transcriptChange?.emit([row.slug])
+      ctx.board.refresh()
+      // Whatever an ACP thread was still holding fails now, not at the next sweep.
+      if (backendUsesAcpTransport(row.backend)) void releaseHeldFollowUps(row.slug)
+    }
+    return result
+  }
+
+  // ---- A THREAD MARKING ITSELF DONE: `frizzctl done --archive` (2026-12-02) ----------------------
+  //
+  // For the human who tells a thread "mark yourself done when you finish" (maintainer: "people can just
+  // use prompting to tell their threads to mark themselves as done. But it should be discouraged by
+  // default"). The done row lands when the command runs, behind markOwnDone's gate; the ARCHIVE waits
+  // for the turn that ran it to end. The worker is mid-turn when it calls, its sign-off still unwritten,
+  // and Mark as done on a live turn either asks the human (nobody is there) or stops the worker that is
+  // writing it. At the rest this runs completeThreadAsDone, as the button does.
+  //
+  // SPENT, and settled without archiving, when the human typed to the thread after the done or the
+  // worker's newer rest parked on an ```awaiting fence — the board's own reading of a done row
+  // (registeredDoneFence) — or when anything cleared the row (a question or a wait registering does).
+  // It WAITS while a running sub-agent or an open question or armed wait still holds the thread: each
+  // wakes the worker, which rests again. A background shell does not hold it, as it does not hold
+  // `done`: the archive stops it with the worker, as confirming the button's dialog does.
+  const selfArchiveSlugs = new Set<string>()
+  const selfArchiving = new Set<string>()
+  let selfArchiveSweep: ReturnType<typeof setInterval> | null = null
+  const SELF_ARCHIVE_SWEEP_MS = 5_000
+  function watchSelfArchive(slug: string): void {
+    if (contextEnded) return
+    selfArchiveSlugs.add(slug)
+    if (selfArchiveSweep) return
+    selfArchiveSweep = setInterval(() => {
+      for (const slug of [...selfArchiveSlugs]) void selfArchive(slug)
+      if (selfArchiveSlugs.size === 0 && selfArchiveSweep) { clearInterval(selfArchiveSweep); selfArchiveSweep = null }
+    }, SELF_ARCHIVE_SWEEP_MS)
+    selfArchiveSweep.unref?.()
+  }
+  function settleSelfArchive(slug: string): void {
+    ctx.storage.settleThreadDoneArchive(slug)
+    selfArchiveSlugs.delete(slug)
+  }
+  async function selfArchive(slug: string): Promise<void> {
+    if (contextEnded || selfArchiving.has(slug)) return
+    const row = ctx.storage.getSession(slug)
+    const done = ctx.storage.getThreadDone(slug)
+    if (!row || !done?.archiveAtRest || row.state === "archived" || row.archived === 1) return settleSelfArchive(slug)
+    const tele = ctx.tailer.get(slug)
+    if (!tele) return
+    if (!registeredDoneFence(done, doneEndsAt(tele), tele.lastFence?.kind === "awaiting" ? tele.lastAssistantAt : undefined)) {
+      return settleSelfArchive(slug)
+    }
+    // The rest must be one the worker reached AFTER the command: a tool result is always answered by
+    // another assistant message, so the turn that ran it has not ended until one is newer than the row.
+    // Without this a tail that had not yet folded the command's own turn still reads the rest BEFORE it
+    // as idle (the fold runs seconds behind), and the archive would stop the worker mid-sign-off.
+    if (tele.turn !== "idle" || !(Date.parse(tele.lastAssistantAt ?? "") > done.doneAt)) return
+    if (tele.subAgents.some((op) => op.state === "running" && isDirectSubAgent(op))) return
+    const blockers = doneBlockers(slug)
+    if (blockers.blockingQuestions.length > 0 || blockers.blockingWatches.length > 0) return
+    selfArchiving.add(slug)
+    try {
+      await completeThreadAsDone(row, true)
+      settleSelfArchive(slug)
+    } catch (err) {
+      // The done card stays for the human's own Mark as done; retrying a refusal every sweep would only
+      // log it again.
+      frizzLog.warn("server", `${slug}: frizzctl done --archive could not archive the thread: ${err instanceof Error ? err.message : String(err)}`)
+      settleSelfArchive(slug)
+      ctx.board.refresh()
+    } finally {
+      selfArchiving.delete(slug)
+    }
+  }
+  const pendingSelfArchives: unknown = typeof ctx.storage?.threadDoneArchivesPending === "function" ? ctx.storage.threadDoneArchivesPending() : null
+  for (const slug of Array.isArray(pendingSelfArchives) ? (pendingSelfArchives as string[]) : []) watchSelfArchive(slug)
+  const stopWatchingSelfArchiveRests = ctx.bus?.subscribe((event) => {
+    if (event.type !== "notify" || event.kind !== "turn-done" || !selfArchiveSlugs.has(event.slug)) return
+    setTimeout(() => void selfArchive(event.slug), 0).unref?.()
+  })
+  ctx.endWithContext?.(() => {
+    selfArchiveSlugs.clear()
+    if (selfArchiveSweep) clearInterval(selfArchiveSweep)
+    selfArchiveSweep = null
+    stopWatchingSelfArchiveRests?.()
+  })
+
+  /** What still holds a thread open against `done`: its open questions, by the worker's own ids, and its
+   *  armed registrations. markOwnDone refuses on either, and a pending self-archive waits on either. */
+  function doneBlockers(slug: string): { blockingQuestions: { id: string; question: string }[]; blockingWatches: { id: string; what: string }[] } {
+    // A fence written in the same message as the call must count — catch the registrar up first.
+    catchUpQuestionFences(slug)
+    const blockingQuestions = ctx.storage.listThreadQuestions(slug, { openOnly: true }).flatMap((q) => {
+      const spec = parseQuestionSpec(q.spec)
+      // Named the way the worker knows it, so `frizzctl unask <id>` takes the id the refusal printed.
+      return spec ? [{ id: q.handle ?? q.id, question: spec.question }] : []
+    })
+    const blockingWatches = [
+      ...armedOwnWatchViews(slug).map((w) => ({
+        id: w.id,
+        what: `${w.kind === "agent" ? "sub-agent" : "shell"}: ${w.label ? `${w.label} (${w.target})` : w.target}`,
+      })),
+      ...armedPrWatchViews(slug).map((w) => ({ id: w.id, what: `${w.kind === "issue" ? "issue" : w.kind === "run" ? "workflow run" : "pull request"}: ${w.target}` })),
+      ...ctx.storage
+        .listThreadTimers(slug, { armedOnly: true })
+        .map((t) => ({ id: t.id, what: `timer, fires ${new Date(t.fire_at).toISOString()}` })),
+      ...ctx.storage
+        .listCommandWatches(slug, { armedOnly: true })
+        .map((w) => ({ id: w.id, what: `monitor: ${w.command.trim().replace(/\s+/g, " ").slice(0, 120)}` })),
+    ]
+    return { blockingQuestions, blockingWatches }
+  }
 
   // The two checks both recurring-prompt writers owe, shared so the operator's path and the worker's
   // can never disagree about what a valid arming is.
@@ -4323,18 +4445,7 @@ export function createRouter(ctx: AppContext) {
       output: z.object({ needsConfirmation: z.boolean(), hold: CompletionHold.optional() }),
       handler: async ({ input }) => {
         const row = currentOwnedSession(input.slug, input.sessionId)
-        const result = await completeRegisteredThread(
-          ctx.storage, row, input.terminateLive, cachedLivenessTerminator, ctx.tailer.get(input.slug), ctx.codexAppServer, ctx.claudeBroker, acpTransportTerminator(ctx), ctx.opencodeBridge,
-        )
-        if (!result.needsConfirmation) {
-          if (input.leavePinned && !row.leave_pinned_at) ctx.storage.setLeavePinnedAt(input.slug, new Date().toISOString())
-          ctx.storage.recordHumanInteraction(input.slug, "done")
-          ctx.transcriptChange?.emit([input.slug])
-          ctx.board.refresh()
-          // Whatever an ACP thread was still holding fails now, not at the next sweep.
-          if (backendUsesAcpTransport(row.backend)) void releaseHeldFollowUps(input.slug)
-        }
-        return result
+        return completeThreadAsDone(row, input.terminateLive, input.leavePinned)
       },
     }),
 
@@ -5435,29 +5546,15 @@ export function createRouter(ctx: AppContext) {
         // can, and the registration IS that judgement. Gating on raw liveness would make `done`
         // unreachable for any thread that left a log tail running.
         // A fence written in the same message as this call must count — catch the registrar up first.
-        catchUpQuestionFences(input.slug)
-        const blockingQuestions = ctx.storage.listThreadQuestions(input.slug, { openOnly: true }).flatMap((q) => {
-          const spec = parseQuestionSpec(q.spec)
-          // Named the way the worker knows it, so `frizzctl unask <id>` takes the id the refusal printed.
-          return spec ? [{ id: q.handle ?? q.id, question: spec.question }] : []
-        })
-        const blockingWatches = [
-          ...armedOwnWatchViews(input.slug).map((w) => ({
-            id: w.id,
-            what: `${w.kind === "agent" ? "sub-agent" : "shell"}: ${w.label ? `${w.label} (${w.target})` : w.target}`,
-          })),
-          ...armedPrWatchViews(input.slug).map((w) => ({ id: w.id, what: `${w.kind === "issue" ? "issue" : w.kind === "run" ? "workflow run" : "pull request"}: ${w.target}` })),
-          ...ctx.storage
-            .listThreadTimers(input.slug, { armedOnly: true })
-            .map((t) => ({ id: t.id, what: `timer, fires ${new Date(t.fire_at).toISOString()}` })),
-          ...ctx.storage
-            .listCommandWatches(input.slug, { armedOnly: true })
-            .map((w) => ({ id: w.id, what: `monitor: ${w.command.trim().replace(/\s+/g, " ").slice(0, 120)}` })),
-        ]
+        const { blockingQuestions, blockingWatches } = doneBlockers(input.slug)
         if (blockingQuestions.length > 0 || blockingWatches.length > 0) {
           return { done: false, blockingQuestions, blockingWatches }
         }
-        ctx.storage.markThreadDone(input.slug, input.body, Date.now())
+        // `archive` leaves the archive itself to the turn's end (selfArchive). A done without it settles
+        // any archive an earlier `done --archive` left pending: the newest call says what was meant.
+        ctx.storage.markThreadDone(input.slug, input.body, Date.now(), input.archive === true)
+        if (input.archive) watchSelfArchive(input.slug)
+        else selfArchiveSlugs.delete(input.slug)
         ctx.board.refresh()
         return { done: true, blockingQuestions: [], blockingWatches: [] }
       },

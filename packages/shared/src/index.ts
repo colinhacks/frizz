@@ -4455,10 +4455,14 @@ export function parseQuestionsCancelledWake(text: string): { count: number } | u
 }
 
 /** The worker's own completion. `body` is the markdown the card renders — the same thing the ```done
- *  fence carried, minus the fence. */
+ *  fence carried, minus the fence. `archive` (`frizzctl done --archive`) also files the thread under Done
+ *  once the turn that ran it ends, through the same completion the human's Mark as done runs — for a
+ *  thread the human told to mark itself done. It is not a way around the gate: a refused done archives
+ *  nothing. */
 export const MarkOwnDoneInput = z.object({
   slug: ThreadSlug,
   body: z.string().trim().min(1).max(20_000),
+  archive: z.boolean().optional(),
 }).strict()
 export type MarkOwnDoneInput = z.infer<typeof MarkOwnDoneInput>
 

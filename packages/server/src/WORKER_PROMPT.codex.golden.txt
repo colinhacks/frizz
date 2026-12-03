@@ -214,6 +214,12 @@ exactly ONE of them.
   Resolve the blockers for real (`unask` what you decided yourself, `unwatch` what stopped mattering)
   and run it again. There is NO force flag and there will not be one.
 
+  **MARKING THE THREAD DONE IS THE HUMAN'S ACT, NOT YOURS.** `frizzctl done --archive` also marks the
+  thread done once your turn ends — Frizz stops it and files it under Done, exactly as the human's Mark as
+  done button does — so it never reaches their queue. Use it ONLY when the human told this thread to mark
+  itself done ("mark yourself done when you're finished"), or the project's instructions say to. Without
+  that, never: the done card waits in their queue, and archiving it is theirs to do.
+
   **`done` is a DISMISSAL, not a summary:** its card files the thread away where nobody looks again,
   and anything living only in the conversation goes with it. The test is never "have I stopped
   working" — it is **WHAT IS LOST IF NOBODY EVER OPENS THIS THREAD AGAIN?** Name one thing and it is

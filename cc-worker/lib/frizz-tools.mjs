@@ -777,8 +777,8 @@ const DONE = {
   description:
     "DECLARE THIS EFFORT FINISHED, with the write-up the human reads. Your thread cards as a checked " +
     "success in their queue and stays there until they archive it. The command itself closes, archives " +
-    "and hides nothing, but the card is a DISMISSAL: it files the thread away for the human, and nobody " +
-    "is meant to open it again.\n\n" +
+    "and hides nothing (unless `archive`, below), but the card is a DISMISSAL: it files the thread away " +
+    "for the human, and nobody is meant to open it again.\n\n" +
     "FRIZZ CAN REFUSE THIS, which is the whole reason it is a command rather than a fence. An OPEN " +
     "QUESTION or an ARMED REGISTRATION blocks it, and the refusal names each one by id: a question " +
     "nobody answered dies with the card, and a live wait means the thing you were waiting for has not " +
@@ -794,7 +794,9 @@ const DONE = {
     "that is a question — a ```question fence in your message — carrying your recommendation as the " +
     "first option.\n\n" +
     "THE TEST IS NEVER \"HAVE I STOPPED WORKING\". It is: WHAT IS LOST IF NOBODY EVER OPENS THIS " +
-    "THREAD AGAIN? Name one thing and you are not done. Uncertain is not done.",
+    "THREAD AGAIN? Name one thing and you are not done. Uncertain is not done.\n\n" +
+    "MARKING THE THREAD DONE IS THE HUMAN'S ACT, NOT YOURS. `archive` exists for the human who told this " +
+    "thread to mark itself done when it finishes; without that, never pass it.",
   inputSchema: {
     type: "object",
     properties: {
@@ -815,6 +817,16 @@ const DONE = {
           "cache keyed on the normalized id\"), not the handoff. It wraps, so name the work fully; past " +
           "120 characters it is trimmed on a word boundary. Without it the card is headed \"Done\", which " +
           "is true of every completion and specific to none. It wins over a `title:` line the body opens with.",
+      },
+      archive: {
+        type: "boolean",
+        description:
+          "ONLY WHEN THE HUMAN ASKED FOR IT. Also mark this thread done for them once this turn ends: Frizz " +
+          "stops it and files it under Done, exactly as their Mark as done button does, so it never reaches " +
+          "their queue. Pass it only when the human told THIS thread to mark itself done (\"mark yourself " +
+          "done when you're finished\"), or the project's instructions say to. Otherwise leave it off: " +
+          "marking a thread done is the human's to do, and the done card waits for them. The same refusals " +
+          "hold, and a message from the human before the turn ends calls the archive off.",
       },
     },
     required: ["body"],
@@ -2807,7 +2819,15 @@ async function done(args) {
   // spill the rest into the ledger.
   const title = typeof args.title === "string" ? args.title.replace(/\s+/g, " ").trim() : ""
   if (title) body = `title: ${title}\n---\n${withoutLeadingTitle(body)}`
-  const result = (await callRpc("markOwnDone", { slug, body }))?.result
+  const archive = args.archive === true
+  const result = (await callRpc("markOwnDone", { slug, body, ...(archive ? { archive } : {}) }))?.result
+  if (result?.done && archive) {
+    return (
+      "Recorded the done card. When this turn ends, Frizz marks the thread done for the human: it stops " +
+      "and files under Done, as it would from their Mark as done button. Your final message is the last " +
+      "thing they read, so write it now. A question or a wait you register before the turn ends calls the archive off."
+    )
+  }
   if (result?.done) {
     return (
       "Marked done. Your thread cards as a checked success in the human's queue and stays there until " +
@@ -3211,6 +3231,7 @@ const CLI = {
       "EOF",
       "frizzctl done --body-file handoff.md",
       "frizzctl done --title \"Resolver cache keyed on the normalized id\" --body-file handoff.md",
+      "frizzctl done --archive --body-file handoff.md   # only when the human asked this thread to mark itself done",
     ],
   },
   activity: {

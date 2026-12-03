@@ -361,6 +361,23 @@ test("`done --title` sends the body as `title:`, `---`, then the ledger — and 
   }
 })
 
+test("`done --archive` asks for the archive, and says the thread is marked done when the turn ends", async () => {
+  const fake = await fakeFrizz()
+  try {
+    const ran = await run(["done", "--archive", "--body", "- Fixed."], { env: worker(fake) })
+    assert.equal(ran.code, 0, ran.stderr)
+    assert.deepEqual(fake.seen, [{ url: "/_frizz/proj-1/rpc/markOwnDone", body: { slug: "the-caller", body: "- Fixed.", archive: true } }])
+    assert.match(ran.stdout, /When this turn ends, Frizz marks the thread done/)
+
+    // Without the flag nothing about archiving goes over the wire.
+    fake.seen.length = 0
+    await run(["done", "--body", "- Fixed."], { env: worker(fake) })
+    assert.deepEqual(fake.seen[0]?.body, { slug: "the-caller", body: "- Fixed." })
+  } finally {
+    fake.close()
+  }
+})
+
 test("the caller is the environment's thread and nothing a command line can say", async () => {
   const fake = await fakeFrizz()
   try {

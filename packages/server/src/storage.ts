@@ -1052,10 +1052,16 @@ export interface Storage {
   /** Record this thread as done, replacing any earlier record — a worker declaring itself done twice
    *  has not finished two things. The GATE (open questions, live registrations) lives at the RPC, not
    *  here: storage records what happened, it does not decide whether it was allowed. */
-  markThreadDone(slug: string, body: string, atMs: number): void
+  markThreadDone(slug: string, body: string, atMs: number, archiveAtRest?: boolean): void
   /** The thread's completion, or undefined. It is the CALLER's job to check `doneAt` against the newest
-   *  user record — a done row is spent by the human sending more work, and this returns it either way. */
-  getThreadDone(slug: string): { body: string; doneAt: number } | undefined
+   *  user record — a done row is spent by the human sending more work, and this returns it either way.
+   *  `archiveAtRest`: the worker ran `frizzctl done --archive`, and the archive has not landed yet. */
+  getThreadDone(slug: string): { body: string; doneAt: number; archiveAtRest?: boolean } | undefined
+  /** Every thread whose `frizzctl done --archive` is still waiting for its rest. */
+  threadDoneArchivesPending(): string[]
+  /** The pending archive is settled — landed, or spent — so the row stays a plain done. False when none
+   *  was pending. */
+  settleThreadDoneArchive(slug: string): boolean
   /** Every thread's completion at once, keyed by slug — the board's read (see groupBySlug above). One
    *  row per thread is the table's PRIMARY KEY, so this is a Map of VALUES rather than of arrays, and
    *  a thread with none is ABSENT — the same `undefined` `getThreadDone` returns. */
@@ -1712,6 +1718,9 @@ export function ensureStorageSchema(db: Database): void {
     // `pr_watch.run_*` (2026-11-27): a workflow run watcher is a row in the PR watcher's table, and
     // every live file predates the columns. See PrWatchRow.
     ["pr_watch", "run_sha TEXT"], ["pr_watch", "run_workflow TEXT"], ["pr_watch", "run_node_id TEXT"],
+    // `thread_done.archive_at_rest` (2026-12-02): `frizzctl done --archive`, a thread marking itself done
+    // when its human asked it to. Set until the archive lands at the turn's end (router selfArchive).
+    ["thread_done", "archive_at_rest INTEGER NOT NULL DEFAULT 0"],
   ] as const) {
     try {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`)
@@ -2545,10 +2554,16 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const delThreadDone = scope.prepare("DELETE FROM thread_done WHERE project_id = @project_id AND thread_slug = ?")
   const delSubAgentSteers = scope.prepare("DELETE FROM subagent_steer WHERE project_id = @project_id AND thread_slug = ?")
   const markThreadDoneStmt = scope.prepare(`
-    INSERT INTO thread_done (project_id, thread_slug, body, done_at) VALUES (@project_id, ?, ?, ?)
-    ON CONFLICT(project_id, thread_slug) DO UPDATE SET body = excluded.body, done_at = excluded.done_at
+    INSERT INTO thread_done (project_id, thread_slug, body, done_at, archive_at_rest) VALUES (@project_id, ?, ?, ?, ?)
+    ON CONFLICT(project_id, thread_slug) DO UPDATE SET body = excluded.body, done_at = excluded.done_at, archive_at_rest = excluded.archive_at_rest
   `)
-  const getThreadDoneStmt = scope.prepare("SELECT body, done_at FROM thread_done WHERE project_id = @project_id AND thread_slug = ?")
+  const getThreadDoneStmt = scope.prepare("SELECT body, done_at, archive_at_rest FROM thread_done WHERE project_id = @project_id AND thread_slug = ?")
+  const pendingDoneArchivesStmt = scope.prepare<[], { thread_slug: string }>(
+    "SELECT thread_slug FROM thread_done WHERE project_id = @project_id AND archive_at_rest = 1",
+  )
+  const settleDoneArchiveStmt = scope.prepare(
+    "UPDATE thread_done SET archive_at_rest = 0 WHERE project_id = @project_id AND thread_slug = ? AND archive_at_rest = 1",
+  )
   // The board's batched read. No ORDER BY to match: the table's primary key is (project_id,
   // thread_slug), so a slug selects at most one row and there is nothing for an order to decide.
   const allThreadDoneStmt = scope.prepare<[], { thread_slug: string; body: string; done_at: number }>(
@@ -3376,11 +3391,13 @@ export function createStorage(source: string | Database, projectId: string): Sto
     withdrawThreadQuestion: (slug, id, atMs) => withdrawThreadQuestionStmt.run(atMs, id, slug).changes === 1,
     dismissThreadQuestion: (id, atMs) => dismissThreadQuestionStmt.run(atMs, id).changes === 1,
     unsettleUndelivered: (slug, id) => reopenAnsweredStmt.run(id, slug).changes === 1 || undeliverDismissalStmt.run(id, slug).changes === 1,
-    markThreadDone: (slug, body, atMs) => { markThreadDoneStmt.run(slug, body, atMs) },
+    markThreadDone: (slug, body, atMs, archiveAtRest = false) => { markThreadDoneStmt.run(slug, body, atMs, archiveAtRest ? 1 : 0) },
     getThreadDone: (slug) => {
-      const row = getThreadDoneStmt.get(slug) as { body: string; done_at: number } | undefined
-      return row ? { body: row.body, doneAt: row.done_at } : undefined
+      const row = getThreadDoneStmt.get(slug) as { body: string; done_at: number; archive_at_rest: number } | undefined
+      return row ? { body: row.body, doneAt: row.done_at, ...(row.archive_at_rest === 1 ? { archiveAtRest: true } : {}) } : undefined
     },
+    threadDoneArchivesPending: () => pendingDoneArchivesStmt.all().map((r) => r.thread_slug),
+    settleThreadDoneArchive: (slug) => settleDoneArchiveStmt.run(slug).changes > 0,
     // The same ms→`doneAt` mapping as `getThreadDone`, applied once per row instead of once per call,
     // so the board reads the identical shape out of the map that it read out of the single-row call.
     threadDoneBySlug: () => registryBySlug("thread_done", () => {
