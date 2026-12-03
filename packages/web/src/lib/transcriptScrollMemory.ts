@@ -16,11 +16,13 @@
 // (api/transcript-live.ts), so the copy a revisit paints first can predate what happened while the reader
 // was away, and the board never does.
 //
-// A READER WHO LEFT ON THE TAIL COMES BACK TO THE TAIL unless the human has written to the thread since
-// (`lastHumanAt`, which a wake does not move). Whatever arrived below them — a wake, a child thread's
-// handoff, a new sign-off — is what the tail shows, so landing on the old steer instead hauled them back
-// up to a message they had already read past. A parent thread woken by its children every few minutes
-// opened there on nearly every visit.
+// A READER WHO LEFT ON THE TAIL COMES BACK TO WHAT ARRIVED UNDER IT unless the human has written to the
+// thread since (`lastHumanAt`, which a wake does not move). Whatever arrived below them — a wake, a child
+// thread's handoff, a new sign-off — opens with its first row a landing's lead below the pane's top and the
+// end of what they had read over it, or on the tail when all of it fits (`since`). Landing on the old steer
+// instead hauled them back up to a message they had already read past, on nearly every visit to a parent
+// thread its children woke every few minutes; landing on the tail put them at the bottom of a long new
+// sign-off, with its first line scrolled off above (maintainer 2026-12-03, choosing the start).
 // While the reader stays on the thread, each place they move to is stamped with whatever arrives, so what
 // they watched land does not count as moving while away. The transcript reads all this only for a thread
 // at rest: one whose turn is in flight still opens on its tail.
@@ -36,6 +38,7 @@
 
 import { isConsolePath, projectSlug } from "./base-path.ts"
 import { isHumanTurn, lastHumanTurnIndex, type HumanTurnLike } from "./messagePresentation.ts"
+import { SIGN_OFF_LEAD, SIGN_OFF_LEAD_MAX_PX } from "./openLanding.ts"
 import { sessionMap } from "./sessionMap.ts"
 
 export interface TranscriptScrollAnchor {
@@ -62,6 +65,9 @@ export type TranscriptEpochMsgLike = HumanTurnLike & {
 export type RememberedTranscriptPlace =
   | { kind: "tail" }
   | { kind: "anchor"; index: number; anchor: TranscriptScrollAnchor }
+  /** The first row that arrived under a reader who left on the tail: it opens a lead below the pane's top
+   *  (`sinceLead`), or on the tail when everything new fits. */
+  | { kind: "since"; index: number; rowKey: string }
 
 // As stored: the folds as a list, since a Set does not survive JSON.
 interface StoredTranscriptScroll {
@@ -69,12 +75,14 @@ interface StoredTranscriptScroll {
   followingTail: boolean
   anchor: TranscriptScrollAnchor | null
   openFolds: readonly string[]
+  /** For a reader on the tail, the last message row they had: what arrives under it is what is new. */
+  tailKey?: string
 }
 
 const isPlace = (value: unknown): value is StoredTranscriptScroll => {
   const entry = value as Partial<StoredTranscriptScroll> | null
   return typeof entry?.followingTail === "boolean" && typeof entry.epoch === "object" && entry.epoch !== null &&
-    Array.isArray(entry.openFolds) && (entry.anchor === null || (typeof entry.anchor?.rowKey === "string" && typeof entry.anchor.viewportTop === "number"))
+    Array.isArray(entry.openFolds) && (entry.tailKey === undefined || typeof entry.tailKey === "string") && (entry.anchor === null || (typeof entry.anchor?.rowKey === "string" && typeof entry.anchor.viewportTop === "number"))
 }
 
 // A few hundred bytes each. Past this the thread read longest ago opens on its landing again.
@@ -158,9 +166,16 @@ export function rememberTranscriptScroll(
     followingTail: boolean
     anchor: TranscriptScrollAnchor | null
     openFolds: ReadonlySet<string>
+    tailKey?: string
   },
 ): void {
-  byThread.set(threadKey(slug), { ...state, anchor: state.followingTail ? null : state.anchor, openFolds: [...state.openFolds] })
+  const { tailKey, ...place } = state
+  byThread.set(threadKey(slug), {
+    ...place,
+    anchor: state.followingTail ? null : state.anchor,
+    openFolds: [...state.openFolds],
+    ...(state.followingTail && tailKey !== undefined ? { tailKey } : {}),
+  })
   scheduleSave()
 }
 
@@ -173,16 +188,34 @@ export function rememberedTranscriptOpenFolds(slug: string, epoch: TranscriptLan
 export function resolveRememberedTranscriptScroll(
   slug: string,
   epoch: TranscriptLandingEpoch,
-  rows: readonly { key: string }[],
+  rows: readonly { key: string; kind?: string }[],
 ): RememberedTranscriptPlace | null {
   const entry = current(slug, epoch)
   if (!entry) return null
-  if (entry.followingTail) return { kind: "tail" }
+  if (entry.followingTail) {
+    // Something arrived under the reader since (a wake, a child thread's handoff, a new sign-off): it opens
+    // at its start, with the end of what they had already read over it, so a long new sign-off is read from
+    // its first line rather than its last.
+    const seen = sameEpoch(entry.epoch, epoch) || entry.tailKey === undefined ? -1 : rows.findIndex((row) => row.key === entry.tailKey)
+    const arrived = seen < 0 ? false : rows.slice(seen + 1).some((row) => row.kind === "message" || row.kind === "fold")
+    return arrived ? { kind: "since", index: seen + 1, rowKey: rows[seen + 1]!.key } : { kind: "tail" }
+  }
   const anchor = entry.anchor
   if (!anchor) return null
   const index = rows.findIndex((row) => row.key === anchor.rowKey)
   if (index < 0) return null
   return { kind: "anchor", index, anchor }
+}
+
+/** How far below the pane's top a `since` place puts the first new row: the lead a landing gives a sign-off
+ *  (lib/openLanding), so the end of what the reader already saw stands over it. */
+export function sinceLead(paneHeight: number): number {
+  return Math.min(paneHeight * SIGN_OFF_LEAD, SIGN_OFF_LEAD_MAX_PX)
+}
+
+/** A `since` place as the anchor the transcript restores, for a pane `paneHeight` tall. */
+export function rememberedAnchor(place: RememberedTranscriptPlace | null, paneHeight: number): Exclude<RememberedTranscriptPlace, { kind: "since" }> | null {
+  return place?.kind === "since" ? { kind: "anchor", index: place.index, anchor: { rowKey: place.rowKey, viewportTop: sinceLead(paneHeight) } } : place
 }
 
 /** Test seam: forget every place, here and in storage. */
