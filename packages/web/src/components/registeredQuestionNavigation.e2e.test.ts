@@ -79,8 +79,8 @@ test("registered picks survive the pane folding, the full-screen page, project s
     await handles[1].type("also typecheck")
     const check = async () => {
       await page.waitForFunction((sel) => document.querySelectorAll(`${sel} [data-question-option]`).length === 4, {}, tree)
-      assert.deepEqual(await page.$$eval(`${tree} [data-question-option]`, (rows) => rows.map((el) => el.classList.contains("border-selection-border"))), [true, false, true, true])
-      assert.deepEqual(await page.$$eval(`${single} [data-question-option]`, (rows) => rows.map((el) => el.classList.contains("border-selection-border"))), [false, true])
+      assert.deepEqual(await page.$$eval(`${tree} [data-question-option]`, (rows) => rows.map((el) => el.classList.contains("bg-selection"))), [true, false, true, true])
+      assert.deepEqual(await page.$$eval(`${single} [data-question-option]`, (rows) => rows.map((el) => el.classList.contains("bg-selection"))), [false, true])
       assert.equal(await page.$$eval(texts, (els) => (els[1] as HTMLTextAreaElement).value), "also typecheck")
     }
     // A switch, or Escape from the full-screen page, can land on a bare board, whose pane is empty until a thread is opened: its sidebar row.
@@ -124,7 +124,7 @@ test("registered picks survive the pane folding, the full-screen page, project s
     await switchProject(b.slug)
     await openInPane()
     await page.waitForSelector("[data-pane-thread] [data-question-option]")
-    assert.equal(await page.$$eval("[data-question-option]", (rows) => rows.some((el) => el.classList.contains("border-selection-border"))), false)
+    assert.equal(await page.$$eval("[data-question-option]", (rows) => rows.some((el) => el.classList.contains("bg-selection"))), false)
     await grid()
     await switchProject(a.slug)
     await openInPane()

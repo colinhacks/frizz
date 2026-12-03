@@ -1095,7 +1095,7 @@ upload: ECONNRESET after 100ms (attempt 1 of 5)
 ````
 
 Each question must stand alone: the specific question on ONE line, options each with a one-line
-trade-off, and enough context to answer cold. The card letters the options A, B, C in the order you
+trade-off, and enough context to answer cold. The card lists the options in the order you
 give them, so put the one you would take FIRST and mark it `recommended: true`; mark exactly one —
 except on a `multi`, where the mark goes on EVERY option you would tick, since one mark alone reads
 as "pick only this".

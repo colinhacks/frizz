@@ -115,6 +115,7 @@ import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ThreadLinks } from "./ThreadLinks.tsx"
 import { TRANSCRIPT_META_LABEL_CLASS, transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
 import { InteractionStack } from "./InteractionCards.tsx"
+import { flashQuestionCard } from "../lib/questionFlash.ts"
 import { answeredRow, ClosedQuestionCard, InvalidQuestionFence, RefusedQuestionCard, RefusedQuestionReference, RegisteredQuestionCard, RegisteredQuestionStack, SettledQuestionCard, SettledQuestionStack, UnregisteredQuestionCard, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
 // The shared card chrome and THE question card both live in their own modules now, so every
 // surface can render them without importing the thread view. QuestionBlockCard in particular is
@@ -2502,17 +2503,6 @@ function VirtualizedThreadTranscript({
       }
       return scroller.querySelector<HTMLElement>(`[data-question-id="${escaped}"]`)
     }
-    const flashCard = (card: HTMLElement) => {
-      card.removeAttribute("data-question-flash")
-      void card.offsetWidth
-      card.setAttribute("data-question-flash", "")
-      const onEnd = (event: AnimationEvent) => {
-        if (event.animationName !== "frizz-question-flash") return
-        card.removeAttribute("data-question-flash")
-        card.removeEventListener("animationend", onEnd)
-      }
-      card.addEventListener("animationend", onEnd)
-    }
     const targetTopFor = (card: HTMLElement) => {
       const rect = card.getBoundingClientRect()
       const scrollerRect = scroller.getBoundingClientRect()
@@ -2538,7 +2528,7 @@ function VirtualizedThreadTranscript({
       releaseClaim(claimRef.current)
       const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
       scroller.scrollTo({ top: targetTopFor(mounted), behavior: reduced ? "instant" : "smooth" })
-      flashCard(mounted)
+      flashQuestionCard(mounted)
       if (reduced) syncTailFollow()
       return
     }
@@ -2561,7 +2551,7 @@ function VirtualizedThreadTranscript({
         if (Math.abs(scroller.scrollTop - nextTop) >= 0.5) scroller.scrollTop = nextTop
         if (!flashed) {
           flashed = true
-          flashCard(card)
+          flashQuestionCard(card)
         }
       } else if (idx >= 0) {
         const offset = virtualizer.getOffsetForIndex(idx, "start")?.[0]
@@ -3460,8 +3450,9 @@ export function ToolCardRouter({ t, startedAt }: { t: CollapsedTool; startedAt?:
 // This is what keeps a question the human saw from vanishing — a follow-up sent instead of an answer
 // retires the pending card, and until 2026-08-30 the transcript then held only a generic tool line
 // inside a "Ran N tool calls" disclosure (maintainer: "the questions should continue to render as they
-// were from earlier in the transcript, even if they weren't answered"). An answered ask renders its
-// recorded choice in the AnswersCard's quiet settled treatment; an unanswered one says "Not answered".
+// were from earlier in the transcript, even if they weren't answered"). An answered ask is headed
+// "Answered" and shows the recorded choice, the rest behind "other options"; an unanswered one says "Not
+// answered".
 function SettledAskBlock({ ask, askAnswers }: { ask: AskQuestion[]; askAnswers?: (string | null)[] }) {
   return (
     <div data-settled-ask className="flex flex-col gap-1.5">

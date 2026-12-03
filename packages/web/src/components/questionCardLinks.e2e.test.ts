@@ -108,9 +108,14 @@ test("references inside a question card are live, and clicking one does not pick
     ])
     assert.deepEqual(await chips(page), [])
 
-    // Plain text of the row — the "A." that opens it — picks A. Located by a Range on the option's
-    // first text node, not by the row's left edge: the option wraps, and at the row's vertical centre
-    // the left edge holds the SECOND line, which is where the #482 link starts.
+    // The recommended star is part of the row's hit area: it picks A. (It leaves the row once A is
+    // picked, so it is clicked first.)
+    await mouseClick(page, `${A} [data-recommended]`)
+    assert.deepEqual(await chips(page), [0])
+    assert.equal(await page.$eval(`${A} > button`, (b) => b.getAttribute("aria-pressed")), "true")
+    // …and so is the plain text of the row: the start of its label lets A go again. Located by a Range on
+    // the option's first text node, not by the row's left edge: the option wraps, and at the row's
+    // vertical centre the left edge holds the SECOND line, which is where the #482 link starts.
     const a0 = await page.$eval(`${A} .md-inline`, (n) => {
       const range = document.createRange()
       range.selectNodeContents(n.firstChild!)
@@ -118,18 +123,15 @@ test("references inside a question card are live, and clicking one does not pick
       return { x: r.left + 6, y: r.top + r.height / 2 }
     })
     await page.mouse.click(a0.x, a0.y)
-    assert.deepEqual(await chips(page), [0])
-    assert.equal(await page.$eval(A, (n) => n.classList.contains("border-selection-border")), true)
-    // And the "Recommended" badge is part of the row's hit area too.
-    await mouseClick(page, `${A} .float-right`)
     assert.deepEqual(await chips(page), [0, 0])
 
-    // The row's button is what a keyboard reaches, and it is named by the option's text.
-    const named = await page.$eval(`${A} > button`, (b) => {
-      const id = b.getAttribute("aria-labelledby") ?? ""
-      return (document.getElementById(id)?.textContent ?? "").replace(/\s+/g, " ").trim()
-    })
-    assert.match(named, /^Recommended ?Yes — it's in cloudflare-ask\.md/)
+    // The row's button is what a keyboard reaches: named by the option's label, described by its trade-off.
+    const [named, described] = await page.$eval(`${A} > button`, (b) => ["aria-labelledby", "aria-describedby"].map((attr) => {
+      const id = b.getAttribute(attr) ?? ""
+      return (document.getElementById(id)?.textContent ?? "").replace(/[\s\u2060]+/g, " ").trim()
+    }))
+    assert.equal(named, "Yes Recommended")
+    assert.match(described, /^it's in cloudflare-ask\.md/)
 
     // ── A PAST question: the row is inert, its references are not ──
     const ro = "[data-case='readonly']"

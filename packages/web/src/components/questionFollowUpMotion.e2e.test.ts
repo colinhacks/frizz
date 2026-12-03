@@ -3,7 +3,7 @@ import test from "node:test"
 import type { Page } from "puppeteer"
 
 // A FOLLOW-UP OPENS UNDER THE PICK THAT ASKED IT, AND CLOSES WHEN THE PICK GOES (RegisteredQuestionCards
-// FollowUpBranch, lib/presence; maintainer 2026-11-27: "conditional questions should animate in when an
+// FollowUps, lib/presence; maintainer 2026-11-27: "conditional questions should animate in when an
 // answer is selected. expand/collapse animation"). Until then a follow-up popped in and out with the pick.
 // Driven on the fixture's ?tree=1 question, whose "Land it" opens two follow-ups and "Hold it" one, with
 // the page's animations slowed so every frame of the motion can be read.
@@ -105,20 +105,29 @@ test("a pick opens its follow-ups, a switch trades them, and taking the pick bac
     }
     assert.ok(open.every((f) => f.rootTop === open[0].rootTop), "the question above does not move")
 
-    // At rest the branch is laid out as the gap-and-border branch was: 8px under the root card, the rule
-    // 12px in and level with the first follow-up's top, the cards 13px past it.
+    // At rest a follow-up is a question of the SAME card, indented behind one rule (2026-12-02: "there
+    // should be an indent on follow-ups … doesn't need to be a nested card"): 20px under the options above
+    // it, the rule 12px in from the root's edge and level with the first follow-up's ask, the follow-ups
+    // 25px in.
     const geometry = await page.evaluate((card) => {
       const article = document.querySelector(card)!
-      const cards = [article.firstElementChild!, ...article.querySelectorAll("[data-question-followup] > div > div > div")].map((n) => n.getBoundingClientRect())
+      const shell = article.firstElementChild!
+      const texts = [...article.querySelectorAll("[data-question-text]")].map((n) => n.getBoundingClientRect())
+      const grids = [...article.querySelectorAll("[data-question-grid]")].map((n) => n.getBoundingClientRect())
       const rule = article.querySelector("[data-question-branch] > span")!.getBoundingClientRect()
-      const a = article.getBoundingClientRect()
-      return { rootBottom: cards[0].bottom, firstTop: cards[1].top, ruleTop: rule.top, ruleLeft: rule.left - a.left, ruleWidth: rule.width, cardLeft: cards[1].left - a.left, lastBottom: cards.at(-1)!.bottom, ruleBottom: rule.bottom, gap: cards[2].top - cards[1].bottom }
+      return {
+        lefts: texts.map((r) => r.left - texts[0].left),
+        inside: [...article.querySelectorAll("[data-question-followup]")].every((row) => shell.contains(row)),
+        gaps: texts.slice(1).map((r, i) => r.top - grids[i].bottom),
+        rule: [rule.left - texts[0].left, rule.width, rule.top - texts[1].top, rule.bottom - grids.at(-1)!.bottom],
+        rules: article.querySelectorAll("[data-question-branch]").length,
+      }
     }, CARD)
-    assert.equal(geometry.firstTop - geometry.rootBottom, 8, "8px under the root card")
-    assert.equal(geometry.gap, 8, "8px between follow-ups")
-    assert.equal(geometry.ruleTop, geometry.firstTop, "the rule starts level with the first follow-up")
-    assert.equal(geometry.ruleBottom, geometry.lastBottom, "and ends with the last")
-    assert.deepEqual([geometry.ruleLeft, geometry.ruleWidth, geometry.cardLeft], [12, 1, 25], "12px in, 1px wide, cards at 25px")
+    assert.deepEqual(geometry.lefts, [0, 25, 25], "the root, and its two follow-ups 25px in")
+    assert.equal(geometry.inside, true, "the follow-ups are inside the root's card")
+    assert.deepEqual(geometry.gaps, [20, 20], "20px under the options above")
+    assert.equal(geometry.rules, 1, "one branch")
+    assert.deepEqual(geometry.rule, [12, 1, 0, 0], "a 1px rule 12px in, from the first follow-up's ask to the last one's options")
 
     // ── Switch: the two old follow-ups close where they were, inert, while the new one opens below ──
     const swap = await pick(page, "Hold it")

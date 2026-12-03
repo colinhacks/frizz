@@ -8,7 +8,8 @@ import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
-import { InlineLabel, QUESTION_PROSE, RECOMMENDED_TAG_LINE } from "./PhoneQuestionCards.tsx"
+import { InlineLabel, QUESTION_PROSE } from "./PhoneQuestionCards.tsx"
+import { RecommendedStar } from "./QuestionBlockCard.tsx"
 import { RegisteredAnsweringContext, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
 
 // ANSWERING REGISTERED QUESTIONS ON A PHONE (mockup v2 §3): a bottom sheet, one question per step, then
@@ -194,7 +195,8 @@ function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi:
       <span className="min-w-0 flex-1">
         <span className="block text-[15.5px] font-medium leading-[21px] text-fg">
           <InlineLabel md={option.label} />
-          {option.recommended && <span className={`ml-1.5 text-[11px] font-bold ${RECOMMENDED_TAG_LINE} tracking-[0.02em] text-accent`}>RECOMMENDED</span>}
+          {/* The star is the worker's suggestion; once the row is picked the mark says it all. */}
+          {option.recommended && !on && <RecommendedStar size={13} />}
         </span>
         {line && <span className="mt-px block text-[13px] leading-[18px] text-muted">{line}</span>}
         {body && <OptionBody md={body} />}
@@ -219,7 +221,7 @@ export function Mark({ multi, on, dashed = false }: { multi: boolean; on: boolea
     <span
       aria-hidden
       className={`mt-[0.5px] flex size-5 shrink-0 items-center justify-center border-[1.5px] ${shape} ${dashed ? "border-dashed" : ""} ${
-        on ? (multi ? "border-fg bg-fg text-bg" : "border-fg") : "border-border-strong"
+        on ? (multi ? "border-fg bg-fg text-bg" : "border-fg") : "border-control-strong"
       }`}
     >
       {on && (multi ? <Check size={14} strokeWidth={3} /> : <span className="size-2.5 rounded-full bg-fg" />)}
