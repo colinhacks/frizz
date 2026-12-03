@@ -5,6 +5,7 @@ import { QuestionBlockCard } from "./QuestionBlockCard.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 import { useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
+import { useBackClosesLayer } from "../lib/backDismiss.ts"
 
 // ANSWERING ON A PHONE — one question at a time, in a sheet that slides up from the bottom.
 //
@@ -52,6 +53,8 @@ export function MobileAnswerSheet({
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   useSheetDrag(panel, scrim, () => closeRef.current())
+  // Back closes it before the thread under it (lib/backDismiss).
+  useBackClosesLayer(true, phase === "leaving", () => closeRef.current())
   // Escape closes, and stops there: the thread sheet underneath must not also unwind (this is a layer
   // over it, and dismissing both would throw the reader back to the board for one keystroke).
   useEffect(() => {

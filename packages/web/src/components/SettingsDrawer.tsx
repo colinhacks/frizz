@@ -28,6 +28,7 @@ import { PalettePicker } from "./PalettePicker.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 import { ChangelogView } from "./lazySurfaces.tsx"
+import { BackStep, useBackClosesLayer } from "../lib/backDismiss.ts"
 import { releaseTitle, useChangelogNav } from "../lib/changelogNav.ts"
 
 export type NotifPerm = "default" | "granted" | "denied" | "unsupported"
@@ -136,7 +137,7 @@ export function SettingsDrawer({ offerUpdate = false }: {
   )
 
   if (isMobile) {
-    return <PhoneSettingsSheet shown={shown} onClose={close} saveState={saveState}>{body}</PhoneSettingsSheet>
+    return <PhoneSettingsSheet shown={shown} closing={closing} onClose={close} saveState={saveState}>{body}</PhoneSettingsSheet>
   }
 
   return (
@@ -171,8 +172,11 @@ export function SettingsDrawer({ offerUpdate = false }: {
 // close it the same way. It replaced, on 2026-12-01, a full-screen page that slid in from the right
 // with a ← and plain full-width rows (phone design 2026-09-30, scratch/mobile-simplify/v2.html § 6); the
 // rows are now the drawer's grouped cards at the phone's scale.
-function PhoneSettingsSheet({ shown, onClose, saveState, children }: { shown: boolean; onClose: () => void; saveState: SaveState; children: ReactNode }) {
+function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { shown: boolean; closing: boolean; onClose: () => void; saveState: SaveState; children: ReactNode }) {
   const { sheetRef, scrimRef, reduced } = useSettingsSheetMotion({ shown, onDismiss: onClose })
+  // BACK CLOSES SETTINGS FIRST, as it does every other phone layer (lib/backDismiss): with no history entry
+  // of its own, a swipe in from the left edge went Back under the sheet, to the page that opened it or past it.
+  useBackClosesLayer(true, closing, onClose)
   const changelog = useSettingsPage()
   const nav = useChangelogNav()
   const openChangelog = () => {
@@ -253,6 +257,8 @@ function PhoneSettingsSheet({ shown, onClose, saveState, children }: { shown: bo
               <ChangelogView nav={nav} />
             </div>
           ) : null}
+          {/* The changelog's own step back to Settings; a release's page takes one more (ChangelogView). */}
+          {changelog.shown ? <BackStep onBack={changelog.close} /> : null}
         </div>
       </div>
     </ModalSurface>
@@ -705,6 +711,7 @@ export function MobileUpdateRow({ fallback = null, installable = true }: { fallb
     : control.update ? (installable ? "Update" : null)
     : control.current ? (check.available ? "Check" : null)
     : installable ? "Restart" : null
+  const act = verb === "Check" ? (check.checking ? undefined : check.run) : verb ? () => void control.run() : undefined
   return (
     <div
       data-mobile-update
@@ -721,13 +728,15 @@ export function MobileUpdateRow({ fallback = null, installable = true }: { fallb
         leading={<FrizzMark />}
         label={<FrizzVersion version={control.version} dot={Boolean(newer) && !control.busy} />}
         description={<span data-mobile-update-reading className="block min-h-[17px] truncate">{state}</span>}
+        // The whole row is its verb's target, as the Changelog row under it is Open's (SettingsBody's rule).
+        onPress={verb ? () => act?.() : undefined}
         control={verb ? (
           <SettingsAction
             phone
             primary={verb === "Update" && Boolean(newer)}
             disabled={verb === "Check" && check.checking}
             data="data-mobile-update-action"
-            onClick={() => (verb === "Check" ? check.run() : void control.run())}
+            onClick={() => act?.()}
           >
             {verb}
           </SettingsAction>

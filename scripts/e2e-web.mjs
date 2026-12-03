@@ -71,6 +71,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/phoneProjectCarryTab.e2e.test.ts",
   "packages/web/src/components/mobileLandscapeShell.e2e.test.ts",
   "packages/web/src/components/mobileUpdate.e2e.test.ts",
+  "packages/web/src/components/phoneSettingsBack.e2e.test.ts",
   "packages/web/src/components/usageCard.e2e.test.ts",
   "packages/web/src/components/threadSurfaceFileDrop.e2e.test.ts",
   "packages/web/src/components/pageFrame.e2e.test.ts",

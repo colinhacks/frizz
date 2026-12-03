@@ -107,6 +107,54 @@ test("every phone sheet mounted by a flag is mounted inside <SheetPresence>", ()
   assert.deepEqual(bare, [], "wrap the flag and the sheet in <SheetPresence> (lib/sheetMotion), so the sheet leaves as it arrived")
 })
 
+// EVERY PHONE SHEET TAKES A HISTORY ENTRY, so Back (an edge swipe, Android's button) closes it before the page
+// under it (lib/backDismiss). Five sheets and pages shipped without one, the Settings sheet, its changelog and a
+// release's page, the model picker and the legacy answer sheet, and the new-thread page made six: Back went past
+// them, closing the thread underneath or leaving Frizz (colinhacks/frizz#201, 2026-12-03).
+//
+// A sheet's DRAWER is the component that calls useSheetPhase or useSettingsSheetMotion, or draws a
+// MobileBottomSheet. It holds the entry itself: useBackDismiss, useBackClosesLayer, or a <BackStep>.
+// MobileBottomSheet is the primitive, and its drawers hold the entry for it; a sheet's body drawn only by
+// components that hold one (PhoneApprovalSheet's) is held by them. A drawer (ui/Sheet) holds its own.
+const BACK_HOOKS = new Set(["useBackDismiss", "useBackClosesLayer"])
+const SHEET_HOOKS = new Set(["useSheetPhase", "useSettingsSheetMotion"])
+
+function callsAny(component: Component, names: Set<string>): boolean {
+  let calls = false
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && names.has(node.expression.text)) calls = true
+    ts.forEachChild(node, visit)
+  }
+  visit(component.body)
+  return calls
+}
+
+function sheetsWithoutEntry(trees: ts.SourceFile[]): string[] {
+  const components = trees.flatMap(componentsOf)
+  const usages = components.flatMap(usagesIn)
+  const holds = (c: Component) => callsAny(c, BACK_HOOKS) || usagesIn(c).some((u) => u.tag === "BackStep")
+  const heldByOwners = (c: Component) => {
+    const owners = usages.filter((u) => u.tag === c.name).map((u) => u.owner)
+    return owners.length > 0 && owners.every(holds)
+  }
+  return components
+    .filter((c) => c.name !== "MobileBottomSheet")
+    .filter((c) => callsAny(c, SHEET_HOOKS) || usagesIn(c).some((u) => u.tag === "MobileBottomSheet"))
+    .filter((c) => !holds(c) && !heldByOwners(c))
+    .map((c) => `${c.file.fileName} ${c.name}`)
+}
+
+test("every phone sheet takes a history entry, so Back closes it before the page under it", () => {
+  assert.deepEqual(sheetsWithoutEntry(production), [], "call useBackDismiss or useBackClosesLayer in the sheet (lib/backDismiss)")
+  const missing = (code: string) => sheetsWithoutEntry([parse("x.tsx", code)]).length
+  assert.equal(missing(`function A() { useSheetPhase(); return <div/> }`), 1)
+  assert.equal(missing(`function A() { return <MobileBottomSheet/> }`), 1)
+  assert.equal(missing(`function A() { const d = useBackDismiss(() => {}); return <MobileBottomSheet/> }`), 0)
+  assert.equal(missing(`function A() { useSettingsSheetMotion({}); useBackClosesLayer(true, false, () => {}); return <div/> }`), 0)
+  assert.equal(missing(`function Body() { return <MobileBottomSheet/> }\nfunction A() { useBackDismiss(() => {}); return <Body/> }`), 0)
+  assert.equal(missing(`function Body() { return <MobileBottomSheet/> }\nfunction A() { return <Body/> }`), 1)
+})
+
 test("the scan follows a sheet through the component that draws it, and only behind a condition", () => {
   const bare = (code: string) => scan([parse("x.tsx", code)]).bare.length
   const lib = `function Bottom() { useSheetPhase(); return <div/> }

@@ -253,3 +253,18 @@ export function useBackClosesLayer(enabled: boolean, closing: boolean, close: ()
     }
   }, [active, closing, popLater])
 }
+
+/**
+ * A PAGE INSIDE A LAYER TAKES A STEP OF ITS OWN (2026-12-03). The phone's Settings sheet pushes the
+ * changelog as a page over its list, and the changelog pushes one release's page over its own list. Each
+ * has a ‹ that steps back one level, so Back must too: with no entry of their own, a swipe in from the
+ * left edge on the changelog went Back past Settings and the page that opened it.
+ *
+ * Mounted while the page is showing: it pushes the entry, and `onBack` runs when the history moves below
+ * it. Unmounted by the page's own ‹, it takes the entry off (useBackClosesLayer's unmount). `enabled` is
+ * read once, as there: the desktop's history never changes.
+ */
+export function BackStep({ enabled = true, onBack }: { enabled?: boolean; onBack: () => void }): null {
+  useBackClosesLayer(enabled, false, onBack)
+  return null
+}
