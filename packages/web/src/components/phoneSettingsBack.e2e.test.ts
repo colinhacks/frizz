@@ -143,6 +143,11 @@ test("Back steps out of the phone Settings sheet one page at a time, and its tap
     assert.equal(await page.$("[data-mobile-model-row]"), null, "Back closed the model picker")
     assert.ok(await page.$("[data-phone-profile-chip]"), "and left the new-thread page up")
     assert.equal(page.url(), composeUrl)
+    // And the new-thread page is a layer over the board: Back closes it and leaves the board.
+    await back()
+    assert.equal(await page.$("[data-phone-profile-chip]"), null, "Back closed the new-thread page")
+    assert.ok(await page.$("[data-mobile-board]"), "and left the board up")
+    assert.equal(page.url(), boardUrl)
 
     assert.deepEqual(errors, [])
   } finally {

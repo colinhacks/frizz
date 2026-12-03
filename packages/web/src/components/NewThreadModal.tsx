@@ -39,6 +39,7 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
 import { useSheetPhase } from "../lib/sheetMotion.tsx"
+import { useBackClosesLayer } from "../lib/backDismiss.ts"
 import { handKeyboardTo } from "../lib/focusInTap.ts"
 
 // One element for every desktop form, so it never invalidates the footer's memo below.
@@ -594,6 +595,9 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   // The prompt lets go of its focus as the exit starts, so the keyboard goes down WITH the page rather
   // than after it, over the board. The desktop's dialog does not move, and goes at once.
   const { phase, settled, onTransitionEnd } = useSheetPhase({ animated: isMobile })
+  // BACK CLOSES A PHONE'S PAGE, and leaves the board under it (lib/backDismiss): with no entry of its own, a
+  // swipe in from the left edge went Back past the board. The desktop's dialog takes none.
+  useBackClosesLayer(isMobile, phase === "leaving", onClose)
   // A PHONE'S PROMPT IS FOCUSED ONCE THE PAGE HAS ARRIVED, never on mount. Focused while the page still sat
   // a screen below the viewport, iOS scrolled the view down to it, and the page came to rest with its
   // header and prompt off the top. The tap that opened it raised the keyboard on a stand-in at the top of
