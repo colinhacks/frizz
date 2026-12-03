@@ -19,7 +19,7 @@ import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import { sameStep, tickHumanTodo, useHumanTodos, useStepsAnswer, type StepsReply } from "../lib/stepsAnswer.ts"
 import { ThreadSlugContext } from "../lib/threadContexts.ts"
-import { isTouchPrimary } from "../lib/touch.ts"
+import { useFingerTap } from "../lib/touch.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { ReplyCard } from "./AnswersCard.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -138,7 +138,7 @@ function RecordRow({ step, done }: { step: AwaitingStep; done: boolean }) {
 function TodoRow({ slug, todo, onTicked }: { slug: string; todo: HumanTodo; onTicked?: (event: MouseEvent<HTMLElement>) => void }) {
   const html = useMarkdownHtml(todo.text)
   const labelId = useId()
-  const pressedWith = useRef<string | null>(null)
+  const tap = useFingerTap()
   const tick = (event: MouseEvent<HTMLElement>) => {
     tickHumanTodo(slug, todo.id, !todo.done)
     onTicked?.(event)
@@ -149,7 +149,7 @@ function TodoRow({ slug, todo, onTicked }: { slug: string; todo: HumanTodo; onTi
     // and below the box, ticks it, as a tap on a settings row toggles its switch. A link in the title keeps
     // its own tap, and the body stays out: it holds the commands to copy and the links the act needs. Under
     // a mouse only the box ticks, so the text stays a thing to select and a click on it never moves state.
-    <li data-human-todo data-done={todo.done} data-staged={todo.staged} onPointerDown={(event) => { pressedWith.current = event.pointerType }} onClick={(event) => { if (isRowTap(event, pressedWith.current)) tick(event) }} className="frizz-todo [-webkit-tap-highlight-color:transparent] pointer-coarse:cursor-pointer">
+    <li data-human-todo data-done={todo.done} data-staged={todo.staged} onPointerDown={tap.onPointerDown} onClick={(event) => { if (tap.fingerTap(event) && isRowTap(event)) tick(event) }} className="frizz-todo [-webkit-tap-highlight-color:transparent] pointer-coarse:cursor-pointer">
       <span className={boxClass(todo.done, todo.staged)}>
         {todo.done && <BoxCheck />}
         {/* The box is the control a keyboard and a screen reader reach; the row's tap above is a finger's
@@ -353,22 +353,13 @@ function useSendAlone(thread: TodoThread, onReplied?: () => void, onReplyFailed?
   }
 }
 
-/** A finger's tap on a step's row outside its box: not on a link or another control, not in the body, and
- *  not the tap that ends a text selection. */
-function isRowTap(event: MouseEvent<HTMLElement>, pressedWith: string | null): boolean {
+/** A tap on a step's row outside its box: not on a link or another control, not in the body, and not the
+ *  tap that ends a text selection. Whether a finger made it is the press's to say (lib/touch useFingerTap). */
+function isRowTap(event: MouseEvent<HTMLElement>): boolean {
   const target = event.target as Element
   if (target.closest("a, button, input, .frizz-todo-body")) return false
-  if (!byFinger(pressedWith)) return false
   const selection = window.getSelection()
   return !selection || selection.isCollapsed || !event.currentTarget.contains(selection.anchorNode)
-}
-
-/** The pointer that pressed the row, not the click's: iOS Safari's click after a tap says `"mouse"` (the
- *  first build of this read the click and ticked nothing on a real iPhone), while its pointerdown says
- *  `"touch"`. The device's primary pointer when no press was seen. */
-function byFinger(pressedWith: string | null): boolean {
-  if (pressedWith) return pressedWith !== "mouse"
-  return isTouchPrimary()
 }
 
 function isTextEntry(el: Element | null): boolean {

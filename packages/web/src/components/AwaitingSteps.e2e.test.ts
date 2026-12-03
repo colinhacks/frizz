@@ -341,6 +341,14 @@ test("a step's row ticks under a finger, and only its box under a mouse", {
     await page.touchscreen.tap(title.x, title.y)
     await becomes(1, "false")
 
+    // A press held as long as the app's long-press is a hold, not a tap, whatever click follows it.
+    const cdp = await page.createCDPSession()
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [title] })
+    await new Promise((r) => setTimeout(r, 600))
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    await settle()
+    assert.equal(await ticked(1), "false", "a long press does not tick")
+
     // The gutter under the box, beside the body.
     const li = await (await page.$(row(1)))!.boundingBox()
     await page.touchscreen.tap(li!.x + 6, li!.y + li!.height - 16)
