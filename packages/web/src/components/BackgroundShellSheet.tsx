@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { Copy, Radio, RefreshCw, TerminalSquare } from "lucide-react"
+import { Radio, RefreshCw, TerminalSquare } from "lucide-react"
 import { showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBackgroundShellOutput, useMonitorOutput } from "../hooks.ts"
@@ -12,7 +12,7 @@ import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { BLOCK_RADIUS } from "./TranscriptCard.tsx"
 import { CodeBody } from "./CodeBody.tsx"
 import { DrawerStopCheck } from "./DrawerStopCheck.tsx"
-import { DrawerField } from "./ui/DrawerField.tsx"
+import { DrawerCopyButton, DrawerField } from "./ui/DrawerField.tsx"
 import { LiveDot } from "./LiveDot.tsx"
 
 // Shared by the command block and its no-command fallback so the two cannot drift apart.
@@ -327,7 +327,7 @@ function OutputSheet({
             // for an operation frizz can really end. `-mr-1` puts its ink 21px from the edge, where the
             // thread header's sits — this header's `px-4` is 4px wider than that one's `px-3`.
             actions={stop
-              ? <span className="-mr-1 flex shrink-0"><DrawerStopCheck {...attr("stop")} {...(kind === "background-shell" ? { "data-stop-background-shell": "" } : {})} label={stop.label} stopping={stop.stopping} onStop={stop.onStop} /></span>
+              ? <span className="-mr-1 flex shrink-0 phone:mr-0"><DrawerStopCheck {...attr("stop")} {...(kind === "background-shell" ? { "data-stop-background-shell": "" } : {})} label={stop.label} stopping={stop.stopping} onStop={stop.onStop} /></span>
               : undefined}
             onClose={close}
           />
@@ -350,9 +350,7 @@ function OutputSheet({
                 <DrawerField
                   label="Command"
                   aside={command && (
-                    <button type="button" onClick={copyCommand} className="button-outline flex items-center gap-1 rounded px-1.5 py-1 text-[10.5px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60">
-                      <Copy aria-hidden size={11} /> Copy
-                    </button>
+                    <DrawerCopyButton onClick={copyCommand} />
                   )}
                 >
                   {/* Highlighted only when there IS a command: the fallbacks below are prose, and

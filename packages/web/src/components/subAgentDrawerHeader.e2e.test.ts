@@ -37,6 +37,7 @@ test("the sub-agent drawer states its facts in the header and stops from the hea
       text: (element as HTMLElement).innerText,
       height: element.getBoundingClientRect().height,
       stop: !!element.querySelector("[data-stop-subagent]"),
+      stopWord: (element.querySelector("[data-stop-subagent]") as HTMLElement | null)?.innerText.trim() ?? null,
       outcome: element.querySelector("[data-subagent-outcome]")?.getAttribute("data-subagent-outcome") ?? null,
       // The check's INK, from the sheet's right edge: where the thread header's own check sits (21px).
       checkInset: (() => {
@@ -51,6 +52,7 @@ test("the sub-agent drawer states its facts in the header and stops from the hea
     assert.match(live.text, /Last active \d+s ago/)
     assert.match(live.text, /14% context/, "71,733 of 500,000 tokens")
     assert.ok(live.stop, "a stoppable child offers the check in its header")
+    assert.equal(live.stopWord, "", "a desktop check is a glyph alone; its tooltip names it")
     assert.equal(live.checkInset, 21)
     assert.equal(live.height, 48, "one pane-header row")
     assert.equal(await running.$("[data-subagent-lifecycle-footer]"), null, "no lifecycle footer under the prompt box")
@@ -71,6 +73,8 @@ test("the sub-agent drawer states its facts in the header and stops from the hea
     const phone = await header(await open("rich", 430))
     assert.equal(phone.height, 56, "the phone thread header's height")
     assert.ok(phone.stop)
+    // A touch screen shows no tooltip, so the phone's stop says what it does (2026-12-03).
+    assert.equal(phone.stopWord, "Stop")
     assert.match(phone.text, /Last active \d+s ago/)
 
     for (const [state, outcome, word] of [["settled", "completed", "Finished"], ["stopped", "killed", "Stopped"], ["failed", "failed", "Failed"]] as const) {
