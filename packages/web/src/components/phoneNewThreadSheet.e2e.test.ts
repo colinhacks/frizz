@@ -58,8 +58,9 @@ test("a hold on the phone's + starts a thread with a picture", { skip: !url, tim
     }
     const chips = () => page.$$eval("[data-phone-new-thread] [title] img", (imgs) => imgs.map((img) => img.closest("[title]")!.getAttribute("title")))
     const clearDraft = async () => {
-      // The chips live in the draft, which outlives the page: remove each one, so the next case starts empty.
-      await page.$$eval("[data-phone-new-thread] [title] button", (buttons) => buttons.forEach((b) => (b as HTMLButtonElement).click()))
+      // The chips live in the draft, which outlives the page: remove each one, so the next case starts empty. Only
+      // the ×: a chip whose thumbnail is a button opens a preview over the page.
+      await page.$$eval("[data-phone-new-thread] button[aria-label^='Remove ']", (buttons) => buttons.forEach((b) => (b as HTMLButtonElement).click()))
       await page.waitForFunction(() => !document.querySelector("[data-phone-new-thread] [title] img"))
     }
 
