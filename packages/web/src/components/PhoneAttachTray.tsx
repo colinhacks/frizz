@@ -1,7 +1,7 @@
 import { forwardRef, useLayoutEffect, useRef, type ReactNode } from "react"
 import { Camera, ClipboardPaste, Images, Loader2 } from "lucide-react"
 import { ATTACHMENT_ACCEPT } from "@frizz/shared"
-import { showToast } from "../store.ts"
+import { canPasteImages, pasteImages } from "../lib/clipboardImages.ts"
 
 // THE PHONE'S ATTACH TRAY, in the keyboard's place under the composer's tool row (lib/attachTray.ts has
 // why, and Composer.tsx the state). Its rows are the pickers a web page can actually reach on iOS, plus a paste:
@@ -36,7 +36,6 @@ export type AttachTrayRow = "files" | "camera" | "paste"
 const ROW_CLASS =
   "flex min-h-[50px] w-full items-center gap-[14px] px-[18px] text-left text-[15.5px] leading-[21px] text-fg outline-none transition-colors active:bg-hover focus-visible:bg-hover disabled:opacity-45"
 
-const canPaste = () => typeof navigator !== "undefined" && typeof navigator.clipboard?.read === "function"
 
 export const PhoneAttachTray = forwardRef<HTMLDivElement, {
   id: string
@@ -96,22 +95,8 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
   )
 
   const paste = async () => {
-    try {
-      const items = await navigator.clipboard.read()
-      const images: File[] = []
-      for (const item of items) {
-        const type = item.types.find((t) => t.startsWith("image/"))
-        // No name: the intake names a nameless image by its type (`pasted.png`), as it does a pasted screenshot.
-        if (type) images.push(new File([await item.getType(type)], "", { type }))
-      }
-      if (images.length) onFiles(images, "paste")
-      else showToast("There's no image on the clipboard")
-    } catch (error) {
-      // Refused: iOS's Paste callout dismissed, or the browser's permission denied.
-      showToast(error instanceof DOMException && error.name === "NotAllowedError"
-        ? "Frizz wasn't allowed to read the clipboard"
-        : "Couldn't read the clipboard")
-    }
+    const images = await pasteImages()
+    if (images.length) onFiles(images, "paste")
   }
 
   const row = (key: AttachTrayRow, icon: ReactNode, label: string, onClick: () => void) => {
@@ -159,7 +144,7 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
       <div ref={rows} data-attach-tray-rows>
         {row("files", <Images size={19} />, "Photos and files", () => files.current?.click())}
         {row("camera", <Camera size={19} />, "Take photo", () => camera.current?.click())}
-        {canPaste() && row("paste", <ClipboardPaste size={19} />, "Paste image", () => void paste())}
+        {canPasteImages() && row("paste", <ClipboardPaste size={19} />, "Paste image", () => void paste())}
       </div>
       {picker("files", files, { accept: ATTACHMENT_ACCEPT, multiple: true })}
       {picker("camera", camera, { accept: "image/*", capture: "environment" })}

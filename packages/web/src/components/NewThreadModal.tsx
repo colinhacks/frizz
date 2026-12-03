@@ -6,7 +6,7 @@ import { rpc, rpcFor } from "../api/rpc.ts"
 import { fetchDispatchSkills } from "../lib/skillSources.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { ReadAndAnswerNote } from "./ReadAndAnswerNote.tsx"
-import { showToast, store } from "../store.ts"
+import { newThreadIntake, showToast, store } from "../store.ts"
 import { Composer } from "./Composer.tsx"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { NewThreadAgentMarks } from "./AgentMarks.tsx"
@@ -555,6 +555,7 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           maxHeight={100_000}
           busy={form.busy}
           onUploadingChange={setUploading}
+          fileIntake={newThreadIntake}
           phone={{
             layout: "page",
             // `[&>:first-child]:flex-initial`: the shared footer strip is `flex-1` for the desktop box, which

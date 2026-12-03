@@ -23,7 +23,7 @@ import { basename } from "../lib/paths.ts"
 import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { attachTrayDrawn, attachTrayHeight, keyboardHeightFrom, keyboardSlot, latchKeyboard, yieldDelay, type AttachTrayState, type KeyboardLatch } from "../lib/attachTray.ts"
 import { PhoneAttachTray, type AttachTrayRow } from "./PhoneAttachTray.tsx"
-import { useFileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
+import { useFileDropZone, type FileIntakeHandle, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { BELOW_LINE, useSlashTypeahead } from "./SlashTypeahead.tsx"
 import { useKeptSelection } from "../lib/composerSelection.ts"
 
@@ -171,6 +171,7 @@ export function Composer({
   phone,
   onUploadingChange,
   fileDrop,
+  fileIntake,
   draftKey,
 }: {
   value: string
@@ -239,6 +240,10 @@ export function Composer({
   // of its own there: it draws its drop hint while `over` and registers its intake on `intake`. Absent
   // (a box that is not a thread's: the dispatch form, a sub-agent's steer), the box itself is the zone.
   fileDrop?: SurfaceFileDrop
+  // FILES HANDED TO THE BOX FROM OUTSIDE IT, where the box stays its own drop zone: the phone's new-thread
+  // page, opened with a picture already picked (store.ts newThreadIntake, PhoneNewThreadSheet). Files given
+  // before the box mounted are held and arrive as it does.
+  fileIntake?: FileIntakeHandle
   // KEEP THE CARET WITH THE DRAFT (lib/composerSelection.ts): the key `value` is kept under (lib/drafts.ts).
   // The box keeps its selection under it too, and a box mounting over a kept draft takes it back, scrolled
   // into view. Every box whose draft outlives it passes one; without one the caret still opens at the end.
@@ -369,7 +374,7 @@ export function Composer({
   const dragging = fileDrop ? fileDrop.over : ownDrop.over
   const takeFilesRef = useRef(takeFiles)
   takeFilesRef.current = takeFiles
-  const intake = fileDrop?.intake
+  const intake = fileDrop?.intake ?? fileIntake
   useEffect(() => {
     if (!intake) return
     intake.set((files) => void takeFilesRef.current(files))
