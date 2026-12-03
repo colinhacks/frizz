@@ -346,7 +346,15 @@ function restedQueueHandoff(t: ThreadView): boolean {
 // `restingOnLiveBackgroundWork` below answers it. The broad reading survives here because the `working`
 // branch needs it — a thread at rest behind its own declared work must never spin, moving or not.
 function restingOnBackgroundWork(t: ThreadView): boolean {
-  return t.runtime === "turn-idle" && t.awaitingBackground === true && !hasLiveSubAgents(t)
+  return t.runtime === "turn-idle" && t.awaitingBackground === true && !hasLiveSubAgents(t) && !workingOnChildThread(t)
+}
+
+// A PARK ON A CHILD THREAD spins like a sub-agent does: the child reports back and re-invokes this
+// thread. It joined `awaitingBackground` on 2026-12-03 so the resting card could row the children, and
+// without this the flag would have swapped its spinner for the shell's dot. `working` is the server's
+// verdict that a named thread is still out (board.deriveWaitStatus).
+function workingOnChildThread(t: ThreadView): boolean {
+  return t.waitStatus === "working" && t.lastFence?.kind === "awaiting" && t.lastFence.hints.some((h) => h.kind === "thread")
 }
 
 // …AND IS ANY OF IT ACTUALLY MOVING? The dot says "alive, not moving"; it must never say that about a

@@ -127,6 +127,9 @@ test("a quiet park's line names its wait, never its YAML", () => {
   assert.deepEqual(rowSecondLine(quiet, "snoozed", false, now), { text: "Waiting on a background shell" })
   const withProse = thread({ ...quiet, lastFence: { ...fence, body: "the bench is on arm 3 of 3." } })
   assert.deepEqual(rowSecondLine(withProse, "background", true), { text: "The bench is on arm 3 of 3." })
+  // A park on child threads (2026-12-03: the phone row read "threads: [79fecfb6-f182-45db-a…").
+  const kids = thread({ lastFence: { kind: "awaiting", body: "", hints: [{ kind: "thread", value: "79fecfb6-f182-45db-a892-93b417afd70e" }, { kind: "thread", value: "0b56b276" }, { kind: "status", value: "working" }, { kind: "for", value: "1d" }] }, lastAssistantLine: "threads: [79fecfb6-f182-45db-a892-93b417afd70e, 0b56b276]", lastAssistant: "```awaiting threads: [79fecfb6-f182-45db-a892-93b417afd70e, 0b56b276] status: working for: 1d ```" })
+  assert.deepEqual(rowSecondLine(kids, "working", true), { text: "Waiting on 2 threads" })
   const said = thread({ lastFence: fence, lastAssistantLine: "Started the bench.", lastAssistant: "Started the bench. ```awaiting shells: [bopxuo7e1] status: working for: 30m ```" })
   assert.deepEqual(rowSecondLine(said, "background", true), { text: "Started the bench." })
 })

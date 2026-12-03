@@ -70,11 +70,33 @@ export function steerAwaitingReply(steer: Pick<ThreadSteerRow, "sent_at" | "repl
   return nowMs - steer.sent_at < STEER_REPLY_WAIT_MAX_MS
 }
 
+/** Can this steer still be answered? Not when its target is a thread of THIS project that has since been
+ *  archived or deleted: nothing will ever reply, so a park naming it would spin until its `for:` ran out
+ *  and then be re-parked on the same dead wait (2026-12-03). `ownProject` holds every name a local steer
+ *  is recorded under — the project's id and its registry slug (router projectSlugOf). A steer to another
+ *  project is kept, since its rows are not visible here, and the park's own `for:` still bounds it. */
+export function steerAnswerable(
+  rows: readonly Pick<SessionRow, "slug" | "state" | "archived">[],
+  ownProject: ReadonlySet<string>,
+): (steer: Pick<ThreadSteerRow, "to_project" | "to_slug">) => boolean {
+  const bySlug = new Map(rows.map((row) => [row.slug, row]))
+  return (steer) => {
+    if (!ownProject.has(steer.to_project)) return true
+    const target = bySlug.get(steer.to_slug)
+    return target !== undefined && target.state !== "archived" && target.archived !== 1
+  }
+}
+
 /** Every thread a `threads:` line may name for this one: its live children, and the threads it steered
  *  and has not heard back from, by bare slug (awaiting.threadFenceKey). The board, the scheduler and
  *  `frizzctl activity` all read this, so the three cannot disagree. */
-export function awaitedThreads(liveChildren: ReadonlySet<string>, steers: readonly ThreadSteerRow[], nowMs: number): Set<string> {
+export function awaitedThreads(
+  liveChildren: ReadonlySet<string>,
+  steers: readonly ThreadSteerRow[],
+  nowMs: number,
+  answerable: (steer: ThreadSteerRow) => boolean = () => true,
+): Set<string> {
   const out = new Set(liveChildren)
-  for (const steer of steers) if (steerAwaitingReply(steer, nowMs)) out.add(steer.to_slug)
+  for (const steer of steers) if (steerAwaitingReply(steer, nowMs) && answerable(steer)) out.add(steer.to_slug)
   return out
 }

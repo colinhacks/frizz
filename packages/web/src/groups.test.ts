@@ -1249,6 +1249,11 @@ test("waitStatus bands a rest out of the queue: working is Running, watching is 
   assert.equal(sectionOf(poller), "snoozed")
   assert.equal(sessionIndicatorKind(poller), "snoozed")
   assert.equal(sessionIndicatorKind({ ...poller, waitStatus: "working" as const }), "working")
+  // A parent parked on its CHILD THREADS spins like one on a sub-agent: the resting card states the wait
+  // (awaitingBackground, 2026-12-03), and that must not trade the spinner for a shell's dot.
+  const parent = thread({ kind: "session", runtime: "turn-idle", awaitingBackground: true, needsYou: false, waitStatus: "working", lastFence: { kind: "awaiting", body: "", hints: [{ kind: "thread", value: "kid" }, { kind: "status", value: "working" }] } })
+  assert.equal(sectionOf(parent), "active")
+  assert.equal(sessionIndicatorKind(parent), "working")
   // The field speaks only for a REST: a turn that starts again is running, whatever its last fence said.
   assert.equal(sectionOf({ ...poller, runtime: "running" }), "active")
   assert.equal(sessionIndicatorKind({ ...poller, runtime: "running" }), "working")

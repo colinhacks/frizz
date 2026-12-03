@@ -279,7 +279,7 @@ import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatu
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
 import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
-import { liveChildThreads, steerAwaitingReply } from "./child-threads.ts"
+import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
@@ -4760,8 +4760,9 @@ export function createRouter(ctx: AppContext) {
         // …and the threads it steered and has not heard back from, which a `threads:` line may name too
         // (child-threads.ts awaitedThreads).
         const nowMs = Date.now()
+        const answerable = steerAnswerable(ctx.storage.allSessions(), new Set([ctx.project.id, projectSlugOf(ctx.project.id)]))
         for (const steer of ctx.storage.listThreadSteers(input.slug)) {
-          if (!steerAwaitingReply(steer, nowMs) || liveChildren.has(steer.to_slug)) continue
+          if (!steerAwaitingReply(steer, nowMs) || liveChildren.has(steer.to_slug) || !answerable(steer)) continue
           const here = steer.to_project === projectSlugOf(ctx.project.id) ? ctx.storage.getSession(steer.to_slug) : undefined
           const name = here ? threadTitleOf(here) : `${steer.to_project}/${steer.to_slug}`
           activity.push({ kind: "thread", id: steer.to_slug, label: `${name} (steered; waiting on its reply)`, since: new Date(steer.sent_at).toISOString() })
