@@ -73,6 +73,17 @@ test("a phone renames a project in its sheet, its field focused inside the tap",
     const after = ((await api.query("projectsList")) as Project[]).find((p) => p.id === other.id)
     assert.deepEqual({ name: after?.name, slug: after?.slug }, { name: "renamed", slug: "renamed" })
 
+    // The board it was opened from is that project still: the check follows the new name, and Back lands
+    // on the board at its new address with nothing asked of the old one, which the server no longer knows.
+    await page.waitForSelector('[data-mobile-project-row="renamed"] [data-mobile-project-current]', { timeout: 5_000 })
+    const retired: string[] = []
+    page.on("response", (r) => { if (r.status() === 404 && r.url().includes(`/_frizz/${other.slug}/`)) retired.push(r.url()) })
+    await page.goBack()
+    await page.waitForFunction(() => location.pathname === "/project/renamed", { timeout: 10_000 })
+    await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] .truncate")?.textContent === "renamed", { timeout: 10_000 })
+    assert.deepEqual(retired, [], `nothing asked the retired slug: ${retired.join(" ")}`)
+    assert.ok(!(await page.$$eval("[data-toast]", (ts) => ts.map((t) => t.textContent ?? "").join(" "))).includes("No project named"), "no fallback to the Projects page")
+
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

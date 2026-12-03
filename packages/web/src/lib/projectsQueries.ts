@@ -5,6 +5,7 @@ import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
 import { keepProjectCards } from "./projectCardKept.ts"
 import { pruneProjectIcons } from "./projectIconSeen.ts"
+import { forgetLiveSlugs } from "./renamedProjects.ts"
 
 // THE MACHINE'S PROJECT LIST AND ITS RAIL COUNTS, read through these two hooks and nothing else.
 //
@@ -26,6 +27,8 @@ async function readProjectsList() {
   pruneProjectIcons(projects)
   // And the cards themselves, so a reload names its project before this answers (lib/projectCardKept.ts).
   keepProjectCards(projects)
+  // A slug this tab saw renamed away that names a live project again is that project's (lib/renamedProjects.ts).
+  forgetLiveSlugs(projects.map((p) => p.slug))
   return projects
 }
 
