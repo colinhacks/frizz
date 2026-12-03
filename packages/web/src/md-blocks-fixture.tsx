@@ -41,6 +41,10 @@ const OUTPUT = details("Full test output", [
 
 const INLINE = "Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it. The area is πr<sup>2</sup>, water is H<sub>2</sub>O, and <mark>this part</mark> is what changed."
 
+// A key that never closes, from a real steps card (2026-12-03): `\<` is an escape, so the second
+// `<kbd>` runs to the end of its paragraph and the rest of the sentence is set inside it.
+const UNCLOSED_KEY = "Open the Sources tab, then press <kbd>⌘</kbd><kbd>\\</kbd> (Pause script execution). Once it pauses, expand the Call Stack pane on the right and screenshot it."
+
 // One paragraph, five lines: a plain line above and below each line that carries an inline box, so the
 // test can read every line box's height off the distance to the next line.
 const LINES = [
@@ -187,7 +191,7 @@ function Fixture() {
       </div>
       {/* A narrow card column. */}
       <div className={`md-body mt-6 w-[300px] text-[14px] ${WRAP_ANYWHERE}`}
-        data-case="narrow" dangerouslySetInnerHTML={{ __html: mdToHtml([md("callout-title"), md("callout-long-title"), INLINE, OUTPUT, md("details-long")].join("\n\n")) }} />
+        data-case="narrow" dangerouslySetInnerHTML={{ __html: mdToHtml([md("callout-title"), md("callout-long-title"), INLINE, UNCLOSED_KEY, OUTPUT, md("details-long")].join("\n\n")) }} />
     </main>
   )
 }

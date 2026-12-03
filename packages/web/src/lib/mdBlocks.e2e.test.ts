@@ -346,6 +346,8 @@ test("callouts, sections and inline keys render, stay sanitized, and a section s
       const kbd = document.querySelector<HTMLElement>("[data-case=inline] kbd")!
       const option = document.querySelector<HTMLElement>("[data-case=question] [data-question-option] .md-inline kbd")
       const mark = document.querySelector<HTMLElement>("[data-case=inline] mark")!
+      const narrow = document.querySelector<HTMLElement>("[data-case=narrow]")!
+      const unclosed = [...narrow.querySelectorAll("p")].find((p) => p.textContent!.includes("Pause script execution"))!
       // The height of each line box but the last: the distance from one line's first glyph to the next's.
       const lineHeights = (id: string) => {
         const root = document.querySelector(`[data-case=${id}]`)!
@@ -376,6 +378,11 @@ test("callouts, sections and inline keys render, stay sanitized, and a section s
         markColor: getComputedStyle(mark).color,
         proseColor: getComputedStyle(mark.parentElement!).color,
         lines: { transcript: lineHeights("inline-lines"), card: lineHeights("card-lines"), chip: lineHeights("chip-lines") },
+        unclosed: {
+          keys: [...unclosed.querySelectorAll("kbd")].map((el) => el.textContent!.slice(0, 6)),
+          lines: unclosed.querySelectorAll("kbd")[1].getClientRects().length,
+          overflow: narrow.scrollWidth - narrow.clientWidth,
+        },
       }
     })
     assert.deepEqual(inline.block, ["kbd:Ctrl", "kbd:C", "sup:2", "sub:2", "mark:this part"])
@@ -387,6 +394,11 @@ test("callouts, sections and inline keys render, stay sanitized, and a section s
     assert.equal(inline.optionKbd, "inline")
     assert.notEqual(inline.markBg, "rgb(255, 255, 0)", "not the UA's opaque yellow")
     assert.equal(inline.markColor, inline.proseColor, "a highlight keeps the prose colour")
+    // A key that never closes holds the rest of its sentence, and has to wrap with it. As `nowrap` it set
+    // that sentence on one line, 342px past this 300px column (2026-12-03).
+    assert.deepEqual(inline.unclosed.keys, ["⌘", "</kbd>"], "the second key never closes")
+    assert.ok(inline.unclosed.lines > 1, "the unclosed key wraps")
+    assert.equal(inline.unclosed.overflow, 0, "nothing runs out of the narrow column")
     // Plain, key, scripts, highlight, plain: four distances between five lines. As the UA draws them
     // these fail — a monospace `<kbd>` set the transcript's lines 24.80px apart against 23.80px, and a
     // `<sup>` with its own line-height 25.47px (measured 2026-10-11).

@@ -448,7 +448,11 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         // the virtualized transcript sizes its content div to the virtualizer's exact totalSize (no room
         // for a trailing pad there). 20px of trailing space read as the last row crowding the prompt
         // box; 32px reads as an ending.
-        className="relative min-h-0 flex-1 overflow-y-auto pb-3 outline-none [overflow-anchor:none] focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
+        // overflow-x-hidden: `overflow-y: auto` alone makes the x axis `auto` too, so one line of a message
+        // that cannot wrap scrolled the WHOLE transcript sideways (an unclosed `<kbd>` in a steps card,
+        // 1015px in a 462px column, colinhacks/frizz#209). Nothing in a message is meant to reach past the
+        // column: a code block, a table or a diff scrolls inside its own box.
+        className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3 outline-none [overflow-anchor:none] focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
       >
       {count > 0 ? (
         <VirtualizedThreadTranscript

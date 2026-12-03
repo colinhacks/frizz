@@ -2059,7 +2059,12 @@ html[data-code-wrap="off"] {
    It must not make its LINE taller, for the reason the code chip above gives. As the UA draws it, in
    monospace, it did: 24.80px against 23.80px in transcript prose and 21px against 20px in a card
    (measured 2026-10-11, sans). The prose face at `line-height: 1` stays inside the strut, and a plain
-   INLINE box's border and padding never enter the line box, so the cap can be as tall as it likes. */
+   INLINE box's border and padding never enter the line box, so the cap can be as tall as it likes.
+
+   It WRAPS like the prose around it, each line's piece drawn as a whole cap, as a highlight's is. It was
+   `nowrap` until 2026-12-03, when a `<kbd>` that never closed (`<kbd>\</kbd>`: the `\<` is an escape, so
+   the tag runs to the end of its paragraph) set the rest of a step's sentence on one unbroken line. The
+   line ran out of the steps card and scrolled the whole transcript sideways. */
 .md-body kbd,
 .md-inline kbd {
   --md-kbd-size: 0.875;
@@ -2067,7 +2072,8 @@ html[data-code-wrap="off"] {
   font-size: calc(1em * var(--md-kbd-size));
   font-weight: 500;
   line-height: 1;
-  white-space: nowrap;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   padding: 0 0.4em;
   border: 1px solid var(--color-border-strong);
   border-bottom-width: 2px;
