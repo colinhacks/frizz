@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef } from "react"
 // 350MS, NOT 500 (2026-12-02: "it takes too long … it doesn't feel too responsive"). A row's only other
 // gestures are a tap, which lifts long before this, and a scroll or a swipe, which move past the slop long
 // before it, so nothing is waiting to be told apart for the extra 150ms. Android's own long-press is 400ms.
-const LONG_PRESS_MS = 350
+export const LONG_PRESS_MS = 350
 const LONG_PRESS_SLOP = 8
 
 // ONCE THE HOLD HAS FIRED, THE FINGER NO LONGER SCROLLS THE PAGE. It used to: the sheet rose, and moving the

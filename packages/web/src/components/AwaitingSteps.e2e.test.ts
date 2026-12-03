@@ -289,3 +289,88 @@ test("a steps card's checklist stages an answer the prompt box sends", {
     await browser.close()
   }
 })
+
+// UNDER A FINGER THE WHOLE ROW TICKS (2026-12-03: "the only way to check [one] is by tapping the check box
+// and that target is just too small for a thumb"). A tap on the title or the gutter under the box ticks the
+// step; a tap on its body or a link in it does not, and under a mouse only the box ticks.
+test("a step's row ticks under a finger, and only its box under a mouse", {
+  skip: !baseUrl,
+  timeout: 120_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const errors: string[] = []
+  try {
+    const page = await browser.newPage()
+    page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("404")) errors.push(m.text()) })
+    page.on("pageerror", (e) => errors.push(String(e)))
+    const row = (n: number) => `${LIST} li:nth-child(${n})`
+    const box = (n: number) => `${row(n)} button[role=checkbox]`
+    const ticked = (n: number) => page.$eval(box(n), (b) => b.getAttribute("aria-checked"))
+    const becomes = (n: number, state: "true" | "false") =>
+      page.waitForFunction((sel, s) => document.querySelector(sel)?.getAttribute("aria-checked") === s, { timeout: 5_000 }, box(n), state)
+    const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const centerOf = async (sel: string) => {
+      const rect = await (await page.$(sel))!.boundingBox()
+      return { x: rect!.x + rect!.width / 2, y: rect!.y + rect!.height / 2 }
+    }
+    const open = async () => {
+      await page.goto(`${baseUrl}/awaiting-bg-fixture.html?steps=body`, { waitUntil: "networkidle0" })
+      await page.waitForSelector(`${LIST} li`)
+      await page.evaluate(() => localStorage.clear())
+      // A link's tap is its own; keep it from leaving the fixture.
+      await page.evaluate(() => document.addEventListener("click", (e) => { if ((e.target as Element).closest("a")) e.preventDefault() }, true))
+    }
+
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await open()
+    const title = await centerOf(`${row(1)} .frizz-todo-text`)
+    await page.touchscreen.tap(title.x, title.y)
+    await becomes(1, "true")
+    await page.touchscreen.tap(title.x, title.y)
+    await becomes(1, "false")
+
+    // iOS Safari's click after a tap calls itself a mouse's; the press before it is the touch.
+    await page.$eval(`${row(1)} .frizz-todo-text`, (el) => {
+      const at = { bubbles: true, cancelable: true, composed: true }
+      el.dispatchEvent(new PointerEvent("pointerdown", { ...at, pointerType: "touch" }))
+      el.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "touch" }))
+      el.dispatchEvent(new PointerEvent("click", { ...at, pointerType: "mouse" }))
+    })
+    await becomes(1, "true")
+    await page.touchscreen.tap(title.x, title.y)
+    await becomes(1, "false")
+
+    // A press held as long as the app's long-press is a hold, not a tap, whatever click follows it.
+    const cdp = await page.createCDPSession()
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [title] })
+    await new Promise((r) => setTimeout(r, 600))
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    await settle()
+    assert.equal(await ticked(1), "false", "a long press does not tick")
+
+    // The gutter under the box, beside the body.
+    const li = await (await page.$(row(1)))!.boundingBox()
+    await page.touchscreen.tap(li!.x + 6, li!.y + li!.height - 16)
+    await becomes(1, "true")
+
+    const body = await centerOf(`${row(2)} .frizz-todo-body`)
+    await page.touchscreen.tap(body.x, body.y)
+    const link = await centerOf(`${row(2)} .frizz-todo-text a`)
+    await page.touchscreen.tap(link.x, link.y)
+    await settle()
+    assert.equal(await ticked(2), "false", "the body and a link keep their own taps")
+
+    await page.setViewport({ width: 900, height: 1000 })
+    await open()
+    await page.click(`${row(3)} .frizz-todo-text`)
+    await settle()
+    assert.equal(await ticked(3), "false", "a click on the text under a mouse selects, it does not tick")
+    await page.click(box(3))
+    await becomes(3, "true")
+
+    assert.deepEqual(errors, [], "a clean console")
+  } finally {
+    await browser.close()
+  }
+})
