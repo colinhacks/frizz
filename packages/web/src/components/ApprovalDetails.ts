@@ -81,7 +81,7 @@ function PreviewDisclosure({ label, text, large = false }: { label: string; text
     open: text.length < 1_200,
   },
   h("summary", {
-    className: `cursor-pointer px-2.5 text-muted outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ink-50 ${large ? "py-2.5 text-[12.5px]" : "py-2 text-[10.5px]"}`,
+    className: `cursor-pointer px-2.5 text-muted outline-none focus-visible:inset-ring focus-visible:inset-ring-focus-ink-50 ${large ? "py-2.5 text-[12.5px]" : "py-2 text-[10.5px]"}`,
   }, label),
   h("pre", {
     className: `max-h-64 max-w-full min-w-0 overflow-auto border-t border-border/60 px-2.5 py-2 whitespace-pre-wrap break-words font-mono-keep leading-relaxed text-fg/80 ${large ? "text-[12.5px]" : "text-[11px]"}`,

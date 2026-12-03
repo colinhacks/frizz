@@ -564,7 +564,7 @@ function ProfileGridDropdownRow({ group, value, typography, menuZClass, onPick }
   const { sections, headed: providerHeadings } = profileGridSections(listed)
   const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
   const item = `relative flex w-full min-w-0 cursor-pointer select-none items-center gap-1.5 overflow-hidden rounded-md py-1 pl-2 pr-7 text-left text-muted outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[state=checked]:font-medium data-[state=checked]:text-fg ${typography}`
-  const trigger = `profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} gap-[3px] data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:ring-1 data-[chosen]:ring-inset data-[chosen]:ring-accent/90`
+  const trigger = `profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} gap-[3px] data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:inset-ring data-[chosen]:inset-ring-accent/90`
   const indicator = (
     <RadixMenu.ItemIndicator className="pointer-events-none absolute right-2 top-1/2 inline-flex -translate-y-1/2 items-center text-accent">
       <Check size={13} />
@@ -668,7 +668,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
   const { sections, headed: sectionHeadings } = profileGridSections(options)
   const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
   const item = `relative flex w-full min-w-0 cursor-pointer select-none items-center gap-1.5 overflow-hidden rounded-md py-1 pl-2 pr-7 text-left text-muted outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[state=checked]:font-medium data-[state=checked]:text-fg ${typography}`
-  const trigger = `profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} gap-[3px] data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:ring-1 data-[chosen]:ring-inset data-[chosen]:ring-accent/90`
+  const trigger = `profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} gap-[3px] data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg data-[chosen]:border-accent/70 data-[chosen]:bg-accent/10 data-[chosen]:font-medium data-[chosen]:text-fg data-[chosen]:inset-ring data-[chosen]:inset-ring-accent/90`
   const indicator = (
     <RadixMenu.ItemIndicator className="pointer-events-none absolute right-2 top-1/2 inline-flex -translate-y-1/2 items-center text-accent">
       <Check size={13} />

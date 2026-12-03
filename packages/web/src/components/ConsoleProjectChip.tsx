@@ -46,7 +46,7 @@ export function useConsoleDispatchTarget(enabled = true): { project: ProjectCard
 // on fractional `y` positions as `leading-none` (12.5px) did, and a trailing dropdown chevron. A hover changes
 // the fill and draws no edge.
 const INLINE_CHIP =
-  "group inline-flex h-[22px] min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-panel-2 pl-[2px] pr-[3px] text-left text-[12.5px] leading-4 text-fg/85 outline-none ring-1 ring-inset ring-border transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-border-strong data-[state=open]:bg-hover-strong data-[state=open]:text-fg"
+  "group inline-flex h-[22px] min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-panel-2 pl-[2px] pr-[3px] text-left text-[12.5px] leading-4 text-fg/85 outline-none inset-ring inset-ring-border transition-colors hover:bg-hover-strong hover:text-fg focus-visible:inset-ring-border-strong data-[state=open]:bg-hover-strong data-[state=open]:text-fg"
 
 /** The PROJECT chip: where a task typed in this box will run. Never on a phone, whose new-thread page names the
  *  project in its header instead (PhoneProjectTitle), and whose board draws no prompt box. */

@@ -264,3 +264,25 @@ test("runtime retains memory choices, stable snapshots and one disposable listen
     keys.forEach((key, i) => { if (previous[i]) Object.defineProperty(globalThis, key, previous[i]!); else Reflect.deleteProperty(globalThis, key) })
   }
 })
+
+// The theme has a color named `inset` (`--color-inset`, theme.css), so Tailwind reads `ring-inset` as two
+// utilities at once: the inset ring, and `--tw-ring-color: var(--color-inset)`. That color beat the
+// `ring-<color>` beside it at all thirteen sites that used it, so their rings drew in the page's own inset
+// fill (#090b10 dark, #f4f4f4 light), which is to say not at all: the model picker's chosen cell, every tool
+// header's keyboard focus, a question row's focus (2026-12-02). `inset-ring inset-ring-<color>` draws the
+// same ring with no such name to collide with.
+test("no class uses ring-inset, which takes the theme's inset color", () => {
+  const src = new URL("../", import.meta.url)
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.(?:tsx?|css)$/.test(f) && !/\.test\.tsx?$/.test(f))
+  const offenders: string[] = []
+  let insetRings = 0
+  for (const file of files) {
+    const code = readFileSync(new URL(file, src), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")
+    for (const token of code.split(/[\s"'`{}()$;,]+/)) {
+      if (/^(?:\S*:)?!?ring-inset!?$/.test(token)) offenders.push(`${file}: ${token}`)
+      if (/^(?:\S*:)?inset-ring\b/.test(token)) insetRings++
+    }
+  }
+  assert.ok(insetRings >= 10, `found only ${insetRings} inset-ring classes — the scan is broken`)
+  assert.deepEqual(offenders, [])
+})
