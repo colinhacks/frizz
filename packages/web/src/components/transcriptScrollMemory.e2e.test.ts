@@ -123,6 +123,20 @@ test("a thread the reader comes back to opens where they left it, until it moves
     const drawer = (slug: string) => `.frizz-sheet-panel [data-thread-surface="${slug}"]`
     const anywhere = (slug: string) => `[data-thread-surface="${slug}"]`
     const row = (slug: string) => `[data-pane-sidebar] [data-sidebar-item="${slug}"]`
+    const { wakeDeliveryToken } = await import("@frizz/shared")
+    // Records appended to a seeded thread's transcript while the reader is elsewhere, once the board has them.
+    const append = async (slug: string, records: (sessionId: string, now: number) => object[]) => {
+      const before = (await threads()).find((t) => t.id === slug)?.lastActivityAt
+      const sessionId = sessionOf(slug)!
+      const file = path.join(home!, ".claude", "projects", first.projectDir.replace(/[/.]/g, "-"), `${sessionId}.jsonl`)
+      fs.appendFileSync(file, records(sessionId, Date.now()).map((record) => JSON.stringify(record)).join("\n") + "\n")
+      let moved = false
+      for (let i = 0; i < 80 && !moved; i++) {
+        moved = (await threads()).find((t) => t.id === slug)?.lastActivityAt !== before
+        if (!moved) await new Promise((r) => setTimeout(r, 250))
+      }
+      assert.ok(moved, `the board has what was appended to ${slug}`)
+    }
     const away = async () => {
       await page.click(row("land-short"))
       await settled(pane("land-short"))
@@ -195,23 +209,13 @@ test("a thread the reader comes back to opens where they left it, until it moves
     const inFlight = await settled(pane("land-running"))
     assert.ok(inFlight.fromTail <= 4, `the pane: a running thread opens on its tail, and it is ${inFlight.fromTail}px from it`)
 
-    // A thread that moves while the reader is away opens on its landing: here, a wake and a new sign-off.
+    // A mid-thread place in a thread that moves while the reader is away opens on its landing: here, a wake and
+    // a new sign-off.
     await away()
-    const before = (await threads()).find((t) => t.id === "land-snoozed")?.lastActivityAt
-    const sessionId = sessionOf("land-snoozed")!
-    const file = path.join(home!, ".claude", "projects", first.projectDir.replace(/[/.]/g, "-"), `${sessionId}.jsonl`)
-    const now = Date.now()
-    const { wakeDeliveryToken } = await import("@frizz/shared")
-    fs.appendFileSync(file, [
+    await append("land-snoozed", (sessionId, now) => [
       { type: "user", timestamp: new Date(now).toISOString(), sessionId, message: { role: "user", content: `✅ Review approved on acme/app#391.\n\n${wakeDeliveryToken(`scroll-memory-${now}`)}` } },
       { type: "assistant", timestamp: new Date(now + 1000).toISOString(), sessionId, message: { id: `scroll-memory-${now}`, model: "claude-opus-5", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "**Needs you** — LANDING-SIGNOFF-THREE: acme/app#391 is approved.\n\n```awaiting\nprs: [acme/app#391]\nstatus: needs_input\nfor: 180d\ntitle: Approved\n---\nMerge it when ready.\n```" }] } },
-    ].map((record) => JSON.stringify(record)).join("\n") + "\n")
-    let moved = false
-    for (let i = 0; i < 80 && !moved; i++) {
-      moved = (await threads()).find((t) => t.id === "land-snoozed")?.lastActivityAt !== before
-      if (!moved) await new Promise((r) => setTimeout(r, 250))
-    }
-    assert.ok(moved, "the board has the new sign-off")
+    ])
     await go(`${boardUrl}?thread=land-snoozed`)
     onTheLanding(await settled(pane("land-snoozed")), "the pane, a thread signed off on while the reader was away")
 
@@ -220,6 +224,27 @@ test("a thread the reader comes back to opens where they left it, until it moves
     assert.ok((await settled(pane("land-queued"))).fromTail <= 4, "the pane: the tail the reader jumped to, before the reload")
     await page.reload({ waitUntil: "networkidle2" })
     onTheLanding(await settled(pane("land-queued")), "the pane, after a reload")
+
+    // A reader who left on the tail comes back to it after a wake and a new sign-off (a parent thread a child's
+    // handoff woke), and to the landing once the human has written to the thread from somewhere else.
+    await page.click("[data-jump-to-latest]")
+    assert.ok((await settled(pane("land-queued"))).fromTail <= 4, "Jump to latest reached the tail again")
+    await away()
+    await append("land-queued", (sessionId, now) => [
+      { type: "user", timestamp: new Date(now).toISOString(), sessionId, message: { role: "user", content: `<thread-message from-thread="child-a" from-title="Auth audit">\n**Fixed** — the audit is written.\n</thread-message>\n\n${wakeDeliveryToken(`scroll-memory-child-${now}`)}` } },
+      { type: "assistant", timestamp: new Date(now + 1000).toISOString(), sessionId, message: { id: `scroll-memory-child-${now}`, model: "claude-opus-5", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "**Fixed** — LANDING-SIGNOFF-CHILD: the audit child is done.\n\n```awaiting\nthreads: [child-b]\nstatus: working\nfor: 2h\n```" }] } },
+    ])
+    await page.click(row("land-queued"))
+    const wokenTail = await settled(pane("land-queued"))
+    assert.ok(wokenTail.fromTail <= 4, `the pane: a wake while the reader was away leaves them on the tail, and it is ${wokenTail.fromTail}px from it`)
+    await away()
+    await append("land-queued", (sessionId, now) => [
+      { type: "user", timestamp: new Date(now).toISOString(), sessionId, message: { role: "user", content: "LANDING-STEER-TWO: and check the refresh path." } },
+      { type: "assistant", timestamp: new Date(now + 1000).toISOString(), sessionId, message: { id: `scroll-memory-human-${now}`, model: "claude-opus-5", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "**Fixed** — the refresh path is covered." }] } },
+    ])
+    await page.click(row("land-queued"))
+    const typedPast = await settled(pane("land-queued"))
+    assert.ok(typedPast.fromTail > 200, `the pane: once the human has written since, the tail is forgotten (${JSON.stringify(typedPast)})`)
 
     // 2. A DESKTOP'S DRAWER over a status list, switched to another thread and back.
     await page.goto(`${boardUrl}/status/active?thread=land-done`, { waitUntil: "networkidle2" })
