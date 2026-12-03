@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { ArrowLeft, MoreHorizontal } from "lucide-react"
 import { useThreadSnapshot, useTranscript } from "../hooks.ts"
@@ -40,7 +40,7 @@ import { ThreadActionsSheet, useModelEffortLabel } from "./MobileThreadActionsSh
 // runs, otherwise "Rested" — then the age, then the model and effort. See lib/mobileThread.ts. The model
 // can change mid-thread (the prompt box's chip), and this line is where a phone reads it at rest, with the
 // chip folded away; the ⋯ sheet opened from here leaves it out of its footer (ThreadActionsSheet
-// `underHeader`).
+// `underHeader`), unless this line was cut off before it.
 //
 // ON THE ALL-PROJECTS BOARD the subtitle also names the thread's PROJECT, its square and its name, after
 // the age: the one fact a thread there has that a project's own board never needs (the desktop header
@@ -55,6 +55,10 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
   const thread = useThreadSnapshot(slug)
   const title = useShownTitle(thread)
   const [sheetOpen, setSheetOpen] = useState(false)
+  // Whether the subtitle was cut off when ⋯ was tapped: the sheet then keeps the model in its footer, the one
+  // place it reads whole (a long project name on All projects cuts the line before the model).
+  const [subtitleClipped, setSubtitleClipped] = useState(false)
+  const subtitleRef = useRef<HTMLDivElement>(null)
   const now = useNowMs()
   const running = thread?.runtime === "running" || thread?.runtime === "spawning"
   // The same transcript query the conversation below already holds (one observer more, no extra read):
@@ -99,7 +103,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
           press on the title renames the thread, and Home takes a focused conversation to its top. */}
       <div className="relative min-w-0 flex-1 self-stretch flex flex-col justify-center pl-0.5 leading-[1.25]" title={title}>
         <div data-mobile-thread-title className="truncate text-[16.5px] font-semibold tracking-[-0.01em]">{title}</div>
-        <div data-mobile-thread-subtitle data-state={state} className="truncate text-[13px] text-muted">
+        <div ref={subtitleRef} data-mobile-thread-subtitle data-state={state} className="truncate text-[13px] text-muted">
           <span className={stateClass}>{MOBILE_STATE_WORD[state]}</span>
           {age && <> · {age}</>}
           {projectSlug && (
@@ -131,14 +135,18 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
         aria-haspopup="dialog"
         aria-expanded={sheetOpen}
         data-mobile-thread-more
-        onClick={() => setSheetOpen(true)}
+        onClick={() => {
+          const subtitle = subtitleRef.current
+          setSubtitleClipped(subtitle ? subtitle.scrollWidth > subtitle.clientWidth : false)
+          setSheetOpen(true)
+        }}
         className="flex size-11 shrink-0 items-center justify-center rounded-full text-fg/90 outline-none active:bg-hover focus-visible:bg-hover"
       >
         <MoreHorizontal size={21} strokeWidth={2.1} />
       </button>
       {/* Mark as done from the sheet leaves the thread the way the bottom bar's Done does — the next
           thread that needs you, or back to the board — not the desktop close (lib/mobileTriage). */}
-      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader onClose={() => setSheetOpen(false)} onArchived={() => leaveFiledThread(slug)} />}</SheetPresence>
+      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader={{ modelInView: !subtitleClipped }} onClose={() => setSheetOpen(false)} onArchived={() => leaveFiledThread(slug)} />}</SheetPresence>
     </header>
   )
 }

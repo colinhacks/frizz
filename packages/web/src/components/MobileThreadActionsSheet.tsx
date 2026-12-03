@@ -55,9 +55,10 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 // It is opened from TWO places, which is why it takes a slug rather than a thread and owns its whole
 // lifecycle: the thread page's ⋯ (MobileThreadHeader), and a long-press on a board row (MobileBoard).
 // Neither caller needs a drawer underneath it. From the thread page the sheet opens `underHeader`, and the
-// header stays in view above it, naming the thread, its model and its effort: so the list drops its title
-// and its footer drops the model, rather than draw either twice on one screen. The long-press keeps both,
-// since nothing else on the board says which row was pressed or what runs it (colinhacks/frizz#207).
+// header stays in view above it, naming the thread, its model and its effort: so the list drops its title,
+// and its footer drops the model when the header's line shows it whole, rather than draw either twice on
+// one screen. The long-press keeps both, since nothing else on the board says which row was pressed or
+// what runs it (colinhacks/frizz#207).
 //
 //   <ThreadActionsSheet slug={t.id} onClose={() => setOpen(false)} />
 //
@@ -82,11 +83,12 @@ export interface ThreadActionsSheetProps {
   /** Where the sheet opens. The board's long-press opens the list; a caller that wants one sub-view
    *  straight away (a "files" affordance, say) can name it. */
   initialView?: ThreadActionsView
-  /** Opened under the thread page's header, which already shows the title, model and effort. */
-  underHeader?: boolean
+  /** Opened under the thread page's header, which already shows the title, and the model and effort unless
+   *  its line was cut off before them (`modelInView: false`). */
+  underHeader?: { modelInView: boolean }
 }
 
-export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "actions", underHeader = false }: ThreadActionsSheetProps) {
+export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "actions", underHeader }: ThreadActionsSheetProps) {
   const snap = useSnapshot(store)
   const thread = threadBySlug(snap.board as BoardSnapshot | null, slug)
   const [view, setView] = useState<ThreadActionsView>(initialView)
@@ -134,7 +136,7 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
 function ActionsList({ thread, title, underHeader, setView, startRename, dismiss, onArchived }: {
   thread: ThreadView
   title: string
-  underHeader: boolean
+  underHeader: { modelInView: boolean } | undefined
   setView: (view: ThreadActionsView) => void
   startRename: () => void
   dismiss: (then?: () => void) => void
@@ -156,7 +158,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   const restart = offersRestartWorker(thread, devBuild)
   const modelEffort = useModelEffortLabel(thread)
   const context = contextLine(thread.context)
-  const foot = [context, underHeader ? null : modelEffort].filter(Boolean).join(" · ")
+  const foot = [context, underHeader?.modelInView ? null : modelEffort].filter(Boolean).join(" · ")
 
   const copyLink = () => {
     // The thread's own address, its full-screen page — the one that shows this thread wherever it is
