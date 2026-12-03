@@ -30,6 +30,12 @@ const TABS = ["queue", "running", "snoozed", "done"] as const
 
 test("the phone board's four tabs, its title, its Pinned shelf, Show and its +", { skip: !url, timeout: 180_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  // The adhoc stack opens a project on its first read, and a project nobody has opened counts no asks, so the
+  // other project's would read 0 on the Projects page below. A real server opens each one shortly after boot.
+  const origin = new URL(url!).origin
+  const projects = (await createRpcClient(`${origin}/`).query("projectsList")) as { id: string }[]
+  await Promise.all(projects.map((project) => createRpcClient(`${origin}/`, project.id).query("board")))
   const browser = await launchHeadless()
   try {
     const page = await browser.newPage()
