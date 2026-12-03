@@ -61,9 +61,10 @@ export const LAYER = {
   /** A selector opened from INSIDE an anchored popover (the agent-settings panel's Selects). */
   selectInPopover: 260,
   /** Toasts. A notification has to be readable whatever is open, so it outranks every modal, dialog and
-   *  popover; a toast under the sign-in modal's scrim made Retry look dead. */
+   *  popover; a toast under the sign-in modal's scrim made Retry look dead. Drawn through ui/TopLayer. */
   toast: 280,
-  /** The restart scrim, which alone must cover the whole app while Frizz restarts. */
+  /** The restart scrim, which alone must cover the whole app while Frizz restarts. Drawn through
+   *  ui/TopLayer, outside the page: the phone's Settings sheet scales `#root`, which held it under the sheet. */
   restart: 300,
   /** The panel index.html's navigation gate puts up when it refuses to reload the page again, or when the
    *  boot watchdog is waiting out a failed load: a page that stopped itself, so above everything, the

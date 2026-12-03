@@ -7,6 +7,7 @@ import { pressesShortcut } from "../lib/shortcuts.ts"
 import { requestFrizzOpenNow } from "../api/restart.ts"
 import { restartCardView } from "../lib/restartCardView.ts"
 import { BootProgressCard } from "./BootProgress.tsx"
+import { TopLayer } from "./ui/TopLayer.tsx"
 
 // The copy once the hold has run past its deadline (finding 1, audit 2026-09-11): the old process is
 // gone, nothing answers on the port, and the only remedy is the terminal. `silentFor` is the house
@@ -127,31 +128,33 @@ export function RestartOverlay({
     return (
       // No scrim and no pointer capture on the wrapper: only the card itself is interactive, so the
       // page behind it stays reachable (for whatever it is still worth without a server).
-      <div className={`pointer-events-none fixed inset-x-0 top-6 ${Z_RESTART} flex justify-center px-4`}>
-        <div
-          role="alert"
-          className="pointer-events-auto w-[min(26rem,calc(100vw-2rem))] rounded-2xl border border-danger-fill/45 bg-elevated p-5 text-left shadow-2xl shadow-shadow-ink/60"
-        >
-          {/* The same header row as RestartFailureNotice (RestartFrizzButton.tsx) — mark, title,
-              dismiss — so the two failure surfaces read as one design and share its measured rhythm. */}
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger-fill/15 text-danger-soft">
-              <AlertTriangle aria-hidden="true" size={14} strokeWidth={2.25} />
-            </span>
-            <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-fg pointer-coarse:text-[16px]">{STALLED_HEADING}</h2>
-            <button
-              type="button"
-              aria-label="Dismiss"
-              onClick={() => setDismissed(true)}
-              // On a touch screen the 24px square keeps its place in the row and takes a 44px hit area around it.
-              className="icon-focus-outline relative -mr-1 ml-auto flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted outline-none transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-1 focus-visible:ring-border-strong pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5"
-            >
-              <X aria-hidden="true" size={14} strokeWidth={2.25} />
-            </button>
+      <TopLayer>
+        <div className={`pointer-events-none fixed inset-x-0 top-6 ${Z_RESTART} flex justify-center px-4`}>
+          <div
+            role="alert"
+            className="pointer-events-auto w-[min(26rem,calc(100vw-2rem))] rounded-2xl border border-danger-fill/45 bg-elevated p-5 text-left shadow-2xl shadow-shadow-ink/60"
+          >
+            {/* The same header row as RestartFailureNotice (RestartFrizzButton.tsx) — mark, title,
+                dismiss — so the two failure surfaces read as one design and share its measured rhythm. */}
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger-fill/15 text-danger-soft">
+                <AlertTriangle aria-hidden="true" size={14} strokeWidth={2.25} />
+              </span>
+              <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-fg pointer-coarse:text-[16px]">{STALLED_HEADING}</h2>
+              <button
+                type="button"
+                aria-label="Dismiss"
+                onClick={() => setDismissed(true)}
+                // On a touch screen the 24px square keeps its place in the row and takes a 44px hit area around it.
+                className="icon-focus-outline relative -mr-1 ml-auto flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted outline-none transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-1 focus-visible:ring-border-strong pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5"
+              >
+                <X aria-hidden="true" size={14} strokeWidth={2.25} />
+              </button>
+            </div>
+            <p aria-live="polite" className="mt-2.5 text-[12px] leading-relaxed text-muted pointer-coarse:text-[14.5px]">{stalledRestartCopy(silentFor)}</p>
           </div>
-          <p aria-live="polite" className="mt-2.5 text-[12px] leading-relaxed text-muted pointer-coarse:text-[14.5px]">{stalledRestartCopy(silentFor)}</p>
         </div>
-      </div>
+      </TopLayer>
     )
   }
 
@@ -168,28 +171,32 @@ export function RestartOverlay({
     })
   }
   return (
-    <div
-      role="alertdialog"
-      aria-modal="true"
-      aria-label={view.title}
-      data-restart-overlay=""
-      // z-[300] beats the shared Radix Dialog (z-[200]) so a dialog already open when a
-      // supervisor-initiated restart begins is covered, not tied. A heavier black wash than the
-      // frosted dialogs (black/55 vs /30) reads as a genuine block; the scrim captures pointer events —
-      // `pointer-events-auto` said outright, because a modal Radix layer underneath (a phone drawer,
-      // Settings, ⌘K) makes <body> click-through, and an inherited `none` let clicks through the block.
-      // `restart-overlay-in` fades the scrim in and lifts the card (styles.css): it used to cut in mid-tap.
-      className={`restart-overlay-in pointer-events-auto fixed inset-0 ${Z_RESTART} flex items-center justify-center bg-scrim-55 px-4 backdrop-blur-md backdrop-saturate-150`}
-    >
-      <BootProgressCard
-        view={view}
-        cardRef={cardRef}
-        ready={ready}
-        detail={detail}
-        onOpenNow={requestOpenNow}
-        openNowSent={openNow.sent}
-        openNowError={openNow.error}
-      />
-    </div>
+    // Drawn outside the page (ui/TopLayer): the phone's Settings sheet scales `#root`, which held this
+    // card under the sheet while an update started there ran.
+    <TopLayer>
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={view.title}
+        data-restart-overlay=""
+        // z-[300] beats the shared Radix Dialog (z-[200]) so a dialog already open when a
+        // supervisor-initiated restart begins is covered, not tied. A heavier black wash than the
+        // frosted dialogs (black/55 vs /30) reads as a genuine block; the scrim captures pointer events —
+        // `pointer-events-auto` said outright, because a modal Radix layer underneath (a phone drawer,
+        // Settings, ⌘K) makes <body> click-through, and an inherited `none` let clicks through the block.
+        // `restart-overlay-in` fades the scrim in and lifts the card (styles.css): it used to cut in mid-tap.
+        className={`restart-overlay-in pointer-events-auto fixed inset-0 ${Z_RESTART} flex items-center justify-center bg-scrim-55 px-4 backdrop-blur-md backdrop-saturate-150`}
+      >
+        <BootProgressCard
+          view={view}
+          cardRef={cardRef}
+          ready={ready}
+          detail={detail}
+          onOpenNow={requestOpenNow}
+          openNowSent={openNow.sent}
+          openNowError={openNow.error}
+        />
+      </div>
+    </TopLayer>
   )
 }

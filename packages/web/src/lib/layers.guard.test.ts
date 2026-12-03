@@ -206,12 +206,27 @@ function openingTag(text: string, start: number): string {
 const BODY_PORTALS_ALLOWED: Record<string, string> = {
   "components/ui/AnchoredLayer.tsx": "the anchored-panel primitive itself (rule 2)",
   "components/Tooltip.tsx": "the tooltip's hand-placed fallback: read-only text, nothing to tap or focus",
+  "components/ui/TopLayer.tsx": "the primitive for the toast and the restart scrim, which must clear a page root the phone's Settings sheet transforms",
 }
 
 test("only the layer primitives portal to <body> by hand", () => {
   const found = [...sources]
     .filter(([file, text]) => /createPortal\(/.test(text) && /,\s*document\.body,?\s*\)/.test(text) && !BODY_PORTALS_ALLOWED[file])
     .map(([file]) => `${file}: use ui/ModalSurface (a full-screen layer) or ui/AnchoredLayer (a panel off a trigger)`)
+  assert.deepEqual(found, [])
+})
+
+// The two layers above every modal that are not Radix layers, the toast and the restart scrim, are drawn
+// outside the page. Left in `#root`, they rank under anything portaled to <body> once `#root` is a stacking
+// context, and the phone's Settings sheet makes it one by scaling it: an update started from the sheet
+// showed "Updating…" while its restart card, with the download's progress, sat under the sheet (2026-12-03).
+test("the toast and the restart scrim render through ui/TopLayer", () => {
+  const found: string[] = []
+  for (const [file, text] of sources) {
+    const layer = ["Z_TOAST", "Z_RESTART"].find((name) => new RegExp(`\\$\\{${name}\\}`).test(text))
+    if (!layer) continue
+    if (!/<TopLayer>/.test(text)) found.push(`${file} takes ${layer} inside the page: wrap it in ui/TopLayer`)
+  }
   assert.deepEqual(found, [])
 })
 

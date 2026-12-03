@@ -3,6 +3,7 @@ import { useSnapshot } from "valtio"
 import { Loader2 } from "lucide-react"
 import { store, pushDrawer, toastLifeMs } from "../store.ts"
 import { Z_TOAST } from "../lib/layers.ts"
+import { TopLayer } from "./ui/TopLayer.tsx"
 
 // Minimal toast (no dep): rises in at the BOTTOM RIGHT, holds, then sinks back down and fades.
 // Each showToast bumps the id, which re-arms the timer so a repeat message (the same failure twice
@@ -38,51 +39,56 @@ export function Toaster() {
 
   if (!toast) return null
   return (
-    <div className={`pointer-events-none fixed right-4 ${Z_TOAST} flex justify-end ${drawerOpen ? "bottom-20" : "bottom-[calc(var(--queue-dock-inset,0px)+1rem)]"}`}>
-      <div
-        data-toast
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        // Capped, because a toast is a STRIP and nothing may turn it into a panel. An unbounded one
-        // stretched edge to edge across a 1440px viewport and four lines deep the first time a caller
-        // passed it a supervisor's raw build log — the text has to wrap inside a strip-sized box
-        // instead. `break-words` covers the other half of that failure: a long unbroken token (an
-        // absolute path, a URL) would otherwise push straight past the cap.
-        className={`flex max-w-[min(30rem,calc(100vw-2rem))] items-center gap-2.5 break-words rounded-lg border border-border-strong bg-elevated px-4 py-2 text-[13px] font-medium phone:gap-3 phone:text-[14px] text-fg shadow-xl shadow-shadow-ink/40 transition-all duration-200 ease-out ${
-          visible ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0"
-        }`}
-      >
-        {toast.spinner && <Loader2 size={13} className="animate-spin text-muted" />}
-        {toast.text}
-        {toast.link && (
-          <button
-            onClick={() => {
-              pushDrawer("thread", toast.link!.slug)
-              store.toast = null
-            }}
-            className={`pointer-events-auto ${TOAST_BUTTON}`}
-          >
-            {toast.link.label}
-          </button>
-        )}
-        {/* The toast's own verb (the phone's "Undo" after Done). Same pill as the link above, and the
-            same rule: only this button takes pointer events, never the strip. */}
-        {toast.action && (
-          <button
-            data-toast-action
-            onClick={() => {
-              const action = toast.action!
-              store.toast = null
-              action.run()
-            }}
-            // Clickable only while the toast shows: a faded-out Undo must not still undo.
-            className={`${visible ? "pointer-events-auto" : ""} ${TOAST_BUTTON}`}
-          >
-            {toast.action.label}
-          </button>
-        )}
+    // Drawn outside the page (ui/TopLayer), so a toast raised under the phone's Settings sheet, which
+    // scales `#root`, is not held beneath it. `text-sm`: the app frame's type, which a portal to <body>
+    // leaves behind.
+    <TopLayer>
+      <div className={`pointer-events-none fixed right-4 ${Z_TOAST} flex text-sm justify-end ${drawerOpen ? "bottom-20" : "bottom-[calc(var(--queue-dock-inset,0px)+1rem)]"}`}>
+        <div
+          data-toast
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          // Capped, because a toast is a STRIP and nothing may turn it into a panel. An unbounded one
+          // stretched edge to edge across a 1440px viewport and four lines deep the first time a caller
+          // passed it a supervisor's raw build log — the text has to wrap inside a strip-sized box
+          // instead. `break-words` covers the other half of that failure: a long unbroken token (an
+          // absolute path, a URL) would otherwise push straight past the cap.
+          className={`flex max-w-[min(30rem,calc(100vw-2rem))] items-center gap-2.5 break-words rounded-lg border border-border-strong bg-elevated px-4 py-2 text-[13px] font-medium phone:gap-3 phone:text-[14px] text-fg shadow-xl shadow-shadow-ink/40 transition-all duration-200 ease-out ${
+            visible ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0"
+          }`}
+        >
+          {toast.spinner && <Loader2 size={13} className="animate-spin text-muted" />}
+          {toast.text}
+          {toast.link && (
+            <button
+              onClick={() => {
+                pushDrawer("thread", toast.link!.slug)
+                store.toast = null
+              }}
+              className={`pointer-events-auto ${TOAST_BUTTON}`}
+            >
+              {toast.link.label}
+            </button>
+          )}
+          {/* The toast's own verb (the phone's "Undo" after Done). Same pill as the link above, and the
+              same rule: only this button takes pointer events, never the strip. */}
+          {toast.action && (
+            <button
+              data-toast-action
+              onClick={() => {
+                const action = toast.action!
+                store.toast = null
+                action.run()
+              }}
+              // Clickable only while the toast shows: a faded-out Undo must not still undo.
+              className={`${visible ? "pointer-events-auto" : ""} ${TOAST_BUTTON}`}
+            >
+              {toast.action.label}
+            </button>
+          )}
+        </div>
       </div>
-    </div>
+    </TopLayer>
   )
 }
