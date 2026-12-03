@@ -69,9 +69,14 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     await backToBoard()
     // The header's ‹ then opens the Projects page, this board checked, and Back returns to the board ←
     // landed on.
+    // The gear stays where it was: both pages draw PhoneSettingsButton in a row padded alike, and #175
+    // moved the board's 3px without the Projects page's.
+    const gearRect = () => page.$eval("[data-mobile-settings]", el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })
+    const boardGear = await gearRect()
     await page.click("[data-mobile-projects]")
     await page.waitForSelector("[data-mobile-projects-page] [data-mobile-project-current]")
     assert.equal(new URL(page.url()).pathname, "/")
+    assert.deepEqual(await gearRect(), boardGear)
     await page.goBack()
     await page.waitForFunction(path => location.pathname === path && document.querySelector("[data-mobile-board]") !== null, {}, boardPath)
 
