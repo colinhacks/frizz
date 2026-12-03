@@ -9,9 +9,13 @@ import { subscribeMedia } from "./mediaQuery.ts"
 export function subscribeDevicePixelRatio(onChange: () => void): () => void {
   let stop = () => {}
   // A query matches ONE ratio, so it fires once on leaving it; each change re-arms it at the new one.
+  // It fires on ENTERING that ratio too, when the window comes back to a ratio it showed before and the
+  // query left from the first visit answers again. Armed there already, that is no change.
   const listen = () => {
     stop()
-    stop = subscribeMedia(`(resolution: ${window.devicePixelRatio}dppx)`, () => {
+    const armed = window.devicePixelRatio
+    stop = subscribeMedia(`(resolution: ${armed}dppx)`, () => {
+      if (window.devicePixelRatio === armed) return
       listen()
       onChange()
     })
