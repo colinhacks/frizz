@@ -20,7 +20,7 @@ import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, s
 import { useProjectRailOnPage, useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
-import { useConsoleFeedProjects } from "./lib/consoleProjects.ts"
+import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useIsMobile } from "./lib/mobile.ts"
 import { phoneHome, projectsPageFrom, rememberedPhoneScope } from "./lib/phoneScope.ts"
 import { useProjectsList } from "./lib/projectsQueries.ts"
@@ -263,6 +263,8 @@ function GridPage({ chose, keepFeed = false }: { chose: boolean; keepFeed?: bool
   // as it was left. A layout effect, so no message lands between the commit and the keep.
   const [keep] = useState(keepFeed)
   useLayoutEffect(() => (keep ? keepConsoleFeedOn(location.pathname) : leaveConsole()), [keep])
+  // And while it is kept, it follows the projects: one removed or renamed here drops its connection now.
+  useKeptConsoleFeedProjects(keep)
   // The title a cold load of the grid has (index.html). Reached in place, the tab kept naming the board it
   // came from, which after a delete elsewhere (api/project-address.ts) is a project that no longer exists.
   // App names its board again when it mounts.

@@ -4,7 +4,7 @@ import type { ProjectCard } from "@frizz/shared"
 import { rpc, rpcFor, type Api } from "../api/rpc.ts"
 import { isConsolePath } from "./base-path.ts"
 import { localFileHref } from "./markdownTargets.ts"
-import { setConsoleProjects } from "../api/consoleFeed.ts"
+import { consoleFeedActive, setConsoleProjects } from "../api/consoleFeed.ts"
 import { store } from "../store.ts"
 import { setProjectPathBases } from "./localPathBase.ts"
 import { useProjectCounts, useProjectsList } from "./projectsQueries.ts"
@@ -51,10 +51,7 @@ export function useConsoleProjectList(enabled = true): ConsoleProjects {
 /** The Console's list, and the one place that points its feed at it. Mounted once, by the Console's route. */
 export function useConsoleFeedProjects(): ConsoleProjects {
   const projects = useConsoleProjectList()
-  const slugs = projects.projects.map((project) => project.slug).join("\n")
-  useEffect(() => {
-    if (projects.ready) setConsoleProjects(slugs ? slugs.split("\n") : [])
-  }, [projects.ready, slugs])
+  useFeedFollowsProjects(projects, true, false)
   useEffect(() => {
     setFileProjects(projects.projects.map(({ slug, path }) => ({ slug, path })))
   }, [projects.projects])
@@ -109,4 +106,25 @@ function fileProject(path: string | undefined): { slug: string; path: string } |
  */
 export function localFileUrl(path: string): string {
   return localFileHref(path, isConsolePath() ? fileProject(path)?.slug : undefined)
+}
+
+/**
+ * The Console's feed, kept live by the phone's Projects page while it is shown (routes.tsx GridPage,
+ * api/consoleFeed.ts keepConsoleFeedOn), follows the projects as the Console's route would: a project removed
+ * or renamed there loses its connection at once, rather than the feed reconnecting to a slug the server no
+ * longer knows until Back reaches the Console. A no-op while the feed is not the Console's, which it is not
+ * when the page was opened from a project's board.
+ */
+export function useKeptConsoleFeedProjects(keep: boolean): void {
+  useFeedFollowsProjects(useConsoleProjectList(keep), keep, true)
+}
+
+// `onlyWhileActive`: the Console's own route points the feed at its projects whether or not it has started
+// yet (its binding starts it), and the Projects page only ever touches a feed that is already running.
+function useFeedFollowsProjects(projects: ConsoleProjects, enabled: boolean, onlyWhileActive: boolean): void {
+  const slugs = projects.projects.map((project) => project.slug).join("\n")
+  useEffect(() => {
+    if (!enabled || !projects.ready || (onlyWhileActive && !consoleFeedActive())) return
+    setConsoleProjects(slugs ? slugs.split("\n") : [])
+  }, [enabled, onlyWhileActive, projects.ready, slugs])
 }
