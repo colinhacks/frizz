@@ -198,3 +198,11 @@ test("raw author HTML cannot spoof ansi-esc, ansi-hidden, md-code, or md-code-co
   assert.doesNotMatch(html, /class=/)
   assert.doesNotMatch(html, /ansi-esc|ansi-hidden|md-code-copy/)
 })
+
+// An empty frame with a copy button says only that a fence went wrong: a question fence closed by its own
+// example block drew one under the card (2026-12-03).
+test("a closed code block with nothing in it draws nothing; one still being written keeps its frame", () => {
+  for (const md of ["```\n```", "```\n\n  \n```", "```bash\n```"]) assert.equal(renderBlock(`Before.\n\n${md}\n\nAfter.`), "<p>Before.</p>\n<p>After.</p>", md)
+  assert.match(renderBlock("Before.\n\n```\n"), /<pre/)
+  assert.match(renderBlock("```\nls\n```"), /<pre/)
+})
