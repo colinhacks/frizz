@@ -25,12 +25,18 @@
 // they watched land does not count as moving while away. The transcript reads all this only for a thread
 // at rest: one whose turn is in flight still opens on its tail.
 //
-// In memory, for this tab alone: a reload, or another device, opens every thread on its landing again.
-// Keyed by project and slug, because a thread slug is unique only within its project and a tab moves
-// between projects without a reload (lib/queryKeyScope), and bounded to the threads read most recently.
+// Kept in localStorage, so it outlives a reload and a browser the OS killed: on a phone, closing Safari and
+// opening the thread again landed above the tail every time while it lived in memory alone. Saved a moment
+// after each change and at once when the page is hidden, which is the last thing a phone's browser hears
+// before it is killed. Every tab of the board shares the store and writes only the places it changed
+// (lib/sessionMap), so two tabs never erase each other's. Another device still opens every thread on its
+// landing. Keyed by project and slug,
+// because a thread slug is unique only within its project and a tab moves between projects without a
+// reload (lib/queryKeyScope), and bounded to the threads read most recently.
 
 import { isConsolePath, projectSlug } from "./base-path.ts"
 import { isHumanTurn, lastHumanTurnIndex, type HumanTurnLike } from "./messagePresentation.ts"
+import { sessionMap } from "./sessionMap.ts"
 
 export interface TranscriptScrollAnchor {
   rowKey: string
@@ -57,17 +63,54 @@ export type RememberedTranscriptPlace =
   | { kind: "tail" }
   | { kind: "anchor"; index: number; anchor: TranscriptScrollAnchor }
 
+// As stored: the folds as a list, since a Set does not survive JSON.
 interface StoredTranscriptScroll {
   epoch: TranscriptLandingEpoch
   followingTail: boolean
   anchor: TranscriptScrollAnchor | null
-  openFolds: ReadonlySet<string>
+  openFolds: readonly string[]
+}
+
+const isPlace = (value: unknown): value is StoredTranscriptScroll => {
+  const entry = value as Partial<StoredTranscriptScroll> | null
+  return typeof entry?.followingTail === "boolean" && typeof entry.epoch === "object" && entry.epoch !== null &&
+    Array.isArray(entry.openFolds) && (entry.anchor === null || (typeof entry.anchor?.rowKey === "string" && typeof entry.anchor.viewportTop === "number"))
 }
 
 // A few hundred bytes each. Past this the thread read longest ago opens on its landing again.
 export const MAX_REMEMBERED_THREADS = 100
 
-const byThread = new Map<string, StoredTranscriptScroll>()
+const STORAGE_KEY = "frizz-transcript-places-v1"
+// Long enough that a scroll writes once when it settles, not on every frame.
+const SAVE_DELAY_MS = 400
+
+const browserStorage = (): Storage | undefined => (typeof localStorage === "undefined" ? undefined : localStorage)
+let byThread = sessionMap(STORAGE_KEY, MAX_REMEMBERED_THREADS, isPlace, browserStorage)
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+
+function save(): void {
+  if (saveTimer !== undefined) clearTimeout(saveTimer)
+  saveTimer = undefined
+  byThread.save()
+}
+
+function scheduleSave(): void {
+  watchPageHide()
+  if (saveTimer === undefined) saveTimer = setTimeout(save, SAVE_DELAY_MS)
+}
+
+let watchingPageHide = false
+function watchPageHide(): void {
+  if (watchingPageHide || typeof document === "undefined") return
+  watchingPageHide = true
+  // A phone's browser is backgrounded, then killed with no further event: write what is pending now.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && saveTimer !== undefined) save()
+  })
+  window.addEventListener("pagehide", () => {
+    if (saveTimer !== undefined) save()
+  })
+}
 
 function threadKey(slug: string): string {
   return `${isConsolePath() ? "@console" : (projectSlug() ?? "")}\u0000${slug}`
@@ -106,8 +149,8 @@ export function transcriptLandingEpoch(
   return { steerKey, latestSignOffKey, activityAt, humanAt }
 }
 
-/** Record where the reader is in `slug`, with the folds they have open. Newest last: a Map iterates in
- *  insertion order, so the first key is the thread read longest ago. */
+/** Record where the reader is in `slug`, with the folds they have open: the most recent, so the last one the
+ *  bound drops. */
 export function rememberTranscriptScroll(
   slug: string,
   state: {
@@ -117,10 +160,8 @@ export function rememberTranscriptScroll(
     openFolds: ReadonlySet<string>
   },
 ): void {
-  const key = threadKey(slug)
-  byThread.delete(key)
-  byThread.set(key, { ...state, anchor: state.followingTail ? null : state.anchor })
-  while (byThread.size > MAX_REMEMBERED_THREADS) byThread.delete(byThread.keys().next().value!)
+  byThread.set(threadKey(slug), { ...state, anchor: state.followingTail ? null : state.anchor, openFolds: [...state.openFolds] })
+  scheduleSave()
 }
 
 /** The folds the reader had open in `slug`, if it has not moved since. */
@@ -144,7 +185,16 @@ export function resolveRememberedTranscriptScroll(
   return { kind: "anchor", index, anchor }
 }
 
-/** Test seam. */
+/** Test seam: forget every place, here and in storage. */
 export function clearRememberedTranscriptScroll(): void {
-  byThread.clear()
+  if (saveTimer !== undefined) clearTimeout(saveTimer)
+  saveTimer = undefined
+  browserStorage()?.removeItem(STORAGE_KEY)
+  byThread = sessionMap(STORAGE_KEY, MAX_REMEMBERED_THREADS, isPlace, browserStorage)
+}
+
+/** Test seam: write what is pending, and read the store afresh, as a reloaded page does. */
+export function reloadRememberedTranscriptScroll(): void {
+  save()
+  byThread = sessionMap(STORAGE_KEY, MAX_REMEMBERED_THREADS, isPlace, browserStorage)
 }

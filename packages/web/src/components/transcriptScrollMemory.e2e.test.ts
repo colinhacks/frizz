@@ -7,8 +7,8 @@ import test from "node:test"
 
 // A READER WHO COMES BACK TO A THREAD FINDS IT WHERE THEY LEFT IT (lib/transcriptScrollMemory), so long as
 // nothing has happened in it since: on its tail after "Jump to latest", on the row they had scrolled to,
-// with the folds they opened. A thread they never moved in, one that moved while they were away, one whose
-// turn is in flight and any thread after a reload still open where lib/openLanding puts them. Until this,
+// with the folds they opened, and after a reload too. A thread they never moved in, one that moved while they
+// were away and one whose turn is in flight still open where lib/openLanding puts them. Until this,
 // every switch back re-ran that landing, so a reader who had pressed "Jump to latest" was hauled back up to
 // the steer each time they returned.
 //
@@ -219,16 +219,15 @@ test("a thread the reader comes back to opens where they left it, until it moves
     await go(`${boardUrl}?thread=land-snoozed`)
     onTheLanding(await settled(pane("land-snoozed")), "the pane, a thread signed off on while the reader was away")
 
-    // And a reload forgets every place.
+    // And a reload keeps the place: a phone's browser killed and opened again starts from a reload too.
     await go(`${boardUrl}?thread=land-queued`)
     assert.ok((await settled(pane("land-queued"))).fromTail <= 4, "the pane: the tail the reader jumped to, before the reload")
     await page.reload({ waitUntil: "networkidle2" })
-    onTheLanding(await settled(pane("land-queued")), "the pane, after a reload")
+    const reloaded = await settled(pane("land-queued"))
+    assert.ok(reloaded.fromTail <= 4, `the pane: after a reload, still on the tail the reader jumped to, and it is ${reloaded.fromTail}px from it`)
 
     // A reader who left on the tail comes back to it after a wake and a new sign-off (a parent thread a child's
     // handoff woke), and to the landing once the human has written to the thread from somewhere else.
-    await page.click("[data-jump-to-latest]")
-    assert.ok((await settled(pane("land-queued"))).fromTail <= 4, "Jump to latest reached the tail again")
     await away()
     await append("land-queued", (sessionId, now) => [
       { type: "user", timestamp: new Date(now).toISOString(), sessionId, message: { role: "user", content: `<thread-message from-thread="child-a" from-title="Auth audit">\n**Fixed** — the audit is written.\n</thread-message>\n\n${wakeDeliveryToken(`scroll-memory-child-${now}`)}` } },
@@ -240,11 +239,24 @@ test("a thread the reader comes back to opens where they left it, until it moves
     await away()
     await append("land-queued", (sessionId, now) => [
       { type: "user", timestamp: new Date(now).toISOString(), sessionId, message: { role: "user", content: "LANDING-STEER-TWO: and check the refresh path." } },
-      { type: "assistant", timestamp: new Date(now + 1000).toISOString(), sessionId, message: { id: `scroll-memory-human-${now}`, model: "claude-opus-5", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "**Fixed** — the refresh path is covered." }] } },
+      { type: "assistant", timestamp: new Date(now + 1000).toISOString(), sessionId, message: { id: `scroll-memory-human-${now}`, model: "claude-opus-5", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: `**Fixed** — the refresh path is covered.\n\n${Array.from({ length: 40 }, (_, i) => `- Refresh case ${i + 1}: a token minted before a rotation is refused on the refresh path too.`).join("\n")}` }] } },
     ])
     await page.click(row("land-queued"))
     const typedPast = await settled(pane("land-queued"))
     assert.ok(typedPast.fromTail > 200, `the pane: once the human has written since, the tail is forgotten (${JSON.stringify(typedPast)})`)
+
+    // A reload keeps only what the reader left: the thread the human typed past and one the reader never moved
+    // in still open on their landings, and a mid-thread place comes back with its fold open.
+    await page.reload({ waitUntil: "networkidle2" })
+    const typedPastReloaded = await settled(pane("land-queued"))
+    onTheLanding(typedPastReloaded, "the pane, after a reload, a thread the human typed to since the reader left its tail")
+    await page.click(row("land-long-steer"))
+    const lookedReloaded = await settled(pane("land-long-steer"))
+    assert.deepEqual([lookedReloaded.topRow, lookedReloaded.topRowAt], [looked.topRow, looked.topRowAt], "the pane, after a reload: a thread the reader never moved in opens on its landing")
+    await go(`${boardUrl}?thread=land-done`)
+    const refoldedReloaded = await settled(pane("land-done"))
+    assert.ok(!refoldedReloaded.folds.includes(opened), "the pane, after a reload: the fold the reader opened is still open")
+    samePlace(refoldedReloaded, unfolded, "the pane, after a reload, a thread with a fold opened")
 
     // 2. A DESKTOP'S DRAWER over a status list, switched to another thread and back.
     await page.goto(`${boardUrl}/status/active?thread=land-done`, { waitUntil: "networkidle2" })
