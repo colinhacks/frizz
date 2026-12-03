@@ -1033,12 +1033,14 @@ export function MobileBoard() {
               <span className="flex min-w-0 items-baseline gap-1.5">
                 <span className="truncate">{titleText}</span>
                 <ChevronDown aria-hidden strokeWidth={2.2} className="-ml-[0.25em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] text-muted" />
-              </span>
-              {/* The badge stands beside the ⌄ on the name's line, not on its corner: a superscript on a glyph
-                  this small floated off it. Placed by its left edge, so two digits grow away from the ⌄; its
-                  fill starts 6px past the ⌄'s ink, and 0.04em down puts its center on the cap band. */}
-              <span className="relative -ml-2.5 h-[17px] w-[17px] shrink-0 translate-y-[0.04em]">
-                <PhoneTabBadge count={projectsAsks} ask left={0} top={0} />
+                {/* The badge stands beside the ⌄ on the name's line, not on its corner: a superscript on a glyph
+                    this small floated off it. Placed by its left edge, so two digits grow away from the ⌄; its
+                    fill starts 5px past the ⌄'s ink. On the cap band the way the ⌄ is: a box with no text sits
+                    its bottom on the baseline, so half its 17px less half a cap puts its center there. A fitted
+                    0.04em read 0.33px low at 3x and 0.75px at 2x (sans, 2026-12-03). */}
+                <span className="relative -ml-1.5 h-[17px] w-[17px] shrink-0 self-baseline translate-y-[calc(8.5px_-_0.5cap)]">
+                  <PhoneTabBadge count={projectsAsks} ask left={0} top={0} />
+                </span>
               </span>
             </Link>
           </div>
