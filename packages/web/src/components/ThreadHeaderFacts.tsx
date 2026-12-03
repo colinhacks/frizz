@@ -9,6 +9,10 @@ import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { LastActive } from "./LastActive.tsx"
 import { ContextMeter, hasContextReading } from "./ContextMeter.tsx"
+import { GitFork } from "lucide-react"
+import { useThreadSnapshot } from "../hooks.ts"
+import { useShownTitle } from "../lib/pendingRename.ts"
+import { openThread } from "../store.ts"
 
 // A THREAD HEADER'S SECOND LINE: the facts about the thread as a whole, in words — "Last active 2m ago ·
 // ◔ 74% context". The queue card and the thread header (drawer and /full) both render it, so the two
@@ -21,14 +25,35 @@ export function ThreadHeaderFacts({ thread }: { thread: ThreadView }) {
   // On the Console a thread is named by its KEY (lib/threadKey.ts), and the line opens on the project it
   // belongs to — the one thing a card there says that a project's own board never needs to.
   const project = keyProject(thread.id)
+  const fork = thread.forkedFrom?.slug ? <ForkedFrom slug={thread.forkedFrom.slug} /> : null
   return (
     <HeaderFacts
       data-thread-header-facts=""
-      lead={project ? <ThreadProject slug={project} /> : null}
+      lead={project || fork ? <>{project ? <ThreadProject slug={project} /> : null}{project && fork ? <span aria-hidden className="shrink-0 text-muted-45">·</span> : null}{fork}</> : null}
       lastActiveAt={lastActiveLabelAt(thread)}
       fallbackAt={thread.spawnedAt}
       reading={hasContextReading(thread) ? <ContextMeter thread={thread} /> : null}
     />
+  )
+}
+
+// A FORK says where it came from, first on the line (2026-12-04): its transcript opens with that thread's
+// history, which only the line it folds into names, and that line is often on an earlier page.
+function ForkedFrom({ slug }: { slug: string }) {
+  const original = useThreadSnapshot(slug)
+  const title = useShownTitle(original)
+  if (!original) return null
+  return (
+    <button
+      type="button"
+      onClick={() => openThread(original.id)}
+      onMouseDown={(e) => e.preventDefault()}
+      title={`Forked from ${title}`}
+      className="flex min-w-0 max-w-[45%] shrink items-center gap-1 rounded-sm outline-none hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+    >
+      <GitFork aria-hidden size={11} className="shrink-0" />
+      <span className="min-w-0 truncate">from {title}</span>
+    </button>
   )
 }
 

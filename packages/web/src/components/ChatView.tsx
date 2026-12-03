@@ -1259,8 +1259,10 @@ function VirtualizedThreadTranscript({
     // Nor the done card Mark as done rides on (ThreadTranscript doneIdx): it is the sign-off the fold keeps
     // already, except where a thread ended on an empty ```done after a sign-off of another kind, and then
     // the card that files the thread away is the one the reader needs in view. Nor a message that shows
-    // the human a picture: a worker only ever does that on purpose (lib/messagePictures).
-    const keeps = (i: number) => questionGroups.byRow.has(i) || placement.placed.has(messageRows[i].messageIndex) || messageRows[i].messageIndex === doneIdx || pictures.has(messageRows[i].messageIndex)
+    // the human a picture: a worker only ever does that on purpose (lib/messagePictures). Nor a fork's
+    // line (lib/forkDividers): it is Frizz's, not the worker's work, and it is the only place the original
+    // says where it was forked, which a fold drew as a bare "Click to expand" (2026-12-04).
+    const keeps = (i: number) => questionGroups.byRow.has(i) || placement.placed.has(messageRows[i].messageIndex) || messageRows[i].messageIndex === doneIdx || pictures.has(messageRows[i].messageIndex) || forkDividerOf(messageRows[i].message) !== undefined
     // Which runs of rows each range hides, first: a shut fold's LEAD (the worker's first words) is drawn as
     // its words alone, its tool calls counted on the hairline under it, so the lead's row has to know.
     const shut = new Map<number, { end: number; key: string; range: FoldRange; to: number }>()

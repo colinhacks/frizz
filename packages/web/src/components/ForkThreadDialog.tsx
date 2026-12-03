@@ -21,6 +21,7 @@ import { draftKey, draftStore, useProjectDir } from "../lib/drafts.ts"
 import { buildMessageWithComments, parseStoredComments, serializeStoredComments, type TranscriptComment } from "../lib/transcriptComments.ts"
 import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
 import { useThreadSnapshot } from "../hooks.ts"
+import { OPAQUE_PORTAL_SURFACE_ABOVE_DIALOG_Z } from "../lib/overlaySurface.ts"
 
 /** Open the Fork dialog for a thread, from any surface (the header, the phone's actions sheet). */
 export function openForkDialog(slug: string): void {
@@ -169,6 +170,7 @@ export function ForkThreadDialog({ thread, onClose }: { thread: ThreadView; onCl
               <Select
                 variant="bordered"
                 ariaLabel="Start the fork from"
+                menuZClass={OPAQUE_PORTAL_SURFACE_ABOVE_DIALOG_Z}
                 value={`${point.at}|${point.rewrite ?? ""}`}
                 onValueChange={setChoice}
                 options={points.map((p) => ({ value: `${p.at}|${p.rewrite ?? ""}`, label: p.label }))}
