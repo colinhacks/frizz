@@ -226,7 +226,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   // A credential handed to it through its environment or its settings (a configured route: an OAuth
   // token, a proxy) outranks the sign-in `.claude.json` describes, so its reports name no account.
   const profileAccount = readClaudeAccountEmail(env.CLAUDE_CONFIG_DIR?.trim() ? join(env.CLAUDE_CONFIG_DIR.trim(), ".claude.json") : join(env.HOME || homedir(), ".claude.json"))
-  const startedAs = sessionAccount(closure.configDir, env, profileAccount)
+  const startedAs = sessionAccount(closure.configDir, env, profileAccount, { projectDir: config.cwd })
   const pluginSync = claudePluginSyncEnabled()
     ? createClaudePluginSync({
         fingerprint: () => claudeClosureFingerprint(closure),

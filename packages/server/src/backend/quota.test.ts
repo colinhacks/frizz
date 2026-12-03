@@ -1168,19 +1168,42 @@ test("configured route: the usage request goes where Claude Code's own requests 
   })
 })
 
-test("claude quota: a session's reports name the profile's account only when no configured credential outranks it", async () => {
+test("claude quota: a session's reports name the profile's account only when nothing in its environment or settings could route it elsewhere", async () => {
+  // Only the files each case names: never this machine's own managed settings.
+  const isolated = { managedPaths: [], managedPreferencePaths: [] }
   await withSettings(undefined, async (configDir) => {
-    assert.equal(await sessionAccount(configDir, {}, "b@example.com"), "b@example.com", "signed in through .claude.json alone")
-    assert.equal(await sessionAccount(configDir, { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-a" }, "b@example.com"), undefined, "a worker handed a's token in its environment")
-    assert.equal(await sessionAccount(configDir, { ANTHROPIC_BASE_URL: "http://127.0.0.1:8787", ANTHROPIC_AUTH_TOKEN: "placeholder" }, "b@example.com"), undefined, "a worker behind a proxy")
-    assert.equal(await sessionAccount(configDir, { ANTHROPIC_BASE_URL: "http://127.0.0.1:8787" }, "b@example.com"), undefined, "a gateway alone, carrying the stored login to whichever account it answers for")
-    assert.equal(await sessionAccount(configDir, { CLAUDE_CODE_USE_BEDROCK: "1" }, "b@example.com"), undefined, "another provider")
+    const account = (env: NodeJS.ProcessEnv) => sessionAccount(configDir, env, "b@example.com", isolated)
+    assert.equal(await account({}), "b@example.com", "signed in through .claude.json alone")
+    assert.equal(await account({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-a" }), undefined, "a worker handed a's token in its environment")
+    assert.equal(await account({ ANTHROPIC_BASE_URL: "http://127.0.0.1:8787", ANTHROPIC_AUTH_TOKEN: "placeholder" }), undefined, "a worker behind a proxy")
+    assert.equal(await account({ ANTHROPIC_BASE_URL: "http://127.0.0.1:8787" }), undefined, "a gateway alone, carrying the stored login to whichever account it answers for")
+    assert.equal(await account({ CLAUDE_CODE_USE_BEDROCK: "1" }), undefined, "another provider")
   })
   await withSettings({ ANTHROPIC_BASE_URL: "https://gateway.example" }, async (configDir) => {
-    assert.equal(await sessionAccount(configDir, {}, "b@example.com"), undefined, "a gateway in Claude Code's settings")
+    assert.equal(await sessionAccount(configDir, {}, "b@example.com", isolated), undefined, "a gateway in the user's settings")
   })
-  await withSettings({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-a" }, async (configDir) => {
-    assert.equal(await sessionAccount(configDir, {}, "b@example.com"), undefined, "a token in Claude Code's settings")
+  // The project's shared and local settings, and a managed file or preference, load into the session too.
+  await withSettings(undefined, async (configDir) => {
+    const project = await mkdtemp(join(tmpdir(), "frizz-session-project-"))
+    try {
+      await mkdir(join(project, ".claude"))
+      const projectAccount = (extra: Partial<Parameters<typeof sessionAccount>[3]> = {}) => sessionAccount(configDir, {}, "b@example.com", { ...isolated, projectDir: project, ...extra })
+      assert.equal(await projectAccount(), "b@example.com", "a project with no settings")
+      for (const file of ["settings.json", "settings.local.json"]) {
+        await writeFile(join(project, ".claude", file), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8787" } }))
+        assert.equal(await projectAccount(), undefined, `a gateway in the project's ${file}`)
+        await rm(join(project, ".claude", file))
+      }
+      await writeFile(join(project, "managed.json"), JSON.stringify({ apiKeyHelper: "/usr/local/bin/key" }))
+      assert.equal(await projectAccount({ managedPaths: [join(project, "managed.json")] }), undefined, "a key helper in managed settings")
+      assert.equal(
+        await projectAccount({ managedPreferencePaths: [join(project, "managed.json")], readPlistJson: async () => JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-a" } }) }),
+        undefined,
+        "a token in a managed preference",
+      )
+    } finally {
+      await rm(project, { recursive: true, force: true })
+    }
   })
 })
 

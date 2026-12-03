@@ -10,6 +10,7 @@ import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
 import { currentQuotaLabel, readObservedClaudeQuota, type ObservedClaudeQuota, type ObservedWindow } from "./claude-quota-observed.ts"
 import { log as frizzLog } from "../logging.ts"
 import { readClaudeAccountEmail } from "./auth-status.ts"
+import { CLAUDE_MANAGED_SETTINGS_PATHS, claudeManagedPreferencePaths } from "../command-watch.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -333,24 +334,57 @@ async function readSettingsEnv(configDir: string): Promise<Record<string, string
 // upstream account, even one carrying the stored login), or another provider altogether.
 const SESSION_OVERRIDE_VARS = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", ...CLOUD_PROVIDER_VARS] as const
 
+/** Where a session's settings can come from besides the user's own (`configDir`/settings.json): the
+ *  project's shared and local files, and the managed ones (command-watch.ts names those paths). */
+export interface SessionSettingsSources {
+  projectDir?: string
+  managedPaths?: readonly string[]
+  managedPreferencePaths?: readonly string[]
+  /** A managed preference plist as JSON (`plutil`, as Claude Code reads it). Tests inject one. */
+  readPlistJson?: (path: string) => Promise<string>
+}
+
 /** The account a Claude Code session started with this environment reports its usage for: the sign-in
- *  `.claude.json` names (`profileAccount`), and only while nothing in its environment or its settings
- *  could route it elsewhere. Nothing local says whose an overriding credential or gateway is, so then
- *  its reports name no account. Deliberately broader than resolveConfiguredRoute, which asks only
- *  whether Frizz can send its OWN usage request that way. */
-export async function sessionAccount(configDir: string, env: NodeJS.ProcessEnv, profileAccount: string | undefined): Promise<string | undefined> {
-  let settings: { env?: unknown; apiKeyHelper?: unknown }
-  try {
-    settings = JSON.parse(await readFile(join(configDir, "settings.json"), "utf8")) as typeof settings
-  } catch (error) {
-    // No settings file is the ordinary case; one that cannot be read might hold an override.
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return undefined
-    settings = {}
+ *  `.claude.json` names (`profileAccount`), and only while nothing in its environment or in any settings
+ *  file it loads (user, project, local, managed) could route it elsewhere. Nothing local says whose an
+ *  overriding credential or gateway is, so then its reports name no account. Deliberately broader than
+ *  resolveConfiguredRoute, which asks only whether Frizz can send its OWN usage request that way. */
+export async function sessionAccount(configDir: string, env: NodeJS.ProcessEnv, profileAccount: string | undefined, sources: SessionSettingsSources = {}): Promise<string | undefined> {
+  const files = [
+    join(configDir, "settings.json"),
+    ...(sources.projectDir ? [join(sources.projectDir, ".claude", "settings.json"), join(sources.projectDir, ".claude", "settings.local.json")] : []),
+    ...(sources.managedPaths ?? CLAUDE_MANAGED_SETTINGS_PATHS),
+  ]
+  const documents: unknown[] = []
+  for (const file of files) {
+    try {
+      documents.push(JSON.parse(await readFile(file, "utf8")))
+    } catch (error) {
+      // No file is the ordinary case; one that cannot be read might hold an override.
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return undefined
+    }
   }
-  if (typeof settings?.apiKeyHelper === "string" && settings.apiKeyHelper.trim()) return undefined
-  const fromSettings = settings?.env && typeof settings.env === "object" ? (settings.env as Record<string, unknown>) : {}
-  const set = (name: string) => [fromSettings[name], env[name]].some((v) => typeof v === "string" && v.trim() !== "")
-  return SESSION_OVERRIDE_VARS.some(set) ? undefined : profileAccount
+  const readPlist = sources.readPlistJson ?? (async (path: string) => (await execFileAsync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", path], { encoding: "utf8", timeout: 5_000 })).stdout)
+  for (const path of sources.managedPreferencePaths ?? (platform() === "darwin" ? claudeManagedPreferencePaths() : [])) {
+    try {
+      await stat(path)
+    } catch {
+      continue
+    }
+    try {
+      documents.push(JSON.parse(await readPlist(path)))
+    } catch {
+      return undefined
+    }
+  }
+  const set = (value: unknown) => typeof value === "string" && value.trim() !== ""
+  for (const doc of documents) {
+    const settings = (doc && typeof doc === "object" ? doc : {}) as { env?: unknown; apiKeyHelper?: unknown }
+    if (set(settings.apiKeyHelper)) return undefined
+    const fromSettings = settings.env && typeof settings.env === "object" ? (settings.env as Record<string, unknown>) : {}
+    if (SESSION_OVERRIDE_VARS.some((name) => set(fromSettings[name]))) return undefined
+  }
+  return SESSION_OVERRIDE_VARS.some((name) => set(env[name])) ? undefined : profileAccount
 }
 
 export async function resolveConfiguredRoute(configDir: string, env: NodeJS.ProcessEnv = process.env): Promise<ConfiguredRoute | undefined> {
