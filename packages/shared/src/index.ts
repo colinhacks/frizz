@@ -7927,11 +7927,23 @@ export type GithubListInput = z.infer<typeof GithubListInput>
 // One page of rows plus what the pager needs to draw itself. `total` is every open item matching the
 // query (not just this page); `pageCount` is that clamped to the search API's 1000-result window, so
 // the pager never offers a page GitHub will refuse to serve.
+// Why Frizz's GitHub sign-in cannot see a repository that may well exist: its GitHub App is not installed
+// on the owner ("none"), or is installed there for selected repositories only. `url` is the page that
+// fixes it: the App's install page, or that installation's settings (server github-app-install.ts).
+export const GithubAppInstallGap = z.object({
+  owner: z.string(),
+  selection: z.enum(["none", "selected"]),
+  url: z.string(),
+})
+export type GithubAppInstallGap = z.infer<typeof GithubAppInstallGap>
+
 export const GithubListResult = z.object({
   items: z.array(GithubItem),
   total: z.number().int().nonnegative(),
   page: z.number().int().positive(),
   pageCount: z.number().int().positive(),
+  // Set, with no items, when the repo could not be read because of a missing install.
+  appInstall: GithubAppInstallGap.optional(),
 })
 export type GithubListResult = z.infer<typeof GithubListResult>
 

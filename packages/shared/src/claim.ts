@@ -20,6 +20,11 @@ export const CLAIM_PROTOCOL_VERSION = 2
  */
 export const FRIZZ_GITHUB_APP_CLIENT_ID: string = "Iv23licDruV3JtQIF3fI"
 
+/** The same App's slug, and the page that installs it on an account. GitHub has no documented
+ *  parameter that picks the account in advance, so the human picks it there. */
+export const FRIZZ_GITHUB_APP_SLUG = "frizz-agent-console"
+export const FRIZZ_GITHUB_APP_INSTALL_URL = `https://github.com/apps/${FRIZZ_GITHUB_APP_SLUG}/installations/new`
+
 /**
  * How far a claim's own timestamp may sit from the verifier's clock, in either direction.
  *

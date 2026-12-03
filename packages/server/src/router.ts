@@ -255,6 +255,7 @@ import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } fro
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
 import { findBoardThreads, listBoardThreads } from "./thread-listing.ts"
 import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSearchRefusal, listItems, hydrateIssue, hydratePr, renderGithubPrompt, effectiveTemplate, DEFAULT_GITHUB_PROMPT } from "./github.ts"
+import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
 import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
@@ -6680,11 +6681,15 @@ export function createRouter(ctx: AppContext) {
         } catch (error) {
           // Search refuses a moved repo's old name. When the remote still names the old place, the
           // remote check in resolveRepo saw nothing, so ask gh again, which follows the move, and search
-          // once more under the name it gives. The same name back means the refusal was something else.
+          // once more under the name it gives. The same name back means the refusal was something else:
+          // most often a private repo Frizz's GitHub App is not installed on, which the picker names
+          // with the page that fixes it rather than a `gh` command line.
           if (!isSearchRefusal(error)) throw error
           const moved = await resolveRepo({ fresh: true })
-          if (!moved || moved === repo) throw error
-          return await listItems(moved, input.kind, input.sort, input.page, input.perPage)
+          if (moved && moved !== repo) return await listItems(moved, input.kind, input.sort, input.page, input.perPage)
+          const appInstall = await githubAppInstallGapFor(repo.split("/")[0] ?? repo)
+          if (!appInstall) throw error
+          return { items: [], total: 0, page: 1, pageCount: 1, appInstall }
         }
       },
     }),
