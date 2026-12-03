@@ -53,4 +53,5 @@ test("the processor reads busy as load over cores, capped, in the same tones", (
   assert.equal(busyTone(0.95), "danger")
   assert.equal(processorLine(6.83, 14), "14 cores · load 6.8")
   assert.equal(processorLine(0.2, 1), "1 core · load 0.2")
+  assert.equal(processorLine(null, 8), "8 cores · load isn't reported here")
 })

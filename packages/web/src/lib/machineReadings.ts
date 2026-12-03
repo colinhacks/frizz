@@ -79,7 +79,11 @@ export function busyTone(share: number): "danger" | "accent" | undefined {
   return share >= 0.9 ? "danger" : share >= 0.75 ? "accent" : undefined
 }
 
-/** "14 cores · load 6.8": what the ring's share is made of, for a reader who knows load averages. */
-export function processorLine(load: number, cpus: number): string {
-  return `${cpus} ${cpus === 1 ? "core" : "cores"} · load ${load.toFixed(1)}`
+/**
+ * "14 cores · load 6.8": what the ring's share is made of, for a reader who knows load averages. A null load
+ * is a platform that keeps none (Windows), which is said, rather than shown as an idle 0%.
+ */
+export function processorLine(load: number | null, cpus: number): string {
+  const cores = `${cpus} ${cpus === 1 ? "core" : "cores"}`
+  return load === null ? `${cores} · load isn't reported here` : `${cores} · load ${load.toFixed(1)}`
 }

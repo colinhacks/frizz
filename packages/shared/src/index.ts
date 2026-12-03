@@ -5761,8 +5761,9 @@ export const MachineStatus = z.object({
   disk: DiskUsage,
   /** Seconds since the machine booted. */
   uptimeSec: z.number(),
-  /** The one-minute load average: how many processes wanted a core, on average. */
-  load: z.number(),
+  /** The one-minute load average: how many processes wanted a core, on average. Null where the platform keeps
+   *  none (Windows, whose `os.loadavg()` is always zeros). */
+  load: z.number().nullable(),
   cpus: z.number(),
 })
 export type MachineStatus = z.infer<typeof MachineStatus>

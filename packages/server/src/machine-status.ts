@@ -16,7 +16,12 @@ export async function readDiskUsage(path = homedir()): Promise<DiskUsage> {
   return { totalBytes: s.blocks * s.bsize, freeBytes: s.bavail * s.bsize, readAt: Date.now() }
 }
 
-/** The disk, with how long the machine has been up and how busy it is: the kernel's counters, read as asked. */
-export async function readMachineStatus(): Promise<MachineStatus> {
-  return { disk: await readDiskUsage(), uptimeSec: uptime(), load: loadavg()[0] ?? 0, cpus: availableParallelism() }
+/**
+ * The disk, with how long the machine has been up and how busy it is: the kernel's counters, read as asked.
+ * Windows keeps no load average, and Node answers zeros there, which would read as an idle machine under any
+ * load, so the load is null on Windows and the page says it isn't reported.
+ */
+export async function readMachineStatus(platform: NodeJS.Platform = process.platform): Promise<MachineStatus> {
+  const load = platform === "win32" ? null : (loadavg()[0] ?? 0)
+  return { disk: await readDiskUsage(), uptimeSec: uptime(), load, cpus: availableParallelism() }
 }

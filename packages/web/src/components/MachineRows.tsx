@@ -37,7 +37,8 @@ export function StorageRow({ phone }: { phone: boolean }) {
 /** How busy the processor is: the one-minute load average over its cores, as the same ring. */
 export function ProcessorRow({ phone }: { phone: boolean }) {
   const { status, connected, failed } = useMachineStatus()
-  const share = status ? busyShare(status.load, status.cpus) : undefined
+  // No ring where the platform keeps no load (Windows): its zeros would read as an idle machine.
+  const share = status && status.load !== null ? busyShare(status.load, status.cpus) : undefined
   return (
     <SettingsRow
       phone={phone}
