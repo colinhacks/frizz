@@ -50,6 +50,30 @@ test("a ratio change notifies once and re-arms at the new ratio, until unsubscri
   })
 })
 
+// A window dragged to another display and back, twice. The browser tells every query whose answer
+// moved, oldest query first (HTML's "evaluate media queries and report changes"), so on the way back the
+// ratio it left answers again after the one it is leaving has re-armed onto it. Until 2026-12-03 that
+// re-armed listener, notified from inside its own query's dispatch, re-armed onto the same query again,
+// and every page on the board spun at 100% CPU with nothing drawn (frizz-server 0.15.67 to 0.15.70).
+test("a window returning to a ratio it showed before notifies once per change", () => {
+  const { win, change } = fakeWindow(1)
+  withWindow(win, () => {
+    let changes = 0
+    subscribeDevicePixelRatio(() => {
+      if (++changes > 10) throw new Error("notified without end")
+    })
+    const move = (ratio: number, ...answered: string[]) => {
+      win.devicePixelRatio = ratio
+      for (const query of answered) change(query)
+    }
+    move(2, "(resolution: 1dppx)")
+    move(1, "(resolution: 1dppx)", "(resolution: 2dppx)")
+    move(2, "(resolution: 1dppx)", "(resolution: 2dppx)")
+    move(1, "(resolution: 1dppx)", "(resolution: 2dppx)")
+    assert.equal(changes, 4)
+  })
+})
+
 test("with no matchMedia, subscribing neither throws nor notifies", () => {
   withWindow({ devicePixelRatio: 2 }, () => {
     const stop = subscribeDevicePixelRatio(() => assert.fail("nothing can report a change"))

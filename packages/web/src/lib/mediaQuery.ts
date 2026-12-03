@@ -12,13 +12,23 @@ import { useSyncExternalStore } from "react"
 type Entry = { media: MediaQueryList; listeners: Set<() => void> }
 const entries = new Map<string, Entry>()
 
+// A CHANGE REACHES THE LISTENERS THAT WERE THERE WHEN IT HAPPENED, as a DOM event does: a listener
+// added while one is being told is not told this time, and one removed is not told at all. `Set.forEach`
+// does neither. It visits what is added during the walk, so a listener that subscribes again from its own
+// callback (lib/devicePixelRatio re-arms at the new ratio) was handed the change again, subscribed again,
+// and the loop never ended: from frizz-server 0.15.67 to 0.15.70 a window that went back to a pixel ratio
+// it had shown before pinned every Frizz tab in it at 100% CPU, drawing nothing (2026-12-03).
+function notify(listeners: Set<() => void>): void {
+  for (const listener of [...listeners]) if (listeners.has(listener)) listener()
+}
+
 function entry(query: string): Entry | null {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return null
   let found = entries.get(query)
   if (!found) {
     const media = window.matchMedia(query)
     const listeners = new Set<() => void>()
-    media.addEventListener?.("change", () => listeners.forEach((listener) => listener()))
+    media.addEventListener?.("change", () => notify(listeners))
     found = { media, listeners }
     entries.set(query, found)
   }
