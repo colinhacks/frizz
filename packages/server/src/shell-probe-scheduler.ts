@@ -83,7 +83,9 @@ export function createShellProbeScheduler<S extends ProbedShell, V>(opts: {
     for (const [, batch] of batches) for (const shell of batch) if (!unique.has(shell.outputFile)) unique.set(shell.outputFile, shell)
     lastStart = now()
     inFlight = true
-    void opts.probe([...unique.values()])
+    // Through a promise even if the probe throws synchronously, or `inFlight` would never clear.
+    void Promise.resolve()
+      .then(() => opts.probe([...unique.values()]))
       .catch(() => new Map<string, V>())
       .then((verdicts) => {
         for (const [client, batch] of batches) {
