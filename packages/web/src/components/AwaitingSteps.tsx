@@ -19,6 +19,7 @@ import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import { sameStep, tickHumanTodo, useHumanTodos, useStepsAnswer, type StepsReply } from "../lib/stepsAnswer.ts"
 import { ThreadSlugContext } from "../lib/threadContexts.ts"
+import { isTouchPrimary } from "../lib/touch.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { ReplyCard } from "./AnswersCard.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -367,7 +368,7 @@ function isRowTap(event: MouseEvent<HTMLElement>, pressedWith: string | null): b
  *  `"touch"`. The device's primary pointer when no press was seen. */
 function byFinger(pressedWith: string | null): boolean {
   if (pressedWith) return pressedWith !== "mouse"
-  return window.matchMedia("(pointer: coarse)").matches
+  return isTouchPrimary()
 }
 
 function isTextEntry(el: Element | null): boolean {
