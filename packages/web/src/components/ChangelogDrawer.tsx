@@ -8,6 +8,7 @@ import { changelogQueryKey, entryKey, neighbors, plainSummary, releaseInstant, r
 import { useInnerHtml } from "../lib/innerHtml.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useIsMobile } from "../lib/mobile.ts"
+import { BackStep } from "../lib/backDismiss.ts"
 import { PACKAGE_LABEL, releaseTitle, useChangelogNav, type ChangelogNav, type Product } from "../lib/changelogNav.ts"
 import { mdToHtml } from "../lib/markdown.ts"
 import { Sheet } from "./ui/Sheet.tsx"
@@ -69,6 +70,7 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
   // read the older list in between and decide the release is missing.
   const entries = (wanted.data ?? changelog.data)?.entries ?? []
   const entry = nav.release ? entries.find((candidate) => entryKey(candidate) === nav.release) : undefined
+  const phone = useIsMobile()
   const scroller = useRef<HTMLDivElement>(null)
   // A release's page opens at its top, and the list keeps its place across one: back lands where the reader
   // left it. A package switch starts its list at the top.
@@ -106,6 +108,9 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
 
   return (
     <div ref={scroller} data-scroll-view={nav.release ?? nav.product} data-changelog className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      {/* A release's page is a step of its own on a phone, so Back returns to the list as its ‹ does. Older
+          and Newer move within the step: Back from any of them is the list. */}
+      {nav.release ? <BackStep enabled={phone} onBack={nav.back} /> : null}
       {changelog.isLoading ? (
         <Notice>Loading…</Notice>
       ) : changelog.error ? (

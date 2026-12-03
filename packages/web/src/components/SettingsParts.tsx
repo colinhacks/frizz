@@ -81,6 +81,9 @@ export function SettingsRow({
   return (
     <div
       data-setting={setting}
+      // A row that is one target reads as one control: a long press holds it, and selects none of its text
+      // (styles.css, `data-press-row`).
+      data-press-row={whole ? "" : undefined}
       className={`relative flex items-center ${phone ? "min-h-[52px] gap-3 px-[14px] py-2.5" : "min-h-[50px] gap-4 px-[14px] py-[11px]"}`}
     >
       {href !== undefined ? (

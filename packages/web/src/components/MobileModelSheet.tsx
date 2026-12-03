@@ -23,6 +23,7 @@ import { CheckMark, CheckRow, onCapBand } from "./ui/CheckRow.tsx"
 import { Z_POPOVER } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { SheetPresence, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
+import { useBackClosesLayer } from "../lib/backDismiss.ts"
 
 // THE PHONE'S MODEL AND EFFORT PICKER — a bottom sheet in place of the desktop's grid popover.
 //
@@ -174,6 +175,9 @@ export function MobileModelSheet({
   // Swipe down to close, which commits the checked row as a scrim tap does. A pull that starts in the
   // scrolled list scrolls it instead (useSheetDrag).
   useSheetDrag(content, scrim, () => close())
+  // And Back closes it, as every phone layer does (lib/backDismiss): it opens over a thread or the new-thread
+  // page, and Back without an entry of its own closed that page under it.
+  useBackClosesLayer(true, phase === "leaving", () => close())
 
   const draftGroup = groups.find((group) => group.id === draft.provider)
   const shownDraftModel = draftGroup ? profileGridShownModel(draftGroup, draft.model) : draft.model
