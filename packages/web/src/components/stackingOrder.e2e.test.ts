@@ -11,7 +11,9 @@ import test, { after, before } from "node:test"
 //   · a toast fired from inside the sign-in modal was painted under the modal's scrim;
 //   · the project rail stayed lit and clickable through the Settings scrim;
 //   · the drawer's "Jump to latest" pill painted across the composer's skills menu;
-//   · on the phone board a toast sat on the "New thread" button and its Undo took the tap.
+//   · on the phone board a toast sat on the "New thread" button and its Undo took the tap;
+//   · and, found 2026-12-03, the update's restart card and a toast went under the phone's Settings sheet,
+//     which scales the page, and an Escape in the sheet's first frames closed the drawer beneath it.
 //
 // Point at the BOARD URL of an isolated adhoc-stack seeded with board threads (its snoozed-0 is the
 // drawer), never the live instance:
@@ -44,6 +46,9 @@ after(async () => {
 })
 
 const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// What `/_frizz/control/status` answers, when a test speaks for the supervisor; null lets the stack answer.
+let supervisorSays: Record<string, unknown> | null = null
 
 /**
  * Points across `selector`'s box where something OTHER than it is the topmost element, by PAINT order:
@@ -85,6 +90,9 @@ async function open(viewport: "desktop" | "phone", height = 900, width = viewpor
       const skills = Array.from({ length: 9 }, (_, i) => ({ name: `skill-${i}`, description: `What skill ${i} does, in one line` }))
       return void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ result: { skills } }) })
     }
+    if (path === "/_frizz/control/status" && supervisorSays) {
+      return void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify(supervisorSays) })
+    }
     if (path.endsWith("/rpc/authStatus")) {
       const result = { claude: "signed-out", codex: "signed-out", emails: {} }
       return void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ result }) })
@@ -107,6 +115,14 @@ async function openDrawer(page: Page, viewport: "desktop" | "phone"): Promise<vo
 }
 
 const drawerOpen = (page: Page) => page.evaluate(() => [...document.querySelectorAll('[role="dialog"]')].some((d) => /^Thread:/.test(d.querySelector("h2")?.textContent ?? "")))
+
+// The phone's Settings sheet has risen: its transform has settled at rest (lib/settingsSheetMotion).
+async function waitForSettingsSheetRisen(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const sheet = document.querySelector("[data-settings-sheet]")
+    return sheet !== null && Math.abs(new DOMMatrix(getComputedStyle(sheet).transform).m42) < 0.5
+  })
+}
 
 async function openPalette(page: Page): Promise<void> {
   await page.keyboard.down("Meta")
@@ -135,7 +151,9 @@ async function overlaysOverADrawer(viewport: "desktop" | "phone"): Promise<void>
     await page.keyboard.press("Enter")
     const settings = viewport === "phone" ? "[data-mobile-settings-page]" : "[data-settings-panel]"
     await page.waitForSelector(settings)
-    // Slid fully in: its right edge on the window's.
+    // Slid fully in: its right edge on the window's. The phone's sheet rises from below instead, so this
+    // passes on its first frame, and the Escape below lands while it is still rising: in the frames before
+    // Settings joins Radix's layer stack the drawer took that Escape and Settings stayed up (2026-12-03).
     await page.waitForFunction((sel) => Math.abs(document.querySelector(sel)!.getBoundingClientRect().right - document.documentElement.clientWidth) < 1, {}, settings)
     assert.deepEqual(await page.evaluate(coveredPoints, settings), { covered: 0, by: [] }, "Settings is drawn over the drawer")
     await page.keyboard.press("Escape")
@@ -232,6 +250,57 @@ test("the composer's skills menu is drawn over the drawer's jump-to-latest pill"
     assert.deepEqual(await page.evaluate(coveredPoints, "[data-slash-menu]"), { covered: 0, by: [] }, "nothing paints over the menu")
     assert.deepEqual(errors, [])
   } finally {
+    await page.close()
+  }
+})
+
+// The phone's Settings sheet recedes the page by scaling `#root` (lib/settingsSheetMotion), and a
+// transformed `#root` is a stacking context: whatever is drawn inside it ranks under the sheet, which is
+// portaled to <body>, whatever its z. So an update started from the sheet showed only "Updating…" while
+// the restart dialog with its download progress sat under the sheet, shrunk with the page (2026-12-03),
+// and a toast fired with the sheet up went under it too. The supervisor's "restarting" is answered here,
+// with the app's own wake event, as pageFrame.e2e.test.ts does.
+test("on the phone the restart dialog and a toast are drawn over the Settings sheet, at full size", { skip: !url, timeout: 120_000 }, async () => {
+  const { page, errors } = await open("phone")
+  try {
+    await page.goto(url!, { waitUntil: "networkidle2" })
+    await (await page.waitForSelector("[data-mobile-settings]"))!.click()
+    await page.waitForSelector("[data-settings-sheet]")
+    await waitForSettingsSheetRisen(page)
+    await settle(400)
+
+    await page.evaluate(async () => {
+      const { showToast } = await import("/src/store.ts" as string)
+      showToast("Updated to 0.15.71", { sticky: true, action: { label: "What’s new", run: () => void ((window as { ran?: boolean }).ran = true) } })
+    })
+    await page.waitForSelector("[data-toast]")
+    await settle(400)
+    assert.deepEqual(await page.evaluate(coveredPoints, "[data-toast]"), { covered: 0, by: [] }, "the toast is drawn over the sheet")
+    // And its button takes the tap: under the sheet, the tap landed on the setting beneath it.
+    const action = (await (await page.$("[data-toast-action]"))!.boundingBox())!
+    await page.touchscreen.tap(action.x + action.width / 2, action.y + action.height / 2)
+    await page.waitForFunction(() => (window as { ran?: boolean }).ran === true, { timeout: 3_000 })
+
+    supervisorSays = { protocol: 1, updateRestart: false, state: "restarting", artifactDigest: "build-a" }
+    await page.evaluate(() => window.dispatchEvent(new Event("frizz:supervisor-status-wake")))
+    await page.waitForSelector("[data-restart-overlay] [data-boot-progress]", { visible: true })
+    await settle(600)
+    assert.deepEqual(await page.evaluate(coveredPoints, "[data-restart-overlay] [data-boot-progress]"), { covered: 0, by: [] }, "the restart card is drawn over the sheet")
+    // The scrim fills the window, unscaled by the receded page.
+    const scrim = await page.$eval("[data-restart-overlay]", (el) => {
+      const r = el.getBoundingClientRect()
+      return { width: Math.round(r.width), height: Math.round(r.height), vw: innerWidth, vh: innerHeight }
+    })
+    assert.deepEqual({ width: scrim.width, height: scrim.height }, { width: scrim.vw, height: scrim.vh }, "the scrim covers the window")
+    // It is the top layer, not only the top paint: the focus is on its card, and the sheet beneath is
+    // hidden from a screen reader rather than readable through the block.
+    assert.deepEqual(await page.evaluate(() => ({
+      focus: Boolean(document.querySelector("[data-restart-overlay]")?.contains(document.activeElement)),
+      sheetHidden: Boolean(document.querySelector("[data-settings-sheet]")?.closest('[aria-hidden="true"]')),
+    })), { focus: true, sheetHidden: true })
+    assert.deepEqual(errors, [])
+  } finally {
+    supervisorSays = null
     await page.close()
   }
 })

@@ -4,7 +4,7 @@ import { applyBoardDelta } from "@frizz/shared"
 import type { ComposerContextItem } from "./lib/composerContext.ts"
 import type { LightboxImage } from "./lib/lightbox.ts"
 import { disarmFullscreenMorph } from "./lib/fullscreenMorph.ts"
-import { closeDrawerAnimated, focusDrawer } from "./lib/overlays.ts"
+import { closeDrawerAnimated, closeSettingsAnimated, focusDrawer } from "./lib/overlays.ts"
 import { resolveThreadRoute } from "./lib/threadRouteState.ts"
 import { parseStandaloneThreadPath, standaloneThreadHref } from "./lib/standaloneThreadRoute.ts"
 import { navigate, spaNavigate } from "./lib/navigation.ts"
@@ -172,6 +172,21 @@ export function openGithubPicker(): void {
 
 export function closeGithubPicker(): void {
   store.showGithubPicker = false
+}
+
+// THE APP'S OWN OVERLAYS OVER THE DRAWER STACK, topmost first, each with its own close: ⌘K, the GitHub
+// picker (it opens from New thread's GitHub mark, so it is the layer on top of it), New thread, Settings.
+// DrawerStack's Escape closes the first one open before it touches a drawer, and a thread drawer asks the
+// same question before it takes an Escape Radix hands it (ThreadSheet). Radix learns of an overlay only once
+// its portal has mounted and its layer registered, a frame or two after the store opened it, and until then
+// it counts the drawer as the top layer: an Escape in those frames closed the drawer and left Settings,
+// opened from ⌘K over it, standing (2026-12-03).
+export function overlayOverDrawersCloser(): (() => void) | null {
+  if (store.showPalette) return () => void (store.showPalette = false)
+  if (store.showGithubPicker) return closeGithubPicker
+  if (store.showNewThread) return () => void (store.showNewThread = false)
+  if (store.showSettings) return () => void (closeSettingsAnimated() || (store.showSettings = false))
+  return null
 }
 
 let toastSeq = 0
