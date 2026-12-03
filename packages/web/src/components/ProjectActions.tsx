@@ -27,7 +27,6 @@ import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { PROJECT_PREFIX, projectSlug } from "../lib/base-path.ts"
 import { noteProjectRenamed } from "../lib/renamedProjects.ts"
-import { projectsPageFrom, projectsPageState } from "../lib/phoneScope.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { IconChoiceList, NameChoiceList, folderName, useIconChoices } from "./ProjectChoices.tsx"
@@ -108,18 +107,12 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   const leave = (to: { pathname: string; search?: string }) => setTimeout(() => navigate(to, { replace: true }), 0)
   const onRenamed = (updated: ProjectCard) => {
     if (updated.slug === project.slug) return
-    // Every entry under this one that names the old slug follows it there (lib/renamedProjects.ts).
+    // Every entry in this tab's history that names the old slug follows it there, the Projects page's check
+    // included (lib/renamedProjects.ts).
     noteProjectRenamed(project.slug, updated.slug)
-    if (inView) {
-      const from = `${PROJECT_PREFIX}/${project.slug}`
-      leave({ pathname: `${PROJECT_PREFIX}/${updated.slug}${location.pathname.slice(from.length)}`, search: location.search })
-      return
-    }
-    // The phone's Projects page, opened from this project's board: its check follows the new name. Back, or
-    // a tap on the checked row, pops to the board's entry, which the board's route moves to the new slug.
-    if (projectsPageFrom(location.state) === project.slug) {
-      setTimeout(() => navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: projectsPageState(updated.slug) }), 0)
-    }
+    if (!inView) return
+    const from = `${PROJECT_PREFIX}/${project.slug}`
+    leave({ pathname: `${PROJECT_PREFIX}/${updated.slug}${location.pathname.slice(from.length)}`, search: location.search })
   }
   const afterRemove = () => {
     if (inView) leave({ pathname: "/" })

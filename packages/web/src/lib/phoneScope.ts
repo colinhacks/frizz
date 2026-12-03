@@ -1,6 +1,7 @@
 import type { ProjectCard } from "@frizz/shared"
 import { hasAllProjects } from "./allProjects.ts"
 import { CONSOLE_PATH, projectHref } from "./base-path.ts"
+import { renamedSlug } from "./renamedProjects.ts"
 
 // WHERE A PHONE OPENS: the board it last showed (colinhacks/frizz#91).
 //
@@ -65,5 +66,7 @@ export function projectsPageState(from: PhoneScope | null): { phoneProjectsFrom:
 export function projectsPageFrom(state: unknown): PhoneScope | null {
   if (typeof state !== "object" || state === null) return null
   const from = (state as { phoneProjectsFrom?: unknown }).phoneProjectsFrom
-  return typeof from === "string" ? from : null
+  if (typeof from !== "string") return null
+  // A board this tab has renamed since the entry was written goes by its new slug (lib/renamedProjects.ts).
+  return (from && renamedSlug(from)) || from
 }

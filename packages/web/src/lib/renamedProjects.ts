@@ -12,11 +12,34 @@ import { PROJECT_PREFIX, projectSlug } from "./base-path.ts"
 // address once, and anything reading the address in that render asked the old slug (PageFrame's settings
 // read did).
 //
-// Per tab and in memory: it answers only for history this tab made. A slug the registry names again (renamed
-// back, or a new project took it) is that project's, and the list's every read forgets it here
-// (lib/projectsQueries.ts).
+// Per tab: it answers only for history this tab made. Kept in sessionStorage, which a reload keeps and a new
+// tab does not, so a reload of the Projects page still finds the board under it. A slug the registry names
+// again (renamed back, or a new project took it) is that project's, and the list's every read forgets it here
+// (lib/projectsQueries.ts). Any Projects page in the history reads the board it came from through this too
+// (lib/phoneScope.ts projectsPageFrom), so an older one checks the renamed row.
 
-const renamed = new Map<string, string>()
+const STORAGE_KEY = "frizz:renamedProjects"
+const renamed = new Map<string, string>(readKept())
+
+function readKept(): [string, string][] {
+  try {
+    const raw = typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(STORAGE_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((e): e is [string, string] => Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string") : []
+  } catch {
+    return []
+  }
+}
+
+function keep(): void {
+  try {
+    if (typeof sessionStorage === "undefined") return
+    if (renamed.size) sessionStorage.setItem(STORAGE_KEY, JSON.stringify([...renamed]))
+    else sessionStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // A private window or blocked storage keeps the renames for this document only.
+  }
+}
 
 /** Record that `from` is now `to`, and re-point anything renamed to `from` earlier. */
 export function noteProjectRenamed(from: string, to: string): void {
@@ -24,6 +47,7 @@ export function noteProjectRenamed(from: string, to: string): void {
   renamed.delete(to)
   for (const [old, current] of renamed) if (current === from) renamed.set(old, to)
   renamed.set(from, to)
+  keep()
 }
 
 /** The slug a project this tab renamed from `slug` has now, or null. */
@@ -39,7 +63,9 @@ export function renamedPath(pathname: string, from: string, to: string): string 
 
 /** Forget every rename whose old slug names a live project again. */
 export function forgetLiveSlugs(live: readonly string[]): void {
-  for (const slug of live) renamed.delete(slug)
+  let changed = false
+  for (const slug of live) changed = renamed.delete(slug) || changed
+  if (changed) keep()
 }
 
 if (typeof window !== "undefined") {
@@ -55,4 +81,5 @@ if (typeof window !== "undefined") {
 /** For tests: forget every rename. */
 export function resetRenamedProjects(): void {
   renamed.clear()
+  keep()
 }
