@@ -198,7 +198,7 @@ try {
   //   `flung`  — where a reader who wheels DOWN into the clamp actually lands. That is the residue, and it
   //     is what the attachment band has to cover.
   console.log(`[${label}] settled gap after a naive programmatic write: ${written.toFixed(3)}px (reader reads as detached, correctly)`)
-  console.log(`[${label}] BOTTOM RESIDUE after a wheel fling into the clamp: ${flung.toFixed(3)}px — the attachment band is 4px`)
+  console.log(`[${label}] BOTTOM RESIDUE after a wheel fling into the clamp: ${flung.toFixed(3)}px — the epsilon is 4px (24px for a reader whose last scroll went down)`)
   check(`[${label}] a reader who wheels down to the genuine bottom reads as attached`,
     !(await probe()).jumpVisible && flung <= 4,
     `residue=${flung.toFixed(3)}px — if this fails the attachment band is now SMALLER than the layout residue`)

@@ -10,8 +10,13 @@
 // For each target gap it re-pins to the bottom, wheels up to that gap with real wheel events, lets the
 // reader-gesture window expire, then lands three real appends and reports whether the reader moved.
 //
+// And the other direction (2026-12-03): a reader whose last scroll went DOWN is attached within
+// TAIL_FOLLOW_DOWN_PX (24px), because a reader coming back to the latest who stops a few px short wants it.
+// For each `--down-gaps` target it wheels up well clear, wheels back DOWN to stop that far short, and expects
+// the reader attached ("Jump to latest" hidden) and on the true bottom after the appends.
+//
 // Usage — boot a disposable stack first (see .agents/skills/frizz-stack), then:
-//   node scripts/verify-full-nudge-threshold.mjs --home=… --url=… [--gaps=24,48,96,200]
+//   node scripts/verify-full-nudge-threshold.mjs --home=… --url=… [--gaps=10,24,48,96,200] [--down-gaps=10,20]
 import { execFileSync } from "node:child_process"
 import { mkdirSync, writeFileSync, appendFileSync } from "node:fs"
 import { join } from "node:path"
@@ -23,7 +28,8 @@ const flags = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWit
 const { home, url } = flags
 const cwd = flags.cwd ?? process.cwd()
 const shotDir = flags.shots ?? tmpdir()
-const gaps = (flags.gaps ?? "24,48,96,200,400").split(",").map(Number)
+const gaps = (flags.gaps ?? "10,24,48,96,200,400").split(",").map(Number)
+const downGaps = (flags["down-gaps"] ?? "10,20").split(",").filter(Boolean).map(Number)
 if (!home || !url) {
   console.error("usage: node scripts/verify-full-nudge-threshold.mjs --home=… --url=…")
   process.exit(1)
@@ -158,13 +164,25 @@ try {
   await settle(600)
   await page.mouse.move(box.x, box.y)
 
+  // ONE UNMEASURED CYCLE FIRST. The first reader parked after the residue pass above has the content shrink
+  // ~20px under them inside the settle (the pane's last resize still landing), which carries a 10-24px gap
+  // into the epsilon at the true bottom, and the appends then rightly follow them; and the first records
+  // appended can land late. Both measured the same on origin/main (2026-12-03): this harness's order, not
+  // the rule, so the first measured gap must not eat them.
+  await pin()
+  await page.mouse.wheel({ deltaY: -120 })
+  await settle(1600)
+  append(assistant(prose(2, "Warm-up")))
+  await settle(1800)
+  tailId = `msg_${n}`
+
   for (const gap of gaps) {
     await pin()
     // Wheel up to the target gap, closing in so the achieved gap is near the intended one.
     for (let i = 0; i < 80; i++) {
       const d = (await probe()).distance
       if (d >= gap) break
-      await page.mouse.wheel({ deltaY: -Math.max(12, Math.min(120, gap - d)) })
+      await page.mouse.wheel({ deltaY: -Math.max(gap < 24 ? 4 : 12, Math.min(120, gap - d)) })
       await new Promise((r) => setTimeout(r, 30))
     }
     // The reader-gesture window (700ms) must fully expire, or `readerMoved` still masks the follow.
@@ -184,6 +202,8 @@ try {
 
     const after = await probe(anchorKey)
     const moved = !after.found || after.y !== parked.y
+    // And something must actually have landed below them, or "left alone" proves nothing.
+    check(`the appends at gap ${gap} landed`, after.distance > parked.distance + 100, `distance ${parked.distance} → ${after.distance}`)
     rows.push({ gap, parkedDistance: parked.distance, attached: !parked.jumpVisible, drift: after.found ? after.y - parked.y : null, endDistance: after.distance })
     console.log(`gap≈${String(gap).padStart(4)}px → parked at ${String(parked.distance).padStart(4)}px (attached=${!parked.jumpVisible}); after 3 appends: drift=${after.found ? `${after.y - parked.y}px` : "row gone"}, distance=${after.distance}`)
     check(
@@ -192,6 +212,40 @@ try {
       `drift ${after.found ? `${after.y - parked.y}px` : "anchor row left the window"}, distance ${parked.distance} → ${after.distance}`,
     )
     await page.screenshot({ path: join(shotDir, `nudge-${gap}.png`) })
+  }
+
+  // THE WAY DOWN. Up well clear of the tail, then back down to stop `gap` short of it.
+  for (const gap of downGaps) {
+    await pin()
+    for (let i = 0; i < 40 && (await probe()).distance < 300; i++) {
+      await page.mouse.wheel({ deltaY: -120 })
+      await new Promise((r) => setTimeout(r, 30))
+    }
+    await settle(1600)
+    // Small notches, each let finish: a wheel animates, and notches sent faster than that add up past the
+    // target into the clamp.
+    for (let i = 0; i < 200; i++) {
+      const d = (await probe()).distance
+      if (d <= gap) break
+      await page.mouse.wheel({ deltaY: Math.max(2, Math.min(40, d - gap)) })
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    await settle(1600)
+    const parked = await probe()
+    check(`a reader who scrolled DOWN to ${parked.distance}px short of the bottom is attached`,
+      parked.distance > 4 && parked.distance <= 24 && !parked.jumpVisible,
+      `distance=${parked.distance} jump=${parked.jumpVisible}`)
+    append(merged(tailId, [{ type: "tool_use", id: `toolu_down_${gap}`, name: "Read", input: { file_path: `/Users/x/src/down-${gap}.ts` } }]))
+    await settle(900)
+    append({ ...base(), type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_down_${gap}`, content: "ok" }] } })
+    await settle(900)
+    append(assistant(prose(4, `Landing reply on the way down at ${gap}`)))
+    await settle(1800)
+    tailId = `msg_${n}`
+    const after = await probe()
+    console.log(`down to ≈${String(gap).padStart(3)}px → parked at ${parked.distance}px (attached=${!parked.jumpVisible}); after 3 appends: distance=${after.distance}`)
+    check(`the appends carry that reader to the true bottom`, after.distance <= 1 && !after.jumpVisible, `distance ${parked.distance} → ${after.distance}, jump=${after.jumpVisible}`)
+    await page.screenshot({ path: join(shotDir, `nudge-down-${gap}.png`) })
   }
 
   console.log("\ngap   parked  attached  drift   endDistance")
