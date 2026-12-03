@@ -53,7 +53,7 @@ export interface ProjectAction {
 export interface ProjectActions {
   /** In menu order: the icon's, then the project's. Remove is absent for a built-in project (Home). */
   items: readonly ProjectAction[]
-  /** The menu's opening: "Choose an icon…" is one move away, so the server builds its picker now. */
+  /** The menu's opening: "Choose a file…" is two moves away, so the server builds its picker now. */
   warm: () => void
   /**
    * The browser's own file picker, then `onUploaded` once the icon is saved: the phone sheet stays up
