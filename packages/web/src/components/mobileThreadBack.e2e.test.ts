@@ -340,3 +340,56 @@ test("On All projects, Back from a thread opened off a list stays on the list", 
     await browser.close()
   }
 })
+
+// A LINK TO THE PAGE ON SCREEN, followed before the thread just opened has rendered its `?thread=` (the
+// rail's All projects square, clicked right after a row, here in one task so the two always fold). The
+// router folds both into one render of the address the page already showed, which applies nothing. The
+// store kept the thread open over a board whose address had closed it, and the store → URL sync stayed
+// held on the `?thread=` that never rendered: the next thread opened wrote no address, so Back left the
+// board instead of closing it (2026-12-03). The desktop's pane, where the rail is.
+test("On All projects, a link to the board on screen folded into a thread's opening leaves the board in step with its address", { skip: !url, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", error => errors.push(String(error)))
+    await page.setViewport({ width: 1280, height: 900 })
+    await page.goto(`${new URL(url!).origin}/console`, { waitUntil: "networkidle2" })
+    const row = await page.waitForSelector('[data-sidebar-item$="~open-thread"]')
+    const key = await row!.evaluate(el => el.getAttribute("data-sidebar-item")!)
+    await page.waitForSelector("[data-rail-console]")
+    const now = () => page.evaluate(() => ({
+      address: location.pathname + location.search,
+      pane: document.querySelector("[data-thread-surface]")?.getAttribute("data-thread-surface") ?? null,
+      entries: history.length,
+    }))
+    const settle = () => new Promise(resolve => setTimeout(resolve, 1_500))
+    // The thread's push is one entry; the rail's link, to the address React last drew, replaces it.
+    const start = await now()
+
+    const folded = await page.evaluate(key => new Promise<string>(resolve => {
+      const r = document.querySelector(`[data-sidebar-item="${key}"]`)!.getBoundingClientRect()
+      ;(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) as HTMLElement).click()
+      // The store notifies the sync a microtask late, and the sync's push renders a task later still.
+      queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => {
+        const opened = location.search
+        document.querySelector<HTMLElement>("[data-rail-console]")!.click()
+        resolve(opened)
+      })))
+    }), key)
+    assert.equal(new URLSearchParams(folded).get("thread"), key, "the rail was clicked after the thread's push, before its render")
+    await settle()
+    assert.deepEqual(await now(), { address: "/console", pane: null, entries: start.entries + 1 }, "the board the address names, with no thread over it")
+
+    await page.click(`[data-sidebar-item="${key}"]`)
+    await page.waitForFunction(key => new URLSearchParams(location.search).get("thread") === key, { timeout: 5_000 }, key)
+      .catch(() => assert.fail("the thread opened next wrote no address"))
+    await page.goBack()
+    await settle()
+    assert.deepEqual(await now(), { address: "/console", pane: null, entries: start.entries + 2 }, "Back closed the thread and stayed on the board")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
