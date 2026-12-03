@@ -77,7 +77,9 @@ function seed(project, { slug, title, closing, minutesAgo, snoozedUntil = null, 
   writeFileSync(join(jsonlDir, `${sessionId}.jsonl`), records.map((r) => JSON.stringify(r)).join("\n") + "\n")
   const record = join(stateDir, "claude-broker", `${createHash("sha256").update(sessionId).digest("hex").slice(0, 16)}.json`)
   writeFileSync(record, JSON.stringify({ sessionId, daemonPid: daemon.pid, socketPath: join(stateDir, "claude-broker", `${slug}.sock`) }))
+  // A busy timeout: the stack's server writes the same database, and a bare sqlite3 fails "database is locked".
   execFileSync("sqlite3", [
+    "-cmd", ".timeout 10000",
     sandbox.db,
     `INSERT OR REPLACE INTO session (${cols}slug, session_id, thread_name, spawned_at, title, backend, claude_runtime, model, effort, permission_mode, rested_at, archived, state, snoozed_until, archived_at, pinned_at)
      VALUES (${vals}${sql(slug)}, ${sql(sessionId)}, ${sql(`frizz-${slug}`)}, ${sql(at(minutesAgo + 3))}, ${sql(title)}, 'claude', 'broker', 'opus', 'high', 'default', ${running ? "NULL" : sql(at(minutesAgo))}, ${archived ? 1 : 0}, ${sql(archived ? "archived" : "active")}, ${sql(snoozedUntil)}, ${sql(archived ? at(minutesAgo - 1) : null)}, ${sql(pinnedAt)})`,
