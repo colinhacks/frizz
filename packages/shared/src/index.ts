@@ -785,34 +785,49 @@ const AWAITING_KEY_RE = /^([a-z][a-z_-]*):\s*(\S.*)?$/i
  *  recognised here so they never fall to the body, but are read verbatim rather than as YAML (see
  *  splitAwaitingFrontmatter). Anything else falls through to the body. `needs-input` is the same key
  *  spelled the way the other hyphenated kinds are. */
-const AWAITING_YAML_KEYS = new Set(["shells", "agents", "timers", "prs", "issues", "runs", "monitors", "commands", "threads", "questions", "for", "title", "steps", "status", "needs_input", "needs-input"])
+/** The fence key each item kind is written as, the one the worker contract teaches. A Record over every
+ *  AwaitingItemKind, so a new kind cannot be added without naming its key — and everything that has to
+ *  recognise a fence line reads its keys from here (AWAITING_SEQUENCE_KEYS below, the client's
+ *  fence-syntax filter, the scheduler's corrections). Until 2026-12-03 those were separate lists, and
+ *  `threads:` (2026-11-04) reached some and not others: the phone row printed a park on two children as
+ *  `threads: [79fecfb6-…`. */
+export const AWAITING_FENCE_KEY_OF: Record<AwaitingItemKind, string> = {
+  shell: "shells",
+  agent: "agents",
+  timer: "timers",
+  pr: "prs",
+  // `issues:` (2026-09-14) names a GitHub ISSUE registered with `frizzctl watch-issue`. Its own key
+  // rather than a second spelling under `prs:`, because the two are different registrations: an issue
+  // has no CI and no merge, and the correction for an unregistered one names a different command.
+  issue: "issues",
+  // `runs:` (2026-11-27) names a GitHub Actions WORKFLOW RUN registered with `frizzctl watch-run`:
+  // `owner/repo/actions/runs/<id>`, a run URL, or `owner/repo@<sha>` for a run followed by commit. Its
+  // own key for the reason `issues:` has one: a run has jobs and environments, no reviews, and the
+  // correction for an unregistered one names a different command.
+  run: "runs",
+  // `monitors:` names a monitor registered with `frizzctl monitor`, by its `cmw_…` id. Checked like a
+  // timer: the row must be armed on THIS thread. It was `commands:` from 2026-10-11 until the name
+  // became "monitor" on 2026-11-06; a resumed worker keeps the contract it started with, so `commands:`
+  // is still read, as the same kind (AWAITING_SEQUENCE_KEYS).
+  command: "monitors",
+  // `threads:` (2026-11-04, CHILD THREADS) names a child thread this thread started with `frizzctl
+  // spawn-child`, by its slug, or (2026-12-01) a thread it steered and is waiting to hear back from.
+  thread: "threads",
+}
+
+/** Every fence key a ONE-LINE fence line can carry: each item kind's sequence, the retired `commands:`
+ *  spelling of `monitors:`, and the scalars. `questions:` and `steps:` are structure too, but they open a
+ *  block rather than a line (AWAITING_YAML_KEYS). */
+export const AWAITING_LINE_KEYS: readonly string[] = [...Object.values(AWAITING_FENCE_KEY_OF), "commands", "for", "title", "status", "needs_input", "needs-input"]
+
+const AWAITING_YAML_KEYS = new Set([...AWAITING_LINE_KEYS, "questions", "steps"])
 
 /** Which singular hint kind each plural sequence key produces. The WIRE SHAPE is unchanged by the
  *  2026-08-24 cutover — every consumer still reads a flat `{kind, value}` list with SINGULAR kinds — so
  *  only the grammar the worker WRITES moved to YAML. */
 const AWAITING_SEQUENCE_KEYS: { [key: string]: AwaitingItemKind | undefined } = {
-  shells: "shell",
-  agents: "agent",
-  timers: "timer",
-  prs: "pr",
-  // `issues:` (2026-09-14) names a GitHub ISSUE registered with `frizzctl watch-issue`. Its own key
-  // rather than a second spelling under `prs:`, because the two are different registrations: an issue
-  // has no CI and no merge, and the correction for an unregistered one names a different command.
-  issues: "issue",
-  // `runs:` (2026-11-27) names a GitHub Actions WORKFLOW RUN registered with `frizzctl watch-run`:
-  // `owner/repo/actions/runs/<id>`, a run URL, or `owner/repo@<sha>` for a run followed by commit. Its
-  // own key for the reason `issues:` has one: a run has jobs and environments, no reviews, and the
-  // correction for an unregistered one names a different command.
-  runs: "run",
-  // `monitors:` names a monitor registered with `frizzctl monitor`, by its `cmw_…` id. Checked like a
-  // timer: the row must be armed on THIS thread. It was `commands:` from 2026-10-11, when the command was
-  // `frizzctl monitor`, until the name became "monitor" on 2026-11-06; a resumed worker keeps the
-  // contract it started with, so `commands:` is still read, as the same kind.
-  monitors: "command",
+  ...Object.fromEntries(Object.entries(AWAITING_FENCE_KEY_OF).map(([kind, key]) => [key, kind as AwaitingItemKind])),
   commands: "command",
-  // `threads:` (2026-11-04, CHILD THREADS) names a child thread this thread started with `frizzctl
-  // spawn-child`, by its slug. Live while the child is working or has not yet reported its rest.
-  threads: "thread",
 }
 
 /** Defensive caps, shared so the sidebar gloss and the in-chat card can never render a divergent row.

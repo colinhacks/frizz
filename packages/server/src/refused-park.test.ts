@@ -7,7 +7,7 @@ import type { AwaitingHint } from "@frizz/shared"
 import { PARK_CORRECTION_HOLD_MS, threadFenceKey } from "./awaiting.ts"
 import { createBoard } from "./board.ts"
 import { Bus } from "./bus.ts"
-import { awaitedThreads, STEER_REPLY_WAIT_MAX_MS, steerAwaitingReply } from "./child-threads.ts"
+import { awaitedThreads, STEER_REPLY_WAIT_MAX_MS, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { Project } from "./project.ts"
 import { createScheduler } from "./scheduler.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
@@ -135,6 +135,19 @@ test("a reply ends only the steer it answers, and a fresh steer to the same thre
   assert.equal(steerAwaitingReply(steer!, at + 10 + STEER_REPLY_WAIT_MAX_MS), false)
   assert.equal(threadFenceKey(`reylo/${COPYWRITER}`), COPYWRITER)
   assert.equal(threadFenceKey(`http://localhost:9393/project/reylo/thread/${COPYWRITER}?x=1`), COPYWRITER)
+})
+
+test("a steer to a thread here that was archived or deleted is no wait; one to another project still is", () => {
+  const steer = (to_project: string, to_slug: string) => ({ thread_slug: WAITER, to_project, to_slug, sent_at: 1, replied_at: null })
+  const rows = [
+    { slug: "open-one", state: "open", archived: 0 },
+    { slug: "archived-one", state: "archived", archived: 1 },
+  ]
+  const answerable = steerAnswerable(rows, new Set(["reylo", "proj-id"]))
+  const steers = [steer("reylo", "open-one"), steer("proj-id", "archived-one"), steer("reylo", "deleted-one"), steer("nub", "deleted-one")]
+  // The deleted one is still awaited under the other project's name: its rows are not visible from here.
+  assert.deepEqual([...awaitedThreads(new Set(), steers, 2, answerable)], ["open-one", "deleted-one"])
+  assert.deepEqual([...awaitedThreads(new Set(), steers, 2)].sort(), ["archived-one", "deleted-one", "open-one"], "without the filter every unanswered steer counts")
 })
 
 test("a steer the fence does not name is no wait: it cannot hold an until-activity snooze", async (t) => {

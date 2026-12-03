@@ -232,8 +232,8 @@ test("the board carries the verdict, and the bands and the running count follow 
     // A working child is motion its parent named, like a sub-agent; a watching park on one stays still.
     assert.deepEqual(bandOf("parent-working"), { waitStatus: "working", section: "active", running: true })
     assert.deepEqual(bandOf("parent-watching"), { waitStatus: "watching", section: "snoozed", running: false })
-    // …and its page says so: the resting card rows the children it waits on (maintainer 2026-12-03, a parent
-    // listed under Running whose own page said only "Rested").
+    // …and its page says so: the resting card rows the children it waits on (2026-12-03: a parent listed
+    // under Running whose own page said only "Rested").
     assert.equal(view("parent-working").awaitingBackground, true)
     assert.equal(view("parent-watching").awaitingBackground, true)
     assert.equal(view("parent-reported").awaitingBackground, false, "a child that has reported is not a wait")

@@ -7,7 +7,7 @@ import {
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
-import type { BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
+import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
 import { AskedQuestionSchema, BoardDiffer, activeBandThreadAt, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
@@ -29,7 +29,7 @@ import { runCommitTarget, runTarget } from "./github-run-ref.ts"
 import { findByPathCached, registryDisplayName } from "./project-registry.ts"
 import { jsonEqual } from "./json-value.ts"
 import { parseDeliveryLedger, ticksOnTheirWay } from "./delivery-ledger.ts"
-import { awaitedThreads, childrenByParent, liveChildThreads } from "./child-threads.ts"
+import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable } from "./child-threads.ts"
 import { effectivePermissionMode, fallbackTitle, resolveLegacyThreadFile } from "./dispatch.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
@@ -723,9 +723,56 @@ export function hasHumanSteps(tele: SessionTelemetry | undefined): boolean {
   return tele?.lastFence?.kind === "awaiting" && awaitingSteps(tele.lastFence.hints).length > 0
 }
 
+/** What the fence's named waits are checked against: the registries only the board's caller can read. */
+interface FenceParkRegistries {
+  nowMs: number
+  armedTimerIds: ReadonlySet<string>
+  registeredPrWatches: ReadonlySet<string>
+  // This thread's ARMED `thread_watch` rows — the registry a `watch` call writes.
+  armedWatches: readonly RegisteredWatch[]
+  // CHILD THREADS still out, and threads steered and not yet heard back from (child-threads.ts awaitedThreads).
+  liveChildren: ReadonlySet<string>
+}
+
+/** WHICH CHECK STANDS BEHIND EACH KIND OF WAIT a fence can name, for the resting card. A Record over every
+ *  AwaitingItemKind, so a new kind cannot reach the board without saying which check makes its park
+ *  stand. Until 2026-12-03 the card's gate and its fenced-rest exception (deriveAwaitingBackground) were
+ *  two hand-kept lists of these limbs, and `threads:` (2026-11-04) reached neither: a parent parked on
+ *  two children sat under Running while its own page said "Rested" and offered only Done. */
+const FENCE_PARK_LIMB: Record<AwaitingItemKind, (tele: SessionTelemetry | undefined, r: FenceParkRegistries) => boolean> = {
+  // A DECLARED BACKGROUND PARK — every named shell or sub-agent live — or a REGISTERED one (`frizzctl
+  // watch shell|agent`), the same fact made durable.
+  shell: parkedOnOwnWork,
+  agent: parkedOnOwnWork,
+  // A PR, an issue or a run named and registered with its watcher.
+  pr: (tele, r) => hasParkedPrWatch(tele, r.registeredPrWatches),
+  issue: (tele, r) => hasParkedPrWatch(tele, r.registeredPrWatches),
+  run: (tele, r) => hasParkedPrWatch(tele, r.registeredPrWatches),
+  // A TIMER PARK CARDS LIKE A PR PARK (maintainer 2026-08-24: the resting card "enumerates all of the
+  // pull requests and the background shells … I don't understand why timer isn't represented in the same
+  // way"). Until this limb existed a timer-only park had no resting card at all, so the fence card fell
+  // back to reading its machinery at the human — "a timer   for 2h". A monitor rides the timers' set.
+  timer: (tele, r) => hasParkedTimerWatch(tele, r.armedTimerIds),
+  command: (tele, r) => hasParkedTimerWatch(tele, r.armedTimerIds),
+  // A CHILD THREAD still out, or a steered thread still owed its reply (2026-12-03): the card rows each.
+  thread: (tele, r) => parkedOnLiveThread(tele, r.liveChildren),
+}
+const FENCE_PARK_LIMBS = [...new Set(Object.values(FENCE_PARK_LIMB))]
+
+function parkedOnOwnWork(tele: SessionTelemetry | undefined, r: FenceParkRegistries): boolean {
+  return hasDeclaredBackgroundPark(tele, r.nowMs) || hasRegisteredBackgroundPark(tele, r.armedWatches, r.nowMs)
+}
+
+/** Does the thread's park stand on something it named — any limb above, or STEPS FOR THE HUMAN, which
+ *  carry the card's own Done? Each limb with no ```awaiting fence answers for its registrations alone
+ *  (a registration is a wait without a fence). */
+function fenceParkStands(tele: SessionTelemetry | undefined, r: FenceParkRegistries): boolean {
+  return hasHumanSteps(tele) || FENCE_PARK_LIMBS.some((limb) => limb(tele, r))
+}
+
 /** Does the thread DECLARE a wait of any kind — its own background work, a parked PR watcher, a parked
- *  timer, or steps for the human? This is what the resting card states. It is wider than the queue
- *  excusal above by exactly the PR, timer and steps waits, which card but never park. */
+ *  timer, a child thread, or steps for the human? This is what the resting card states. It is wider than
+ *  the queue excusal above by exactly the PR, timer and steps waits, which card but never park. */
 export function hasDeclaredWait(
   tele: SessionTelemetry | undefined,
   nowMs: number,
@@ -734,18 +781,9 @@ export function hasDeclaredWait(
   // This thread's ARMED `thread_watch` rows — the registry a `watch` call writes. Supplied by the caller
   // for the same reason the two sets above are: only it has the storage handle.
   armedWatches: readonly RegisteredWatch[] = [],
+  liveChildren: ReadonlySet<string> = new Set(),
 ): boolean {
-  if (hasHumanSteps(tele)) return true
-  if (hasDeclaredBackgroundPark(tele, nowMs)) return true
-  // A REGISTRATION IS A WAIT WITHOUT A FENCE. It is the same fact the `shells:` line states, made
-  // durable: it outlives the message that created it, so it survives the worker saying something else.
-  if (hasRegisteredBackgroundPark(tele, armedWatches, nowMs)) return true
-  if (hasParkedPrWatch(tele, registeredPrWatches)) return true
-  // A TIMER PARK CARDS LIKE A PR PARK (maintainer 2026-08-24: the resting card "enumerates all of the
-  // pull requests and the background shells … I don't understand why timer isn't represented in the same
-  // way"). Until this limb existed a timer-only park had no resting card at all, so the fence card fell
-  // back to reading its machinery at the human — "a timer   for 2h".
-  if (hasParkedTimerWatch(tele, armedTimerIds)) return true
+  if (fenceParkStands(tele, { nowMs, armedTimerIds, registeredPrWatches, armedWatches, liveChildren })) return true
   // A RUNNING SUB-AGENT NEEDS NO DECLARATION, and this is the line that keeps the change surgical. The
   // complaint was never about sub-agents — it was "the background work that it is theoretically waiting
   // on is just like a dev server that it never tore down" (maintainer 2026-08-14). A dispatched sub-agent
@@ -1655,8 +1693,7 @@ export function deriveAwaitingBackground(
   // DECLARED, not inferred. This card used to appear whenever the thread had anything running, which is
   // how it came to announce a wait on a dev server nobody tore down. It now states what the worker said
   // it is waiting on, and says nothing when the worker said nothing.
-  const threadPark = parkedOnLiveThread(tele, liveChildren)
-  if (runtime !== "turn-idle" || !(threadPark || hasDeclaredWait(tele, nowMs, armedTimerIds, registeredPrWatches, armedWatches))) return false
+  if (runtime !== "turn-idle" || !hasDeclaredWait(tele, nowMs, armedTimerIds, registeredPrWatches, armedWatches, liveChildren)) return false
   // A LIMIT FAULT OUTRANKS EVERY DECLARED WAIT: the provider cut the thread off, so its story is the
   // limit card, never "waiting on background work". Until 2026-08-31 this fell out of the final
   // deriveNeedsYou call for free (a limit pause was a queue EXCUSAL, so it returned false); now that a
@@ -1690,27 +1727,13 @@ export function deriveAwaitingBackground(
   // with the sub-agents and shells, and THIS card carries the one snooze. Without this line the parked
   // thread would show a titleless fence card and no snooze anywhere.
   if (tele?.lastFence?.kind === "done") return false
-  // A DECLARED BACKGROUND PARK IS THE SAME EXCEPTION as the PR one directly above, for the same
-  // reason: its fence has no park action of its own (awaitingParkAction returns null for `watch:`), so
-  // suppressing this card would leave the thread stating its wait nowhere and offering no snooze.
-  if (
-    tele?.lastFence?.kind === "awaiting" &&
-    !hasParkedPrWatch(tele, registeredPrWatches) &&
-    !hasDeclaredBackgroundPark(tele, nowMs) &&
-    // A REGISTERED park is the same exception for the same reason. (A registration with no fence at all
-    // never reaches this branch — it is gated on an awaiting fence being the worker's last word.)
-    !hasRegisteredBackgroundPark(tele, armedWatches, nowMs) &&
-    // A TIMER PARK IS THE SAME EXCEPTION AGAIN (2026-08-24): its fence has no park action either, so
-    // suppressing this card left the wait stated nowhere but the fence's own machinery footer.
-    !hasParkedTimerWatch(tele, armedTimerIds) &&
-    // STEPS FOR THE HUMAN carry the card's own Done, so this card is the one place it can be pressed
-    // from — the queue, the drawer and the full-screen page alike.
-    !hasHumanSteps(tele) &&
-    // A PARK ON A CHILD THREAD (2026-12-03). The card rows each named thread, and without it a parent
-    // resting on two children was listed under Running while its own page said only "Rested" and offered
-    // Done (maintainer: "the action inside doesn't really show anything running").
-    !threadPark
-  ) return false
+  // A FENCED PARK THAT STANDS IS THE SAME EXCEPTION as the PR one directly above, for the same reason:
+  // its fence has no park action of its own (awaitingParkAction returns null for `watch:`), so suppressing
+  // this card would leave the thread stating its wait nowhere and offering no snooze. Which waits stand is
+  // FENCE_PARK_LIMB's, one check per kind, and steps for the human, whose Done this card carries. (A
+  // registration with no fence at all never reaches this branch — it is gated on an awaiting fence being
+  // the worker's last word.)
+  if (tele?.lastFence?.kind === "awaiting" && !fenceParkStands(tele, { nowMs, armedTimerIds, registeredPrWatches, armedWatches, liveChildren })) return false
   // Every OTHER excusal deriveNeedsYou applies still outranks the card (a user wall-clock snooze, a
   // delivered-but-unobserved follow-up); only the queue-owned event-snooze is dropped,
   // and the queue's live-OWN-WORK excusal is opted out of (excuseLiveOwnWork: false). That opt-out is
@@ -3131,6 +3154,8 @@ export function createBoard(
     const children = childrenByParent(rows)
     // …and every thread's steers still waiting on a reply, which the same line may name (awaitedThreads).
     const steers = storage.threadSteersBySlug()
+    // …of which a steer to a thread here that has since been archived or deleted is no wait at all.
+    const answerable = steerAnswerable(rows, new Set([storage.projectId, findByPathCached(project.dir)?.slug ?? storage.projectId]))
     const out: ThreadView[] = []
     for (const row of rows) {
       const cachedPresence = pendingInteractionCache.get(row.slug)
@@ -3184,7 +3209,7 @@ export function createBoard(
         issueBook,
         catalogue,
         faults,
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs, answerable),
         runBook,
       ))
       if (inputs) archivedViews.set(row.slug, { inputs, view })
