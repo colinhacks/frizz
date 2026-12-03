@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ChatMessage } from "../hooks.ts"
-import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, nextTailFollow, TAIL_FOLLOW_PX } from "./virtualTranscript.ts"
+import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, nextReaderScrollDirection, nextTailFollow, TAIL_FOLLOW_DOWN_PX, TAIL_FOLLOW_PX, tailFollowBand } from "./virtualTranscript.ts"
 
 function message(over: Partial<ChatMessage>): ChatMessage {
   return {
@@ -100,7 +100,7 @@ test("a reader who nudged up even a couple of lines is not attached", () => {
 })
 
 test("the attachment band stays a rounding epsilon, not a comfort zone", () => {
-  // Guards the constant itself: anything a reader could deliberately scroll to must be outside it.
+  // Guards the constant itself: anything a reader could deliberately scroll UP to must be outside it.
   assert.ok(TAIL_FOLLOW_PX <= 4, `TAIL_FOLLOW_PX must stay sub-perceptual, got ${TAIL_FOLLOW_PX}`)
 })
 
@@ -137,6 +137,100 @@ test("content shorter than the pane is never scrolled", () => {
     nextTailFollow({ scrollTop: 0, scrollHeight: 400, clientHeight: 700, previousScrollHeight: 200, following: true, readerMoved: false }),
     { following: true, scrollTop: null },
   )
+})
+
+test("a reader who scrolled DOWN and stopped just short of the bottom is attached", () => {
+  // On a phone a thumb lifts wherever it lifts: scrolling down to the latest and stopping a few px short was
+  // handed "Jump to latest", and the next message went in below them (2026-12-03).
+  for (const short of [1, 10, TAIL_FOLLOW_DOWN_PX]) {
+    assert.deepEqual(
+      nextTailFollow(view(2000, short, { following: false, readerMoved: true, lastReaderDirection: "down" })),
+      { following: true, scrollTop: null },
+      `${short}px short on the way down must attach — and never write under the finger`,
+    )
+  }
+  // The next arrival pins them, closing the gap they stopped short by.
+  assert.deepEqual(
+    nextTailFollow(view(2122, 10 + 122, { previousScrollHeight: 2000, following: true, lastReaderDirection: "down" })),
+    { following: true, scrollTop: 1422 },
+  )
+  // Past the band, a down-scroll is reading, not arriving.
+  assert.deepEqual(
+    nextTailFollow(view(2000, TAIL_FOLLOW_DOWN_PX + 1, { following: false, lastReaderDirection: "down" })),
+    { following: false, scrollTop: null },
+  )
+})
+
+test("a reader who scrolled UP keeps the epsilon, however close they still are", () => {
+  // Colin's case: a nudge up to re-read must never be dragged back by what lands next (the 346px drag).
+  for (const nudge of [TAIL_FOLLOW_PX + 1, 10, TAIL_FOLLOW_DOWN_PX]) {
+    assert.deepEqual(
+      nextTailFollow(view(2000, nudge, { readerMoved: true, lastReaderDirection: "up" })),
+      { following: false, scrollTop: null },
+      `${nudge}px up must detach`,
+    )
+    assert.deepEqual(
+      nextTailFollow(view(2122, nudge + 122, { previousScrollHeight: 2000, following: false, lastReaderDirection: "up" })),
+      { following: false, scrollTop: null },
+      `content landing must leave a reader ${nudge}px up where they are`,
+    )
+  }
+  // Inside the rounding epsilon an up-scroll is still the bottom, as it always was.
+  assert.deepEqual(nextTailFollow(view(2000, TAIL_FOLLOW_PX, { lastReaderDirection: "up" })), { following: true, scrollTop: null })
+})
+
+test("growth never grants the down band: only the reader's own scroll earns it", () => {
+  // A detached reader whose last scroll was down, with content landing that leaves them 10px short, stays
+  // detached: a resize may only re-attach at the true bottom.
+  assert.deepEqual(
+    nextTailFollow(view(2122, 10, { previousScrollHeight: 2000, following: false, lastReaderDirection: "down" })),
+    { following: false, scrollTop: null },
+  )
+})
+
+test("the down band attaches only on a pass the reader moved in, and holds whom it attached", () => {
+  // A detached reader whose last scroll went down, left 20px short by a shrink: the still pass after it is
+  // judged by the epsilon, as it always was. Nothing the reader did brought them there.
+  assert.deepEqual(
+    nextTailFollow(view(2000, 20, { following: false, lastReaderDirection: "down", previousScrollTop: 1280 })),
+    { following: false, scrollTop: null },
+  )
+  // A glide still running after its gesture window moves the scroller with no resize: that is the reader.
+  assert.deepEqual(
+    nextTailFollow(view(2000, 10, { following: false, lastReaderDirection: "down", previousScrollTop: 1200 })),
+    { following: true, scrollTop: null },
+  )
+  // And a reader the band attached stays attached on every still pass until something lands.
+  assert.deepEqual(
+    nextTailFollow(view(2000, 10, { following: true, lastReaderDirection: "down", previousScrollTop: 1290 })),
+    { following: true, scrollTop: null },
+  )
+})
+
+test("the three uses read one band, chosen by direction", () => {
+  assert.equal(tailFollowBand(null), TAIL_FOLLOW_PX)
+  assert.equal(tailFollowBand("up"), TAIL_FOLLOW_PX)
+  assert.equal(tailFollowBand("down"), TAIL_FOLLOW_DOWN_PX)
+  // A band wide enough to swallow a deliberate nudge up would bring the 346px drag back; this one is only
+  // ever applied on the way down, but keep it under a single wheel notch all the same.
+  assert.ok(TAIL_FOLLOW_DOWN_PX < 40, `TAIL_FOLLOW_DOWN_PX must stay under a wheel notch, got ${TAIL_FOLLOW_DOWN_PX}`)
+})
+
+test("the reader's direction is read off their own movement, never off the content moving", () => {
+  const still = { previous: null, scrollTop: 1000, previousScrollTop: 1000, scrollHeight: 2000, previousScrollHeight: 2000, clientHeight: 700, previousClientHeight: 700, readerMoved: true } as const
+  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1012 }), "down")
+  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 999, previous: "down" }), "up", "even 1px up is up")
+  // Nothing moved, or only sub-pixel rounding: the last direction carries.
+  assert.equal(nextReaderScrollDirection({ ...still, previous: "down" }), "down")
+  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1000.3, previous: "up" }), "up")
+  // No gesture in flight: whatever moved the scroller was not the reader (a hold, a re-pin) — carry.
+  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1200, readerMoved: false, previous: "up" }), "up")
+  // The content or the pane changed size: a row above correcting from its estimate pushes scrollTop down,
+  // which must not read as the reader scrolling down.
+  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1300, scrollHeight: 2300, previous: "up" }), "up")
+  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1020, clientHeight: 680, previous: "up" }), "up")
+  // Before the first reconciliation there is nothing to compare against.
+  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1200, previousScrollTop: -1 }), null)
 })
 
 test("earlier-page loading fires once at the top until the reader leaves or explicitly rearms", () => {

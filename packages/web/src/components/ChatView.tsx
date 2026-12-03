@@ -148,7 +148,7 @@ import {
 import { fetchEarlierPage } from "../lib/loadEarlier.ts"
 import { TRANSCRIPT_TOP_EVENT } from "../lib/transcriptTop.ts"
 import { isIOSWebKit } from "../lib/iosWebKit.ts"
-import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, nextTailFollow, TAIL_FOLLOW_PX, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
+import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, nextReaderScrollDirection, nextTailFollow, TAIL_FOLLOW_PX, tailFollowBand, type ReaderScrollDirection, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
@@ -1345,6 +1345,13 @@ function VirtualizedThreadTranscript({
   // Tail-follow state, in refs because syncTailFollow and virtualizer callbacks must read CURRENT
   // values, not ones closed over from the render that scheduled them.
   const followingTailRef = useRef(true)
+  // Which way the reader's own last scroll went, which picks how close to the bottom counts as attached
+  // (tailFollowBand: 24px on the way down, the 4px epsilon after a scroll up). Set by syncTailFollow from the
+  // scroller's movement under a gesture, and at once by the wheel, a finger and the scrolling keys; cleared
+  // by every move that is not the reader's own scroll (a new transcript, "Jump to latest", a jump to the top
+  // or to a question), so a band they earned scrolling down never outlives the scroll.
+  const readerDirectionRef = useRef<ReaderScrollDirection>(null)
+  const tailBand = () => tailFollowBand(readerDirectionRef.current)
   // Active conditional-question expand/collapse transitions (RegisteredQuestionCards FollowUpRow).
   // While any is running — and through the trailing ResizeObserver pass right after it settles — the
   // transcript must not scroll or fire scroll events to follow the growth.
@@ -1450,7 +1457,7 @@ function VirtualizedThreadTranscript({
     // its first commit, when its rows are still estimates shorter than the pane. So the first measuring
     // pass walked a thread that had just opened at its top down to its tail (0 to 480 of 484px on a stack,
     // 2026-11-18), a frame before the landing could put it back. No offset is within -1 of the end.
-    scrollEndThreshold: opening || staticGrowthActive() || !followingTailRef.current ? -1 : TAIL_FOLLOW_PX,
+    scrollEndThreshold: opening || staticGrowthActive() || !followingTailRef.current ? -1 : tailBand(),
     // THE SWALLOWED WHEEL NOTCH — why scrolling back through a long thread stutters.
     //
     // A row above the reader that has never been measured mounts at its ESTIMATE and then corrects to
@@ -1499,6 +1506,8 @@ function VirtualizedThreadTranscript({
   }, [virtualizer])
   const tailHeightRef = useRef(-1)
   const tailViewportRef = useRef(-1)
+  // The scrollTop at the last reconciliation, which the reader's direction is read against.
+  const tailScrollTopRef = useRef(-1)
   const readerScrollUntilRef = useRef(0)
   // When the reader last touched the scroller (a wheel, a touch, a key), for the restores that must yield
   // to a gesture made AFTER they began rather than to one still in its 700ms window.
@@ -1793,6 +1802,7 @@ function VirtualizedThreadTranscript({
     initialTranscriptKeyRef.current = transcriptKey
     tailReadyRef.current = false
     readerMovedRef.current = false
+    readerDirectionRef.current = null
     nearTopLoadArmedRef.current = true
     // ONE FRAME CHAIN, ENDED ONLY BY A NEW TRANSCRIPT OR THE UNMOUNT. This effect re-runs whenever the row
     // count moves (the status row, a question's card) and returns at once, because the key is the same. So
@@ -1873,7 +1883,7 @@ function VirtualizedThreadTranscript({
         // "Jump to latest" says where the reader IS, from the first frame: a thread that fits its pane
         // lands on its tail. Until 2026-11-18 a landing called itself off the tail for the whole hold and
         // took that back when it ended, so every such thread opened with the button over it for 900ms.
-        setAtEnd(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= TAIL_FOLLOW_PX)
+        setAtEnd(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= tailBand())
       }
       // Then every frame while the rows around the landing correct from their estimates: nothing above it
       // has ever been measured on a cold open. A touch on the scroller ends the hold at once. And on every
@@ -1897,10 +1907,11 @@ function VirtualizedThreadTranscript({
         // say so, or "Jump to latest" would sit over a reader who is already there until something else
         // happened to re-run the tail reconciliation.
         const scroller = transcriptRef.current
-        if (scroller && !staticGrowthActive() && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= TAIL_FOLLOW_PX) {
+        if (scroller && !staticGrowthActive() && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= tailBand()) {
           followingTailRef.current = true
-          virtualizer.options.scrollEndThreshold = TAIL_FOLLOW_PX
+          virtualizer.options.scrollEndThreshold = tailBand()
           tailHeightRef.current = scroller.scrollHeight
+          tailScrollTopRef.current = scroller.scrollTop
           setAtEnd(true)
         }
       }
@@ -1981,6 +1992,7 @@ function VirtualizedThreadTranscript({
     readerScrollUntilRef.current = 0
     staticGrowthEndedAtRef.current = -Infinity
     followingTailRef.current = true
+    readerDirectionRef.current = null
     virtualizer.options.scrollEndThreshold = openingRef.current ? -1 : TAIL_FOLLOW_PX
     setAtEnd(true)
   }, [releaseClaim, virtualizer])
@@ -2135,10 +2147,16 @@ function VirtualizedThreadTranscript({
     // growth would race it. Let the hold land, then resume — and do NOT refresh the reader anchor from a
     // position it is still correcting.
     const claim = claimRef.current
-    if (claim?.tail === "aside") return
+    // Where a hold moves the scroller is the hold's doing, never the reader's direction: the pass after it
+    // reads the reader's movement from where the hold left them.
+    if (claim?.tail === "aside") {
+      tailScrollTopRef.current = scroller.scrollTop
+      return
+    }
     // The phone header's jump keeps them at the top, for the reason the tail's does below.
     if (claim?.tail === "top") {
       if (scroller.scrollTop > 0) virtualizer.scrollToOffset(0, { behavior: "instant" })
+      tailScrollTopRef.current = scroller.scrollTop
       return
     }
     // One taking the reader to the tail keeps them there. A scroller "Jump to latest" holds is not the
@@ -2155,12 +2173,28 @@ function VirtualizedThreadTranscript({
       virtualizer.options.scrollEndThreshold = -1
       tailHeightRef.current = scroller.scrollHeight
       tailViewportRef.current = scroller.clientHeight
+      tailScrollTopRef.current = scroller.scrollTop
+      // The epsilon, not the reader's band: this pass has detached them, and the next one judges a reader who
+      // has not scrolled by the epsilon too (nextTailFollow), so the button does not flicker off and on.
       const atTail = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= TAIL_FOLLOW_PX
       setAtEnd((current) => current === atTail ? current : atTail)
       readerAnchorRef.current = captureReaderAnchor() ?? readerAnchorRef.current
       return
     }
     const fitPaneBefore = tailHeightRef.current >= 0 && tailHeightRef.current <= scroller.clientHeight && scroller.scrollTop <= TAIL_FOLLOW_PX
+    const readerMoved = performance.now() < readerScrollUntilRef.current
+    // Which way the reader went since the last pass, before the band is chosen from it: the pass a scroll
+    // event runs is the one that has to judge that scroll by its own direction.
+    readerDirectionRef.current = nextReaderScrollDirection({
+      previous: readerDirectionRef.current,
+      scrollTop: scroller.scrollTop,
+      previousScrollTop: tailScrollTopRef.current,
+      scrollHeight: scroller.scrollHeight,
+      previousScrollHeight: tailHeightRef.current,
+      clientHeight: scroller.clientHeight,
+      previousClientHeight: tailViewportRef.current,
+      readerMoved,
+    })
     const next = nextTailFollow({
       scrollTop: scroller.scrollTop,
       scrollHeight: scroller.scrollHeight,
@@ -2168,13 +2202,16 @@ function VirtualizedThreadTranscript({
       previousScrollHeight: tailHeightRef.current,
       previousClientHeight: tailViewportRef.current,
       following: followingTailRef.current || fitPaneBefore,
-      readerMoved: performance.now() < readerScrollUntilRef.current,
+      readerMoved,
+      lastReaderDirection: readerDirectionRef.current,
+      previousScrollTop: tailScrollTopRef.current,
     })
     followingTailRef.current = next.following
-    virtualizer.options.scrollEndThreshold = openingRef.current || !next.following ? -1 : TAIL_FOLLOW_PX
+    virtualizer.options.scrollEndThreshold = openingRef.current || !next.following ? -1 : tailBand()
     if (next.scrollTop !== null) scroller.scrollTop = next.scrollTop
     tailHeightRef.current = scroller.scrollHeight
     tailViewportRef.current = scroller.clientHeight
+    tailScrollTopRef.current = scroller.scrollTop
     // "Jump to latest" is exactly the negation of attachment, so the affordance can never disagree
     // with the behavior — and it no longer flickers for one frame while a message lands.
     setAtEnd((current) => current === next.following ? current : next.following)
@@ -2411,17 +2448,33 @@ function VirtualizedThreadTranscript({
       readerScrollUntilRef.current = readerInputAtRef.current + READER_GESTURE_MS
       requestAnimationFrame(inspect)
     }
+    // The reader's direction, from the input itself as well as from the movement syncTailFollow reads: a
+    // notch, a drag or a key that lands in the same frame as content growing moves a scroller whose height
+    // changed, and that movement is not read (nextReaderScrollDirection).
+    let lastTouchY: number | null = null
     const markKeyboardIntent = (event: KeyboardEvent) => {
-      if (!["ArrowUp", "PageUp", "Home", " "].includes(event.key) || onTranscriptControl(event)) return
+      if (onTranscriptControl(event)) return
+      const up = ["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.key === " " && event.shiftKey)
+      const down = ["ArrowDown", "PageDown", "End"].includes(event.key) || (event.key === " " && !event.shiftKey)
+      if (up || down) readerDirectionRef.current = up ? "up" : "down"
+      if (!["ArrowUp", "PageUp", "Home", " "].includes(event.key)) return
       if (scroller.scrollTop <= 480) nearTopLoadArmedRef.current = true
       markReaderIntent()
     }
     const markWheelIntent = (event: WheelEvent) => {
+      if (event.deltaY !== 0) readerDirectionRef.current = event.deltaY > 0 ? "down" : "up"
       if (event.deltaY < 0 && scroller.scrollTop <= 480) nearTopLoadArmedRef.current = true
       markReaderIntent()
     }
     const markTouchIntent = (event: TouchEvent) => {
       if (event.type === "touchstart" && onTranscriptControl(event)) return
+      // `touches` is absent on a TouchEvent built by hand (a test's, a polyfill's): read it as no finger.
+      const y = event.touches?.[0]?.clientY ?? null
+      // A finger moving UP the screen scrolls the transcript DOWN.
+      if (event.type === "touchmove" && y !== null && lastTouchY !== null && Math.abs(y - lastTouchY) >= 1) {
+        readerDirectionRef.current = y < lastTouchY ? "down" : "up"
+      }
+      lastTouchY = y
       if (scroller.scrollTop <= 480) nearTopLoadArmedRef.current = true
       touchInputAtRef.current = performance.now()
       markReaderIntent()
@@ -2463,6 +2516,7 @@ function VirtualizedThreadTranscript({
     readerInputAtRef.current = performance.now()
     readerAnchorRef.current = null
     nearTopLoadArmedRef.current = false
+    readerDirectionRef.current = null
     followingTailRef.current = scroller.scrollHeight - scroller.clientHeight <= TAIL_FOLLOW_PX
     setAtEnd(followingTailRef.current)
     holdAgainstMomentum(scroller, "top", syncTailFollow)
@@ -2518,6 +2572,7 @@ function VirtualizedThreadTranscript({
 
     readerMovedRef.current = true
     followingTailRef.current = false
+    readerDirectionRef.current = null
     virtualizer.options.scrollEndThreshold = -1
     const startedAt = performance.now()
     readerInputAtRef.current = startedAt
