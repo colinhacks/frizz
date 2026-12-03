@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, activeBandThreadAt, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, BoardDiffer, activeBandThreadAt, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -2361,6 +2361,16 @@ function sessionThreadView(
   // carded as a stall and then silently become an ordinary bare rest — same lost work, no longer
   // mentioned. See hasUnretiredOwnAgents.
   const crashed = runtime === "exited" && (tele?.turn === "in-flight" || hasLiveBackgroundWork(tele) || headlessLostWork)
+  // Not on an archived thread, which owes nobody anything and whose transcript keeps the record. That is
+  // also what keeps ticks out of the archived-view memo's inputs. A worker's sign-off closes the list
+  // while it stands, and retires what it found owed for good: a fenced done in the fold, a registered one
+  // here, off its row whether or not it still stands (the human typing again does not re-owe a step the
+  // worker gave up on when it signed off).
+  const humanTodos = archived ? [] : humanTodoView(tele?.humanSteps, registries.humanTodos.get(row.slug), {
+    finished: tele?.lastFence?.kind === "done",
+    retiredAt: registries.done.get(row.slug)?.doneAt,
+    onTheirWay: ticksOnTheirWay(row.delivery_ledger),
+  })
   const plainReport = derivePlainReport({
     needsYou,
     runtime,
@@ -2372,7 +2382,8 @@ function sessionThreadView(
     // is the park: the thread queues for what the human must DO, never as a report they only had to read.
     // Read off the last fence alone, a pinned thread holding its steps behind a `status: watching` re-park
     // came out a plain report, and the board and the Console drop those for a pinned row (2026-11-11).
-    humanSteps: hasHumanSteps(tele) || queuedBy.heldHandoff === true,
+    // The shared predicate needsAction reads, over the fields this view carries, so the two cannot drift.
+    humanSteps: restsOnOwedSteps({ lastFence: tele?.lastFence, heldHandoff: queuedBy.heldHandoff, humanTodos }),
     crashed,
     limitPause: Boolean(limitPause),
     providerError: Boolean(tele?.providerError && !tele.providerError.retrying),
@@ -2387,16 +2398,6 @@ function sessionThreadView(
   const permissionMode = resolveSessionPermission(row, tele)
   const permissionPending = resolvePendingPermission(row)
   const title = resolveSessionTitle(row, tele)
-  // Not on an archived thread, which owes nobody anything and whose transcript keeps the record. That is
-  // also what keeps ticks out of the archived-view memo's inputs. A worker's sign-off closes the list
-  // while it stands, and retires what it found owed for good: a fenced done in the fold, a registered one
-  // here, off its row whether or not it still stands (the human typing again does not re-owe a step the
-  // worker gave up on when it signed off).
-  const humanTodos = archived ? [] : humanTodoView(tele?.humanSteps, registries.humanTodos.get(row.slug), {
-    finished: tele?.lastFence?.kind === "done",
-    retiredAt: registries.done.get(row.slug)?.doneAt,
-    onTheirWay: ticksOnTheirWay(row.delivery_ledger),
-  })
   return {
     id: row.slug,
     ...title,
