@@ -5119,7 +5119,19 @@ export function hasLiveOps(t: ThreadView): boolean {
   if (watchingRest(t)) return false
   if (hasLiveSubAgents(t)) return true
   if (t.waitStatus === "working" && t.runtime === "turn-idle") return true
-  return t.awaitingBackground === true && !parkedOnArmedTimerAlone(t)
+  return t.awaitingBackground === true && !parkedOnArmedTimerAlone(t) && !parkedOnHumanStepsAlone(t)
+}
+
+// STEPS THE HUMAN OWES ARE NOT LIVE WORK EITHER. The server sets `awaitingBackground` for a rest on
+// `steps:` (board.ts hasDeclaredWait → hasHumanSteps) so the resting card can draw the to-do list, and
+// read as live ops that flag kept the operator's own snooze from parking the row: deriveNeedsYou dequeued
+// it while the client still drew it in the Queue. Since 2026-12-02 such a rest is an ask (needsAction),
+// so the same gap would also have counted a snoozed one among the asks. Only when nothing else is out:
+// a running shell, an armed watch or a live sub-agent alongside the steps is still live work.
+export function parkedOnHumanStepsAlone(t: ThreadView): boolean {
+  if (t.awaitingBackground !== true || !restsOnOwedSteps(t)) return false
+  if (hasLiveSubAgents(t) || (t.bgShells ?? []).some((s) => s.state === "running")) return false
+  return !(t.watches ?? []).some((w) => w.state === "armed")
 }
 
 /** At rest on a wait its worker called `watching`, which the server honoured — so the thread is
@@ -5426,6 +5438,41 @@ export function hasStandingQuestion(t: { readonly questions?: readonly { readonl
   return (t.questions ?? []).some((q) => q.standing !== false)
 }
 
+/**
+ * Whether the thread's to-do list still owes the worker a report: a step not yet ticked, or a tick (or
+ * untick) staged but not yet sent. `humanTodos` is the thread's whole list, folded across every `steps:`
+ * rest and the ticks the human sent (server human-todos.ts foldHumanSteps, humanTodoView), so a step stays
+ * listed through later rests until a `done` fence, an empty `steps:` or a newer list leaves it out. An
+ * archived thread carries none. A staged tick is still owed: the boxes are ticked on this screen, but
+ * nothing has told the worker, so the thread still waits on the human to send them (web
+ * lib/awaitingPresentation carriesOwedSteps reads the list the same way).
+ *
+ * NOT web lib/stepsAnswer.ts `owesSteps`, which answers what the phone bar's Done may offer and reads the
+ * last fence's steps too. This one is the list alone; whether owed steps are what the thread is WAITING
+ * on at this rest is `restsOnOwedSteps`.
+ */
+export function owesHumanSteps(t: { readonly humanTodos?: readonly { readonly done: boolean; readonly staged?: boolean }[] }): boolean {
+  return (t.humanTodos ?? []).some((todo) => !todo.done || todo.staged === true)
+}
+
+/**
+ * Whether this rest is waiting on steps the human still owes, by the server's own queue reason: the
+ * last fence lists `steps:` (board.ts hasHumanSteps), or a steps handoff still stands under a later quiet
+ * park (`heldHandoff`, board.ts handoffStands). Owed steps alone are not enough: a human who did the act
+ * and answered in words, without ticking the box, ends the handoff while the step stays listed, and
+ * every later rest would have counted as an ask the server no longer queues for (Pullfrog on
+ * colinhacks/frizz#174).
+ *
+ * ONE READING FOR BOTH SIDES. The server's own ask classification (board.ts derivePlainReport's
+ * `humanSteps`) calls this over the same three fields it puts on the view, so the queue's "this is an
+ * ask, not a report" and the board's `needsAction` cannot disagree about steps again: they did until
+ * 2026-12-02, when the server queued a steps rest as an ask and this predicate's caller left it out.
+ */
+export function restsOnOwedSteps(t: Pick<ThreadView, "lastFence" | "heldHandoff" | "humanTodos">): boolean {
+  if (!owesHumanSteps(t)) return false
+  return (t.lastFence?.kind === "awaiting" && awaitingSteps(t.lastFence.hints).length > 0) || t.heldHandoff === true
+}
+
 // Moved here from web/src/groups.ts (which re-exports it) on 2026-09-30 so the SERVER can count a
 // project's asks for the phone's projects list with the rule the phone board's tab badges use.
 // A thread "needs action" when it is genuinely waiting on the human — and ONLY once the agent has
@@ -5474,6 +5521,12 @@ export function needsAction(t: ThreadView): boolean {
   // STANDING ones only (hasStandingQuestion): a question the worker has rested past since is still
   // open, but it is not what queues the thread, so it is not what makes the row an ask.
   if (hasStandingQuestion(t) && t.runtime !== "running" && t.runtime !== "spawning") return true
+  // STEPS THE HUMAN OWES (an `awaiting` fence's `steps:`, kept on the thread's to-do list as `humanTodos`)
+  // are as much an ask as a question: the thread cannot move until the human performs them, and the server
+  // already queues it for them (deriveNeedsYou). Until 2026-12-02 this predicate left them out, so a
+  // sign-in only the human could approve wore the bare-rest mark and no "need you" badge counted it.
+  // Same rest-gate as the questions above.
+  if (restsOnOwedSteps(t) && t.runtime !== "running" && t.runtime !== "spawning") return true
   // CRASH / STALL net (replaces the old `unread`-gated clause — `unread` no longer drives anything).
   // A thread whose status still claims WORK IN FLIGHT (active or planning) but whose backing agent
   // PROCESS is gone — `exited` (session row present, worker process dead) or `none` (registry lost the row)
@@ -8623,9 +8676,9 @@ export type ProjectCard = z.infer<typeof ProjectCard>
  * The rail's badge draws `queued` alone; `running` is named in the square's tooltip and on the phone's
  * projects list. A project absent from the map has no board open on this server — no badge, not a zero.
  *
- * `asks` is the phone's number, not the rail's: the threads waiting on a human ANSWER (`boardAskThread`,
- * the rule the phone's Pinned and Projects tab badges count with), a subset of `queued` that leaves out
- * rested handoffs. The phone's projects list draws it in the accent; the desktop rail does not read it.
+ * `asks` is the phone's number: the threads waiting on a human answer or act (`boardAskThread`, the rule
+ * the phone's Pinned and Projects tab badges count with), a subset of `queued` that leaves out rested
+ * handoffs. The phone's projects list draws it in the accent; the desktop rail names it in the tooltip.
  */
 export const ProjectRailCounts = z.object({
   queued: z.number().int().nonnegative(),

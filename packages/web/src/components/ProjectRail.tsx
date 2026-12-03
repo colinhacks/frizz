@@ -316,25 +316,34 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
 
 const SQUARE = 40
 
+/** The words for a count of asks, wherever one is read or heard: the rail's tooltip, a phone Projects
+ *  row's badge, and the Pinned and Projects tab badges. */
+export function asksLabel(asks: number): string {
+  return `${asks} ${asks === 1 ? "needs" : "need"} you`
+}
+
 /**
- * The tail of a square's tooltip: `1 running, 2 in the queue`. The two words are the sidebar's own band
- * headings (RUNNING, QUEUE), so the rail names what it counts the way the rows it counts are labelled.
- * The badge draws the queue alone (see RailLink), so this is where the rail still says that a project
- * has work in flight.
+ * The tail of a square's tooltip: `1 running, 5 in the queue (2 need you)`. "Running" and "queue" are the
+ * sidebar's own band headings (RUNNING, QUEUE), so the rail names what it counts the way the rows it
+ * counts are labeled. The badge draws the queue alone (see RailLink), so this is where the rail says that
+ * a project has work in flight, and how much of its queue asks something (shared boardAskThread). The asks
+ * are a subset of the queue, so they are nested in its clause: beside it, `2 need you, 5 in the queue`
+ * read as seven threads.
  */
-export function railCountsLabel(queued: number, running: number): string {
+export function railCountsLabel(queued: number, running: number, asks = 0): string {
   const parts: string[] = []
   if (running) parts.push(`${running} running`)
-  if (queued) parts.push(`${queued} in the queue`)
+  if (queued) parts.push(asks ? `${queued} in the queue (${asksLabel(asks)})` : `${queued} in the queue`)
+  else if (asks) parts.push(asksLabel(asks))
   return parts.join(", ")
 }
 
 /**
- * A project square's tooltip, `zod — 1 running, 2 in the queue`: the rail's, and the home screen's tile
+ * A project square's tooltip, `zod — 1 running, 2 in the queue (1 needs you)`: the rail's, and the home screen's tile
  * (ProjectGrid), so the two say a project's state in one sentence.
  */
-export function projectSquareLabel(project: ProjectCard, queued: number, running: number): string {
-  const inPlay = railCountsLabel(queued, running)
+export function projectSquareLabel(project: ProjectCard, queued: number, running: number, asks = 0): string {
+  const inPlay = railCountsLabel(queued, running, asks)
   return project.stale ? `${project.name} — directory is missing` : inPlay ? `${project.name} — ${inPlay}` : project.name
 }
 
@@ -376,11 +385,13 @@ function RailAllProjects({ projects, counts, current }: {
 }) {
   let queued = 0
   let running = 0
+  let asks = 0
   for (const c of Object.values(counts)) {
     queued += c.queued
     running += c.running
+    asks += c.asks
   }
-  const split = railCountsLabel(queued, running)
+  const split = railCountsLabel(queued, running, asks)
   return (
     <Tooltip side="right" label={split ? `${CONSOLE_LABEL} — ${split}` : CONSOLE_LABEL}>
       <Link
@@ -461,7 +472,7 @@ export function RailLink({
     <Tooltip
       side="right"
       disabled={drag !== null}
-      label={projectSquareLabel(project, queued, counts?.running ?? 0)}
+      label={projectSquareLabel(project, queued, counts?.running ?? 0, counts?.asks ?? 0)}
       shortcut={hint}
     >
       <Link
@@ -519,7 +530,10 @@ export function RailLink({
           // else. From 2026-09-24 the number was the queue PLUS the threads in flight, with a spinner
           // lapping the badge while any were (issue #41); the maintainer took both back out on
           // 2026-10-11 ("showing just the number of threads in the queue is probably more useful for
-          // what the average person needs"). Work in flight is named in the square's tooltip instead.
+          // what the average person needs"). Work in flight is named in the square's tooltip instead, and
+          // so is how much of the queue asks something. Badging the asks alone was tried and declined on
+          // 2026-12-02 (colinhacks/frizz#174): finished handoffs are queue too, and the badge is what sends
+          // the human to read and mark them done.
           //
           // THE PLACEMENT is Discord's: on the square's bottom-right corner, overlapping it, with a cut-out
           // border in the rail's own colour so it reads as sitting ON the square rather than beside it.

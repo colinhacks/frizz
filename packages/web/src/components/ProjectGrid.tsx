@@ -160,7 +160,7 @@ function ProjectTile({
           assistive tech: the name is the tile's one link, and the badge says its count in words. */}
       {/* Shut while any tile is held: the pointer is inside the tile it is moving, and a delay-0 tooltip
           would open on the grab and ride along with it (the rail's reason, Tooltip.tsx `disabled`). */}
-      <Tooltip side="top" label={projectSquareLabel(project, queued, running)} disabled={drag !== null}>
+      <Tooltip side="top" label={projectSquareLabel(project, queued, running, counts?.asks ?? 0)} disabled={drag !== null}>
         <Link
           to={projectHref(project.slug)}
           tabIndex={-1}
@@ -318,13 +318,15 @@ const FOLDER_GAP = 6
 function AllProjectsTile({ projects, counts }: { projects: readonly ProjectCard[]; counts: Record<string, ProjectRailCounts> | undefined }) {
   let queued = 0
   let running = 0
+  let asks = 0
   for (const c of Object.values(counts ?? {})) {
     queued += c.queued
     running += c.running
+    asks += c.asks
   }
   const inPlay = (p: ProjectCard) => (counts?.[p.id]?.queued ?? 0) + (counts?.[p.id]?.running ?? 0)
   const shown = projects.filter((p) => !p.stale).sort((a, b) => inPlay(b) - inPlay(a)).slice(0, FOLDER_PROJECTS)
-  const split = railCountsLabel(queued, running)
+  const split = railCountsLabel(queued, running, asks)
   return (
     <Tooltip side="top" label={split ? `${CONSOLE_LABEL} — ${split}` : CONSOLE_LABEL}>
       <Link
