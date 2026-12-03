@@ -190,15 +190,23 @@ test("the greyed control's popover says an update was undone, and which, once th
 
 // The launcher is the one part of Frizz the Update button cannot replace, and nothing told a running
 // board that a newer one existed. The popover says how to get it, under whatever else it says.
-test("the popover says a newer launcher exists, and how to get it, in every state", () => {
-  const sentence = /The npx frizz command has a newer version, 0\.13\.2\. Stop Frizz and run npx frizz again to get it\./
+test("the popover shows a newer launcher, with both of its versions, in every state", () => {
   for (const state of [{ update: true, version: "0.5.0", updateVersion: "0.5.1" }, { update: false, current: true, version: "0.5.0" }, { update: false, current: true, version: "0.5.0", rejected: "0.5.1" }]) {
-    const html = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherUpdate: "0.13.2" }))
-    assert.match(html, sentence)
-    assert.equal((html.match(/<p /g) ?? []).length, 2, "its own paragraph, under the state's sentence")
+    const html = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherVersion: "0.13.1", launcherUpdate: "0.13.2" }))
+    // Both of its versions, as one pair: the launcher's numbers are not the server's, and a bare "0.13.2"
+    // under the server's "0.5.0 → 0.5.1" read as a second, unexplained Frizz version.
+    assert.match(html, /data-launcher-versions[^>]*>0\.13\.1 → 0\.13\.2</)
+    // A status that names no running launcher still names the newer one.
+    const unnamed = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherUpdate: "0.13.2" }))
+    assert.match(unnamed, /data-launcher-versions[^>]*>0\.13\.2 available</)
+    // A global install is not replaced by `npx frizz`: the `frizz` typed next would still be the old one,
+    // so it is told to reinstall, and the npx route is not offered.
+    const global = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherVersion: "0.13.1", launcherUpdate: "0.13.2", launcherGlobalInstall: true }))
+    assert.match(global, />npm i -g frizz@latest</)
+    assert.doesNotMatch(global, /run npx/)
+    assert.match(html, /run <span[^>]*>npx frizz</)
     const without = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state }))
-    assert.doesNotMatch(without, /npx frizz/)
-    assert.equal((without.match(/<p /g) ?? []).length, 1)
+    assert.doesNotMatch(without, /data-launcher-update/)
   }
 })
 

@@ -195,6 +195,11 @@ export interface RestartSupervisorProxyOptions {
    */
   launcherUpdate?: () => string | undefined
   /**
+   * The launcher runs from a global install (`npm i -g frizz`), where `npx frizz` does not replace the
+   * bin the operator types, so the page tells them to reinstall it instead. Sent only when true.
+   */
+  launcherGlobalInstall?: boolean
+  /**
    * Look for a newer version NOW: ask the registry (or read the checkout) instead of waiting for the
    * launcher's own schedule, which is half-hourly on the registry. Resolves once the cached answers that
    * `updateAvailable` and `updateVersion` read are refreshed. Must coalesce repeat requests itself. A
@@ -674,7 +679,7 @@ export class RestartSupervisorProxy {
     await Promise.all(closed)
   }
 
-  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean } {
+  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; launcherGlobalInstall?: boolean; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean } {
     const delegated = this.options.status?.()
     const updateVersion = this.options.updateVersion?.()
     const rejectedUpdate = this.options.rejectedUpdate?.()
@@ -716,6 +721,7 @@ export class RestartSupervisorProxy {
       // Sent only once it has happened, so every other launcher's payload stays as it was.
       ...(rejectedUpdate ? { rejectedUpdate } : {}),
       ...(launcherUpdate ? { launcherUpdate } : {}),
+      ...(this.options.launcherGlobalInstall ? { launcherGlobalInstall: true } : {}),
       // Both sent only by a launcher that can look on request, so an older payload is unchanged.
       ...(this.options.checkForUpdate ? { checkUpdate: true } : {}),
       ...(updateCheckedAt ? { updateCheckedAt } : {}),

@@ -25,6 +25,7 @@ import { SUPERVISOR_STATUS_KEY, useSupervisorStatus } from "../api/supervisorSta
 import { showToast, store } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { changelogQueryKey, pendingSummaries } from "../lib/changelog.ts"
+import { PACKAGE_LABEL } from "../lib/changelogNav.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
@@ -94,8 +95,20 @@ export const UPDATE_UNDONE = "Update undone"
 // the Update button cannot reach it: that process holds the port, the terminal and the remote address,
 // and only starting it again replaces it. So the popover says how, under whatever else it says. Not
 // on the phone's row: a phone cannot stop the terminal Frizz runs in.
-const launcherCopy = (latest: string) =>
-  `The npx frizz command has a newer version, ${latest}. Stop Frizz and run npx frizz again to get it.`
+//
+// It is its own section, labelled with the name the Changelog gives the package and both of its versions,
+// because its numbers are a different series from the server's: a popover reading "0.15.68 → 0.15.70"
+// under its heading and then "a newer version, 0.13.28" in a sentence left an operator unable to tell
+// which number was which (colinhacks/frizz#203, 2026-12-02).
+//
+// A global install (FrizzSupervisorStatus.launcherGlobalInstall) gets its own sentence: there `npx frizz`
+// would run the new launcher once, and the `frizz` the operator types next would still be the old one.
+// A source checkout never names a launcher update, so it never shows this section. Each command is held
+// on one line (a browser breaks `npm i -g` after its hyphen), and the wrap leaves no word on its own.
+const launcherCopy = (global: boolean) =>
+  global
+    ? <>Can't be updated from here. Stop Frizz, run <span className="whitespace-nowrap">npm i -g frizz@latest</span>, then start it again.</>
+    : <>Can't be updated from here. Stop Frizz and run <span className="whitespace-nowrap">npx frizz</span> again.</>
 // While an update downloads ahead of its restart (FrizzSupervisorStatus.progress, kind "prepare").
 export const PREPARING_COPY = "Frizz keeps running while the update gets ready. The restart afterwards takes a few seconds."
 const undoneCopy = (rejected: string, version: string | undefined) =>
@@ -223,7 +236,9 @@ export function UpdateRestartPopover({
   version,
   updateVersion,
   rejected,
+  launcherVersion,
   launcherUpdate,
+  launcherGlobalInstall = false,
   preparing,
   side = "below",
   check,
@@ -239,8 +254,12 @@ export function UpdateRestartPopover({
   updateVersion?: string
   /** A version the launcher installed and went back from. Read only while nothing is offered. */
   rejected?: string
+  /** The running launcher's version, shown beside `launcherUpdate` so the two read as one pair. */
+  launcherVersion?: string
   /** A newer version of the launcher itself, which only starting Frizz again installs. */
   launcherUpdate?: string
+  /** The launcher is a global install, which `npx frizz` does not replace: the section says to reinstall it. */
+  launcherGlobalInstall?: boolean
   /** The update is downloading ahead of its restart: the launcher's checklist instead of the verb. */
   preparing?: BootView
   /** Which way the panel hangs off the button, and so which way its arrow points. */
@@ -304,12 +323,20 @@ export function UpdateRestartPopover({
       </div>
       <p className="relative mt-2.5 text-[12px] leading-relaxed text-muted">{undone ? undoneCopy(undone, version) : current ? currentCopy : update ? (newer ? newerVersionCopy : updateCopy) : restartCopy}</p>
       {newer && news.length > 0 ? <UpdateNews news={news} /> : null}
-      {launcherUpdate && <p data-launcher-update className="relative mt-2 text-[12px] leading-relaxed text-muted">{launcherCopy(launcherUpdate)}</p>}
       {current && check ? (
         <p data-update-check className={`relative mt-2 text-[12px] leading-relaxed ${check.error && !check.checking ? "text-danger" : "text-muted"}`}>
           {check.checking ? "Checking for updates…" : check.error ?? `${check.checked ? `Checked ${check.checked}. ` : ""}Click to check again.`}
         </p>
       ) : null}
+      {launcherUpdate && (
+        <div data-launcher-update className="relative mt-2.5 border-t border-border/60 pt-2.5">
+          <p className="flex items-baseline gap-1.5">
+            <span className="text-[12px] font-semibold text-fg">{PACKAGE_LABEL.shell}</span>
+            <span data-launcher-versions className="font-mono text-[11px] text-muted">{launcherVersion ? `${launcherVersion} → ${launcherUpdate}` : `${launcherUpdate} available`}</span>
+          </p>
+          <p className="mt-1 text-pretty text-[12px] leading-relaxed text-muted">{launcherCopy(launcherGlobalInstall)}</p>
+        </div>
+      )}
     </div>
   )
 }
@@ -746,8 +773,10 @@ export function useUpdateRestart() {
     updateVersion: versions.updateVersion,
     /** A version the launcher went back from, while it is still the newest one there is. */
     rejected: status?.rejectedUpdate,
-    /** A newer launcher version than the one running, when npm has one. */
+    /** The running launcher's version, and a newer one when npm has it. */
+    launcherVersion: status?.launcherVersion,
     launcherUpdate: status?.launcherUpdate,
+    launcherGlobalInstall: status?.launcherGlobalInstall === true,
     /** The update downloading ahead of its restart, as the launcher reports it. */
     preparing,
     /** A click here updates without raising the overlay: the launcher reports the download first. */
@@ -947,7 +976,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
         </AnchoredPanel>
       ) : open ? (
         <AnchoredPanel side={side}>
-          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherUpdate={control.launcherUpdate} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} news={news} />
+          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherVersion={control.launcherVersion} launcherUpdate={control.launcherUpdate} launcherGlobalInstall={control.launcherGlobalInstall} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} news={news} />
         </AnchoredPanel>
       ) : null}
     </div>
