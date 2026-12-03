@@ -1190,10 +1190,11 @@ function VirtualizedThreadTranscript({
   }, [messages, running, fenceQuestions])
   // The messages that put a picture in front of the human, which no fold hides (lib/messagePictures).
   const pictures = useMemo(() => new Set(messages.flatMap((m, i) => (showsPicture(m) ? [i] : []))), [messages])
-  // The steer and sign-off the thread is at, and the board's last activity on it: what the reader's
-  // remembered place belongs to.
+  // The steer and sign-off the thread is at, and the board's last activity on it and last message from the
+  // human: what the reader's remembered place belongs to.
   const activityAt = thread?.lastActivityAt
-  const epoch = useMemo(() => transcriptLandingEpoch(messages, activityAt), [messages, activityAt])
+  const humanAt = thread?.lastHumanAt
+  const epoch = useMemo(() => transcriptLandingEpoch(messages, activityAt, humanAt), [messages, activityAt, humanAt])
   const epochRef = useRef(epoch)
   useLayoutEffect(() => { epochRef.current = epoch }, [epoch])
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(() => rememberedTranscriptOpenFolds(slug, epoch))

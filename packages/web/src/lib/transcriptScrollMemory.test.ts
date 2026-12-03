@@ -43,18 +43,44 @@ test("a reader parked mid-thread returns to the same row and viewport offset acr
   assert.deepEqual(resolveRememberedTranscriptScroll("t", epoch, ROWS), place)
 })
 
-test("a thread that moved while the reader was away opens on its landing, whatever its cached transcript says", () => {
+test("a mid-thread place in a thread that moved while the reader was away opens on its landing, whatever its cached transcript says", () => {
   clearRememberedTranscriptScroll()
   const before = [human("u1"), work("a1"), signOff("s1")]
-  rememberTranscriptScroll("t", { epoch: transcriptLandingEpoch(before, AT), followingTail: true, anchor: null, openFolds: new Set(["fold:a1"]) })
+  const anchor = { rowKey: "a1", viewportTop: 18 }
+  rememberTranscriptScroll("t", { epoch: transcriptLandingEpoch(before, AT, AT), followingTail: false, anchor, openFolds: new Set(["fold:a1"]) })
 
   // The revisit paints the transcript the tab cached when it left, and the board says the thread has moved.
-  const stale = transcriptLandingEpoch(before, LATER)
+  const stale = transcriptLandingEpoch(before, LATER, AT)
   assert.equal(resolveRememberedTranscriptScroll("t", stale, ROWS), null)
   assert.equal(rememberedTranscriptOpenFolds("t", stale).size, 0)
   // A new sign-off, and a new steer, once the transcript has them.
-  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch([...before, wake("w1"), signOff("s2")], LATER), ROWS), null)
-  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch([...before, human("u2"), work("a5")], LATER), ROWS), null)
+  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch([...before, wake("w1"), signOff("s2")], LATER, AT), ROWS), null)
+  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch([...before, human("u2"), work("a5")], LATER, LATER), ROWS), null)
+})
+
+test("a reader who left on the tail comes back to it after wakes and sign-offs, with their folds", () => {
+  clearRememberedTranscriptScroll()
+  const before = [human("u1"), work("a1"), signOff("s1")]
+  rememberTranscriptScroll("t", { epoch: transcriptLandingEpoch(before, AT, AT), followingTail: true, anchor: null, openFolds: new Set(["fold:a1"]) })
+
+  // The cached transcript, with the board already past it.
+  const stale = transcriptLandingEpoch(before, LATER, AT)
+  assert.deepEqual(resolveRememberedTranscriptScroll("t", stale, ROWS), { kind: "tail" })
+  assert.deepEqual([...rememberedTranscriptOpenFolds("t", stale)], ["fold:a1"])
+  // A child thread's handoff woke it, and it signed off again.
+  const woke = transcriptLandingEpoch([...before, wake("w1"), work("a2"), signOff("s2")], LATER, AT)
+  assert.deepEqual(resolveRememberedTranscriptScroll("t", woke, ROWS), { kind: "tail" })
+})
+
+test("a reader who left on the tail opens on the landing once the human has written since", () => {
+  clearRememberedTranscriptScroll()
+  const before = [human("u1"), work("a1"), signOff("s1")]
+  rememberTranscriptScroll("t", { epoch: transcriptLandingEpoch(before, AT, AT), followingTail: true, anchor: null, openFolds: NONE })
+
+  // From another tab or device: the board knows before the cached transcript does.
+  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(before, LATER, LATER), ROWS), null)
+  // And the transcript shows the new message.
+  assert.equal(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch([...before, human("u2"), work("a5")], LATER, LATER), ROWS), null)
 })
 
 test("a place the reader moved to after the thread moved under them belongs to the thread as it is now", () => {

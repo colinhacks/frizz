@@ -4794,6 +4794,10 @@ export const ThreadView = z.object({
   // ISO8601 of the newest REAL user interaction (answer/steer/dispatch) — the chronological listing
   // sort key. Optional; the listing falls back to spawnedAt when absent (a dispatch IS an interaction).
   lastUserAt: z.string().optional(),
+  /** ISO8601 of the last message the HUMAN typed to this thread (the tailer's `restFromAt`). Unlike
+   *  `lastUserAt`, a wake Frizz delivers does not move it. The transcript reads it to tell a thread the human
+   *  has written to since from one that only woke (web lib/transcriptScrollMemory). */
+  lastHumanAt: z.string().optional(),
   // Runtime provider-auth rejection (claude-auth plan): the session's provider positively rejected
   // its credential (Claude: synthetic isApiErrorMessage 401 record, or the 401/login text on a
   // boot-failed pane). Bounded by design — only the typed category travels, never raw provider/pane
