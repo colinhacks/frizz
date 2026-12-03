@@ -3,6 +3,7 @@ import { doneAt, lastActiveLabelAt, restIsWorking, sessionIndicatorKind, type Qu
 import { ageSpan, wakeReading } from "./activityTime.ts"
 import { wakeAt } from "./mobileBoardRow.ts"
 import { phoneBands } from "./mobileTriage.ts"
+import type { PhoneQueueShow } from "./prefs.ts"
 
 // THE PHONE BOARD'S LISTS, AND WHAT EACH ROW'S RIGHT-HAND COLUMN READS: one definition per list, holding
 // the instant the column reads, how it reads it, and what the list's order says about that instant.
@@ -151,4 +152,15 @@ export function phoneLists(sections: SectionedThreads, direction: QueueDirection
 /** The order a list's column claims, for the test that holds every list to it. */
 export function phoneColumnOrder(list: PhoneList): ColumnOrder {
   return PHONE_COLUMNS[list].order
+}
+
+/**
+ * The line under the Queue's head when its list is empty and the Pinned shelf stands above it. A pinned ask
+ * is queued too: the tab's badge counts it. So while one is open the line says "else", or it reads "Nothing
+ * queued." under a badge of 1 (2026-12-03). The shelf is the only place this line is drawn; without one the
+ * empty Queue is QueueAurora.
+ */
+export function phoneQueueEmptyLine(show: PhoneQueueShow, pinnedAsks: number): string {
+  const other = pinnedAsks > 0 ? " else" : ""
+  return show === "asks" ? `Nothing${other} needs you.` : `Nothing${other} queued.`
 }

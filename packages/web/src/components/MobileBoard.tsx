@@ -22,7 +22,7 @@ import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
 import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
-import { phoneColumnReading, phoneLineReading, phoneLists, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
+import { phoneColumnReading, phoneLineReading, phoneLists, phoneQueueEmptyLine, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
 import { CONSOLE_SCOPE, projectsPageState, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
 import { bandScope, toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
@@ -1163,7 +1163,7 @@ export function MobileBoard() {
                 state. Under a shelf it is a line, on the rows' title column. */}
             {shelfShown && listShownEmpty ? (
               <p data-mobile-queue-empty className="m-0 py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px] text-muted">
-                {phoneQueueShow === "asks" ? "Nothing needs you." : "Nothing queued."}
+                {phoneQueueEmptyLine(phoneQueueShow, pinnedAsks)}
               </p>
             ) : null}
           </>
