@@ -36,7 +36,7 @@ test("the phone Queue is one time-ordered list, asks and handoffs together, in e
   assert.deepEqual(phoneQueue(threads, "lifo"), lifo.queue, "the triage loop walks the tab the board shows")
 })
 
-test("a pinned thread is on the Pinned tab alone, and the triage loop reaches its ask before the Queue", () => {
+test("a pinned thread is on the Pinned shelf alone, and the triage loop reaches its ask before the Queue", () => {
   const pinnedAsk = row("project-b~pinned-ask", { pendingAsk, lastAssistantAt: "2026-11-18T10:00:00Z", pinnedAt: "2026-10-15T09:00:00Z" })
   const pinnedWorker = row("project-a~pinned-running", { runtime: "running", needsYou: false, pinnedAt: "2026-10-16T09:00:00Z" })
   const handoff = rested("project-a~handoff", "2026-11-18T09:00:00Z")
@@ -46,9 +46,18 @@ test("a pinned thread is on the Pinned tab alone, and the triage loop reaches it
   assert.deepEqual(bands.pinned, [pinnedAsk, pinnedWorker], "the shelf's own order, oldest pin first")
   assert.deepEqual(bands.queue, [handoff], "no pin in the Queue, not even one that is asking")
   assert.deepEqual(bands.running, [worker], "nor in Running")
-  assert.deepEqual(phoneQueue(threads, "lifo"), [pinnedAsk, pinnedWorker, handoff], "the tabs' order")
+  assert.deepEqual(phoneQueue(threads, "lifo"), [pinnedAsk, pinnedWorker, handoff], "the Queue tab's order, shelf first")
   assert.equal(nextThreadNeedingYou(threads, "elsewhere", "lifo", {})?.id, "project-b~pinned-ask", "as the desktop pane steps the pinned band first")
   assert.equal(nextThreadNeedingYou(threads, "project-b~pinned-ask", "lifo", {})?.id, "project-a~handoff", "then the Queue, past the running pin")
+})
+
+test("while the Queue lists the asks alone, the triage loop passes over the handoffs it hid", () => {
+  const handoff = rested("project-a~handoff", "2026-11-18T08:00:00Z")
+  const question = ask("project-a~question", "2026-11-18T09:00:00Z")
+  const threads = [handoff, question]
+  assert.equal(nextThreadNeedingYou(threads, "elsewhere", "fifo", {}, "all")?.id, "project-a~handoff", "control: every waiting row takes its turn")
+  assert.equal(nextThreadNeedingYou(threads, "elsewhere", "fifo", {}, "asks")?.id, "project-a~question")
+  assert.equal(nextThreadNeedingYou(threads, "project-a~question", "fifo", {}, "asks"), undefined, "back to the board when no ask is left")
 })
 
 test("a native ask from Running appears in the Queue at its time, in either direction", () => {

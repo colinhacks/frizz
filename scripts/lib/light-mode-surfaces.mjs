@@ -501,12 +501,17 @@ export async function checkSurfaceStates({ page, url, font, palette, out, check,
 
   await page.goto(url, { waitUntil: "networkidle2" })
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 })
-  await page.waitForSelector('[data-mobile-tab="working"]')
-  for (const band of ["working", "pinned", "projects", "queue"]) {
+  await page.waitForSelector('[data-mobile-tab="running"]')
+  for (const band of ["running", "snoozed", "done", "queue"]) {
     await page.click(`[data-mobile-tab="${band}"]`)
     await contrast(`phone-${band}`)
     await shot(`phone-${band}`)
   }
+  // The Projects page the header's ‹ opens (a tab of the bar until 2026-12-02).
+  await page.click('[data-mobile-projects]')
+  await page.waitForSelector('[data-mobile-projects-page]')
+  await contrast('phone-projects')
+  await shot('phone-projects')
   await page.goto(`${url}/thread/theme-question`, { waitUntil: 'networkidle2' })
   // A phone lists a thread's questions compactly and answers them in a sheet its bar's Answer opens.
   await page.waitForSelector('[data-compact-questions] [data-compact-option]')

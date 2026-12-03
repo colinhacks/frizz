@@ -19,7 +19,7 @@ import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useIsMobile } from "./lib/mobile.ts"
-import { phoneHome, rememberedPhoneScope } from "./lib/phoneScope.ts"
+import { phoneHome, projectsPageFrom, rememberedPhoneScope } from "./lib/phoneScope.ts"
 import { useProjectsList } from "./lib/projectsQueries.ts"
 
 // THE ROUTE TREE — and, more to the point, the LAYOUT that outlives a navigation.
@@ -206,8 +206,9 @@ function RootRoute() {
 function GridRoute() {
   // `/` is the home the operator KEEPS: while that is the Console, the grid forwards to it. The houses link
   // to the grid's own address (lib/homeView.ts PROJECTS_HREF), which never forwards, so the grid is always
-  // one click away. A phone forwards by its own rule instead (PhoneHome): its board carries Projects as a
-  // tab of its bottom bar, so it opens on the board it last showed.
+  // one click away. A phone forwards by its own rule instead (PhoneHome): it opens on the board it last
+  // showed, whose ‹ comes back here with state saying so (lib/phoneScope.ts projectsPageState), which
+  // never forwards.
   //
   // Only a BARE `/` forwards. Anything after it is for the grid to read — PROJECTS_HREF's marker, the
   // launcher's `?add=<dir>`, the server's `?unknown=<slug>` (ProjectGrid) — and the forward dropped it: run
@@ -218,10 +219,10 @@ function GridRoute() {
   // it. Another tab's choice should decide where this tab's next bare `/` goes, not the page it is reading.
   const homeView = useHomeView()
   const isMobile = useIsMobile()
-  const { search } = useLocation()
+  const { search, state } = useLocation()
   const [arrival] = useState(() => ({
     forward: homeView === "console" && !isMobile && search === "",
-    phone: isMobile && search === "",
+    phone: isMobile && search === "" && projectsPageFrom(state) === null,
     chose: choseProjects(search),
   }))
   if (arrival.forward) return <Navigate to={CONSOLE_PATH} replace />

@@ -18,7 +18,7 @@
 // boot — server/tenant-prime.ts — but on its own clock, never on a request's.)
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode, type RefObject } from "react"
 import { Ellipsis, Loader2, Plus, Settings as SettingsIcon } from "lucide-react"
-import { Link } from "react-router"
+import { Link, useLocation, useNavigate } from "react-router"
 import { useSnapshot } from "valtio"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
@@ -37,6 +37,7 @@ import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
 import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
+import { projectsPageFrom } from "../lib/phoneScope.ts"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -383,11 +384,12 @@ function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
 }
 
 /**
- * THE PHONE'S PROJECTS PAGE — a plain list, one row per project (phone design 2026-09-30, § 6), the rows
- * the board's Projects tab draws too (MobileProjectRows).
+ * THE PHONE'S PROJECTS PAGE — a plain list, one row per project (phone design 2026-09-30, § 6).
  *
- * A phone reaches it only when a bare `/` has no board to forward to (lib/phoneScope.ts), or through an
- * address that says it was asked for: PROJECTS_HREF, the launcher's `?add=`, the server's `?unknown=`.
+ * A phone reaches it from a board's ‹ (MobileBoard), when a bare `/` has no board to forward to
+ * (lib/phoneScope.ts), or through an address that says it was asked for: PROJECTS_HREF, the launcher's
+ * `?add=`, the server's `?unknown=`. Opened from a board, that board's row wears a check, and picking it goes
+ * Back to the board as it was left rather than opening it again on a new entry.
  * A long-press on a row opens the project's sheet: its icon, its name, removing it
  * (MobileProjectActionsSheet.tsx). Adding is the list's first row (MobileProjectRows MobileAddProjectRow),
  * which an empty machine shows alone; it was desktop-only until 2026-11-30, while adding meant a native
@@ -400,6 +402,8 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
   const { showSettings } = useSnapshot(store)
   const counts = useProjectCounts()
   const readAndAnswerHost = useReadAndAnswerHost()
+  const navigate = useNavigate()
+  const from = projectsPageFrom(useLocation().state)
   return (
     // No viewport height: a phone page is as tall as its rows (MobileBoard EmptyStage says why).
     <div data-mobile-projects-page className="bg-bg">
@@ -417,7 +421,7 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
         </div>
       </header>
       <div className="pb-[env(safe-area-inset-bottom)]">
-        <MobileProjectRows projects={projects} home={home} counts={counts.data} />
+        <MobileProjectRows projects={projects} home={home} counts={counts.data} current={from || undefined} onPickCurrent={from ? () => navigate(-1) : undefined} />
         {/* An empty machine shows the add row alone. A read-and-answer session has no add row, so it is told
             where adding happens. */}
         {projects.length === 0 && readAndAnswerHost ? (

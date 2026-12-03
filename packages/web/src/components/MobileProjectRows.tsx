@@ -17,10 +17,9 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 import { CheckMark } from "./ui/CheckRow.tsx"
 import { CountBadge } from "./CountBadge.tsx"
 
-// THE PHONE'S LIST OF PROJECTS, drawn in two places: the Projects page a bare `/` shows when there is no
-// board to forward to (ProjectGrid MobileProjectList), and the Projects tab of the board's bottom bar
-// (MobileBoard, colinhacks/frizz#91). One component, so the two cannot come to answer "where should I go"
-// differently.
+// THE PHONE'S LIST OF PROJECTS, drawn by the Projects page (ProjectGrid MobileProjectList), which a board's ‹
+// opens (MobileBoard). It was also the Projects tab of the board's bottom bar from colinhacks/frizz#91 until
+// 2026-12-02 (colinhacks/frizz#175).
 
 /** `/Users/me/code/nub` → `~/code/nub`, `/Users/me` → `~`. The home prefix is noise on every row. */
 export function shortPath(path: string, home: string | undefined): string {
@@ -50,11 +49,10 @@ const ROW_FOLDER_INSET = 3
  *
  * Each row answers "where should I go": the project's own square, its name, its path, and at the right
  * the project's asks in an accent badge. The number is `asks`, not the rail's `queued`: the threads waiting on
- * a human answer, counted with `boardAskThread`, the rule the Pinned and Projects tab badges count with.
+ * a human answer, counted with `boardAskThread`, the rule the badge on the board's ‹ counts with.
  *
- * `current` is the scope the board in view shows, on the Projects tab: its row wears a check where its badge
- * would be (CurrentCheck), and picking
- * it again calls `onPickCurrent` instead of reloading the board it is already on.
+ * `current` is the board the page was opened from: its row wears a check where its badge would be
+ * (CurrentCheck), and picking it calls `onPickCurrent`, which goes back to that board as it was left.
  */
 export function MobileProjectRows({ projects, home, counts, current, onPickCurrent }: {
   projects: readonly ProjectCard[]
@@ -160,9 +158,9 @@ const PANE_SWAP_MS = 400
 
 /**
  * Which pane the list draws, the one leaving while the other arrives, and whether the current one is still
- * arriving. A pane rises into place once per swap, never on mount: the board's Projects tab is `display:none`
- * while another tab is open, and CSS restarts an animation when its element is shown again, so a class left
- * on the pane would replay the rise on every visit to the tab. Without motion nothing leaves and nothing
+ * arriving. A pane rises into place once per swap, never on mount: the list was also the board's Projects tab
+ * until 2026-12-02, `display:none` while another tab was open, and CSS restarts an animation when its element
+ * is shown again, so a class left on the pane replayed the rise on every visit to the tab. Without motion nothing leaves and nothing
  * arrives: the cut is the transition.
  *
  * A swap settles on its animations' own ends, and by the clock too: a tab hidden mid-swap cancels them, which
@@ -403,7 +401,7 @@ function MobileAddProjectRow({ add }: { add: AddProject | null }) {
  * there, so the row does not say (2026-11-30: a muted "N working" stood beside it).
  *
  * A badge, the desktop's count pill at list-row size (2026-12-01, colinhacks/frizz#146: a bare accent number
- * read as stray text beside the name rather than as a count, and the Projects tab's badge that sums these
+ * read as stray text beside the name rather than as a count, and the board's Projects badge that sums these
  * rows was already a pill).
  */
 function RowAsks({ asks }: { asks: number }) {
@@ -411,15 +409,15 @@ function RowAsks({ asks }: { asks: number }) {
   return <CountBadge count={asks} size="row" label={asksLabel(asks)} data-mobile-project-counts />
 }
 
-/** What a screen reader hears for a count of asks: a row's badge, and the Pinned and Projects tab badges. */
+/** What a screen reader hears for a count of asks: a row's badge, the board's ‹, and a folded Pinned shelf. */
 export function asksLabel(asks: number): string {
   return `${asks} need you`
 }
 
 /**
- * The asks a phone has to go to the Projects tab to reach: every open project's but the board's own, whose
- * are in its Queue already. None on All projects, whose Queue holds every project's. The Projects tab's
- * badge, counted with the rows' `asks`, so it is the sum of the badges on every other project's row.
+ * The asks a phone has to go to the Projects page to reach: every open project's but the board's own, whose
+ * are in its Queue already. None on All projects, whose Queue holds every project's. The badge on the
+ * board's ‹, counted with the rows' `asks`, so it is the sum of the badges on every other project's row.
  */
 export function asksElsewhere(projects: readonly ProjectCard[] | undefined, counts: Record<string, ProjectRailCounts> | undefined, scope: PhoneScope | null): number {
   if (!projects || !counts || scope === null || scope === CONSOLE_SCOPE) return 0
@@ -469,7 +467,7 @@ export function AllProjectsFolder({ projects, counts, size }: {
 /**
  * The scope the board in view shows, at the row's right edge IN PLACE OF its badge (maintainer 2026-12-01: the
  * check and the badge side by side read as two marks fighting for one slot). That board's asks are in its own
- * Queue tab, which is why the Projects tab's badge leaves them out too (asksElsewhere).
+ * Queue tab, which is why the badge on the board's ‹ leaves them out too (asksElsewhere).
  */
 function CurrentCheck() {
   return (

@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import type { ThreadView } from "@frizz/shared"
 import { orderByInteraction, sectionThreads, type QueueDirection } from "../groups.ts"
-import { PHONE_COLUMNS, firstWorkingView, phoneColumnOrder, phoneColumnReading, phoneLineReading, phoneLists, rowInMotion, type PhoneList } from "./phoneLists.ts"
+import { PHONE_COLUMNS, phoneColumnOrder, phoneColumnReading, phoneLineReading, phoneLists, rowInMotion, type PhoneList } from "./phoneLists.ts"
 
 // EVERY PHONE LIST'S COLUMN READS IN ITS LIST'S ORDER. A list sorted by one instant and showing another in
 // its right-hand column reads out of order, and the phone did that twice (lib/phoneLists.ts has the two
@@ -109,11 +109,4 @@ test("Snoozed reads its wake on the row's line and leaves the column empty", () 
   const ask = lists.queue[0]!
   assert.equal(phoneLineReading("queue", ask, now, false), null)
   assert.notEqual(phoneColumnReading("queue", ask, now, false), null)
-})
-
-test("the Working tab opens on the first of its lists with rows", () => {
-  const t = row("x")
-  assert.equal(firstWorkingView({ running: [t], snoozed: [t] }), "running")
-  assert.equal(firstWorkingView({ running: [], snoozed: [t] }), "snoozed")
-  assert.equal(firstWorkingView({ running: [], snoozed: [] }), "done")
 })

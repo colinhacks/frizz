@@ -9,6 +9,8 @@ import test from "node:test"
 //   nub scripts/adhoc-stack.mjs --port=<port>        (prints the board url and the sandbox HOME)
 //   nub scripts/seed-done-thread.mjs --home=<HOME> --port=<port>
 //   FRIZZ_MOBILE_THREAD_BACK_E2E_URL=http://127.0.0.1:<port>/project/<slug> nub run test <this file>
+// The All projects case reads the same stack's /console, which lists a project once its board has been
+// opened (any RPC to it, or a visit).
 const url = process.env.FRIZZ_MOBILE_THREAD_BACK_E2E_URL
 const recordingDir = process.env.FRIZZ_MOBILE_THREAD_BACK_RECORD_DIR
 
@@ -45,8 +47,8 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
       await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), {}, boardPath)
       assert.ok(await page.$("[data-mobile-board]"))
     }
-    // The seed's open thread rests in the Queue, on the board's own address. (The done one is in the Working
-    // tab's Done list, the board's address too, which the second test walks.)
+    // The seed's open thread rests in the Queue, on the board's own address. (The done one is on the Done
+    // tab, the board's address too, which the second test walks.)
     const openFromBoard = async () => {
       await page.click('[data-mobile-tab="queue"]')
       await page.waitForSelector('[data-mobile-thread-row="open-thread"]')
@@ -65,10 +67,13 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     await page.goto(threadUrl, { waitUntil: "networkidle2" })
     await waitForThread()
     await backToBoard()
-    // The projects list is the board's Projects tab, on the board's own address.
-    await page.click('[data-mobile-tab="projects"]')
-    await page.waitForSelector("[data-mobile-project-current]")
-    assert.equal(new URL(page.url()).pathname, boardPath)
+    // The header's ‹ then opens the Projects page, this board checked, and Back returns to the board ←
+    // landed on.
+    await page.click("[data-mobile-projects]")
+    await page.waitForSelector("[data-mobile-projects-page] [data-mobile-project-current]")
+    assert.equal(new URL(page.url()).pathname, "/")
+    await page.goBack()
+    await page.waitForFunction(path => location.pathname === path && document.querySelector("[data-mobile-board]") !== null, {}, boardPath)
 
     // A live push pops, rather than rewriting a second board entry into the history stack.
     await page.goto(outside)
@@ -223,10 +228,10 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
   }
 })
 
-// The Working tab's Done list is a segment of its switch, not a page of its own (`/status/archived` was, until
-// 2026-12-02): a thread opened from it comes back on it, Back writes nothing for the switch, and the old
-// address still lands there.
-test("a thread opened from the Working tab's Done list comes back on Done, however the page was reached", { skip: !url, timeout: 120_000 }, async () => {
+// The Done list is a tab of the bar, not a page of its own (`/status/archived` was, until 2026-12-02): a
+// thread opened from it comes back on it, picking the tab writes no history entry, and the old address still
+// lands there.
+test("a thread opened from the Done tab comes back on Done, however the page was reached", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -237,10 +242,9 @@ test("a thread opened from the Working tab's Done list comes back on Done, howev
     const boardPath = new URL(url!).pathname
     const entry = () => page.evaluate(() => (history.state as { idx?: number } | null)?.idx ?? -1)
     const onDone = (how: string) => page.waitForFunction(path => location.pathname === path
-      && document.querySelector('[data-mobile-tab="working"]')?.getAttribute("aria-current") === "page"
-      && document.querySelector('[data-mobile-working-view="done"]')?.getAttribute("aria-checked") === "true"
-      && document.querySelector('[data-mobile-board-list="working:done"] [data-mobile-thread-row="done-thread"]') !== null, { timeout: 10_000 }, boardPath)
-      .catch(() => assert.fail(`${how}: not on the board's Working tab with Done picked`))
+      && document.querySelector('[data-mobile-tab="done"]')?.getAttribute("aria-current") === "page"
+      && document.querySelector('[data-mobile-board-list="done"] [data-mobile-thread-row="done-thread"]') !== null, { timeout: 10_000 }, boardPath)
+      .catch(() => assert.fail(`${how}: not on the board's Done tab`))
     const openDoneThread = async () => {
       await page.$eval('[data-mobile-thread-row="done-thread"]', el => el.scrollIntoView({ block: "center" }))
       await page.click('[data-mobile-thread-row="done-thread"]')
@@ -254,10 +258,9 @@ test("a thread opened from the Working tab's Done list comes back on Done, howev
     }
 
     await page.goto(url!, { waitUntil: "networkidle2" })
-    await page.click('[data-mobile-tab="working"]')
-    await page.click('[data-mobile-working-view="done"]')
-    await onDone("picked from the switch")
-    assert.equal(await entry(), 0, "the switch writes no history entry")
+    await page.click('[data-mobile-tab="done"]')
+    await onDone("picked from the bar")
+    assert.equal(await entry(), 0, "a tab writes no history entry")
 
     // ← from the thread pops to the board's own entry, Done still picked.
     await openDoneThread()
@@ -272,15 +275,66 @@ test("a thread opened from the Working tab's Done list comes back on Done, howev
     // A reload of the board keeps Done; picking another list and reloading keeps that one.
     await page.reload({ waitUntil: "networkidle2" })
     await onDone("a reload of the board")
-    await page.click('[data-mobile-working-view="running"]')
+    await page.click('[data-mobile-tab="running"]')
     await page.reload({ waitUntil: "networkidle2" })
-    await page.waitForFunction(() => document.querySelector('[data-mobile-working-view="running"]')?.getAttribute("aria-checked") === "true", { timeout: 10_000 })
+    await page.waitForFunction(() => document.querySelector('[data-mobile-tab="running"]')?.getAttribute("aria-current") === "page", { timeout: 10_000 })
       .catch(() => assert.fail("a reload after picking Running did not keep Running"))
 
-    // The old Done address: a cold link lands on Working with Done picked, and the address is the board's.
+    // The old Done address: a cold link lands on the Done tab, and the address is the board's.
     await page.goto(`${url}/status/archived`, { waitUntil: "networkidle2" })
     await onDone("a cold link to /status/archived")
     assert.equal(await page.$("[data-mobile-status-back]"), null, "no ← in the header: Done is not a page")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// ALL PROJECTS (the Console): Back from a thread opened off one of its lists stays Back. It reopened the
+// thread a second later (2026-12-03): the Console's render is the slowest, so Back often landed before
+// the opening `?thread=` had rendered. The router folded the two into one render of the address the page
+// already showed, which applied nothing, and the store kept the thread open; the next store write then
+// pushed its `?thread=` back. Both the browser's Back and the ←, at once and once the thread has drawn.
+// The Console lists every project the server has open, so the stack's board must have been opened once.
+test("On All projects, Back from a thread opened off a list stays on the list", { skip: !url, timeout: 180_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", error => errors.push(String(error)))
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    const consoleUrl = `${new URL(url!).origin}/console`
+    const lists = [["the Queue", "queue"], ["the Done list", "done"]] as const
+    const backs = [
+      ["Back", () => page.goBack()],
+      ["the ←", () => page.click("[data-mobile-thread-back]")],
+    ] as const
+    for (const [list, tab] of lists) {
+      for (const [how, back] of backs) {
+        for (const settled of [false, true]) {
+          const name = `${how} from a thread off ${list}${settled ? ", once it has drawn" : ", at once"}`
+          await page.goto(consoleUrl, { waitUntil: "networkidle2" })
+          await page.click(`[data-mobile-tab="${tab}"]`)
+          const row = await page.waitForSelector(`[data-mobile-board-list="${tab}"] [data-mobile-thread-row]`)
+          const listAddress = await page.evaluate(() => location.pathname)
+          await row!.click()
+          await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
+          if (settled) await new Promise(resolve => setTimeout(resolve, 1_500))
+          await back()
+          // The reopen came a second after Back; three is past it.
+          await new Promise(resolve => setTimeout(resolve, 3_000))
+          const now = await page.evaluate(() => ({
+            path: location.pathname,
+            thread: new URLSearchParams(location.search).get("thread"),
+            open: !!document.querySelector("[data-mobile-thread-back]"),
+            board: !!document.querySelector("[data-mobile-board]"),
+            tab: document.querySelector<HTMLElement>('[data-mobile-tab][aria-current="page"]')?.dataset.mobileTab ?? null,
+          }))
+          assert.deepEqual(now, { path: listAddress, thread: null, open: false, board: true, tab }, name)
+        }
+      }
+    }
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

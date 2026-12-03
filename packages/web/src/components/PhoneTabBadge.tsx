@@ -9,7 +9,7 @@ import { prefersReducedMotion } from "../lib/rowMotion.ts"
 //     it, kept on screen until the shrink is done.
 //   · A NEW COUNT rolls in: up when the count rises, down when it falls, with the old number going the
 //     same way. The pill's width eases between one digit and two.
-//   · AN ASK BADGE (the accent: Pinned and Projects) gives a small bump when its count goes UP, because a
+//   · AN ASK BADGE (the accent: the header's ‹ to Projects) gives a small bump when its count goes UP, because a
 //     new ask somewhere else is the one change worth catching the eye. A row count does not.
 //
 // The first paint draws the badge as it is, with no entrance: opening the board is not an arrival.
@@ -20,7 +20,7 @@ const EASE_IN = "cubic-bezier(0.4, 0, 1, 1)"
 // Past 1, so the badge overshoots a little and settles: the arrival reads as a pop, not a fade.
 const EASE_POP = "cubic-bezier(0.34, 1.56, 0.64, 1)"
 
-export function PhoneTabBadge({ count, ask }: { count: number; ask: boolean }) {
+export function PhoneTabBadge({ count, ask, left = 17 }: { count: number; ask: boolean; left?: number }) {
   // The badge stays mounted through its exit, showing the last count it had.
   const [shown, setShown] = useState(count > 0 ? count : 0)
   const [present, setPresent] = useState(count > 0)
@@ -106,8 +106,9 @@ export function PhoneTabBadge({ count, ask }: { count: number; ask: boolean }) {
       data-mobile-tab-badge-count={shown}
       aria-hidden
       // Placed by its LEFT edge, 17px into the icon's 23, where the one-digit pill always sat: a wider
-      // count grows outward, away from the icon, rather than over it.
-      className={`absolute left-[17px] -top-[5px] flex h-[17px] min-w-[17px] items-center justify-center overflow-hidden rounded-full border-2 border-bg px-[4.5px] text-[10.5px] font-[650] leading-none tabular-nums ${
+      // count grows outward, away from the icon, rather than over it. A narrower glyph passes its own `left`.
+      style={{ left }}
+      className={`absolute -top-[5px] flex h-[17px] min-w-[17px] items-center justify-center overflow-hidden rounded-full border-2 border-bg px-[4.5px] text-[10.5px] font-[650] leading-none tabular-nums ${
         ask ? "bg-accent-fill text-on-accent" : "bg-border-strong text-fg"
       }`}
     >

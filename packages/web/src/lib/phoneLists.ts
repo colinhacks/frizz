@@ -152,19 +152,3 @@ export function phoneLists(sections: SectionedThreads, direction: QueueDirection
 export function phoneColumnOrder(list: PhoneList): ColumnOrder {
   return PHONE_COLUMNS[list].order
 }
-
-/** The Working tab's three lists, each a segment of its switch (MobileBoard WorkingSwitch). */
-export type WorkingView = "running" | "snoozed" | "done"
-export const WORKING_VIEWS: readonly WorkingView[] = ["running", "snoozed", "done"]
-
-/**
- * The segment the Working tab opens on when nothing remembers one: Running when anything runs, else
- * Snoozed when anything is parked, else Done, so a first visit never opens on an empty list while another
- * one has rows. Chosen once, when the tab is first shown with the board loaded, and remembered from then on
- * (lib/phoneTabMemory), so a list emptying under the reader does not move them to another.
- */
-export function firstWorkingView(lists: Pick<Record<PhoneList, readonly ThreadView[]>, "running" | "snoozed">): WorkingView {
-  if (lists.running.length > 0) return "running"
-  if (lists.snoozed.length > 0) return "snoozed"
-  return "done"
-}

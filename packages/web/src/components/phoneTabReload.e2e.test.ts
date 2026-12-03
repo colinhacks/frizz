@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // The phone board's open tab survives a reload (lib/phoneTabMemory.ts): on the board itself, and on a
-// thread opened from a tab other than the Queue, whose ← lands on that tab. A new browser tab still
-// opens on the Queue. Real server, real board, real history.
+// thread opened from a tab other than the Queue (Done here), whose ← lands on that tab. A new browser tab
+// still opens on the Queue. Real server, real board, real history.
 //
 // An isolated adhoc-stack seeded by scripts/seed-done-thread.mjs. Never point at a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port>        (prints the board url and the sandbox HOME)
@@ -33,14 +33,14 @@ test("the phone board keeps its open tab across a reload, under a thread too", {
     await page.goto(url!, { waitUntil: "networkidle2" })
     await waitForTab("queue")
 
-    // On the board: Working, reload, still Working.
-    await page.click('[data-mobile-tab="working"]')
-    await waitForTab("working")
+    // On the board: Done, reload, still Done.
+    await page.click('[data-mobile-tab="done"]')
+    await waitForTab("done")
     await page.reload({ waitUntil: "networkidle2" })
-    await waitForTab("working")
+    await waitForTab("done")
 
-    // A thread opened from the Working tab (through the thread-link interceptor, the path a link in the
-    // board takes), then a reload on it: the board under the drawer is still Working, and so is ←'s.
+    // A thread opened from the Done tab (through the thread-link interceptor, the path a link in the
+    // board takes), then a reload on it: the board under the drawer is still on Done, and so is ←'s.
     await page.evaluate(href => {
       const a = document.createElement("a")
       a.href = href
@@ -54,14 +54,14 @@ test("the phone board keeps its open tab across a reload, under a thread too", {
     await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
     await page.reload({ waitUntil: "networkidle2" })
     await page.waitForSelector("[data-mobile-thread-back]", { visible: true })
-    assert.equal(await activeTab(), "working", "the board under the reloaded thread")
+    assert.equal(await activeTab(), "done", "the board under the reloaded thread")
     await page.waitForFunction(() => {
       const panel = document.querySelector("[data-mobile-thread-back]")?.closest("[role='dialog']")
       return panel && !panel.getAnimations().some(a => a.playState === "running")
     })
     await page.click("[data-mobile-thread-back]")
     await page.waitForFunction(path => location.pathname === path && location.search === "" && !document.querySelector("[data-mobile-thread-back]"), {}, boardPath)
-    await waitForTab("working")
+    await waitForTab("done")
 
     // A new browser tab has its own sessionStorage: it opens on the Queue.
     const fresh = await browser.newPage()

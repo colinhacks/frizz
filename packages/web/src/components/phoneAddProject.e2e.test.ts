@@ -14,12 +14,12 @@ import type { Page } from "puppeteer"
 const baseUrl = process.env.FRIZZ_PHONE_ADD_PROJECT_E2E_URL
 
 // "ADD A PROJECT" ON A PHONE. It was desktop-only until 2026-11-30 (39db08a6: adding meant a native picker on
-// the computer running Frizz). Both phone lists draw the row, the Projects page on `/` and the board's
-// Projects tab, and on a touch screen it opens the folder browser without asking for the picker
-// (AddProjectDialog useAddProject): a phone is never the computer the panel would open on. A folder is
-// reached by tapping, not by typing its path (maintainer 2026-11-30: "typing out a full path is not a good
-// experience"). The browser opens IN the list, in the projects' place under the row, not as a dialog over
-// the page (2026-12-01): the tab bar stays live, and the row closes it again.
+// the computer running Frizz). The phone's Projects page draws the row (on `/`, and from a board's ‹), and on
+// a touch screen it opens the folder browser without asking for the picker (AddProjectDialog
+// useAddProject): a phone is never the computer the panel would open on. A folder is reached by tapping, not
+// by typing its path (maintainer 2026-11-30: "typing out a full path is not a good experience"). The browser
+// opens IN the list, in the projects' place under the row, not as a dialog over the page (2026-12-01), and
+// the row closes it again.
 //
 // The picker's procedures are answered HERE, in the page: the stack is this machine's loopback, and a real
 // answer would be a native panel on the screen of whoever runs the test.
@@ -71,9 +71,7 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     const field = `${dialog} input`
     const row = (name: string) => `${dialog} [data-folder-row="${name}"]`
     const shown = () => page.$$eval(`${dialog} [data-folder-row]`, (rows) => rows.map((row) => row.getAttribute("data-folder-row")))
-    // The visible list's own add row: the board keeps its Projects tab mounted, so `/`'s and the tab's can
-    // both be in the document while one of them is hidden.
-    const addRow = "[data-mobile-add-project]:not(.hidden *)"
+    const addRow = "[data-mobile-projects-page] [data-mobile-add-project]"
     const open = async () => {
       await page.tap(addRow)
       await page.waitForSelector(`${dialog} [data-folder-list]`, { timeout: 5_000 }).catch(() => assert.fail(`no browser opened at ${page.url()}`))
@@ -104,9 +102,11 @@ test("a phone adds projects by tapping through folders and suggestions, and land
       await page.waitForSelector("[data-mobile-board]", { timeout: 15_000 })
       await closed("the browser closed behind the navigation")
     }
-    const projectsTab = async () => {
-      await page.tap('[data-mobile-tab="projects"]')
-      await page.waitForSelector("[data-mobile-board-list] [data-mobile-add-project]", { timeout: 10_000 })
+    // The Projects page again, from the board's ‹, at once: the suggestions asked for before the add may still be
+    // on their way, and the page must ask afresh rather than draw them (AddProjectDialog, 2026-12-02).
+    const projectsPage = async () => {
+      await page.tap("[data-mobile-projects]")
+      await page.waitForSelector(addRow, { timeout: 10_000 })
     }
 
     // The Projects page on `/`: the row heads the list, above All projects.
@@ -127,7 +127,7 @@ test("a phone adds projects by tapping through folders and suggestions, and land
         font: parseFloat(getComputedStyle(input).fontSize),
         attributes: [input.getAttribute("autocapitalize"), input.getAttribute("autocorrect"), input.getAttribute("spellcheck"), input.getAttribute("enterkeyhint")],
         dialogs: document.querySelectorAll('[role="dialog"]').length,
-        projects: document.querySelectorAll("[data-mobile-project-row]:not(.hidden *)").length,
+        projects: document.querySelectorAll("[data-mobile-project-row]").length,
         expanded: add.getAttribute("aria-expanded"),
         // The row it opened from heads it, and the field sits right under that row.
         under: Math.round(input.getBoundingClientRect().top - add.getBoundingClientRect().bottom),
@@ -172,32 +172,24 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     await tapRow(alpha)
     await landedOn(alpha)
 
-    // The board's Projects tab: the same row. The repos beside the one just added are suggested now, under
-    // the folder they sit in, and a search narrows them.
-    await projectsTab()
+    // From the board's ‹: the same row. The repos beside the one just added are suggested now, under the
+    // folder they sit in, and a search narrows them.
+    await projectsPage()
     await open()
-    await page.waitForSelector(row(beta), { timeout: 10_000 })
+    await page.waitForSelector(row(beta), { timeout: 10_000 }).catch(async () => assert.fail(`no suggestion ${beta}: ${JSON.stringify(await shown())}`))
     assert.equal(await page.$eval(row(beta), (button) => button.textContent), `${beta}~/${root}`, "a suggestion names where it is")
     await page.tap(field)
     // The run's suffix is random, so the search is a whole prefix no other fixture's name holds.
     await page.type(field, `GAMMA-`)
     await page.waitForFunction((selector) => document.querySelectorAll(selector).length === 1, {}, `${dialog} [data-folder-row]`)
     assert.deepEqual(await shown(), [gamma], "the field narrows the suggestions")
-    // The tab bar stays live with it open, and a tab away and back finds it as it was left.
-    await page.tap('[data-mobile-tab="queue"]')
-    await page.waitForFunction(() => document.querySelector('[data-mobile-tab="queue"]')?.getAttribute("aria-current") === "page", { timeout: 5_000 })
-      .catch(() => assert.fail("the Queue tab did not answer with the browser open"))
-    await page.tap('[data-mobile-tab="projects"]')
-    await page.waitForSelector(`${dialog} input`, { visible: true, timeout: 5_000 })
-    assert.equal(await page.$eval(field, (input) => (input as HTMLInputElement).value), "GAMMA-", "the search survives a tab away")
-    assert.deepEqual(await shown(), [gamma], "and so does what it narrowed")
     await page.$eval(field, (input) => { (input as HTMLInputElement).select() })
     await page.keyboard.press("Backspace")
     await tapRow(beta)
     await landedOn(beta)
 
     // A plain folder is a project of its own: go in, and add it from the footer. Back undoes a step in.
-    await projectsTab()
+    await projectsPage()
     await open()
     await browseInto(root, nested)
     await inFolder(`~/${root}/${nested}`)
@@ -219,7 +211,7 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     await landedOn(plain)
 
     // A path typed in lists the folder it names, and a missing one says so. A project already added opens.
-    await projectsTab()
+    await projectsPage()
     await open()
     await page.tap(field)
     await page.type(field, `~/${root}/nope/`)
@@ -231,8 +223,8 @@ test("a phone adds projects by tapping through folders and suggestions, and land
       .catch(() => assert.fail("the project already added is not marked"))
     await page.tap(row(alpha))
     await landedOn(alpha)
-    await projectsTab()
-    assert.equal((await page.$$(`[data-mobile-board-list] [data-mobile-project-row="${alpha}"]`)).length, 1, "one row for a folder added twice")
+    await projectsPage()
+    assert.equal((await page.$$(`[data-mobile-projects-page] [data-mobile-project-row="${alpha}"]`)).length, 1, "one row for a folder added twice")
 
     // Closed without adding, it opens again afresh: on the suggestions, with the field empty, not on the folder
     // and the search it was left at, which left no quick way back to the top (2026-12-02).
@@ -252,31 +244,13 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     await closed("the row did not close the browser")
 
     // The row it opened from closes it, and nothing was added: the projects come back under it.
-    const before = (await page.$$("[data-mobile-board-list] [data-mobile-project-row]")).length
+    const before = (await page.$$("[data-mobile-projects-page] [data-mobile-project-row]")).length
     await open()
     await page.tap(addRow)
     await closed("the row did not close the browser")
-    await page.waitForFunction((count) => document.querySelectorAll("[data-mobile-board-list] [data-mobile-project-row]").length === count, { timeout: 5_000 }, before)
+    await page.waitForFunction((count) => document.querySelectorAll("[data-mobile-projects-page] [data-mobile-project-row]").length === count, { timeout: 5_000 }, before)
       .catch(() => assert.fail("the projects did not come back"))
     assert.equal(await page.$eval(addRow, (button) => button.getAttribute("aria-expanded")), "false")
-
-    // The rise plays once per swap. The board hides the Projects tab with display:none, which restarts any
-    // animation still on it when it shows again, so a later visit must find the list still: one pane, nothing
-    // animating. A swap cut short by leaving the tab mid-way must not leave the old pane behind either.
-    const settledOnReturn = async (what: string) => {
-      await page.tap('[data-mobile-tab="queue"]')
-      await new Promise((resolve) => setTimeout(resolve, 600))
-      await page.tap('[data-mobile-tab="projects"]')
-      const panes = await page.$$eval("[data-mobile-board-list] [data-mobile-list-pane]", (all) =>
-        all.map((pane) => ({ name: pane.getAttribute("data-mobile-list-pane"), animating: pane.getAnimations().length })))
-      assert.deepEqual(panes, [{ name: "projects", animating: 0 }], what)
-    }
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    await settledOnReturn("a later visit to the tab replays nothing")
-    await open()
-    await page.tap(addRow)
-    await page.tap('[data-mobile-tab="queue"]')
-    await settledOnReturn("a swap cut short by leaving the tab leaves no pane behind")
 
     assert.deepEqual(asked.filter((procedure) => procedure === "projectPick"), [], "a finger never asks for the native panel")
     assert.deepEqual(errors, [], "no page errors")

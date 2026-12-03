@@ -5,7 +5,8 @@ import test from "node:test"
 // lib/longPress.ts). The hold opens the project's sheet; a finger that carries on closes it, picks the row
 // up and writes the new order on the lift. Until 2026-12-02 the same finger scrolled the page under the
 // sheet's scrim instead, and a phone had no way to reorder projects at all. Nothing scrolls the page while
-// a row is held: not that finger, not a second one, and not the finger resting by the tab bar.
+// a row is held: not that finger, not a second one, and not the finger resting by the screen's bottom edge.
+// The rows are the Projects page's, which the board header's ‹ opens.
 //
 // Real server, a dozen projects so the page can scroll (the test scrolls it part-way, so a page that moved
 // with the finger would show):
@@ -30,7 +31,7 @@ test("holding a phone Projects row and moving reorders the projects, and the pag
     page.on("pageerror", (e) => errors.push(String(e)))
     await page.setViewport({ width: 390, height: 640, isMobile: true, hasTouch: true })
     await page.goto(`${baseUrl}/project/${before[0]!.slug}`, { waitUntil: "networkidle2" })
-    await page.click('[data-mobile-tab="projects"]')
+    await page.click("[data-mobile-projects]")
     await page.waitForSelector(`[data-mobile-project-row="${before[5]!.slug}"]`, { visible: true })
 
     // Part-way down, so the page could scroll either way under the finger.
@@ -71,11 +72,11 @@ test("holding a phone Projects row and moving reorders the projects, and the pag
     assert.equal(await lifted(), liftedAt, "a second finger does not move the held row")
     assert.equal(await page.$("[data-mobile-project-sheet]"), null, "nor open a sheet of its own")
 
-    // The finger resting by the tab bar scrolls nothing either, then comes back up to drop two rows higher.
-    const bar = (await (await page.$("[data-mobile-bottom-bar]"))!.boundingBox())!
-    await finger.move(x, bar.y - 10)
+    // The finger resting by the screen's bottom edge scrolls nothing either, then comes back up to drop two
+    // rows higher.
+    await finger.move(x, 640 - 10)
     await new Promise((r) => setTimeout(r, 600))
-    assert.deepEqual(await viewport(), still, "a finger by the tab bar does not scroll the page")
+    assert.deepEqual(await viewport(), still, "a finger by the bottom edge does not scroll the page")
     await finger.move(x, y - 132)
     await new Promise((r) => setTimeout(r, 50))
     await finger.end()
@@ -97,7 +98,7 @@ test("holding a phone Projects row and moving reorders the projects, and the pag
 
     // A thumb already resting on the header does not take the hold from the finger that holds the row, even on
     // a row an earlier finger held (each row remembers the finger its last hold was for).
-    const header = (await (await page.$("[data-mobile-board-header]"))!.boundingBox())!
+    const header = (await (await page.$("[data-mobile-projects-page] header"))!.boundingBox())!
     const thumb = await page.touchscreen.touchStart(header.x + 30, header.y + header.height / 2)
     const again = (await (await page.$(`[data-mobile-project-row="${held.slug}"]`))!.boundingBox())!
     const holder = await page.touchscreen.touchStart(again.x + again.width / 2, again.y + again.height / 2)
@@ -142,7 +143,7 @@ test("a held Projects row gives the page back when the window loses the foregrou
     const page = await browser.newPage()
     await page.setViewport({ width: 390, height: 640, isMobile: true, hasTouch: true })
     await page.goto(`${baseUrl}/project/${projects[0]!.slug}`, { waitUntil: "networkidle2" })
-    await page.click('[data-mobile-tab="projects"]')
+    await page.click("[data-mobile-projects]")
     const row = `[data-mobile-project-row="${projects[2]!.slug}"]`
     await page.waitForSelector(row, { visible: true })
     const prevented = () => page.evaluate(() => (window as unknown as { prevented: boolean[] }).prevented.splice(0))

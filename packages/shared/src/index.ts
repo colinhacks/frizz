@@ -8558,7 +8558,7 @@ export type ProjectCard = z.infer<typeof ProjectCard>
  * projects list. A project absent from the map has no board open on this server — no badge, not a zero.
  *
  * `asks` is the phone's number, not the rail's: the threads waiting on a human ANSWER (`boardAskThread`,
- * the rule the phone's Pinned and Projects tab badges count with), a subset of `queued` that leaves out
+ * the rule the phone's Pinned shelf and Projects badges count with), a subset of `queued` that leaves out
  * rested handoffs. The phone's projects list draws it in the accent; the desktop rail does not read it.
  */
 export const ProjectRailCounts = z.object({

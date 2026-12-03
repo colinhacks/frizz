@@ -19,21 +19,23 @@ import { settleCompletion } from "./completionPins.ts"
 // ⋯ sheet. Both must pick the same next thread and restore the same way, so neither owns a copy.
 
 /**
- * The phone board's Pinned and Queue tabs and its Working tab's Running section, cut from the rail's own
+ * The phone board's Pinned shelf, Queue and Running tab, cut from the rail's own
  * bands (`sectionThreads`'s pinned shelf, then `partitionActive`'s Queue/Running split), so a row sits in
  * the same band on both shells. lib/phoneLists.ts adds Snoozed and Done, and the column each list reads.
  *
  * Pinned is the rail's Pinned shelf, in its order (oldest pin first). It was folded into the top of the
  * Queue until 2026-11-19 (maintainer: "pinned threads show up in the queue tab, which I hate. It should
  * be its own thing"), since the phone had no band for it and `sectionThreads` diverts a pinned thread out
- * of every other one.
+ * of every other one. A tab of its own from then, it is a labeled shelf at the head of the Queue tab since
+ * 2026-12-02, under its own head, which folds it.
  *
  * Queue is every other waiting row in the ONE time order the desktop cue uses (`orderQueue`), asks and
  * handoffs together, so "Oldest first" / "Newest first" is true of every row it lists. An ask is told
  * apart by its "?" mark, not by its place. (Asks led the Queue until
  * colinhacks/frizz#78: the desktop cue dropped its own attention band on 2026-07-21, and since the
  * Running tab split off on 2026-11-11 the phone's Queue holds the cue's rows.) Running is the rail's
- * Running band, newest entry first: a tab until 2026-11-29, the Working tab's first section since.
+ * Running band, newest entry first: a tab until 2026-11-29, the Working tab's first section until
+ * 2026-12-02, and a tab again since.
  *
  * ONE DEPARTURE FROM THE RAIL: every ask is in the Queue, whichever band the server's queue bit puts it
  * in. A phone shows one band at a time, and the Queue is where it looks for what needs an answer, so an
@@ -53,7 +55,7 @@ export function phoneBands(sections: SectionedThreads, direction: QueueDirection
 }
 
 /**
- * The triage loop's order: the Pinned tab, then the Queue tab, as the desktop pane steps through the
+ * The triage loop's order: the Pinned shelf, then the Queue, as the desktop pane steps through the
  * pinned band before the queue (ThreadPane usePaneQueue). Built from the SAME bands
  * MobileBoard renders (`phoneBands`): Done advancing to a row the board would not have put next would make
  * the loop feel random. Only a row holding a queue card takes a turn (`nextThreadNeedingYou`), and a
@@ -67,8 +69,9 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
 
 /**
  * The next thread that needs you after `fromSlug`: the first row of the phone queue holding a queue card
- * (an ask, or a rested handoff waiting to be read), other than the one being filed. A running row is in
- * the Working tab, so the loop never lands on one, and neither is a pinned thread's plain report a turn in
+ * (an ask, or a rested handoff waiting to be read), other than the one being filed: an ask alone while
+ * Settings › Queue › Show lists the asks alone, so the loop never opens a row the Queue tab hid. A running
+ * row is in the Running tab, so the loop never lands on one, and neither is a pinned thread's plain report a turn in
  * it: it waits on the row, on the phone as on the desktop. A thread the operator marked done a
  * moment ago whose archive the board has not echoed yet is folded through the same optimistic overlay
  * the board uses, so the loop cannot bounce back onto it.
@@ -78,9 +81,10 @@ export function nextThreadNeedingYou(
   fromSlug: string,
   direction = prefs.queueOrder,
   archivingAt: Readonly<Record<string, number>> = archivingAtNow(),
+  show = prefs.phoneQueueShow,
 ): ThreadView | undefined {
   const overlaid = threads.map((t) => optimisticallyArchived(t, archivingAt[t.id]))
-  return phoneQueue(overlaid, direction).find((t) => t.id !== fromSlug && boardQueuedThread(t))
+  return phoneQueue(overlaid, direction).find((t) => t.id !== fromSlug && boardQueuedThread(t) && (show === "all" || needsAction(t)))
 }
 
 // Leave the thread just filed: open the next one that needs you, or close back to the board.
