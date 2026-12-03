@@ -6,10 +6,11 @@ import test from "node:test"
 //   FRIZZ_PHONE_ANSWER_ROWS_E2E_URL=http://127.0.0.1:5233 nub --test src/components/phoneAnswerRows.e2e.test.ts
 const baseUrl = process.env.FRIZZ_PHONE_ANSWER_ROWS_E2E_URL
 
-// THE ROWS OF ONE QUESTION ARE ONE HEIGHT, tagged or not. The RECOMMENDED tag is 11px type set inline on
-// a 15.5px label; while it inherited the label's 21px line-height its own half-leading hung below the
-// label's, the line grew to 22px, and the recommended row stood 1px taller than the rows under it
-// (2026-10-13). Read off the phone's answer sheet in registered-question-fixture.html?fence=sheet, whose
+// THE ROWS OF ONE QUESTION ARE ONE HEIGHT, starred or not. The recommendation was an 11px RECOMMENDED tag
+// set inline on a 15.5px label, and while it inherited the label's 21px line-height its own half-leading
+// hung below the label's, the line grew to 22px, and the recommended row stood 1px taller than the rows
+// under it (2026-10-13). It is a star glyph now (2026-12-02), inline on the same line, so the same trap is
+// open to it. Read off the phone's answer sheet in registered-question-fixture.html?fence=sheet, whose
 // first option is the recommended one.
 test("a recommended option's row is the height of the others on the phone's answer sheet", {
   skip: !baseUrl,
@@ -27,18 +28,18 @@ test("a recommended option's row is the height of the others on the phone's answ
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))) })
     const rows = await page.evaluate(() => [...document.querySelectorAll("[data-answer-option]")].map((row) => {
       const label = row.querySelector("span.block")!
-      const tag = [...label.querySelectorAll("span")].find((s) => s.textContent === "RECOMMENDED")
+      const star = label.querySelector("[data-recommended] svg")
       return {
-        recommended: !!tag,
+        recommended: !!star,
         labelLine: label.getBoundingClientRect().height,
         labelLineHeight: parseFloat(getComputedStyle(label).lineHeight),
-        tagFontSize: tag ? getComputedStyle(tag).fontSize : null,
+        starSize: star ? star.getBoundingClientRect().width : null,
       }
     }))
-    assert.ok(rows.some((r) => r.recommended) && rows.some((r) => !r.recommended), "a tagged row and a plain one are both drawn")
+    assert.ok(rows.some((r) => r.recommended) && rows.some((r) => !r.recommended), "a starred row and a plain one are both drawn")
     for (const r of rows) assert.equal(r.labelLine, r.labelLineHeight, `${r.recommended ? "the recommended" : "a plain"} row's label line is exactly its line-height`)
-    // …and the tag was not shrunk to get there.
-    assert.equal(rows.find((r) => r.recommended)!.tagFontSize, "11px")
+    // …and the star was not shrunk to get there.
+    assert.equal(rows.find((r) => r.recommended)!.starSize, 13)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

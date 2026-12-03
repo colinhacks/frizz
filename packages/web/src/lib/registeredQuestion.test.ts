@@ -201,26 +201,25 @@ const BRANCHED: AskedQuestion = {
   ],
 }
 
-test("a settled card keeps ONLY the picked option, lettered as it was, and the branch it opened", () => {
+test("a settled node keeps every option and names the picked one by its place, with the branch it opened", () => {
   const answer = registeredAnswer({ id: "qst_a", spec: BRANCHED }, new Map([[ROOT_PATH, pick(1)], [childPath(ROOT_PATH, 1, 0), pick(1)]]))!
   const nodes = settledQuestionNodes(BRANCHED, answer)
   assert.deepEqual(nodes.map((n) => [n.depth, n.question.options, n.settled]), [
-    [1, ["B. Ship — cut the release"], { chosenIdxs: [0] }],
-    [2, ["B. next"], { chosenIdxs: [0] }],
+    [1, ["A. Hold — nothing moves", "B. Ship — cut the release"], { chosenIdxs: [1] }],
+    [2, ["A. latest", "B. next"], { chosenIdxs: [1] }],
   ])
-  // The recommendation follows the kept option to its new index rather than pointing at a dropped one.
-  assert.deepEqual(nodes[0].question.recommendedIdxs, [0])
+  // The card hides the unpicked options (QuestionBody), so the recommendation keeps its own index.
+  assert.deepEqual(nodes[0].question.recommendedIdxs, [1])
 })
 
 test("a settled card whose answer took the other branch drops the recommendation and opens nothing", () => {
   const answer = registeredAnswer({ id: "qst_a", spec: BRANCHED }, new Map([[ROOT_PATH, pick(0)]]))!
   const nodes = settledQuestionNodes(BRANCHED, answer)
   assert.equal(nodes.length, 1)
-  assert.deepEqual(nodes[0].question.options, ["A. Hold — nothing moves"])
-  assert.deepEqual(nodes[0].question.recommendedIdxs, [])
+  assert.deepEqual(nodes[0].settled, { chosenIdxs: [0] })
 })
 
-test("a multi carries EVERY recommended option, and its settled card keeps the ones that were picked", () => {
+test("a multi carries EVERY recommended option, and its settled node names the ones that were picked", () => {
   const gates: AskedQuestion = {
     question: "Which gates?",
     kind: "multi",
@@ -229,17 +228,16 @@ test("a multi carries EVERY recommended option, and its settled card keeps the o
   assert.deepEqual(toParsedQuestion(gates).question.recommendedIdxs, [0, 2])
   const answer = registeredAnswer({ id: "qst_a", spec: gates }, new Map([[ROOT_PATH, { chosen: null, chosenSet: [1, 2], text: "" }]]))!
   const [node] = settledQuestionNodes(gates, answer)
-  assert.deepEqual(node.question.options, ["B. Lint", "C. Unit tests"])
-  // Re-indexed against the KEPT options: "Unit tests" is row 1 of the two that remain.
-  assert.deepEqual(node.question.recommendedIdxs, [1])
+  assert.deepEqual(node.settled, { chosenIdxs: [1, 2] })
+  assert.deepEqual(node.question.recommendedIdxs, [0, 2])
 })
 
 test("free text settles as text with no option chips, and a multi keeps every toggle plus its note", () => {
   const free = settledQuestionNodes(STORE, registeredAnswer({ id: "qst_a", spec: STORE }, new Map([[ROOT_PATH, typed("Postgres")]]))!)
-  assert.deepEqual([free[0].question.options, free[0].settled], [[], { chosenIdxs: [], text: "Postgres" }])
+  assert.deepEqual(free[0].settled, { chosenIdxs: [], text: "Postgres" })
   const MULTI: AskedQuestion = { question: "Which platforms?", kind: "multi", options: [{ label: "macOS" }, { label: "Linux" }, { label: "Windows" }] }
   const multi = settledQuestionNodes(MULTI, registeredAnswer({ id: "qst_b", spec: MULTI }, new Map([[ROOT_PATH, { chosen: null, chosenSet: [2, 0], text: "ARM too" }]]))!)
-  assert.deepEqual([multi[0].question.options, multi[0].settled], [["A. macOS", "C. Windows"], { chosenIdxs: [0, 1], text: "ARM too" }])
+  assert.deepEqual(multi[0].settled, { chosenIdxs: [0, 2], text: "ARM too" })
 })
 
 test("a chosen label the spec no longer names is kept as text rather than lost", () => {
@@ -285,4 +283,9 @@ test("a card a read-and-answer session can't answer: secret, danger, free text, 
   assert.equal(questionNeedsMachine(under(choice)), false)
   assert.equal(questionNeedsMachine(under({ ...choice, danger: true })), true)
   assert.equal(questionNeedsMachine(under({ question: "Name it", kind: "question" })), true)
+})
+
+test("a registered option carries its own label, so the row splits its trade-off after it", () => {
+  const dashed: AskedQuestion = { question: "Ship?", kind: "question", options: [{ label: "Ship — then tag", description: "the gates are green" }, { label: "Hold" }] }
+  assert.deepEqual(toParsedQuestion(dashed).question.optionNames, ["Ship — then tag", "Hold"])
 })
