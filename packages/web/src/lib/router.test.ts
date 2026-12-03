@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, store } from "../store.ts"
-import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, primeRoute, queueDestination, routerSettled, startRouter, threadParam, withThreadParam } from "./router.ts"
+import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, openInPlace, primeRoute, queueDestination, routerSettled, startRouter, threadParam, withThreadParam } from "./router.ts"
 import { paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 
 // A stubbed address bar for a URL the router wrote: its path and its query, as the browser splits them.
@@ -380,6 +380,52 @@ test("Back that lands on the address the page already showed closes the thread t
     globals.location = at("/console")
     routerSettled("/console", "")
     assert.equal(store.drawers.length, 1, "left for the render that will show /console")
+  } finally {
+    stop()
+    restore()
+    globals.location = previous
+    resetStore()
+  }
+})
+
+// THE TRIAGE LOOP'S IN-PLACE OPENING (lib/mobileTriage `leaveFiledThread`) replaces the filed thread's entry
+// once, and only the opening it was asked for. One the sync skips must not leave it armed: the next time the
+// operator opened that thread from the board, its entry would replace the board's, and Back would leave Frizz.
+test("openInPlace replaces one opening, and does not outlive an opening the sync skipped", async () => {
+  resetStore()
+  const globals = globalThis as typeof globalThis & { location?: Location }
+  const previous = globals.location
+  const writes: string[] = []
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  globals.location = at("/project/demo?thread=filed")
+  const restore = mountPage({ phone: true })
+  const stop = startRouter((path, { replace }) => {
+    writes.push(`${replace ? "replace" : "push"} ${path}`)
+    globals.location = at(path)
+  })
+  try {
+    store.drawers = [{ id: 1, kind: "thread", slug: "filed" } as never]
+    await settle()
+    openInPlace("next")
+    store.drawers = [{ id: 2, kind: "thread", slug: "next" } as never]
+    await settle()
+    store.drawers = [{ id: 3, kind: "thread", slug: "after" } as never]
+    await settle()
+    assert.deepEqual(writes, ["replace /project/demo?thread=next", "push /project/demo?thread=after"])
+
+    // A drawer over a thread's own page: the sync writes nothing there, so the opening never spends it.
+    writes.length = 0
+    globals.location = at("/thread/page")
+    openInPlace("again")
+    store.drawers = [{ id: 4, kind: "thread", slug: "again" } as never]
+    await settle()
+    assert.deepEqual(writes, [] as string[])
+    globals.location = at("/project/demo")
+    applyLocation("/project/demo", "")
+    await settle()
+    store.drawers = [{ id: 5, kind: "thread", slug: "again" } as never]
+    await settle()
+    assert.deepEqual(writes, ["push /project/demo?thread=again"], "opened later from the board, it pushes")
   } finally {
     stop()
     restore()
