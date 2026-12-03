@@ -1,7 +1,6 @@
 import type { ChangelogEntry } from "@frizz/shared"
 import type { FrizzSupervisorStatus } from "../api/restart.ts"
-import { relativeAge } from "./activityTime.ts"
-import { formatElapsedMinutes } from "./durationLabels.ts"
+import { formatAgo } from "./durationLabels.ts"
 
 // The release notes the server reads from GitHub (server/src/changelog.ts), as the changelog sheet and
 // the update popover both read them.
@@ -127,17 +126,17 @@ const DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric"
 const INSTANT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 
 /**
- * When a release came out: `2h ago` today, `1d 8h ago` this week, a date past it. Releases land several a
- * day, so a list of bare dates showed the same `Dec 3` on every recent row, and a bare `1d ago` did the
- * same to yesterday's three. Past a day the reading keeps its hours (`formatElapsedMinutes`). A date
- * carries its year outside the current one, or always with `full`.
+ * When a release came out: `2h 35m ago`, `1d 8h ago`, then a date once it is a week old. Releases land
+ * several a day, so bare dates gave every recent row the same `Dec 2`, and a one-unit age (`relativeAge`)
+ * did the same to yesterday's three as `1d ago`. So the age is `formatAgo`, the shared two-unit recency
+ * reading, rather than a ladder of its own; the one rung this surface adds is the switch to a date, since
+ * nobody counts `4w 2d` back to a release. A date carries its year outside the current one, or always
+ * with `full`.
  */
 export function releaseWhen(iso: string, nowMs: number, full = false): string {
   const at = Date.parse(iso)
   if (!Number.isFinite(at)) return iso
-  const age = nowMs - at
-  if (age < 86_400_000) return relativeAge(iso, nowMs) ?? iso
-  if (age < RECENT_RELEASE_DAYS * 86_400_000) return `${formatElapsedMinutes(Math.floor(age / 60_000))} ago`
+  if (nowMs - at < RECENT_RELEASE_DAYS * 86_400_000) return formatAgo(iso, nowMs)
   const date = new Date(at)
   return !full && date.getFullYear() === new Date(nowMs).getFullYear() ? DAY.format(date) : DATE.format(date)
 }
