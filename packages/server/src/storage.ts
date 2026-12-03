@@ -248,6 +248,9 @@ export interface SessionRow {
   // over. A fork is not a child: it reports to the human. NULL on every other thread.
   forked_from_slug?: string | null
   forked_at?: string | null
+  // The instant that turn ended (its record's timestamp). The copied history keeps its own timestamps, so
+  // everything at or before this is the original's, not the fork's: questions, sub-agents, shells.
+  fork_cut_at?: string | null
 }
 
 /** Whether `row`'s worker was taught the MCP tools rather than the command line, and so still needs
@@ -1191,7 +1194,7 @@ export interface Storage {
   /** Link a child thread to the thread that spawned it — see SessionRow.parent_slug. */
   setParentSlug(slug: string, parentSlug: string): void
   /** Record where a forked thread came from — see SessionRow.forked_from_slug. */
-  setForkedFrom(slug: string, fromSlug: string, at: string): void
+  setForkedFrom(slug: string, fromSlug: string, at: string, cutAt: string): void
   /** Record the child rest whose handoff reached its parent — see SessionRow.child_reported_at. */
   setChildReportedAt(slug: string, at: string): void
   setProfile(slug: string, model: string, effort: string): void
@@ -1341,6 +1344,7 @@ export const STORAGE_SCHEMA = `
       -- FORKS (SessionRow.forked_from_slug / forked_at). Also in the ALTER list below.
       forked_from_slug TEXT,
       forked_at TEXT,
+      fork_cut_at TEXT,
       -- THE RECURRING PROMPT (scheduler.ts SOURCES 4, 5 and 7): one text, three independent triggers —
       -- every time the thread rests, every N ms on a clock, and/or every time its context is compacted.
       -- All flags 0 = off; there is no separate enable column, because another flag could only ever
@@ -1702,7 +1706,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -2735,7 +2739,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const acpAgentStmt = scope.prepare("UPDATE session SET acp_agent = ? WHERE project_id = @project_id AND slug = ?")
   const workerSurfaceStmt = scope.prepare("UPDATE session SET worker_surface = ? WHERE project_id = @project_id AND slug = ?")
   const parentSlugStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND slug = ?")
-  const forkedFromStmt = scope.prepare("UPDATE session SET forked_from_slug = ?, forked_at = ? WHERE project_id = @project_id AND slug = ?")
+  const forkedFromStmt = scope.prepare("UPDATE session SET forked_from_slug = ?, forked_at = ?, fork_cut_at = ? WHERE project_id = @project_id AND slug = ?")
   const childReportedStmt = scope.prepare("UPDATE session SET child_reported_at = ? WHERE project_id = @project_id AND slug = ?")
   // Stamps profile_set_at alongside model/effort: the OPERATOR's set-time. Both backends' setThreadProfile
   // paths write through here, and the stamp is what marks the pair as CHOSEN rather than observed — the
@@ -2907,6 +2911,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     parent_slug: row.parent_slug ?? null,
     forked_from_slug: row.forked_from_slug ?? null,
     forked_at: row.forked_at ?? null,
+    fork_cut_at: row.fork_cut_at ?? null,
     child_reported_at: row.child_reported_at ?? null,
     held_releases: row.held_releases ?? null,
   })
@@ -3482,7 +3487,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setAcpAgent: (slug, agentId) => void acpAgentStmt.run(agentId, slug),
     setWorkerSurface: (slug, surface) => void workerSurfaceStmt.run(surface, slug),
     setParentSlug: (slug, parentSlug) => void parentSlugStmt.run(parentSlug, slug),
-    setForkedFrom: (slug, fromSlug, at) => void forkedFromStmt.run(fromSlug, at, slug),
+    setForkedFrom: (slug, fromSlug, at, cutAt) => void forkedFromStmt.run(fromSlug, at, cutAt, slug),
     setChildReportedAt: (slug, at) => void childReportedStmt.run(at, slug),
     setProfile: (slug, model, effort) => void profileStmt.run(model, effort, new Date().toISOString(), slug),
     setPermissionMode: (slug, permissionMode) => void permissionModeStmt.run(permissionMode, new Date().toISOString(), slug),

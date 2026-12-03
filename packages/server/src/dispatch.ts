@@ -1039,7 +1039,7 @@ export interface DispatchOptions {
    *  `fromSessionId` is the source's session, `at` the chain uuid of the turn to cut after, `atRest` that
    *  turn's rest-divider sourceId as the source's transcript names it (recorded on the row), and
    *  `orientation` the note above the banner that tells the worker what it inherited. */
-  fork?: { fromSlug: string; fromSessionId: string; at: string; atRest: string; orientation: string }
+  fork?: { fromSlug: string; fromSessionId: string; at: string; atRest: string; cutAt: string; orientation: string }
 }
 
 export interface Dispatcher {
@@ -1543,7 +1543,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             deps.storage.setClaudeRuntime(slug, "broker")
             deps.storage.setWorkerSurface(slug, "cli")
             if (opts?.parentSlug) deps.storage.setParentSlug(slug, opts.parentSlug)
-            if (opts?.fork) deps.storage.setForkedFrom(slug, opts.fork.fromSlug, opts.fork.atRest)
+            if (opts?.fork) deps.storage.setForkedFrom(slug, opts.fork.fromSlug, opts.fork.atRest, opts.fork.cutAt)
             void deps.board.rebuild().catch(() => {})
             return { slug, sessionId }
           } catch (err) {

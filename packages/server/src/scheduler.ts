@@ -2644,6 +2644,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const sync = syncQuestionFences(deps.storage, {
         slug: row.slug,
         spawnedAt: row.spawned_at,
+        inheritedUntil: row.fork_cut_at ?? undefined,
         sightings: tele.questionSightings,
         autonomousGoal: autonomousGoalOf(row),
         childOf: childOfRow(deps.storage, row),

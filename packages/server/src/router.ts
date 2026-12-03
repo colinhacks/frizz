@@ -287,7 +287,7 @@ import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
-import { claudeTurnEndUuid, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
+import { claudeTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
@@ -2539,6 +2539,7 @@ export function createRouter(ctx: AppContext) {
     syncQuestionFences(ctx.storage, {
       slug,
       spawnedAt: row.spawned_at,
+      inheritedUntil: row.fork_cut_at ?? undefined,
       sightings: ctx.tailer.get(slug)?.questionSightings,
       autonomousGoal: autonomousGoal(row),
       childOf: childOfRow(ctx.storage, row),
@@ -3814,8 +3815,8 @@ export function createRouter(ctx: AppContext) {
         if (!source) throw new RpcRefusal(`no thread ${input.slug} in this project`)
         if ((source.backend ?? "claude") !== "claude") throw new RpcRefusal("only a Claude thread can be forked for now")
         const transcriptId = source.transcript_id ?? source.session_id
-        const at = claudeTurnEndUuid(ctx.project, transcriptId, input.at)
-        if (!at) throw new RpcRefusal("that point is not the end of a finished turn in this thread; pick another")
+        const end = claudeTurnEnd(ctx.project, transcriptId, input.at)
+        if (!end) throw new RpcRefusal("that point is not the end of a finished turn in this thread; pick another")
         const mode = PermissionMode.safeParse(source.permission_pending ?? source.permission_mode)
         const { slug: _slug, at: atRest, ...rest } = input
         const made = await ctx.dispatcher.dispatch(
@@ -3827,7 +3828,7 @@ export function createRouter(ctx: AppContext) {
           {
             backend: "claude",
             ...(mode.success ? { permissionMode: mode.data } : {}),
-            fork: { fromSlug: source.slug, fromSessionId: transcriptId, at, atRest, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
+            fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
           },
         )
         return { slug: made.slug, sessionId: made.sessionId }

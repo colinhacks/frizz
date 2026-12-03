@@ -1785,13 +1785,13 @@ function readRecordAt(file: string, offset: number): string | undefined {
 }
 
 /**
- * The chain uuid of the record that ended a turn, read back from that turn's rest divider (its sourceId
+ * The chain uuid and timestamp of the record that ended a turn, read back from that turn's rest divider (its sourceId
  * is `claude:<transcript id>:<byte offset>#rest`): what a fork hands the SDK as `resumeSessionAt` to
  * keep the conversation up to and including that turn (2026-12-04). Undefined for anything else: a
  * divider from another transcript, or a record that is not an assistant `end_turn`, so a fork can never
  * cut a turn in half.
  */
-export function claudeTurnEndUuid(project: Project, transcriptId: string, restSourceId: string): string | undefined {
+export function claudeTurnEnd(project: Project, transcriptId: string, restSourceId: string): { uuid: string; at: string } | undefined {
   const prefix = `claude:${transcriptId}:`
   if (!restSourceId.startsWith(prefix) || !restSourceId.endsWith("#rest")) return undefined
   const offset = Number(restSourceId.slice(prefix.length, -"#rest".length))
@@ -1804,8 +1804,8 @@ export function claudeTurnEndUuid(project: Project, transcriptId: string, restSo
   } catch {
     return undefined
   }
-  if (rec?.type !== "assistant" || rec?.message?.stop_reason !== "end_turn" || typeof rec.uuid !== "string") return undefined
-  return rec.uuid
+  if (rec?.type !== "assistant" || rec?.message?.stop_reason !== "end_turn" || typeof rec.uuid !== "string" || typeof rec.timestamp !== "string") return undefined
+  return { uuid: rec.uuid, at: rec.timestamp }
 }
 
 function inScreenshotCache(path: string): boolean {

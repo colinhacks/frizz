@@ -4855,6 +4855,11 @@ export const ThreadView = z.object({
    *  any band, the queue, a count or a badge — and is drawn under its parent instead, unless it stands at a
    *  gate only the human can settle (drawnUnderParent). */
   parentSlug: z.string().optional(),
+  /** FORKS (2026-12-04): this thread started as a copy of another's conversation. `slug` is that thread,
+   *  present only while it still exists; `at` is the rest divider (its sourceId in THAT thread's
+   *  transcript) it was forked after; `cutAt` is when that turn ended, so every message of this thread at
+   *  or before it is the inherited copy. */
+  forkedFrom: z.object({ slug: z.string().optional(), at: z.string(), cutAt: z.string() }).strict().optional(),
   /** This child's rest is one that would have put it in the human's queue, so its handoff goes to its
    *  PARENT instead (board.ts deriveChildHandoff; the scheduler delivers it once per rest). A permission
    *  prompt, a secret request and a usage-limit stop are not handoffs: they still queue for the human. */
