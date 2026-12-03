@@ -322,8 +322,12 @@ function AccountsBlock({ list, window, scale }: { list: AccountList; window: Quo
                 {active && <span className="shrink-0 whitespace-pre text-muted"> · in use</span>}
               </span>
               <span className="shrink-0 tabular-nums">
-                {account.state === "ok"
-                  ? left !== undefined ? <span className={tone}>{left}%</span> : <span className="text-muted" title={`No ${window.label} reading for this account`}>—</span>
+                {/* The account in use shows its number whatever the helper last said of it: the server lays the
+                    gauge's own reading over this row, and a helper's "Spent" from before a reset would
+                    otherwise hide the headroom the gauge above already shows. The helper's word stays in
+                    the title. */}
+                {account.state === "ok" || (active && left !== undefined)
+                  ? left !== undefined ? <span className={tone} title={account.state === "ok" ? undefined : `Account helper: ${ACCOUNT_STATE_WORDS[account.state]}`}>{left}%</span> : <span className="text-muted" title={`No ${window.label} reading for this account`}>—</span>
                   : <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state]}</span>}
               </span>
             </li>

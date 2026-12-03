@@ -105,3 +105,31 @@ test("desktop UsageCard puts the harness name before its mark, shows compact pla
   assert.doesNotMatch(claudeBlock, /data-usage-active=""/)
   assert.doesNotMatch(claudeBlock, /data-quota-window-row="5h"[^>]*><span class="[^"]*text-fg[^"]*">5h<\/span>/, "inactive provider rows do not highlight in full fg")
 })
+
+test("the account in use shows its reading even when the helper last called it spent; other spent accounts say so", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: { model: "opus" }, codex: {} })
+  client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "a@example.com" } })
+  // a's limit has reset: the gauge reads 10% used, and the server laid that over a's row, but the helper's
+  // held verdict is still "spent".
+  client.setQueryData(["quota"], {
+    claude: {
+      status: "ok",
+      account: "a@example.com",
+      windows: [{ key: "weekly", label: "Weekly", usedPercent: 10 }],
+      helperAccounts: {
+        helper: "accounts-helper",
+        active: "a",
+        accounts: [
+          { id: "a", label: "a@example.com", state: "spent", windows: [{ key: "weekly", label: "Weekly", usedPercent: 10 }] },
+          { id: "b", label: "b@example.com", state: "spent", windows: [{ key: "weekly", label: "Weekly", usedPercent: 100 }] },
+        ],
+      },
+    },
+    codex: { status: "unavailable", windows: [] },
+  })
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
+  const row = (id: string) => html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
+  assert.match(row("a"), /title="Account helper: Spent"[^>]*>90%</, "the in-use row reads the gauge's headroom")
+  assert.match(row("b"), />Spent</, "another spent account still says so")
+})

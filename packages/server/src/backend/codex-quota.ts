@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import type { ProviderQuota, QuotaWindow } from "@frizz/shared"
 import { defaultCodexHome } from "./codex.ts"
 import { resolveCodexExecutable } from "./codex-executable.ts"
-import { readCodexAccountId, readCodexAuthState } from "./auth-status.ts"
+import { readCodexAccountEmail, readCodexAccountId, readCodexAuthState } from "./auth-status.ts"
 import { isRuntimeDeferred } from "../runtime-deferral.ts"
 // The SAME handshake identity the dispatch path uses, so the app-server sees one consistent client.
 import { CLIENT_INFO, CLIENT_CAPABILITIES } from "./codex-app-server.ts"
@@ -438,11 +438,15 @@ async function refreshCodexQuota(state: CodexQuotaState, codexHome: string, code
   // a chip is no reason to fetch it. Not a failed read either: nothing was asked, so no backoff is spent
   // and the first poll after the thread that brings it down gets its reading.
   if (credential !== SIGNED_OUT && !isRuntimeDeferred("codex") && (force || now >= state.retryAt)) {
+    // Tagged with the account it was read for, when the credential named the same one before and after
+    // the read (claude-quota.ts refreshQuota has why); the rollout tail below never is.
+    const before = readCodexAccountEmail(codexHome)
     try {
       quota = await queryCodexRateLimits(codexHome, codexBin)
     } catch {
       quota = undefined
     }
+    if (quota && before !== undefined && readCodexAccountEmail(codexHome) === before) quota = { ...quota, account: before }
     if (quota) {
       state.failures = 0
       state.retryAt = 0

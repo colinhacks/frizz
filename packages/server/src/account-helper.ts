@@ -274,6 +274,9 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     // cold first read, or the first after a switch, waits on the helper.
     const pending = listing.get(provider)
     if (pending && pending.signedIn === signedIn) return current ? current.value : pending.read
+    // A read a later one superseded (another account signed in meanwhile) neither writes the held list
+    // nor clears the listing: its answer would evict the newer account's list and start a third read.
+    const entry: { signedIn: string | undefined; read: Promise<AccountList | undefined> } = { signedIn, read: Promise.resolve(undefined) }
     const next = (async () => {
       let value: AccountList | undefined
       try {
@@ -286,12 +289,13 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
       } catch (error) {
         log(`accounts ${provider}: ${message(error)}`)
       }
-      lists.set(provider, { key, atMs: now(), signedIn, value })
+      if (listing.get(provider) === entry) lists.set(provider, { key, atMs: now(), signedIn, value })
       return value
     })().finally(() => {
-      if (listing.get(provider)?.read === next) listing.delete(provider)
+      if (listing.get(provider) === entry) listing.delete(provider)
     })
-    listing.set(provider, { signedIn, read: next })
+    entry.read = next
+    listing.set(provider, entry)
     return current ? current.value : next
   }
 

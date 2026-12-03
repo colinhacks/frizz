@@ -403,6 +403,17 @@ test("codex quota: a healthy reading is shared for a minute, and callers that ar
   assert.equal(await starts(), 3)
 }))
 
+test("codex quota: a live reading names the account it was read for, and a memo after a switch still names the old one", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin) => {
+  const idToken = (email: string) => `x.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.x`
+  const signInAs = (email: string) => writeFile(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: "tok", account_id: email, id_token: idToken(email) } }))
+  await signInAs("a@example.com")
+  assert.equal((await readCodexQuota(home, bin, { now: () => 0 })).account, "a@example.com")
+  // The memo is the only thing that can still hand out a's numbers once c is signed in, and it says so.
+  await signInAs("c@example.com")
+  assert.equal((await readCodexQuota(home, bin, { now: () => 30 * SEC })).account, "a@example.com")
+  assert.equal((await readCodexQuota(home, bin, { now: () => 31 * SEC, force: true })).account, "c@example.com")
+}))
+
 test("codex quota: a live read that cannot succeed backs off, doubling — until a recheck or a new credential asks again", { skip: process.platform === "win32" }, () => withCodexStandIn(false, async (home, bin, starts, signIn) => {
   await signIn("acct-1")
   const poll = async (at: number) => { await readCodexQuota(home, bin, { now: () => at }) }
@@ -616,6 +627,20 @@ test("claude quota: the OAuth endpoint is the primary source — the CLI is neve
   assert.equal(q.planType, "max")
   assert.deepEqual(q.windows.map((w) => [w.key, w.usedPercent]), [["5h", 30], ["weekly", 47]])
   assert.equal(cliCalls, 0)
+}))
+
+test("claude quota: a reading names the account it was read for, unless the sign-in changed during the read", () => withCache(async (cacheDir) => {
+  let account = "a@example.com"
+  const deps = { cacheDir, readToken: async () => "tok-live", fetchImpl: usageResponse(200, endpointBody), readAccount: () => account }
+  assert.equal((await readClaudeQuota("claude-test", { ...deps, now: () => 0 })).account, "a@example.com")
+  // Served from the cache after a switch, the reading still names a: that is what keeps it off c's row.
+  account = "c@example.com"
+  assert.equal((await readClaudeQuota("claude-test", { ...deps, now: () => 1 })).account, "a@example.com")
+  // A sign-in that moves while the request is in flight leaves the answer's account unknown.
+  const switching = (async (...args: Parameters<typeof fetch>) => { account = "d@example.com"; return usageResponse(200, endpointBody)(...args) }) as typeof fetch
+  const q = await readClaudeQuota("claude-test", { ...deps, fetchImpl: switching, now: () => 2 }, { force: true })
+  assert.equal(q.status, "ok")
+  assert.equal(q.account, undefined)
 }))
 
 test("claude quota: a rejected token (401) starts Claude Code once, which owns refresh, and the endpoint accepting the token ends its backoff", () => withCache(async (cacheDir) => {

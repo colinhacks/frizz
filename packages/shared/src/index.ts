@@ -5691,6 +5691,10 @@ export const ProviderQuota = z.object({
   planType: z.string().optional(), // "pro" / "max" / etc. when the source reports it
   windows: z.array(QuotaWindow),
   detail: z.string().optional(), // why unavailable, or an extra note
+  // The signed-in account's email (as readAccountEmails names it) this reading was taken for, when the
+  // credential named the same account before and after the read. Absent when that is unknown: a reading
+  // served from a cache can predate an account switch, and only this says whose numbers they are.
+  account: z.string().optional(),
   // Recovery evidence from a LIVE Codex read only. Rollout quota has no account identity or freshness
   // guarantee and must never wake a failed thread. accountKey is a hash, not a credential/account id.
   codexRecovery: z.object({

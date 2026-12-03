@@ -96,13 +96,16 @@ export async function withHelperAccounts(snapshot: QuotaSnapshot, helper: Accoun
  *
  *  Which row that is follows the credential, not the helper's word: an account labeled with the signed-in
  *  email is the one in use, and is marked active, so the tick sits beside the email the card heads with.
- *  Only a list with no such label falls back to the helper's `active`. */
+ *  Only a list with no such label falls back to the helper's `active`. A reading that does not name the
+ *  signed-in account leaves the helper's reading in place. */
 function withSignedInReading(list: AccountList, quota: ProviderQuota, signedIn: string | undefined): AccountList {
   const email = signedIn?.toLowerCase()
   const inUse = (email && list.accounts.find((a) => a.label.trim().toLowerCase() === email)?.id) ?? list.active
   if (inUse === undefined) return list
   const marked = inUse === list.active ? list : { ...list, active: inUse }
-  if (quota.status !== "ok" || quota.windows.length === 0) return marked
+  // Only a reading taken for the signed-in account: a cached one can predate a switch, and would put the
+  // previous account's numbers on this row (each reader tags its live reading; see ProviderQuota.account).
+  if (quota.status !== "ok" || quota.windows.length === 0 || !email || quota.account?.toLowerCase() !== email) return marked
   const own = new Set(quota.windows.map((w) => w.key))
   return {
     ...marked,

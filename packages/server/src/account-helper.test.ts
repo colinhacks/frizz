@@ -20,7 +20,12 @@ process.stdin.on("end", () => {
   fs.appendFileSync(logPath, JSON.stringify(request) + "\\n")
   const answers = JSON.parse(fs.readFileSync(answersPath, "utf8"))
   const key = request.op === "accounts" || request.op === "handover" ? request.op + ":" + request.provider : request.op
-  const answer = answers[key]
+  const seen = fs.readFileSync(logPath, "utf8").split("\\n").filter(Boolean).filter((l) => JSON.parse(l).op === request.op).length
+  const scripted = answers[key]
+  // { delays: [ms, …], answer }: the Nth request of this op waits delays[N-1] before answering.
+  const answer = scripted && scripted.delays ? scripted.answer : scripted
+  const delay = scripted && scripted.delays ? scripted.delays[seen - 1] || 0 : 0
+  if (delay) return setTimeout(() => process.stdout.write(JSON.stringify(answer)), delay)
   if (answer === "hang") return setTimeout(() => {}, 60_000)
   if (answer === "fail") { process.stderr.write("broken helper\\n"); process.exit(3) }
   if (answer === "garbage") return process.stdout.write("not json")
@@ -156,7 +161,7 @@ test("the account in use carries the provider's own reading, so its row and the 
     const helper = createAccountHelper({ readConfig: () => f.config, log: () => {} })
     const gauge = { key: "weekly", label: "Weekly", usedPercent: 97, resetsAt: 1_800_000_000 }
     const snapshot = await withHelperAccounts({
-      claude: { status: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 19 }, gauge] },
+      claude: { status: "ok", account: "a@example.com", windows: [{ key: "5h", label: "5h", usedPercent: 19 }, gauge] },
       codex: { status: "unavailable", windows: [] },
     }, helper, { claude: "a@example.com" })
     const accounts = snapshot.claude.helperAccounts?.accounts ?? []
@@ -195,7 +200,7 @@ test("a switch the helper made on its own is not hidden behind the held list: th
 
     // A helper that has not caught up still names a; the credential, and the gauge read with it, say c.
     f.set({ describe: DESCRIBE, "accounts:claude": before })
-    const gauge = { claude: { status: "ok" as const, windows: [{ key: "5h", label: "5h", usedPercent: 1 }] }, codex: { status: "unavailable" as const, windows: [] } }
+    const gauge = { claude: { status: "ok" as const, account: "c@example.com", windows: [{ key: "5h", label: "5h", usedPercent: 1 }] }, codex: { status: "unavailable" as const, windows: [] } }
     const snapshot = await withHelperAccounts(gauge, helper, { claude: "a@example.com" })
     const list = (await withHelperAccounts(gauge, helper, { claude: "c@example.com" })).claude.helperAccounts
     assert.equal(snapshot.claude.helperAccounts?.active, "a")
@@ -203,6 +208,50 @@ test("a switch the helper made on its own is not hidden behind the held list: th
     const fiveHour = (id: string) => list?.accounts.find((a) => a.id === id)?.windows.find((w) => w.key === "5h")?.usedPercent
     assert.equal(fiveHour("c"), 1, "and it carries the gauge's reading")
     assert.equal(fiveHour("a"), 3, "while the account the helper named keeps its own")
+  } finally {
+    f.done()
+  }
+})
+
+test("a reading taken for another account, or for no known one, leaves the in-use row its own reading", async () => {
+  // The quota cache still holds a's reading after the credential moved to c (a Codex memo, a Claude
+  // reading served while it refreshes). Laying it over c's row would show a's usage under c.
+  const f = fixture({ describe: DESCRIBE, "accounts:claude": {
+    active: "c",
+    accounts: [
+      { id: "a", label: "a@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 99 }] },
+      { id: "c", label: "c@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 2 }] },
+    ],
+  } })
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, log: () => {} })
+    const reading = (account: string | undefined) => ({
+      claude: { status: "ok" as const, ...(account ? { account } : {}), windows: [{ key: "weekly", label: "Weekly", usedPercent: 99 }] },
+      codex: { status: "unavailable" as const, windows: [] },
+    })
+    const weeklyOfC = async (account: string | undefined) => (await withHelperAccounts(reading(account), helper, { claude: "c@example.com" })).claude.helperAccounts?.accounts.find((a) => a.id === "c")?.windows[0]?.usedPercent
+    assert.equal(await weeklyOfC("a@example.com"), 2, "the previous account's reading stays off the new account's row")
+    assert.equal(await weeklyOfC(undefined), 2, "and so does a reading that names no account (the rollout tail)")
+    assert.equal(await weeklyOfC("C@Example.com"), 99, "the signed-in account's own reading is laid over, whatever its case")
+  } finally {
+    f.done()
+  }
+})
+
+test("a read that a sign-in superseded does not evict the newer account's list", async () => {
+  // a's read is slow; c signs in meanwhile and c's read answers first. a's late answer must not replace
+  // c's held list, or c's next poll starts a third read and waits on it.
+  const f = fixture({ describe: DESCRIBE, "accounts:claude": { delays: [300, 0], answer: ACCOUNTS } })
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => 0, log: () => {} })
+    const slow = helper.accounts("claude", "a@example.com")
+    // Let a's read reach the helper before c's starts, so a is the first request and takes the delay.
+    const until = Date.now() + 5_000
+    while (f.requests().filter((r) => r.op === "accounts").length < 1 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10))
+    await helper.accounts("claude", "c@example.com")
+    await slow
+    await helper.accounts("claude", "c@example.com")
+    assert.equal(f.requests().filter((r) => r.op === "accounts").length, 2, "c's list is still the held one")
   } finally {
     f.done()
   }

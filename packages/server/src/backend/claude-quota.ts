@@ -9,6 +9,7 @@ import type { ProviderQuota, QuotaWindow } from "@frizz/shared"
 import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
 import { currentQuotaLabel, readObservedClaudeQuota, type ObservedClaudeQuota, type ObservedWindow } from "./claude-quota-observed.ts"
 import { log as frizzLog } from "../logging.ts"
+import { readClaudeAccountEmail } from "./auth-status.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -279,6 +280,9 @@ export interface ClaudeQuotaDeps {
    *  injected, which stands for the whole credential lookup, so a test that scripts the token is never
    *  reached by the machine's own environment. */
   readRoute?: (configDir: string) => Promise<ConfiguredRoute | undefined>
+  /** The signed-in account's email (readClaudeAccountEmail), which tags each reading. Defaults to the
+   *  real one unless `readToken` is injected, like `readRoute`. */
+  readAccount?: () => string | undefined
 }
 
 // ---- The configured route: the address and credential Claude Code was TOLD to use ----
@@ -474,7 +478,25 @@ async function runClaudeUsage(claudeBin: string): Promise<string> {
 // uniformly. `standing` is the persisted record read under the refresh lock: `cli`, Claude Code's last
 // start (a result or a ClaudeCodeRefreshFailed that carries one means it was started again), and
 // `configured`, the configured route's backoff. The caller persists whatever comes back.
+// A reading is tagged with the account it was taken for, so one served from the cache after an account
+// switch can be told apart from the new account's (quota.ts lays it over the in-use account's row only
+// when they match). The credential is read before and after the request, and a read it changed under is
+// left untagged: which account answered is then unknown.
 async function refreshQuota(
+  claudeBin: string,
+  deps: ClaudeQuotaDeps,
+  now: number,
+  standing: Pick<SharedQuota, "cli" | "configured"> | undefined,
+): Promise<{ quota: ProviderQuota; cli?: CliRuns }> {
+  const readAccount = deps.readAccount ?? (deps.readToken ? () => undefined : () => readClaudeAccountEmail())
+  const before = readAccount()
+  const refreshed = await refreshQuotaUntagged(claudeBin, deps, now, standing)
+  const account = before !== undefined && readAccount() === before ? before : undefined
+  const { account: _untrusted, ...quota } = refreshed.quota
+  return { ...refreshed, quota: account && quota.status === "ok" ? { ...quota, account } : quota }
+}
+
+async function refreshQuotaUntagged(
   claudeBin: string,
   deps: ClaudeQuotaDeps,
   now: number,
