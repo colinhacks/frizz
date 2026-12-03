@@ -79,17 +79,28 @@ test("a signed-in machine's menu says nothing", { skip: !baseUrl, timeout: 60_00
   }
 })
 
-test("the phone's sheet says it on the row that carries the provider's name", { skip: !baseUrl, timeout: 60_000 }, async () => {
+// The sheet's provider column became a heading over each group in #158, and the note moved with the name onto
+// it: the heading is the row that carries the provider's name now, and no model row says it.
+test("the phone's sheet says it on the heading that carries the provider's name", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { page, errors } = await openPage("&signedOut=codex", true)
   try {
     await page.waitForSelector("button")
     await page.tap("button")
-    await page.waitForSelector("[data-mobile-model-row]")
-    const rows = await page.$$eval("[data-mobile-model-row]", (rows) =>
-      rows.map((row) => ({ model: row.getAttribute("data-mobile-model-row"), note: row.querySelector("[data-mobile-model-signed-out]")?.textContent ?? null })),
+    await page.waitForSelector("[data-mobile-model-group]")
+    const groups = await page.$$eval("[data-mobile-model-group]", (rows) =>
+      rows.map((row) => {
+        const note = row.querySelector("[data-mobile-model-signed-out]")
+        return { name: (row.textContent ?? "").replace(note?.textContent ?? "", "").trim(), note: note?.textContent ?? null }
+      }),
     )
-    assert.deepEqual(rows.filter((row) => row.note).map((row) => row.model), ["gpt-6-astra"], "once, on the Codex group's first row")
-    assert.equal(rows.find((row) => row.note)!.note, "Not signed in")
+    assert.deepEqual(groups, [{ name: "Claude Code", note: null }, { name: "Codex", note: "Not signed in" }])
+    assert.equal(await page.$$eval("[data-mobile-model-row] [data-mobile-model-signed-out]", (notes) => notes.length), 0, "once, on the heading, not again on a model")
+    // Its models can still be picked, as on the desktop: Send is where the sign-in is offered. The sheet slides up,
+    // and a tap on a row still below the fold lands on nothing, so the tap waits for it to come to rest.
+    await page.$eval("[data-mobile-model-sheet]", (sheet) => Promise.all(sheet.getAnimations().map((a) => a.finished)))
+    await page.$eval("[data-mobile-model-row='gpt-6-astra']", (el) => el.scrollIntoView({ block: "center" }))
+    await page.tap("[data-mobile-model-row='gpt-6-astra']")
+    assert.equal(await page.$eval("[data-mobile-model-row='gpt-6-astra']", (row) => row.getAttribute("aria-checked")), "true")
     assert.deepEqual(errors, [])
   } finally {
     await page.close()
