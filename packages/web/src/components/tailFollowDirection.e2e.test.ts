@@ -121,9 +121,9 @@ test("a reader who nudges up 10px from the latest is left exactly where they are
     assert.equal(nudged.jumpVisible, true, `${Math.round(nudged.distance)}px up is detached: "Jump to latest" is drawn`)
     await append(page)
     const after = await read(page)
-    // The messages on screen in both readings did not move. (Not the scrollTop: each append here also trims a
-    // message off the window's head, and the trim's restore moves the scrollTop to keep the reader's rows still.) (Rows under the new message, the status row and
-    // the like, go down by its height: they are below it.)
+    // The messages on screen in both readings did not move. Not the scrollTop: each append here also trims a
+    // message off the window's head, and the trim's restore moves the scrollTop to keep the reader's rows still.
+    // Rows under the new message (the status row and the like) go down by its height, so only messages count.
     const shared = Object.keys(nudged.rows).filter((key) => /^m\d+$/.test(key) && key in after.rows)
     assert.ok(shared.length > 0, "some row was on screen before and after the append")
     for (const key of shared) assert.equal(after.rows[key], nudged.rows[key], `row ${key} stayed put under the reader`)

@@ -1994,7 +1994,7 @@ function VirtualizedThreadTranscript({
     staticGrowthEndedAtRef.current = -Infinity
     followingTailRef.current = true
     readerScrollRef.current = NO_READER_SCROLL
-    virtualizer.options.scrollEndThreshold = openingRef.current ? -1 : TAIL_FOLLOW_PX
+    virtualizer.options.scrollEndThreshold = openingRef.current ? -1 : tailBand()
     setAtEnd(true)
   }, [releaseClaim, virtualizer])
 
@@ -2532,7 +2532,7 @@ function VirtualizedThreadTranscript({
     readerAnchorRef.current = null
     nearTopLoadArmedRef.current = false
     readerScrollRef.current = NO_READER_SCROLL
-    followingTailRef.current = scroller.scrollHeight - scroller.clientHeight <= TAIL_FOLLOW_PX
+    followingTailRef.current = scroller.scrollHeight - scroller.clientHeight <= tailBand()
     setAtEnd(followingTailRef.current)
     holdAgainstMomentum(scroller, "top", syncTailFollow)
     virtualizer.scrollToOffset(0, { behavior: "instant" })
