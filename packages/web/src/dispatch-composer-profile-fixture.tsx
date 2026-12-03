@@ -2,6 +2,7 @@ import { useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { BoardSnapshot, CodexModel, DispatchPreferences, SetDispatchPreferenceInput } from "@frizz/shared"
+import { LightboxHost } from "./components/Lightbox.tsx"
 import { DispatchForm, NewThreadDialog } from "./components/NewThreadModal.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { SheetPresence } from "./lib/sheetMotion.tsx"
@@ -142,6 +143,8 @@ function PhonePage() {
       )}
       {/* Held while it leaves, as App.tsx holds it: a phone's page slides away before it unmounts. */}
       <SheetPresence>{open && <NewThreadDialog onClose={() => setOpen(false)} />}</SheetPresence>
+      {/* The picture viewer an attachment's tile opens, which PageHosts mounts on every page of the app. */}
+      <LightboxHost />
     </main>
   )
 }

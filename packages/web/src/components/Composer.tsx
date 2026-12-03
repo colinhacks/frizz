@@ -2,7 +2,7 @@ import { createContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useS
 import { useSnapshot } from "valtio"
 import { ArrowUp, FileText, Keyboard, Loader2, Mic, Paperclip, Plus, X } from "lucide-react"
 import { ATTACHMENT_ACCEPT, ATTACHMENT_MAX_BYTES, isAllowedAttachmentName, type ThreadSkill } from "@frizz/shared"
-import { showToast } from "../store.ts"
+import { openLightbox, showToast } from "../store.ts"
 import { joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
 import { splitProseByTokens } from "../lib/composerContext.ts"
 import { boxKey, isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter } from "../lib/composerKeyboard.ts"
@@ -19,6 +19,8 @@ import { uploadAttachment, type AttachmentUploadResult } from "../lib/attachment
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { localImageUrl } from "../lib/markdownTargets.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
+import { lightboxImageFor } from "../lib/lightbox.ts"
+import { openLocalPath } from "../lib/local-file-links.ts"
 import { basename } from "../lib/paths.ts"
 import { useKeyboardInset, useUndoKeyboardPan } from "../lib/keyboardInset.ts"
 import { attachTrayDrawn, attachTrayHeight, keyboardHeightFrom, keyboardSlot, latchKeyboard, yieldDelay, type AttachTrayState, type KeyboardLatch } from "../lib/attachTray.ts"
@@ -899,6 +901,8 @@ export function Composer({
             key={`${a.path}-${i}`}
             attachment={a}
             disabled={busy}
+            large={page}
+            onOpen={() => previewAttachment(attachments, i)}
             onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
           />
         ))}
@@ -1146,6 +1150,7 @@ export function Composer({
               key={`${a.path}-${i}`}
               attachment={a}
               disabled={busy}
+              onOpen={() => previewAttachment(attachments, i)}
               onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
             />
           ))}
@@ -1276,59 +1281,91 @@ export function Composer({
   )
 }
 
-// One attached file as a compact square tile. An image renders a /local-image thumbnail (object-cover,
-// the same gated route the transcript uses); a document renders a bordered tile with a file glyph and
-// its extension. A broken image (route 4xx / missing file) falls back to the document tile so a stale
-// path is never a blank square. The × removes just this path from the draft. `title` carries the full
-// path so the raw location is still one hover away.
+// One attached file as a square tile. An image renders a /local-image thumbnail (object-cover, the same
+// gated route the transcript uses); a document renders a bordered tile with a file glyph and its
+// extension. A broken image (route 4xx / missing file) falls back to the document tile so a stale path is
+// never a blank square. `title` carries the full path so the raw location is still one hover away.
+//
+// THE TILE OPENS WHAT IT SHOWS. A tap on a picture opens the lightbox viewer on it, paging through the
+// draft's other pictures (previewAttachment below); a tap on a document opens it the way a path in a
+// message does. A thumbnail this size cannot tell two screenshots apart, so until 2026-12-03 the only way
+// to check the right one was attached was to send it.
+//
+// The × removes just this path from the draft. A mouse finds it on hover; a finger has no hover, so on a
+// touch screen it is always drawn and its hit area grows past the 16px dot (`after:` inset) to a ~32px
+// square. Until 2026-12-03 it was hover-only everywhere, which left a phone no way to drop a wrong pick.
 function AttachmentChip({
   attachment,
   disabled,
+  large,
+  onOpen,
   onRemove,
 }: {
   attachment: { path: string; kind: "image" | "file" }
   disabled?: boolean
+  /** The phone's new-thread page, which has the room: 64px rather than 44px. */
+  large?: boolean
+  onOpen: () => void
   onRemove: () => void
 }) {
   const [broken, setBroken] = useState(false)
   const base = basename(attachment.path)
   const ext = (base.includes(".") ? base.split(".").pop()! : "").toUpperCase()
   const asImage = attachment.kind === "image" && !broken
+  const tile = large ? "h-16 w-16" : "h-11 w-11"
   return (
     // The tile drags out as its file (lib/localFileDrag.ts): the attachment is a real file on this
     // machine, and the tile is the only handle on it until the message is sent.
-    <div className="group/att relative h-11 w-11" title={base} {...localFileDragProps(attachment.path)}>
-      {asImage ? (
-        <img
-          src={localImageUrl(attachment.path)}
-          alt={base}
-          onError={() => setBroken(true)}
-          className="h-11 w-11 rounded-md border border-border object-cover"
-        />
-      ) : (
-        <div className="flex h-11 w-11 flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-panel-2 px-1">
-          <FileText size={15} strokeWidth={2} className="shrink-0 text-muted" />
-          {/* `-mx-1` cancels the tile's px-1 for the LABEL only: the inset is there to give the icon
-              air, and spending it on the badge too left 34px of the tile's 44 for text. At 8px caps
-              that is ~5.5px a character, so a seven-letter extension clipped to "PARQ…" — measured
-              39px needed against 34px available, once .parquet/.sqlite3 became attachable. The icon
-              keeps its inset; the label now gets the full 42px and every extension up to seven
-              characters fits. */}
-          {ext && <span className="-mx-1 max-w-[calc(100%+0.5rem)] truncate text-[8px] font-medium leading-none text-muted-80">{ext}</span>}
-        </div>
-      )}
+    <div data-attachment-chip className={`group/att relative ${tile}`} title={base} {...localFileDragProps(attachment.path)}>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`Preview ${base}`}
+        className={`block ${tile} rounded-md outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 [-webkit-tap-highlight-color:transparent]`}
+      >
+        {asImage ? (
+          <img
+            src={localImageUrl(attachment.path)}
+            alt={base}
+            onError={() => setBroken(true)}
+            className={`${tile} rounded-md border border-border object-cover`}
+          />
+        ) : (
+          <div className={`flex ${tile} flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-panel-2 px-1`}>
+            <FileText size={large ? 20 : 15} strokeWidth={2} className="shrink-0 text-muted" />
+            {/* `-mx-1` cancels the tile's px-1 for the LABEL only: the inset is there to give the icon
+                air, and spending it on the badge too left 34px of the tile's 44 for text. At 8px caps
+                that is ~5.5px a character, so a seven-letter extension clipped to "PARQ…" — measured
+                39px needed against 34px available, once .parquet/.sqlite3 became attachable. The icon
+                keeps its inset; the label now gets the full 42px and every extension up to seven
+                characters fits. */}
+            {ext && <span className="-mx-1 max-w-[calc(100%+0.5rem)] truncate text-[8px] font-medium leading-none text-muted-80">{ext}</span>}
+          </div>
+        )}
+      </button>
       <button
         type="button"
         onClick={onRemove}
         disabled={disabled}
         title={`Remove ${base}`}
         aria-label={`Remove ${base}`}
-        className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-border bg-bg text-muted opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover/att:opacity-100 disabled:hidden"
+        className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-border bg-bg text-muted opacity-0 transition-opacity after:absolute after:-inset-2 after:content-[''] hover:text-fg focus-visible:opacity-100 group-hover/att:opacity-100 disabled:hidden pointer-coarse:-right-2 pointer-coarse:-top-2 pointer-coarse:h-5 pointer-coarse:w-5 pointer-coarse:text-fg pointer-coarse:opacity-100"
       >
         <X size={10} strokeWidth={2.5} />
       </button>
     </div>
   )
+}
+
+// Opens one attachment of a draft. A picture opens in the lightbox viewer with the draft's other pictures
+// beside it, so a draft of three screenshots pages through all three; anything else opens the way a path
+// in a message does (lib/local-file-links.ts).
+function previewAttachment(attachments: readonly { path: string; kind: "image" | "file" }[], index: number) {
+  const picked = attachments[index]
+  if (!picked) return
+  if (picked.kind !== "image") return openLocalPath(picked.path)
+  const pictures = attachments.filter((a) => a.kind === "image")
+  openLightbox(pictures.map((a) => lightboxImageFor(a.path, null)), pictures.indexOf(picked))
 }
 
 // The phone page's anchor for the `/` menu: a strip over the line the token sits on. The mirror is the
