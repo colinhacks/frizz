@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { ChangelogEntry } from "@frizz/shared"
-import { compareVersions, demoteHeadings, linkMentions, neighbors, pendingSummaries, plainSummary, releaseNotes, releaseStanding } from "./changelog.ts"
+import { compareVersions, demoteHeadings, linkMentions, neighbors, pendingSummaries, plainSummary, releaseInstant, releaseNotes, releaseStanding, releaseWhen } from "./changelog.ts"
 
 const entry = (pkg: ChangelogEntry["package"], version: string, summary?: string): ChangelogEntry => ({
   package: pkg, version, publishedAt: "2026-12-01T00:00:00Z", url: "", body: summary ?? "", ...(summary ? { summary } : {}),
@@ -70,4 +70,31 @@ test("neighbors steps through one package's releases only", () => {
 
 test("plainSummary drops the Markdown a one-line preview cannot draw", () => {
   assert.equal(plainSummary("Shortcuts get a `?` sheet, **Update** works, see [the docs](https://x.y)."), "Shortcuts get a ? sheet, Update works, see the docs.")
+})
+
+test("releaseWhen reads a release from the last week as its age and an older one as its date", () => {
+  const now = Date.parse("2026-12-03T15:00:00Z")
+  assert.equal(releaseWhen("2026-12-03T15:00:00Z", now), "just now")
+  assert.equal(releaseWhen("2026-12-03T14:59:30Z", now), "just now")
+  assert.equal(releaseWhen("2026-12-03T14:00:00Z", now), "1h ago")
+  assert.equal(releaseWhen("2026-12-03T12:25:00Z", now), "2h 35m ago", "two releases on one day no longer read alike")
+  assert.equal(releaseWhen("2026-12-02T15:00:00Z", now), "1d ago")
+  assert.equal(releaseWhen("2026-12-02T14:59:00Z", now), "1d ago")
+  assert.equal(releaseWhen("2026-12-02T07:00:00Z", now), "1d 8h ago", "yesterday's releases keep their hours")
+  assert.equal(releaseWhen("2026-12-02T03:00:00Z", now), "1d 12h ago")
+  assert.equal(releaseWhen("2026-11-30T15:00:00Z", now), "3d ago")
+  assert.equal(releaseWhen("2026-11-26T16:00:00Z", now), "6d 23h ago")
+  const weekOld = new Date("2026-11-26T15:00:00Z")
+  assert.equal(releaseWhen(weekOld.toISOString(), now), new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(weekOld))
+  const lastYear = new Date("2025-12-20T12:00:00Z")
+  assert.equal(releaseWhen(lastYear.toISOString(), now), new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(lastYear))
+  assert.equal(releaseWhen(weekOld.toISOString(), now, true), new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(weekOld), "a release page always names the year")
+  assert.equal(releaseWhen("2026-11-26T15:00:01Z", now), "6d 23h ago")
+  assert.equal(releaseWhen("2026-12-03T14:00:00Z", now, true), "1h ago")
+  assert.equal(releaseWhen("not a date", now), "not a date")
+})
+
+test("releaseInstant gives the exact time for a hover title", () => {
+  assert.match(releaseInstant("2026-12-03T14:00:00Z") ?? "", /2026/)
+  assert.equal(releaseInstant("not a date"), undefined)
 })
