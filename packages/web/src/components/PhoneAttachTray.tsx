@@ -1,5 +1,5 @@
-import { forwardRef, useLayoutEffect, useRef, type ReactNode } from "react"
-import { Camera, ClipboardPaste, Images, Loader2 } from "lucide-react"
+import { forwardRef, useLayoutEffect, useRef, type InputHTMLAttributes, type RefCallback } from "react"
+import { Camera, ClipboardPaste, Images, Loader2, type LucideIcon } from "lucide-react"
 import { ATTACHMENT_ACCEPT } from "@frizz/shared"
 import { canPasteImages, pasteImages } from "../lib/clipboardImages.ts"
 
@@ -33,9 +33,40 @@ export type AttachTrayRow = "files" | "camera" | "paste"
 
 // The thread sheet's row (MobileThreadActionsSheet ROW_CLASS): a 50px finger target, a 19px icon in a 19px
 // column, 14px to its 15.5px label, so the tray reads as the phone's other sheets do.
-const ROW_CLASS =
+export const ATTACH_ROW_CLASS =
   "flex min-h-[50px] w-full items-center gap-[14px] px-[18px] text-left text-[15.5px] leading-[21px] text-fg outline-none transition-colors active:bg-hover focus-visible:bg-hover disabled:opacity-45"
 
+// THE ROWS, ONCE, for both sheets that offer them: this tray and the board's new-thread sheet (PhoneNewThreadSheet,
+// a hold on the +). Each row's label, icon and picker live here, so the two cannot drift. `picker: null` is the
+// paste, which reads the clipboard instead (lib/clipboardImages.ts).
+export const ATTACH_ROWS: readonly { key: AttachTrayRow; icon: LucideIcon; label: string; picker: InputHTMLAttributes<HTMLInputElement> | null }[] = [
+  { key: "files", icon: Images, label: "Photos and files", picker: { accept: ATTACHMENT_ACCEPT, multiple: true } },
+  { key: "camera", icon: Camera, label: "Take photo", picker: { accept: "image/*", capture: "environment" } },
+  { key: "paste", icon: ClipboardPaste, label: "Paste image", picker: null },
+]
+
+/** The rows this page can offer: Paste image only where the clipboard can be read. */
+export const attachRows = () => ATTACH_ROWS.filter((row) => row.picker !== null || canPasteImages())
+
+/** A row's hidden file input. Clicked inside the row's tap (Safari refuses a picker opened any later); what is
+ *  picked goes to `onPicked`, and a cancelled pick fires nothing. */
+export function AttachPicker({ inputRef, picker, onPicked }: { inputRef: RefCallback<HTMLInputElement>; picker: InputHTMLAttributes<HTMLInputElement>; onPicked: (files: File[]) => void }) {
+  return (
+    <input
+      ref={inputRef}
+      type="file"
+      className="hidden"
+      tabIndex={-1}
+      aria-hidden
+      {...picker}
+      onChange={(e) => {
+        const picked = e.target.files ? [...e.target.files] : []
+        e.target.value = "" // reset, so picking the same file again fires a change
+        if (picked.length) onPicked(picked)
+      }}
+    />
+  )
+}
 
 export const PhoneAttachTray = forwardRef<HTMLDivElement, {
   id: string
@@ -51,8 +82,7 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
   uploadingRow: AttachTrayRow | null
   onFiles: (files: File[], row: AttachTrayRow) => void
 }>(function PhoneAttachTray({ id, slot, onFloor, uploading, uploadingRow, onFiles }, forwardedRef) {
-  const camera = useRef<HTMLInputElement>(null)
-  const files = useRef<HTMLInputElement>(null)
+  const inputs = useRef<Partial<Record<AttachTrayRow, HTMLInputElement | null>>>({})
   const box = useRef<HTMLDivElement | null>(null)
   const rows = useRef<HTMLDivElement>(null)
   const onFloorRef = useRef(onFloor)
@@ -78,31 +108,17 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
     return () => observer.disconnect()
   }, [])
 
-  const picker = (row: AttachTrayRow, input: React.RefObject<HTMLInputElement | null>, props: React.InputHTMLAttributes<HTMLInputElement>) => (
-    <input
-      ref={input}
-      type="file"
-      className="hidden"
-      tabIndex={-1}
-      aria-hidden
-      {...props}
-      onChange={(e) => {
-        const picked = e.target.files ? [...e.target.files] : []
-        e.target.value = "" // reset, so picking the same file again fires a change
-        if (picked.length) onFiles(picked, row)
-      }}
-    />
-  )
-
   const paste = async () => {
     const images = await pasteImages()
     if (images.length) onFiles(images, "paste")
   }
 
-  const row = (key: AttachTrayRow, icon: ReactNode, label: string, onClick: () => void) => {
+  const row = ({ key, icon: Icon, label, picker }: (typeof ATTACH_ROWS)[number]) => {
+    const onClick = picker ? () => inputs.current[key]?.click() : () => void paste()
     const busy = uploading && uploadingRow === key
     return (
       <button
+        key={key}
         type="button"
         data-attach-tray-row={key}
         // Busy, not disabled, on the row that is uploading: a disabled row is drawn at 45%, and "Uploading…"
@@ -110,10 +126,10 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
         disabled={uploading && !busy}
         aria-disabled={busy || undefined}
         onClick={() => { if (!uploading) onClick() }}
-        className={ROW_CLASS}
+        className={ATTACH_ROW_CLASS}
       >
         <span aria-hidden className="flex w-[19px] shrink-0 items-center justify-center text-muted">
-          {busy ? <Loader2 size={19} className="animate-spin" /> : icon}
+          {busy ? <Loader2 size={19} className="animate-spin" /> : <Icon size={19} />}
         </span>
         <span className="min-w-0 flex-1 truncate">{busy ? "Uploading…" : label}</span>
       </button>
@@ -142,12 +158,11 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
       className="shrink-0 overflow-y-auto overscroll-contain border-t border-border bg-panel pt-1.5 pb-[calc(0.375rem_+_env(safe-area-inset-bottom))] outline-none scrollbar-none"
     >
       <div ref={rows} data-attach-tray-rows>
-        {row("files", <Images size={19} />, "Photos and files", () => files.current?.click())}
-        {row("camera", <Camera size={19} />, "Take photo", () => camera.current?.click())}
-        {canPasteImages() && row("paste", <ClipboardPaste size={19} />, "Paste image", () => void paste())}
+        {attachRows().map((r) => row(r))}
       </div>
-      {picker("files", files, { accept: ATTACHMENT_ACCEPT, multiple: true })}
-      {picker("camera", camera, { accept: "image/*", capture: "environment" })}
+      {ATTACH_ROWS.map(({ key, picker }) => picker && (
+        <AttachPicker key={key} inputRef={(el) => { inputs.current[key] = el }} picker={picker} onPicked={(picked) => onFiles(picked, key)} />
+      ))}
     </div>
   )
 })
