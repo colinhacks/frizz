@@ -2,6 +2,7 @@ import { createContext, useContext, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { proxy } from "valtio"
 import { closeDrawersById, showInPane, store } from "../store.ts"
+import { rowsDoneMayOpen } from "../groups.ts"
 import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
 import { prefersReducedMotion } from "./sheet.ts"
 
@@ -65,10 +66,12 @@ export function paneRailWanted(artifacts: PaneArtifacts, wide: boolean, folded: 
 }
 
 // The queue in the order the pane walks it, published by the mounted pane (usePaneQueue), so a click
-// handler anywhere can ask for the next one without re-deriving the order.
+// handler anywhere can ask for the next one without re-deriving the order, and which of its rows are pinned.
 let queueIds: readonly string[] = []
-export function publishPaneQueue(ids: readonly string[]): void {
+let pinnedIds: ReadonlySet<string> = new Set()
+export function publishPaneQueue(ids: readonly string[], pinned: readonly string[] = []): void {
   queueIds = ids
+  pinnedIds = new Set(pinned)
 }
 
 // A thread just dismissed stays on the board for a moment after the human moved on, and the next
@@ -81,9 +84,10 @@ function liveQueue(): string[] {
   return queueIds.filter((id) => !left.has(id))
 }
 
-/** The thread after `slug`, wrapping to the first; null when nothing else is waiting. */
+/** The thread after `slug`, wrapping to the first; null when nothing else is waiting. A pinned row only
+ *  off a pinned thread (groups `rowsDoneMayOpen`); stepping row by row (`stepPane`) still reaches one. */
 export function nextQueuedAfter(slug: string): string | null {
-  const live = liveQueue()
+  const live = rowsDoneMayOpen(liveQueue(), pinnedIds.has(slug), (id) => pinnedIds.has(id))
   const rest = live.filter((id) => id !== slug)
   if (rest.length === 0) return null
   const at = live.indexOf(slug)
