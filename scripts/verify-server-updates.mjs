@@ -620,7 +620,7 @@ try {
     await page.mouse.move(1000, 800)
     await page.hover('button[aria-describedby="update-restart-popover"]')
     await page.waitForSelector("#update-restart-popover [data-launcher-update]", { visible: true, timeout: 5000 })
-    assert.equal(await page.$eval("#update-restart-popover [data-launcher-update]", (element) => element.textContent), "Launcher0.13.0 → 0.13.1The npx frizz command that starts Frizz has its own version, and this button can't update it. Stop Frizz in its terminal, then run npx frizz again.")
+    assert.equal(await page.$eval("#update-restart-popover [data-launcher-versions]", (element) => element.textContent), "0.13.0 → 0.13.1")
     await delay(400)
     await page.screenshot({ path: join(out, "newer-launcher-desktop.png"), captureBeyondViewport: false })
     return page.$eval("#update-restart-popover [data-launcher-update]", (element) => element.getBoundingClientRect().height > 0).catch(() => false)

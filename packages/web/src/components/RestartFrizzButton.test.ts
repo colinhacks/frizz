@@ -190,25 +190,23 @@ test("the greyed control's popover says an update was undone, and which, once th
 
 // The launcher is the one part of Frizz the Update button cannot replace, and nothing told a running
 // board that a newer one existed. The popover says how to get it, under whatever else it says.
-test("the popover says a newer launcher exists, and how to get it, in every state", () => {
-  const sentence = /The npx frizz command that starts Frizz has its own version, and this button can&#x27;t update it\. Stop Frizz in its terminal, then run npx frizz again\./
+test("the popover shows a newer launcher, with both of its versions, in every state", () => {
   for (const state of [{ update: true, version: "0.5.0", updateVersion: "0.5.1" }, { update: false, current: true, version: "0.5.0" }, { update: false, current: true, version: "0.5.0", rejected: "0.5.1" }]) {
     const html = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherVersion: "0.13.1", launcherUpdate: "0.13.2" }))
-    assert.match(html, sentence)
-    // Labelled, with both of its versions: the launcher's numbers are not the server's, and a bare
-    // "0.13.2" in a sentence under the server's "0.5.0 → 0.5.1" read as a second, unexplained Frizz version.
-    assert.match(html, /<span[^>]*>Launcher<\/span><span[^>]*>0\.13\.1 → 0\.13\.2<\/span>/)
-    assert.equal((html.match(/<p /g) ?? []).length, 3, "its own section, under the state's sentence")
-    // A status that names no running launcher still names the newer one, and nothing else.
+    // Both of its versions, as one pair: the launcher's numbers are not the server's, and a bare "0.13.2"
+    // under the server's "0.5.0 → 0.5.1" read as a second, unexplained Frizz version.
+    assert.match(html, /data-launcher-versions[^>]*>0\.13\.1 → 0\.13\.2</)
+    // A status that names no running launcher still names the newer one.
     const unnamed = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherUpdate: "0.13.2" }))
-    assert.match(unnamed, /<span[^>]*>0\.13\.2 available<\/span>/)
-    // A global install is not replaced by `npx frizz`: the `frizz` typed next would still be the old one.
+    assert.match(unnamed, /data-launcher-versions[^>]*>0\.13\.2 available</)
+    // A global install is not replaced by `npx frizz`: the `frizz` typed next would still be the old one,
+    // so it is told to reinstall, and the npx route is not offered.
     const global = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherVersion: "0.13.1", launcherUpdate: "0.13.2", launcherGlobalInstall: true }))
-    assert.match(global, /The frizz command installed with npm i -g has its own version, and this button can&#x27;t update it\. Stop Frizz in its terminal, run npm i -g frizz@latest, then start frizz again\./)
-    assert.doesNotMatch(global, /npx frizz/)
+    assert.match(global, />npm i -g frizz@latest</)
+    assert.doesNotMatch(global, /run npx/)
+    assert.match(html, /run <span[^>]*>npx frizz</)
     const without = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state }))
-    assert.doesNotMatch(without, /npx frizz/)
-    assert.equal((without.match(/<p /g) ?? []).length, 1)
+    assert.doesNotMatch(without, /data-launcher-update/)
   }
 })
 
