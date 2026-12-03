@@ -4,7 +4,7 @@ import { closeDrawersById, openThread, showToast, store } from "../store.ts"
 import { afterBack } from "./backDismiss.ts"
 import { appPushedCurrentEntry, boardThreadHref, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
-import { displayTitle, isPinned, needsAction, orderQueue, partitionActive, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { displayTitle, isPinned, needsAction, orderQueue, partitionActive, rowsDoneMayOpen, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
@@ -75,11 +75,8 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
  * moment ago whose archive the board has not echoed yet is folded through the same optimistic overlay
  * the board uses, so the loop cannot bounce back onto it.
  *
- * THE LOOP STAYS OFF THE PINNED SHELF unless it was leaving a pinned thread. A pin is a thread kept aside
- * on purpose, and one passed over on the way into the Queue was passed over for a reason: stepping onto it
- * after every Done only sent the operator Back to pick the next Queue row by hand (2026-12-03). From a
- * pinned thread the loop takes the shelf's other asks, then the Queue. lib/threadPane `nextQueuedAfter` is
- * the desktop's half of the same rule.
+ * The loop stays off the Pinned shelf unless it is leaving a pinned thread: groups `rowsDoneMayOpen`, the
+ * rule the desktop pane's Done reads too.
  */
 export function nextThreadNeedingYou(
   threads: readonly ThreadView[],
@@ -90,8 +87,8 @@ export function nextThreadNeedingYou(
 ): ThreadView | undefined {
   const overlaid = threads.map((t) => optimisticallyArchived(t, archivingAt[t.id]))
   const fromPinned = threads.some((t) => t.id === fromSlug && isPinned(t))
-  return phoneQueue(overlaid, direction).find((t) =>
-    t.id !== fromSlug && (fromPinned || !isPinned(t)) && boardQueuedThread(t) && (show === "all" || needsAction(t)))
+  return rowsDoneMayOpen(phoneQueue(overlaid, direction), fromPinned, isPinned)
+    .find((t) => t.id !== fromSlug && boardQueuedThread(t) && (show === "all" || needsAction(t)))
 }
 
 // Leave the thread just filed: open the next one that needs you, or close back to the board.

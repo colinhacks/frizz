@@ -254,6 +254,16 @@ export function isPinned(t: ThreadView): boolean {
   return t.kind === "session" && t.foreign !== true && typeof t.pinnedAt === "string" && !drawnUnderParent(t)
 }
 
+// WHERE DONE MAY GO NEXT, ONE RULE for the phone's triage loop (lib/mobileTriage `nextThreadNeedingYou`)
+// and the desktop pane (lib/threadPane `nextQueuedAfter`), which each order and pick from what this leaves.
+// Off a Queue row, the Queue alone: never the pinned shelf, the desktop's wrap included. Off a pinned
+// thread, the shelf's other rows, then the Queue. A pin is a thread kept aside on purpose, so bringing one
+// up after every Done sent the operator back to pick the next Queue row by hand (colinhacks/frizz#188,
+// 2026-12-03). Stepping row by row and opening the first item still reach a pin: those name a row.
+export function rowsDoneMayOpen<T>(rows: readonly T[], fromPinned: boolean, pinned: (row: T) => boolean): T[] {
+  return fromPinned ? [...rows] : rows.filter((row) => !pinned(row))
+}
+
 // The wait kinds that truthfully earn the parked/hourglass presentation. A timer is only a park while
 // its valid scheduler instant is still in the future; malformed or elapsed timer prose must not
 // advertise a durable future wake. Legacy machine waits (pr/ci/session) intentionally do not qualify.

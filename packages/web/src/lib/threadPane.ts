@@ -2,6 +2,7 @@ import { createContext, useContext, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { proxy } from "valtio"
 import { closeDrawersById, showInPane, store } from "../store.ts"
+import { rowsDoneMayOpen } from "../groups.ts"
 import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
 import { prefersReducedMotion } from "./sheet.ts"
 
@@ -83,15 +84,10 @@ function liveQueue(): string[] {
   return queueIds.filter((id) => !left.has(id))
 }
 
-/** The thread after `slug`, wrapping to the first; null when nothing else is waiting.
- *
- *  OFF A PINNED THREAD ONLY: moving on from a Queue row never lands on the pinned band, wrapping included.
- *  A pin is a thread kept aside on purpose, so bringing one up after Done sent the operator back to the
- *  sidebar for the next Queue row (2026-12-03). lib/mobileTriage `nextThreadNeedingYou` is the phone's half.
- *  Stepping row by row (`stepPane`) and opening the first item still reach a pin: those name a row. */
+/** The thread after `slug`, wrapping to the first; null when nothing else is waiting. A pinned row only
+ *  off a pinned thread (groups `rowsDoneMayOpen`); stepping row by row (`stepPane`) still reaches one. */
 export function nextQueuedAfter(slug: string): string | null {
-  const queue = liveQueue()
-  const live = pinnedIds.has(slug) ? queue : queue.filter((id) => !pinnedIds.has(id))
+  const live = rowsDoneMayOpen(liveQueue(), pinnedIds.has(slug), (id) => pinnedIds.has(id))
   const rest = live.filter((id) => id !== slug)
   if (rest.length === 0) return null
   const at = live.indexOf(slug)
