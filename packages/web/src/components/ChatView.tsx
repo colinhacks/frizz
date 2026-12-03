@@ -148,7 +148,7 @@ import {
 import { fetchEarlierPage } from "../lib/loadEarlier.ts"
 import { TRANSCRIPT_TOP_EVENT } from "../lib/transcriptTop.ts"
 import { isIOSWebKit } from "../lib/iosWebKit.ts"
-import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
+import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, tailHold, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
@@ -1520,8 +1520,69 @@ function VirtualizedThreadTranscript({
   // And when a finger last moved it: a fling may still be running for a while after (holdAgainstMomentum).
   const touchInputAtRef = useRef(-Infinity)
   // The virtualizer's total-size box. Its height IS getTotalSize(), so observing it catches every way
-  // the transcript can grow: a row inserted at its estimate, and each later measurement correction.
+  // the transcript can grow: a row inserted at its estimate, and each later measurement correction. (Or,
+  // while a turn runs, the height it is held at under a reader who is not following: tailHold.)
   const contentRef = useRef<HTMLDivElement>(null)
+  // THE HOLD UNDER A READER WHO IS NOT FOLLOWING (lib/virtualTranscript tailHold): where the held bottom
+  // stands, null for none, and where the box's bottom and the bottom of the reader's view stood at the last
+  // reconciliation, which a render reads to decide whether a shrink would pull the reader down. A render
+  // must not read the layout itself: the read would clamp the scroller to the shrunken box before the hold
+  // could stop it.
+  //
+  // Each is a distance below the START of a row, the last one above the tail's furniture (the row a reply
+  // lands under), never a height: on a thread past the window's cap every reply also drops a message off the
+  // head (the head trim, below), and a bottom kept as a height slid that message's height further below the
+  // rows: a hold started in the commit a reply landed in stood 45px under the place the reader had left
+  // (phone fixture), and one held across replies would have grown its strip of nothing instead of filling
+  // it. Kept below a row, each moves with the rows above it, and only what lands under the row fills the hold.
+  const holdRef = useRef<{ key: string; offset: number } | null>(null)
+  const lastPlaceRef = useRef<{ key: string; box: number; reader: number } | null>(null)
+  const turnRunningRef = useRef(false)
+  turnRunningRef.current = runtimeTail.state.showWorking
+  // Where the row keyed `key` starts in `list`. `getTotalSize` first: it is what brings the public
+  // measurement cache up to date. `shift` is how far the rows above a row have changed height in a pass that
+  // has not handed their sizes to the virtualizer yet (the stale frame, below).
+  const rowStart = (list: VirtualThreadRow[], key: string, shift: (index: number) => number = () => 0): number | undefined => {
+    let index = list.length - 1
+    while (index >= 0 && list[index].key !== key) index--
+    if (index < 0) return undefined
+    virtualizer.getTotalSize()
+    const start = virtualizer.measurementsCache[index]?.start
+    return start === undefined ? undefined : start + shift(index)
+  }
+  // `estimated`: a render, whose total still counts a row that just mounted at its estimated height. The hold
+  // keeps through it: a reply estimated 60px taller than it drew let the hold go in the render, and only a
+  // fresh start in the same commit put the box back, which a reader still flinging would not have had.
+  const heldHeight = (natural: number, list: VirtualThreadRow[], estimated: boolean, shift?: (index: number) => number) => {
+    const hold = holdRef.current
+    const holdStart = hold ? rowStart(list, hold.key, shift) : undefined
+    const place = lastPlaceRef.current
+    const placeStart = place ? rowStart(list, place.key, shift) : undefined
+    const next = tailHold({
+      natural,
+      hold: hold && holdStart !== undefined ? holdStart + hold.offset : 0,
+      boxHeight: place && placeStart !== undefined ? placeStart + place.box : -1,
+      readerBottom: place && placeStart !== undefined ? placeStart + place.reader : -1,
+      estimated,
+      canStart: turnRunningRef.current && !followingTailRef.current && !openingRef.current && claimRef.current === null
+        && performance.now() >= readerScrollUntilRef.current && !staticGrowthActive(),
+    })
+    if (next === 0) {
+      holdRef.current = null
+      return natural
+    }
+    // Started: at the box's bottom as the last reconciliation left it, which is the place it reads from.
+    if (holdStart === undefined && place) holdRef.current = { key: place.key, offset: place.box }
+    return Math.max(natural, next)
+  }
+  // Every move that puts the reader somewhere lets go of it at once: "Jump to latest", the jump to the top, to
+  // a question, a new transcript.
+  const letGoOfTailHold = () => {
+    if (!holdRef.current) return
+    holdRef.current = null
+    const content = contentRef.current
+    if (content) content.style.height = `${virtualizer.getTotalSize()}px`
+  }
   const tailReadyRef = useRef(false)
   const readerMovedRef = useRef(false)
   const nearTopLoadArmedRef = useRef(true)
@@ -1808,6 +1869,7 @@ function VirtualizedThreadTranscript({
     tailReadyRef.current = false
     readerMovedRef.current = false
     readerScrollRef.current = NO_READER_SCROLL
+    letGoOfTailHold()
     nearTopLoadArmedRef.current = true
     // ONE FRAME CHAIN, ENDED ONLY BY A NEW TRANSCRIPT OR THE UNMOUNT. This effect re-runs whenever the row
     // count moves (the status row, a question's card) and returns at once, because the key is the same. So
@@ -1998,6 +2060,7 @@ function VirtualizedThreadTranscript({
     staticGrowthEndedAtRef.current = -Infinity
     followingTailRef.current = true
     readerScrollRef.current = NO_READER_SCROLL
+    letGoOfTailHold()
     virtualizer.options.scrollEndThreshold = openingRef.current ? -1 : tailBand()
     setAtEnd(true)
   }, [releaseClaim, virtualizer])
@@ -2146,6 +2209,19 @@ function VirtualizedThreadTranscript({
   const syncTailFollow = useCallback(() => {
     const scroller = transcriptRef.current
     if (!aliveRef.current || !scroller) return
+    // FIRST, THE HOLD (tailHold): let go of one the rows have grown back past, then note where the box and
+    // the bottom of the reader's view stand, for the next render to judge a shrink against.
+    const content = contentRef.current
+    if (content) {
+      const list = rowsRef.current
+      const viewBottom = () => content.offsetHeight - (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop)
+      const hold = holdRef.current
+      const holdStart = hold ? rowStart(list, hold.key) : undefined
+      if (hold && tailHold({ natural: virtualizer.getTotalSize(), hold: holdStart === undefined ? 0 : holdStart + hold.offset, boxHeight: content.offsetHeight, readerBottom: viewBottom(), estimated: false, canStart: false }) === 0) letGoOfTailHold()
+      const under = list.findIndex((row) => row.key === "interactions") - 1
+      const start = under > 0 ? rowStart(list, list[under].key) : undefined
+      lastPlaceRef.current = start === undefined ? null : { key: list[under].key, box: content.offsetHeight - start, reader: viewBottom() - start }
+    }
     // A HOLD THAT HAS THE SCROLLER (claimScroller) OUTRANKS THIS PASS. One putting the reader somewhere — a
     // thread opening on its landing, a fold opening, an earlier page landing — has the rows around them
     // mid-settle, so the scroll height this would reconcile against is a value in transit, and following that
@@ -2212,7 +2288,10 @@ function VirtualizedThreadTranscript({
       previousScrollTop: tailScrollTopRef.current,
     })
     followingTailRef.current = next.following
-    virtualizer.options.scrollEndThreshold = openingRef.current || !next.following ? -1 : tailBand()
+    // Nor does the virtualizer keep the end while the box is held (tailHold): it judges "at the end" against the
+    // rows' total, which a reader in the held space is already past, so a reply measuring shorter than its
+    // estimate scrolled them up by the difference, out of the space the box still kept (60px, phone fixture).
+    virtualizer.options.scrollEndThreshold = openingRef.current || !next.following || holdRef.current ? -1 : tailBand()
     if (next.scrollTop !== null) scroller.scrollTop = next.scrollTop
     tailHeightRef.current = scroller.scrollHeight
     tailViewportRef.current = scroller.clientHeight
@@ -2311,18 +2390,19 @@ function VirtualizedThreadTranscript({
     const content = contentRef.current
     if (!content) return
     const known = new Map(virtualizer.getVirtualItems().map((item) => [item.index, item.size]))
-    const changed: { index: number; size: number }[] = []
+    const changed: { index: number; size: number; delta: number }[] = []
     let delta = 0
     for (const row of content.querySelectorAll<HTMLElement>(":scope > [data-index]")) {
       const index = virtualizer.indexFromElement(row)
       const size = Math.round(row.getBoundingClientRect().height)
       const was = known.get(index)
       if (index < 0 || was === undefined || was === size) continue
-      changed.push({ index, size })
+      changed.push({ index, size, delta: size - was })
       delta += size - was
     }
     if (changed.length === 0) return
-    content.style.height = `${virtualizer.getTotalSize() + delta}px`
+    const above = (index: number) => changed.reduce((sum, row) => row.index < index ? sum + row.delta : sum, 0)
+    content.style.height = `${heldHeight(virtualizer.getTotalSize() + delta, rows, false, above)}px`
     for (const { index, size } of changed) virtualizer.resizeItem(index, size)
   })
 
@@ -2536,6 +2616,7 @@ function VirtualizedThreadTranscript({
     readerAnchorRef.current = null
     nearTopLoadArmedRef.current = false
     readerScrollRef.current = NO_READER_SCROLL
+    letGoOfTailHold()
     followingTailRef.current = scroller.scrollHeight - scroller.clientHeight <= tailBand()
     setAtEnd(followingTailRef.current)
     holdAgainstMomentum(scroller, "top", syncTailFollow)
@@ -2592,6 +2673,7 @@ function VirtualizedThreadTranscript({
     readerMovedRef.current = true
     followingTailRef.current = false
     readerScrollRef.current = NO_READER_SCROLL
+    letGoOfTailHold()
     virtualizer.options.scrollEndThreshold = -1
     const startedAt = performance.now()
     readerInputAtRef.current = startedAt
@@ -2648,7 +2730,7 @@ function VirtualizedThreadTranscript({
       data-virtualized-transcript
       data-virtual-row-count={virtualItems.length}
       className="relative w-full"
-      style={{ height: totalSize }}
+      style={{ height: heldHeight(totalSize, rows, true) }}
     >
       {virtualItems.map((virtualRow) => {
         const row = rows[virtualRow.index]

@@ -194,6 +194,48 @@ export function nextTailFollow(input: TailFollowInput): TailFollow {
   return { following, scrollTop: max }
 }
 
+// THE CONTENT HOLDS ITS HEIGHT UNDER A READER WHO IS NOT FOLLOWING, WHILE A TURN RUNS (2026-12-03).
+//
+// A turn starting on a thread at rest swaps the card at the foot of the transcript ("Rested without a
+// sign-off", 96-136px) for the 34px "Thinking…" row. A reader who had nudged up less than that to re-read
+// was then BELOW the new bottom, so the browser clamped them onto it: their rows slid down 22-91px, the
+// clamp read as the bottom coming back to them (nextTailFollow's resize rule), and the replies that
+// followed hauled them 163-237px down (transcriptScrollBack fixture, phone and wheel, 2026-12-03). The
+// rule the epsilon above exists for — a reader who nudged up is never moved — broken by the footer.
+//
+// So while a turn runs, a shrink that would pull a reader who is not following leaves the content box at
+// the height it had, as empty space under the new tail: nothing they are reading moves, they keep their
+// distance from the bottom, and "Jump to latest" stays drawn. The reply that lands next fills that space.
+// A hold lets go once the rows reach the hold's height again, or reach far enough past the reader's view
+// that the box shrinking cannot bring the bottom inside any band (a reply landing, or the reader scrolling
+// up out of the space). Only a running turn starts one, because only a running turn promises the reply
+// that fills it: a shrink at rest — the Working row retiring as a turn ends — would leave a strip of
+// nothing at the foot of the thread for as long as it sat there.
+export interface TailHoldInput {
+  /** The height the rows add up to now (the virtualizer's total size). */
+  natural: number
+  /** The height the box is held at, 0 for no hold. */
+  hold: number
+  /** The box's height at the last reconciliation. */
+  boxHeight: number
+  /** Where the bottom of the reader's view sat in the box at the last reconciliation, -1 before the first. */
+  readerBottom: number
+  /** `natural` still counts a row at its estimated height (a render): a hold keeps rather than let go on it. */
+  estimated: boolean
+  /** A hold may start: a turn is running, and the reader is not following, not mid-gesture, and not being put anywhere else. */
+  canStart: boolean
+}
+
+/** The height to hold the box at, 0 for none. */
+export function tailHold(input: TailHoldInput): number {
+  if (input.hold > 0) {
+    if (input.estimated) return input.hold
+    return input.natural >= input.hold || input.natural > input.readerBottom + TAIL_FOLLOW_DOWN_PX ? 0 : input.hold
+  }
+  if (!input.canStart || input.readerBottom < 0) return 0
+  return input.natural < input.readerBottom - 0.5 ? input.boxHeight : 0
+}
+
 export interface EarlierLoadGateInput {
   armed: boolean
   scrollTop: number

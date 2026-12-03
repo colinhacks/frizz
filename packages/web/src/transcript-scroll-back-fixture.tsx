@@ -21,6 +21,8 @@ import "./styles.css"
 //   ?earlierDelay=400   how long an earlier page takes to arrive, in ms (default 0)
 //   ?whole=1            the window is the whole thread, with nothing earlier to load
 //   ?rest=1             the thread is at rest, so it opens on its landing and holds it
+//   ?bare=1             …and rested without a sign-off, so a card stands at the foot of the transcript
+// `__scrollBack.setRunning(true)` starts a turn on it, and `setRunning(false)` ends one.
 //   ?phone=1            a thread page with a way to close, so at a phone's width it wears the phone's header
 const params = new URLSearchParams(location.search)
 const EARLIER_DELAY_MS = Number(params.get("earlierDelay") ?? 0)
@@ -69,7 +71,7 @@ function push(messages: TranscriptMessage[]) {
 let earlierPagesRequested = 0
 let earlierPagesServed = 0
 declare global {
-  interface Window { __scrollBack: { earlierPagesRequested(): number; earlierPagesServed(): number; append(): void } }
+  interface Window { __scrollBack: { earlierPagesRequested(): number; earlierPagesServed(): number; append(): void; setRunning(running: boolean): void } }
 }
 window.__scrollBack = {
   earlierPagesRequested: () => earlierPagesRequested,
@@ -77,6 +79,10 @@ window.__scrollBack = {
   append() {
     all.push(message(all.length))
     push(all.slice(-WINDOW))
+  },
+  // A turn starting on a thread at rest, or ending: the card at the foot of the transcript changes with it.
+  setRunning(running: boolean) {
+    store.board = { projectDir: "/fixture/frizz", threads: [{ ...thread, ...(running ? RUNNING : RESTED) }] } as BoardSnapshot
   },
 }
 
@@ -98,11 +104,12 @@ window.fetch = async (input, init) => {
   return originalFetch(input, init)
 }
 
+const RUNNING = { status: "running", statusText: "Working", runtime: "running" }
+// With ?bare=1 the rest is a bare one, so the "Rested without a sign-off" card stands at the foot until a turn starts.
+const RESTED = { status: "running", statusText: "Working", runtime: "turn-idle", ...(params.has("bare") ? { needsYou: true, lastAssistantAt: at(HISTORY - 1) } : {}) }
 const thread = {
   id: SLUG,
   title: "Scroll-back demo",
-  status: "running",
-  statusText: "Working",
   mechanism: null,
   humanBlocked: false,
   needsYou: false,
@@ -112,7 +119,7 @@ const thread = {
   agents: [],
   errors: [],
   warnings: [],
-  runtime: params.has("rest") ? "turn-idle" : "running",
+  ...(params.has("rest") ? RESTED : RUNNING),
   unread: false,
   archived: false,
   hasPlan: false,
