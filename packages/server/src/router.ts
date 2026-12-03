@@ -3819,9 +3819,16 @@ export function createRouter(ctx: AppContext) {
         if (!end) throw new RpcRefusal("that point is not the end of a finished turn in this thread; pick another")
         const mode = PermissionMode.safeParse(source.permission_pending ?? source.permission_mode)
         const { slug: _slug, at: atRest, ...rest } = input
+        // ITS OWN NAME FROM THE START: the copied session keeps writing the ORIGINAL's ai-title records
+        // (measured 2026-12-04), and an unlocked dispatch title yields to the ai-title (resolveSessionTitle),
+        // so the fork read exactly like its original for good. Recorded as the thread's agent title, it
+        // outranks that inherited ai-title, while the worker's `frizzctl title` and a human rename still
+        // replace it.
+        const title = input.title ?? `${threadTitleOf(source)} (fork)`
         const made = await ctx.dispatcher.dispatch(
           {
             ...rest,
+            title,
             ...(input.model ?? source.model ? { model: input.model ?? source.model ?? undefined } : {}),
             ...(input.effort ?? source.effort ? { effort: (input.effort ?? source.effort ?? undefined) as ForkThreadInput["effort"] } : {}),
           },
@@ -3831,6 +3838,7 @@ export function createRouter(ctx: AppContext) {
             fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
           },
         )
+        if (ctx.storage.setAgentTitle(made.slug, title)) ctx.board.refresh()
         return { slug: made.slug, sessionId: made.sessionId }
       }, (result: ForkThreadResult) => ({ detail: { forked: result.slug } })),
     }),
