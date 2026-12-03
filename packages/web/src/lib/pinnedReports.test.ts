@@ -26,8 +26,9 @@ test("every board and All projects draws no card for a pinned thread's plain rep
 })
 
 test("the phone's Done loop passes over a pinned thread's report, and lands on its ask", () => {
+  // From a pinned thread: off one, the loop stays off the shelf altogether (mobileTriage.test.ts).
   const threads = [
-    rest("current"),
+    rest("current", { pinnedAt: "2026-11-06T09:00:00.000Z" }),
     rest("pinned report", { ...report, ...pin }),
     rest("pinned ask", { pinnedAt: "2026-11-06T11:00:00.000Z", pendingAsk: { questions: [{ question: "?", options: [] }] } }),
   ]

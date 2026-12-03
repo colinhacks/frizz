@@ -83,7 +83,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   const wide = usePaneWide()
   const queue = usePaneQueue()
   const threadPx = THREAD_WIDTH_PX[useSnapshot(prefs).threadWidth]
-  publishPaneQueue(queue.map((t) => t.id))
+  publishPaneQueue(queue.map((t) => t.id), queue.filter(isPinned).map((t) => t.id))
   const slug = snap.paneSlug
   const shownSlug = slug ?? snap.routeThreadSlug
   // With nothing selected there is nothing to be full screen about. A thread whose address is still settling

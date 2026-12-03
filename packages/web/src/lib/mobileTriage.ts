@@ -4,7 +4,7 @@ import { closeDrawersById, openThread, showToast, store } from "../store.ts"
 import { afterBack } from "./backDismiss.ts"
 import { appPushedCurrentEntry, boardThreadHref, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
-import { displayTitle, needsAction, orderQueue, partitionActive, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { displayTitle, isPinned, needsAction, orderQueue, partitionActive, rowsDoneMayOpen, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
@@ -55,12 +55,11 @@ export function phoneBands(sections: SectionedThreads, direction: QueueDirection
 }
 
 /**
- * The triage loop's order: the Pinned shelf, then the Queue, as the desktop pane steps through the
- * pinned band before the queue (ThreadPane usePaneQueue). Built from the SAME bands
- * MobileBoard renders (`phoneBands`): Done advancing to a row the board would not have put next would make
- * the loop feel random. Only a row holding a queue card takes a turn (`nextThreadNeedingYou`), and a
- * pinned thread queues only its asks (maintainer 2026-11-06), so the loop stops at a pinned thread's
- * question and passes over its plain report.
+ * The Queue tab's rows in order: the Pinned shelf, then the Queue. Built from the SAME bands MobileBoard
+ * renders (`phoneBands`): Done advancing to a row the board would not have put next would make the loop
+ * feel random. Only a row holding a queue card takes a turn (`nextThreadNeedingYou`), and a pinned thread
+ * queues only its asks (maintainer 2026-11-06), so the loop stops at a pinned thread's question and passes
+ * over its plain report.
  */
 export function phoneQueue(threads: readonly ThreadView[], direction = prefs.queueOrder): ThreadView[] {
   const { pinned, queue } = phoneBands(sectionThreads(threads, direction), direction)
@@ -75,6 +74,9 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
  * it: it waits on the row, on the phone as on the desktop. A thread the operator marked done a
  * moment ago whose archive the board has not echoed yet is folded through the same optimistic overlay
  * the board uses, so the loop cannot bounce back onto it.
+ *
+ * The loop stays off the Pinned shelf unless it is leaving a pinned thread: groups `rowsDoneMayOpen`, the
+ * rule the desktop pane's Done reads too.
  */
 export function nextThreadNeedingYou(
   threads: readonly ThreadView[],
@@ -84,7 +86,9 @@ export function nextThreadNeedingYou(
   show = prefs.phoneQueueShow,
 ): ThreadView | undefined {
   const overlaid = threads.map((t) => optimisticallyArchived(t, archivingAt[t.id]))
-  return phoneQueue(overlaid, direction).find((t) => t.id !== fromSlug && boardQueuedThread(t) && (show === "all" || needsAction(t)))
+  const fromPinned = threads.some((t) => t.id === fromSlug && isPinned(t))
+  return rowsDoneMayOpen(phoneQueue(overlaid, direction), fromPinned, isPinned)
+    .find((t) => t.id !== fromSlug && boardQueuedThread(t) && (show === "all" || needsAction(t)))
 }
 
 // Leave the thread just filed: open the next one that needs you, or close back to the board.
