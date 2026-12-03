@@ -9,7 +9,7 @@ import { createRouter } from "./router.ts"
 import { ATTACHMENT_INVALID_JSON, attachmentAnswer, intakeAttachment } from "./attachment-intake.ts"
 import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
-import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, sameOriginVouchHolds, VOUCHED_HEADER } from "./local-origin.ts"
+import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, sameOriginVouchHolds, visitorOpenedDocument, VOUCHED_HEADER } from "./local-origin.ts"
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
 import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { restoreToolImage } from "./transcript.ts"
@@ -73,7 +73,14 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
         path: c.req.path,
         vouched: c.req.header(VOUCHED_HEADER) !== undefined,
         rpcCall: c.req.header(RPC_CALL_HEADER) !== undefined,
-      }))
+      })) ||
+      visitorOpenedDocument({
+        method: c.req.method,
+        path: c.req.path,
+        origin,
+        fetchSite: c.req.header("sec-fetch-site"),
+        fetchMode: c.req.header("sec-fetch-mode"),
+      })
     )
     if (!isTrustedLocalHttpRequest({
       host: c.req.header("host"),

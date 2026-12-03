@@ -148,6 +148,20 @@ test("public supervisor serves local images without entering or requiring the di
 
     assert.equal((await getBytes(port, path)).status, 403, "missing browser authority stays forbidden")
     assert.equal((await getBytes(port, path, { origin: "http://attacker.invalid" })).status, 403)
+
+    // The tab the board opened, loaded again from history: back, forward, or iOS reviving a discarded
+    // tab, which WebKit marks `none`. The browser's own load, so it is served like the first open.
+    const fromHistory = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" }
+    const revisited = await getBytes(port, path, fromHistory)
+    assert.equal(revisited.status, 200, "a history load of the image tab is served")
+    assert.deepEqual(revisited.body, image)
+    assert.equal((await getBytes(port, path, { ...fromHistory, "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image" })).status, 403, "`none` admits a navigation only")
+    // Another site's link still lands on a refusal, now a page with a way back rather than a bare word.
+    const linked = await getBytes(port, path, { ...fromHistory, "sec-fetch-site": "cross-site" })
+    assert.equal(linked.status, 403)
+    assert.match(String(linked.headers["content-type"]), /text\/html/)
+    assert.match(linked.body.toString("utf8"), /Can't open this link[\s\S]*href="\/"/)
+    assert.equal((await getBytes(port, path, { "sec-fetch-site": "cross-site", "sec-fetch-dest": "image" })).body.toString("utf8"), "Forbidden", "a subresource keeps the plain refusal")
     assert.equal((await get(port, "/ordinary-route")).status, 503, "only local images bypass an unavailable child")
 
     // A lightbox video keeps playing through a restart: the supervisor answers its byte ranges too.

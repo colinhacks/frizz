@@ -562,6 +562,23 @@ export function unauthorizedPage(reason?: "unknown" | "expired" | "already-used"
 }
 
 /**
+ * A tab that loaded a board URL another site linked to, in place of a bare "Forbidden". The gate that
+ * refuses it stays exactly as strict; this only gives the person a way back to the board. Shown on a
+ * navigation alone (local-origin.ts isDocumentNavigation): a fetch or an `<img>` keeps the plain 403.
+ */
+export function refusedLinkPage(): string {
+  return documentShell({
+    title: "Can't open this link | Frizz",
+    // For its button styles; the rest of the recovery sheet styles nothing this page draws.
+    style: RECOVERY_STYLE,
+    appearance: true,
+    body: `<h1>Can't open this link</h1>`
+      + `<p class="detail">Frizz opens files only from its own board. Open it again from the thread it came from.</p>`
+      + `<div class="actions"><a class="btn primary" href="/">Open Frizz</a></div>`,
+  })
+}
+
+/**
  * The refusal an operator sees after opening an exposed board by a name `--allowed-host` does not
  * list. Unlike unauthorizedPage this SAYS what Frizz is: the board is already open to this network by
  * IP with no gate at all, so naming the flag costs nothing and saves the guess. The name is escaped

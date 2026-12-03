@@ -46,12 +46,15 @@ import { CALLER_HEADER } from "./audit.ts"
 import {
   documentScriptPolicy,
   DOCUMENT_ISOLATION_HEADERS,
+  isDocumentNavigation,
   isTrustedLocalHttpRequest,
   isTrustedLocalWebSocketRequest,
   safeSameOriginTarget,
   sameOriginVouchHolds,
+  visitorOpenedDocument,
   VOUCHED_HEADER,
 } from "./local-origin.ts"
+import { refusedLinkPage } from "./supervisor-pages.ts"
 import { auditRemoteRefusal, callerAccess, isRemoteCaller } from "./remote-gate.ts"
 import { remoteRefusedMessage } from "./remote-refusal.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
@@ -1331,9 +1334,21 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
             path: suffixPath,
             vouched: req.headers[VOUCHED_HEADER] !== undefined,
             rpcCall: req.headers[RPC_CALL_HEADER] !== undefined,
-          }))
+          })) ||
+          visitorOpenedDocument({
+            method,
+            path: reqPath,
+            origin: req.headers.origin,
+            fetchSite: firstValue(req.headers["sec-fetch-site"]),
+            fetchMode: firstValue(req.headers["sec-fetch-mode"]),
+          })
         )
         if (!isTrustedLocalHttpRequest(req.headers, port, allowMissingOrigin)) {
+          if (isDocumentNavigation(req.headers)) {
+            res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
+            res.end(method === "HEAD" ? undefined : refusedLinkPage())
+            return
+          }
           res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
           res.end("Forbidden")
           return

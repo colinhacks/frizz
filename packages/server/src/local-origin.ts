@@ -95,6 +95,45 @@ export function sameOriginVouchHolds(request: { path: string; vouched: boolean; 
   return !request.vouched || !request.path.startsWith(`${FRIZZ_ROUTE_PREFIX}/rpc/`) || request.rpcCall
 }
 
+// The routes a tab of its own shows: a picture or a video (`/local-image`), a PDF, an HTML page or a
+// download (`/local-file`). Unprefixed, or under a project's `/_frizz/<project>/`.
+const DOCUMENT_ROUTE = new RegExp(`^${FRIZZ_ROUTE_PREFIX}(?:/[^/]+)?/local-(?:image|file)$`, "u")
+
+/**
+ * Did the visitor themselves load one of the routes a tab of its own shows, with no page asking?
+ *
+ * The board opens a picture, a PDF or an HTML page in a new tab, which says `Sec-Fetch-Site:
+ * same-origin` the first time. Going back to that tab, forward onto it, or iOS reviving a tab it
+ * discarded in the background loads it again from history, and WebKit marks every history load `none`
+ * (measured 2026-12-03 against Playwright's WebKit: open says `same-origin`, reload keeps it, back and
+ * forward say `none`). The gate asked for `same-origin`, so the tab came back as a bare "Forbidden".
+ *
+ * `none` is the browser's own word that no page started the load: a reload, a history step, the address
+ * bar, a bookmark. No other site can make a browser say it, so it is no weaker than `same-origin`
+ * against the one thing this gate stops (another page loading a board URL). A sandboxed HTML page Frizz
+ * serves navigates as `cross-site` (local-file.ts HTML_PAGE_CSP), so that way out stays shut. Only a
+ * GET or HEAD navigation of these two read-only routes: never an RPC, a control route or a write.
+ */
+export function visitorOpenedDocument(request: {
+  method: string | undefined
+  path: string
+  origin: string | undefined
+  fetchSite: string | undefined
+  fetchMode: string | undefined
+}): boolean {
+  return (request.method === "GET" || request.method === "HEAD")
+    && request.origin === undefined
+    && request.fetchSite === "none"
+    && request.fetchMode === "navigate"
+    && DOCUMENT_ROUTE.test(request.path)
+}
+
+/** Is this request a browser loading a page into a tab, which is owed a page rather than a bare status? */
+export function isDocumentNavigation(headers: { "sec-fetch-mode"?: string | string[]; "sec-fetch-dest"?: string | string[] }): boolean {
+  const first = (value: string | string[] | undefined) => Array.isArray(value) ? value[0] : value
+  return first(headers["sec-fetch-mode"]) === "navigate" && first(headers["sec-fetch-dest"]) === "document"
+}
+
 /**
  * What every document Frizz serves says about being put inside someone else's page, or opened by one: no.
  *

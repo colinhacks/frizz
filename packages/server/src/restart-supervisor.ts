@@ -21,12 +21,14 @@ import {
   bindHostIsExposed,
   FORWARDED_HEADERS,
   DOCUMENT_ISOLATION_HEADERS,
+  isDocumentNavigation,
   isTrustedLocalHttpRequest,
   LOOPBACK_BIND_HOST,
   parseLocalHost,
   safeSameOriginTarget,
   unlistedHostName,
   rejectWebSocketUpgrade,
+  visitorOpenedDocument,
   VOUCHED_HEADER,
   type LocalAuthorityPolicy,
 } from "./local-origin.ts"
@@ -41,7 +43,7 @@ import {
 import { projectStateDir } from "./frizz-paths.ts"
 import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { findProjectBySegment } from "./project-registry.ts"
-import { recoveryPage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
+import { recoveryPage, refusedLinkPage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
 import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditAction, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
@@ -955,8 +957,19 @@ export class RestartSupervisorProxy {
    */
   private refuseUnlessSameOrigin(req: IncomingMessage, res: ServerResponse): boolean {
     const allowMissingOrigin = req.headers.origin === undefined
-      && (req.headers["sec-fetch-site"] === "same-origin" || this.vouchesSameOrigin(req))
+      && (req.headers["sec-fetch-site"] === "same-origin" || this.vouchesSameOrigin(req) || visitorOpenedDocument({
+        method: req.method,
+        path: new URL(req.url ?? "/", "http://frizz.invalid").pathname,
+        origin: req.headers.origin,
+        fetchSite: firstHeader(req.headers["sec-fetch-site"]),
+        fetchMode: firstHeader(req.headers["sec-fetch-mode"]),
+      }))
     if (this.authorityAccepted(req, allowMissingOrigin)) return false
+    if (isDocumentNavigation(req.headers)) {
+      res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
+      res.end(req.method === "HEAD" ? undefined : refusedLinkPage())
+      return true
+    }
     res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
     res.end("Forbidden")
     return true
