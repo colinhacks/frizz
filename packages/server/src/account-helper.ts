@@ -173,8 +173,10 @@ function resetOf(fault: FaultWall): string | undefined {
 const SWITCH_GRACE_MS = 10 * 60_000
 
 export interface AccountHelper {
-  /** The helper's accounts for this provider, or undefined when there are none to show. Never throws. */
-  accounts(provider: HelperProvider): Promise<AccountList | undefined>
+  /** The helper's accounts for this provider, or undefined when there are none to show. Never throws.
+   *  `signedIn` names the account the provider's own credential is signed in as, when Frizz can read it:
+   *  a list read while another account was signed in is not shown, even inside its minute. */
+  accounts(provider: HelperProvider, signedIn?: string): Promise<AccountList | undefined>
   /**
    * The switch that answers this fault, if one does: a switch made after the fault, or one that answered
    * the same wall. A thread whose process was still signed in as the old account can hit that account's
@@ -214,8 +216,8 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
 
   let described: { key: string; atMs: number; value: Describe | undefined } | undefined
   let describing: Promise<Describe | undefined> | undefined
-  const lists = new Map<HelperProvider, { key: string; atMs: number; value: AccountList | undefined }>()
-  const listing = new Map<HelperProvider, Promise<AccountList | undefined>>()
+  const lists = new Map<HelperProvider, { key: string; atMs: number; signedIn: string | undefined; value: AccountList | undefined }>()
+  const listing = new Map<HelperProvider, { signedIn: string | undefined; read: Promise<AccountList | undefined> }>()
   const switches = new Map<HelperProvider, AccountSwitch>()
   const switchTimes = new Map<HelperProvider, number[]>()
   const refused = new Map<HelperProvider, number>()
@@ -257,17 +259,21 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
     return { config, info }
   }
 
-  async function accounts(provider: HelperProvider): Promise<AccountList | undefined> {
+  async function accounts(provider: HelperProvider, signedIn?: string): Promise<AccountList | undefined> {
     const config = readConfig()
     if (!config) return undefined
     const key = configKey(config)
     const held = lists.get(provider)
-    const current = held && held.key === key ? held : undefined
+    // A list read while another account was signed in names that account as active, and a switch the
+    // helper made on its own (a scheduled rotation) clears nothing here, so it must not be shown at all:
+    // the gauge above it already reads the new account (2026-12-03, a list from before a rotation 50s
+    // earlier ticked the old account and put the new one's reading beside it).
+    const current = held && held.key === key && held.signedIn === signedIn ? held : undefined
     if (current && now() - current.atMs < ACCOUNTS_TTL_MS) return current.value
     // Past its minute, the held answer is still the one to show: the refresh runs behind it, so only a
-    // cold first read ever waits on the helper.
+    // cold first read, or the first after a switch, waits on the helper.
     const pending = listing.get(provider)
-    if (pending) return current ? current.value : pending
+    if (pending && pending.signedIn === signedIn) return current ? current.value : pending.read
     const next = (async () => {
       let value: AccountList | undefined
       try {
@@ -280,12 +286,12 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
       } catch (error) {
         log(`accounts ${provider}: ${message(error)}`)
       }
-      lists.set(provider, { key, atMs: now(), value })
+      lists.set(provider, { key, atMs: now(), signedIn, value })
       return value
     })().finally(() => {
-      listing.delete(provider)
+      if (listing.get(provider)?.read === next) listing.delete(provider)
     })
-    listing.set(provider, next)
+    listing.set(provider, { signedIn, read: next })
     return current ? current.value : next
   }
 

@@ -158,7 +158,7 @@ test("the account in use carries the provider's own reading, so its row and the 
     const snapshot = await withHelperAccounts({
       claude: { status: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 19 }, gauge] },
       codex: { status: "unavailable", windows: [] },
-    }, helper)
+    }, helper, { claude: "a@example.com" })
     const accounts = snapshot.claude.helperAccounts?.accounts ?? []
     const weekly = (id: string) => accounts.find((a) => a.id === id)?.windows.find((w) => w.key === "weekly")?.usedPercent
     assert.equal(weekly("a"), 97, "the account in use reads what the gauge reads")
@@ -166,8 +166,43 @@ test("the account in use carries the provider's own reading, so its row and the 
     assert.equal(accounts.find((a) => a.id === "a")?.windows.find((w) => w.key === "weekly-fable")?.usedPercent, 3, "a window the provider did not report keeps the helper's")
 
     // A provider read that failed has nothing to agree with, so the helper's reading stands.
-    const failed = await withHelperAccounts({ claude: { status: "unavailable", windows: [] }, codex: { status: "unavailable", windows: [] } }, helper)
+    const failed = await withHelperAccounts({ claude: { status: "unavailable", windows: [] }, codex: { status: "unavailable", windows: [] } }, helper, { claude: "a@example.com" })
     assert.equal(failed.claude.helperAccounts?.accounts.find((a) => a.id === "a")?.windows.find((w) => w.key === "weekly")?.usedPercent, 96)
+  } finally {
+    f.done()
+  }
+})
+
+test("a switch the helper made on its own is not hidden behind the held list: the gauge's account is the one in use", async () => {
+  // The helper rotated from a to c by itself; Frizz still holds the list it read while a was signed in.
+  const before = {
+    active: "a",
+    accounts: [
+      { id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 3 }] },
+      { id: "c", label: "C@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 0 }] },
+    ],
+  }
+  const f = fixture({ describe: DESCRIBE, "accounts:claude": before })
+  try {
+    const clock = 0
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => clock, log: () => {} })
+    assert.equal((await helper.accounts("claude", "a@example.com"))?.active, "a")
+    f.set({ describe: DESCRIBE, "accounts:claude": { ...before, active: "c" } })
+    assert.equal((await helper.accounts("claude", "c@example.com"))?.active, "c", "inside the minute, a new sign-in waits for a fresh list")
+    assert.equal(f.requests().filter((r) => r.op === "accounts").length, 2)
+    assert.equal((await helper.accounts("claude", "c@example.com"))?.active, "c")
+    assert.equal(f.requests().filter((r) => r.op === "accounts").length, 2, "and that list is then held like any other")
+
+    // A helper that has not caught up still names a; the credential, and the gauge read with it, say c.
+    f.set({ describe: DESCRIBE, "accounts:claude": before })
+    const gauge = { claude: { status: "ok" as const, windows: [{ key: "5h", label: "5h", usedPercent: 1 }] }, codex: { status: "unavailable" as const, windows: [] } }
+    const snapshot = await withHelperAccounts(gauge, helper, { claude: "a@example.com" })
+    const list = (await withHelperAccounts(gauge, helper, { claude: "c@example.com" })).claude.helperAccounts
+    assert.equal(snapshot.claude.helperAccounts?.active, "a")
+    assert.equal(list?.active, "c", "the row labeled with the signed-in email is the one ticked")
+    const fiveHour = (id: string) => list?.accounts.find((a) => a.id === id)?.windows.find((w) => w.key === "5h")?.usedPercent
+    assert.equal(fiveHour("c"), 1, "and it carries the gauge's reading")
+    assert.equal(fiveHour("a"), 3, "while the account the helper named keeps its own")
   } finally {
     f.done()
   }

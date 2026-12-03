@@ -1,8 +1,9 @@
-import type { AccountList, QuotaSnapshot, ProviderQuota } from "@frizz/shared"
+import type { AccountEmails, AccountList, QuotaSnapshot, ProviderQuota } from "@frizz/shared"
 import { readCodexQuota } from "./backend/codex-quota.ts"
 import { readClaudeQuota } from "./backend/claude-quota.ts"
 import { log as frizzLog } from "./logging.ts"
 import type { AccountHelper } from "./account-helper.ts"
+import { readAccountEmails } from "./backend/auth-status.ts"
 
 // The polled provider-quota snapshot the sidebar status bar renders. Codex comes from the app-server's
 // live `account/rateLimits/read` (the rollout JSONL frizz tails is only its offline fallback, since a
@@ -76,27 +77,36 @@ async function fixture(name: string): Promise<QuotaSnapshot | undefined> {
 const ACCOUNTS_WAIT_MS = 5_000
 
 /** Each provider's quota with the account helper's accounts beside it, when one is configured. Only the RPC
- *  asks for this: the scheduler reads quota every tick and has no use for them. */
-export async function withHelperAccounts(snapshot: QuotaSnapshot, helper: AccountHelper | undefined): Promise<QuotaSnapshot> {
+ *  asks for this: the scheduler reads quota every tick and has no use for them. `signedIn` is the account
+ *  each provider's credential names, the same read the usage card's email comes from. */
+export async function withHelperAccounts(snapshot: QuotaSnapshot, helper: AccountHelper | undefined, signedIn: AccountEmails = readAccountEmails()): Promise<QuotaSnapshot> {
   if (!helper) return snapshot
   const wait = <T>(work: Promise<T>) => Promise.race([work, new Promise<undefined>((resolve) => { setTimeout(resolve, ACCOUNTS_WAIT_MS) })])
-  const [claude, codex] = await Promise.all([wait(helper.accounts("claude")), wait(helper.accounts("codex"))])
+  const [claude, codex] = await Promise.all([wait(helper.accounts("claude", signedIn.claude)), wait(helper.accounts("codex", signedIn.codex))])
   return {
-    claude: claude ? { ...snapshot.claude, helperAccounts: withSignedInReading(claude, snapshot.claude) } : snapshot.claude,
-    codex: codex ? { ...snapshot.codex, helperAccounts: withSignedInReading(codex, snapshot.codex) } : snapshot.codex,
+    claude: claude ? { ...snapshot.claude, helperAccounts: withSignedInReading(claude, snapshot.claude, signedIn.claude) } : snapshot.claude,
+    codex: codex ? { ...snapshot.codex, helperAccounts: withSignedInReading(codex, snapshot.codex, signedIn.codex) } : snapshot.codex,
   }
 }
 
 /** The account in use is the one the provider's own windows were just read for, so its row carries those
  *  readings: the helper's list is read at the helper's own time and held for a minute, and its number for
  *  the same account drifted a point from the gauge drawn above it (15% left over 14%). A window the
- *  provider's read did not report keeps the helper's reading. */
-function withSignedInReading(list: AccountList, quota: ProviderQuota): AccountList {
-  if (list.active === undefined || quota.status !== "ok" || quota.windows.length === 0) return list
+ *  provider's read did not report keeps the helper's reading.
+ *
+ *  Which row that is follows the credential, not the helper's word: an account labeled with the signed-in
+ *  email is the one in use, and is marked active, so the tick sits beside the email the card heads with.
+ *  Only a list with no such label falls back to the helper's `active`. */
+function withSignedInReading(list: AccountList, quota: ProviderQuota, signedIn: string | undefined): AccountList {
+  const email = signedIn?.toLowerCase()
+  const inUse = (email && list.accounts.find((a) => a.label.trim().toLowerCase() === email)?.id) ?? list.active
+  if (inUse === undefined) return list
+  const marked = inUse === list.active ? list : { ...list, active: inUse }
+  if (quota.status !== "ok" || quota.windows.length === 0) return marked
   const own = new Set(quota.windows.map((w) => w.key))
   return {
-    ...list,
-    accounts: list.accounts.map((account) => account.id !== list.active ? account : {
+    ...marked,
+    accounts: list.accounts.map((account) => account.id !== inUse ? account : {
       ...account,
       windows: [...quota.windows, ...account.windows.filter((w) => !own.has(w.key))],
     }),
