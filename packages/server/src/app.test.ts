@@ -390,6 +390,13 @@ test("HTTP control plane rejects hostile/prefix/port/Host/forwarded origin trick
   assert.equal((await app.request(`http://127.0.0.1:${port}/_frizz/local-image`, {
     headers: { host: validHost, "sec-fetch-site": "cross-site" },
   })).status, 403, "a cross-site browser cannot use the CLI's missing-Origin exception")
+  // A history load of a tab the board opened (back, forward, iOS reviving a discarded tab) says `none`.
+  const fromHistory = { host: validHost, "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" }
+  assert.notEqual((await app.request(`http://127.0.0.1:${port}/_frizz/local-file?path=x`, { headers: fromHistory })).status, 403, "a history load of a file tab passes the gate")
+  assert.notEqual((await app.request(`http://127.0.0.1:${port}/_frizz/local-image?path=x`, { headers: fromHistory })).status, 403, "a history load of an image tab passes the gate")
+  assert.equal((await app.request(`http://127.0.0.1:${port}/_frizz/rpc/board`, { headers: fromHistory })).status, 403, "`none` opens no RPC")
+  assert.equal((await app.request(`http://127.0.0.1:${port}/_frizz/local-file?path=x`, { method: "POST", headers: fromHistory })).status, 403, "nor a write")
+  assert.equal((await app.request(`http://127.0.0.1:${port}/_frizz/local-image?path=x`, { headers: { ...fromHistory, "sec-fetch-dest": "iframe" } })).status, 403, "nor a frame some other page holds")
 })
 
 function fixtures() {
