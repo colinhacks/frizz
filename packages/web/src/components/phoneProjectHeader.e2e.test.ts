@@ -99,8 +99,12 @@ test("the phone header names the project and opens the Projects page, whose shee
     assert.deepEqual(await readRow(), { href: `https://github.com/${longRepo}`, target: "_blank", lines: ["Open on GitHub", longRepo], first: true, repoClipped: true })
     await closeSheet()
 
-    // A project with no github.com origin has no row.
-    await longPress(plain.slug)
+    // A project with no github.com origin has no row. Its sheet is reached here from the keyboard: the
+    // row's ⋯ is the door that is not a gesture (MobileProjectRows ProjectRow).
+    const ACTIONS = `[data-mobile-project-actions="${plain.slug}"]`
+    await page.focus(ACTIONS)
+    await page.keyboard.press("Enter")
+    await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-rename]", { visible: true })
     assert.equal(await page.$(GITHUB), null)
 
     // THE BOARD JUST LEFT, ON A LIST OLDER THAN ITS OPENING. The announcement above goes to the streams open

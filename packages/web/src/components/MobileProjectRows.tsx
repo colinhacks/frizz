@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react"
+import { Ellipsis, Plus } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Link } from "react-router"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
@@ -294,6 +294,11 @@ interface RowOffset {
  * One project's row. A long-press opens the project's sheet (MobileProjectActionsSheet): its icon, its
  * name, removing it — what the desktop keeps in the project's dropdown. On a row that can move (`onDrag`),
  * carrying on from the hold moves it (useRowReorder).
+ *
+ * THE ⋯ AT ITS END OPENS THE SAME SHEET (2026-12-03), so no gesture is the only way to it (lib/longPress.ts):
+ * a keyboard, a screen reader or a thumb that does not know about the hold reaches it there. The board's
+ * title was that second door until it became the switcher to this page. It is the row's sibling, not inside
+ * its link, and its 44px stands at the screen's edge under the header's gear, its ink on the gear's center.
  */
 function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDrag, offset }: {
   project: ProjectCard
@@ -315,7 +320,7 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
       // shadow on the near-black page does not show, and the shadow is what lifts it in the light one. Only
       // the rows sliding aside ease, and only while one is held: the lift moves every row to its new place in
       // the same commit that clears the offsets, so that must not ease.
-      className={held ? "relative z-10 bg-elevated shadow-lg shadow-shadow-ink/40" : undefined}
+      className={`flex items-stretch border-b border-border/70 ${held ? "relative z-10 bg-elevated shadow-lg shadow-shadow-ink/40" : ""}`}
       style={offset ? { transform: offset.y ? `translateY(${offset.y}px)` : undefined, transition: held ? undefined : "transform 160ms ease" } : undefined}
     >
       <Link
@@ -325,7 +330,7 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
         {...(onLongPress || onDrag ? press : {})}
         data-mobile-project-row={project.slug}
         aria-current={current ? "page" : undefined}
-        className={`flex min-h-[62px] select-none items-center gap-3 border-b border-border/70 px-[18px] py-2 [-webkit-touch-callout:none] ${held ? "" : "active:bg-hover"} ${project.stale ? "opacity-60" : ""}`}
+        className={`flex min-h-[62px] min-w-0 flex-1 select-none items-center gap-3 py-2 pl-[18px] [-webkit-touch-callout:none] ${onLongPress ? "pr-1" : "pr-[18px]"} ${held ? "" : "active:bg-hover"} ${project.stale ? "opacity-60" : ""}`}
       >
         <span className={`shrink-0 ${project.stale ? "grayscale" : ""}`}>
           <ProjectSquare project={project} size={ROW_ICON} />
@@ -341,6 +346,17 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
         </span>
         {current ? <CurrentCheck /> : <RowAsks asks={counts?.asks ?? 0} />}
       </Link>
+      {onLongPress ? (
+        <button
+          type="button"
+          data-mobile-project-actions={project.slug}
+          aria-label={`${project.name}: project actions`}
+          onClick={() => onLongPress(project)}
+          className={`mr-0.5 flex w-11 shrink-0 select-none items-center justify-center text-muted ${held ? "" : "active:bg-hover"} ${project.stale ? "opacity-60" : ""}`}
+        >
+          <Ellipsis aria-hidden size={20} strokeWidth={2} />
+        </button>
+      ) : null}
     </li>
   )
 }

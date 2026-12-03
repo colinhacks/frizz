@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef } from "react"
 // swipe offers (and the ones it does not) has a tap-and-hold path too, and a project's sheet from a row
 // of the Projects list (MobileProjectRows). No gesture is the only way to an action (the approved
 // design's rule): a thread's sheet is also its page's ⋯. A project's was also the board header's title until
-// 2026-12-03, when the title became the switcher to the Projects page; the long-press is its one door now.
+// 2026-12-03, when the title became the switcher to the Projects page; the row's ⋯ is that door now.
 //
 // The press is cancelled by anything that says the finger meant something else: a move past the slop (a
 // scroll, or the swipe claiming the row), the finger lifting, the browser cancelling the pointer. When it
