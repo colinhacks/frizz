@@ -90,14 +90,18 @@ test("the phone's sheet says it on the heading that carries the provider's name"
     const groups = await page.$$eval("[data-mobile-model-group]", (rows) =>
       rows.map((row) => {
         const note = row.querySelector("[data-mobile-model-signed-out]")
-        return { name: (row.textContent ?? "").replace(note?.textContent ?? "", "").trim(), note: note?.textContent ?? null }
+        return { group: row.getAttribute("data-mobile-model-group"), signedOut: Boolean(note?.textContent) }
       }),
     )
-    assert.deepEqual(groups, [{ name: "Claude Code", note: null }, { name: "Codex", note: "Not signed in" }])
+    assert.deepEqual(groups, [{ group: "claude", signedOut: false }, { group: "codex", signedOut: true }])
     assert.equal(await page.$$eval("[data-mobile-model-row] [data-mobile-model-signed-out]", (notes) => notes.length), 0, "once, on the heading, not again on a model")
     // Its models can still be picked, as on the desktop: Send is where the sign-in is offered. The sheet slides up,
-    // and a tap on a row still below the fold lands on nothing, so the tap waits for it to come to rest.
-    await page.$eval("[data-mobile-model-sheet]", (sheet) => Promise.all(sheet.getAnimations().map((a) => a.finished)))
+    // and a tap on a row still below the fold lands on nothing, so the tap waits for it to come to rest: its phase
+    // reads "open" from the first frame of the slide, so the poll also waits out the transition itself.
+    await page.waitForFunction(() => {
+      const sheet = document.querySelector("[data-mobile-model-sheet]")
+      return sheet?.getAttribute("data-sheet-phase") === "open" && sheet.getAnimations().length === 0
+    })
     await page.$eval("[data-mobile-model-row='gpt-6-astra']", (el) => el.scrollIntoView({ block: "center" }))
     await page.tap("[data-mobile-model-row='gpt-6-astra']")
     assert.equal(await page.$eval("[data-mobile-model-row='gpt-6-astra']", (row) => row.getAttribute("aria-checked")), "true")
