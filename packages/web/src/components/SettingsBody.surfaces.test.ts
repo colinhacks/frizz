@@ -12,7 +12,6 @@ import { TooltipProvider } from "./Tooltip.tsx"
 // forks. A new row that lands on one surface alone, or a fork that closes, fails here until this list
 // says so, which puts the choice in front of the review instead of leaving the two to drift apart.
 const PHONE_ONLY = [
-  "changelog", // in the phone's Status group beside the version; the desktop opens it from ⌘K and the update toast
   "connection", // the desktop's status row under the prompt box shows the connection
   "queue-show", // filters the phone board's Queue tab; the desktop cue steps through every waiting thread
   "snooze-length", // the desktop asks for a length on every snooze
@@ -22,6 +21,7 @@ const DESKTOP_ONLY = [
   "dictation", // the phone's prompt box draws no microphone
   "local-file-links", // picks an app on the machine running Frizz, not the phone
   "project-rail", // the phone has no rail
+  "storage", // the desktop drawer has no pages, so it shows the one reading worth a glance; the phone's Connected row carries the same free space and opens a page with the rest
   "thread-width", // a phone is narrower than the narrowest width
 ]
 

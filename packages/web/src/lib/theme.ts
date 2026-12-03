@@ -1,3 +1,4 @@
+import { createListeners } from "./listeners.ts"
 export type ThemePreference = "system" | "light" | "dark"
 export type ResolvedTheme = "light" | "dark"
 
@@ -13,7 +14,7 @@ const LIGHT_CANVAS = "#f7f7f7"
 /** A palette preset's own canvases (lib/themePreset.ts), or null for the default palette above. */
 export interface ThemeCanvas { dark: string; light: string }
 let canvas: ThemeCanvas | null = null
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 let snapshot: ThemeSnapshot = { preference: "system", resolved: "dark" }
 let media: MediaQueryList | undefined
 let dispose: (() => void) | undefined
@@ -58,7 +59,7 @@ function publish(preference: ThemePreference, dark = systemPrefersDark()) {
   const changed = next.preference !== snapshot.preference || next.resolved !== snapshot.resolved
   if (changed) snapshot = next
   apply(next)
-  if (changed) for (const listener of listeners) listener()
+  if (changed) listeners.notify()
 }
 
 export function getThemeSnapshot(): ThemeSnapshot {
@@ -75,8 +76,7 @@ export function setThemePreference(preference: ThemePreference) {
 }
 
 export function subscribeTheme(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+  return listeners.subscribe(listener)
 }
 
 export function initTheme() {

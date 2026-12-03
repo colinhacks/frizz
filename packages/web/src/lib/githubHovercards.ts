@@ -1,5 +1,6 @@
 import { isGithubCardSettling, type GithubRefCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { createListeners } from "./listeners.ts"
 
 // The client half of the GitHub hovercards: one store holding every reference the page has rendered,
 // filled by ONE batched request per render burst, read synchronously when a pointer lands on a link.
@@ -45,17 +46,16 @@ export interface GithubCardEntry {
 const LOADING: GithubCardEntry = { loading: true }
 
 const entries = new Map<string, GithubCardEntry>()
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 const pending = new Set<string>()
 let flushTimer: ReturnType<typeof setTimeout> | undefined
 
 function notify(): void {
-  for (const listener of listeners) listener()
+  listeners.notify()
 }
 
 export function subscribeGithubCards(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+  return listeners.subscribe(listener)
 }
 
 /**
