@@ -25,9 +25,8 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 1
-      # The agent runs this repo's tests, so it gets ci.yml's toolchain at ci.yml's pins. With no
-      # pnpm on PATH, Pullfrog installs the latest, which ignores package.json's `pnpm.overrides`
-      # and fails the frozen install against pnpm-lock.yaml.
+      # The agent runs this repo's tests, so it gets ci.yml's toolchain at ci.yml's pins. pnpm's
+      # version is package.json's `packageManager`; action-setup fails the job if `version` disagrees.
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10.34.9
