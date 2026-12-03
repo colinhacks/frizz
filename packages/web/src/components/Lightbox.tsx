@@ -1,9 +1,9 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { ChevronLeft, ChevronRight, Download, ExternalLink, Play, X, ZoomIn, ZoomOut } from "lucide-react"
+import { ChevronLeft, ChevronRight, Download, ExternalLink, Play, Trash2, X, ZoomIn, ZoomOut } from "lucide-react"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { useSnapshot } from "valtio"
-import { closeLightbox, openLightbox, stepLightbox, store } from "../store.ts"
+import { closeLightbox, openLightbox, removeLightboxImage, stepLightbox, store } from "../store.ts"
 import { useFenceIslands } from "../lib/fenceIslands.ts"
 import { justifyRows } from "../lib/justifiedRows.ts"
 import { isLightboxVideo, lightboxFileName, lightboxImage, lightboxLabel, parseLightboxBody, resolveLightboxPath, type LightboxEntry, type LightboxImage } from "../lib/lightbox.ts"
@@ -364,7 +364,7 @@ export function LightboxHost() {
   // Its own provider for the header buttons' tooltips: the /full page hosts this outside every other.
   return (
     <TooltipProvider>
-      <LightboxViewer images={lightbox.images} index={lightbox.index} />
+      <LightboxViewer images={lightbox.images} index={lightbox.index} draft={!!lightbox.remove} />
     </TooltipProvider>
   )
 }
@@ -414,7 +414,11 @@ const SETTLE = "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)"
 const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 
-function LightboxViewer({ images, index }: { images: readonly LightboxImage[]; index: number }) {
+// `draft`: the pictures are attached to a message not yet sent (store.ts `lightbox.remove`). They are the
+// human's own files, just picked or pasted, so Download and Open would hand back what they already have,
+// and the path under the name is Frizz's attachment store, which tells them nothing. The viewer is there
+// to check the right picture is attached, so its one action is Remove.
+function LightboxViewer({ images, index, draft }: { images: readonly LightboxImage[]; index: number; draft: boolean }) {
   // On a phone the viewer takes a history entry of its own, so Back closes it and not the thread under
   // it (lib/backDismiss) — the same rule every sheet over a phone thread follows.
   useBackClosesLayer(useIsMobile(), false, closeLightbox)
@@ -761,9 +765,11 @@ function LightboxViewer({ images, index }: { images: readonly LightboxImage[]; i
                   the box runs right to left so the ellipsis lands on the left, and the isolate keeps the
                   path itself left to right. Cut at the end, a phone showed "/Users/<name>/Documents/scra…"
                   under every picture (2026-11-19, 393px wide). */}
-              <div className="truncate text-left font-mono-keep text-[11px] leading-4 text-white/45 [direction:rtl]" title={image.path}>
-                <bdi>{tildePath(image.path, homeDir)}</bdi>
-              </div>
+              {!draft && (
+                <div className="truncate text-left font-mono-keep text-[11px] leading-4 text-white/45 [direction:rtl]" title={image.path}>
+                  <bdi>{tildePath(image.path, homeDir)}</bdi>
+                </div>
+              )}
             </div>
             {/* THE THREAD HEADER'S ACTION STRIP, on the viewer's field (HeaderActions; ViewerButton below):
                 the same squares on the same `gap-0.5`, so the marks stand at that strip's ink rhythm.
@@ -788,12 +794,20 @@ function LightboxViewer({ images, index }: { images: readonly LightboxImage[]; i
                   </ViewerButton>
                 </>
               )}
-              <ViewerButton label="Download" onClick={() => download(image)}>
-                <Download size={14} strokeWidth={2} className={TOUCH_GLYPH} />
-              </ViewerButton>
-              <ViewerButton label={video ? "Open in default player" : "Open in default viewer"} onClick={() => openLocalPath(image.path, true)}>
-                <ExternalLink size={14} strokeWidth={2} className={TOUCH_GLYPH} />
-              </ViewerButton>
+              {draft ? (
+                <ViewerButton label="Remove from message" onClick={removeLightboxImage}>
+                  <Trash2 size={14} strokeWidth={2} className={TOUCH_GLYPH} />
+                </ViewerButton>
+              ) : (
+                <>
+                  <ViewerButton label="Download" onClick={() => download(image)}>
+                    <Download size={14} strokeWidth={2} className={TOUCH_GLYPH} />
+                  </ViewerButton>
+                  <ViewerButton label={video ? "Open in default player" : "Open in default viewer"} onClick={() => openLocalPath(image.path, true)}>
+                    <ExternalLink size={14} strokeWidth={2} className={TOUCH_GLYPH} />
+                  </ViewerButton>
+                </>
+              )}
               <ViewerButton label="Close" onClick={closeLightbox}>
                 <X size={15} strokeWidth={2} className={TOUCH_GLYPH} />
               </ViewerButton>
