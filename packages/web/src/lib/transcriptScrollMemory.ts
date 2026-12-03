@@ -25,9 +25,12 @@
 // they watched land does not count as moving while away. The transcript reads all this only for a thread
 // at rest: one whose turn is in flight still opens on its tail.
 //
-// In memory, for this tab alone: a reload, or another device, opens every thread on its landing again.
-// Keyed by project and slug, because a thread slug is unique only within its project and a tab moves
-// between projects without a reload (lib/queryKeyScope), and bounded to the threads read most recently.
+// Kept in localStorage, so it outlives a reload and a browser the OS killed: on a phone, closing Safari and
+// opening the thread again landed above the tail every time while it lived in memory alone. Saved a moment
+// after each change and at once when the page is hidden, which is the last thing a phone's browser hears
+// before it is killed. Another device still opens every thread on its landing. Keyed by project and slug,
+// because a thread slug is unique only within its project and a tab moves between projects without a
+// reload (lib/queryKeyScope), and bounded to the threads read most recently.
 
 import { isConsolePath, projectSlug } from "./base-path.ts"
 import { isHumanTurn, lastHumanTurnIndex, type HumanTurnLike } from "./messagePresentation.ts"
@@ -67,14 +70,73 @@ interface StoredTranscriptScroll {
 // A few hundred bytes each. Past this the thread read longest ago opens on its landing again.
 export const MAX_REMEMBERED_THREADS = 100
 
-const byThread = new Map<string, StoredTranscriptScroll>()
+const STORAGE_KEY = "frizz-transcript-places-v1"
+// Long enough that a scroll writes once when it settles, not on every frame.
+const SAVE_DELAY_MS = 400
+
+let byThread: Map<string, StoredTranscriptScroll> | undefined
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+
+interface SerializedTranscriptScroll {
+  epoch: TranscriptLandingEpoch
+  followingTail: boolean
+  anchor: TranscriptScrollAnchor | null
+  openFolds: string[]
+}
+
+function places(): Map<string, StoredTranscriptScroll> {
+  if (byThread) return byThread
+  byThread = new Map()
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as [string, SerializedTranscriptScroll][]
+    if (Array.isArray(stored)) {
+      for (const [key, entry] of stored) {
+        if (typeof key !== "string" || !entry || typeof entry.followingTail !== "boolean" || !entry.epoch) continue
+        byThread.set(key, { ...entry, anchor: entry.anchor ?? null, openFolds: new Set(entry.openFolds ?? []) })
+      }
+    }
+  } catch {
+    // Unreadable or off: remembered for this page only.
+  }
+  watchPageHide()
+  return byThread
+}
+
+function save(): void {
+  if (saveTimer !== undefined) clearTimeout(saveTimer)
+  saveTimer = undefined
+  if (!byThread) return
+  try {
+    const entries = [...byThread].map(([key, entry]): [string, SerializedTranscriptScroll] => [key, { ...entry, openFolds: [...entry.openFolds] }])
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries))
+  } catch {
+    // Storage full or off: remembered for this page only.
+  }
+}
+
+function scheduleSave(): void {
+  if (saveTimer === undefined) saveTimer = setTimeout(save, SAVE_DELAY_MS)
+}
+
+let watchingPageHide = false
+function watchPageHide(): void {
+  if (watchingPageHide || typeof document === "undefined") return
+  watchingPageHide = true
+  // A phone's browser is backgrounded, then killed with no further event: write what is pending now.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && saveTimer !== undefined) save()
+  })
+  window.addEventListener("pagehide", () => {
+    if (saveTimer !== undefined) save()
+  })
+}
 
 function threadKey(slug: string): string {
   return `${isConsolePath() ? "@console" : (projectSlug() ?? "")}\u0000${slug}`
 }
 
 function current(slug: string, epoch: TranscriptLandingEpoch): StoredTranscriptScroll | undefined {
-  const entry = byThread.get(threadKey(slug))
+  const entry = places().get(threadKey(slug))
   return entry && (sameEpoch(entry.epoch, epoch) || (entry.followingTail && sameSteer(entry.epoch, epoch))) ? entry : undefined
 }
 
@@ -118,9 +180,11 @@ export function rememberTranscriptScroll(
   },
 ): void {
   const key = threadKey(slug)
-  byThread.delete(key)
-  byThread.set(key, { ...state, anchor: state.followingTail ? null : state.anchor })
-  while (byThread.size > MAX_REMEMBERED_THREADS) byThread.delete(byThread.keys().next().value!)
+  const map = places()
+  map.delete(key)
+  map.set(key, { ...state, anchor: state.followingTail ? null : state.anchor })
+  while (map.size > MAX_REMEMBERED_THREADS) map.delete(map.keys().next().value!)
+  scheduleSave()
 }
 
 /** The folds the reader had open in `slug`, if it has not moved since. */
@@ -146,5 +210,12 @@ export function resolveRememberedTranscriptScroll(
 
 /** Test seam. */
 export function clearRememberedTranscriptScroll(): void {
-  byThread.clear()
+  places().clear()
+  save()
+}
+
+/** Test seam: write what is pending, and forget the page's copy, as a browser that was killed does. */
+export function reloadRememberedTranscriptScroll(): void {
+  if (saveTimer !== undefined) save()
+  byThread = undefined
 }

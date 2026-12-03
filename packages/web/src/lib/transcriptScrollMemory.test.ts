@@ -3,6 +3,7 @@ import test from "node:test"
 import {
   clearRememberedTranscriptScroll,
   MAX_REMEMBERED_THREADS,
+  reloadRememberedTranscriptScroll,
   rememberedTranscriptOpenFolds,
   rememberTranscriptScroll,
   resolveRememberedTranscriptScroll,
@@ -135,4 +136,33 @@ test("an anchor row the transcript no longer draws falls back to the landing", (
   const epoch = transcriptLandingEpoch([human("u1"), work("a1"), signOff("s1")], AT)
   rememberTranscriptScroll("t", { epoch, followingTail: false, anchor: { rowKey: "gone", viewportTop: 0 }, openFolds: NONE })
   assert.equal(resolveRememberedTranscriptScroll("t", epoch, ROWS), null)
+})
+
+test("a place outlives a browser that was killed: the tail, a mid-thread row and its folds", () => {
+  const stored = new Map<string, string>()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    writable: true,
+    value: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v), removeItem: (k: string) => void stored.delete(k) },
+  })
+  try {
+    clearRememberedTranscriptScroll()
+    const epoch = transcriptLandingEpoch([human("u1"), work("a1"), signOff("s1")], AT, AT)
+    rememberTranscriptScroll("tail", { epoch, followingTail: true, anchor: null, openFolds: NONE })
+    rememberTranscriptScroll("mid", { epoch, followingTail: false, anchor: { rowKey: "a1", viewportTop: -24 }, openFolds: new Set(["fold:a1"]) })
+
+    reloadRememberedTranscriptScroll()
+    assert.deepEqual(resolveRememberedTranscriptScroll("tail", epoch, ROWS), { kind: "tail" })
+    assert.deepEqual(resolveRememberedTranscriptScroll("mid", epoch, ROWS), { kind: "anchor", index: 2, anchor: { rowKey: "a1", viewportTop: -24 } })
+    assert.deepEqual([...rememberedTranscriptOpenFolds("mid", epoch)], ["fold:a1"])
+    // The tail rule holds after a restart too: a wake keeps it, a typed message does not.
+    assert.deepEqual(resolveRememberedTranscriptScroll("tail", transcriptLandingEpoch([human("u1"), work("a1"), signOff("s1"), wake("w1")], LATER, AT), ROWS), { kind: "tail" })
+    assert.equal(resolveRememberedTranscriptScroll("tail", transcriptLandingEpoch([human("u1"), work("a1"), signOff("s1")], LATER, LATER), ROWS), null)
+  } finally {
+    clearRememberedTranscriptScroll()
+    reloadRememberedTranscriptScroll()
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous)
+    else delete (globalThis as { localStorage?: unknown }).localStorage
+  }
 })

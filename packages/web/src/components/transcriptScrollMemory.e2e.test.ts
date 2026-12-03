@@ -7,8 +7,8 @@ import test from "node:test"
 
 // A READER WHO COMES BACK TO A THREAD FINDS IT WHERE THEY LEFT IT (lib/transcriptScrollMemory), so long as
 // nothing has happened in it since: on its tail after "Jump to latest", on the row they had scrolled to,
-// with the folds they opened. A thread they never moved in, one that moved while they were away, one whose
-// turn is in flight and any thread after a reload still open where lib/openLanding puts them. Until this,
+// with the folds they opened, and after a reload too. A thread they never moved in, one that moved while they
+// were away and one whose turn is in flight still open where lib/openLanding puts them. Until this,
 // every switch back re-ran that landing, so a reader who had pressed "Jump to latest" was hauled back up to
 // the steer each time they returned.
 //
@@ -219,11 +219,31 @@ test("a thread the reader comes back to opens where they left it, until it moves
     await go(`${boardUrl}?thread=land-snoozed`)
     onTheLanding(await settled(pane("land-snoozed")), "the pane, a thread signed off on while the reader was away")
 
-    // And a reload forgets every place.
+    // And a reload keeps the place: a phone's browser killed and opened again starts from a reload too.
     await go(`${boardUrl}?thread=land-queued`)
     assert.ok((await settled(pane("land-queued"))).fromTail <= 4, "the pane: the tail the reader jumped to, before the reload")
     await page.reload({ waitUntil: "networkidle2" })
-    onTheLanding(await settled(pane("land-queued")), "the pane, after a reload")
+    const reloaded = await settled(pane("land-queued"))
+    assert.ok(reloaded.fromTail <= 4, `the pane: after a reload, still on the tail the reader jumped to, and it is ${reloaded.fromTail}px from it`)
+
+    // A reader who left on the tail comes back to it after a wake and a new sign-off (a parent thread a child's
+    // handoff woke), and to the landing once the human has written to the thread from somewhere else.
+    await away()
+    await append("land-queued", (sessionId, now) => [
+      { type: "user", timestamp: new Date(now).toISOString(), sessionId, message: { role: "user", content: `<thread-message from-thread="child-a" from-title="Auth audit">\n**Fixed** — the audit is written.\n</thread-message>\n\n${wakeDeliveryToken(`scroll-memory-child-${now}`)}` } },
+      { type: "assistant", timestamp: new Date(now + 1000).toISOString(), sessionId, message: { id: `scroll-memory-child-${now}`, model: "claude-opus-5", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "**Fixed** — LANDING-SIGNOFF-CHILD: the audit child is done.\n\n```awaiting\nthreads: [child-b]\nstatus: working\nfor: 2h\n```" }] } },
+    ])
+    await page.click(row("land-queued"))
+    const wokenTail = await settled(pane("land-queued"))
+    assert.ok(wokenTail.fromTail <= 4, `the pane: a wake while the reader was away leaves them on the tail, and it is ${wokenTail.fromTail}px from it`)
+    await away()
+    await append("land-queued", (sessionId, now) => [
+      { type: "user", timestamp: new Date(now).toISOString(), sessionId, message: { role: "user", content: "LANDING-STEER-TWO: and check the refresh path." } },
+      { type: "assistant", timestamp: new Date(now + 1000).toISOString(), sessionId, message: { id: `scroll-memory-human-${now}`, model: "claude-opus-5", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "**Fixed** — the refresh path is covered." }] } },
+    ])
+    await page.click(row("land-queued"))
+    const typedPast = await settled(pane("land-queued"))
+    assert.ok(typedPast.fromTail > 200, `the pane: once the human has written since, the tail is forgotten (${JSON.stringify(typedPast)})`)
 
     // A reader who left on the tail comes back to it after a wake and a new sign-off (a parent thread a child's
     // handoff woke), and to the landing once the human has written to the thread from somewhere else.
