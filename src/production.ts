@@ -599,7 +599,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   const announceLauncherUpdate = (): void => {
     if (!launcherNoticeReady || !launcherUpdate || launcherUpdate === launcherAnnounced) return;
     launcherAnnounced = launcherUpdate;
-    activityReadout?.notice("progress", "Launcher", `${launcherUpdate} is available · stop Frizz and run npx frizz again to get it`);
+    activityReadout?.notice("progress", "Launcher", `${PACKAGE_VERSION} → ${launcherUpdate} is available · stop Frizz and run npx frizz again to get it`);
   };
   const refreshLauncherUpdate = async (): Promise<void> => {
     try {

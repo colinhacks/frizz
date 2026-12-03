@@ -81,7 +81,7 @@ window.fetch = async (input, init) => {
       ? { updateAvailable: false, ...versions, updateVersion: undefined, rejectedUpdate: "0.5.0" }
       : { updateAvailable: !params.has("current"), ...versions }
     // ?launcher adds a newer launcher than the one running, in whichever state the rest of the query asks for.
-    const launcher = params.has("launcher") ? { launcherUpdate: "0.13.2" } : {}
+    const launcher = params.has("launcher") ? { launcherUpdate: "0.13.1" } : {}
     const progress = params.has("building") ? BUILD_VIEW : params.has("preparing") ? PREPARE_VIEW : undefined
     const preparing = progress ? { prepareProgress: true, preparing: true, progress } : {}
     return new Response(JSON.stringify({ protocol: 1, state: "ready", updateRestart: true, ...offer, ...launcher, ...preparing }), {
