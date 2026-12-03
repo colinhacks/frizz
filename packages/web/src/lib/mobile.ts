@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { PHONE_QUERY } from "./breakpoints.ts"
+import { createListeners } from "./listeners.ts"
 
 // THE PHONE BREAKPOINT, and why it is not the 800px one the layout already uses.
 //
@@ -26,7 +27,7 @@ import { PHONE_QUERY } from "./breakpoints.ts"
 // every phone-only class uses, and the rule that makes a sheet the whole screen. lib/mobile.guard.test.ts
 // fails when either stops matching PHONE_QUERY.
 
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 let media: MediaQueryList | null = null
 
 function subscribe(callback: () => void): () => void {
@@ -36,10 +37,9 @@ function subscribe(callback: () => void): () => void {
     // ONE MediaQueryList for the whole app, with the components subscribed to it — not one listener per
     // caller. Several surfaces ask this question (the shell, the grid, the status bar), and a query that
     // every one of them re-creates answers the same thing while costing a listener each.
-    media.addEventListener("change", () => listeners.forEach((l) => l()))
+    media.addEventListener("change", listeners.notify)
   }
-  listeners.add(callback)
-  return () => listeners.delete(callback)
+  return listeners.subscribe(callback)
 }
 
 function snapshot(): boolean {

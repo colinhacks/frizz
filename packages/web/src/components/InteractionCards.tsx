@@ -57,6 +57,7 @@ import { interactionQuestionValues, interactionQuestions } from "../lib/interact
 import type { BlockAnswer } from "../lib/questionBlocks.ts"
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
 import { usePhoneApprovals } from "../lib/phoneApprovals.ts"
+import { createListeners } from "../lib/listeners.ts"
 
 function errorText(error: unknown): string {
   const message = error instanceof Error ? error.message : "The request could not be updated."
@@ -392,17 +393,14 @@ function useTurnRelease(record: InteractionRecord, siblings: readonly Interactio
 type ResponseNote = { error?: string; status?: string }
 const NO_NOTE: ResponseNote = {}
 const responseNotes = new Map<string, ResponseNote>()
-const responseNoteListeners = new Set<() => void>()
-const subscribeResponseNotes = (listener: () => void) => {
-  responseNoteListeners.add(listener)
-  return () => { responseNoteListeners.delete(listener) }
-}
+const responseNoteListeners = createListeners()
+const subscribeResponseNotes = responseNoteListeners.subscribe
 function responseNoteKey(record: InteractionRecord): string {
   return `${record.owner.threadSlug}\u0000${record.owner.sessionId}\u0000${record.id}`
 }
 function setResponseNote(key: string, patch: ResponseNote): void {
   responseNotes.set(key, { ...responseNotes.get(key), ...patch })
-  responseNoteListeners.forEach((listener) => listener())
+  responseNoteListeners.notify()
 }
 
 // ONE SEND PATH FOR A REQUEST, whatever draws its buttons: the card in the transcript, and on a phone the

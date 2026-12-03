@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react"
 import type { ProjectCard } from "@frizz/shared"
+import { createListeners } from "./listeners.ts"
 
 // WHICH PROJECT ICONS THIS BROWSER HAS ALREADY DRAWN — so a square that mounts again draws its icon
 // at once instead of fading it in.
@@ -96,7 +97,7 @@ const held = new Map<string, Map<string, HeldCopy>>()
 /** Every held network URL, oldest first, with the key it is held under, so the cap evicts the oldest. */
 const heldOrder = new Map<string, string>()
 const fetching = new Set<string>()
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 
 /** Hold `data` as the copy of `key` at `src`. Exported for tests, which have no fetch to fill it. */
 export function holdProjectIconData(key: string, src: string, px: number, data: string): void {
@@ -112,7 +113,7 @@ export function holdProjectIconData(key: string, src: string, px: number, data: 
     held.get(oldestKey)?.delete(oldest)
     if (held.get(oldestKey)?.size === 0) held.delete(oldestKey)
   }
-  for (const listener of listeners) listener()
+  listeners.notify()
 }
 
 function dataUrlOf(blob: Blob): Promise<string> {
@@ -167,8 +168,7 @@ export function projectIconStandIn(key: string, px: number): { src: string; px: 
 }
 
 export function subscribeProjectIconCopies(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+  return listeners.subscribe(listener)
 }
 
 /**

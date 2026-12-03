@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { createListeners } from "./listeners.ts"
 
 // A CONTROL WHOSE TARGET CAN CHANGE UNDER THE FINGER ANSWERS ONLY WHAT WAS ON SCREEN WHEN THE PRESS BEGAN.
 // The phone's approval bar answers "the oldest waiting request", so what its pills approve changes with
@@ -26,10 +27,10 @@ if (typeof window !== "undefined") {
 // A phone sheet leaving uncovers whatever sat under it, which a finger aimed at the sheet's own footer
 // (its Send, its Cancel) now lands on: the bar's pills sit exactly there. MobileBottomSheet reports it.
 let layerLeftAt = Number.NEGATIVE_INFINITY
-const layerListeners = new Set<() => void>()
+const layerListeners = createListeners()
 export function noteLayerLeft(): void {
   layerLeftAt = performance.now()
-  layerListeners.forEach((listener) => listener())
+  layerListeners.notify()
 }
 
 /** The rule itself: a press counts once its target has been steady for the settle time when it began. */
@@ -57,9 +58,9 @@ export function useSteadyPress(target: string): { armed: boolean; counts: (event
   // Layout, not passive: a click can be dispatched between a commit and its passive effects.
   useLayoutEffect(settle, [target, settle])
   useEffect(() => {
-    layerListeners.add(settle)
+    const unsubscribe = layerListeners.subscribe(settle)
     return () => {
-      layerListeners.delete(settle)
+      unsubscribe()
       clearTimeout(timerRef.current)
     }
   }, [settle])

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { createListeners } from "./listeners.ts"
 
 // ONE ticking wall-clock for every "X ago" / "X min" reading in the UI. A single module-level timer
 // wakes all subscribers on a 30s cadence aligned to the wall clock, so a screenful of relative-time
@@ -11,13 +12,13 @@ import { useSyncExternalStore } from "react"
 // the delay to the wall clock (TICK_MS - now % TICK_MS) keeps every mounted label transitioning on the
 // same edge rather than drifting apart by mount time.
 const TICK_MS = 30_000
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 let nowMs = Date.now()
 let timer: ReturnType<typeof setTimeout> | undefined
 
 function tick(): void {
   nowMs = Date.now()
-  for (const listener of listeners) listener()
+  listeners.notify()
   schedule()
 }
 
@@ -28,14 +29,14 @@ function schedule(): void {
 }
 
 function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
+  const unsubscribe = listeners.subscribe(listener)
   if (listeners.size === 1) {
     // A newly mounted label must not inherit the clock value from the last time this singleton was used.
     nowMs = Date.now()
     schedule()
   }
   return () => {
-    listeners.delete(listener)
+    unsubscribe()
     if (listeners.size === 0 && timer) {
       clearTimeout(timer)
       timer = undefined
