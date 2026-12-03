@@ -20,3 +20,8 @@ test("the processor reads as a share of its cores' time, between 0 and 1", async
   const status = await readMachineStatus()
   assert.ok(status.uptimeSec > 0 && status.cpus >= 0)
 })
+
+test("asks that overlap share one processor sample", async () => {
+  const [a, b] = await Promise.all([readCpuBusy(), readCpuBusy()])
+  assert.equal(a, b)
+})

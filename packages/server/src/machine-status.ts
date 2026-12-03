@@ -25,11 +25,13 @@ export async function readDiskUsage(path = homedir()): Promise<DiskUsage | undef
 // the load average counts threads waiting on the disk and the network too: this Mac read 85 on 10 cores while
 // `top` had it 67% idle, so load over cores drew a full red ring on a machine with room to spare. Busy is one
 // minus the idle share of the cores' time between two reads: the last ask's, while Settings asks every few
-// seconds, or a quarter second's on the first ask after a pause.
+// seconds, or a quarter second's on the first ask after a pause. Elapsed time is the monotonic clock's, so a
+// wall-clock step cannot freeze it, and asks that overlap share one sample.
 const CPU_SPAN_MS = 250
 const CPU_FRESH_MS = 30_000
 let lastCpu: { at: number; idle: number; total: number } | undefined
 let lastBusy: number | undefined
+let sampling: Promise<number | undefined> | undefined
 
 function cpuTimes() {
   let idle = 0
@@ -38,18 +40,25 @@ function cpuTimes() {
     idle += times.idle
     total += times.user + times.nice + times.sys + times.idle + times.irq
   }
-  return { at: Date.now(), idle, total }
+  return { at: performance.now(), idle, total }
 }
 
 /** 0 to 1, or undefined where the platform reports no core times (os.cpus() is empty on some). */
-export async function readCpuBusy(): Promise<number | undefined> {
-  if (!lastCpu || Date.now() - lastCpu.at > CPU_FRESH_MS) {
+export function readCpuBusy(): Promise<number | undefined> {
+  sampling ??= sampleCpu().finally(() => { sampling = undefined })
+  return sampling
+}
+
+async function sampleCpu(): Promise<number | undefined> {
+  if (!lastCpu || performance.now() - lastCpu.at > CPU_FRESH_MS) {
+    // A baseline this old says nothing about now, and neither does the answer worked out from it.
     lastCpu = cpuTimes()
+    lastBusy = undefined
     await sleep(CPU_SPAN_MS)
   }
   const prev = lastCpu
   const now = cpuTimes()
-  // A second reader inside the span (two tabs open at once) gets the last answer, not a reading over a few ms.
+  // An ask inside the span (a second tab a moment after the first) gets the last answer, not a reading over a few ms.
   if (now.at - prev.at < CPU_SPAN_MS) return lastBusy
   lastCpu = now
   const total = now.total - prev.total
