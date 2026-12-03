@@ -2,6 +2,7 @@ import { ArrowUpRight, Check, Copy, Github, Loader2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Overlay, OverlayTitle } from "./ui/Overlay.tsx"
 import { useCopyCode, useGithubSignIn } from "./GithubAccountField.tsx"
+import { FRIZZ_GITHUB_APP_INSTALL_URL } from "@frizz/shared"
 
 // THE SHEET the GitHub button opens while Frizz is signed out: one short job, so one column. Read the
 // code, click once, wait. Picked from a mockup sheet with the maintainer on 2026-11-05, replacing a
@@ -12,7 +13,6 @@ import { useCopyCode, useGithubSignIn } from "./GithubAccountField.tsx"
 // withdraws the code and closes it; Escape and the scrim only close it, so a code being entered on GitHub
 // keeps working and reopening shows the same one.
 
-const FRIZZ_APP_INSTALL_URL = "https://github.com/apps/frizz-agent-console/installations/new"
 // ON A TOUCH SCREEN each control is a finger's target. A phone reaches this sheet from the sign-in hint's
 // own button and from the new-thread "Issue or PR" chip, and until 2026-11-19 it drew the desktop's sizes
 // there: Cancel a 40x18 word, the copy button 28px (measured at 393px wide). The quiet verbs grow their
@@ -47,7 +47,7 @@ export function GithubSignInSheet({ onClose }: { onClose: () => void }) {
         <SignInBody onClose={onClose} />
         <p className="m-0 mt-3 w-full border-t border-border pt-3 text-[12px] leading-normal text-balance text-muted">
           Read-only access to code, issues, PRs and checks. Private repos also need{" "}
-          <a href={FRIZZ_APP_INSTALL_URL} target="_blank" rel="noreferrer" className="text-fg underline underline-offset-2">the Frizz GitHub App installed</a>.
+          <a href={FRIZZ_GITHUB_APP_INSTALL_URL} target="_blank" rel="noreferrer" className="text-fg underline underline-offset-2">the Frizz GitHub App installed</a>.
         </p>
       </div>
     </Overlay>

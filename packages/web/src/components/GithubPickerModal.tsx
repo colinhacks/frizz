@@ -113,6 +113,9 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
   }, [pages])
   // The newest page's count, so a repo that gained an issue while the list was scrolled reads it.
   const total = pages?.at(-1)?.total ?? 0
+  // A private repo Frizz's GitHub App cannot see reads to GitHub as one that does not exist, so the
+  // server names the missing install and the page that fixes it instead of failing the list.
+  const appInstall = pages?.[0]?.appInstall
 
   // A new list starts at the top; without this a tab or sort flip keeps the old list's scroll offset
   // and the new list's first rows are already scrolled past.
@@ -326,6 +329,17 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
               <span className="text-[12.5px] text-muted-80">Couldn't load {kind === "issues" ? "issues" : "pull requests"}.</span>
               <span className="max-w-[80%] text-center text-[11px] text-muted-45">{list.error?.message.slice(0, 140)}</span>
             </Centered>
+          ) : appInstall ? (
+            <Centered>
+              <span className="text-[12.5px] text-muted-80">
+                {appInstall.selection === "none"
+                  ? `Frizz's GitHub App isn't installed on ${appInstall.owner}.`
+                  : `Frizz's GitHub App can't see this repo on ${appInstall.owner}.`}
+              </span>
+              <a href={appInstall.url} target="_blank" rel="noreferrer" className="text-[12.5px] text-fg underline underline-offset-2">
+                {appInstall.selection === "none" ? "Install it" : "Add this repo"}
+              </a>
+            </Centered>
           ) : items.length === 0 ? (
             <Centered>
               <Inbox size={28} strokeWidth={1.25} className="text-muted-30" />
@@ -378,7 +392,8 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
             gives way. Checked rows can be scrolled far out of view, so this is the only place the full
             count is always visible. */}
         <div ref={footerRef} className="-mx-5 mt-3 flex items-center gap-3 border-t border-border/60 px-5 pt-3">
-          {pages && (
+          {/* No count over a repo the App cannot see: its zero is unknown, not none. */}
+          {pages && !appInstall && (
             <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[11.5px] text-muted-60 pointer-coarse:text-[13px]">
               <span className={`truncate tabular-nums ${n > 0 ? "max-sm:hidden" : ""}`}>
                 {total.toLocaleString()} open {kind === "issues" ? (total === 1 ? "issue" : "issues") : total === 1 ? "pull request" : "pull requests"}
