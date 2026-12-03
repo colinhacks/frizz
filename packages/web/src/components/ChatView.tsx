@@ -93,6 +93,8 @@ import type { QueueOpsKind } from "../lib/queueOpsCounts.ts"
 import { SHELL_WATCHED_NOTE, shellWatched, threadOps } from "../lib/threadOps.ts"
 import { MobileThreadHeader } from "./MobileThreadHeader.tsx"
 import { HeaderActions } from "./HeaderActions.tsx"
+import { ForkDivider } from "./ForkDivider.tsx"
+import { forkDividerOf } from "../lib/forkDividers.ts"
 import { ThreadLifecycleActions, StateButton } from "./ThreadLifecycle.tsx"
 import { ThreadHeaderFacts } from "./ThreadHeaderFacts.tsx"
 import { ThreadTitle } from "./ThreadTitle.tsx"
@@ -4979,6 +4981,8 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // An event line (a sub-agent completion) is transcript PUNCTUATION — a quiet full-width line, not a
   // bubble or a tool band. Rendered before the role branches (its role field is nominal).
   if (m.providerError) return <ThreadProviderErrorCard error={m.providerError} />
+  const fork = forkDividerOf(m)
+  if (fork) return <ForkDivider target={fork} sourceId={m.sourceId} />
   if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} humanInteraction={m.humanInteraction} sourceId={m.sourceId} at={m.at} />
   // A model-reasoning summary (Codex, and every ACP agent's coalesced turn block) — quiet punctuation
   // like an event line, but CLICKABLE to expand the full reasoning. Rendered before the role branches

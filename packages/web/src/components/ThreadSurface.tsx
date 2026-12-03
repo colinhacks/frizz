@@ -2,6 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { questionFencesLive } from "@frizz/shared"
 import type { BgShellView, RegisteredQuestionView, ThreadView } from "@frizz/shared"
 import type { ChatMessage } from "../hooks.ts"
+import { useSnapshot } from "valtio"
+import { withForkDividers } from "../lib/forkDividers.ts"
+import { store } from "../store.ts"
 import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
 import { pairAllAnswers, unrenderedAnswers, type PairedAnswer } from "../lib/answersMessage.ts"
 import type { TranscriptShellRecord } from "../lib/childOps.ts"
@@ -110,7 +113,12 @@ export function useThreadMessages(thread: ThreadView | undefined, loaded: ChatMe
   // the board view cuts to its head (lib/registeredDoneBody). The card reads the same cache.
   useRegisteredDoneBody(thread)
   const boardQuestions = useMemo(() => openQuestionsOf(thread, settledQuestions), [thread, settledQuestions])
-  const held = useTranscriptHeldForBoard(thread, loaded)
+  // FORKS first, on the transcript as loaded: a fork's copied history folds into one line, and an
+  // original gains a line under each turn it was forked at (lib/forkDividers). Before every step below,
+  // so the copy's questions and sign-offs never reach them.
+  const threads = useSnapshot(store).board?.threads
+  const forked = useMemo(() => withForkDividers(loaded, thread, (threads ?? []) as ThreadView[]), [loaded, thread, threads])
+  const held = useTranscriptHeldForBoard(thread, forked)
   const transcriptShells = useMemo(() => transcriptBackgroundShells(held), [held])
   const shown = useMemo(() => withoutLiveTranscriptBackgroundTools(held), [held])
   const openQuestions = useArrivedQuestions(boardQuestions, held)
