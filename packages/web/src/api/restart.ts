@@ -62,6 +62,11 @@ export interface FrizzSupervisorStatus {
    */
   launcherUpdate?: string
   /**
+   * The launcher runs from a global install (`npm i -g frizz`), where `npx frizz` does not replace the
+   * `frizz` bin: the popover says to reinstall it instead. Sent only when true.
+   */
+  launcherGlobalInstall?: boolean
+  /**
    * An UPDATE's prepare phase — frizz-dev's source build, the registry launcher's npm install — during
    * which the supervisor deliberately keeps reporting "ready" (the old child is untouched and serving)
    * and stamps it so. Additive and absent otherwise. The client reads nothing off it today: a "ready"
