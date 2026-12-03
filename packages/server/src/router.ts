@@ -91,6 +91,7 @@ import {
   ProviderQuota,
   OpencodeUsage,
   QuotaSnapshot,
+  MachineStatus,
   AuthSnapshot,
   AccountLogoutInput,
   AccountLogoutResult,
@@ -235,6 +236,7 @@ import { opencodeModeOf } from "./backend/opencode-types.ts"
 import { antigravityProfileOf } from "./backend/antigravity-types.ts"
 import { opencodeNativeAvailable } from "./backend/opencode-service.ts"
 import { sharedOpencodeUsageReader } from "./backend/opencode-usage.ts"
+import { readMachineStatus } from "./machine-status.ts"
 import { appendDelivery, beginDelivery, cancelDelivery, deliverOutstandingDeliveries, deliveryItem, dismissFailedDelivery, dropHeldDelivery, failHeldDeliveries, forgetDelivery, holdStrandedDeliveries, heldDeliveries, heldSendMustWait, holdDelivery, nextHeldRelease, noteHeldRelease, parseDeliveryLedger, recordDeliveryFailure, retireOutstandingDeliveries } from "./delivery-ledger.ts"
 import { noteSubAgentsEndedByInterrupt, runningSubAgentsOf } from "./interrupt-ended.ts"
 import {
@@ -6064,6 +6066,14 @@ export function createRouter(ctx: AppContext) {
       input: z.object({ force: z.union([z.boolean(), z.enum(["claude", "codex"])]).optional() }).strict().optional(),
       output: QuotaSnapshot,
       handler: async ({ input }) => withHelperAccounts(await readQuota({ claudeBin: ctx.claudeBin, codexBin: ctx.codexBin, force: input?.force }), ctx.accountHelper),
+    }),
+
+    // This machine's disk, uptime and load, for Settings' computer page and Storage row. Asked only while
+    // Settings is open.
+    machineStatus: query({
+      input: z.object({}).strict().optional(),
+      output: MachineStatus,
+      handler: () => readMachineStatus(),
     }),
 
     // Per-provider LOCAL credential presence for the new-thread dispatch gate. Distinct from `quota`
