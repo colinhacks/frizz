@@ -239,9 +239,11 @@ let resync: (() => void) | null = null
  * already showed. Its path and query did not change, so the route tree applies nothing, and the store
  * (which opened the thread before the address bar named it) kept it open over a page whose address had
  * closed it. No render follows, so the store catches up here. A push or a replace to the page's own
- * address in that frame folds the same way (a tab tap, MobileBoard's leaveStatus), and left unapplied
- * it would hold the sync on the unrendered `?thread=` until some later address rendered (Pullfrog on
- * colinhacks/frizz#177). The sync's own write is the address it applied, so it is left alone.
+ * address in that frame folds the same way (a link to the board on screen, like the rail's square for
+ * it, clicked right after a row): left unapplied, the thread stayed open over a board whose address had
+ * closed it, and the sync stayed held on the unrendered `?thread=`, so the next thread opened wrote no
+ * address and Back left the board (2026-12-03, Pullfrog on colinhacks/frizz#177; mobileThreadBack.e2e).
+ * The sync's own write is the address it applied, so it is left alone.
  */
 export function routerSettled(pathname: string, search: string): void {
   const address = `${pathname}${search}`
