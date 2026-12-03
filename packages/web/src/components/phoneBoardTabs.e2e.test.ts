@@ -118,6 +118,11 @@ test("the phone board's four tabs, its title, its Pinned shelf, Show and its +",
     assert.equal(new URL(page.url()).pathname, "/")
     await page.waitForSelector(`[data-mobile-project-row="${slug}"] [data-mobile-project-current]`)
     assert.equal(await page.$$eval("[data-mobile-project-current]", (checks) => checks.length), 1, "one board checked")
+    // All projects has no ⋯ but keeps its slot, as its link's own padding: the row's last px still open it.
+    assert.ok(await page.$eval("[data-mobile-console-row]", (link) => {
+      const box = link.getBoundingClientRect()
+      return link.contains(document.elementFromPoint(innerWidth - 20, box.top + box.height / 2))
+    }), "the whole All projects row is its link")
     const elsewhere = await page.$$eval(`[data-mobile-project-row]:not([data-mobile-project-row="${slug}"]) [data-mobile-project-counts]`, (all) =>
       all.reduce((sum, b) => sum + Number(b.querySelector("[aria-hidden]")?.textContent ?? 0), 0))
     assert.ok(elsewhere > 0, "another project has asks; seed one")

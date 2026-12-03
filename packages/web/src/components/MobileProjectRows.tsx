@@ -362,9 +362,12 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
 }
 
 // THE ⋯'S SLOT AT A ROW'S END: 44px, 2px from the screen's edge, the link stopping 4px before it. All projects
-// has no actions but keeps the slot empty, so its badge and check stand in the column every project row's do.
+// has no actions but keeps the slot's width as its link's own padding (4 + 44 + 2), so its badge and check stand
+// in the column every project row's do and the whole row still opens it: an empty slot beside the link left its
+// last 46px dead to a tap.
 const ROW_ACTIONS_SLOT = "mr-0.5 w-11 shrink-0"
 const ROW_LINK_BEFORE_ACTIONS = "pr-1"
+const ROW_LINK_OVER_ACTIONS = "pr-[50px]"
 
 /**
  * "ADD A PROJECT" ON A PHONE, a row in the list's own shape: a dotted square where a project's square sits,
@@ -519,7 +522,7 @@ function MobileAllProjectsRow({ projects, counts, current, besideActions, onClic
         onClick={onClick}
         data-mobile-console-row
         aria-current={current ? "page" : undefined}
-        className={`flex min-h-[62px] min-w-0 flex-1 select-none items-center gap-3 [-webkit-touch-callout:none] py-2 pl-[18px] active:bg-hover ${besideActions ? ROW_LINK_BEFORE_ACTIONS : "pr-[18px]"}`}
+        className={`flex min-h-[62px] min-w-0 flex-1 select-none items-center gap-3 [-webkit-touch-callout:none] py-2 pl-[18px] active:bg-hover ${besideActions ? ROW_LINK_OVER_ACTIONS : "pr-[18px]"}`}
       >
         <AllProjectsFolder projects={projects} counts={counts} size={ROW_ICON} />
         {/* The badge is a box now, not a bare number, so it centers on the row the way a project's row
@@ -531,7 +534,6 @@ function MobileAllProjectsRow({ projects, counts, current, besideActions, onClic
         </span>
         {current ? <CurrentCheck /> : null}
       </Link>
-      {besideActions ? <span aria-hidden className={ROW_ACTIONS_SLOT} /> : null}
     </li>
   )
 }
