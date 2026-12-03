@@ -197,7 +197,7 @@ export function awaitingProseBlock(body: string | undefined): string | null {
  *  keyed on "has a colon" would eat it. */
 // The answer lines are machinery too: `status:` (2026-10-05) and the `needs_input:` it replaced, in both
 // spellings the parser reads.
-const FENCE_SYNTAX_KEYS = new Set<string>([...RETIRED_AWAITING_KINDS, "shells", "agents", "timers", "prs", "issues", "runs", "monitors", "commands", "for", "title", "status", "needs_input", "needs-input"])
+const FENCE_SYNTAX_KEYS = new Set<string>([...RETIRED_AWAITING_KINDS, "shells", "agents", "timers", "prs", "issues", "runs", "monitors", "commands", "threads", "for", "title", "status", "needs_input", "needs-input"])
 function stripFenceSyntax(body: string): string {
   return body
     .split("\n")
@@ -245,6 +245,9 @@ export function awaitingWaitClause(hints: readonly AwaitingHint[], watches: read
     named ? `the monitor “${named}”` : null,
     plural(count("shell"), "background shell", "background shells"),
     plural(count("agent"), "sub-agent", "sub-agents"),
+    // A `threads:` line names a child thread or a thread this one steered; "thread" is true of both. Until
+    // 2026-12-03 it was missing here, so a park on two children put "threads: [79fecfb6-…" on the phone row.
+    plural(count("thread"), "thread", "threads"),
     plural(count("timer"), "timer", "timers"),
     named ? null : plural(commands, "monitor", "monitors"),
   ].filter((part): part is string => part !== null)

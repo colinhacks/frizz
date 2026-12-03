@@ -5117,8 +5117,8 @@ export function hasLiveSubAgents(t: ThreadView): boolean {
 // its own spinner on its own row.
 //
 // A `working` rest the board believed is motion too (2026-11-24). Every shape that earns that verdict
-// already passed one of the two lines above, except a park on a CHILD THREAD, which the resting card does
-// not state and so never sets `awaitingBackground` (board.deriveWaitStatus).
+// already passed one of the two lines above, except a park on a CHILD THREAD, which set no
+// `awaitingBackground` until the resting card learned to state it (2026-12-03, board.deriveAwaitingBackground).
 export function hasLiveOps(t: ThreadView): boolean {
   if (watchingRest(t)) return false
   if (hasLiveSubAgents(t)) return true

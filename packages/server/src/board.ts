@@ -1542,6 +1542,13 @@ function quietParkLive(
   )
 }
 
+/** Is the thread's ```awaiting fence parked on a thread still out — a child that has not reported, or a
+ *  thread it steered that has not replied (child-threads.ts awaitedThreads)? */
+export function parkedOnLiveThread(tele: SessionTelemetry | undefined, liveChildren: ReadonlySet<string>): boolean {
+  if (liveChildren.size === 0 || tele?.lastFence?.kind !== "awaiting") return false
+  return readAwaitingPark(tele.lastFence.hints).items.some((i) => i.kind === "thread" && liveChildren.has(threadFenceKey(i.value)))
+}
+
 /** The steers a thread's current ```awaiting fence names under `threads:`. A steer is a wait only where the
  *  worker says it waits on the reply: one-way news ("the commit landed") expects none, so an unnamed steer
  *  must not count as something that will wake the thread (wakesOnItsOwn, the "until activity" snooze). */
@@ -1642,11 +1649,14 @@ export function deriveAwaitingBackground(
   registeredPrWatches: ReadonlySet<string> = new Set(),
   armedTimerIds: ReadonlySet<string> = new Set(),
   armedWatches: readonly RegisteredWatch[] = [],
+  // CHILD THREADS still out, and threads steered and not yet heard back from (child-threads.ts awaitedThreads).
+  liveChildren: ReadonlySet<string> = new Set(),
 ): boolean {
   // DECLARED, not inferred. This card used to appear whenever the thread had anything running, which is
   // how it came to announce a wait on a dev server nobody tore down. It now states what the worker said
   // it is waiting on, and says nothing when the worker said nothing.
-  if (runtime !== "turn-idle" || !hasDeclaredWait(tele, nowMs, armedTimerIds, registeredPrWatches, armedWatches)) return false
+  const threadPark = parkedOnLiveThread(tele, liveChildren)
+  if (runtime !== "turn-idle" || !(threadPark || hasDeclaredWait(tele, nowMs, armedTimerIds, registeredPrWatches, armedWatches))) return false
   // A LIMIT FAULT OUTRANKS EVERY DECLARED WAIT: the provider cut the thread off, so its story is the
   // limit card, never "waiting on background work". Until 2026-08-31 this fell out of the final
   // deriveNeedsYou call for free (a limit pause was a queue EXCUSAL, so it returned false); now that a
@@ -1695,7 +1705,11 @@ export function deriveAwaitingBackground(
     !hasParkedTimerWatch(tele, armedTimerIds) &&
     // STEPS FOR THE HUMAN carry the card's own Done, so this card is the one place it can be pressed
     // from — the queue, the drawer and the full-screen page alike.
-    !hasHumanSteps(tele)
+    !hasHumanSteps(tele) &&
+    // A PARK ON A CHILD THREAD (2026-12-03). The card rows each named thread, and without it a parent
+    // resting on two children was listed under Running while its own page said only "Rested" and offered
+    // Done (maintainer: "the action inside doesn't really show anything running").
+    !threadPark
   ) return false
   // Every OTHER excusal deriveNeedsYou applies still outranks the card (a user wall-clock snooze, a
   // delivered-but-unobserved follow-up); only the queue-owned event-snooze is dropped,
@@ -1749,9 +1763,9 @@ export function deriveWaitStatus(
   const fence = tele?.lastFence?.kind === "awaiting" ? tele.lastFence : undefined
   // A CHILD THREAD THE FENCE NAMES moves like a sub-agent: it does a job and reports back. The worker
   // contract parks a parent on one with `threads: [<slug>]` and `status: working`, and until 2026-11-24
-  // that park read neither way here (`awaitingBackground` does not cover it), so it sat in Snoozed.
-  const liveChild = hasLiveBackgroundWork(tele) ||
-    readAwaitingPark(fence?.hints ?? []).items.some((i) => i.kind === "thread" && liveChildren.has(threadFenceKey(i.value)))
+  // that park read neither way here, so it sat in Snoozed. (`awaitingBackground` covers it since 2026-12-03,
+  // but a sub-agent's motion is read here whatever that flag says, and so is a child's.)
+  const liveChild = hasLiveBackgroundWork(tele) || parkedOnLiveThread(tele, liveChildren)
   if (!awaitingBackground && !liveChild) return undefined
   const declared = fence ? awaitingStatus(fence.hints) : null
   if (declared === "needs_input") return undefined
@@ -2345,7 +2359,7 @@ function sessionThreadView(
   // Running band, until the worker's next turn starts (deriveParkInCorrection).
   const parkInCorrection = !archived && !needsYou && !bgSnoozeArmed(row) && deriveParkInCorrection(row, tele, runtime, nowMs, registeredPrWatches, armedTimerIds, github, liveChildren)
   const deliveryInFlight = !archived && deriveDeliveryInFlight(row, runtime, needsYou, deliveryProcessGone, answerInFlight || parkInCorrection, nowMs)
-  const awaitingBackground = archived ? false : deriveAwaitingBackground(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches)
+  const awaitingBackground = archived ? false : deriveAwaitingBackground(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, liveChildren)
   // hasFreshDelivery rather than deliveryInFlight: the spin stops after a minute, and a message still on
   // its way past that keeps its row where it was rather than parking it in Snoozed.
   const waitStatus = archived ? undefined : deriveWaitStatus(tele, runtime, needsYou, awaitingBackground, answerInFlight || parkInCorrection || hasFreshDelivery(row, deliveryProcessGone), nowMs, github, registeredPrWatches, armedWatches, liveChildren)
