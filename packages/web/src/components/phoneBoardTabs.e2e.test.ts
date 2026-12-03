@@ -9,8 +9,8 @@ import test from "node:test"
 //     asks, Running's its rows, and Snoozed and Done carry none.
 //   · A cold `/status/archived` (the Done list's own page until 2026-12-02) opens the Done tab, and the address
 //     goes back to the board's.
-//   · The ‹ opens the Projects page with this board checked, wearing the other projects' asks; the checked row
-//     goes Back to the board, on the tab it left.
+//   · The ‹ wears no badge while another project has asks, which wait on the Projects page; it opens that page
+//     with this board checked, and the checked row goes Back to the board, on the tab it left.
 //   · The Pinned shelf folds, wears its asks while folded, and stays folded across a reload.
 //   · Settings › Queue › Show › Needs you leaves only the asks in the Queue, and the Queue badge still counts
 //     the whole Queue.
@@ -111,8 +111,9 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
       .catch(() => assert.fail(`the address stayed ${page.url()}`))
     assert.equal((await rows()).length, counts.done, "the whole Done list")
 
-    // THE ‹ opens the Projects page, this board checked, wearing every other project's asks.
-    const chevronAsks = await badgeDigits('[data-mobile-projects] [data-mobile-tab-badge="ask"]')
+    // THE ‹ opens the Projects page, this board checked. It draws nothing but its chevron, though another
+    // project has asks (counted below): a project's board shows that project alone.
+    const chevronMarks = await page.$eval("[data-mobile-projects]", (a) => ({ text: a.textContent?.trim() ?? "", children: [...a.children].map((c) => c.tagName.toLowerCase()) }))
     await page.tap("[data-mobile-projects]")
     await page.waitForSelector("[data-mobile-projects-page]")
     assert.equal(new URL(page.url()).pathname, "/")
@@ -121,7 +122,7 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
     const elsewhere = await page.$$eval(`[data-mobile-project-row]:not([data-mobile-project-row="${slug}"]) [data-mobile-project-counts]`, (all) =>
       all.reduce((sum, b) => sum + Number(b.querySelector("[aria-hidden]")?.textContent ?? 0), 0))
     assert.ok(elsewhere > 0, "another project has asks; seed one")
-    assert.equal(chevronAsks, elsewhere, "the ‹'s badge is the other projects' asks")
+    assert.deepEqual(chevronMarks, { text: "", children: ["svg"] }, "the ‹ is its chevron alone: no badge for the other projects' asks")
     // A reload of the page stays on it.
     await page.reload({ waitUntil: "networkidle2" })
     await page.waitForSelector(`[data-mobile-projects-page] [data-mobile-project-row="${slug}"] [data-mobile-project-current]`)
