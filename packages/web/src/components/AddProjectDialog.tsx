@@ -123,6 +123,10 @@ function useAddFolder(onClose: () => void) {
       void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
       // A listing marks the folders that are projects, and the suggestions leave them out.
       void queryClient.invalidateQueries({ queryKey: ["projectFolders"] })
+      // Dropped, not invalidated: a suggestions ask still in flight from this open would otherwise answer the
+      // next one with the list from before the add. A phone's ‹ back to the Projects page reopens within a
+      // second, on the same client, and drew that stale list (2026-12-02).
+      queryClient.removeQueries({ queryKey: ["projectFolderSuggestions"] })
       // Adding a project is only ever a step towards opening it. `navigate`, not location.assign:
       // the rail is already showing and must not be torn down to open what was just added.
       navigate(projectHref(project.slug))
@@ -453,9 +457,9 @@ function FolderBrowserBody({ b, formId, inline, stickyTop }: { b: FolderBrowser;
   if (inline) {
     return (
       <form ref={b.form} onSubmit={b.submit} style={{ scrollMarginTop: stickyTop }}>
-        {/* The page's own fill, solid, and a hairline. Not a stuck Working header's 92% under a blur
-            (MobileBoard WorkingSection): over a block this tall, the folder names passing under it read through
-            as ghost text (2026-12-01). */}
+        {/* The page's own fill, solid, and a hairline. Not the 92% under a blur the phone's Working section
+            headers had (MobileBoard, until 2026-12-02; its switch is solid too now): over a block this tall,
+            the folder names passing under it read through as ghost text (2026-12-01). */}
         <div
           data-folder-browser-head
           className="sticky z-10 border-b border-border/70 bg-bg"

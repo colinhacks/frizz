@@ -18,6 +18,11 @@ export interface Prefs {
   // longest-waiting item first so the human cycles through everything; LIFO surfaces the most recently
   // active first. See groups.ts orderQueue.
   queueOrder: QueueDirection
+  // What the PHONE's Queue tab lists (Settings › Queue › Show): every waiting thread, or only the ones asking
+  // for an answer (`needsAction`). The maintainer kept the Queue one list on 2026-12-02 and put a filter
+  // behind the gear rather than splitting the tab (colinhacks/frizz#176 split it three ways). The desktop
+  // cue has no such filter, so it neither reads nor writes this.
+  phoneQueueShow: PhoneQueueShow
   // The fullscreen rail's collapsible file groups — each folds independently so opening Scratch files
   // never expands a 500-file Changes tree above it (maintainer 2026-12-01). Open by default, and
   // remembered here rather than in the store because a long list folded once stays folded across
@@ -47,6 +52,12 @@ export interface Prefs {
 
 export type ThreadWidth = "standard" | "wide" | "widest"
 
+export type PhoneQueueShow = "all" | "asks"
+
+export function isPhoneQueueShow(v: unknown): v is PhoneQueueShow {
+  return v === "all" || v === "asks"
+}
+
 export function isThreadWidth(v: unknown): v is ThreadWidth {
   return v === "standard" || v === "wide" || v === "widest"
 }
@@ -72,6 +83,7 @@ export function parseStoredPrefs(raw: string | null): Prefs {
   const fallback: Prefs = {
     snoozePreset: DEFAULT_SNOOZE_PRESET,
     queueOrder: "fifo",
+    phoneQueueShow: "all",
     railFilesCollapsed: false,
     railChangesCollapsed: false,
     railScratchCollapsed: false,
@@ -89,6 +101,7 @@ export function parseStoredPrefs(raw: string | null): Prefs {
       ...stored,
       snoozePreset: isSnoozePreset(stored.snoozePreset) ? stored.snoozePreset : fallback.snoozePreset,
       queueOrder: coerceQueueOrder(stored.queueOrder, fallback.queueOrder),
+      phoneQueueShow: isPhoneQueueShow(stored.phoneQueueShow) ? stored.phoneQueueShow : fallback.phoneQueueShow,
       railFilesCollapsed: typeof stored.railFilesCollapsed === "boolean" ? stored.railFilesCollapsed : fallback.railFilesCollapsed,
       railChangesCollapsed: typeof stored.railChangesCollapsed === "boolean" ? stored.railChangesCollapsed : fallback.railChangesCollapsed,
       railScratchCollapsed: typeof stored.railScratchCollapsed === "boolean" ? stored.railScratchCollapsed : fallback.railScratchCollapsed,

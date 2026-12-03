@@ -155,17 +155,20 @@ test("Return is a newline in every multi-line box on a touch screen, and sends o
       getSelection()!.addRange(range)
       document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }))
     })
-    await page.waitForSelector("[data-comment-button]", { visible: true })
-    await page.evaluate(() => (document.querySelector<HTMLElement>("[data-comment-button] button, button[data-comment-button]") ?? document.querySelector<HTMLElement>("[data-comment-button]"))!.click())
+    // A phone offers the Comment in its bar above the prompt box, not over the selection (TranscriptComments
+    // PhoneCommentsLine, since colinhacks/frizz#147).
+    await page.waitForSelector("[data-comment-selection]", { visible: true })
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-comment-selection]")!.click())
     const commentBox = 'textarea[aria-label="Comment on this passage"]'
     assert.equal(await twoLines(page, commentBox, "comment"), "comment one\ntwo")
     await raiseKeyboard(page)
     await new Promise((r) => setTimeout(r, 400))
-    const add = await page.evaluate((sel) => {
-      const button = [...document.querySelector(sel)!.parentElement!.querySelectorAll("button")].find((b) => b.textContent === "Add comment")!
+    // The sheet's footer holds the act (TranscriptComments, its SheetKeyboardFooter).
+    const add = await page.evaluate(() => {
+      const button = document.querySelector<HTMLElement>("[data-comment-save]")!
       const r = button.getBoundingClientRect()
-      return { bottom: r.bottom, hit: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === button }
-    }, commentBox)
+      return { bottom: r.bottom, hit: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("[data-comment-save]") === button }
+    })
     assert.ok(add.bottom <= 844 - 336 && add.hit, `Add comment is above the keyboard and tappable: ${JSON.stringify(add)}`)
     await shot(page, "phone-comment")
     await page.close()

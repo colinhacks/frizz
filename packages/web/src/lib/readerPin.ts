@@ -57,9 +57,9 @@ export function readerPinIndex(spans: readonly Span[], readingTop: number, viewp
 }
 
 /**
- * The top of what the reader can see: the fixed header's bottom, or lower when a sticky section header
- * (the phone's Working tab, MobileBoard WorkingSection) is stuck under it, or is being pushed off by the
- * next one and still covers part of the band. A row half behind that header is not the row being read.
+ * The top of what the reader can see: the fixed header's bottom, or lower when a section header covers part
+ * of the band under it (the Queue tab's Pinned and Queue heads, MobileBoard ShelfHead, which scroll with the
+ * list; the Working tab's, until 2026-12-02, stuck under the header and pushed each other off). A row half behind that header is not the row being read.
  */
 export function readingTopUnder(headerBottom: number, sectionHeaders: readonly Span[]): number {
   let top = headerBottom

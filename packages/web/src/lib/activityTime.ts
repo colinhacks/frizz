@@ -122,14 +122,16 @@ export function limitResumeClock(unixSeconds: number): string {
 const DAY_MS = 86_400_000
 
 /**
- * When a parked thread wakes, as the phone's Snoozed column reads it: `wakes 40m` or `wakes 15h` inside
- * a day (the age ladder pointed forward, spanUntil), and `wakes Mon 8:00 AM` past one, because "wakes 3d"
- * leaves the reader to work out which morning (colinhacks/frizz#91). Null for an invalid instant or one
- * already reached, as spanUntil.
+ * When a parked thread wakes, as the phone's Snoozed rows read it on their second line: `wakes in 40m` or
+ * `wakes in 15h` inside a day (the age ladder pointed forward, spanUntil), and `wakes Mon 8:00 AM` past one,
+ * because "wakes in 3d" leaves the reader to work out which morning (colinhacks/frizz#91). Lowercase: the
+ * row capitalizes it where it leads the line, and keeps it as is after another wait ("Waiting on a timer ·
+ * wakes in 3h"). It was the right-hand column's `wakes 40m` until 2026-12-02, which cut the title to about
+ * 20 characters. Null for an invalid instant or one already reached, as spanUntil.
  */
 export function wakeReading(at: string | undefined, nowMs = Date.now()): string | null {
   const span = spanUntil(at, nowMs)
   if (span === null) return null
   const ms = Date.parse(at!)
-  return ms - nowMs < DAY_MS ? `wakes ${span}` : `wakes ${wallClock(ms, nowMs)}`
+  return ms - nowMs < DAY_MS ? `wakes in ${span}` : `wakes ${wallClock(ms, nowMs)}`
 }

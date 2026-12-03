@@ -27,7 +27,7 @@ test("a hold on a Projects row leaves nothing selected, and the page selectable 
     page.on("pageerror", (e) => errors.push(String(e)))
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await page.goto(`${baseUrl}/project/${project.slug}`, { waitUntil: "networkidle2" })
-    await page.click('[data-mobile-tab="projects"]')
+    await page.click("[data-mobile-projects]")
     const row = `[data-mobile-project-row="${project.slug}"]`
     await page.waitForSelector(row, { visible: true })
 

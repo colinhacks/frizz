@@ -20,7 +20,8 @@ import { isConsolePath, projectSlug } from "./base-path.ts"
 // folds, so it can never write a stale copy of them over a change another tab made on B.
 //
 // localStorage, not the server's per-project Settings: this is how one browser draws its rail, like the
-// rest of lib/prefs.ts, and only a desktop browser has the rail at all (the phone's board has no bands).
+// rest of lib/prefs.ts. The phone's board reads the Pinned fold too: its Queue tab's Pinned shelf folds by
+// it (MobileBoard ShelfHead, 2026-12-02), so a phone keeps each board's shelf folded or open as the rail does.
 
 export type FoldingBand = "pinned" | "running" | "snoozed" | "inactive" | "external"
 export type BandFolds = Record<FoldingBand, boolean>

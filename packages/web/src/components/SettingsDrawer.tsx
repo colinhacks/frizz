@@ -297,6 +297,10 @@ const ORDER_OPTIONS = [
   { value: "fifo", label: "Oldest" },
   { value: "lifo", label: "Newest" },
 ] as const
+const QUEUE_SHOW_OPTIONS = [
+  { value: "all", label: "All" },
+  { value: "asks", label: "Needs you" },
+] as const
 const SNOOZE_OPTIONS = SNOOZE_PRESETS.map((p) => ({ value: p.value, label: p.kind === "calendar" ? `Until ${p.label}, ${p.detail}` : p.label }))
 
 // EVERY ROW IS ONE TARGET where it has one thing to do (2026-12-01): a switch's row toggles from anywhere
@@ -321,7 +325,7 @@ export function SettingsBody({
   onAllowNotifications: () => void
   offerUpdate: boolean
 }) {
-  const { queueOrder, snoozePreset, wrapCode, threadWidth, dictation } = useSnapshot(prefs)
+  const { queueOrder, phoneQueueShow, snoozePreset, wrapCode, threadWidth, dictation } = useSnapshot(prefs)
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
   return (
     <>
@@ -405,6 +409,17 @@ export function SettingsBody({
           description={SETTINGS_DESCRIPTION.queueOrder}
           control={<SegmentedControl size={phone ? "md" : "sm"} label="Queue order" value={queueOrder} options={ORDER_OPTIONS} onChange={(v) => (prefs.queueOrder = v)} />}
         />
+        {/* PHONE ONLY: a filter on the phone board's Queue tab (MobileBoard). The desktop cue has no tab to
+            filter, and steps through every waiting thread. */}
+        {phone ? (
+          <SettingsRow
+            phone
+            setting="queue-show"
+            label="Show"
+            description={SETTINGS_DESCRIPTION.queueShow}
+            control={<SegmentedControl size="md" label="Queue shows" value={phoneQueueShow} options={QUEUE_SHOW_OPTIONS} onChange={(v) => (prefs.phoneQueueShow = v)} />}
+          />
+        ) : null}
         {/* PHONE ONLY: the length the board's swipe and the ⋯ sheet snooze for. The desktop asks for a
             length on every snooze, so this would set nothing there. */}
         {phone ? (

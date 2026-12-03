@@ -5,7 +5,7 @@ import test from "node:test"
 // A PHONE PAGE THAT FITS ON THE SCREEN DOES NOT SCROLL (MobileBoard's EmptyStage has the whole story).
 // iOS 26 Safari resolves the viewport heights (`100dvh`, and with them `svh`, `lvh`, `vh`) taller than what is
 // on screen while its toolbar is expanded, so any phone page stretched to one had about 40px of scroll with
-// everything in view: a Queue of two rows, the empty Pinned tab, a few projects (iPhone, 2026-12-01). It was
+// everything in view: a Queue of two rows, the empty Pinned tab (a tab until 2026-12-02), a few projects (iPhone, 2026-12-01). It was
 // fixed one tab at a time, by changing which unit, and came back on the next tab. Headless Chrome resolves
 // every unit to the window, so no screenshot or e2e here can show it: these scans are the guard.
 //
@@ -16,7 +16,7 @@ import test from "node:test"
 const read = (file: string) => readFileSync(new URL(`./${file}`, import.meta.url), "utf8")
 /** Every file that draws a phone list page, read unconditionally: a file renamed away fails the read rather
  *  than dropping out of the scan. */
-const PHONE_FILES = ["MobileBoard.tsx", "MobileProjectRows.tsx", "PinnedEmpty.tsx", "WorkingEmpty.tsx"]
+const PHONE_FILES = ["MobileBoard.tsx", "MobileProjectRows.tsx", "WorkingEmpty.tsx"]
 /** A source's code, with its comments blanked so a comment that names a unit does not count. */
 const code = (source: string) =>
   source.replace(/\{\/\*[^]*?\*\/\}/g, "").replace(/\/\*[^]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/ .*$/gm, "")
@@ -71,8 +71,7 @@ test("the stage is fixed between the header and the bar", () => {
   assert.match(body, /bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)`/, "it ends over the bar")
   // Every empty state the board draws goes through it.
   assert.match(board, /function EmptyBand\([^]*?<EmptyStage>/, "EmptyBand draws on the stage")
-  assert.match(board, /<EmptyStage><PinnedEmpty /, "the empty Pinned tab draws on the stage")
-  assert.match(board, /<EmptyStage><WorkingEmpty /, "the empty Working tab draws on the stage")
-  // It stands over the Done row, which has to keep its taps.
+  assert.match(board, /<EmptyStage><WorkingEmpty /, "the empty Running tab draws on the stage")
+  // Nothing on it is a control, and it stands under the +, which has to keep its taps.
   assert.match(body, /pointer-events-none/, "the stage never takes a tap")
 })

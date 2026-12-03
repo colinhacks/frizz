@@ -1,25 +1,30 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// The phone's Working tab: each section's header sticks under the board's fixed header until the next
-// section's pushes it off (MobileBoard WorkingSection). Real server, real board, a simulated notch.
+// The phone board's list starts at the fixed header's PAINTED bottom edge, on every tab, under a notch
+// (MobileBoard, lib/phoneHeader.ts). The header draws its row at HEADER_ROW_PX and the list pads its top by
+// UNDER_HEADER, one measure, so they cannot drift; this reads the painted edges, so a header that changes
+// height without that measure fails here. Real server, real board, a simulated notch.
 //
-//   · THE STUCK HEADER MEETS THE BOARD HEADER'S PAINTED EDGE. The sticky offset, the list's top padding
-//     and the header's own height are one measure in MobileBoard (`HEADER_PX`), so they cannot drift; this
-//     reads the painted edges, so a header that changes height without that measure fails here too.
-//   · IT STAYS UNDER EVERY LAYER: the long-press sheet and a thread drawer are drawn over a stuck header.
+// Until 2026-12-02 something stuck under the header here (two section headers, then the Working tab's switch),
+// and this measured that too. The bar's four tabs have nothing sticky; what is left:
+//
+//   · THE LIST'S FIRST ROW STARTS AT THE HEADER'S EDGE, on every tab: none of it hidden under the header,
+//     and no gap above it.
+//   · THE HEADER STAYS ON TOP of the rows scrolling under it, at every offset.
+//   · IT STAYS UNDER EVERY LAYER: the long-press sheet and a thread drawer are drawn over it.
 //
 // An isolated adhoc-stack seeded with board threads, the stackingOrder.e2e recipe. Never a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port> --also-project=/abs/throwaway-repo > stack.log 2>&1
 //   nub scripts/seed-console-bands.mjs --home=<home> --project=<launcher.id>=<launcher.dir> \
-//     --project=<tenants[0].id>=<tenants[0].dir> --done=2,2 --running=3 --snoozed=4
+//     --project=<tenants[0].id>=<tenants[0].dir> --done=8,2 --running=3 --snoozed=4
 //   FRIZZ_MOBILE_STICKY_E2E_URL=<the json line's "url", not "gridUrl"> nub run test packages/web/src/components/mobileStickySections.e2e.test.ts
 const url = process.env.FRIZZ_MOBILE_STICKY_E2E_URL?.replace(/\/$/, "")
 
 /** The status bar's inset on a notched iPhone, in portrait. */
 const NOTCH = 47
 
-test("a Working section's header sticks at the board header's painted edge, under every layer", { skip: !url, timeout: 120_000 }, async () => {
+test("the phone board's list starts at the header's painted edge, and the header stays under every layer", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -27,52 +32,59 @@ test("a Working section's header sticks at the board header's painted edge, unde
     page.setDefaultTimeout(20_000)
     const errors: string[] = []
     page.on("pageerror", (error) => errors.push(String(error)))
-    // Short enough that two seeded sections scroll.
+    // Short enough that a few seeded rows scroll.
     await page.setViewport({ width: 390, height: 360, isMobile: true, hasTouch: true })
     const cdp = await page.createCDPSession()
     await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: NOTCH, bottom: 34 } } as never)
     await page.goto(url!, { waitUntil: "networkidle2" })
-    await page.click('[data-mobile-tab="working"]')
-    await page.waitForSelector("[data-mobile-section-header]")
 
+    const pick = async (tab: string) => {
+      await page.click(`[data-mobile-tab="${tab}"]`)
+      await page.waitForSelector(`[data-mobile-board-list="${tab}"] [data-mobile-thread-row]`)
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    }
     const read = () => page.evaluate(() => {
-      const edge = document.querySelector("[data-mobile-board-header]")!.getBoundingClientRect().bottom
-      const sections = [...document.querySelectorAll<HTMLElement>("[data-mobile-working-section]")].map((s) => {
-        const box = s.getBoundingClientRect()
-        const h = s.querySelector("[data-mobile-section-header]")!.getBoundingClientRect()
-        // Where the header would sit if it did not stick: below the section's own top padding.
-        const natural = box.top + parseFloat(getComputedStyle(s).paddingTop)
-        return { id: s.dataset.mobileWorkingSection!, sectionTop: box.top, natural, sectionBottom: box.bottom, top: h.top, height: h.height }
-      })
-      return { edge, sections, max: document.documentElement.scrollHeight - innerHeight }
+      const header = document.querySelector("[data-mobile-board-header]")!.getBoundingClientRect()
+      const first = document.querySelector("[data-mobile-board-list] [data-mobile-thread-row]")!.getBoundingClientRect()
+      // What paints at the header's left, middle and right, half way down its row.
+      const hits = [8, header.width / 2, header.width - 8].map((x) => document.elementFromPoint(x, header.bottom - 12))
+      return {
+        edge: header.bottom,
+        first: first.top,
+        firstVisible: document.elementFromPoint(first.left + first.width / 2, first.top + 2)?.closest("[data-mobile-thread-row]") !== null,
+        covered: hits.some((hit) => !hit?.closest("[data-mobile-board-header]")),
+        max: document.documentElement.scrollHeight - innerHeight,
+      }
     })
 
-    const rest = await read()
-    assert.ok(rest.edge > NOTCH + 40, `the board header sits below the notch: ends at ${rest.edge}`)
-    assert.ok(rest.sections.length >= 2 && rest.max > 100, `two sections that scroll: ${JSON.stringify(rest)}`)
-    assert.equal(rest.sections[0]!.sectionTop, rest.edge, "the list starts at the board header's edge")
+    for (const tab of ["running", "snoozed", "done"]) {
+      await pick(tab)
+      await page.evaluate(() => window.scrollTo(0, 0))
+      const at = await read()
+      assert.ok(at.edge > NOTCH + 40, `the board header sits below the notch: ends at ${at.edge}`)
+      assert.ok(Math.abs(at.first - at.edge) < 0.5, `${tab}: the first row starts at ${at.first}, the header ends at ${at.edge}`)
+      assert.equal(at.firstVisible, true, `${tab}: the first row's top is not under the header`)
+    }
 
-    // Every header whose section has scrolled past the edge, and still has room below it, sits exactly on it.
-    let stuck = 0
+    // The longest list, so the page scrolls as far as it can.
+    await pick("done")
+    const rest = await read()
+    assert.ok(rest.max > 100, `the list scrolls: ${JSON.stringify(rest)}; seed more Done threads`)
     for (let y = 0; y <= rest.max; y += 7) {
       await page.evaluate((y) => window.scrollTo(0, y), y)
       const at = await read()
-      for (const s of at.sections) {
-        if (s.natural > at.edge || s.sectionBottom < at.edge + s.height) continue
-        stuck++
-        assert.ok(Math.abs(s.top - at.edge) < 0.5, `${s.id} at scroll ${y}: stuck at ${s.top}, the board header ends at ${at.edge}`)
-      }
+      assert.ok(Math.abs(at.edge - rest.edge) < 0.5, `at scroll ${y}: the header moved to ${at.edge}`)
+      assert.equal(at.covered, false, `at scroll ${y}: a row paints over the header`)
     }
-    assert.ok(stuck > 0, "some header stuck")
 
-    // Stick the first section's header, then open each layer over it.
+    // Scroll rows under the header, then open each layer over it.
     await page.evaluate(() => window.scrollTo(0, 40))
     const headerCovered = () => page.evaluate(() => {
-      const h = document.querySelector("[data-mobile-section-header]")!.getBoundingClientRect()
-      const hit = document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2)
-      return !hit?.closest("[data-mobile-section-header]")
+      const h = document.querySelector("[data-mobile-board-header]")!.getBoundingClientRect()
+      const hit = document.elementFromPoint(h.left + h.width / 2, h.bottom - 12)
+      return !hit?.closest("[data-mobile-board-header]")
     })
-    assert.equal(await headerCovered(), false, "the stuck header is on top of its rows")
+    assert.equal(await headerCovered(), false, "the header is on top of its rows")
 
     // The long-press sheet.
     const row = await page.evaluate(() => {
@@ -85,7 +97,7 @@ test("a Working section's header sticks at the board header's painted edge, unde
     await page.mouse.up()
     await page.waitForSelector('[role="dialog"]')
     await new Promise((resolve) => setTimeout(resolve, 500))
-    assert.equal(await headerCovered(), true, "the long-press sheet's scrim covers the stuck header")
+    assert.equal(await headerCovered(), true, "the long-press sheet's scrim covers the header")
     await page.keyboard.press("Escape")
     await page.waitForFunction(() => !document.querySelector('[role="dialog"]'))
 
@@ -94,7 +106,7 @@ test("a Working section's header sticks at the board header's painted edge, unde
     await page.mouse.click(row.x, row.y)
     await page.waitForSelector(".frizz-sheet-panel")
     await new Promise((resolve) => setTimeout(resolve, 600))
-    assert.equal(await headerCovered(), true, "a thread drawer covers the stuck header")
+    assert.equal(await headerCovered(), true, "a thread drawer covers the header")
 
     assert.deepEqual(errors, [])
   } finally {

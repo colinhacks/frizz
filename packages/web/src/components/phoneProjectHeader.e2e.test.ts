@@ -2,10 +2,11 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // THE PHONE BOARD'S HEADER NAMES THE PROJECT, AND ITS SHEET LEADS TO THE REPOSITORY (MobileBoard,
-// MobileProjectActionsSheet). The header read the origin's owner/repo, so a project the Projects tab listed
+// MobileProjectActionsSheet). The header read the origin's owner/repo, so a project the Projects page listed
 // as "my-app" opened under "acme/widgets", and nothing on a phone led to the repository itself. The header now
 // wears the name its Projects row does, and every project's sheet (its title's, or a long-press on its row
-// in the Projects tab) leads with "Open on GitHub", the repository on a line of its own under it.
+// on the Projects page, which the header's ‹ opens) leads with "Open on GitHub", the repository on a line of
+// its own under it.
 //
 // Real server, three projects: one whose origin names a different repo than its folder, one with a repo
 // name too long for the row, and one with no remote at all:
@@ -73,9 +74,9 @@ test("the phone header names the project, and its sheet opens the project's GitH
     await page.waitForFunction(() => !document.querySelector("[data-mobile-project-sheet]"), { timeout: 5_000 })
     assert.equal(new URL(page.url()).pathname, `/project/${app.slug}`)
 
-    // Another project's sheet, from a long-press on its row in the Projects tab, offers ITS repository, and
+    // Another project's sheet, from a long-press on its row on the Projects page, offers ITS repository, and
     // one too long for the row is cut on the repo's line, never on "Open on GitHub".
-    await page.click('[data-mobile-tab="projects"]')
+    await page.click("[data-mobile-projects]")
     const longPress = async (slug: string) => {
       const row = `[data-mobile-project-row="${slug}"]`
       await page.waitForSelector(row, { visible: true })

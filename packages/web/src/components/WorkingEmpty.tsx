@@ -3,7 +3,7 @@ import { Check } from "lucide-react"
 import { EmptyPicture, EmptyWords, GHOST_ROWS } from "./EmptyCard.tsx"
 
 // The page's one unprompted entrance, spent by the first mount: the first time this page shows the empty
-// Working tab, whichever tab it opened on (PinnedEmpty's rule). Module state, so a board that mounts again
+// Running tab, whichever tab it opened on. Module state, so a board that mounts again
 // (Back from a thread's own page) finds it spent.
 let entrancePending = true
 
@@ -11,26 +11,26 @@ let entrancePending = true
 const WORKING_ROW = 1
 
 /**
- * The phone's Working tab with nothing running or snoozed (MobileBoard): a card of finished threads, a
- * heading, and a line saying what the tab holds.
+ * The phone's Running tab with nothing running (MobileBoard): a card of finished threads, a heading, and a
+ * line saying what the tab holds. It was the Working tab's, Running and Snoozed together, until 2026-12-02.
  *
  * ONE FAMILY WITH THE QUEUE AND PINNED TABS (2026-12-01). It drew
  * "Nothing running or snoozed." in one muted line when nothing had ever run, and nothing at all once anything
  * had finished, which is the everyday case: a lone Done row at the top of a blank screen, reading like a list
  * that failed to load. Now both draw this, on the board's EmptyStage, and the Done row stays in the list
- * above it. The card is the empty Pinned tab's (PinnedEmpty), three placeholder rows, and the heading and
+ * above it. The card was the empty Pinned tab's (PinnedEmpty, since removed), three placeholder rows, and the heading and
  * line stand where that tab's do, so the three empty tabs' headings land on one line. The line has to fit on
  * one line for that: a second one makes the centered block taller and lifts the heading about 10px.
  *
- * IT PLAYS ONCE PER PAGE, AND AGAIN ONLY FOR A REASON, by PinnedEmpty's rule: the first time the page shows
- * the empty tab, and when the last running or snoozed thread leaves while the tab is open (`emptiedHere`).
+ * IT PLAYS ONCE PER PAGE, AND AGAIN ONLY FOR A REASON, by the empty Pinned tab's rule: the first time the page
+ * shows the empty tab, and when the last running thread leaves while the tab is open (`emptiedHere`).
  * The middle row is still working, its spinner turning and its title inked, then the spinner settles into a
  * check and the title fades to the others' ink. Any other mount draws that last frame: three finished rows.
- * Reduced motion draws it too, and fades the words in. The motion is styles.css § The phone's empty Working
+ * Reduced motion draws it too, and fades the words in. The motion is styles.css § The phone's empty Running
  * tab.
  */
 export function WorkingEmpty({ emptiedHere = false }: {
-  /** The tab was showing running or snoozed rows a moment ago, and the last one just left. */
+  /** The tab was showing running rows a moment ago, and the last one just left. */
   emptiedHere?: boolean
 }) {
   // Read once, at mount, and held in a ref, so a later render cannot start the entrance over.
@@ -49,7 +49,7 @@ export function WorkingEmpty({ emptiedHere = false }: {
             data-working-demo-row={i === WORKING_ROW || undefined}
             className={`relative flex h-11 items-center gap-2.5 px-3 ${i > 0 ? "border-t border-border/70" : ""}`}
           >
-            {/* The mark column is PinnedEmpty's 12px (its dot and margins), so the bars start on the same line. */}
+            {/* A 12px mark column (a dot and its margins), as the empty Pinned tab's card had, so the bars start on its line. */}
             <span className="relative flex size-3 shrink-0 items-center justify-center">
               {i === WORKING_ROW ? (
                 // The board's running mark: the rail's 8px ring (Sidebar.tsx Spinner).

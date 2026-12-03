@@ -155,6 +155,21 @@ test("a parked row says who parked it, and when it wakes", () => {
   assert.equal(wakeAt(thread({ snoozedUntil: ahead(-60_000) }), now), undefined)
 })
 
+// On the Snoozed list the wake is the line (lib/phoneLists `place: "line"`), so the title has the row's width.
+test("a Snoozed row's wake replaces the generic snooze line, and follows a named wait", () => {
+  const snoozed = thread({ snoozedUntil: ahead(3 * 3_600_000), lastAssistant: "whatever" })
+  assert.deepEqual(rowSecondLine(snoozed, "snoozed", false, now, undefined, "wakes Sat 10:42 PM"), { text: "Wakes Sat 10:42 PM" })
+  const timer = thread({
+    watches: [{ id: "w1", kind: "timer", target: "tmr_1", state: "armed", createdAt: ahead(0), timer: { fireAt: ahead(2 * 3_600_000), prompt: "p" } }] as ThreadView["watches"],
+  })
+  assert.deepEqual(rowSecondLine(timer, "timer", false, now, undefined, "wakes in 2h"), { text: "Waiting on a timer", tail: "wakes in 2h" })
+  // A park on a PR has no clock: no wake, and its line is unchanged.
+  const pr = thread({ lastFence: { kind: "awaiting", body: "", hints: [{ kind: "pr", value: "#12" }] } as ThreadView["lastFence"], lastAssistantLine: "Opened it." })
+  assert.deepEqual(rowSecondLine(pr, "snoozed", false, now, undefined, null), { text: "PR #12" })
+  // A row with no line of its own still says when it wakes.
+  assert.deepEqual(rowSecondLine(thread({}), "rest", false, now, undefined, "wakes in 2h"), { text: "Wakes in 2h" })
+})
+
 test("the agent count counts running children only", () => {
   const t = thread({ subAgents: [
     { id: "a", label: "a", state: "running" },

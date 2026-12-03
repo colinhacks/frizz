@@ -39,9 +39,9 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     const GO = `${SHEET} [data-mobile-project-remove-go]`
     const text = (sel: string) => page.$eval(sel, (el) => el.textContent?.trim() ?? "")
 
-    // FROM THE PROJECTS TAB: a long-press on the row, then Remove project.
+    // FROM THE PROJECTS PAGE (the board header's ‹): a long-press on the row, then Remove project.
     await page.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
-    await page.click('[data-mobile-tab="projects"]')
+    await page.click("[data-mobile-projects]")
     const row = `[data-mobile-project-row="${other.slug}"]`
     await page.waitForSelector(row, { visible: true })
     const box = (await (await page.$(row))!.boundingBox())!
@@ -112,8 +112,6 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
       else void request.continue()
     })
     await page.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
-    // A reload keeps the tab it left on, the Projects tab here, whose header is not the board's.
-    await page.click('[data-mobile-tab="queue"]')
     // The title opens the sheet once the registry has answered with the project it names.
     await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "other", { timeout: 10_000 })
     await page.click("[data-mobile-board-title]")

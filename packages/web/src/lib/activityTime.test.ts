@@ -69,8 +69,8 @@ test("wallClock is the time today, a weekday inside the week, and a date past it
 // time, which "wakes 3d" made the reader work out.
 test("wakeReading is a span inside a day and a wall clock past one", () => {
   const ahead = (offsetMs: number) => new Date(now + offsetMs).toISOString()
-  assert.equal(wakeReading(ahead(40 * 60_000), now), "wakes 40m")
-  assert.equal(wakeReading(ahead(23 * 60 * 60 * 1_000), now), "wakes 23h")
+  assert.equal(wakeReading(ahead(40 * 60_000), now), "wakes in 40m")
+  assert.equal(wakeReading(ahead(23 * 60 * 60 * 1_000), now), "wakes in 23h")
   const later = now + 3 * 86_400_000
   assert.equal(wakeReading(new Date(later).toISOString(), now), `wakes ${wallClock(later, now)}`)
   assert.doesNotMatch(wakeReading(new Date(later).toISOString(), now)!, /\dd\b/, "no day count past a day")

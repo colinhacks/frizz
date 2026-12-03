@@ -1,10 +1,11 @@
 import type { ReactNode } from "react"
 
 /**
- * The parts the phone's empty Queue, Pinned and Working tabs share (QueueAurora, PinnedEmpty, WorkingEmpty):
- * a picture slot, the placeholder rows of a demo card, and the heading and muted line under them.
+ * The parts the phone's empty Queue and Running tabs share (QueueAurora, WorkingEmpty): a picture slot, the
+ * placeholder rows of a demo card, and the heading and muted line under them. (The Pinned tab had one too,
+ * PinnedEmpty, until Pinned became a shelf at the head of the Queue on 2026-12-02.)
  *
- * ONE SOURCE, SO THE THREE HEADINGS LAND ON ONE LINE (2026-12-01). Switching between the empty tabs, the
+ * ONE SOURCE, SO THE HEADINGS LAND ON ONE LINE (2026-12-01). Switching between the empty tabs, the
  * words must not move. Each tab had its own copy of the heading's type, the card's 26px margin and the
  * Queue's 160px spacer standing in for the card, so a card one row taller, or a heading a size smaller, would
  * have moved one tab's words and not the others'. The Queue's slot stays empty: its aurora is its picture.
