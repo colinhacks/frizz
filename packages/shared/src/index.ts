@@ -8675,6 +8675,24 @@ export const ProjectCard = z.object({
 export type ProjectCard = z.infer<typeof ProjectCard>
 
 /**
+ * What a project's icon picker offers (router projectIconChoices): the images its scan found, best first,
+ * so the first is the one it wears unless the operator chooses another. Paths are relative to the
+ * project, and each is drawn from `/_frizz/project-icon?id=…&choice=<path>`.
+ */
+export const ProjectIconChoices = z.object({
+  choices: z.array(z.object({
+    path: z.string(),
+    /** The scan's plain account of the file: its size, why it counts as an icon, and where it is. */
+    reason: z.string(),
+    /** A hash of its bytes, so a tile's URL changes when the file does. */
+    version: z.string(),
+  })),
+  /** The choice the project wears now, or null when it wears none of them (an upload, or no icon). */
+  current: z.string().nullable(),
+})
+export type ProjectIconChoices = z.infer<typeof ProjectIconChoices>
+
+/**
  * One project's rail counts: its queue (`queuedThread`) and its Active band (`activeBandThread`).
  *
  * The rail's badge draws `queued` alone; `running` is named in the square's tooltip and on the phone's

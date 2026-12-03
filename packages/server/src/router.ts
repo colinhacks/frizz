@@ -284,15 +284,15 @@ import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
-import { basename, dirname } from "node:path"
+import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, boardQueuedThread } from "@frizz/shared"
+import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, ProjectIconChoices, boardQueuedThread } from "@frizz/shared"
 import { imageDimensions } from "./image-header.ts"
 import { homedir } from "node:os"
 import { chosenProjectRoot, ensureProjectIdFile, existingProjectId, isHomeDirectory, projectFrizzDir, writeProjectIdFile } from "./project-root.ts"
 import { resolveProjectLabel } from "./project-identity.ts"
 import { registerProject, seedProjectId } from "./project-registry.ts"
-import { detectProjectIcon } from "./project-icon.ts"
+import { detectProjectIcon, projectIconChoices } from "./project-icon.ts"
 import { pickDirectory, pickImageFile, warmDirectoryPicker, warmImagePicker } from "./directory-picker.ts"
 import { listFolder, suggestFolders } from "./folder-browse.ts"
 import Database from "./sqlite.ts"
@@ -6284,6 +6284,60 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => ({
         warming: pickerOnAnotherScreen("image") ? false : warmImagePicker(iconPicker(input.id).startIn),
       }),
+    }),
+
+    /**
+     * The images the icon picker offers: every one the scan found, not only the one it picked, because
+     * a pick that is wrong otherwise leaves only an upload from wherever the right file lives.
+     * Built-in Home is never scanned (resolveProjectIcon), so it offers none.
+     */
+    projectIconChoices: query({
+      input: z.object({ id: z.string().min(1) }),
+      output: ProjectIconChoices,
+      handler: async ({ input }) => {
+        const entry = findById(input.id)
+        if (!entry) throw new Error("No such project.")
+        if (isHomeDirectory(entry.path) || !existsSync(entry.path)) return { choices: [], current: null }
+        // Settled first, so `current` names what the square is drawing, not a pick from an older scan.
+        const icon = resolveProjectIcon(entry.id, (root) => detectProjectIcon(root)?.path)
+        const choices = projectIconChoices(entry.path).map((choice) => ({
+          path: relative(entry.path, choice.path),
+          reason: choice.reason,
+          version: choice.hash,
+        }))
+        const current = icon && choices.find((choice) => join(entry.path, choice.path) === icon)
+        return { choices, current: current ? current.path : null }
+      },
+    }),
+
+    /**
+     * Wear one of the picker's choices. The first is the scan's own pick, so choosing it hands the icon
+     * back to the scan, exactly as clearing does, and an icon added to the project later is still found.
+     * Any other is kept by its path, as an upload is kept: no later scan overrides it, and an edit to
+     * that file in the repo still shows.
+     */
+    projectIconUse: mutation({
+      input: z.object({ id: z.string().min(1), path: z.string().min(1) }),
+      output: ProjectCard,
+      handler: async ({ input }) => {
+        const entry = findById(input.id)
+        if (!entry) throw new Error("No such project.")
+        const choices = projectIconChoices(entry.path)
+        const index = choices.findIndex((choice) => choice.path === join(entry.path, input.path))
+        if (index < 0) throw new Error("That image is no longer in the project.")
+        for (const extension of PROJECT_ICON_EXTENSIONS) {
+          rmSync(customIconPath(input.id, `.${extension}`), { force: true })
+        }
+        if (index === 0) {
+          clearProjectIcon(input.id)
+          resolveProjectIcon(input.id, (root) => detectProjectIcon(root)?.path)
+        } else {
+          setProjectIcon(input.id, choices[index]!.path)
+        }
+        const updated = findById(input.id)
+        if (!updated) throw new Error("No such project.")
+        return projectCard(updated, !existsSync(updated.path))
+      },
     }),
 
     projectIconSet: mutation({

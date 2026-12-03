@@ -1,0 +1,202 @@
+// A PROJECT'S NAME AND ITS ICON ARE CHOSEN THE SAME WAY, on every door (ProjectActions.tsx): a list of what
+// Frizz found for it, each with where it came from, the one the project wears ticked, the one Frizz picks
+// by itself tagged Default, and a last row for one of your own.
+//
+//   · Icon: every image the scan found (server project-icon.ts projectIconChoices), not only its pick, and
+//     "Choose a file…". Until 2026-12-03 the menu offered "Use the detected icon", which named neither the
+//     file nor where it was, and the scan's runners-up were thrown away, so a wrong pick left only an upload.
+//   · Name: the folder's name and the GitHub repository's, filled into the field on a tap. A rename moved
+//     the name off the folder's with no way back short of retyping it, case and all.
+//
+// The two differ in one place on purpose: an icon is worn the moment its row is tapped, and a name is only
+// put in the field. A rename moves the project's address (RenameAddress says where to), so it keeps its
+// button; a picture is swapped back in one tap on the same list.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Check, Folder, Github, ImagePlus, Loader2 } from "lucide-react"
+import type { ReactNode } from "react"
+import type { ProjectCard } from "@frizz/shared"
+import { rpc } from "../api/rpc.ts"
+import { showToast } from "../store.ts"
+import { ProjectSquare } from "./ProjectRail.tsx"
+
+/** The scan's images for this project, and which it wears. Home is never scanned, so it has none. */
+export function useIconChoices(project: ProjectCard) {
+  const queryClient = useQueryClient()
+  const queryKey = ["projectIconChoices", project.id, project.iconVersion ?? "", project.iconIsCustom ?? false]
+  const choices = useQuery({ queryKey, queryFn: () => rpc.projectIconChoices({ id: project.id }) })
+  const report = (cause: unknown) => showToast(cause instanceof Error ? cause.message : String(cause), { duration: 7000 })
+  const settle = (updated: ProjectCard) => {
+    queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.map((p) => (p.id === updated.id ? updated : p)))
+    void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+  }
+  const use = useMutation({ mutationFn: (path: string) => rpc.projectIconUse({ id: project.id, path }), onSuccess: settle, onError: report })
+  // Back to what Frizz draws by itself: the scan's pick, or with nothing found, the monogram (Home: its glyph).
+  const clear = useMutation({ mutationFn: () => rpc.projectIconClear({ id: project.id }), onSuccess: settle, onError: report })
+  return { choices, use, clear }
+}
+
+/** A tile in the list: the picture, or the glyph of a row that is not one, on the same square. */
+function Tile({ children, dashed }: { children: ReactNode; dashed?: boolean }) {
+  return (
+    <span
+      className={`flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-[30%] text-muted phone:size-9 ${
+        dashed ? "border border-dashed border-border-strong" : "bg-elevated"
+      }`}
+    >
+      {children}
+    </span>
+  )
+}
+
+/** One row: what it is, where it came from, and a tick when it is the project's. The row IS the act. */
+export function ChoiceRow({ visual, title, detail, isDefault, selected, busy, onSelect, dataAttr }: {
+  visual: ReactNode
+  title: ReactNode
+  detail?: ReactNode
+  /** What Frizz picks when nobody chooses, so choosing it hands the choice back to Frizz. */
+  isDefault?: boolean
+  selected?: boolean
+  busy?: boolean
+  onSelect: () => void
+  dataAttr?: string
+}) {
+  return (
+    <button
+      type="button"
+      {...(dataAttr ? { [dataAttr]: "" } : {})}
+      aria-pressed={selected ?? undefined}
+      // Busy, not disabled: a disabled row fades, and a row in flight says so with its spinner.
+      aria-busy={busy || undefined}
+      onClick={() => { if (!busy) onSelect() }}
+      className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover active:bg-hover phone:min-h-[52px] phone:gap-3 phone:rounded-none phone:px-[18px]"
+    >
+      {visual}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="truncate text-[12.5px] text-fg phone:text-[15px] phone:leading-[20px]">{title}</span>
+          {isDefault ? <span className="shrink-0 text-[11px] text-muted phone:text-[12.5px]">Default</span> : null}
+        </span>
+        {detail ? <span className="truncate text-[11px] text-muted phone:text-[12.5px] phone:leading-[17px]">{detail}</span> : null}
+      </span>
+      <span className="flex size-4 shrink-0 items-center justify-center text-accent phone:size-5">
+        {busy ? <Loader2 size={14} className="animate-spin text-muted" aria-hidden /> : selected ? <Check size={15} strokeWidth={2.25} aria-label="In use" /> : null}
+      </span>
+    </button>
+  )
+}
+
+/** "512×512, the project logo, in site/public" as a sentence's start. */
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+const fileName = (path: string) => path.split("/").pop() ?? path
+
+/**
+ * The icon list. `chooseFile` opens a picker and must be called inside the tap: Safari refuses a file
+ * picker opened later (ProjectActions.tsx).
+ */
+export function IconChoiceList({ project, icon, chooseFile, uploading }: {
+  project: ProjectCard
+  icon: ReturnType<typeof useIconChoices>
+  chooseFile: () => void
+  uploading: boolean
+}) {
+  const data = icon.choices.data
+  const pending = icon.use.isPending ? icon.use.variables : icon.clear.isPending ? "" : undefined
+  // The project wears an upload, which is none of the scan's: it keeps a row of its own at the top while it does.
+  const uploaded = project.iconIsCustom === true && data?.current == null
+  return (
+    <div className="flex flex-col" data-project-icon-choices="">
+      {uploaded ? (
+        <ChoiceRow visual={<ProjectSquare project={project} size={32} />} title="Your image" detail="Uploaded" selected dataAttr="data-project-icon-uploaded" onSelect={() => {}} />
+      ) : null}
+      {icon.choices.isPending ? (
+        <ChoiceRow visual={<Tile><Loader2 size={15} className="animate-spin" aria-hidden /></Tile>} title="Looking in the project…" onSelect={() => {}} />
+      ) : data && data.choices.length > 0 ? (
+        data.choices.map((choice, index) => (
+          <ChoiceRow
+            key={choice.path}
+            dataAttr="data-project-icon-choice"
+            visual={
+              <Tile>
+                <img
+                  src={`/_frizz/project-icon?id=${encodeURIComponent(project.id)}&choice=${encodeURIComponent(choice.path)}&v=${choice.version}`}
+                  alt=""
+                  className="size-full object-contain"
+                />
+              </Tile>
+            }
+            title={<span title={choice.path}>{fileName(choice.path)}</span>}
+            detail={sentence(choice.reason)}
+            isDefault={index === 0}
+            selected={choice.path === data.current}
+            busy={pending === choice.path}
+            onSelect={() => { if (choice.path !== data.current) icon.use.mutate(choice.path) }}
+          />
+        ))
+      ) : (
+        // Nothing found: what the project draws by itself is its monogram, or Home's glyph.
+        <ChoiceRow
+          dataAttr="data-project-icon-default"
+          visual={<ProjectSquare project={{ ...project, iconStatus: "none", iconIsCustom: undefined }} size={32} />}
+          title={project.builtin ? "Home" : "Initials"}
+          detail={project.builtin ? "Frizz's own icon" : "No image found in the project"}
+          isDefault
+          selected={!project.iconIsCustom}
+          busy={pending === ""}
+          onSelect={() => { if (project.iconIsCustom) icon.clear.mutate() }}
+        />
+      )}
+      <ChoiceRow
+        dataAttr="data-project-icon-file"
+        visual={<Tile dashed>{uploading ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <ImagePlus size={15} aria-hidden />}</Tile>}
+        title={uploading ? "Uploading…" : "Choose a file…"}
+        detail="PNG, SVG, JPEG, WebP, GIF or ICO"
+        busy={uploading}
+        onSelect={chooseFile}
+      />
+    </div>
+  )
+}
+
+/** The last path segment, on either separator: the registry stores native paths and Windows uses `\\`. */
+export function folderName(path: string): string {
+  return path.split(/[\\/]/u).filter(Boolean).pop() ?? path
+}
+
+/**
+ * The names Frizz can offer: the folder's, which is what a project is called until it is renamed (so it is
+ * the Default), and the GitHub repository's when it differs. Home is named by Frizz, and offers none.
+ */
+export function nameSuggestions(project: ProjectCard): { value: string; source: string; icon: typeof Folder; isDefault: boolean }[] {
+  if (project.builtin) return []
+  const folder = folderName(project.path)
+  const repo = project.githubRepo?.split("/")[1]
+  if (!repo || repo === folder) {
+    return [{ value: folder, source: repo ? "Folder and GitHub repository" : "Folder name", icon: Folder, isDefault: true }]
+  }
+  return [
+    { value: folder, source: "Folder name", icon: Folder, isDefault: true },
+    { value: repo, source: `GitHub repository, ${project.githubRepo}`, icon: Github, isDefault: false },
+  ]
+}
+
+/** The name list, under the rename field: a tap puts the name in the field, and the field's button renames. */
+export function NameChoiceList({ project, name, onPick }: { project: ProjectCard; name: string; onPick: (value: string) => void }) {
+  const suggestions = nameSuggestions(project)
+  if (suggestions.length === 0) return null
+  return (
+    <div className="flex flex-col" data-project-name-choices="">
+      {suggestions.map((suggestion) => (
+        <ChoiceRow
+          key={suggestion.value + suggestion.source}
+          dataAttr="data-project-name-choice"
+          visual={<Tile><suggestion.icon size={15} aria-hidden /></Tile>}
+          title={suggestion.value}
+          detail={suggestion.source}
+          isDefault={suggestion.isDefault}
+          selected={name.trim() === suggestion.value}
+          onSelect={() => onPick(suggestion.value)}
+        />
+      ))}
+    </div>
+  )
+}

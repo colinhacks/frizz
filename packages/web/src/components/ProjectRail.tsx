@@ -551,12 +551,12 @@ export function RailLink({
 }
 
 /**
- * Choose, or stop choosing, this project's picture — the two icon items of the home grid's project menu
- * (ProjectGrid), as actions that menu draws among its own.
+ * Give this project a picture of your own — the "Choose a file…" row of its icon list (ProjectChoices.tsx).
+ * Wearing one the scan found, or handing the icon back to the scan, is that list's own (`useIconChoices`).
  *
  * The server's native picker, opened standing in the project's own directory (`pick` below), with a
  * browser file input as the fallback where the machine has none. `warm` is for the menu's opening: the
- * server builds that picker then, so the click on "Choose an icon…" only has to show it. `fileInput` must
+ * server builds that picker then, so the click on "Choose a file…" only has to show it. `fileInput` must
  * be rendered by the caller, outside the menu, so it outlives the menu closing on the click.
  *
  * It was a menu of its own until 2026-11-03, opened from an overlay on the old project card's square.
@@ -570,11 +570,8 @@ export function useProjectIconChange(project: ProjectCard): {
    * `onUploaded` runs once the picked file is saved, and not on a cancel or a failed upload.
    */
   chooseFile: (onUploaded?: () => void) => void
-  reset: () => void
   warm: () => void
   uploading: boolean
-  canReset: boolean
-  resetLabel: string
 } {
   const input = useRef<HTMLInputElement>(null)
   // The follow-up of the pick in flight. A ref, not state: it is read in the input's change handler, and a
@@ -596,11 +593,6 @@ export function useProjectIconChange(project: ProjectCard): {
       }
       return rpc.projectIconSet({ id: project.id, name: file.name, data: btoa(binary) })
     },
-    onSuccess: () => void invalidate(),
-    onError: report,
-  })
-  const clear = useMutation({
-    mutationFn: () => rpc.projectIconClear({ id: project.id }),
     onSuccess: () => void invalidate(),
     onError: report,
   })
@@ -649,18 +641,11 @@ export function useProjectIconChange(project: ProjectCard): {
       afterUpload.current = onUploaded ?? null
       input.current?.click()
     },
-    reset: () => clear.mutate(),
-    // Opening the menu is the cue: "Choose an icon…" is one move away, and on macOS a panel built at the
+    // Opening the menu is the cue: "Choose a file…" is two moves away, and on macOS a panel built at the
     // click took most of a second to draw (server/directory-picker.ts). Speculative, so a failed request
     // is dropped — the click builds its own panel.
     warm: () => void rpc.projectIconPickWarm({ id: project.id }).catch(() => {}),
     uploading: set.isPending,
-    canReset: !project.builtin || project.iconIsCustom === true,
-    resetLabel: project.builtin
-      ? "Use the default icon"
-      : project.iconIsCustom
-        ? "Use the detected icon"
-        : "Look for an icon again",
   }
 }
 

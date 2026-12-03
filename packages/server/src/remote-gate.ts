@@ -172,6 +172,8 @@ export const REMOTE_ACCESS = {
   projectIconPickWarm: "full",
   projectIconSet: "full",
   projectIconClear: "full",
+  projectIconChoices: "full",
+  projectIconUse: "full",
   settingsSet: "full",
   dispatchPreferenceSet: "full",
   // Kept `"full"` so the REMOTE_ACCESS invariant holds (the web client references both); router.ts refuses

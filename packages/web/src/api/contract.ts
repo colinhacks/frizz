@@ -130,6 +130,7 @@ import type {
   CancelInteractionResult,
   CompletionHold,
   ProjectCard,
+  ProjectIconChoices,
   ProjectRailCounts,
   ThreadLocation,
   DirectoryPickResult,
@@ -486,6 +487,10 @@ export interface Api {
   projectIconPickWarm(input: { id: string }): Promise<{ warming: boolean }>
   projectIconSet(input: { id: string; name: string; data: string }): Promise<ProjectCard>
   projectIconClear(input: { id: string }): Promise<ProjectCard>
+  // The images the icon picker offers, best first, and which one the project wears; then wearing one.
+  // The first is the scan's own pick, so using it hands the icon back to the scan.
+  projectIconChoices(input: { id: string }): Promise<ProjectIconChoices>
+  projectIconUse(input: { id: string; path: string }): Promise<ProjectCard>
   // Rename a project: the name on its card and the slug in its URL, and — only with
   // `renameDirectory` — the folder itself, to a sibling of the same name. The dialog offers that
   // checkbox only when the folder is already named after the project, and leaves it off.
@@ -651,6 +656,8 @@ export const PROCEDURES = {
   projectIconPickWarm: "mutation",
   projectIconSet: "mutation",
   projectIconClear: "mutation",
+  projectIconChoices: "query",
+  projectIconUse: "mutation",
   projectRename: "mutation",
   settingsGet: "query",
   settingsSet: "mutation",
