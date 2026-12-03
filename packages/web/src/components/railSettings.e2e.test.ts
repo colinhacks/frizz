@@ -267,12 +267,13 @@ test("every point in the rail's column between its controls hits one of them", {
   }
 })
 
-// A SCROLLED SQUARE TAKES NO CLICK IN THE STRIP UNDER THE HEAD'S HAIRLINE. The 10px between the hairline and
-// the line where the list clips belong to the house (lib/railControls.ts RAIL_HIT_HEAD). Until a review of
-// #102 on 2026-11-30 they were the band's own top padding, hidden under a mask, so whichever square had
-// scrolled under them took the click there, unseen, even one scrolled almost all the way out. A mask hides
-// pixels and leaves the hit test alone, so this asks the hit test, at the top and scrolled.
-test("a click just under the head's hairline goes to the house, however far the band is scrolled", { skip: !boardUrl, timeout: 120_000 }, async () => {
+// THE STRIP UNDER THE HEAD'S HAIRLINE IS THE BAND'S, AND A CLICK THERE GOES TO WHAT IS DRAWN THERE. The band
+// begins at the hairline and clips there, so a scrolled square slides right under the rule (lib/railControls.ts
+// RAIL_HIT_SQUARE). At rest the first square's reach owns the 10px above it; scrolled, whichever square has
+// passed under the strip does, and never the house, nothing, or a square scrolled out of sight. Until a review
+// of #102 on 2026-11-30 a mask hid that strip while a square scrolled under it still took the click there,
+// unseen, so this asks the hit test, at the top and scrolled.
+test("a click just under the head's hairline goes to the square drawn there, however far the band is scrolled", { skip: !boardUrl, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${boardUrl}/`)
@@ -310,18 +311,22 @@ test("a click just under the head's hairline goes to the house, however far the 
         const hairline = nav.querySelector("hr")!.getBoundingClientRect()
         const column = nav.getBoundingClientRect()
         const strip: string[] = []
-        // Each row is asked at its half pixel, where a mouse lands on a 2x screen. That is the reading that
-        // needs the head's `z-[1]`: Chrome tests a fractional point against the band's clip by the whole
-        // pixel around it, so without it the strip's last half pixel went to the first square.
+        // Each row is asked at its half pixel, where a mouse lands on a 2x screen.
+        const bandBox = band.getBoundingClientRect()
         for (let y = hairline.bottom; y < hairline.bottom + 10; y++) {
-          const others = new Set<string>()
+          const wrong = new Set<string>()
           for (const x of [column.left + 0.5, column.left + column.width / 2, column.right - 1.5]) {
             const hit = document.elementFromPoint(x, y + 0.5)?.closest("a, button") ?? null
-            if (hit === head) continue
-            const square = hit?.closest(".frizz-rail-scroll") ? hit.getBoundingClientRect() : null
-            others.add(square ? `a square drawn at ${square.top}..${square.bottom}` : (hit?.getAttribute("aria-label") ?? "nothing"))
+            if (hit === head) { wrong.add("the house"); continue }
+            if (!hit?.closest(".frizz-rail-scroll")) { wrong.add(hit?.getAttribute("aria-label") ?? "nothing"); continue }
+            // The square hit is the one drawn at y, or the one whose half-gap (4px) or, at the top of the
+            // list, whose reach to the hairline (10px) covers it.
+            const r = hit.getBoundingClientRect()
+            const reach = hit === band.firstElementChild ? 10 : 4
+            const drawn = r.bottom > bandBox.top && r.top - reach <= y + 0.5 && y + 0.5 < r.bottom + 4
+            if (!drawn) wrong.add(`a square drawn at ${r.top}..${r.bottom}`)
           }
-          if (others.size > 0) strip.push(`y=${y}: ${[...others].join(", ")}`)
+          if (wrong.size > 0) strip.push(`y=${y}: ${[...wrong].join(", ")}`)
         }
         const first = band.querySelector("a")!.getBoundingClientRect()
         return { scrollTop: band.scrollTop, strip, firstTop: first.top + band.scrollTop - hairline.bottom }
@@ -332,7 +337,7 @@ test("a click just under the head's hairline goes to the house, however far the 
       strips[scroll] = seen.strip
       scans[scroll] = await page.evaluate(scanColumn)
     }
-    assert.deepEqual(strips, { 0: [], 30: [], 40: [] }, "at every scroll, the strip under the hairline is the house's")
+    assert.deepEqual(strips, { 0: [], 30: [], 40: [] }, "at every scroll, the strip under the hairline goes to the square drawn there")
     for (const [scroll, scan] of Object.entries(scans)) {
       assert.deepEqual(scan.misses, [], `scrolled to ${scroll}: no dead rows between the rail's controls`)
       assert.deepEqual(scan.narrow, [], `scrolled to ${scroll}: each control spans the column's full width`)
