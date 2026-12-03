@@ -17,7 +17,7 @@
 // activation exists to avoid. (The server does open them all in the background about a second after
 // boot — server/tenant-prime.ts — but on its own clock, never on a request's.)
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode, type RefObject } from "react"
-import { Ellipsis, Loader2, Plus, Settings as SettingsIcon } from "lucide-react"
+import { Ellipsis, Loader2, Plus } from "lucide-react"
 import { Link, useLocation, useNavigate } from "react-router"
 import { useSnapshot } from "valtio"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
@@ -35,6 +35,7 @@ import { ProjectSquare, projectSquareLabel, railCountsLabel } from "./ProjectRai
 import { CountBadge } from "./CountBadge.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { SettingsDrawer } from "./SettingsDrawer.tsx"
+import { PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
 import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
 import { projectsPageFrom } from "../lib/phoneScope.ts"
@@ -410,16 +411,10 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
     // No viewport height: a phone page is as tall as its rows (MobileBoard EmptyStage says why).
     <div data-mobile-projects-page className="bg-bg">
       <header className="sticky top-0 z-10 border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]">
-        <div className="flex items-center pl-[18px] pr-[5px]" style={{ height: HEADER_ROW_PX }}>
+        {/* `pr-0.5`, as the board's row: the gear stays put going from a board to here (PhoneSettingsButton). */}
+        <div className="flex items-center pl-[18px] pr-0.5" style={{ height: HEADER_ROW_PX }}>
           <h1 className="m-0 min-w-0 flex-1 truncate text-[16.5px] font-semibold tracking-[-0.01em] text-fg">Projects</h1>
-          <button
-            aria-label="Settings"
-            data-mobile-settings
-            onClick={() => (store.showSettings = true)}
-            className="flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong"
-          >
-            <SettingsIcon size={21} strokeWidth={1.9} />
-          </button>
+          <PhoneSettingsButton />
         </div>
       </header>
       <div className="pb-[env(safe-area-inset-bottom)]">
