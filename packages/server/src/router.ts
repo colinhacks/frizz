@@ -24,6 +24,8 @@ import {
   SpawnThreadResult,
   SpawnChildInput,
   SpawnChildResult,
+  ForkThreadInput,
+  ForkThreadResult,
   childThreadFooter,
   type ThreadMessageSender,
   PermissionMode,
@@ -260,7 +262,7 @@ import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSear
 import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
-import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
+import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, forkOrientation, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
@@ -285,7 +287,7 @@ import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
-import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
+import { claudeTurnEndUuid, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
@@ -3793,6 +3795,43 @@ export function createRouter(ctx: AppContext) {
           return { slug: made.slug, sessionId: made.sessionId }
         }, (result: SpawnChildResult) => ({ detail: "refused" in result ? { refused: result.refused } : { spawned: result.slug } }))
       },
+    }),
+
+    // FORK A THREAD (2026-12-04): a new thread whose Claude session starts as a copy of this one's
+    // conversation, cut after the turn the human picked. The original is not touched: not its session,
+    // its transcript or its registrations. The fork runs on the same harness in the same checkout, in
+    // the mode the original is in now (as a child on the same harness does), on the model and effort
+    // the human picked or else the original's.
+    forkThread: mutation({
+      input: ForkThreadInput,
+      output: ForkThreadResult,
+      handler: ({ input }) => audit("forkThread", {
+        project: thisProject,
+        thread: input.slug,
+        detail: { prompt: textDigest(input.prompt), at: input.at, model: input.model ?? null, effort: input.effort ?? null },
+      }, async (): Promise<ForkThreadResult> => {
+        const source = ctx.storage.getSession(input.slug)
+        if (!source) throw new RpcRefusal(`no thread ${input.slug} in this project`)
+        if ((source.backend ?? "claude") !== "claude") throw new RpcRefusal("only a Claude thread can be forked for now")
+        const transcriptId = source.transcript_id ?? source.session_id
+        const at = claudeTurnEndUuid(ctx.project, transcriptId, input.at)
+        if (!at) throw new RpcRefusal("that point is not the end of a finished turn in this thread; pick another")
+        const mode = PermissionMode.safeParse(source.permission_pending ?? source.permission_mode)
+        const { slug: _slug, at: atRest, ...rest } = input
+        const made = await ctx.dispatcher.dispatch(
+          {
+            ...rest,
+            ...(input.model ?? source.model ? { model: input.model ?? source.model ?? undefined } : {}),
+            ...(input.effort ?? source.effort ? { effort: (input.effort ?? source.effort ?? undefined) as ForkThreadInput["effort"] } : {}),
+          },
+          {
+            backend: "claude",
+            ...(mode.success ? { permissionMode: mode.data } : {}),
+            fork: { fromSlug: source.slug, fromSessionId: transcriptId, at, atRest, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
+          },
+        )
+        return { slug: made.slug, sessionId: made.sessionId }
+      }, (result: ForkThreadResult) => ({ detail: { forked: result.slug } })),
     }),
 
     // The × on a FAILED send's bubble, and the second half of its Edit (the client has already put the

@@ -6178,6 +6178,17 @@ export const SpawnChildResult = z.union([
 ])
 export type SpawnChildResult = z.infer<typeof SpawnChildResult>
 
+// FORK A THREAD (2026-12-04): a new thread whose session starts as a copy of this one's conversation, up
+// to and including the turn whose rest divider is `at` (its sourceId). Claude threads only. The original
+// is untouched; the fork inherits none of its registrations. `prompt` is the fork's first message.
+export const ForkThreadInput = DispatchInput.pick({ title: true, prompt: true, model: true, effort: true }).extend({
+  slug: ThreadSlug,
+  at: z.string().min(1).max(600),
+}).strict()
+export type ForkThreadInput = z.infer<typeof ForkThreadInput>
+export const ForkThreadResult = z.object({ slug: ThreadSlug, sessionId: z.string() }).strict()
+export type ForkThreadResult = z.infer<typeof ForkThreadResult>
+
 // Dismiss a FAILED send — the × on its bubble, or the second half of Edit (the text goes back into the
 // prompt box first). Only a failed entry can go: every other ledger state belongs to its transport.
 export const DismissFailedFollowUpInput = z.object({

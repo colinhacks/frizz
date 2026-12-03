@@ -225,6 +225,11 @@ function userDisplayText(text: string, first: boolean): string | undefined {
     projected = frizzDispatchDisplayText(projected) ?? projected
     projected = githubDispatchDisplayText(projected) ?? projected
     projected = dispatchEpilogueDisplayText(projected) ?? projected
+  } else if (projected.includes(DISPATCH_TASK_BANNER_MARKER)) {
+    // A FORKED thread's opening prompt (2026-12-04) is a dispatch that lands mid-transcript, after the
+    // conversation it was forked from, so it is not the file's first user record. Only the full banner
+    // is read here, never the legacy bare marker, which a person could type.
+    projected = frizzDispatchDisplayText(projected) ?? projected
   }
   projected = stripWakeDeliveryToken(projected)
   // The token comes off FIRST and the clock second, because that is the order they were appended in
@@ -1777,6 +1782,30 @@ function readRecordAt(file: string, offset: number): string | undefined {
   } finally {
     if (fd !== undefined) closeSync(fd)
   }
+}
+
+/**
+ * The chain uuid of the record that ended a turn, read back from that turn's rest divider (its sourceId
+ * is `claude:<transcript id>:<byte offset>#rest`): what a fork hands the SDK as `resumeSessionAt` to
+ * keep the conversation up to and including that turn (2026-12-04). Undefined for anything else: a
+ * divider from another transcript, or a record that is not an assistant `end_turn`, so a fork can never
+ * cut a turn in half.
+ */
+export function claudeTurnEndUuid(project: Project, transcriptId: string, restSourceId: string): string | undefined {
+  const prefix = `claude:${transcriptId}:`
+  if (!restSourceId.startsWith(prefix) || !restSourceId.endsWith("#rest")) return undefined
+  const offset = Number(restSourceId.slice(prefix.length, -"#rest".length))
+  if (!Number.isSafeInteger(offset) || offset < 0) return undefined
+  const line = readRecordAt(resolveTranscriptPath(project, transcriptId), offset)
+  if (!line) return undefined
+  let rec: Raw
+  try {
+    rec = JSON.parse(line)
+  } catch {
+    return undefined
+  }
+  if (rec?.type !== "assistant" || rec?.message?.stop_reason !== "end_turn" || typeof rec.uuid !== "string") return undefined
+  return rec.uuid
 }
 
 function inScreenshotCache(path: string): boolean {

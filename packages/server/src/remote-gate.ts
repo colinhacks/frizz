@@ -109,6 +109,7 @@ export const REMOTE_ACCESS = {
 
   // Starting, steering and settling threads.
   dispatch: "full",
+  forkThread: "full",
   adoptThread: "full",
   followUp: "full",
   dismissFailedFollowUp: "full",
