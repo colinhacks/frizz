@@ -140,6 +140,7 @@ import { SignInModal } from "./SignInModal.tsx"
 import { PROVIDER_LABEL } from "../lib/signIn.ts"
 import { takeFullscreenEnterAnchor } from "../lib/fullscreenHandoff.ts"
 import {
+  rememberedAnchor,
   rememberedTranscriptOpenFolds,
   rememberTranscriptScroll,
   resolveRememberedTranscriptScroll,
@@ -245,6 +246,23 @@ export function ThreadView({ slug, onStatusApplied, onClose, showReturnToQueue =
 }
 
 const TODO_ONLY = ["todo"] as const
+
+/** The longest a revisit waits for the board's newer transcript before it opens on the copy it has. */
+const TRANSCRIPT_CATCH_UP_MS = 1000
+
+/** Whether `slug`'s transcript may mount: once it is not `behind` the board, or has waited
+ *  TRANSCRIPT_CATCH_UP_MS, and from then on for as long as this view shows `slug`, so a later refetch
+ *  (a window focus, the watchdog) never takes a mounted transcript down. */
+function useCaughtUpTranscript(slug: string, behind: boolean): boolean {
+  const [ready, setReady] = useState<string | null>(null)
+  useEffect(() => {
+    if (ready === slug) return
+    if (!behind) return void setReady(slug)
+    const timer = setTimeout(() => setReady(slug), TRANSCRIPT_CATCH_UP_MS)
+    return () => clearTimeout(timer)
+  }, [slug, behind, ready])
+  return ready === slug || !behind
+}
 
 function ChatView({ slug, phone = false, railBeside = false, header, pane }: { slug: string; phone?: boolean; railBeside?: boolean; header: ReactNode; pane?: ThreadPaneHooks }) {
   const boardThread = useThreadSnapshot(slug)
@@ -385,6 +403,15 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   // state (not a ref) so the portal renders as soon as the node mounts.
   const [jumpOverlay, setJumpOverlay] = useState<HTMLDivElement | null>(null)
   const count = liveMessages.length
+  // A REVISIT LANDS ON THE TRANSCRIPT THE BOARD DESCRIBES, not the copy the tab cached. A transcript no
+  // surface shows is not kept live (api/transcript-live.ts), so coming back to a thread that moved while the
+  // reader was away paints the old copy while the board's newer one is read (hooks.ts transcriptStaleTime),
+  // and a thread at rest decides where it opens once, on the first copy it has (lib/openLanding, lib/
+  // transcriptScrollMemory). On the old copy, a message typed in another tab opened on the steer before it,
+  // and what arrived under a reader who left on the tail was not there to open on. So that read is waited
+  // for, the pane blank as on a first open, for at most TRANSCRIPT_CATCH_UP_MS.
+  const movedAt = Date.parse(boardThread?.lastActivityAt ?? "")
+  const caughtUp = useCaughtUpTranscript(slug, opensAtRest(thread) && q.data !== undefined && q.isFetching && movedAt > q.dataUpdatedAt)
   const empty = emptyTranscriptState({ pending: q.isPending, failed: q.isError, expired: !!q.data?.expired }, { running, adoptable: canAdoptThread(thread) })
 
   const loadEarlier = useCallback(async () => {
@@ -455,7 +482,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3 outline-none [overflow-anchor:none] focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
       >
       {count > 0 ? (
-        <VirtualizedThreadTranscript
+        !caughtUp ? null : <VirtualizedThreadTranscript
           // One transcript per thread, as the pane has it (PaneThread is keyed by slug): the phone's full-
           // screen page keeps this view mounted when a link takes it to another thread, and a transcript
           // carried across read where it opens, its folds and its hold from the thread before.
@@ -1399,7 +1426,7 @@ function VirtualizedThreadTranscript({
     // and a tail revisit mounted only `overscan` rows at the very bottom. An estimate, from estimates:
     // the measuring pass and initial-scroll effect below measure the real rows before paint.
     initialOffset: () => {
-      const remembered = rememberedPlace()
+      const remembered = rememberedAnchor(rememberedPlace(), initialRect.height)
       const landing = openAtRest && transcriptKey && !remembered ? landingRows(rows, messages, lastAgentIdx) : null
       const landingIndex = landing
         ? (landing.steerLeads ? -1 : [landing.steer, landing.signOff, landing.fallback].find((index) => index >= 0) ?? -1)
@@ -1894,7 +1921,9 @@ function VirtualizedThreadTranscript({
     // with the row that was at the top of their pane back at the height it had. Until then
     // every switch back to a thread re-ran the landing below, which hauled a reader who had pressed "Jump to
     // latest" back up to the steer. The fullscreen hand-off above outranks it: the reader's place, just now.
-    const remembered = anchor ? null : rememberedPlace()
+    // A reader who left on the tail and finds new rows under it opens on the first of them, a landing's lead
+    // below the top (lib/transcriptScrollMemory `since`), which clamps to the tail when all of it fits.
+    const remembered = anchor ? null : rememberedAnchor(rememberedPlace(), transcriptRef.current?.clientHeight || initialRect.height)
     if (remembered) readerMovedRef.current = true
     const placed = remembered?.kind === "anchor" ? remembered.anchor : null
     // A THREAD AT REST OPENS ON THE HUMAN'S LATEST MESSAGE AND THE FIRST SIGN-OFF UNDER IT, on every
@@ -2322,6 +2351,8 @@ function VirtualizedThreadTranscript({
         followingTail: next.following,
         anchor: next.following ? null : readerAnchorRef.current,
         openFolds: openFoldsRef.current,
+        // The last message the reader has under them: what arrives below it while they are away is new.
+        tailKey: next.following ? rowsRef.current.findLast((row) => row.kind === "message")?.key : undefined,
       })
     }
   }, [captureReaderAnchor, slug, transcriptRef, virtualizer])

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react"
 import type { LocalFileOpener } from "@frizz/shared"
 import type { LocalFileApps } from "../api/contract.ts"
 import { basename } from "./paths.ts"
+import { createListeners } from "./listeners.ts"
 
 // WHERE THE READER'S OPEN BUTTON SENDS A FILE (components/OpenWithButton.tsx). Its menu lists the apps
 // the OS says can open the file, the file manager and the path, and a pick is remembered PER KIND OF FILE
@@ -41,7 +42,7 @@ function read(): Record<string, OpenChoice> {
 }
 
 let memory: Record<string, OpenChoice> | undefined
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 
 function current(): Record<string, OpenChoice> {
   // Read lazily, so importing this module touches no storage (unit tests have none).
@@ -56,13 +57,10 @@ export function rememberOpenChoice(path: string, choice: OpenChoice): void {
   } catch {
     // Not remembered, but it holds for this page.
   }
-  listeners.forEach((listener) => listener())
+  listeners.notify()
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
+const subscribe = listeners.subscribe
 
 export function useOpenChoice(path: string): OpenChoice | undefined {
   return useSyncExternalStore(subscribe, current, current)[fileKind(path)]

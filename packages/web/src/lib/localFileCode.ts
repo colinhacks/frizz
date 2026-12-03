@@ -3,6 +3,7 @@ import { rpc, rpcFor, type Api } from "../api/rpc.ts"
 import { isConsolePath, projectSlug } from "./base-path.ts"
 import { fileRpc } from "./consoleProjects.ts"
 import { useProjectScope } from "./projectScope.tsx"
+import { createListeners } from "./listeners.ts"
 
 // Clickable inline-code file paths. Agent prose often mentions files in backticks (`~/.claude/CLAUDE.md`,
 // `packages/web/src/App.tsx`). When the text of an inline `<code>` resolves to a real file on disk under
@@ -101,11 +102,8 @@ const inflight = new Set<string>()
 // on a path another hook had in flight is what this exists for; it never sent a request of its own,
 // so nothing else would ever tell it the answer arrived.
 let version = 0
-const listeners = new Set<() => void>()
-const subscribe = (listener: () => void) => {
-  listeners.add(listener)
-  return () => { listeners.delete(listener) }
-}
+const listeners = createListeners()
+const subscribe = listeners.subscribe
 const readVersion = () => version
 
 // Matches the server's `resolveLocalPaths` input cap (router.ts). Candidates are chunked to this size so
@@ -147,7 +145,7 @@ export async function resolveUnknown(scope: ResolveScope, paths: string[]): Prom
   for (const p of wanted) inflight.delete(cacheKey(scope, p))
   if (!changed) return
   version += 1
-  for (const listener of listeners) listener()
+  listeners.notify()
 }
 
 function decorate(code: Element, openPath: string): void {

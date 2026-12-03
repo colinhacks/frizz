@@ -84,6 +84,19 @@ test("a thread the reader comes back to opens where they left it, until it moves
         await new Promise((r) => setTimeout(r, 250))
       }
     }
+    // Where a piece of text starts, from the top of the surface's pane (null: not drawn).
+    const markAt = (surface: string, text: string) => page.evaluate((sel, text) => {
+      const scroller = document.querySelector<HTMLElement>(`${sel} [data-drawer-transcript-scroll]`)
+      if (!scroller) return null
+      const walker = document.createTreeWalker(scroller, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.includes(text)) continue
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        return Math.round(range.getBoundingClientRect().top - scroller.getBoundingClientRect().top)
+      }
+      return null
+    }, surface, text)
     const scrollerCentre = (surface: string) => page.evaluate((sel) => {
       const box = document.querySelector<HTMLElement>(`${sel} [data-drawer-transcript-scroll]`)!.getBoundingClientRect()
       return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
@@ -235,7 +248,19 @@ test("a thread the reader comes back to opens where they left it, until it moves
     ])
     await page.click(row("land-queued"))
     const wokenTail = await settled(pane("land-queued"))
-    assert.ok(wokenTail.fromTail <= 4, `the pane: a wake while the reader was away leaves them on the tail, and it is ${wokenTail.fromTail}px from it`)
+    assert.ok(wokenTail.fromTail <= 4, `the pane: a short wake while the reader was away leaves them on the tail, and it is ${wokenTail.fromTail}px from it`)
+    // A long new sign-off opens at its first line, with the end of what the reader had read over it, not at
+    // its bottom.
+    await away()
+    await append("land-queued", (sessionId, now) => [
+      { type: "user", timestamp: new Date(now).toISOString(), sessionId, message: { role: "user", content: `<thread-message from-thread="child-b" from-title="Lint sweep">\n**Fixed** — lint is clean.\n</thread-message>\n\n${wakeDeliveryToken(`scroll-memory-long-${now}`)}` } },
+      { type: "assistant", timestamp: new Date(now + 1000).toISOString(), sessionId, message: { id: `scroll-memory-long-${now}`, model: "claude-opus-5", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: `**Fixed, except** — LANDING-SIGNOFF-LONG: both children are back.\n\n${Array.from({ length: 30 }, (_, i) => `- Finding ${i + 1}: the cookie path refuses a stale token and the refresh path reads the sign-in clock.`).join("\n")}` }] } },
+    ])
+    await page.click(row("land-queued"))
+    const wokenLong = await settled(pane("land-queued"))
+    const longAt = await markAt(pane("land-queued"), "LANDING-SIGNOFF-LONG")
+    assert.ok(wokenLong.fromTail > 200, `the pane: a long sign-off while the reader was away does not open at its bottom (${JSON.stringify(wokenLong)})`)
+    assert.ok(longAt !== null && longAt > 0 && longAt < wokenLong.pane / 2, `the pane: its first line is in the top half of the pane, and it is at ${longAt}px`)
     await away()
     await append("land-queued", (sessionId, now) => [
       { type: "user", timestamp: new Date(now).toISOString(), sessionId, message: { role: "user", content: "LANDING-STEER-TWO: and check the refresh path." } },
@@ -243,7 +268,9 @@ test("a thread the reader comes back to opens where they left it, until it moves
     ])
     await page.click(row("land-queued"))
     const typedPast = await settled(pane("land-queued"))
-    assert.ok(typedPast.fromTail > 200, `the pane: once the human has written since, the tail is forgotten (${JSON.stringify(typedPast)})`)
+    // On the message itself, though the tab's copy of the transcript predates it.
+    const typedAt = await markAt(pane("land-queued"), "LANDING-STEER-TWO")
+    assert.ok(typedPast.fromTail > 200 && typedAt !== null && typedAt >= 0 && typedAt <= 80, `the pane: once the human has written since, it opens on that message (${typedAt}px, ${JSON.stringify(typedPast)})`)
 
     // A reload keeps only what the reader left: the thread the human typed past and one the reader never moved
     // in still open on their landings, and a mid-thread place comes back with its fold open.

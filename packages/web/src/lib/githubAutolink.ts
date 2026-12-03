@@ -1,4 +1,5 @@
 import type { Token, Tokens } from "marked"
+import { createListeners } from "./listeners.ts"
 
 // GitHub-style autolinking of the two references agents and humans write constantly in prose but
 // almost never spell as a URL: an issue/PR number (`#123`, `owner/repo#123`) and a commit hash
@@ -32,7 +33,7 @@ const GITHUB = "https://github.com"
 // switch resets it (resetProjectState nulls it with the board and the drawer stack). See
 // `setGithubRepo` for why the board is the right source.
 let repo: string | null = null
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 
 /**
  * Point the autolinker at this page's project. Called from the board's own door (setBoard).
@@ -49,12 +50,11 @@ export function setGithubRepo(next: string | null | undefined): void {
   const value = next ?? null
   if (value === repo) return
   repo = value
-  for (const listener of listeners) listener()
+  listeners.notify()
 }
 
 export function subscribeGithubRepo(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+  return listeners.subscribe(listener)
 }
 
 // THE CONSOLE'S REPOS. The Console shows every project on one page, so the page value above stays null
@@ -72,7 +72,7 @@ export function setProjectGithubRepo(project: string, next: string | null | unde
   if ((projectRepos.get(project) ?? null) === value) return
   if (value) projectRepos.set(project, value)
   else projectRepos.delete(project)
-  for (const listener of listeners) listener()
+  listeners.notify()
 }
 
 /**

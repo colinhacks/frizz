@@ -115,6 +115,7 @@ import type {
   ProviderQuota,
   OpencodeUsage,
   QuotaSnapshot,
+  MachineStatus,
   AuthSnapshot,
   AccountLogoutInput,
   AccountLogoutResult,
@@ -442,6 +443,8 @@ export interface Api {
   // Provider subscription quota (5h + weekly windows) for the sidebar status bar. `force` names the
   // provider whose freshness window an explicit user recheck bypasses (a bare `true` is Claude's).
   quota(input?: { force?: boolean | "claude" | "codex" }, opts?: RpcCallOpts): Promise<QuotaSnapshot>
+  // The Frizz machine's disk, uptime and load: asked only while Settings is open.
+  machineStatus(input?: Record<string, never>, opts?: RpcCallOpts): Promise<MachineStatus>
   // Per-provider LOCAL credential presence for the new-thread dispatch gate. Distinct from quota's
   // overloaded "unavailable" — reports only whether a credential exists. Never rejects.
   authStatus(input?: { fresh?: boolean }, opts?: RpcCallOpts): Promise<AuthSnapshot>
@@ -640,6 +643,7 @@ export const PROCEDURES = {
   antigravityQuota: "query",
   opencodeUsage: "query",
   quota: "query",
+  machineStatus: "query",
   authStatus: "query",
   accountLogout: "mutation",
   threadLocate: "query",

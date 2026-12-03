@@ -4,9 +4,11 @@ import {
   clearRememberedTranscriptScroll,
   MAX_REMEMBERED_THREADS,
   reloadRememberedTranscriptScroll,
+  rememberedAnchor,
   rememberedTranscriptOpenFolds,
   rememberTranscriptScroll,
   resolveRememberedTranscriptScroll,
+  sinceLead,
   transcriptLandingEpoch,
   type TranscriptEpochMsgLike,
 } from "./transcriptScrollMemory.ts"
@@ -165,4 +167,26 @@ test("a place outlives a browser that was killed: the tail, a mid-thread row and
     if (previous) Object.defineProperty(globalThis, "localStorage", previous)
     else delete (globalThis as { localStorage?: unknown }).localStorage
   }
+})
+
+test("a reader who left on the tail opens on the first row that arrived under it, a landing's lead down", () => {
+  clearRememberedTranscriptScroll()
+  const before = [human("u1"), work("a1"), signOff("s1")]
+  const row = (key: string, kind = "message") => ({ key, kind })
+  const seen = [row("head-anchor", "head-anchor"), row("u1"), row("fold:a1", "fold"), row("s1"), row("runtime-status", "runtime-status")]
+  rememberTranscriptScroll("t", { epoch: transcriptLandingEpoch(before, AT, AT), followingTail: true, anchor: null, openFolds: NONE, tailKey: "s1" })
+
+  // A child's handoff woke it, it worked, and it signed off again.
+  const woke = transcriptLandingEpoch([...before, wake("w1"), work("a2"), signOff("s2")], LATER, AT)
+  const now = [...seen.slice(0, 4), row("w1"), row("fold:a2", "fold"), row("s2"), row("runtime-status", "runtime-status")]
+  const place = { kind: "since", index: 4, rowKey: "w1" }
+  assert.deepEqual(resolveRememberedTranscriptScroll("t", woke, now), place)
+  assert.deepEqual(rememberedAnchor(resolveRememberedTranscriptScroll("t", woke, now), 800), { kind: "anchor", index: 4, anchor: { rowKey: "w1", viewportTop: sinceLead(800) } })
+  // Only furniture under the old tail (a status row, a question's card) is nothing new: the tail.
+  assert.deepEqual(resolveRememberedTranscriptScroll("t", woke, [...seen.slice(0, 4), row("questions:4", "questions"), row("runtime-status", "runtime-status")]), { kind: "tail" })
+  // Nor is the transcript the tab cached before the wake, nor one whose old tail row is gone.
+  assert.deepEqual(resolveRememberedTranscriptScroll("t", woke, seen), { kind: "tail" })
+  assert.deepEqual(resolveRememberedTranscriptScroll("t", woke, now.filter((r) => r.key !== "s1")), { kind: "tail" })
+  // And a thread that has not moved is the tail it was.
+  assert.deepEqual(resolveRememberedTranscriptScroll("t", transcriptLandingEpoch(before, AT, AT), now), { kind: "tail" })
 })

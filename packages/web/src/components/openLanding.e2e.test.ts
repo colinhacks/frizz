@@ -68,6 +68,10 @@ test("a thread at rest opens on the human's latest message and the first sign-of
     const phone = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
     await page.setViewport(desktop)
     await page.evaluateOnNewDocument(() => localStorage.removeItem("frizz.threadPanePrototype.v1"))
+    // Every load starts with no remembered places: since colinhacks/frizz#202 a place the reader left (a Jump to
+    // latest pressed below) outlives a load, and each load here is a first visit to the thread it opens.
+    // transcriptScrollMemory.e2e.test.ts is where a place that outlives a load is checked.
+    await page.evaluateOnNewDocument(() => localStorage.removeItem("frizz-transcript-places-v1"))
     const errors: string[] = []
     page.on("pageerror", (e) => errors.push(String(e)))
     page.on("console", (m) => { if (m.type() === "error" && !/404|favicon/i.test(m.text())) errors.push(m.text()) })

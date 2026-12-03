@@ -5,6 +5,7 @@ import { closeDrawersById, showInPane, store } from "../store.ts"
 import { rowsDoneMayOpen } from "../groups.ts"
 import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
 import { prefersReducedMotion } from "./sheet.ts"
+import { createListeners } from "./listeners.ts"
 
 /**
  * True inside `PaneLayout`'s sidebar slot: the sidebar stays a full-height, internally scrolling column at
@@ -172,15 +173,14 @@ export const PANE_SIDEBAR_MAX_PX = 480
 
 // One MediaQueryList for every caller, as lib/mobile.ts keeps for the phone breakpoint.
 let wideMedia: MediaQueryList | null = null
-const wideListeners = new Set<() => void>()
+const wideListeners = createListeners()
 function subscribeWide(callback: () => void): () => void {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {}
   if (!wideMedia) {
     wideMedia = window.matchMedia(WIDE_QUERY)
-    wideMedia.addEventListener("change", () => wideListeners.forEach((l) => l()))
+    wideMedia.addEventListener("change", wideListeners.notify)
   }
-  wideListeners.add(callback)
-  return () => wideListeners.delete(callback)
+  return wideListeners.subscribe(callback)
 }
 
 export function isPaneWide(): boolean {
@@ -234,15 +234,14 @@ export function setPaneRailShown(next: boolean): void {
 // sidebar beside them only at the three columns' width, full screen from here. Narrower, nothing stands
 // beside the thread, so there is nothing to show or hide.
 let splitMedia: MediaQueryList | null = null
-const splitListeners = new Set<() => void>()
+const splitListeners = createListeners()
 function subscribeSplit(callback: () => void): () => void {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {}
   if (!splitMedia) {
     splitMedia = window.matchMedia(SPLIT_QUERY)
-    splitMedia.addEventListener("change", () => splitListeners.forEach((l) => l()))
+    splitMedia.addEventListener("change", splitListeners.notify)
   }
-  splitListeners.add(callback)
-  return () => splitListeners.delete(callback)
+  return splitListeners.subscribe(callback)
 }
 function isPaneSplit(): boolean {
   if (splitMedia) return splitMedia.matches

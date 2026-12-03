@@ -14,6 +14,7 @@
 // in an idle moment and rewrites the stored copy if this build's palette differs, so a palette changed in
 // an update arrives on the reload after the one that fetched it.
 import { setThemeCanvas } from "./theme.ts"
+import { createListeners } from "./listeners.ts"
 
 export const THEME_PRESET_STORAGE_KEY = "frizz-theme-preset"
 export const THEME_PRESET_CACHE_KEY = "frizz-theme-preset-css"
@@ -50,14 +51,14 @@ export interface ThemePresetSnapshot {
 }
 
 let snapshot: ThemePresetSnapshot = { selected: "default", applied: "default" }
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 let dispose: (() => void) | undefined
 
 /** For lib/themePresetRuntime.ts, the one writer. */
 export function publishThemePreset(next: ThemePresetSnapshot) {
   if (next.selected === snapshot.selected && next.applied === snapshot.applied) return
   snapshot = next
-  for (const listener of listeners) listener()
+  listeners.notify()
 }
 
 export function getThemePresetSnapshot(): ThemePresetSnapshot {
@@ -65,8 +66,7 @@ export function getThemePresetSnapshot(): ThemePresetSnapshot {
 }
 
 export function subscribeThemePreset(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+  return listeners.subscribe(listener)
 }
 
 // Not lib/lazyModule: a failed load is the runtime's to answer (it reverts the choice), and the next
