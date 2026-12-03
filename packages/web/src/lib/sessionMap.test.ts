@@ -60,3 +60,26 @@ test("a refused or corrupt store reads as empty and still remembers for the page
   // No sessionStorage at all (a server render, a test): empty.
   assert.equal(sessionMap("k", 10, isNumber, () => undefined).get("b"), undefined)
 })
+
+test("two tabs sharing one store each write only what they changed, so neither erases the other's", () => {
+  const storage = fakeStorage()
+  const seeded = sessionMap("k", 10, isNumber, () => storage)
+  seeded.set("old", 0)
+  seeded.save()
+  // Both tabs load the store, then each sets its own key and saves in turn.
+  const a = sessionMap("k", 10, isNumber, () => storage)
+  const b = sessionMap("k", 10, isNumber, () => storage)
+  a.set("a", 1)
+  a.save()
+  b.set("b", 2)
+  b.delete("old")
+  b.save()
+  const reloaded = sessionMap("k", 10, isNumber, () => storage)
+  assert.deepEqual([reloaded.get("old"), reloaded.get("a"), reloaded.get("b")], [undefined, 1, 2])
+  // The bound still holds over the merged store, oldest out.
+  const c = sessionMap("k", 2, isNumber, () => storage)
+  c.set("c", 3)
+  c.save()
+  const bounded = sessionMap("k", 10, isNumber, () => storage)
+  assert.deepEqual([bounded.get("a"), bounded.get("b"), bounded.get("c")], [undefined, 2, 3])
+})
