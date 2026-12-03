@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -115,4 +115,37 @@ test("a path the scan does not offer is refused, by the act and by the route", a
   assert.deepEqual(Buffer.from(await tile.arrayBuffer()), logo(512, 2))
   assert.equal((await get("team-photo.png")).status, 404)
   assert.equal((await get("../../.frizz/registry.json")).status, 404)
+
+  // A tile offered a moment ago and since swapped for a link to a file that is no image: refused, though
+  // the name it was offered under still says `.png`.
+  writeFileSync(join(dir, "notes.txt"), "not a picture\n")
+  rmSync(join(dir, "site", "public", "icon-512.png"))
+  symlinkSync(join("..", "..", "notes.txt"), join(dir, "site", "public", "icon-512.png"))
+  assert.equal((await get(join("site", "public", "icon-512.png"))).status, 404)
+})
+
+test("an image linked in from outside the project is not picked, offered or worn", async (t) => {
+  const { home, dir } = sandbox(t)
+  // `public/favicon.png` in the repo, leading to a picture in the home directory, and a smaller icon
+  // beside it that really is the project's. The link outranks it, so it was the pick, and the route
+  // then refused it: the square drew the monogram.
+  mkdirSync(join(dir, "public"), { recursive: true })
+  writeFileSync(join(home, "elsewhere.png"), logo(512, 7))
+  symlinkSync(join(home, "elsewhere.png"), join(dir, "public", "favicon.png"))
+  writeFileSync(join(dir, "public", "icon.png"), logo(64, 8))
+  const rpc = router(home)
+  const { choices, current } = await rpc.projectIconChoices.handler({ input: { id: A } })
+  assert.deepEqual(choices.map((choice) => choice.path), [join("public", "icon.png")])
+  assert.equal(current, join("public", "icon.png"))
+  await assert.rejects(rpc.projectIconUse.handler({ input: { id: A, path: join("public", "favicon.png") } }), /no longer in the project/u)
+})
+
+test("one picture at 1x, 2x and 3x in one folder is one row", async (t) => {
+  const { home, dir } = sandbox(t)
+  mkdirSync(join(dir, "public", "logo"), { recursive: true })
+  writeFileSync(join(dir, "public", "logo", "logo-header.png"), logo(48, 1))
+  writeFileSync(join(dir, "public", "logo", "logo-header@2x.png"), logo(96, 2))
+  writeFileSync(join(dir, "public", "logo", "logo-header@3x.png"), logo(144, 3))
+  const { choices } = await router(home).projectIconChoices.handler({ input: { id: A } })
+  assert.deepEqual(choices.map((choice) => choice.path), [join("public", "logo", "logo-header@3x.png")])
 })

@@ -311,7 +311,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   app.get(frizzRoute("/project-icon"), (c) => {
     const size = Number(c.req.query("s")) || undefined
     // `choice` is one of the icon picker's tiles (project-icon.ts projectIconChoices), by its path in the
-    // project: never cached on a version, since nothing on the card names it.
+    // project. Its `v` is that file's hash, so it caches as the icon's own URL does.
     const choice = c.req.query("choice")
     const r = choice !== undefined ? resolveProjectIconChoiceResponse(c.req.query("id"), choice) : resolveProjectIconResponse(c.req.query("id"), { size })
     // No icon: nothing to cache either, since one committed later must be found on the next load.
