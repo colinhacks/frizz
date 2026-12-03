@@ -36,7 +36,7 @@ import { StatusListView } from "./StatusListView.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
 import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_LABEL, THREAD_LOADER_LABEL, THREAD_LOADER_SIZE } from "./FrizzLoader.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
-import { AllProjectsFolder, asksElsewhere } from "./MobileProjectRows.tsx"
+import { AllProjectsFolder } from "./MobileProjectRows.tsx"
 import { asksLabel } from "./ProjectRail.tsx"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
@@ -105,9 +105,9 @@ import { CountBadge } from "./CountBadge.tsx"
 //     list's page of its own until then, lands on the Done tab.
 //   · NEW IS A FLOATING + at the bottom right, over the bar, rather than a tab-shaped slot in it.
 //   · PROJECTS IS THE HEADER'S TITLE, a switcher to the Projects page (ProjectGrid MobileProjectList); it was a
-//     bare ‹ until 2026-12-03, as the ← was before #91. It wears the accent badge the Projects tab did: the
-//     asks this board's Queue cannot show, every other open project's (MobileProjectRows asksElsewhere), none
-//     on All projects.
+//     bare ‹ until 2026-12-03, as the ← was before #91. It wears no badge: a project's board shows that
+//     project alone, and the other projects' asks wait on the Projects page's rows (maintainer 2026-12-03:
+//     "That's part of focus").
 //   · PINNED IS A SHELF AT THE HEAD OF THE QUEUE, under a "Pinned" head that folds it, then a "Queue" head
 //     over the rest (ShelfHead). The fold is the rail's own, kept per board (lib/sidebarBands.ts); folded,
 //     the head wears its asks in the accent. Pinned was the top of the Queue until 2026-11-19, unlabeled
@@ -718,32 +718,30 @@ function ShelfHead({ label, folded, asks = 0, onToggle }: { label: string; folde
 /**
  * A tab of the bar: its icon over a 10.5px label, the open one in the foreground, the rest muted. Its
  * badge (PhoneTabBadge, which also says how it moves) sits off the icon's top-right corner, with a 2px
- * cut-out of the bar's own fill: the accent pair
- * when it counts threads asking for an answer, and the neutral fill the app's switches and step dots use
- * when it counts rows. That fill was `elevated` in the mockup, which is white in light mode, so the badge
- * was a digit on a white disc on a near-white bar (2026-11-29).
+ * cut-out of the bar's own fill, in the neutral fill the app's switches and step dots use. That fill was
+ * `elevated` in the mockup, which is white in light mode, so the badge was a digit on a white disc on a
+ * near-white bar (2026-11-29).
  */
 function BarTab({ tab, label, icon: Icon, active, badge, onClick }: {
   tab: Tab
   label: string
   icon: LucideIcon
   active: boolean
-  badge?: { count: number; ask: boolean }
+  badge?: number
   onClick: () => void
 }) {
-  const shownBadge = badge && badge.count > 0 ? badge : null
   return (
     <button
       type="button"
       data-mobile-tab={tab}
       aria-current={active ? "page" : undefined}
-      aria-label={shownBadge ? `${label}, ${shownBadge.ask ? asksLabel(shownBadge.count) : shownBadge.count}` : label}
+      aria-label={badge ? `${label}, ${badge}` : label}
       onClick={onClick}
       className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-[3px] pt-1 active:opacity-70 ${active ? "text-fg" : "text-muted"}`}
     >
       <span className="relative flex h-[26px] items-center justify-center">
         <Icon size={23} strokeWidth={active ? 2.1 : 1.8} />
-        {badge ? <PhoneTabBadge count={badge.count} ask={badge.ask} /> : null}
+        {badge !== undefined ? <PhoneTabBadge count={badge} /> : null}
       </span>
       <span className={`text-[10.5px] leading-[13px] tracking-[-0.005em] ${active ? "font-semibold" : ""}`}>{label}</span>
     </button>
@@ -830,14 +828,13 @@ export function MobileBoard() {
   // predicate the badges count asks with. A filter, never a re-sort: the asks keep the Queue's order.
   const queueRows = useMemo(() => (phoneQueueShow === "asks" ? lists.queue.filter(needsAction) : lists.queue), [lists.queue, phoneQueueShow])
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
-  // counts for the projects list's badges, so the shelf's badge and the title's count one thing.
+  // counts for the projects list's badges, so the shelf's badge and the Projects page's count one thing.
   const pinnedAsks = useMemo(() => lists.pinned.filter(boardAskThread).length, [lists.pinned])
-  // The registry and every project's counts, for the header's mark and the title's badge. Polled while the board
-  // is up, because the badge reads them: the desktop rail polls the same key the whole time (ProjectRail),
-  // so this costs a phone what it costs a desktop.
+  // The registry and every project's counts, for the header's mark and an empty Queue's first paint
+  // (queueKnownEmpty below). Polled while the board is up: the desktop rail polls the same key the whole time
+  // (ProjectRail), so this costs a phone what it costs a desktop.
   const registry = useProjectsList()
   const projectCounts = useProjectCounts()
-  const projectsAsks = asksElsewhere(registry.data, projectCounts.data, scope)
   // The Pinned shelf's fold, the rail's own for this board (lib/sidebarBands.ts): open until it is folded,
   // and remembered per board in this browser.
   const pinnedFolded = useBandFolds(bandScope()).pinned
@@ -978,8 +975,8 @@ export function MobileBoard() {
   // (2026-12-01). Switching projects drops the board (store.ts resetProjectState), so every switch drew the
   // list blank for a round trip, started the loader and then cut the aurora in at full strength: a flash per
   // switch, even between two projects with nothing queued (Lubos: "switching between multiple projects with
-  // empty Queue flashes it every time"). The rail's counts (lib/projectsQueries.ts, polled every 5s for the
-  // title's badge) already say how many each project has queued, so a zero there draws the empty Queue at once,
+  // empty Queue flashes it every time"). The rail's counts (lib/projectsQueries.ts, polled every 5s while
+  // the board is up) already say how many each project has queued, so a zero there draws the empty Queue at once,
   // as opening the Queue tab does, with no loader over it. When the board lands it agrees, and nothing
   // moves; if a row arrived in between, it arrives as any first row does and the aurora fades under it.
   // Under Show's asks alone a zero still holds (the asks are a part of what `queued` counts). A pinned
@@ -1012,15 +1009,14 @@ export function MobileBoard() {
               state names this board, which the page checks and which keeps the bare `/` from forwarding
               straight back. The title opened the project's sheet (MobileProjectActionsSheet) before; that
               sheet is the Projects page's long-press now, as a rail square's right-click is on desktop.
-              The ⌄ wears the asks this board's Queue cannot show, every other open project's, cut out of
-              the header's fill as a tab's badge is out of the bar's. */}
+              No badge: what other projects ask waits on that page. */}
           <div className="flex min-w-0 flex-1 self-stretch">
             <Link
               to="/"
               state={projectsPageState(scope)}
               data-mobile-projects
               data-mobile-board-title
-              aria-label={`${boardTitle ?? "Projects"}: switch project${projectsAsks > 0 ? `, ${asksLabel(projectsAsks)} elsewhere` : ""}`}
+              aria-label={`${boardTitle ?? "Projects"}: switch project`}
               // The row's full height is the target, and the stretch between the ⌄ and the gear stays inert,
               // so a stray tap there opens nothing. 16px in, so the square stands 18px from the screen's
               // edge, on the Projects page title's line.
@@ -1033,14 +1029,6 @@ export function MobileBoard() {
               <span className="flex min-w-0 items-baseline gap-1.5">
                 <span className="truncate">{titleText}</span>
                 <ChevronDown aria-hidden strokeWidth={2.2} className="-ml-[0.25em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] text-muted" />
-                {/* The badge stands beside the ⌄ on the name's line, not on its corner: a superscript on a glyph
-                    this small floated off it. Placed by its left edge, so two digits grow away from the ⌄; its
-                    fill starts 5px past the ⌄'s ink. On the cap band the way the ⌄ is: a box with no text sits
-                    its bottom on the baseline, so half its 17px less half a cap puts its center there. A fitted
-                    0.04em read 0.33px low at 3x and 0.75px at 2x (sans, 2026-12-03). */}
-                <span className="relative -ml-1.5 h-[17px] w-[17px] shrink-0 self-baseline translate-y-[calc(8.5px_-_0.5cap)]">
-                  <PhoneTabBadge count={projectsAsks} ask left={0} top={0} />
-                </span>
               </span>
             </Link>
           </div>
@@ -1154,8 +1142,8 @@ export function MobileBoard() {
         style={{ background: "color-mix(in oklab, var(--color-bg) 92%, transparent)" }}
       >
         <div className="flex items-stretch" style={{ height: BAR_SLOTS_PX }}>
-          <BarTab tab="queue" label="Queue" icon={Inbox} active={tab === "queue" && !statusView} badge={{ count: queueBadge, ask: false }} onClick={() => selectTab("queue")} />
-          <BarTab tab="running" label="Running" icon={Activity} active={onRunning} badge={{ count: lists.running.length, ask: false }} onClick={() => selectTab("running")} />
+          <BarTab tab="queue" label="Queue" icon={Inbox} active={tab === "queue" && !statusView} badge={queueBadge} onClick={() => selectTab("queue")} />
+          <BarTab tab="running" label="Running" icon={Activity} active={onRunning} badge={lists.running.length} onClick={() => selectTab("running")} />
           <BarTab tab="snoozed" label="Snoozed" icon={AlarmClock} active={tab === "snoozed" && !statusView} onClick={() => selectTab("snoozed")} />
           <BarTab tab="done" label="Done" icon={CircleCheck} active={tab === "done" && !statusView} onClick={() => selectTab("done")} />
         </div>

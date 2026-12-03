@@ -1,6 +1,6 @@
 {
   "name": "frizz",
-  "version": "0.13.28",
+  "version": "0.13.29",
   "private": false,
   "description": "A local web UI for running many coding agents at once",
   "keywords": [

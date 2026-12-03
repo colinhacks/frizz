@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ChatMessage } from "../hooks.ts"
-import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, REVERSAL_PX, TAIL_FOLLOW_DOWN_PX, TAIL_FOLLOW_PX, tailFollowBand } from "./virtualTranscript.ts"
+import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, REVERSAL_PX, TAIL_FOLLOW_DOWN_PX, TAIL_FOLLOW_PX, tailFollowBand, tailHold } from "./virtualTranscript.ts"
 
 function message(over: Partial<ChatMessage>): ChatMessage {
   return {
@@ -267,6 +267,36 @@ test("the wobble of a lifting finger is not a scroll up; a nudge is", () => {
   const wobbled = nextReaderScroll({ ...still, previous: { direction: "down", upSince: 0 }, scrollTop: 998 })
   assert.deepEqual(wobbled, { direction: "down", upSince: 2 })
   assert.equal(nextReaderScroll({ ...still, previous: wobbled, previousScrollTop: 998, scrollTop: 996 }).direction, "up")
+})
+
+test("a turn starting under a reader who nudged up holds the box where it was", () => {
+  // The rest card (136px) gives way to the Thinking row (34px) under a reader 11px up: the rows now add up
+  // to 102px less, past the bottom of their view, so the box stays at the height it had.
+  const at = { hold: 0, boxHeight: 2000, readerBottom: 1989, estimated: false, canStart: true }
+  assert.equal(tailHold({ ...at, natural: 1898 }), 2000)
+  // A shrink that stays below their view pulls nobody: no hold.
+  assert.equal(tailHold({ ...at, natural: 1990 }), 0)
+  // Nor while nothing may start one: a reader following, mid-gesture or being put somewhere, or no turn running.
+  assert.equal(tailHold({ ...at, natural: 1898, canStart: false }), 0)
+  // Nor before the first reconciliation has seen where the reader is.
+  assert.equal(tailHold({ ...at, natural: 1898, readerBottom: -1 }), 0)
+})
+
+test("a hold lets go once the rows reach past the reader's view, and not before", () => {
+  // A reader one wheel notch (40px) up, held at the box's old height.
+  const held = { hold: 2000, boxHeight: 2000, readerBottom: 1960, estimated: false, canStart: false }
+  // Still short of their view, or reaching into the band just under it: held.
+  assert.equal(tailHold({ ...held, natural: 1898 }), 2000)
+  assert.equal(tailHold({ ...held, natural: 1960 + TAIL_FOLLOW_DOWN_PX }), 2000)
+  // A reply that carries the rows past the band under their view lets go, and the box shrinking to the rows
+  // leaves them that far from the bottom: detached, as they were.
+  assert.equal(tailHold({ ...held, natural: 1960 + TAIL_FOLLOW_DOWN_PX + 1 }), 0)
+  // As does the reader scrolling up out of the empty space.
+  assert.equal(tailHold({ ...held, natural: 1898, readerBottom: 1850 }), 0)
+  // And rows that reach the hold's own height.
+  assert.equal(tailHold({ ...held, natural: 2000, readerBottom: 1990 }), 0)
+  // But never on a reply still at its estimated height, which can be far taller than it draws.
+  assert.equal(tailHold({ ...held, natural: 2060, estimated: true }), 2000)
 })
 
 test("earlier-page loading fires once at the top until the reader leaves or explicitly rearms", () => {

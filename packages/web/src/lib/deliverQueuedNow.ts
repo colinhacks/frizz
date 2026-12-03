@@ -1,9 +1,10 @@
 import { backendFollowUps } from "@frizz/shared"
-import { useCallback, useSyncExternalStore } from "react"
+import { useSyncExternalStore } from "react"
 import { subscribe } from "valtio"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
 import type { QueuedRun } from "./restReply.ts"
+import { createListeners } from "./listeners.ts"
 
 // PUSH IT THROUGH NOW.
 //
@@ -70,20 +71,17 @@ export function useDeliverQueuedNowSupported(slug: string | null): boolean {
 // can be drawn by two surfaces at once (its queue card and its drawer), so the spinner and the guard
 // against a second press both read this one set.
 const inFlight = new Set<string>()
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 function setInFlight(slug: string, on: boolean): void {
   if (on === inFlight.has(slug)) return
   if (on) inFlight.add(slug)
   else inFlight.delete(slug)
-  for (const notify of listeners) notify()
+  listeners.notify()
 }
 
 export function useSendNowPending(slug: string | null): boolean {
   return useSyncExternalStore(
-    useCallback((onChange: () => void) => {
-      listeners.add(onChange)
-      return () => listeners.delete(onChange)
-    }, []),
+    listeners.subscribe,
     () => (slug ? inFlight.has(slug) : false),
     () => false,
   )

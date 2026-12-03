@@ -5,14 +5,14 @@ import { showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBackgroundShellOutput, useMonitorOutput } from "../hooks.ts"
 import { monitorEventsText } from "../lib/monitorEventsText.ts"
-import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { elapsedSince, formatAgo } from "../lib/durationLabels.ts"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { BLOCK_RADIUS } from "./TranscriptCard.tsx"
 import { CodeBody } from "./CodeBody.tsx"
 import { DrawerStopCheck } from "./DrawerStopCheck.tsx"
-import { DrawerCopyButton, DrawerField } from "./ui/DrawerField.tsx"
+import { DrawerField } from "./ui/DrawerField.tsx"
+import { InsetCopyBlock } from "./ui/InsetCopyBlock.tsx"
 import { LiveDot } from "./LiveDot.tsx"
 
 // Shared by the command block and its no-command fallback so the two cannot drift apart.
@@ -305,16 +305,6 @@ function OutputSheet({
     if (distance < 160) element.scrollTop = element.scrollHeight
   }, [output])
 
-  async function copyCommand() {
-    if (!command) return
-    try {
-      await copyTextToClipboard(command)
-      showToast("Command copied")
-    } catch {
-      showToast("Could not copy command")
-    }
-  }
-
   return (
     <Sheet id={id} depth={depth} widthDepth={widthDepth}>
       {(close) => (
@@ -327,7 +317,7 @@ function OutputSheet({
             // for an operation frizz can really end. `-mr-1` puts its ink 21px from the edge, where the
             // thread header's sits — this header's `px-4` is 4px wider than that one's `px-3`.
             actions={stop
-              ? <span className="-mr-1 flex shrink-0 phone:mr-0"><DrawerStopCheck {...attr("stop")} {...(kind === "background-shell" ? { "data-stop-background-shell": "" } : {})} label={stop.label} stopping={stop.stopping} onStop={stop.onStop} /></span>
+              ? <span className="-mr-1 flex shrink-0"><DrawerStopCheck {...attr("stop")} {...(kind === "background-shell" ? { "data-stop-background-shell": "" } : {})} label={stop.label} stopping={stop.stopping} onStop={stop.onStop} /></span>
               : undefined}
             onClose={close}
           />
@@ -347,20 +337,17 @@ function OutputSheet({
                     <p {...attr("description")} className="text-[14px] leading-relaxed text-fg">{description}</p>
                   </DrawerField>
                 )}
-                <DrawerField
-                  label="Command"
-                  aside={command && (
-                    <DrawerCopyButton onClick={copyCommand} />
-                  )}
-                >
+                <DrawerField label="Command">
                   {/* Highlighted only when there IS a command: the fallbacks below are prose, and
                       painting "Command unavailable for this background operation." in shell grammar
                       would colour a sentence as though it were a script. */}
-                  {command ? (
-                    <CodeBody {...attr("command")} text={command} language="bash" className={commandBlockClass} />
-                  ) : (
-                    <pre {...attr("command")} className={commandBlockClass}>{loading ? "Loading…" : noCommandText}</pre>
-                  )}
+                  <InsetCopyBlock text={command || null} label="Copy command">
+                    {command ? (
+                      <CodeBody {...attr("command")} text={command} language="bash" className={commandBlockClass} />
+                    ) : (
+                      <pre {...attr("command")} className={commandBlockClass}>{loading ? "Loading…" : noCommandText}</pre>
+                    )}
+                  </InsetCopyBlock>
                   {/* Helper text under the value, as a form's: "this" is the command just above it. A line
                       of its own between two fields read as a field with no label. */}
                   {intro && <p {...attr("intro")} className="mt-2 text-[12.5px] leading-relaxed text-muted-60">{intro}</p>}

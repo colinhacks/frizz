@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { createListeners } from "./listeners.ts"
 
 // WHERE A NEW THREAD STARTED ON THE CONSOLE RUNS. The Console names no project of its own, so every
 // surface there that starts a thread — the sidebar's prompt box, ⌘K's "New thread" dialog, the phone's
@@ -18,7 +19,7 @@ function read(): string | null {
 }
 
 let picked: string | null | undefined
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 
 function current(): string | null {
   // Read lazily, so importing this module touches no storage (unit tests have none).
@@ -34,13 +35,10 @@ export function pickConsoleDispatchProject(slug: string): void {
   } catch {
     // Not remembered, but it holds for this page.
   }
-  listeners.forEach((listener) => listener())
+  listeners.notify()
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
+const subscribe = listeners.subscribe
 
 /** The remembered choice, which may name a project that is no longer open — see `consoleDispatchProject`. */
 export function useConsoleDispatchPick(): string | null {

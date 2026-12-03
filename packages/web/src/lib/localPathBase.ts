@@ -1,3 +1,4 @@
+import { createListeners } from "./listeners.ts"
 // Where a relative path written in prose points. Agents name files the way they typed them into a
 // shell — `packages/web/src/App.tsx`, `.frizz/threads/<id>/HANDOFF.md`, `~/.claude/CLAUDE.md` — and the
 // server has always resolved those against the project directory for a path in INLINE CODE
@@ -26,7 +27,7 @@ export interface LocalPathBase {
 const EMPTY: LocalPathBase = { dir: "", home: "" }
 
 let base: LocalPathBase = EMPTY
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 
 /** Point relative-path resolution at this page's project. Called from the board's own door (store.ts). */
 export function setLocalPathBase(dir: string | null | undefined, home?: string | null): void {
@@ -35,7 +36,7 @@ export function setLocalPathBase(dir: string | null | undefined, home?: string |
   // A STABLE IDENTITY when nothing changed is the whole reason for the guard above: useSyncExternalStore
   // compares snapshots by reference and re-renders forever on a fresh object per read.
   base = next.dir || next.home ? next : EMPTY
-  for (const listener of listeners) listener()
+  listeners.notify()
 }
 
 /** The base relative paths resolve against — the `getSnapshot` half of the subscription. */
@@ -44,8 +45,7 @@ export function localPathBase(): LocalPathBase {
 }
 
 export function subscribeLocalPathBase(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+  return listeners.subscribe(listener)
 }
 
 // THE CONSOLE'S BASES. The Console shows every project on one page, so "this page's project" names
@@ -71,7 +71,7 @@ export function setProjectPathBases(dirs: Iterable<readonly [string, string]>, h
   projectDirs = next
   projectHome = nextHome
   projectBases = new Map()
-  for (const listener of listeners) listener()
+  listeners.notify()
 }
 
 /** A project's directory as the Console knows it, or "" when it is not one of the Console's projects. */

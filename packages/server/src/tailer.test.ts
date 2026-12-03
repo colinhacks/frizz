@@ -2,7 +2,8 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { mkdtempSync, writeFileSync, appendFileSync, utimesSync, readFileSync, rmSync, openSync, closeSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
+import { promisify } from "node:util"
 import { randomUUID } from "node:crypto"
 import { basename, dirname, join } from "node:path"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
@@ -12,6 +13,7 @@ import { AwaitingHint, QUESTION_FENCE_RETIRED_AT, shellDoneMessage, wakeDelivery
 import { permMarkerPath, type Project } from "./project.ts"
 import { degradeIfAwaitingAnswer, deriveNeedsYou } from "./board.ts"
 import { frizzHookFailure, hookFailureLine, FRIZZ_HOOK_FILES, HOOK_FAILURE_REPORT_EVERY_MS, type HookFailure, parseLine, applyRecord, applyEvent, computeTurn, newTailState, createTailer, shellProbeTtlMs, defaultBrokerDaemonAlive, hasQuestionBlock, isClaudeAuthErrorText, isRealUserMessage, parseSignalFence, FENCE_BODY_MAX, markerDecision, pendingCallDeadline, unwrapShellCommand, FOREIGN_FRESH_MS, parseWindowsShellHolderReport, probeShellsAlive, probeShellVerdicts, findShellProcesses, shellForkWindow, shellForkWindowClosesAt, windowsShellHolderCommand, type ShellLaunch, type ShellVerdict } from "./tailer.ts"
+import { createShellProbeScheduler } from "./shell-probe-scheduler.ts"
 import { claudeBrokerRecordPath } from "./backend/claude-broker-host.ts"
 import { buildClaudePermissionInteraction } from "./backend/claude-permission-interactions.ts"
 import type { AgentBackend, NormalizedEvent } from "./backend/types.ts"
@@ -5816,6 +5818,97 @@ test("tailer: an exec'd background shell with redirected output reads running wh
   } finally {
     cli.close()
   }
+})
+
+// THE NARROW LSOF, AGAINST REAL PROCESSES (2026-12-02). Machine-wide, `lsof` cost 0.52 kernel-seconds a
+// run on the maintainer's Mac; asked only of the processes that could hold the file (`-a -p`: the session's
+// CLI, earlier pins, and their descendants) it cost 0.03. The narrow question can only MISS a holder,
+// never invent one, so this pins both halves: a shell under its live CLI is found by the narrow run
+// alone, and a shell whose CLI has exited, reparented away from it, is still found — by its pin when one
+// is known, and by the full walk when none is, which is also the only thing that can demote a shell.
+test("tailer: the probe asks a shell's own process tree first, and still finds a shell whose Claude CLI has exited", { skip: process.platform === "win32" ? "lsof and ps are POSIX" : false }, async () => {
+  const dir = tmp("frizz-shell-narrow-")
+  const sid = randomUUID()
+  const cli = await fakeClaudeCli(sid)
+  const run = promisify(execFile)
+  const lsofCalls: string[][] = []
+  const exec = (async (file: string, args: string[], opts: object) => {
+    if (file === "lsof") lsofCalls.push(args)
+    return run(file, args, opts)
+  }) as never
+  const kinds = () => lsofCalls.splice(0).map((args) => (args.includes("-p") ? "narrow" : "full"))
+  const parentOf = async (pid: number) => Number((await run("ps", ["-o", "ppid=", "-p", String(pid)])).stdout.trim())
+  try {
+    const shell = await cli.launch(join(dir, "watch.output"), "exec sleep 60")
+    assert.deepEqual((await probeShellVerdicts([shell.launch], { exec })).get(shell.launch.outputFile), { alive: true, pids: [shell.pid] })
+    assert.deepEqual(kinds(), ["narrow"], "under its live CLI, the narrow run alone answers")
+
+    // The CLI dies; the shell, detached into its own group, lives on under launchd (or init).
+    const cliPid = await parentOf(shell.pid)
+    process.kill(cliPid, "SIGKILL")
+    await until(() => isGone(cliPid))
+    for (const deadline = Date.now() + 5000; (await parentOf(shell.pid)) === cliPid; ) {
+      if (Date.now() > deadline) throw new Error("the shell was never reparented")
+      await new Promise((r) => setTimeout(r, 50))
+    }
+
+    // No pin (a restarted server knows none): nothing names the session any more, so the full walk finds it.
+    assert.deepEqual((await probeShellVerdicts([shell.launch], { exec })).get(shell.launch.outputFile), { alive: true, pids: [shell.pid] }, "an orphaned shell still holding its file is alive")
+    assert.deepEqual(kinds(), ["full"])
+    // With the pin an earlier verdict left, the narrow run finds it on its own.
+    const pinned = { ...shell.launch, knownPids: [shell.pid] }
+    assert.deepEqual((await probeShellVerdicts([pinned], { exec })).get(shell.launch.outputFile), { alive: true, pids: [shell.pid] })
+    assert.deepEqual(kinds(), ["narrow"], "the pin carries the orphan, so the machine is not walked")
+
+    // Negative control: the shell itself dies. The narrow run sees nobody, and only the full walk demotes.
+    process.kill(shell.pid, "SIGKILL")
+    await until(() => isGone(shell.pid))
+    assert.equal((await probeShellVerdicts([pinned], { exec })).get(shell.launch.outputFile), false, "dead once nobody anywhere holds it")
+    assert.deepEqual(kinds(), ["full"], "the pin is gone from the table, so the dead verdict comes from the full walk alone")
+  } finally {
+    cli.close()
+  }
+})
+
+// TWO TAILERS, ONE PROBE. Every project's tailer hands its due shells to the server's one scheduler, so
+// shells of different projects falling due inside one window are asked about in a single run.
+test("tailer: tailers that share a scheduler are probed together, at most once per window", async () => {
+  const runs: string[][] = []
+  const shellProbes = createShellProbeScheduler<ShellLaunch, ShellVerdict>({
+    probe: async (shells) => {
+      runs.push(shells.map((s) => s.outputFile))
+      return new Map(shells.map((s) => [s.outputFile, true]))
+    },
+    minIntervalMs: 300,
+  })
+  const open = (taskId: string) => {
+    const h = harness()
+    h.storage.upsertSession(row())
+    const output = `/tmp/tasks/${taskId}.output`
+    fixture(h.logDir, "sid", [
+      IN_FLIGHT,
+      JSON.stringify(bashBg("toolu_sh", "Watching", "until false; do sleep 5; done")),
+      JSON.stringify(resultText("toolu_sh", `Command running in background with ID: ${taskId}. Output is being written to: ${output}.`)),
+    ])
+    const t = makeTailer(h, { shellProbes })
+    h.clock.ms = Date.parse("2026-07-01T00:00:01.000Z") + 2 * 60_000
+    t.tick()
+    return { h, read: () => t.get("t")?.bgShells[0]?.state, output }
+  }
+  const settle = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const a = open("bA")
+  const b = open("bB")
+  await settle(20)
+  assert.deepEqual(runs, [[a.output, b.output]], "two projects' first passes (each tick assembles), one run")
+  // Each falls due again at its own moment, both inside one window.
+  a.h.clock.ms += 30_000
+  assert.equal(a.read(), "running")
+  await settle(20)
+  assert.equal(runs.length, 1, "A waits for the window")
+  b.h.clock.ms += 31_000
+  assert.equal(b.read(), "running")
+  await settle(400)
+  assert.deepEqual(runs, [[a.output, b.output], [a.output, b.output]], "both projects' shells, due at different moments, rode one run")
 })
 
 // THE PIN, AGAINST A REAL PROCESS. A real holder of a real output file: the real probe must name its pid,

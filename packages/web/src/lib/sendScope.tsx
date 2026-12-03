@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useState, useSyncExternalStore } from "react"
+import { createListeners } from "./listeners.ts"
 
 // ONE SEND PER SURFACE (maintainer 2026-10-11: "drop the send answers button and instead have it such
 // that you send in your answers using the … button in the bottom right of the prompt box. It's very
@@ -34,13 +35,13 @@ export interface FencedTake {
  *  card can also ASK whether there is one (it decides whether the card still draws its own button). */
 export class ComposerSendHandle {
   private send: (() => void) | null = null
-  private listeners = new Set<() => void>()
+  private listeners = createListeners()
   /** Called by the prompt box on mount with its send, and with null on unmount. */
   set(send: (() => void) | null): void {
     if (this.send === send) return
     const had = this.send !== null
     this.send = send
-    if (had !== (send !== null)) for (const listener of this.listeners) listener()
+    if (had !== (send !== null)) this.listeners.notify()
   }
   /** Send through the prompt box. False when there is none — the caller sends its own way. */
   run(): boolean {
@@ -49,10 +50,7 @@ export class ComposerSendHandle {
     return true
   }
   present = (): boolean => this.send !== null
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
+  subscribe = (listener: () => void): (() => void) => this.listeners.subscribe(listener)
 }
 
 export interface SendScope {

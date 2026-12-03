@@ -4,6 +4,7 @@ import { isTaskOutputPath } from "./background-shell-output.ts"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { closeHumanSteps, foldHumanSteps, type HumanStep } from "./human-todos.ts"
 import { execFileOffThread } from "./off-thread-exec.ts"
+import { createShellProbeScheduler, type ShellProbeScheduler } from "./shell-probe-scheduler.ts"
 import { createHash } from "node:crypto"
 import { promisify } from "node:util"
 import { basename, join, win32 } from "node:path"
@@ -356,6 +357,10 @@ const SHELL_PROBE_GRACE_MS = 60_000 // a just-launched shell is alive by constru
 // as before. One that has run for an hour is asked about every six minutes, and a day-long watcher
 // every ten.
 //
+// The TTL sets how often each shell is asked, not how often lsof runs: on 2026-12-02 the same Mac ran
+// 12 in 15 seconds, one shell each, because every live shell's TTL ran out at its own moment. What bounds
+// the run rate now is the server-wide window in shell-probe-scheduler.ts.
+//
 // THE LONG TTL DOES NOT MEAN A LONG WAIT FOR A DEATH, because a live verdict is PINNED TO ITS PIDS
 // (2026-10-11). lsof's `-F pn` names the process holding each file, and the process-table instrument
 // names the one it found, so a live verdict records who gave it. Between full probes those pids are
@@ -382,6 +387,13 @@ const execFileAsync = promisify(execFile)
 // overloads of a promisified `execFile`, which this answers the utf8 one of.
 const shellProbeExec = execFileOffThread as unknown as typeof execFileAsync
 
+// The one probe scheduler every tailer in this server shares (shell-probe-scheduler.ts): however many
+// projects and threads have shells due, they are asked about together, at most once per window.
+let serverShellProbes: ShellProbeScheduler<ShellLaunch, ShellVerdict> | undefined
+function sharedShellProbes(): ShellProbeScheduler<ShellLaunch, ShellVerdict> {
+  return (serverShellProbes ??= createShellProbeScheduler<ShellLaunch, ShellVerdict>({ probe: (shells) => probeShellVerdicts(shells) }))
+}
+
 // ASKED OFF THE EVENT LOOP, AND ASKED ONCE FOR EVERY SHELL AT ONCE. `lsof <path>` has to walk every
 // process's open-file table on the machine to answer, so it costs the same whether you ask about one
 // path or twenty — measured on this machine 2026-09-04: 292-395 ms for a single path, 1102 ms for three
@@ -393,6 +405,12 @@ const shellProbeExec = execFileOffThread as unknown as typeof execFileAsync
 // therefore lands on the NEXT tick rather than this one — at most a second later, and the surrounding
 // contract was already built for exactly that: an unknown answer leaves the shell running, so a
 // not-yet-probed shell is treated the same as an unprobeable one.
+//
+// "Batched" meant per tailer and per tick until 2026-12-02, and shells fall due on their own schedules,
+// so nearly every batch was one file: one machine-wide `lsof` per live shell per TTL, across every
+// project. The batch is now the whole server's, at most once per window (shell-probe-scheduler.ts), and
+// each run asks the likely holders before it walks the machine (probeShellVerdicts). A verdict can
+// therefore land up to a window later than the next tick.
 /** What the probe knows about one background shell. A bare output path (no launch facts) is asked only
  *  the holder question, which is all the probe could ask before 2026-10-05. */
 export interface ShellLaunch {
@@ -406,6 +424,9 @@ export interface ShellLaunch {
    *  cache written before this field, or a file learned from the SDK's task stream) ⇒ the window stays
    *  open to the probe's own clock, which can only keep a shell alive, never kill one. */
   ackedAtMs?: number
+  /** The pids the last live verdict on this shell was pinned to. The probe asks them (and their
+   *  descendants) first, which finds a shell whose CLI has exited without the machine-wide walk. */
+  knownPids?: readonly number[]
 }
 
 /** One shell's verdict. `true`/`false`/`undefined` are alive/gone/cannot-tell; the object form is a live
@@ -478,55 +499,137 @@ export async function probeShellVerdicts(
     }
   }
   if (live.length === 0) return verdicts
-  let stdout = ""
-  try {
-    // `-F pn` is lsof's machine-readable form: one `p<pid>` line per holder, then an `n<path>` line per
-    // fd it holds. A path that appears is held by somebody; a path absent from the output is held by
-    // nobody. That per-path attribution is why this is `-F pn` and not `-t`, which prints bare pids and
-    // could not say WHICH of a batch of paths they belong to.
-    stdout = (await exec("lsof", ["-F", "pn", "--", ...live.map((f) => f.real)], { encoding: "utf8", timeout: 8000 })).stdout
-  } catch (err) {
-    // `code` is the EXIT STATUS when lsof actually ran, and a string errno when it could not be
-    // spawned. Telling those apart is the whole correctness of this catch, and getting it wrong is
-    // silent: an empty stdout means "nobody holds any of these" when lsof ran, and "no idea" when it
-    // did not — read as the latter, every dead shell stays "running" forever.
-    const e = err as NodeJS.ErrnoException & { stdout?: string; code?: string | number; killed?: boolean }
-    const ran = typeof e.code === "number" && !e.killed
-    if (!ran) {
-      // No lsof on this platform, or it was killed on the timeout — undefined, not dead, for the batch.
-      for (const f of live) verdicts.set(f.requested, undefined)
-      return verdicts
+  const launchOf = new Map(launches.map((l) => [l.outputFile, l]))
+  const nowMs = opts.nowMs ?? Date.now()
+  // The second instrument, for files nobody holds: the process table (findShellProcesses). Asked only of
+  // the unheld, so the common case (every shell held) never pays for it. Returns the files it did NOT
+  // find a process for, each set to the holder verdict, false.
+  const askTable = async (unheld: typeof live): Promise<typeof live> => {
+    for (const f of unheld) verdicts.set(f.requested, false)
+    const asked = unheld.flatMap((f) => {
+      const l = launchOf.get(f.requested)
+      return l?.sessionId && l.launchedAtMs !== undefined ? [l] : []
+    })
+    if (asked.length === 0) return unheld
+    const running = await findShellProcessPids(asked, { exec, nowMs, env: opts.env })
+    for (const [file, pids] of running) if (pids !== undefined) verdicts.set(file, pids.length > 0 ? liveVerdict(pids) : false)
+    return unheld.filter((f) => verdicts.get(f.requested) === false)
+  }
+
+  // ASKED OF THE LIKELY HOLDERS FIRST (2026-12-02). Machine-wide, `lsof` reads every process's open
+  // files: 0.52 kernel-seconds per run on the maintainer's Mac at ~1,240 processes. Restricted with `-a -p`
+  // to the processes that could be the shell, it read the same answer in 0.03. Those are the Claude CLIs
+  // that name these shells' sessions in their argv (every shell is forked as one's child), the pids an
+  // earlier verdict was pinned to, and everything descended from either. A file one of them holds is
+  // held, exactly as before — a narrower question cannot invent a holder.
+  //
+  // What it can do is MISS one: a shell whose CLI has exited is reparented to launchd and is no longer
+  // anybody's descendant, and a server restart forgets the pins that would have found it. So "not held"
+  // from the narrow run is never a verdict. Those files go to the process table, and whatever neither
+  // finds is asked machine-wide, as every file was before. A shell is therefore only ever demoted on the
+  // same full answer as before, and the full walk runs for a shell that has died (once — dead is
+  // terminal) or one the narrow set cannot see, not on every probe of every live one.
+  let pending = live
+  const candidates = await shellHolderCandidates(launches, { exec, env: opts.env })
+  if (candidates && candidates.length > 0) {
+    const narrow = await askHolders(pending, candidates)
+    if (narrow) {
+      for (const f of pending) {
+        const pids = narrow.get(f.real)
+        if (pids) verdicts.set(f.requested, liveVerdict(pids))
+      }
+      pending = await askTable(pending.filter((f) => !narrow.has(f.real)))
     }
-    // A BATCH EXITS NON-ZERO AS SOON AS *ANY* PATH IS UNHELD, which is the commonest outcome there is
-    // and not an error at all. The answer is in stdout, and an EMPTY stdout is itself the answer when
-    // lsof ran: nobody holds any of them.
-    stdout = e.stdout ?? ""
   }
-  // Each `n<path>` line belongs to the `p<pid>` line above it, so the walk keeps the current pid and files
-  // it under every path that pid holds: the holders ARE the shell, and their pids are what the tailer
-  // asks between probes (see shellIsGone).
-  const holders = new Map<string, number[]>()
-  let pid: number | undefined
-  for (const line of stdout.split("\n")) {
-    if (line.startsWith("p")) pid = Number(line.slice(1))
-    else if (line.startsWith("n")) {
-      const path = line.slice(1)
-      const pids = holders.get(path) ?? []
-      if (pid !== undefined) pids.push(pid)
-      holders.set(path, pids)
-    }
+  if (pending.length === 0) return verdicts
+  const tableAsked = pending !== live
+  const full = await askHolders(pending)
+  if (!full) {
+    // No lsof on this platform, or it was killed on the timeout — undefined, not dead, for the batch.
+    for (const f of pending) verdicts.set(f.requested, undefined)
+    return verdicts
   }
-  for (const f of live) {
-    const pids = holders.get(f.real)
-    verdicts.set(f.requested, pids ? liveVerdict(pids) : false)
+  for (const f of pending) {
+    const pids = full.get(f.real)
+    if (pids) verdicts.set(f.requested, liveVerdict(pids))
   }
-  // The second instrument, for the unheld only — a held file already proved its shell alive, and the
-  // common case (every shell held) never pays for a process listing.
-  const unheld = launches.filter((l) => verdicts.get(l.outputFile) === false && l.sessionId && l.launchedAtMs !== undefined)
-  if (unheld.length === 0) return verdicts
-  const running = await findShellProcessPids(unheld, { exec, nowMs: opts.nowMs ?? Date.now(), env: opts.env })
-  for (const [file, pids] of running) if (pids !== undefined) verdicts.set(file, pids.length > 0 ? liveVerdict(pids) : false)
+  const unheld = pending.filter((f) => !full.has(f.real))
+  if (tableAsked) for (const f of unheld) verdicts.set(f.requested, false)
+  else await askTable(unheld)
   return verdicts
+
+  // Who holds which of these files: per real path, the holder pids, absent = nobody. Undefined when lsof
+  // could not answer at all.
+  async function askHolders(files: typeof live, pids?: readonly number[]): Promise<Map<string, number[]> | undefined> {
+    let stdout = ""
+    try {
+      // `-F pn` is lsof's machine-readable form: one `p<pid>` line per holder, then an `n<path>` line per
+      // fd it holds. A path that appears is held by somebody; a path absent from the output is held by
+      // nobody. That per-path attribution is why this is `-F pn` and not `-t`, which prints bare pids and
+      // could not say WHICH of a batch of paths they belong to. `-a -p` ANDs the pid list with the paths.
+      const select = pids ? ["-a", "-p", pids.join(",")] : []
+      stdout = (await exec("lsof", [...select, "-F", "pn", "--", ...files.map((f) => f.real)], { encoding: "utf8", timeout: 8000 })).stdout
+    } catch (err) {
+      // `code` is the EXIT STATUS when lsof actually ran, and a string errno when it could not be
+      // spawned. Telling those apart is the whole correctness of this catch, and getting it wrong is
+      // silent: an empty stdout means "nobody holds any of these" when lsof ran, and "no idea" when it
+      // did not — read as the latter, every dead shell stays "running" forever.
+      const e = err as NodeJS.ErrnoException & { stdout?: string; code?: string | number; killed?: boolean }
+      const ran = typeof e.code === "number" && !e.killed
+      if (!ran) return undefined
+      // A BATCH EXITS NON-ZERO AS SOON AS *ANY* PATH IS UNHELD (or any `-p` pid has gone), which is the
+      // commonest outcome there is and not an error at all. The answer is in stdout, and an EMPTY stdout
+      // is itself the answer when lsof ran: nobody holds any of them.
+      stdout = e.stdout ?? ""
+    }
+    // Each `n<path>` line belongs to the `p<pid>` line above it, so the walk keeps the current pid and
+    // files it under every path that pid holds: the holders ARE the shell, and their pids are what the
+    // tailer asks between probes (see shellIsGone).
+    const holders = new Map<string, number[]>()
+    let pid: number | undefined
+    for (const line of stdout.split("\n")) {
+      if (line.startsWith("p")) pid = Number(line.slice(1))
+      else if (line.startsWith("n")) {
+        const path = line.slice(1)
+        const held = holders.get(path) ?? []
+        if (pid !== undefined) held.push(pid)
+        holders.set(path, held)
+      }
+    }
+    return holders
+  }
+}
+
+/** The processes worth asking `lsof` about first: every process whose argv names one of these shells'
+ *  sessions, every pid an earlier verdict on them was pinned to, and all of their descendants. Undefined
+ *  when there is nothing to start from or `ps` cannot answer, which sends every file to the full walk. */
+export async function shellHolderCandidates(
+  launches: readonly ShellLaunch[],
+  opts: { exec?: typeof execFileAsync; env?: NodeJS.ProcessEnv } = {},
+): Promise<number[] | undefined> {
+  const sessions = [...new Set(launches.flatMap((l) => (l.sessionId ? [l.sessionId] : [])))]
+  const pinned = new Set(launches.flatMap((l) => l.knownPids ?? []))
+  if (sessions.length === 0 && pinned.size === 0) return undefined
+  let table: string
+  try {
+    const env = { ...(opts.env ?? process.env), LC_ALL: "C" }
+    table = (await (opts.exec ?? shellProbeExec)("ps", ["-ax", "-ww", "-o", "pid=,ppid=,command="], { encoding: "utf8", timeout: 8000, maxBuffer: 16 * 1024 * 1024, env })).stdout
+  } catch {
+    return undefined
+  }
+  const children = new Map<number, number[]>()
+  const found = new Set<number>()
+  for (const line of table.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s?(.*)$/.exec(line)
+    if (!m) continue
+    const pid = Number(m[1])
+    const ppid = Number(m[2])
+    if (pid === process.pid) continue // Frizz holding a file for the drawer proves nothing (liveVerdict)
+    children.set(ppid, [...(children.get(ppid) ?? []), pid])
+    if (pinned.has(pid) || sessions.some((id) => m[3]!.includes(id))) found.add(pid)
+  }
+  for (const pid of found) for (const child of children.get(pid) ?? []) found.add(child)
+  return [...found]
 }
 
 // IS ANY PROCESS STILL RUNNING THAT COULD BE THIS SHELL? The second half of the probe above, for a shell
@@ -3788,6 +3891,11 @@ export interface TailerDeps {
    *  place a mistake about WHEN to ask can live. Defaults to probeShellVerdicts; a map value may be a
    *  bare boolean/undefined (a verdict with no pids) or `{ alive: true, pids }` (one pinned to them). */
   probeShells?: (shells: readonly ShellLaunch[]) => Promise<Map<string, ShellVerdict>>
+  /** Who runs the batched probe, and when. Defaults to ONE scheduler for the whole server, so every
+   *  tailer's due shells share one run at most every SHELL_PROBE_WINDOW_MS (shell-probe-scheduler.ts).
+   *  A tailer given its own `probeShells` gets a private scheduler with no window, which is what every
+   *  test that scripts the probe relies on. */
+  shellProbes?: ShellProbeScheduler<ShellLaunch, ShellVerdict>
   /** Is this pid still a process? Asked of the pids a live shell verdict named, between full probes (see
    *  shellIsGone). Defaults to `process.kill(pid, 0)`, EPERM counting as alive. Injectable for tests. */
   pidAlive?: (pid: number) => boolean
@@ -5024,78 +5132,69 @@ export function createTailer(deps: TailerDeps): Tailer {
   // whether they still exist (see shellIsGone). An entry without them is a verdict with nothing to pin it
   // to — win32, an unknown, an injected `shellAlive` — and stands for its whole TTL, as every verdict did.
   const shellAliveCache = new Map<string, { at: number; alive: boolean | undefined; pids?: readonly number[]; pidsAskedAt?: number }>()
-  // Paths this tick wanted a verdict for and the cache could not answer. Assembly is synchronous, so
-  // every shellIsGone call of one tick has landed here by the time the flush below runs — which is what
-  // makes ONE lsof per tick enough for all of them, rather than one per shell.
+  // Paths assembly wanted a verdict for and the cache could not answer. Assembly is synchronous, so every
+  // shellIsGone call of one pass has landed here before the scheduler can take them — and the scheduler
+  // takes every tailer's queue into the same run, so ONE lsof answers every project's due shells at once
+  // rather than one per tailer per tick (shell-probe-scheduler.ts has what that cost).
   const shellProbeWanted = new Map<string, ShellLaunch>()
-  let shellProbeInFlight = false
-  let shellProbeArmed: ReturnType<typeof setTimeout> | undefined
-  /** Arm the flush from whatever filled the queue. `shellIsGone` is reached through board ASSEMBLY, not
-   *  through the tick, so hanging the flush off the tick would leave a queue that assembly filled and
-   *  nothing drained until the tick after next. A zero timer is enough: assembly is synchronous, so one
-   *  pass has queued every path it wants before this can fire. Unref'd so it never holds a test open. */
-  function armShellProbeFlush(): void {
-    if (shellProbeArmed) return
-    shellProbeArmed = setTimeout(() => {
-      shellProbeArmed = undefined
-      flushShellProbes()
-    }, 0)
-    shellProbeArmed.unref?.()
-  }
-  function flushShellProbes(): void {
-    if (shellProbeInFlight || shellProbeWanted.size === 0) return
-    const batch = [...shellProbeWanted.values()]
-    shellProbeWanted.clear()
-    shellProbeInFlight = true
-    void (deps.probeShells ?? probeShellVerdicts)(batch)
-      // A probe that THREW answered for nobody: every path it was asked about is an unknown.
-      .catch(() => new Map<string, ShellVerdict>())
-      .then((verdicts) => {
-        // EVERY path that was asked about is recorded, the unknowns included (see shellAliveCache), and
-        // the walk is over the BATCH rather than the verdicts so that a path the probe never mentioned
-        // is remembered as an unknown too, instead of being asked about again on the next pass.
-        const at = now()
-        let demoted = false
-        for (const { outputFile } of batch) {
-          const verdict = verdicts.get(outputFile)
-          // An injected probe can hand back anything, so the pids are vetted here as well as in the real
-          // one: `kill(0, 0)` asks about this process's whole GROUP and a negative pid about another
-          // group, and either would pin a verdict to processes that have nothing to do with the shell.
-          const pids = typeof verdict === "object" && verdict ? verdict.pids.filter((pid) => Number.isInteger(pid) && pid > 0) : []
-          const alive = typeof verdict === "object" && verdict ? true : verdict
-          shellAliveCache.set(outputFile, { at, alive, ...(pids.length > 0 ? { pids, pidsAskedAt: at } : {}) })
-          // An assembly that ran while this probe was in flight found nothing cached and queued the
-          // path again. It has just been answered, so it leaves the queue — otherwise a SLOW unknown (an
-          // lsof killed on its 8 s timeout, with eight ticks behind it) is asked again the moment it
-          // lands, and again after that, and the TTL above never gets to apply.
-          shellProbeWanted.delete(outputFile)
-          if (alive === false) demoted = true
+  // `shellIsGone` is reached through board ASSEMBLY, not through the tick, so the request is made from
+  // there; the scheduler runs on a zero timer (or at the end of its window), never inside the pass.
+  const shellProbes = deps.shellProbes ?? (deps.probeShells ? createShellProbeScheduler({ probe: deps.probeShells, minIntervalMs: 0 }) : sharedShellProbes())
+  const unregisterShellProbes = shellProbes.register({
+    take() {
+      const batch = [...shellProbeWanted.values()]
+      shellProbeWanted.clear()
+      return batch
+    },
+    settle(batch, verdicts) {
+      // EVERY path that was asked about is recorded, the unknowns included (see shellAliveCache), and
+      // the walk is over the BATCH rather than the verdicts so that a path the probe never mentioned
+      // is remembered as an unknown too, instead of being asked about again on the next pass. A probe
+      // that THREW answered for nobody, so every path it was asked about is an unknown.
+      const at = now()
+      let demoted = false
+      for (const { outputFile } of batch) {
+        const verdict = verdicts.get(outputFile)
+        // An injected probe can hand back anything, so the pids are vetted here as well as in the real
+        // one: `kill(0, 0)` asks about this process's whole GROUP and a negative pid about another
+        // group, and either would pin a verdict to processes that have nothing to do with the shell.
+        const pids = typeof verdict === "object" && verdict ? verdict.pids.filter((pid) => Number.isInteger(pid) && pid > 0) : []
+        const alive = typeof verdict === "object" && verdict ? true : verdict
+        shellAliveCache.set(outputFile, { at, alive, ...(pids.length > 0 ? { pids, pidsAskedAt: at } : {}) })
+        // An assembly that ran while this probe was in flight found nothing cached and queued the
+        // path again. It has just been answered, so it leaves the queue — otherwise a SLOW unknown (an
+        // lsof killed on its 8 s timeout, with eight ticks behind it) is asked again the moment it
+        // lands, and again after that, and the TTL above never gets to apply.
+        shellProbeWanted.delete(outputFile)
+        if (alive === false) demoted = true
+      }
+      // NUDGE THE BOARD ONLY FOR A VERDICT THAT CHANGES WHAT IT SAYS, and DEAD is the only one that
+      // does: every path in this batch read "running" when it was queued, and alive and unknown both
+      // leave it there. A shell that just died is the case nothing else will notice before the next
+      // tick, so that one is nudged rather than waited for.
+      //
+      // This was `if (verdicts.size > 0)`, which is true of a map holding nothing but unknowns — and
+      // the nudge is `board.refresh()`, which ASSEMBLES SYNCHRONOUSLY, and assembly is what calls
+      // shellIsGone. With nothing recorded for an unknown, that was a closed loop: assemble ⇒ not
+      // cached ⇒ queue + a zero timer ⇒ probe ⇒ unknown ⇒ nudge ⇒ assemble. One whole board assembly
+      // per millisecond (and one failed `lsof` spawn, on a machine that has none) for as long as any
+      // shell past its grace window stayed unanswerable, per project, with no browser attached.
+      // Measured 2026-10-11 on a disposable stack: one rested thread whose shell's output file had
+      // been cleaned out of the temp dir took an idle server from 0.0% to 27% of a core (2.20
+      // CPU-seconds in 8), and a bare tailer made 340 probe-and-assemble passes in 500 ms.
+      // A board that refuses the nudge (it has stopped) is no reason to lose the verdicts.
+      if (demoted) {
+        try {
+          deps.onChange()
+        } catch {
+          // nothing to do
         }
-        // NUDGE THE BOARD ONLY FOR A VERDICT THAT CHANGES WHAT IT SAYS, and DEAD is the only one that
-        // does: every path in this batch read "running" when it was queued, and alive and unknown both
-        // leave it there. A shell that just died is the case nothing else will notice before the next
-        // tick, so that one is nudged rather than waited for.
-        //
-        // This was `if (verdicts.size > 0)`, which is true of a map holding nothing but unknowns — and
-        // the nudge is `board.refresh()`, which ASSEMBLES SYNCHRONOUSLY, and assembly is what calls
-        // shellIsGone. With nothing recorded for an unknown, that was a closed loop: assemble ⇒ not
-        // cached ⇒ queue + a zero timer ⇒ probe ⇒ unknown ⇒ nudge ⇒ assemble. One whole board assembly
-        // per millisecond (and one failed `lsof` spawn, on a machine that has none) for as long as any
-        // shell past its grace window stayed unanswerable, per project, with no browser attached.
-        // Measured 2026-10-11 on a disposable stack: one rested thread whose shell's output file had
-        // been cleaned out of the temp dir took an idle server from 0.0% to 27% of a core (2.20
-        // CPU-seconds in 8), and a bare tailer made 340 probe-and-assemble passes in 500 ms.
-        if (demoted) deps.onChange()
-      })
-      .catch(() => {}) // a board that refuses the nudge (it has stopped) is no reason to lose the verdicts
-      .finally(() => {
-        shellProbeInFlight = false
-        // A path queued while this probe was in flight found the flush busy, and its timer has already
-        // fired and gone. The unconditional nudge used to pick it up by accident (it re-entered assembly,
-        // which re-armed); now that only a death nudges, the queue drains itself.
-        if (shellProbeWanted.size > 0) armShellProbeFlush()
-      })
-  }
+      }
+      // A path queued while this probe was in flight was requested then and the scheduler runs again
+      // for it; this covers one queued by the nudge just above.
+      if (shellProbeWanted.size > 0) shellProbes.request()
+    },
+  })
   /** Have the pids a live verdict was given on all exited? Asked at most every SHELL_PROBE_TTL_MS, and
    *  only of a verdict that named some; one without pids is never stale by this test. */
   function shellPidsGone(entry: { pids?: readonly number[]; pidsAskedAt?: number }): boolean {
@@ -5124,7 +5223,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // What the probe needs to recognise the shell's PROCESS when nobody holds its file — see
     // findShellProcesses. The ack bounds the fork from above; without one the window stays open.
     const acked = e.ackAt ? Date.parse(e.ackAt) : NaN
-    const launch: ShellLaunch = { outputFile: e.outputFile, sessionId, launchedAtMs: started, ...(Number.isFinite(acked) ? { ackedAtMs: acked } : {}) }
+    const launch: ShellLaunch = { outputFile: e.outputFile, sessionId, launchedAtMs: started, ...(Number.isFinite(acked) ? { ackedAtMs: acked } : {}), ...(cached?.pids?.length ? { knownPids: cached.pids } : {}) }
     // An INJECTED probe is answered inline. It is the test seam, and a caller who supplies one is
     // saying the answer is cheap; the batching below exists solely because the real one is not.
     if (deps.shellAlive) {
@@ -5136,7 +5235,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // The real probe costs ~300ms of blocked event loop, so it does NOT happen here. Queue it and
     // report the shell unchanged; the verdict lands in the cache and this reads it next tick.
     shellProbeWanted.set(e.outputFile, launch)
-    armShellProbeFlush()
+    shellProbes.request()
     return false
   }
 
@@ -7223,6 +7322,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     },
     stop() {
       stopped = true
+      unregisterShellProbes()
       if (timer) clearTimeout(timer)
       timer = null
       if (nudgeTimer) clearTimeout(nudgeTimer)

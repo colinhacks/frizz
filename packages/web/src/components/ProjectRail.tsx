@@ -907,7 +907,7 @@ export function ProjectRail() {
           <House size={RAIL_ICON} />
         </Link>
       </Tooltip>
-      <hr className="my-2.5 w-6 shrink-0 border-0 border-t border-border" />
+      <hr className="mt-2.5 w-6 shrink-0 border-0 border-t border-border" />
 
       {/* The scrolling band. `min-h-0` is what lets it actually scroll inside a flex column, and the
           hidden scrollbar keeps a 57px column from spending 8px of itself on a track (the bottom fade
@@ -921,9 +921,10 @@ export function ProjectRail() {
         data-overflowing={overflowing || undefined}
         // `pb-1.5` absorbs the last square's queue badge (5px below its square): without it the badge
         // extends the scroll height, which the bottom fade reads as "there is more" and dims the square.
-        // The band starts 10px under the hairline and clips there, so the strip between the two is the
-        // house's to hit, not a square's (lib/railControls.ts RAIL_HIT_HEAD).
-        className="frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pb-1.5"
+        // The band begins AT the hairline and clips there, so a scrolled square slides under the rule
+        // itself rather than vanishing 10px short of it, into a gap (maintainer 2026-12-03). The 10px
+        // that seats the first square under the rule at rest is the band's own `pt-2.5`, which scrolls.
+        className="frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pt-2.5 pb-1.5"
       >
         {allCounts ? <RailAllProjects projects={projects} counts={allCounts} current={isConsolePath(here.pathname)} /> : null}
         {pinned.map((project, index) => (
@@ -1052,7 +1053,8 @@ function RailFoot() {
   const keys = useShortcutContext()
   if (!showing) return null
   return (
-    // The hairline's `my-2.5` is the head's (under the house), and `gap-2` the band's 8px between squares.
+    // The hairline's 10px each side is the head's (the house's `mt-2.5` over it, the band's `pt-2.5` under
+    // it), and `gap-2` the band's 8px between squares.
     <div data-rail-foot className="flex w-full shrink-0 flex-col items-center">
       <hr className="my-2.5 w-6 shrink-0 border-0 border-t border-border" />
       <div className="flex flex-col items-center gap-2">
