@@ -8,6 +8,7 @@ import {
   isTrustedLocalHttpRequest,
   isTrustedLocalWebSocketRequest,
   machineHostNames,
+  missingOriginAllowed,
   normalizeAllowedHosts,
   normalizeBindHost,
   normalizePublicOrigin,
@@ -127,6 +128,35 @@ test("HTTP requires the present Origin to match Host and narrowly opts missing O
       [name]: name === "forwarded" ? "" : "attacker-controlled",
     }, PORT), false, name)
   }
+})
+
+test("one rule says which requests may omit Origin, at every gate", () => {
+  const tab = { fetchSite: "none", fetchMode: "navigate", fetchDest: "document", vouched: false, rpcCall: false }
+  const none = { fetchSite: undefined, fetchMode: undefined, fetchDest: undefined, vouched: false, rpcCall: false }
+  const cases: Array<[string, Parameters<typeof missingOriginAllowed>[0], boolean]> = [
+    ["the launcher's join probe", { ...none, method: "GET", path: "/_frizz/health" }, true],
+    ["a control call", { ...none, method: "POST", path: "/_frizz/control/stop" }, true],
+    ["the launch route", { ...none, method: "POST", path: "/_frizz/control/launch" }, true],
+    ["the remote-setup route", { ...none, method: "POST", path: "/_frizz/control/remote-setup" }, true],
+    ["a GET of a control route", { ...none, method: "GET", path: "/_frizz/control/stop" }, false],
+    ["no Fetch Metadata at all", { ...none, method: "GET", path: "/_frizz/local-file" }, false],
+    ["the board's own read", { ...none, fetchSite: "same-origin", method: "GET", path: "/_frizz/rpc/board" }, true],
+    ["a vouched RPC read with the board's header", { ...none, fetchSite: "same-origin", vouched: true, rpcCall: true, method: "GET", path: "/_frizz/rpc/board" }, true],
+    ["a vouched RPC read without it", { ...none, fetchSite: "same-origin", vouched: true, method: "GET", path: "/_frizz/rpc/board" }, false],
+    ["a file tab from history", { ...tab, method: "GET", path: "/_frizz/local-file" }, true],
+    ["an image tab from history", { ...tab, method: "GET", path: "/_frizz/local-image" }, true],
+    ["a project's file tab from history", { ...tab, method: "GET", path: "/_frizz/proj/local-file" }, true],
+    ["a HEAD of one", { ...tab, method: "HEAD", path: "/_frizz/local-image" }, true],
+    ["a write", { ...tab, method: "POST", path: "/_frizz/local-file" }, false],
+    ["an RPC", { ...tab, method: "GET", path: "/_frizz/rpc/board" }, false],
+    ["another read-only route", { ...tab, method: "GET", path: "/_frizz/local-visualization" }, false],
+    ["a route that only ends like one", { ...tab, method: "GET", path: "/_frizz/a/b/local-file" }, false],
+    ["a frame's own history step", { ...tab, fetchDest: "iframe", method: "GET", path: "/_frizz/local-image" }, false],
+    ["an <img>", { ...tab, fetchMode: "no-cors", fetchDest: "image", method: "GET", path: "/_frizz/local-image" }, false],
+    ["another site's link", { ...tab, fetchSite: "cross-site", method: "GET", path: "/_frizz/local-file" }, false],
+    ["a sibling site's link", { ...tab, fetchSite: "same-site", method: "GET", path: "/_frizz/local-file" }, false],
+  ]
+  for (const [name, request, allowed] of cases) assert.equal(missingOriginAllowed(request), allowed, name)
 })
 
 test("WebSocket policy requires a present exact same-origin Host across IPv4, localhost, and IPv6", () => {

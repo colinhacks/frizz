@@ -46,15 +46,13 @@ import { CALLER_HEADER } from "./audit.ts"
 import {
   documentScriptPolicy,
   DOCUMENT_ISOLATION_HEADERS,
-  isDocumentNavigation,
   isTrustedLocalHttpRequest,
   isTrustedLocalWebSocketRequest,
+  missingOriginAllowed,
   safeSameOriginTarget,
-  sameOriginVouchHolds,
-  visitorOpenedDocument,
   VOUCHED_HEADER,
 } from "./local-origin.ts"
-import { refusedLinkPage } from "./supervisor-pages.ts"
+import { refuseOrigin } from "./supervisor-pages.ts"
 import { auditRemoteRefusal, callerAccess, isRemoteCaller } from "./remote-gate.ts"
 import { remoteRefusedMessage } from "./remote-refusal.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
@@ -1323,34 +1321,17 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         const reqPath = (url.split("?", 1)[0] ?? "")
         const method = req.method ?? "GET"
         const suffixPath = reqPath.replace(/^\/_frizz(?:\/[^/]+)?(?=\/(?:health|control\/|rpc\/))/u, "/_frizz")
-        const allowMissingOrigin = req.headers.origin === undefined && (
-          (method === "GET" && suffixPath === `${FRIZZ_ROUTE_PREFIX}/health`) ||
-          (method === "POST" && (
-            suffixPath === `${FRIZZ_ROUTE_PREFIX}/control/stop` ||
-            suffixPath === `${FRIZZ_ROUTE_PREFIX}/control/launch` ||
-            suffixPath === `${FRIZZ_ROUTE_PREFIX}/control/remote-setup`
-          )) ||
-          (firstValue(req.headers["sec-fetch-site"]) === "same-origin" && sameOriginVouchHolds({
-            path: suffixPath,
-            vouched: req.headers[VOUCHED_HEADER] !== undefined,
-            rpcCall: req.headers[RPC_CALL_HEADER] !== undefined,
-          })) ||
-          visitorOpenedDocument({
-            method,
-            path: reqPath,
-            origin: req.headers.origin,
-            fetchSite: firstValue(req.headers["sec-fetch-site"]),
-            fetchMode: firstValue(req.headers["sec-fetch-mode"]),
-          })
-        )
+        const allowMissingOrigin = req.headers.origin === undefined && missingOriginAllowed({
+          method,
+          path: suffixPath,
+          fetchSite: firstValue(req.headers["sec-fetch-site"]),
+          fetchMode: firstValue(req.headers["sec-fetch-mode"]),
+          fetchDest: firstValue(req.headers["sec-fetch-dest"]),
+          vouched: req.headers[VOUCHED_HEADER] !== undefined,
+          rpcCall: req.headers[RPC_CALL_HEADER] !== undefined,
+        })
         if (!isTrustedLocalHttpRequest(req.headers, port, allowMissingOrigin)) {
-          if (isDocumentNavigation(req.headers)) {
-            res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
-            res.end(method === "HEAD" ? undefined : refusedLinkPage())
-            return
-          }
-          res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
-          res.end("Forbidden")
+          refuseOrigin(req, res)
           return
         }
         // Before routeToTenant, because routing there is what would open the project. A launcher

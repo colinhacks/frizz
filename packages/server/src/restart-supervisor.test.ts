@@ -156,11 +156,13 @@ test("public supervisor serves local images without entering or requiring the di
     assert.equal(revisited.status, 200, "a history load of the image tab is served")
     assert.deepEqual(revisited.body, image)
     assert.equal((await getBytes(port, path, { ...fromHistory, "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image" })).status, 403, "`none` admits a navigation only")
+    assert.equal((await getBytes(port, path, { ...fromHistory, "sec-fetch-dest": "iframe" })).status, 403, "and only into a tab")
     // Another site's link still lands on a refusal, now a page with a way back rather than a bare word.
     const linked = await getBytes(port, path, { ...fromHistory, "sec-fetch-site": "cross-site" })
     assert.equal(linked.status, 403)
     assert.match(String(linked.headers["content-type"]), /text\/html/)
-    assert.match(linked.body.toString("utf8"), /Can't open this link[\s\S]*href="\/"/)
+    assert.equal(linked.headers["cross-origin-opener-policy"], "same-origin", "the page keeps no handle for the site that opened it")
+    assert.match(linked.body.toString("utf8"), /href="\/"/)
     assert.equal((await getBytes(port, path, { "sec-fetch-site": "cross-site", "sec-fetch-dest": "image" })).body.toString("utf8"), "Forbidden", "a subresource keeps the plain refusal")
     assert.equal((await get(port, "/ordinary-route")).status, 503, "only local images bypass an unavailable child")
 

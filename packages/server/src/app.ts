@@ -9,7 +9,7 @@ import { createRouter } from "./router.ts"
 import { ATTACHMENT_INVALID_JSON, attachmentAnswer, intakeAttachment } from "./attachment-intake.ts"
 import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
-import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, sameOriginVouchHolds, visitorOpenedDocument, VOUCHED_HEADER } from "./local-origin.ts"
+import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, missingOriginAllowed, VOUCHED_HEADER } from "./local-origin.ts"
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
 import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { restoreToolImage } from "./transcript.ts"
@@ -57,31 +57,20 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // The API is a local control plane, not a public CORS service. Validate Host and require every present
   // Origin to name that SAME canonical loopback hostname + actual port, so an unrelated service on another
   // loopback family cannot borrow Frizz's browser authority. Reject all forwarded authority (Frizz does not
-  // run behind a trusted proxy) and every non-local/mismatched Origin. Missing Origin is allowed
-  // only for the read-only CLI health probe or a browser-forbidden `Sec-Fetch-Site: same-origin` request
-  // (same-origin GET/fetch requests may omit Origin). A `same-origin` the launcher supplied for a browser
-  // that could send none covers an RPC read only with the board's own header (sameOriginVouchHolds).
+  // run behind a trusted proxy) and every non-local/mismatched Origin. Which requests may omit Origin is
+  // local-origin.ts missingOriginAllowed, the one rule the server's `/_frizz` gate and the launcher ask too.
   // Browser WebSockets use the stricter mandatory same-origin policy in local-origin.ts.
   app.use("*", async (c, next) => {
     const origin = c.req.header("origin")
-    const allowMissingOrigin = origin === undefined && (
-      (c.req.method === "GET" && c.req.path === frizzRoute("/health")) ||
-      (c.req.method === "POST" && c.req.path === frizzRoute("/control/stop")) ||
-      (c.req.method === "POST" && c.req.path === frizzRoute(LAUNCH_ROUTE_PATH)) ||
-      (c.req.method === "POST" && c.req.path === frizzRoute(REMOTE_SETUP_PATH)) ||
-      (c.req.header("sec-fetch-site") === "same-origin" && sameOriginVouchHolds({
-        path: c.req.path,
-        vouched: c.req.header(VOUCHED_HEADER) !== undefined,
-        rpcCall: c.req.header(RPC_CALL_HEADER) !== undefined,
-      })) ||
-      visitorOpenedDocument({
-        method: c.req.method,
-        path: c.req.path,
-        origin,
-        fetchSite: c.req.header("sec-fetch-site"),
-        fetchMode: c.req.header("sec-fetch-mode"),
-      })
-    )
+    const allowMissingOrigin = origin === undefined && missingOriginAllowed({
+      method: c.req.method,
+      path: c.req.path,
+      fetchSite: c.req.header("sec-fetch-site"),
+      fetchMode: c.req.header("sec-fetch-mode"),
+      fetchDest: c.req.header("sec-fetch-dest"),
+      vouched: c.req.header(VOUCHED_HEADER) !== undefined,
+      rpcCall: c.req.header(RPC_CALL_HEADER) !== undefined,
+    })
     if (!isTrustedLocalHttpRequest({
       host: c.req.header("host"),
       origin,

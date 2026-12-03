@@ -3,6 +3,8 @@ import { isIP } from "node:net"
 import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
 import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared/routes"
+import { LAUNCH_ROUTE_PATH } from "./launch-routing.ts"
+import { REMOTE_SETUP_PATH } from "./remote-setup-protocol.ts"
 
 // Frizz deliberately binds its control plane to loopback. These are the only browser authorities the
 // product serves; DNS names that merely begin with "localhost" and alternate 127/8 spellings are not
@@ -99,6 +101,43 @@ export function sameOriginVouchHolds(request: { path: string; vouched: boolean; 
 // download (`/local-file`). Unprefixed, or under a project's `/_frizz/<project>/`.
 const DOCUMENT_ROUTE = new RegExp(`^${FRIZZ_ROUTE_PREFIX}(?:/[^/]+)?/local-(?:image|file)$`, "u")
 
+// The control routes a non-browser caller POSTs with no Origin, each behind a token of its own (app.ts).
+const ORIGINLESS_POSTS: ReadonlySet<string> = new Set(
+  ["/control/stop", LAUNCH_ROUTE_PATH, REMOTE_SETUP_PATH].map((path) => `${FRIZZ_ROUTE_PREFIX}${path}`),
+)
+
+/** What a gate knows about a request that carries no Origin. `path` is the one the gate routes by. */
+export interface OriginlessRequest {
+  method: string | undefined
+  path: string
+  fetchSite: string | undefined
+  fetchMode: string | undefined
+  fetchDest: string | undefined
+  /** The launcher supplied `same-origin` for a browser that could send no Fetch Metadata (VOUCHED_HEADER). */
+  vouched: boolean
+  /** The board's own RPC_CALL_HEADER rode with it. */
+  rpcCall: boolean
+}
+
+/**
+ * May a request with no Origin have what it asks for? The ONE rule, asked by every gate that sees such
+ * a request: the server's `/_frizz` gate (index.ts), the app's (app.ts), and the launcher's for a route
+ * it answers itself (restart-supervisor.ts refuseUnlessSameOrigin). Each kept a copy of its own until
+ * 2026-12-03, and none of the three knew a history load (colinhacks/frizz#195).
+ *
+ * The launcher's join probe and its control calls; a request the browser says a page of this origin
+ * made, or one the launcher vouched for (sameOriginVouchHolds); and a tab the visitor loaded themselves
+ * (visitorOpenedDocument). A missing Origin is no more than that: a non-browser client can send any
+ * Fetch Metadata it likes, so this rule stops other PAGES and nothing else. Who may reach the board at
+ * all is the launcher's session gate, judged before any of this (restart-supervisor.ts handle).
+ */
+export function missingOriginAllowed(request: OriginlessRequest): boolean {
+  if (request.method === "GET" && request.path === `${FRIZZ_ROUTE_PREFIX}/health`) return true
+  if (request.method === "POST" && ORIGINLESS_POSTS.has(request.path)) return true
+  if (request.fetchSite === "same-origin") return sameOriginVouchHolds(request)
+  return visitorOpenedDocument(request)
+}
+
 /**
  * Did the visitor themselves load one of the routes a tab of its own shows, with no page asking?
  *
@@ -109,22 +148,17 @@ const DOCUMENT_ROUTE = new RegExp(`^${FRIZZ_ROUTE_PREFIX}(?:/[^/]+)?/local-(?:im
  * forward say `none`). The gate asked for `same-origin`, so the tab came back as a bare "Forbidden".
  *
  * `none` is the browser's own word that no page started the load: a reload, a history step, the address
- * bar, a bookmark. No other site can make a browser say it, so it is no weaker than `same-origin`
- * against the one thing this gate stops (another page loading a board URL). A sandboxed HTML page Frizz
- * serves navigates as `cross-site` (local-file.ts HTML_PAGE_CSP), so that way out stays shut. Only a
- * GET or HEAD navigation of these two read-only routes: never an RPC, a control route or a write.
+ * bar, a bookmark, a link opened from another app. No other site can make a browser say it, so it is no
+ * weaker than `same-origin` against the one thing this gate stops (another page loading a board URL). A
+ * sandboxed HTML page Frizz serves navigates as `cross-site` (local-file.ts HTML_PAGE_CSP), so that way
+ * out stays shut. Only a GET or HEAD of these two read-only routes, and only into a TAB: a frame's own
+ * history step can say `none` in WebKit too, and a frame is some other page's.
  */
-export function visitorOpenedDocument(request: {
-  method: string | undefined
-  path: string
-  origin: string | undefined
-  fetchSite: string | undefined
-  fetchMode: string | undefined
-}): boolean {
+function visitorOpenedDocument(request: OriginlessRequest): boolean {
   return (request.method === "GET" || request.method === "HEAD")
-    && request.origin === undefined
     && request.fetchSite === "none"
     && request.fetchMode === "navigate"
+    && request.fetchDest === "document"
     && DOCUMENT_ROUTE.test(request.path)
 }
 
