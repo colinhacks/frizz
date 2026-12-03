@@ -1,4 +1,4 @@
-import { Clock, Copy } from "lucide-react"
+import { Clock } from "lucide-react"
 import { showToast } from "../store.ts"
 import { useThreadTimer } from "../hooks.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
@@ -8,7 +8,7 @@ import { useNowMs } from "../lib/liveClock.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
-import { DrawerField } from "./ui/DrawerField.tsx"
+import { DrawerCopyButton, DrawerField } from "./ui/DrawerField.tsx"
 import { BLOCK_RADIUS } from "./TranscriptCard.tsx"
 
 /**
@@ -109,9 +109,7 @@ export function TimerSheet({
                 <DrawerField
                   label="Prompt"
                   aside={timer && (
-                    <button type="button" onClick={copyPrompt} className="button-outline flex items-center gap-1 rounded px-1.5 py-1 text-[10.5px] text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60">
-                      <Copy aria-hidden size={11} /> Copy
-                    </button>
+                    <DrawerCopyButton onClick={copyPrompt} />
                   )}
                 >
                   {timer ? (

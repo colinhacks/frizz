@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { InteractionRecord } from "@frizz/shared"
 import { BackgroundShellSheet } from "./components/BackgroundShellSheet.tsx"
+import { TimerSheet } from "./components/TimerSheet.tsx"
 import { MarkdownDrawer } from "./components/MarkdownDrawer.tsx"
 import { FileViewerPanel } from "./components/FileViewerPanel.tsx"
 import { ProviderErrorCard } from "./components/ProviderErrorCard.tsx"
@@ -33,6 +34,7 @@ window.fetch = async (input, init) => {
   if (method === "localMarkdown") return json({ path: "/fixture/review.md", markdown, truncated: false })
   if (method === "localFile") return json({ path: "/fixture/theme.ts", text: "// Browser-local appearance\nexport const palette = {\n  canvas: '#f7f7f7',\n  question: '#ffffff',\n  outline: '#dcdcdc',\n}\n", truncated: false })
   if (method === "backgroundShellOutput") return json({ state: "running", command: "nub run test", output: "✔ Theme preferences\n✔ Settings migration\n✔ Question selection\n\nChecking browser rendering…\n", stoppable: true, stopNote: null })
+  if (method === "threadTimer") return json({ id: "timer", state: "armed", description: "Re-check the release run", fireAt: new Date(Date.now() + 25 * 60_000).toISOString(), createdAt: new Date(Date.now() - 5 * 60_000).toISOString(), settledAt: null, prompt: "Check the **release** run and report whether both packages staged." })
   if (method === "authStatus") return json({ claude: "signed-out", codex: "signed-out", emails: {} })
   return json({})
 }
@@ -56,6 +58,7 @@ createRoot(document.getElementById("root")!).render(
           <ImageFrame><img className={FRAMED_IMAGE} src={picture} alt="Palette reference" /></ImageFrame>
         </div>}
         {mode === "shell" && <BackgroundShellSheet id={1} slug="theme" shellId="shell" label="Checking the theme" startedAt={new Date(Date.now() - 95000).toISOString()} depth={0} widthDepth={0} />}
+        {mode === "timer" && <TimerSheet id={1} slug="theme" timerId="timer" label="Re-check the release run" depth={0} widthDepth={0} />}
         {mode === "markdown" && <MarkdownDrawer id={1} path="/fixture/review.md" title="Palette verification" depth={0} widthDepth={0} />}
         {mode === "file" && <div className="h-[calc(100vh-40px)] border border-border"><FileViewerPanel slug="theme" path="/fixture/theme.ts" active /></div>}
         {mode === "signin" && <SignInModal backend="claude" onClose={() => {}} onAuthed={() => {}} />}
