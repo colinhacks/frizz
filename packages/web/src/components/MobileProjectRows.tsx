@@ -108,7 +108,7 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
               (useLongPress); All projects has no actions, so its long-press does nothing, where it used to
               raise the browser's "Open in new tab" menu over the one row that had none of its own. */}
           <ul ref={order.listRef} className="m-0 list-none select-none p-0 [-webkit-touch-callout:none]" onContextMenu={(event) => event.preventDefault()}>
-            <MobileAllProjectsRow projects={projects} counts={counts} current={current === CONSOLE_SCOPE} onClick={pickCurrent(CONSOLE_SCOPE)} />
+            <MobileAllProjectsRow projects={projects} counts={counts} current={current === CONSOLE_SCOPE} besideActions={sheet.open !== null} onClick={pickCurrent(CONSOLE_SCOPE)} />
             {order.pinned.map((project) => (
               <ProjectRow
                 key={project.id}
@@ -330,7 +330,7 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
         {...(onLongPress || onDrag ? press : {})}
         data-mobile-project-row={project.slug}
         aria-current={current ? "page" : undefined}
-        className={`flex min-h-[62px] min-w-0 flex-1 select-none items-center gap-3 py-2 pl-[18px] [-webkit-touch-callout:none] ${onLongPress ? "pr-1" : "pr-[18px]"} ${held ? "" : "active:bg-hover"} ${project.stale ? "opacity-60" : ""}`}
+        className={`flex min-h-[62px] min-w-0 flex-1 select-none items-center gap-3 py-2 pl-[18px] [-webkit-touch-callout:none] ${onLongPress ? ROW_LINK_BEFORE_ACTIONS : "pr-[18px]"} ${held ? "" : "active:bg-hover"} ${project.stale ? "opacity-60" : ""}`}
       >
         <span className={`shrink-0 ${project.stale ? "grayscale" : ""}`}>
           <ProjectSquare project={project} size={ROW_ICON} />
@@ -352,7 +352,7 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
           data-mobile-project-actions={project.slug}
           aria-label={`${project.name}: project actions`}
           onClick={() => onLongPress(project)}
-          className={`mr-0.5 flex w-11 shrink-0 select-none items-center justify-center text-muted ${held ? "" : "active:bg-hover"} ${project.stale ? "opacity-60" : ""}`}
+          className={`${ROW_ACTIONS_SLOT} flex select-none items-center justify-center text-muted ${held ? "" : "active:bg-hover"} ${project.stale ? "opacity-60" : ""}`}
         >
           <Ellipsis aria-hidden size={20} strokeWidth={2} />
         </button>
@@ -360,6 +360,11 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
     </li>
   )
 }
+
+// THE ⋯'S SLOT AT A ROW'S END: 44px, 2px from the screen's edge, the link stopping 4px before it. All projects
+// has no actions but keeps the slot empty, so its badge and check stand in the column every project row's do.
+const ROW_ACTIONS_SLOT = "mr-0.5 w-11 shrink-0"
+const ROW_LINK_BEFORE_ACTIONS = "pr-1"
 
 /**
  * "ADD A PROJECT" ON A PHONE, a row in the list's own shape: a dotted square where a project's square sits,
@@ -496,23 +501,25 @@ function CurrentCheck() {
  * needs me" across every project, which is what a phone is opened for. Its number is the rows' own,
  * summed: what awaits an answer, in the accent.
  */
-function MobileAllProjectsRow({ projects, counts, current, onClick }: {
+function MobileAllProjectsRow({ projects, counts, current, besideActions, onClick }: {
   projects: readonly ProjectCard[]
   counts: Record<string, ProjectRailCounts> | undefined
   current: boolean
+  /** The project rows end in a ⋯ (ProjectRow): this row has none, but keeps its badge and check in their column. */
+  besideActions: boolean
   onClick: (e: React.MouseEvent) => void
 }) {
   if (!hasAllProjects(projects)) return null
   const asks = openAsks(projects, counts)
   return (
-    <li>
+    <li className="flex items-stretch border-b border-border/70">
       <Link
         to={CONSOLE_PATH}
         state={asks ? ASKS_LANDING : undefined}
         onClick={onClick}
         data-mobile-console-row
         aria-current={current ? "page" : undefined}
-        className="flex min-h-[62px] select-none items-center gap-3 [-webkit-touch-callout:none] border-b border-border/70 px-[18px] py-2 active:bg-hover"
+        className={`flex min-h-[62px] min-w-0 flex-1 select-none items-center gap-3 [-webkit-touch-callout:none] py-2 pl-[18px] active:bg-hover ${besideActions ? ROW_LINK_BEFORE_ACTIONS : "pr-[18px]"}`}
       >
         <AllProjectsFolder projects={projects} counts={counts} size={ROW_ICON} />
         {/* The badge is a box now, not a bare number, so it centers on the row the way a project's row
@@ -524,6 +531,7 @@ function MobileAllProjectsRow({ projects, counts, current, onClick }: {
         </span>
         {current ? <CurrentCheck /> : null}
       </Link>
+      {besideActions ? <span aria-hidden className={ROW_ACTIONS_SLOT} /> : null}
     </li>
   )
 }
