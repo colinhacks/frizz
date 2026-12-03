@@ -50,6 +50,7 @@ const root = path.dirname(here);
 const NEEDS_REAL_STACK = [
   "packages/web/src/components/consoleProjectChip.e2e.test.ts",
   "packages/web/src/components/registeredQuestionNavigation.e2e.test.ts",
+  "packages/web/src/components/openQuestionsNav.e2e.test.ts",
   "packages/web/src/components/questionLetterStacking.e2e.test.ts",
   "packages/web/src/components/promptDraftTabs.e2e.test.ts",
   "packages/web/src/components/filePanelStack.e2e.test.ts",

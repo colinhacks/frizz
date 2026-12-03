@@ -18,7 +18,7 @@ import {
 import { log as frizzLog } from "./logging.ts"
 import { PERM_DIR_ENV, permRequestDir, type Project } from "./project.ts"
 import { homeProjectFrizzDir, isHomeDirectory, projectFrizzDir } from "./project-root.ts"
-import type { SessionRow, Storage } from "./storage.ts"
+import { rowOwnedIds, type SessionRow, type Storage } from "./storage.ts"
 import type { BoardManager } from "./board.ts"
 import type { AgentBackend, BackendKind, BuiltCommand, FrizzCli, FrizzMcp } from "./backend/types.ts"
 import { workerMcpServers, type WorkerMcpServers } from "./backend/project-mcp-servers.ts"
@@ -1025,6 +1025,9 @@ export interface DispatchOptions {
   parentSlug?: string
   /** CHILD THREADS: the mode to start in, in place of workerDispatchPermission's. */
   permissionMode?: PermissionMode
+  /** The new thread's first session id, and so its slug, minted by a caller that must write it into
+   *  the prompt before dispatching (the GitHub batch's THREAD tag). Absent, dispatch mints one. */
+  sessionId?: string
 }
 
 export interface Dispatcher {
@@ -1182,16 +1185,26 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
       // was tried and REMOVED — print mode is going away for Max subscription auth, which is the
       // whole reason a frizz worker has never been a `-p` invocation: it runs as a full interactive
       // session, today inside the broker daemon. Claude's own evolving ai-title
-      // takes over the display name seconds after the session starts; only the slug is heuristic.)
+      // takes over the display name seconds after the session starts.)
       const title = input.title?.trim() || fallbackTitle(input.prompt)
-      const base = input.slug ?? slugify(title)
       // RESERVE the slug the moment it resolves. The row that makes a slug "taken" is only written
       // AFTER the backend spawn returns, and that await takes seconds — so two dispatches whose prompts
       // open with the same words both found the base slug free inside it, and the second row REPLACED
       // the first: both workers ran, one thread showed, and the first worker's detached daemon burned
       // quota with no row pointing at it (2026-10-13). The in-flight set closes that window; the
       // `finally` releases it on every exit, by which point either the row holds the slug or nothing does.
-      const slug = resolveSlug(frizzDir, base, (s) => inFlightSlugs.has(s) || deps.storage.getSession(s) !== undefined)
+      const taken = (s: string) => inFlightSlugs.has(s) || deps.storage.getSession(s) !== undefined
+      // A NEW THREAD IS NAMED BY ITS FIRST SESSION ID (2026-12-02). The slug was `slugify` of the
+      // prompt's opening words, which a rename never follows, so the address kept words the thread had
+      // stopped using (colinhacks/frizz#138; maintainer: the address should be "stable for the lifetime
+      // of the thread … I think I prefer UUIDs or something, or a hash"). An external session is
+      // already named by its session id, on the board and once adopted (adoptSession), so every thread
+      // now takes one shape, and the slug matches the scratch directory `.frizz/threads/<session id>/`.
+      // When a later session replaces the first, the slug stays, and `rowOwnedIds` keeps counting it as
+      // one of the thread's ids. A thread dispatched before this keeps the slug it has, and an explicit
+      // `slug` still wins.
+      const sessionId = opts?.sessionId ?? randomUUID()
+      const slug = resolveSlug(frizzDir, input.slug ?? sessionId, taken)
       inFlightSlugs.add(slug)
       try {
         // Codex TUI does not reliably emit either a native title or Frizz's requested hidden marker.
@@ -1199,7 +1212,6 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
         // Unlike the full composed prompt, fallbackTitle is capped and topic-oriented; a later valid
         // provider/Frizz signal may still replace it through the title_auto CAS.
         const registryTitle = title
-        const sessionId = randomUUID()
         const permissionMode = opts?.permissionMode ?? workerDispatchPermission(kind, settings)
         // Resolve the profile ONCE for this session. It feeds both the CLI argv and the persisted row,
         // so the thread UI describes what this dispatch actually launched with rather than whatever the
@@ -1570,9 +1582,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
       // claim that this came from the External band) is what stops a crafted request from minting a
       // second row over a thread frizz is already driving.
       for (const row of deps.storage.allSessions()) {
-        if (row.session_id === externalId || row.agent_session_id === externalId || row.transcript_id === externalId) {
-          throw new Error("that session is already a frizz thread")
-        }
+        if (rowOwnedIds(row).includes(externalId)) throw new Error("that session is already a frizz thread")
       }
       const displayTitle = title?.trim() || `Session ${externalId.slice(0, 8)}`
       const slug = externalId

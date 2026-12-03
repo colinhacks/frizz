@@ -648,7 +648,8 @@ export function recommendedIndex(recommendation: string | undefined, options: st
 // numbered, with the digit keys bound to them, from 2026-10-07 until 2026-10-15, when the maintainer had
 // both rolled back: letters read better for multiple choice, and the key mode never made clear which
 // question a digit would answer. A worker-written fence keeps whatever it wrote — its text is the
-// worker's — and a live card shows its POSITION in the gutter regardless (see splitOptionId).
+// worker's. Since 2026-12-02 the card draws no identifier at all: a row leads with a radio or checkbox
+// mark, and splitOptionId takes the letter off the label.
 export function optionLetter(index: number): string {
   let n = index, out = ""
   do { out = String.fromCharCode(65 + (n % 26)) + out; n = Math.floor(n / 26) - 1 } while (n >= 0)
@@ -656,8 +657,8 @@ export function optionLetter(index: number): string {
 }
 
 // Split an option line into its leading identifier and the rest ("2. SQLite — …" → "2" + "SQLite — …",
-// "AA) Ten" → "AA" + "Ten"). The card draws the identifier in the option's gutter rather than inline
-// with the label, so the label must arrive without it. No identifier ⇒ `id` undefined, text untouched.
+// "AA) Ten" → "AA" + "Ten"). The card draws no identifier (a row leads with its radio or checkbox mark),
+// so the label must arrive without it. No identifier ⇒ `id` undefined, text untouched.
 export function splitOptionId(opt: string): { id?: string; rest: string } {
   const m = opt.match(/^\s*([A-Za-z]{1,2}|\d+)[.)]\s+/)
   return m ? { id: m[1].toUpperCase(), rest: opt.slice(m[0].length) } : { rest: opt }

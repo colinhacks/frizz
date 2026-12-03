@@ -20,6 +20,7 @@ import { useChildThreads } from "../hooks.ts"
 import { QueueSubAgentLines } from "./QueueSubAgentLines.tsx"
 import { useSurfaceOpsThread } from "./ThreadSurface.tsx"
 import { PendingCommentsCount, useTranscriptComments } from "./TranscriptComments.tsx"
+import { OpenQuestionsCount, useQuestionNav } from "./OpenQuestionsCount.tsx"
 import { pushMonitorDrawer, pushTimerDrawer } from "../store.ts"
 import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 import { GITHUB_HOVERCARD_ATTR } from "./GithubHovercards.tsx"
@@ -188,11 +189,12 @@ export function QueueOpsSummary({ thread: given, transcriptShells = [], only }: 
     clearTimeout(swapTimer.current)
     setOpenKind(null)
   }, [gone])
-  // THE HUMAN'S OWN OUTSTANDING WORK OPENS THE LINE: the inline comments waiting for the next send, on
-  // the left, with the agent's live work on the right (the mockup's reading, 2026-10-01: "what this run
-  // has outstanding — yours on the left, the worker's on the right").
+  // THE HUMAN'S OWN OUTSTANDING WORK OPENS THE LINE: open questions and inline comments waiting for the
+  // next send, on the left, with the agent's live work on the right (the mockup's reading, 2026-10-01:
+  // "what this run has outstanding — yours on the left, the worker's on the right").
+  const openQuestions = useQuestionNav()?.questions.length ?? 0
   const pendingComments = useTranscriptComments()?.comments.length ?? 0
-  if (groups.length === 0 && pendingComments === 0) return null
+  if (groups.length === 0 && pendingComments === 0 && openQuestions === 0) return null
   const openNow = (kind: QueueOpsKind) => {
     clearTimeout(closeTimer.current)
     clearTimeout(swapTimer.current)
@@ -239,7 +241,12 @@ export function QueueOpsSummary({ thread: given, transcriptShells = [], only }: 
     // strut's `cap` is the counts' own.
     <div data-queue-ops-summary ref={line} className="-mt-3 flex h-8 min-w-0 items-baseline justify-end text-[11.5px]">
       <span aria-hidden className="h-[calc(16px_+_0.5cap)] w-0 shrink-0" />
-      <PendingCommentsCount />
+      {(openQuestions > 0 || pendingComments > 0) && (
+        <span className="mr-auto flex min-w-0 items-baseline gap-2">
+          <OpenQuestionsCount />
+          <PendingCommentsCount />
+        </span>
+      )}
       {groups.map((group) => (
         <OpsCount
           key={group.key}

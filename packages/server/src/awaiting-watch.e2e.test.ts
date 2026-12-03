@@ -879,6 +879,53 @@ test("a poll that never read the labels leaves the baseline alone", async () => 
   } finally { h.close() }
 })
 
+// GitHub answers UNKNOWN while it recomputes mergeability after the base branch moves, so a PR that has
+// conflicted for days reads conflicting → unknown → conflicting after every push to its base. Each return
+// announced the conflict again: reylosql/reylo#272 woke its parked thread about 15 times on 2026-12-01.
+test("a conflict GitHub briefly reads as UNKNOWN is not announced again, and a real move to one still is", async () => {
+  const h = await prHarness()
+  try {
+    h.setMergeable("CONFLICTING")
+    await h.tick() // baseline: conflicting at registration
+    h.delivered.length = 0
+
+    for (let push = 0; push < 3; push++) {
+      h.setMergeable("UNKNOWN") // the base moved; GitHub is recomputing
+      await h.tick()
+      h.setMergeable("CONFLICTING")
+      await h.tick()
+    }
+    assert.equal(h.delivered.length, 0, "the same conflict, re-read after each base push, is not news")
+
+    h.setMergeable("MERGEABLE") // resolved
+    await h.tick()
+    h.setMergeable("UNKNOWN")
+    await h.tick()
+    h.setMergeable("CONFLICTING") // …and conflicting again behind an UNKNOWN: a real move
+    await h.tick()
+    assert.equal(h.delivered.length, 1)
+    assert.match(h.delivered[0], /now CONFLICTS with the base branch/)
+  } finally { h.close() }
+})
+
+// The checks stamp is keyed on the head. A poll that read no head wrote "?" there, so the next poll that
+// did read one looked like a new commit and announced the same verdict a second time.
+test("a poll that read no head commit does not make the next one re-announce the verdict", async () => {
+  const h = await prHarness()
+  try {
+    h.setChecks([{ status: "COMPLETED", conclusion: "FAILURE", name: "lint", detailsUrl: "https://gh/runs/1/job/1" }])
+    await h.tick()
+    assert.equal(h.delivered.length, 1, "the failure")
+    h.delivered.length = 0
+
+    h.push(undefined as never) // this poll's answer carried no head
+    await h.tick()
+    h.push("sha-aaa") // …and the next one names the same commit again
+    await h.tick()
+    assert.equal(h.delivered.length, 0, "the same failure on the same commit is said once")
+  } finally { h.close() }
+})
+
 // ---- LEAVING THE MERGE PATH WITHOUT MERGING (2026-10-14) ----------------------------------------
 // The report (2026-10-14): a worker parked on a queued PR (`status: watching`, `for: 1d`) after the
 // watcher's "CI PASSED". At 20:26:52Z GitHub's merge queue dropped the PR for `failed_checks` — on the

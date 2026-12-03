@@ -12,7 +12,7 @@ import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/sha
 import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
-import { isBrokerClaudeRow, isHeadlessRow } from "./storage.ts"
+import { isBrokerClaudeRow, isHeadlessRow, rowOwnedIds } from "./storage.ts"
 import type { Storage, SessionRow } from "./storage.ts"
 import { discoverTranscriptDir, discoverTranscriptId, headNamesOwnScratch, mtimeOfNonEmpty, readHead, DISCOVERY_GRACE_MS, HEAD_BYTES } from "./discover.ts"
 import { CLAUDE_WORKER_ENV, type AgentBackend, type FoldState, type NormalizedEvent, type NormalizedTail, type QuestionSighting } from "./backend/types.ts"
@@ -5342,11 +5342,9 @@ export function createTailer(deps: TailerDeps): Tailer {
   //                          made every dispatched codex thread come back as its own foreign twin.
   function registeredIds(): Set<string> {
     const registered = new Set<string>()
-    for (const r of deps.storage.allSessions()) {
-      registered.add(r.session_id)
-      if (r.transcript_id) registered.add(r.transcript_id)
-      if (r.agent_session_id) registered.add(r.agent_session_id)
-    }
+    // The slug is among them: once a thread's `session_id` moves on, it is the only column still naming
+    // the thread's first transcript, which would otherwise come back as an external twin under its own id.
+    for (const r of deps.storage.allSessions()) for (const id of rowOwnedIds(r)) registered.add(id)
     // A transcript whose row was hard-deleted via forgetSession must STAY gone — never let a dismissed
     // phantom's file re-surface as a read-only foreign thread on a later rescan.
     for (const id of deps.storage.forgottenIds()) registered.add(id)

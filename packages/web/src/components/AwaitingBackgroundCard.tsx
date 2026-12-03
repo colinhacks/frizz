@@ -1200,6 +1200,10 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
   // break (maintainer 2026-10-08: "We need more spacing between sections").
   const cls = `px-2 text-[10.5px] uppercase tracking-wide text-muted-45 ${first ? "" : "mt-4"}`
   if (!group.onToggle) return <div className={cls} title={group.title}>{group.head}</div>
+  // `self-start max-w-full`: WaitGrid is a `flex-col` whose children stretch full-width by default.
+  // Stretched, hovering the empty dark space to the right of a heading still lit `hover:text-muted-80`
+  // with no background fill, making one heading look like a different resting color than the one below
+  // it (maintainer 2026-12-01). Hugging the label + count + caret limits hover to the control itself.
   return (
     <button
       type="button"
@@ -1207,10 +1211,10 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
       onClick={group.onToggle}
       aria-expanded={!group.collapsed}
       onMouseDown={(e) => e.stopPropagation()}
-      className={`${cls} flex items-baseline rounded-sm text-left transition-colors hover:text-muted-80`}
+      className={`${cls} flex self-start max-w-full items-baseline rounded-sm text-left transition-colors hover:text-muted-80`}
     >
       <span>{group.head}</span>
-      {group.count !== undefined && <span className="ml-1.5 tabular-nums">{group.count}</span>}
+      {group.count !== undefined && <span className="ml-1.5 shrink-0 tabular-nums">{group.count}</span>}
       <ChevronRight size={10} aria-hidden className={`${ON_CAP} ml-[5px] transition-transform ${group.collapsed ? "" : "rotate-90"}`} />
     </button>
   )

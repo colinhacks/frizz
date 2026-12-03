@@ -299,9 +299,15 @@ test("a response with no usable pull request yields no snapshot, so the poll kee
   for (const bad of [undefined, null, {}, { state: "" }, { state: 7 }, "OPEN"]) {
     assert.equal(parseGithubPrSnapshot(bad), undefined, JSON.stringify(bad))
   }
-  // A PR with a state and nothing else is still usable — every other field degrades to empty on its own.
+  // A PR with a state and nothing else is still usable — every other field degrades on its own. The
+  // lists a watcher compares poll to poll are ABSENT rather than empty: an empty one would read as every
+  // label removed, and the next real reading would announce them all as added.
   const bare = parseGithubPrSnapshot({ state: "MERGED" })
-  assert.deepEqual(bare, { state: "MERGED", mergedAt: null, rollup: [], checkSuites: [], labels: [], reviewRequests: [], mergeExits: [] })
+  assert.deepEqual(bare, { state: "MERGED", mergedAt: null, rollup: [], checkSuites: [], mergeExits: [] })
+  const nulled = parseGithubPrSnapshot({ state: "OPEN", labels: null, reviewRequests: null })!
+  assert.equal(nulled.labels, undefined, "a connection GitHub nulled beside a partial error is unread")
+  assert.equal(nulled.reviewRequests, undefined)
+  assert.deepEqual(parseGithubPrSnapshot({ state: "OPEN", labels: { nodes: [] } })!.labels, [], "an empty list GitHub returned is a reading")
 })
 
 // LEAVING THE MERGE QUEUE (2026-10-14). The fixture is a real PR's timeline, anonymized and

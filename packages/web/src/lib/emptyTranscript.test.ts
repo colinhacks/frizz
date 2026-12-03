@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { emptyTranscriptState } from "./emptyTranscript.ts"
 
@@ -29,4 +30,17 @@ test("a history Claude Code's cleanup deleted says so, unless a session is start
   assert.equal(emptyTranscriptState(expired, resting), "expired", "not: No conversation yet.")
   assert.equal(emptyTranscriptState(expired, { running: true, adoptable: false }), "starting")
   assert.equal(emptyTranscriptState({ ...expired, failed: true }, resting), "failed")
+})
+
+test("ChatView does not render bottom-of-chat cards before a loading transcript arrives", () => {
+  const source = readFileSync(new URL("../components/ChatView.tsx", import.meta.url), "utf8")
+  const branchStart = source.indexOf("{count > 0 ? (")
+  const branchEnd = source.indexOf("<ColumnCenteredThreadLoader />", branchStart)
+  assert.ok(branchStart >= 0 && branchEnd > branchStart)
+  const fallback = source.slice(branchStart, branchEnd)
+  const gate = fallback.indexOf('{empty !== "loading" && (')
+  const interactions = fallback.indexOf("<InteractionStack")
+  const questions = fallback.indexOf("<RegisteredQuestionStack")
+  assert.ok(gate >= 0, "empty-transcript fallback must gate pending cards on empty !== \"loading\"")
+  assert.ok(interactions > gate && questions > gate, "InteractionStack and RegisteredQuestionStack must sit inside the empty !== \"loading\" gate")
 })

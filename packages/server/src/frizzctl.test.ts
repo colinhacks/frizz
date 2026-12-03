@@ -133,7 +133,7 @@ test("every registry command has a command-line spelling, and the spelling names
     }
     assert.ok(["Sign off", "Waiting", "This thread", "Other threads"].includes(spec.group), `${tool.name} is in no listed group`)
     const props = Object.keys(tool.inputSchema.properties ?? {})
-    for (const key of [...(spec.positional ?? []), ...Object.values(spec.then ?? {}).flat(), ...(spec.wrap ? [spec.wrap] : [])] as string[]) {
+    for (const key of [...(spec.positional ?? []), ...Object.values(spec.then ?? {}).flat(), ...(spec.wrap ? [spec.wrap] : []), ...(spec.words ? [spec.words] : [])] as string[]) {
       assert.ok(props.includes(key), `${tool.name} spells an argument \`${key}\` its schema does not have`)
     }
     assert.ok(spec.examples?.length, `${tool.name} has no example`)
@@ -532,6 +532,13 @@ test("`threads --find` names each match's project and band, marks the caller, an
 
     const json = await run(["threads", "--find", "releaser", "--json"], { env: worker(fake, "cut-a-patch") })
     assert.deepEqual(JSON.parse(json.stdout), found)
+
+    // Unquoted, the words after `--find` are all the query, up to the next flag; a project named BEFORE
+    // it is still a project, and still refused.
+    fake.seen.length = 0
+    const unquoted = await run(["threads", "--find", "the", "releaser", "--json"], { env: worker(fake, "cut-a-patch") })
+    assert.equal(unquoted.code, 0, unquoted.stderr)
+    assert.deepEqual(fake.seen, [{ url: "/_frizz/proj-1/rpc/findThreads", body: { query: "the releaser" } }])
 
     fake.seen.length = 0
     const narrowed = await run(["threads", "nub", "--find", "releaser"], { env: worker(fake, "cut-a-patch") })

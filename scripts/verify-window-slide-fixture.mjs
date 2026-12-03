@@ -11,6 +11,7 @@
 //
 //   node scripts/verify-window-slide-fixture.mjs [--port=5199] [--appends=12] [--park=900] [--label=post]
 import { spawn } from "node:child_process"
+import { fileURLToPath } from "node:url"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -32,7 +33,7 @@ const check = (l, ok, detail) => {
 
 // Plain Vite over packages/web — the fixture stubs every /rpc call it needs, so no server is involved.
 const vite = spawn("npx", ["vite", "--port", String(port), "--strictPort", "--host", "127.0.0.1"], {
-  cwd: new URL("../packages/web/", import.meta.url).pathname,
+  cwd: fileURLToPath(new URL("../packages/web/", import.meta.url)),
   stdio: ["ignore", "pipe", "pipe"],
 })
 const viteLog = []

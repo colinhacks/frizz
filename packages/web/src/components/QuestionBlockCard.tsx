@@ -331,7 +331,7 @@ export function QuestionBody({
                     e.stopPropagation()
                     if (e.key === "Escape") {
                       e.preventDefault()
-                      gridRef.current?.focus()
+                      gridRef.current?.focus({ preventScroll: true })
                       return
                     }
                     if (e.key === "Enter" && !e.nativeEvent.isComposing) {

@@ -184,6 +184,6 @@ test("the board's pane wires the reversal; the drawer and the thread page do not
   // The thread view names an exit only when the one-thread pane hosts it: there a dismissal brings up the
   // next thread and a refused one brings this one back (ThreadPane.tsx). In a drawer or on the thread page
   // there is nothing to reinstate, so it names none.
-  assert.match(chat, /const surface = useThreadSurface\(\{ slug, thread, messages, openQuestions, settledQuestions \}, pane \? \{ exit: pane\.exit \} : undefined\)\n/, "only the pane's thread wires a reversal")
+  assert.match(chat, /const surface = useThreadSurface\(\{ slug, thread, messages, openQuestions, settledQuestions, windowStart \}, pane \? \{ exit: pane\.exit \} : undefined\)\n/, "only the pane's thread wires a reversal")
   assert.ok(!/onSendFailed/.test(chat))
 })

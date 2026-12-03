@@ -107,17 +107,16 @@ test("GitHub dispatch payload preserves the exact captured backend profile (no p
     effort: "ultra" as const,
   }
   assert.deepEqual(
-    githubDispatcherRequest(batch, { prompt: "review", title: "Review owner/repo#91", slug: "review-owner-repo-91" }),
+    githubDispatcherRequest(batch, { prompt: "review", title: "Review owner/repo#91", sessionId: "first-session-id" }),
     {
       payload: {
         prompt: "review",
         title: "Review owner/repo#91",
-        slug: "review-owner-repo-91",
         backend: "codex",
         model: "gpt-5.6-sol",
         effort: "ultra",
       },
-      options: { backend: "codex" },
+      options: { backend: "codex", sessionId: "first-session-id" },
     },
   )
 })

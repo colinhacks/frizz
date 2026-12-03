@@ -75,6 +75,13 @@ test("parseGithubRunSnapshot reads GitHub's real answers: a pass, a failure, a c
   assert.equal(held.status, "WAITING")
   assert.deepEqual(held.deployments, [{ environment: "npm", environmentId: 24971536236, reviewers: ["colinhacks"], canApprove: true, waitTimer: 0 }])
 
+  // UNREAD IS NOT APPROVED: pending requests (or a request's reviewers) that did not come back are absent,
+  // so the run watcher keeps the holds it knew rather than announcing each again on the next real reading.
+  const raw = node("held-on-npm") as Record<string, any>
+  assert.equal(parseGithubRunSnapshot({ ...raw, pendingDeploymentRequests: null })!.deployments, undefined)
+  const noReviewers = raw.pendingDeploymentRequests.nodes.map((d: Record<string, unknown>) => ({ ...d, reviewers: null }))
+  assert.equal(parseGithubRunSnapshot({ ...raw, pendingDeploymentRequests: { nodes: noReviewers } })!.deployments, undefined)
+
   assert.equal(parseGithubRunSnapshot({ databaseId: 1 }), undefined, "no check suite status is indeterminate, not queued")
   assert.equal(parseGithubRunSnapshot(null), undefined)
 })

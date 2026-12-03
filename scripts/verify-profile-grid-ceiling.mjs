@@ -8,6 +8,7 @@
 //
 //   node scripts/verify-profile-grid-ceiling.mjs [--port=5203] [--font=sans|mono] [--shots=DIR]
 import { spawn } from "node:child_process"
+import { fileURLToPath } from "node:url"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -26,7 +27,7 @@ const check = (label, ok, detail) => {
 }
 
 const vite = spawn("npx", ["vite", "--port", String(port), "--strictPort", "--host", "127.0.0.1"], {
-  cwd: new URL("../packages/web/", import.meta.url).pathname,
+  cwd: fileURLToPath(new URL("../packages/web/", import.meta.url)),
   stdio: ["ignore", "pipe", "pipe"],
 })
 const viteLog = []

@@ -4027,3 +4027,19 @@ test("run-watch: the same environment holding again after it was approved wakes 
   assert.equal(h.resumes.length, 2, "the next job holds on the same environment: a second wake")
   assert.match(h.resumes[1].message, /is WAITING on the npm environment/)
 })
+
+// A poll that could not read a value must not overwrite the one already known, or the next real reading
+// reads as a change: unread pending requests read as every hold approved, and a missing attempt as a re-run.
+test("run-watch: a poll that did not read the holds or the attempt does not re-announce a hold", async () => {
+  const h = harness()
+  armRun(h, "r")
+  const s = h.make()
+  await pollRun(h, s, runSnap({ status: "WAITING", attempt: 2, deployments: [npmHold] }))
+  assert.equal(h.resumes.length, 1)
+  await pollRun(h, s, runSnap({ status: "WAITING", attempt: 2, deployments: undefined }))
+  await pollRun(h, s, runSnap({ status: "WAITING", attempt: 2, deployments: [npmHold] }))
+  assert.equal(h.resumes.length, 1, "unread is not approved: the same hold is not news")
+  await pollRun(h, s, runSnap({ status: "WAITING", attempt: undefined, deployments: [npmHold] }))
+  await pollRun(h, s, runSnap({ status: "WAITING", attempt: 2, deployments: [npmHold] }))
+  assert.equal(h.resumes.length, 1, "a reading with no attempt is not a re-run")
+})
