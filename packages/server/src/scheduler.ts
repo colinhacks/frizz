@@ -35,6 +35,7 @@ import { isNoisePrActivity } from "./pr-watch-noise.ts"
 import { checkBucket } from "./github-check-states.ts"
 import { failedJobStep, newestWorkflowRun, runAttemptStart, runCommitTarget, runTarget, type RunProbeRun } from "./github-run.ts"
 
+import { appInstallField } from "./github-app-install.ts"
 import { githubSignedIn, runFrizzGh } from "./github-credential.ts"
 
 export {
@@ -1308,7 +1309,9 @@ export function conciseGhError(err: unknown): string {
   return message.trim().split(/\r?\n/, 1)[0]?.slice(0, 300) || "unknown error"
 }
 
-export type PrProbe = { ok: true } | { ok: false; reason: string }
+/** `appInstall`, on a refusal: the missing GitHub App install that explains it, as a step to hand the
+ *  human (github-app-install.ts). */
+export type PrProbe = { ok: true } | { ok: false; reason: string; appInstall?: string }
 
 /** CAN FRIZZ READ THIS PR AT ALL — asked at registration, so a watcher that could never fire is refused
  *  on the spot rather than armed. Reported 2026-08-25: a worker parked 12h+ on a watcher, and among the
@@ -1323,7 +1326,8 @@ export async function probePrReadable(ref: PrRef): Promise<PrProbe> {
     )
     return { ok: true }
   } catch (err) {
-    return { ok: false, reason: conciseGhError(err) }
+    const reason = conciseGhError(err)
+    return { ok: false, reason, ...await appInstallField(ref.owner, ref.repo, reason) }
   }
 }
 
@@ -1347,7 +1351,8 @@ export async function probeIssueReadable(ref: PrRef): Promise<PrProbe> {
     }
     return { ok: true }
   } catch (err) {
-    return { ok: false, reason: conciseGhError(err) }
+    const reason = conciseGhError(err)
+    return { ok: false, reason, ...await appInstallField(ref.owner, ref.repo, reason) }
   }
 }
 

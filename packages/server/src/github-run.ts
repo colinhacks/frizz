@@ -15,6 +15,7 @@
 //
 // EVERY READ IS FRIZZ'S OWN CREDENTIAL (runFrizzGh), never the operator's sign-in, for the reason the PR
 // watcher gives: these run all night with the screen locked.
+import { appInstallField } from "./github-app-install.ts"
 import { runFrizzGh } from "./github-credential.ts"
 import { conciseGhError } from "./scheduler.ts"
 import { isRunIdRef, workflowFileName, type RunRef } from "./github-run-ref.ts"
@@ -36,7 +37,8 @@ export interface RunProbeRun {
 }
 
 export type RunProbe =
-  | { ok: false; reason: string }
+  /** `appInstall`: as on PrProbe (scheduler.ts), the missing GitHub App install that explains a refusal. */
+  | { ok: false; reason: string; appInstall?: string }
   /** `sha`/`workflow` are the commit form's, resolved: the full sha and the workflow's file name. `run` is
    *  the run the target names, or for the commit form the newest run of that workflow on that commit, if
    *  one has started. */
@@ -96,7 +98,8 @@ export async function probeRunReadable(ref: RunRef, workflow?: string): Promise<
     const run = await newestWorkflowRun(ref.owner, ref.repo, file.file, sha)
     return { ok: true, sha, workflow: file.file, ...(run ? { run } : {}) }
   } catch (err) {
-    return { ok: false, reason: conciseGhError(err) }
+    const reason = conciseGhError(err)
+    return { ok: false, reason, ...await appInstallField(ref.owner, ref.repo, reason) }
   }
 }
 
