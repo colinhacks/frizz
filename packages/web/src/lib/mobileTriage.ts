@@ -1,8 +1,7 @@
 import { boardQueuedThread, type CompletionHold, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
-import { afterBack } from "./backDismiss.ts"
-import { appPushedCurrentEntry, boardThreadHref, queueDestination, spaNavigate } from "./router.ts"
+import { appPushedCurrentEntry, boardThreadHref, openInPlace, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
 import { displayTitle, needsAction, orderQueue, partitionActive, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
@@ -89,18 +88,24 @@ export function nextThreadNeedingYou(
 
 // Leave the thread just filed: open the next one that needs you, or close back to the board.
 //
-// THROUGH HISTORY, NOT AROUND IT. When the app pushed the filed thread's entry (the usual case: it was
-// opened from the board), that entry is POPPED first — exactly what the header's ← does — and the next
-// thread then opens from the board's entry. Closing the drawer directly instead makes the router REPLACE
-// the thread's entry with the board, leaving two board entries, so the next Back does nothing visible;
-// and opening the next thread on top of the filed one would make Back return to a thread already done.
-// Either way the history reads board → next, and Back from the next thread lands on the board. A cold
-// deep link (nothing of ours to pop) keeps the direct path.
+// THE NEXT THREAD TAKES THE FILED ONE'S HISTORY ENTRY. Back from any thread of the loop goes where Back
+// from the first one would have, in one step, however many threads were filed on the way (the board's
+// tab, for a loop started there), and never to a thread already done. Pushing the next thread instead
+// stacked one entry per thread filed. Popping the filed entry and pushing the next one from the board's
+// (until 2026-12-03) kept the count right but showed the wrong page under an iOS edge swipe: Safari
+// pictures the page it would go back to as it looked when that entry was left, and the board's entry was
+// left at the push, with the filed thread still on screen. And a loop begun on a thread opened by a link
+// (a notification) had no board entry to pop to: each pop landed on that first thread, so Back from every
+// later one reopened it, done.
+//
+// With no next thread, the filed thread closes THROUGH HISTORY when the app pushed its entry: popped,
+// exactly as the header's ← does. Closing the drawer directly instead makes the router replace the
+// thread's entry with the board, leaving two board entries, so the next Back does nothing visible. A cold
+// deep link (nothing of ours to pop) closes directly.
 export function leaveFiledThread(slug: string): void {
   const threads = (store.board?.threads ?? []) as ThreadView[]
   const next = nextThreadNeedingYou(threads, slug)
-  if (appPushedCurrentEntry()) {
-    if (next) afterBack(() => setTimeout(() => openThread(next.id), 0))
+  if (appPushedCurrentEntry() && !next) {
     history.back()
     return
   }
@@ -112,6 +117,7 @@ export function leaveFiledThread(slug: string): void {
     return
   }
   if (next) {
+    openInPlace(next.id)
     openThread(next.id)
     return
   }
