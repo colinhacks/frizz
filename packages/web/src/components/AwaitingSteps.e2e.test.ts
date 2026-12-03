@@ -330,6 +330,17 @@ test("a step's row ticks under a finger, and only its box under a mouse", {
     await page.touchscreen.tap(title.x, title.y)
     await becomes(1, "false")
 
+    // iOS Safari's click after a tap calls itself a mouse's; the press before it is the touch.
+    await page.$eval(`${row(1)} .frizz-todo-text`, (el) => {
+      const at = { bubbles: true, cancelable: true, composed: true }
+      el.dispatchEvent(new PointerEvent("pointerdown", { ...at, pointerType: "touch" }))
+      el.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "touch" }))
+      el.dispatchEvent(new PointerEvent("click", { ...at, pointerType: "mouse" }))
+    })
+    await becomes(1, "true")
+    await page.touchscreen.tap(title.x, title.y)
+    await becomes(1, "false")
+
     // The gutter under the box, beside the body.
     const li = await (await page.$(row(1)))!.boundingBox()
     await page.touchscreen.tap(li!.x + 6, li!.y + li!.height - 16)
