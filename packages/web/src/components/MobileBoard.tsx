@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
+import { PhoneNewThreadSheet } from "./PhoneNewThreadSheet.tsx"
+import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { useSnapshot } from "valtio"
 import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
@@ -801,6 +803,16 @@ export function MobileBoard() {
   useEffect(() => (barRef.current ? trackBottomFloat("phone-bottom-bar", barRef.current) : undefined), [])
   const fabRef = useRef<HTMLButtonElement>(null)
   useEffect(() => (fabRef.current ? trackBottomFloat("phone-new-thread", fabRef.current) : undefined), [])
+  // A HOLD ON THE + starts a thread with a picture (PhoneNewThreadSheet): a tap is still a blank one. Not on a
+  // read-and-answer session, whose page draws no prompt box to take the picture.
+  const [attachSheet, setAttachSheet] = useState(false)
+  const readAndAnswer = useReadAndAnswerHost() !== null
+  const fabPress = useLongPress(() => { if (!readAndAnswer) setAttachSheet(true) })
+  const fabPressRef = fabPress.ref
+  const fabRefs = useCallback((el: HTMLButtonElement | null) => {
+    fabRef.current = el
+    fabPressRef(el)
+  }, [fabPressRef])
   // Both optimistic overlays, exactly as the rail composes them: a just-sent steer pulls a row into the
   // running reading and a just-clicked Mark-as-done drops it into Done, each folded in BEFORE any band
   // is derived — so a row's appearance and its band always land together. The phone adds a just-swiped
@@ -1126,13 +1138,15 @@ export function MobileBoard() {
       </FrizzLoaderExit>
 
       <button
-        ref={fabRef}
+        {...fabPress}
+        ref={fabRefs}
         type="button"
         data-mobile-new-thread
         aria-label="New thread"
-        onClick={openNewThread}
+        onClick={() => openNewThread()}
+        // No callout, no text selection: a hold on the + is the attach gesture.
+        style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none", right: FAB_GAP_PX, bottom: `calc(${BAR_PX + FAB_GAP_PX}px + env(safe-area-inset-bottom))`, width: FAB_PX, height: FAB_PX }}
         className={`button-outline fixed ${Z_CHROME} flex items-center justify-center rounded-full bg-fg text-bg shadow-[0_6px_18px_rgb(0_0_0/0.22)] active:brightness-90`}
-        style={{ right: FAB_GAP_PX, bottom: `calc(${BAR_PX + FAB_GAP_PX}px + env(safe-area-inset-bottom))`, width: FAB_PX, height: FAB_PX }}
       >
         <Plus size={26} strokeWidth={2.2} />
       </button>
@@ -1156,6 +1170,7 @@ export function MobileBoard() {
           <BarTab tab="done" label="Done" icon={CircleCheck} active={tab === "done" && !statusView} onClick={() => selectTab("done")} />
         </div>
       </nav>
+      <SheetPresence>{attachSheet ? <PhoneNewThreadSheet onClose={() => setAttachSheet(false)} /> : null}</SheetPresence>
       <SheetPresence>{actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}</SheetPresence>
       {projectSheet.element}
     </div>
