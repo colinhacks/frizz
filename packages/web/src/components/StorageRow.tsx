@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { useSnapshot } from "valtio"
 import { HardDrive } from "lucide-react"
 import type { DiskUsage } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { store } from "../store.ts"
 import { DISK_POLL_MS, diskLine, diskTone, fillRate, keepReadings, usedFraction } from "../lib/diskUsage.ts"
 import { SettingsRow } from "./SettingsParts.tsx"
 
@@ -16,22 +18,35 @@ import { SettingsRow } from "./SettingsParts.tsx"
  * device's storage.
  */
 export function StorageRow({ phone }: { phone: boolean }) {
+  // The reading comes from the same machine over the same connection, so the two go down together (an update's
+  // restart, a dropped network). Asked only while connected; the query would otherwise keep its last answer
+  // through every failure, and the row would show a stale percent as if it were live.
+  const { connection } = useSnapshot(store)
+  const connected = connection === "open"
   const disk = useQuery({
     queryKey: ["diskUsage"],
     queryFn: ({ signal }) => rpc.diskUsage(undefined, { signal }),
     refetchInterval: DISK_POLL_MS,
     staleTime: 0,
     gcTime: 0,
+    enabled: connected,
   })
   const [readings, setReadings] = useState<DiskUsage[]>([])
   useEffect(() => {
-    if (disk.data) setReadings((kept) => keepReadings(kept, disk.data))
-  }, [disk.data])
-  const d = disk.data
+    if (disk.data && connected && !disk.isError) setReadings((kept) => keepReadings(kept, disk.data))
+  }, [disk.data, connected, disk.isError])
+  // A gap is not a minute of no change: the trend starts again once it reads again.
+  useEffect(() => {
+    if (!connected || disk.isError) setReadings([])
+  }, [connected, disk.isError])
+  const d = connected && !disk.isError ? disk.data : undefined
   const used = d ? usedFraction(d) : undefined
   const tone = d ? diskTone(d) : undefined
   // Two lines in every state, like the rows above it, so the group does not grow as the reading lands.
-  const description = d ? diskLine(d, fillRate(readings)) : disk.isError ? "Couldn't read the disk" : "Reading the disk…"
+  const description = d ? diskLine(d, fillRate(readings))
+    : !connected ? "Can't be read until it reconnects"
+    : disk.isError ? "Couldn't read the disk"
+    : "Reading the disk…"
   return (
     <SettingsRow
       phone={phone}
