@@ -738,6 +738,72 @@ export function detectProjectIcon(root: string): ProjectIconCandidate | undefine
   return projectIconCandidates(root)[0]
 }
 
+/** How many of the scan's candidates the icon picker offers. */
+export const ICON_CHOICE_LIMIT = 8
+
+/**
+ * The candidates the icon picker offers, best first: the scan's own pick, then its runners-up.
+ *
+ * The scan picks one of these and used to throw the rest away, so a wrong pick left the operator one
+ * way out, uploading the right file by hand from wherever it lived. Showing the runners-up turns that
+ * into a tap.
+ *
+ * ONE PICTURE, ONE CHOICE. A repo commonly carries the same logo in two or three places (a docs site's
+ * `public/` and the root's `logo.svg` copied from it), and at two or three sizes in one place
+ * (`icon-192.png` and `icon-512.png`), and a list of the same picture over and over reads as broken.
+ * Identical bytes collapse into the best-ranked copy, and so do one directory's sizes of one name.
+ */
+export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): ProjectIconCandidate[] {
+  const seen = new Set<string>()
+  const choices: ProjectIconCandidate[] = []
+  for (const candidate of projectIconCandidates(root)) {
+    let hash: string
+    try {
+      hash = iconContentHash(readFileSync(candidate.path))
+    } catch {
+      continue
+    }
+    const sized = join(dirname(candidate.path), basename(candidate.path, extname(candidate.path)).toLowerCase().replace(/[-_@]?\d+(x\d+)?$/u, ""))
+    if (seen.has(hash) || seen.has(sized)) continue
+    seen.add(hash)
+    seen.add(sized)
+    choices.push(candidate)
+    if (choices.length >= limit) break
+  }
+  return choices
+}
+
+/**
+ * Serve one of the picker's choices by its path RELATIVE to the project — what the picker's tiles
+ * draw. Only a path the scan itself offers is served, so this route cannot be aimed at any other file
+ * in the project, and the response is confined to the project's tree exactly as the icon's is.
+ */
+export function resolveProjectIconChoiceResponse(
+  id: string | undefined,
+  choice: string,
+  options: { home?: string } = {},
+): ProjectIconResult {
+  if (!id) return { status: 400 }
+  const home = options.home ?? homedir()
+  const entry = readRegistry(home).projects.find((project) => project.id === id)
+  if (!entry) return { status: 404 }
+  const wanted = join(entry.path, choice)
+  const found = projectIconChoices(entry.path).find((candidate) => candidate.path === wanted)
+  if (!found) return { status: 404 }
+  const contentType = iconMediaType(found.path)
+  if (!contentType) return { status: 404 }
+  try {
+    const real = realpathSync(found.path)
+    const root = realpathSync(entry.path)
+    if (!real.startsWith(root + sep) || !statSync(real).isFile()) return { status: 404 }
+    const body = readFileSync(real)
+    const hash = iconContentHash(body)
+    return { status: 200, contentType, body, hash, etag: `W/"${hash}"` }
+  } catch {
+    return { status: 404 }
+  }
+}
+
 const MEDIA_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".svg": "image/svg+xml",

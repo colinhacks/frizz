@@ -14,7 +14,7 @@ import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE
 import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { restoreToolImage } from "./transcript.ts"
 import { localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
-import { resolveProjectIconResponse } from "./project-icon.ts"
+import { resolveProjectIconChoiceResponse, resolveProjectIconResponse } from "./project-icon.ts"
 import { resolveLocalVisualization } from "./local-visualization.ts"
 import { CALLER_HEADER, requestOriginFrom, withRequestOrigin } from "./audit.ts"
 import { callerAccess, refuseRemoteRoute, remoteGate, remoteRouteAllowed } from "./remote-gate.ts"
@@ -310,7 +310,10 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // is revalidated every time instead, since the bytes it is answered with are not the ones it names.
   app.get(frizzRoute("/project-icon"), (c) => {
     const size = Number(c.req.query("s")) || undefined
-    const r = resolveProjectIconResponse(c.req.query("id"), { size })
+    // `choice` is one of the icon picker's tiles (project-icon.ts projectIconChoices), by its path in the
+    // project: never cached on a version, since nothing on the card names it.
+    const choice = c.req.query("choice")
+    const r = choice !== undefined ? resolveProjectIconChoiceResponse(c.req.query("id"), choice) : resolveProjectIconResponse(c.req.query("id"), { size })
     // No icon: nothing to cache either, since one committed later must be found on the next load.
     if (r.status === 204) return c.body(null, 204, { "cache-control": "private, no-cache" })
     if (r.status !== 200) return c.text(String(r.status), r.status)
