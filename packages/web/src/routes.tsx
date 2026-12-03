@@ -10,7 +10,7 @@ import { ProjectRail, RAIL_INSET_CLASS } from "./components/ProjectRail.tsx"
 import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
-import { applyPath, isGridAddress, registerNavigate, threadParam } from "./lib/router.ts"
+import { applyLocation, isGridAddress, poppedTo, registerNavigate, threadParam } from "./lib/router.ts"
 import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
@@ -315,7 +315,7 @@ function ConsoleRoute() {
  *
  * The drawer stack is valtio state, not route state, because a drawer is a stack with its own
  * animated unwind and several ways to open — so the URL is one input to it rather than its owner.
- * This is the direction react-router does not do for us: it resolves the path, and `applyPath` turns
+ * This is the direction react-router does not do for us: it resolves the path, and `applyLocation` turns
  * the path and its `?thread=` into "which view, which thread is open, and is it a drawer or a queue
  * card". The other direction (store → URL) lives in lib/router.ts, which now navigates rather than
  * calling history directly.
@@ -323,7 +323,7 @@ function ConsoleRoute() {
 function useRouteToStore() {
   const location = useLocation()
   useEffect(() => {
-    applyPath(innerPath(location.pathname), location.search)
+    applyLocation(location.pathname, location.search)
   }, [location.pathname, location.search])
 }
 
@@ -430,3 +430,8 @@ export const router = createBrowserRouter([
     ],
   },
 ])
+// Back or Forward, as the router hears it, before anything renders it (lib/router.ts poppedTo). A pop
+// lands before its render does, so this is the one place that sees one the render never shows.
+router.subscribe((state) => {
+  if (state.historyAction === "POP" && state.navigation.state === "idle") poppedTo(state.location.pathname, state.location.search)
+})

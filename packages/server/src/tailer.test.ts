@@ -3643,6 +3643,21 @@ test("tailer: a registered row's agent_session_id is excluded from foreign disco
   assert.deepEqual(t.foreignIds(), ["genuinely-foreign"], "neither id a row owns may surface as a foreign thread")
 })
 
+// A new thread's slug IS its first session id (dispatch.ts). A re-dispatch moves `session_id` on and
+// keeps the slug, so the first transcript is named by the slug alone — and must not come back as an
+// external thread carrying the very id the board already shows for this one.
+test("tailer: a row's slug is excluded from foreign discovery, for a thread named by its first session id", () => {
+  const h = harness()
+  h.storage.upsertSession(row({ slug: "first-session-id", session_id: "second-session-id" }))
+  h.clock.ms = FCLOCK
+  const { t } = foreignTailer(h)
+  foreignFile(h.logDir, "first-session-id", [IN_FLIGHT, TOOL, DONE], FRESH_MTIME)
+  foreignFile(h.logDir, "second-session-id", [IN_FLIGHT], FRESH_MTIME)
+  foreignFile(h.logDir, "genuinely-foreign", [IN_FLIGHT], FRESH_MTIME)
+  t.tick()
+  assert.deepEqual(t.foreignIds(), ["genuinely-foreign"])
+})
+
 test("tailer: a FORGOTTEN phantom's transcript is never re-added by foreign discovery (tombstone)", () => {
   const h = harness()
   h.clock.ms = FCLOCK

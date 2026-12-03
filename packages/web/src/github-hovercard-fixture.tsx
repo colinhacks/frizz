@@ -88,7 +88,7 @@ const CARDS: { id: string; caption: string; card: GithubRefCard }[] = [
   },
   {
     id: "pr-open",
-    caption: "Open pull request",
+    caption: "Open pull request, ready: into the default branch, checks green, approved",
     card: {
       ...base,
       ref: "nubjs/nub#701",
@@ -103,6 +103,132 @@ const CARDS: { id: string; caption: string; card: GithubRefCard }[] = [
       additions: 254,
       deletions: 19,
       changedFiles: 4,
+      comments: 6,
+      baseRef: "main",
+      headRef: "optional-paths",
+      defaultBranch: "main",
+      checks: { total: 18, passing: 18, failing: 0, pending: 0 },
+      reviewDecision: "APPROVED",
+      mergeStateStatus: "CLEAN",
+    },
+  },
+  {
+    id: "pr-stacked",
+    caption: "Draft stacked on another branch — the base is amber because it is not main",
+    card: {
+      ...base,
+      ref: "nubjs/nub#712",
+      kind: "pr",
+      url: "https://github.com/nubjs/nub/pull/712",
+      title: "lockfile: record optionality per edge",
+      body: "Stacked on #701. Persists the per-edge optional bit so a frozen install reproduces the same skip decisions.",
+      state: "DRAFT",
+      at: "2026-08-13T15:10:00Z",
+      authorLogin: "colinhacks",
+      additions: 412,
+      deletions: 38,
+      changedFiles: 9,
+      baseRef: "optional-paths",
+      headRef: "lockfile-optional-edges",
+      defaultBranch: "main",
+      checks: { total: 18, passing: 5, failing: 0, pending: 13 },
+      reviewDecision: "REVIEW_REQUIRED",
+      mergeStateStatus: "DRAFT",
+    },
+  },
+  {
+    id: "pr-blocked",
+    caption: "Open but blocked — failing checks, changes requested, conflicts with its base",
+    card: {
+      ...base,
+      ref: "nubjs/nub#698",
+      kind: "pr",
+      url: "https://github.com/nubjs/nub/pull/698",
+      title: "install: retry a failed tarball fetch with backoff",
+      body: "Three attempts at 250ms, 1s and 4s before the install fails, with the registry error kept from the last one.",
+      state: "OPEN",
+      at: "2026-08-09T09:00:00Z",
+      authorLogin: "octocat",
+      additions: 188,
+      deletions: 64,
+      changedFiles: 7,
+      comments: 14,
+      baseRef: "main",
+      headRef: "fetch-retry-backoff-with-a-much-longer-branch-name",
+      defaultBranch: "main",
+      checks: { total: 18, passing: 14, failing: 2, pending: 2 },
+      reviewDecision: "CHANGES_REQUESTED",
+      mergeStateStatus: "DIRTY",
+    },
+  },
+  {
+    id: "pr-fork-queue",
+    caption: "From a fork, in the merge queue — the head reads owner:branch",
+    card: {
+      ...base,
+      ref: "nubjs/nub#703",
+      kind: "pr",
+      url: "https://github.com/nubjs/nub/pull/703",
+      title: "docs: explain how optional dependencies are skipped",
+      body: "Adds a section to the install guide on what a skipped optional build prints and how to make it fatal.",
+      state: "OPEN",
+      at: "2026-08-12T08:00:00Z",
+      authorLogin: "octocat",
+      labels: [{ name: "docs", color: "0075ca" }],
+      additions: 42,
+      deletions: 3,
+      changedFiles: 1,
+      comments: 2,
+      baseRef: "main",
+      headRef: "docs-optional",
+      headOwner: "octocat",
+      defaultBranch: "main",
+      checks: { total: 6, passing: 6, failing: 0, pending: 0 },
+      reviewDecision: "APPROVED",
+      mergeStateStatus: "CLEAN",
+      inMergeQueue: true,
+    },
+  },
+  {
+    id: "pr-gated",
+    caption: "A first-time contributor's fork PR whose workflows wait for a maintainer's approval",
+    card: {
+      ...base,
+      ref: "nubjs/nub#706",
+      kind: "pr",
+      url: "https://github.com/nubjs/nub/pull/706",
+      title: "cli: accept --frozen as an alias of --frozen-lockfile",
+      body: "Matches what pnpm and yarn accept, so a CI script ported from either keeps working.",
+      state: "OPEN",
+      at: "2026-08-13T18:00:00Z",
+      authorLogin: "octocat",
+      additions: 14,
+      deletions: 2,
+      changedFiles: 2,
+      baseRef: "main",
+      headRef: "frozen-alias",
+      headOwner: "octocat",
+      defaultBranch: "main",
+      checks: { total: 3, passing: 3, failing: 0, pending: 0, gated: 4 },
+      reviewDecision: "REVIEW_REQUIRED",
+      mergeStateStatus: "BLOCKED",
+    },
+  },
+  {
+    id: "pr-legacy",
+    caption: "A card from a server without the new fields — draws exactly as before",
+    card: {
+      ...base,
+      ref: "nubjs/nub#699",
+      kind: "pr",
+      url: "https://github.com/nubjs/nub/pull/699",
+      title: "resolver: dedupe peer ranges before solving",
+      body: "",
+      state: "OPEN",
+      at: "2026-08-10T08:00:00Z",
+      authorLogin: "colinhacks",
+      additions: 31,
+      deletions: 12,
     },
   },
   {
@@ -122,7 +248,7 @@ const CARDS: { id: string; caption: string; card: GithubRefCard }[] = [
   },
   {
     id: "pr-merged",
-    caption: "Merged pull request",
+    caption: "Merged — the byline names who merged it; no status row",
     card: {
       ...base,
       ref: "nubjs/nub#690",
@@ -132,9 +258,18 @@ const CARDS: { id: string; caption: string; card: GithubRefCard }[] = [
       body: "Skip-and-record, not skip-and-hide: each skipped package is warned with the build error.",
       state: "MERGED",
       at: "2026-07-30T08:00:00Z",
-      authorLogin: "colinhacks",
+      authorLogin: "octocat",
       additions: 76,
       deletions: 12,
+      changedFiles: 3,
+      comments: 5,
+      baseRef: "main",
+      headRef: "warn-optional-builds",
+      defaultBranch: "main",
+      checks: { total: 18, passing: 18, failing: 0, pending: 0 },
+      mergeStateStatus: "UNKNOWN",
+      mergedAt: "2026-07-31T10:00:00Z",
+      mergedBy: "colinhacks",
     },
   },
   {
@@ -152,6 +287,10 @@ const CARDS: { id: string; caption: string; card: GithubRefCard }[] = [
       authorLogin: "octocat",
       additions: 3,
       deletions: 41,
+      changedFiles: 2,
+      baseRef: "main",
+      headRef: "all-builds-non-fatal",
+      defaultBranch: "main",
     },
   },
   {
@@ -195,20 +334,33 @@ const CARDS: { id: string; caption: string; card: GithubRefCard }[] = [
 // request is still built, sent and parsed by lib/githubHovercards.ts, so a regression in the batching
 // or the ref harvesting still fails this fixture.
 const BY_REF = new Map(CARDS.map(({ card }) => [card.ref, card]))
+// What a REFRESH (the hover's revalidation) answers for a PR whose state moved since the page loaded:
+// the stacked draft's checks finished. A plain batch still gets the original card, so a refresh is the
+// only way this newer one reaches the screen.
+const AFTER_REFRESH = new Map<string, GithubRefCard>([
+  ["nubjs/nub#712", { ...BY_REF.get("nubjs/nub#712")!, checks: { total: 18, passing: 18, failing: 0, pending: 0 } }],
+])
 const originalFetch = globalThis.fetch.bind(globalThis)
 let requestLog: string[][] = []
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
   if (!url.includes("githubRefPreview")) return originalFetch(input as RequestInfo, init)
-  const refs: string[] = JSON.parse(new URL(url, location.origin).searchParams.get("input") ?? "{}").refs ?? []
+  const request = JSON.parse(new URL(url, location.origin).searchParams.get("input") ?? "{}") as { refs?: string[]; refresh?: boolean }
+  const refs: string[] = request.refs ?? []
   requestLog.push(refs)
   ;(window as unknown as { __ghRefRequests: string[][] }).__ghRefRequests = requestLog
   // Stamp the fetch time the way the SERVER does, so the client's own staleness rule is exercised
   // against a real clock. `?stale=1` back-dates it past the TTL, which is the only way to drive the
   // hover's stale-while-revalidate branch deterministically.
-  const stampedAt = new URLSearchParams(location.search).has("stale") ? Date.now() - 10 * 60_000 : Date.now()
-  const cards = refs.map((ref) => BY_REF.get(ref)).filter(Boolean).map((card) => ({ ...card!, fetchedAt: stampedAt }))
+  // `?age=<seconds>` back-dates it by exactly that much, which is how the SHORTER life of a PR whose
+  // checks are still running is driven: at `?age=20` a settled card is fresh and a running one is stale.
+  const params = new URLSearchParams(location.search)
+  const stampedAt = request.refresh ? Date.now() : params.has("stale") ? Date.now() - 10 * 60_000 : Date.now() - Number(params.get("age") ?? 0) * 1000
+  const cards = refs
+    .map((ref) => (request.refresh ? (AFTER_REFRESH.get(ref) ?? BY_REF.get(ref)) : BY_REF.get(ref)))
+    .filter(Boolean)
+    .map((card) => ({ ...card!, fetchedAt: stampedAt }))
   const missing = refs.filter((ref) => !BY_REF.has(ref))
   // A beat of latency, so a hover that lands before the batch returns is exercised rather than
   // accidentally always racing ahead of it.
@@ -217,7 +369,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof globalThis.fetch
 
 const PROSE = `An open issue #660, a merged pull request #690, a draft #705 and the commit
-nubjs/nub@92ed4cc. A number that names nothing: #4242. The author's literal bytes stay literal:
+nubjs/nub@92ed4cc. A ready pull request #701 and a stacked draft #712 whose checks are still running. A number that names nothing: #4242. The author's literal bytes stay literal:
 \`#660\`.`
 
 function LiveProse() {
@@ -233,10 +385,10 @@ function Fixture() {
       <div className="flex flex-wrap items-start gap-6">
         {CARDS.map(({ id, caption, card }) => (
           <section key={id} data-case={id} className="flex flex-col gap-2">
-            <div className="text-xs text-muted">{caption}</div>
+            <div className="max-w-[362px] text-xs text-muted">{caption}</div>
             {/* The same surface + radius PopoverContent gives it in the app, so what is measured here
                 is what ships rather than a bare panel. */}
-            <div data-card className={`${OPAQUE_SURFACE_BASE} overflow-hidden rounded-lg`}>
+            <div data-card className={`${OPAQUE_SURFACE_BASE} self-start overflow-hidden rounded-lg`}>
               <GithubRefCardBody card={card} nowMs={NOW} />
             </div>
           </section>

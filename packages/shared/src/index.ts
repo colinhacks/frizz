@@ -98,6 +98,33 @@ export const CodexModel = z.object({
 })
 export type CodexModel = z.infer<typeof CodexModel>
 
+// The repository Frizz's release notes are published in: what the server reads them from, and what a bare
+// `#123` in them links to on the board. Fixed, so no caller of the `changelog` query can name another.
+export const CHANGELOG_REPO = "colinhacks/frizz"
+
+// One published release of Frizz, read from the project's GitHub releases (server/src/changelog.ts).
+// `package` says which of the two npm packages it is: the server, which the Update button installs, or
+// the `npx frizz` command, which only a restart from the terminal replaces. `body` is the release notes
+// as published, Markdown; `summary` is their opening paragraph, when they open with one.
+export const ChangelogEntry = z.object({
+  package: z.enum(["server", "shell"]),
+  version: z.string(),
+  publishedAt: z.string(),
+  url: z.string(),
+  body: z.string(),
+  summary: z.string().optional(),
+})
+export type ChangelogEntry = z.infer<typeof ChangelogEntry>
+
+// Newest first. `fetchedAt` is when GitHub last answered (epoch ms), absent before it ever has; `error`
+// says why the latest look failed, beside whatever the cache still holds.
+export const ChangelogResult = z.object({
+  entries: z.array(ChangelogEntry),
+  fetchedAt: z.number().optional(),
+  error: z.string().optional(),
+})
+export type ChangelogResult = z.infer<typeof ChangelogResult>
+
 // One selectable Claude Code model, as the pinned Claude runtime RESOLVES it (the claudeModels RPC).
 // `alias` is the `claude --model` word Frizz dispatches with and keys every preference on ("opus");
 // `label` is the resolved edition the operator should read in the picker ("Opus 5.5"), derived from
@@ -120,9 +147,9 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>
 // GPT-5.5 alone while the browser's fallback included the current generation, so an older Codex app
 // rewriting the machine-wide cache made a model visible in one tab and unavailable in another.
 // Keep the order/defaults in step with the pinned runtime's catalogue when that runtime moves.
-// Re-read from codex-cli 0.172.0 on 2026-11-24: identical in every field to 0.171.0's of 2026-11-19,
-// 0.170.0's of 2026-11-18 and 0.169.1's, and all four builds compile in the same bundled list (0.170.0,
-// 0.171.0 and 0.172.0 carry #62106 too).
+// Re-read from codex-cli 0.173.0 on 2026-12-01: identical in every field to 0.172.0's of 2026-11-24,
+// 0.171.0's of 2026-11-19, 0.170.0's of 2026-11-18 and 0.169.1's, and all five builds compile in the same
+// bundled list (0.170.0 through 0.173.0 carry #62106 too).
 // 0.169.1's of 2026-11-17 (codex PR #62106) added gpt-6.2-sol at priority 1, now the default, and
 // gpt-6.2-astra at 2 (both default low, all six efforts), and reordered the rest: gpt-6.1-terra above
 // gpt-6.1-sol, then gpt-6-astra. Defaults and efforts of the older slugs did not move.
@@ -134,7 +161,7 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>
 // cache's display names are hyphenated except Terra's; the mirror keeps them all spaced); defaults vary
 // by model generation. gpt-5.5, hidden since 0.161.0 (visibility "hide", so the live picker dropped it
 // too), has been gone from the catalogue since 0.163.0, which is why the mirror does not list it.
-export const CODEX_MODELS_FALLBACK_VERSION = "0.172.0"
+export const CODEX_MODELS_FALLBACK_VERSION = "0.173.0"
 export const CODEX_MODELS_FALLBACK: CodexModel[] = [
   { slug: "gpt-6.2-sol", displayName: "GPT-6.2 Sol", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
   { slug: "gpt-6.2-astra", displayName: "GPT-6.2 Astra", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
@@ -5092,7 +5119,19 @@ export function hasLiveOps(t: ThreadView): boolean {
   if (watchingRest(t)) return false
   if (hasLiveSubAgents(t)) return true
   if (t.waitStatus === "working" && t.runtime === "turn-idle") return true
-  return t.awaitingBackground === true && !parkedOnArmedTimerAlone(t)
+  return t.awaitingBackground === true && !parkedOnArmedTimerAlone(t) && !parkedOnHumanStepsAlone(t)
+}
+
+// STEPS THE HUMAN OWES ARE NOT LIVE WORK EITHER. The server sets `awaitingBackground` for a rest on
+// `steps:` (board.ts hasDeclaredWait → hasHumanSteps) so the resting card can draw the to-do list, and
+// read as live ops that flag kept the operator's own snooze from parking the row: deriveNeedsYou dequeued
+// it while the client still drew it in the Queue. Since 2026-12-02 such a rest is an ask (needsAction),
+// so the same gap would also have counted a snoozed one among the asks. Only when nothing else is out:
+// a running shell, an armed watch or a live sub-agent alongside the steps is still live work.
+export function parkedOnHumanStepsAlone(t: ThreadView): boolean {
+  if (t.awaitingBackground !== true || !restsOnOwedSteps(t)) return false
+  if (hasLiveSubAgents(t) || (t.bgShells ?? []).some((s) => s.state === "running")) return false
+  return !(t.watches ?? []).some((w) => w.state === "armed")
 }
 
 /** At rest on a wait its worker called `watching`, which the server honoured — so the thread is
@@ -5399,6 +5438,41 @@ export function hasStandingQuestion(t: { readonly questions?: readonly { readonl
   return (t.questions ?? []).some((q) => q.standing !== false)
 }
 
+/**
+ * Whether the thread's to-do list still owes the worker a report: a step not yet ticked, or a tick (or
+ * untick) staged but not yet sent. `humanTodos` is the thread's whole list, folded across every `steps:`
+ * rest and the ticks the human sent (server human-todos.ts foldHumanSteps, humanTodoView), so a step stays
+ * listed through later rests until a `done` fence, an empty `steps:` or a newer list leaves it out. An
+ * archived thread carries none. A staged tick is still owed: the boxes are ticked on this screen, but
+ * nothing has told the worker, so the thread still waits on the human to send them (web
+ * lib/awaitingPresentation carriesOwedSteps reads the list the same way).
+ *
+ * NOT web lib/stepsAnswer.ts `owesSteps`, which answers what the phone bar's Done may offer and reads the
+ * last fence's steps too. This one is the list alone; whether owed steps are what the thread is WAITING
+ * on at this rest is `restsOnOwedSteps`.
+ */
+export function owesHumanSteps(t: { readonly humanTodos?: readonly { readonly done: boolean; readonly staged?: boolean }[] }): boolean {
+  return (t.humanTodos ?? []).some((todo) => !todo.done || todo.staged === true)
+}
+
+/**
+ * Whether this rest is waiting on steps the human still owes, by the server's own queue reason: the
+ * last fence lists `steps:` (board.ts hasHumanSteps), or a steps handoff still stands under a later quiet
+ * park (`heldHandoff`, board.ts handoffStands). Owed steps alone are not enough: a human who did the act
+ * and answered in words, without ticking the box, ends the handoff while the step stays listed, and
+ * every later rest would have counted as an ask the server no longer queues for (Pullfrog on
+ * colinhacks/frizz#174).
+ *
+ * ONE READING FOR BOTH SIDES. The server's own ask classification (board.ts derivePlainReport's
+ * `humanSteps`) calls this over the same three fields it puts on the view, so the queue's "this is an
+ * ask, not a report" and the board's `needsAction` cannot disagree about steps again: they did until
+ * 2026-12-02, when the server queued a steps rest as an ask and this predicate's caller left it out.
+ */
+export function restsOnOwedSteps(t: Pick<ThreadView, "lastFence" | "heldHandoff" | "humanTodos">): boolean {
+  if (!owesHumanSteps(t)) return false
+  return (t.lastFence?.kind === "awaiting" && awaitingSteps(t.lastFence.hints).length > 0) || t.heldHandoff === true
+}
+
 // Moved here from web/src/groups.ts (which re-exports it) on 2026-09-30 so the SERVER can count a
 // project's asks for the phone's projects list with the rule the phone board's tab badges use.
 // A thread "needs action" when it is genuinely waiting on the human — and ONLY once the agent has
@@ -5447,6 +5521,12 @@ export function needsAction(t: ThreadView): boolean {
   // STANDING ones only (hasStandingQuestion): a question the worker has rested past since is still
   // open, but it is not what queues the thread, so it is not what makes the row an ask.
   if (hasStandingQuestion(t) && t.runtime !== "running" && t.runtime !== "spawning") return true
+  // STEPS THE HUMAN OWES (an `awaiting` fence's `steps:`, kept on the thread's to-do list as `humanTodos`)
+  // are as much an ask as a question: the thread cannot move until the human performs them, and the server
+  // already queues it for them (deriveNeedsYou). Until 2026-12-02 this predicate left them out, so a
+  // sign-in only the human could approve wore the bare-rest mark and no "need you" badge counted it.
+  // Same rest-gate as the questions above.
+  if (restsOnOwedSteps(t) && t.runtime !== "running" && t.runtime !== "spawning") return true
   // CRASH / STALL net (replaces the old `unread`-gated clause — `unread` no longer drives anything).
   // A thread whose status still claims WORK IN FLIGHT (active or planning) but whose backing agent
   // PROCESS is gone — `exited` (session row present, worker process dead) or `none` (registry lost the row)
@@ -7716,11 +7796,50 @@ export const GithubRefCard = z.object({
   deletions: z.number().int().nonnegative().optional(),
   changedFiles: z.number().int().nonnegative().optional(),
   comments: z.number().int().nonnegative().optional(),
+  // PULL REQUESTS ONLY, and every one optional: a card from a server that predates them still parses,
+  // and simply draws without the branch line and status row.
+  baseRef: z.string().optional(), // the branch it merges INTO
+  headRef: z.string().optional(),
+  headOwner: z.string().optional(), // set only when the head lives in a fork, so it reads `owner:branch`
+  defaultBranch: z.string().optional(), // the base repo's, so a stacked PR's base can be told apart
+  // The head commit's check rollup, reduced to counts. `pending` is queued + running; a skipped check
+  // counts toward nothing. `gated` is the workflows held for a maintainer's "Approve and run", which
+  // produce no check run and so are in none of the other counts.
+  checks: z
+    .object({
+      total: z.number().int().nonnegative(),
+      passing: z.number().int().nonnegative(),
+      failing: z.number().int().nonnegative(),
+      pending: z.number().int().nonnegative(),
+      gated: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
+  reviewDecision: z.string().optional(), // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED
+  mergeStateStatus: z.string().optional(), // CLEAN | DIRTY | BEHIND | BLOCKED | UNSTABLE | DRAFT | UNKNOWN …
+  inMergeQueue: z.boolean().optional(),
+  autoMerge: z.boolean().optional(),
+  mergedAt: z.string().optional(),
+  mergedBy: z.string().optional(),
+  mergedByAvatar: z.string().optional(),
   // Epoch ms of the fetch this card came from. The CLIENT owns the freshness decision (render the
   // cached card instantly, then revalidate if it is old), so it has to be able to see the age.
   fetchedAt: z.number().int().nonnegative(),
 })
 export type GithubRefCard = z.infer<typeof GithubRefCard>
+
+/**
+ * Whether a card shows a PR whose state is still MOVING: checks queued or running, or a mergeability
+ * GitHub has not finished computing. GitHub computes `mergeStateStatus` lazily, so the first ask after a
+ * push routinely answers UNKNOWN and the next one, seconds later, has the verdict.
+ *
+ * Both caches give such a card a shorter life — the server's TTL and the client's hover revalidation —
+ * because a "3/18 running" served for five minutes is a wrong answer, not a slightly old one. A settled
+ * card keeps the long TTLs: nothing about it changes until someone pushes or reviews.
+ */
+export function isGithubCardSettling(card: GithubRefCard): boolean {
+  if (card.kind !== "pr" || (card.state !== "OPEN" && card.state !== "DRAFT")) return false
+  return (card.checks?.pending ?? 0) > 0 || card.mergeStateStatus === "UNKNOWN"
+}
 
 // ONE request for every reference on the page. The whole point of the batch is that a hover costs no
 // round trip at all: the client asks for a screenful of refs as the prose renders and answers the
@@ -8557,9 +8676,9 @@ export type ProjectCard = z.infer<typeof ProjectCard>
  * The rail's badge draws `queued` alone; `running` is named in the square's tooltip and on the phone's
  * projects list. A project absent from the map has no board open on this server — no badge, not a zero.
  *
- * `asks` is the phone's number, not the rail's: the threads waiting on a human ANSWER (`boardAskThread`,
- * the rule the phone's Pinned shelf and Projects badges count with), a subset of `queued` that leaves out
- * rested handoffs. The phone's projects list draws it in the accent; the desktop rail does not read it.
+ * `asks` is the phone's number: the threads waiting on a human answer or act (`boardAskThread`, the rule
+ * the phone's Pinned shelf and Projects badges count with), a subset of `queued` that leaves out rested
+ * handoffs. The phone's projects list draws it in the accent; the desktop rail names it in the tooltip.
  */
 export const ProjectRailCounts = z.object({
   queued: z.number().int().nonnegative(),

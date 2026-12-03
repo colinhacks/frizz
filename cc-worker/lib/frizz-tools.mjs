@@ -1145,8 +1145,8 @@ const THREADS = {
     "FIND ONE BY ITS NAME WITH `--find`. Told about a thread by name (\"tell the releaser\", \"the resolver " +
     "cache thread\"), search for it: `frizzctl threads --find releaser`. It looks at every project this Frizz " +
     "has open and every band, Done included, matching each word against the start of a word in the title " +
-    "the human sees, the slug, and the other names it has had, best match first. The slug comes from the " +
-    "thread's first prompt and never changes, so it often reads nothing like the name.\n\n" +
+    "the human sees, the slug, and the other names it has had, best match first. The slug never changes, " +
+    "and it is an opaque id (on an older thread, words from its first prompt), so it rarely reads like the name.\n\n" +
     "`--json` prints the whole listing — every field, ISO timestamps — for `jq`. It only reads: nothing is " +
     "changed, and no thread is woken by being listed.",
   inputSchema: {
@@ -3173,6 +3173,8 @@ async function addPersistentWatch(slug, command, forValue, description) {
  *   then       — further positionals that depend on the first one's value, for the commands that
  *                switch on an `action` (`frizzctl timer cancel tmr_ab12`).
  *   wrap       — the one array argument a bare JSON array, or a single item, is taken to be.
+ *   words      — the one string flag whose value runs on over the bare words after it, up to the next
+ *                flag, so a phrase needs no quotes (`frizzctl threads --find cache thread`).
  *   retired    — the text a retired command prints instead of running: its refusal, and its `--help`.
  *   examples   — real invocations, shown under the command's own help.
  *
@@ -3340,6 +3342,7 @@ const CLI = {
     group: "Other threads",
     summary: "List a project's threads, or find one by name on every project: slug, title and where it sits",
     positional: ["project"],
+    words: "find",
     examples: ["frizzctl threads", "frizzctl threads nub", "frizzctl threads --all --json", "frizzctl threads --find releaser"],
   },
   steer: {

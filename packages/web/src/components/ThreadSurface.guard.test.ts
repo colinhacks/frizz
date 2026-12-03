@@ -27,7 +27,7 @@ const SHELL = "components/ThreadSurface.tsx"
 
 test("the thread's contexts, its answering controller and its drop zone are wired in the shell alone", () => {
   // What the shell provides — a provider anywhere else is a second, partial shell.
-  for (const provider of ["ThreadSlugContext.Provider", "QueueDismissContext.Provider", "SendScopeContext.Provider", "ComposerSendContext.Provider", "<RegisteredAnsweringProvider", "<TranscriptCommentsProvider", "<TranscriptCommentLayer"]) {
+  for (const provider of ["ThreadSlugContext.Provider", "QueueDismissContext.Provider", "SendScopeContext.Provider", "ComposerSendContext.Provider", "<RegisteredAnsweringProvider", "<TranscriptCommentsProvider", "<TranscriptCommentLayer", "<QuestionNavProvider"]) {
     assert.deepEqual(filesWith(provider), [SHELL], `${provider} is mounted by ThreadSurface, for every surface at once`)
   }
   // What the shell calls — each also appears in the module that defines it.
@@ -36,6 +36,7 @@ test("the thread's contexts, its answering controller and its drop zone are wire
   assert.deepEqual(filesWith("useComposerSendHandle("), [SHELL, "lib/sendScope.tsx"].sort())
   assert.deepEqual(filesWith("useFileIntakeHandle("), [SHELL, "lib/fileDrop.ts"].sort())
   assert.deepEqual(filesWith("useTranscriptCommentsController("), ["components/TranscriptComments.tsx", SHELL].sort())
+  assert.deepEqual(filesWith("useQuestionNavController("), ["components/OpenQuestionsCount.tsx", SHELL].sort())
   // A drop zone is the thread surface's, or a prompt box's own where the box is not a thread's.
   assert.deepEqual(filesWith("useFileDropZone("), ["components/Composer.tsx", SHELL, "lib/fileDrop.ts"].sort())
 })
@@ -121,13 +122,15 @@ test("the drawn transcript, the status rung, an earlier page and a thread's ops 
   for (const derive of ["runtimeStatusGapFor(", "<RuntimeStatusLadder"]) assert.deepEqual(filesWith(derive), ["components/ChatView.tsx"])
   // The ladder is one function in a module of its own (2026-12-02), asked by the slot's model and, through
   // restingCardWins, by every "the resting card states this fence" decision: the shell's `restingShown` and
-  // the fences it restates or carries (lib/restatedFences restOf), and FenceCard's fallback null.
+  // the fences it restates or carries (lib/restatedFences restOf), FenceCard's fallback null, and the
+  // card's own Snooze rule (AwaitingBackgroundCard restSnoozeSlot), which the phone's bar and ⋯ sheet read:
+  // a Snooze offered under a rung that outranks the card is the card's verb drawn where the card is not.
   assert.deepEqual(filesWith("function runtimeStatusRung("), ["components/runtimeStatusRung.ts"])
   assert.deepEqual(filesWith("runtimeStatusRung("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts"])
-  assert.deepEqual(filesWith("restingCardWins("), ["components/ChatView.tsx", "components/runtimeStatusRung.ts", "lib/restatedFences.ts"])
+  assert.deepEqual(filesWith("restingCardWins("), ["components/AwaitingBackgroundCard.tsx", "components/ChatView.tsx", "components/runtimeStatusRung.ts", "lib/restatedFences.ts"])
   // …and neither the shell nor the transcript decides that by `showsRestingCard`, which says the thread is at
   // rest on a fence, not that the card takes the slot. Elsewhere it stays what it is, the card's own
-  // eligibility: the card's verbs (AwaitingBackgroundCard), the ladder, and restOf, which asks it only for the
+  // eligibility: the card's rendering (AwaitingBackgroundCard), the ladder, and restOf, which asks it only for the
   // fence the thread rests on. Pinned as an absence from the transcript path rather than a list of the files
   // allowed it, so a new reader of the card's eligibility elsewhere does not trip it.
   for (const file of [SHELL, "components/ChatView.tsx"]) assert.equal(sources.get(file)!.includes("showsRestingCard("), false, `${file} decides "the resting card states this" through restingCardWins, never showsRestingCard`)

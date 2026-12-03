@@ -1,4 +1,4 @@
-import type { GithubRefCard } from "@frizz/shared"
+import { isGithubCardSettling, type GithubRefCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 
 // The client half of the GitHub hovercards: one store holding every reference the page has rendered,
@@ -20,6 +20,9 @@ import { rpc } from "../api/rpc.ts"
 
 /** How old a card may be before pointing at it also revalidates it. */
 const CARD_TTL_MS = 60_000
+// A PR whose checks are running or whose mergeability is still being computed (`isGithubCardSettling`)
+// is worth re-asking sooner: its chips are the thing most likely to have moved since the page loaded.
+const SETTLING_CARD_TTL_MS = 15_000
 
 // The window refs collect in before a batch goes out. Long enough that a screenful of prose blocks —
 // which mount across several React commits as the transcript hydrates and virtualization fills in —
@@ -67,7 +70,7 @@ export function githubCardEntry(ref: string): GithubCardEntry | undefined {
 export function isGithubCardStale(entry: GithubCardEntry | undefined, now = Date.now()): boolean {
   // A commit is immutable; nothing about it can have moved, so it is never worth re-asking.
   if (!entry?.card || entry.card.kind === "commit") return false
-  return now - entry.card.fetchedAt > CARD_TTL_MS
+  return now - entry.card.fetchedAt > (isGithubCardSettling(entry.card) ? SETTLING_CARD_TTL_MS : CARD_TTL_MS)
 }
 
 // Every `data-gh-ref` the sanitizer stamped on this HTML (see lib/markdown.ts). Scanning the STRING

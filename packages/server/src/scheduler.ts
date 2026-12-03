@@ -32,6 +32,7 @@ import {
   type GithubRunSnapshot,
 } from "./github-review.ts"
 import { isNoisePrActivity } from "./pr-watch-noise.ts"
+import { checkBucket } from "./github-check-states.ts"
 import { failedJobStep, newestWorkflowRun, runAttemptStart, runCommitTarget, runTarget, type RunProbeRun } from "./github-run.ts"
 
 import { githubSignedIn, runFrizzGh } from "./github-credential.ts"
@@ -210,16 +211,9 @@ export function evalRollup(rollup: RollupEntry[]): { done: boolean; ok: boolean 
 
 // The single definition of "this check concluded badly", shared by the pass/fail verdict and by the
 // steer that NAMES the failures — so the wake can never say "CI failed" and then list nothing.
+// The words themselves are `github-check-states.ts`'s, which the hovercard reads too.
 function rollupEntryFailed(conclusion: string | undefined, state: string | undefined): boolean {
-  return (
-    conclusion === "FAILURE" ||
-    conclusion === "TIMED_OUT" ||
-    conclusion === "CANCELLED" ||
-    conclusion === "ACTION_REQUIRED" ||
-    conclusion === "STARTUP_FAILURE" ||
-    state === "FAILURE" ||
-    state === "ERROR"
-  )
+  return checkBucket(conclusion) === "failed" || checkBucket(state) === "failed"
 }
 
 // A check that reached a terminal state without asserting anything — GitHub's own `SKIPPED` (a path
@@ -228,7 +222,7 @@ function rollupEntryFailed(conclusion: string | undefined, state: string | undef
 // be counted as a pass. Both were counted as passes until 2026-09-04, which is half of how "15 checks
 // green" got said about a commit nothing had built (see below).
 function rollupEntrySkipped(conclusion: string | undefined): boolean {
-  return conclusion === "SKIPPED" || conclusion === "STALE"
+  return checkBucket(conclusion) === "skipped"
 }
 
 // WORKFLOWS HELD FOR A MAINTAINER'S APPROVAL, named. `action_required` on a workflow RUN is GitHub's
@@ -3622,6 +3616,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return parts.length >= 2 ? parts[1] : parts[0]
   }
 
+  /** The head commit a checks stamp was reached on, or `undefined` for a pre-stamp cursor or a stamp that
+   *  never knew its head. */
+  function stampHead(stamp: string | undefined): string | undefined {
+    const parts = stamp?.split(":") ?? []
+    return parts.length >= 2 && parts[0] && parts[0] !== "?" ? parts[0] : undefined
+  }
+
   /** A VERDICT BELONGS TO ONE COMMIT (2026-11-06): has the PR moved past the commit this one was reached
    *  on? A gate never has (see the 2026-09-11 note in evalPrWatches), and with either head unknown there is
    *  nothing to compare: a report held across the upgrade, or a poll served without a head. */
@@ -3941,7 +3942,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // prompted the report. Special-casing the legacy shape to suppress those 7 messages would have left
       // the reported bug live on exactly the thread that reported it, until its CI happened to flip
       // colour — buying silence at the cost of the fix.
-      const stamp = terminal !== undefined ? `${st?.head ?? "?"}:${terminal}:${st?.failureSig ?? ""}` : undefined
+      // A poll that read no head keeps the head the last stamp named: "?" in its place would make the
+      // next poll that does read one look like a new commit, and re-announce the verdict it already gave.
+      const stamp = terminal !== undefined ? `${st?.head ?? stampHead(cursor.checks) ?? "?"}:${terminal}:${st?.failureSig ?? ""}` : undefined
       // EXCEPT THAT A GATE IS THE SAME GATE ON ANY COMMIT (2026-09-11). `passing` and `failing` are keyed
       // on the head because a verdict is reached per commit, and a new commit's verdict is new news. A
       // gated reading is not a verdict: it says the workflows have not been allowed to start, and the
@@ -4041,7 +4044,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // Each of these advances only when this poll actually READ it. A `gh`-fallback poll knows the
         // merge verdict but not the labels, and overwriting a known baseline with "not known" would make
         // the poll after it announce every label on the PR.
-        ...(st?.merge ? { merge: st.merge } : cursor.merge ? { merge: cursor.merge } : {}),
+        // `unknown` is not a reading either: GitHub answers UNKNOWN for a minute or two while it recomputes
+        // mergeability after every push to the base, so a PR conflicting for days read conflicting →
+        // unknown → conflicting once per base push, and each return announced the conflict again
+        // (reylosql/reylo#272, 2026-12-01: about 15 wakes in one day). It is recorded only when nothing
+        // better is known, so a first reading still sets a baseline.
+        ...(st?.merge && (st.merge !== "unknown" || !cursor.merge) ? { merge: st.merge } : cursor.merge ? { merge: cursor.merge } : {}),
         ...(prMeta?.labels ? { labels: prMeta.labels } : cursor.labels ? { labels: cursor.labels } : {}),
         ...(prMeta?.reviewRequests ? { reviewers: prMeta.reviewRequests } : cursor.reviewers ? { reviewers: cursor.reviewers } : {}),
         ...(typeof prMeta?.isDraft === "boolean" ? { draft: prMeta.isDraft } : typeof cursor.draft === "boolean" ? { draft: cursor.draft } : {}),
@@ -4322,7 +4330,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       jobs: snap.jobTotal,
       done: snap.jobs.filter((j) => j.status === "COMPLETED").length,
       failing: snap.jobs.filter((j) => isRedRunJob(j) && ofThisAttempt(j, attemptStartMs)).map((j) => j.name).slice(0, 8),
-      held: snap.deployments.filter((d) => d.reviewers.length > 0).map((d) => d.environment).slice(0, 8),
+      held: (snap.deployments ?? []).filter((d) => d.reviewers.length > 0).map((d) => d.environment).slice(0, 8),
       polledAt: new Date(nowMs).toISOString(),
     }
   }
@@ -4375,7 +4383,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
     if (!snap) return // nothing read for this run this tick
     const target = runTarget(w.owner, w.repo, w.number)
-    const attempt = snap.attempt ?? 1
+    // A reading with no attempt keeps the one already known: defaulting it to 1 would read as a re-run, and
+    // the next poll that names the real attempt as a second one, each resetting the holds it reported.
+    const attempt = snap.attempt ?? cursor.attempt ?? 1
     const completed = snap.status === "COMPLETED"
     const conclusion = completed ? snap.conclusion?.toLowerCase() : undefined
     // A RE-RUN STARTS OVER, QUIETLY: a new attempt, or the run leaving COMPLETED on the same one (an
@@ -4406,7 +4416,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // Red jobs and holds are MID-RUN news only: once the run has completed its end says them, and an end
     // already reported (or told at registration) means there is nothing left to add.
     const newRed = completed ? [] : redJobs.filter((j) => !seenRed.has(j.id))
-    const pendingHolds = completed ? [] : snap.deployments.filter((d) => d.reviewers.length > 0)
+    // UNREAD IS NOT APPROVED: a poll that did not bring the pending requests back keeps the holds already
+    // known, or the next poll that does would announce each of them a second time.
+    const holdsRead = completed || snap.deployments !== undefined
+    const pendingHolds = completed ? [] : (snap.deployments ?? []).filter((d) => d.reviewers.length > 0)
     const seenHolds = new Set(base.holds)
     const newHolds = pendingHolds.filter((d) => !seenHolds.has(holdKey(d)))
     const endStamp = conclusion ? `${attempt}:${conclusion}` : undefined
@@ -4415,7 +4428,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       red: [...new Set([...base.red, ...redJobs.map((j) => j.id)])],
       // Only what is pending NOW: an environment GitHub no longer lists is forgotten, so a second hold on it
       // (a deploy job, then a smoke job, both `environment: production`) wakes the worker again.
-      holds: pendingHolds.map(holdKey),
+      holds: holdsRead ? pendingHolds.map(holdKey) : base.holds,
       ...(attemptStart !== undefined ? { attemptStart } : {}),
     }
     const common = { owner: w.owner, repo: w.repo, runId: w.number, watchId: w.id, ...(snap.workflow ? { workflow: snap.workflow } : {}), ...(snap.runNumber !== undefined ? { runNumber: snap.runNumber } : {}) }
@@ -4443,7 +4456,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // A HOLD THE WAITING REPORT NAMES THAT GITHUB NO LONGER LISTS was approved or rejected meanwhile: telling
     // the worker to approve it would send it after a gate that is already open.
     const pendingKeys = new Set(pendingHolds.map(holdKey))
-    const stillHeld = (held?.holds ?? []).filter((h) => pendingKeys.has(holdKey(h)))
+    const stillHeld = (held?.holds ?? []).filter((h) => !holdsRead || pendingKeys.has(holdKey(h)))
     const holdsGone = (held?.holds.length ?? 0) > stillHeld.length
     const news = newRed.length > 0 || newHolds.length > 0
     const nextBase: RunWatchCursor = { report: cursor.report, ...stamps, ...(base.ended ? { ended: base.ended } : {}), ...(cursor.noRun ? { noRun: true } : {}), ...(held ? { held } : {}) }

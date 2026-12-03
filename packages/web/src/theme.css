@@ -164,6 +164,9 @@
   --gh-fg-done: #ab7df8;
   --gh-bg-done-emphasis: #8957e5;
   --gh-fg-attention: #d29922;
+  --gh-bg-attention-muted: #bb800926;
+  --gh-fg-accent: #4493f8;
+  --gh-bg-accent-muted: #388bfd1a;
   --gh-fg-neutral: #9198a1;
   --gh-bg-neutral-emphasis: #656c76;
   --gh-on-emphasis: #ffffff;
@@ -385,6 +388,9 @@
   --gh-fg-done: #8250df;
   --gh-bg-done-emphasis: #8250df;
   --gh-fg-attention: #9a6700;
+  --gh-bg-attention-muted: #fff8c5;
+  --gh-fg-accent: #0969da;
+  --gh-bg-accent-muted: #ddf4ff;
   --gh-fg-neutral: #595959;
   --gh-bg-neutral-emphasis: #6e7781;
   --gh-on-emphasis: #ffffff;
@@ -571,6 +577,9 @@
     --gh-fg-done: #8250df;
     --gh-bg-done-emphasis: #8250df;
     --gh-fg-attention: #9a6700;
+    --gh-bg-attention-muted: #fff8c5;
+    --gh-fg-accent: #0969da;
+    --gh-bg-accent-muted: #ddf4ff;
     --gh-fg-neutral: #595959;
     --gh-bg-neutral-emphasis: #6e7781;
     --gh-on-emphasis: #ffffff;

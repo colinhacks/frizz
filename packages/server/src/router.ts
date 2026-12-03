@@ -86,6 +86,7 @@ import {
   TranscriptPage,
   TranscriptEarlierInput,
   ClaudeModel,
+  ChangelogResult,
   CodexModel,
   ProviderQuota,
   OpencodeUsage,
@@ -256,8 +257,9 @@ import { findBoardThreads, listBoardThreads } from "./thread-listing.ts"
 import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSearchRefusal, listItems, hydrateIssue, hydratePr, renderGithubPrompt, effectiveTemplate, DEFAULT_GITHUB_PROMPT } from "./github.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
-import { slugify, resolveSlug, resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
+import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
+import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { deliverableInputText } from "./backend/claude-agent-sdk-protocol.ts"
 import { claudeModelStanding, claudeModelUpgradeBlock, claudeModelUpgradeDue, claudeModelUpgradeRefusal, claudeUpgradeCandidate, SERVER_STARTED_AT_MS } from "./backend/claude-model-upgrade.ts"
@@ -334,19 +336,20 @@ export function validateGithubDispatchProfile(
 
 export function githubDispatcherRequest(
   input: z.infer<typeof GithubBatchInput>,
-  item: { prompt: string; title: string; slug: string },
+  item: { prompt: string; title: string; sessionId: string },
 ): {
   payload: z.infer<typeof DispatchInput>
-  options: { backend: z.infer<typeof GithubBatchInput>["backend"] }
+  options: { backend: z.infer<typeof GithubBatchInput>["backend"]; sessionId: string }
 } {
   return {
     payload: {
-      ...item,
+      prompt: item.prompt,
+      title: item.title,
       backend: input.backend,
       model: input.model,
       effort: input.effort,
     },
-    options: { backend: input.backend },
+    options: { backend: input.backend, sessionId: item.sessionId },
   }
 }
 
@@ -5851,6 +5854,20 @@ export function createRouter(ctx: AppContext) {
       handler: async () => readCodexModels(undefined, ctx.codexVersion),
     }),
 
+    // Frizz's release notes, from its GitHub releases (changelog.ts). Machine-wide: every project's router
+    // answers from the one cache. `want` is a server version the caller needs (the update on offer, the
+    // release the update toast opens), so its notes do not wait out the hour the cache is fresh for; the
+    // reader throttles it, and nothing here skips that. `bodies: false` leaves the notes out and keeps the
+    // summaries: the update popover quotes two lines, and the full history is hundreds of KB.
+    changelog: query({
+      input: z.object({ want: z.string().max(64).optional(), bodies: z.boolean().optional() }).optional(),
+      output: ChangelogResult,
+      handler: async ({ input }) => {
+        const result = await sharedChangelogReader().read({ want: input?.want })
+        return input?.bodies === false ? { ...result, entries: result.entries.map((entry) => ({ ...entry, body: "" })) } : result
+      },
+    }),
+
     // The Claude aliases with the EDITION the pinned runtime resolves each to ("Opus 5.5"), asked of the
     // runtime itself once per server life; the bare family words while it answers (claude-models.ts).
     claudeModels: query({
@@ -5992,7 +6009,7 @@ export function createRouter(ctx: AppContext) {
 
     /**
      * Each project's queue size and Active-band size, keyed by project id — the rail's counts — plus its
-     * ask count (`boardAskThread`), which only the phone's projects list reads.
+     * ask count (`boardAskThread`), the phone's projects list's badge and a part of the rail's tooltip.
      *
      * The rail draws one yellow badge per project whose number is `queued`, and names `running` beside
      * it in the square's tooltip (issue #41: which projects still have work in flight). `running` is
@@ -6553,16 +6570,14 @@ export function createRouter(ctx: AppContext) {
         const failed: { number: number; kind: string; error: string }[] = []
         for (const it of input.items) {
           try {
-            // Explicit title skips the fallback-chop so the slug reads investigate-owner-repo-N. RESERVE
-            // the slug here with the SAME predicate dispatch uses (existing .frizz file / registry row)
-            // and pass it EXPLICITLY, so the prompt's THREAD tag equals the real dispatched slug even on
-            // a collision (re-dispatch / duplicate items) — otherwise the worker would write a ghost
-            // .frizz/<base>.md disjoint from the -2 registry row (resolveSlug is idempotent on a free slug).
+            // A new thread is named by its first session id (dispatch.ts). The prompt's THREAD tag is
+            // written before the dispatch, so the id is minted HERE and handed to it, and the tag equals
+            // the slug the thread gets.
             const title = `${it.kind === "issue" ? "Investigate" : "Review"} ${repo}#${it.number}`
-            const slug = resolveSlug(frizzDir, slugify(title), (s) => ctx.storage.getSession(s) !== undefined)
+            const sessionId = randomUUID()
             const hydrated = it.kind === "issue" ? await hydrateIssue(repo, it.number) : await hydratePr(repo, it.number)
-            const prompt = renderGithubPrompt(template, repo, hydrated, slug, it.kind)
-            const request = githubDispatcherRequest(input, { prompt, title, slug })
+            const prompt = renderGithubPrompt(template, repo, hydrated, sessionId, it.kind)
+            const request = githubDispatcherRequest(input, { prompt, title, sessionId })
             // One record per thread the batch starts, so each reads like an ordinary dispatch.
             const res = await audit(
               "githubDispatch",

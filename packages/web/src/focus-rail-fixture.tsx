@@ -78,11 +78,31 @@ client.setQueryData(["transcript", SLUG], {
   hasEarlier: false,
   beforeCursor: null,
   reachedTurnBoundary: true,
+  worktreeChanges: [
+    {
+      root: `${HOME}/projects/frizz/.frizz/worktrees/check-evolution-note`,
+      base: "main",
+      files: [
+        { path: `${HOME}/projects/frizz/.frizz/worktrees/check-evolution-note/packages/core/src/schema.ts`, status: "modified", added: 18, removed: 4 },
+        { path: `${HOME}/projects/frizz/.frizz/worktrees/check-evolution-note/packages/core/src/evolution.ts`, status: "added", added: 62 },
+        { path: `${HOME}/projects/frizz/.frizz/worktrees/check-evolution-note/packages/core/src/legacy.ts`, status: "deleted", removed: 31 },
+      ],
+    },
+  ],
   editedFiles: [
     { path: `${HOME}/projects/frizz/packages/web/src/components/FocusRail.tsx`, edits: 3, added: 24, removed: 9 },
     { path: `${HOME}/projects/frizz/packages/web/src/components/AwaitingBackgroundCard.tsx`, edits: 5, added: 41, removed: 12 },
     { path: `${HOME}/projects/frizz/docs/rotation.md`, edits: 1, added: 80 },
   ],
+  scratch: {
+    root: DIR,
+    files: [
+      { path: `${DIR}/notes.md` },
+      { path: `${DIR}/trace.log` },
+      { path: `${DIR}/before.png` },
+      { path: `${DIR}/after.png` },
+    ],
+  },
 })
 
 createRoot(document.getElementById("root")!).render(

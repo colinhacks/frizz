@@ -409,6 +409,10 @@ export interface ParsedQuestion {
   // (lib/registeredQuestion.ts) carries these: a fence's options are one-liners by grammar, and a
   // native tool call has no such field. Absent for the other two producers, so the card is unchanged there.
   optionBodies?: (string | undefined)[]
+  // Each option's OWN label, parallel to `options`, from a producer that knows it (a registered question, a
+  // native ask): the row splits the trade-off off after it rather than at the line's first em dash, so a
+  // label with a dash of its own stays whole (QuestionBlockCard splitOptionTrade). Absent for a fence.
+  optionNames?: string[]
   // Group headings INSIDE the option run, parallel to `options`: a worker who groups its choices
   // ("Thread / loom family:" over A–C, "Melee family:" over D–F) writes a prose line between them.
   // `optionHeadings[i]` is the prose that introduces option i (undefined for most). Present only when
@@ -644,7 +648,8 @@ export function recommendedIndex(recommendation: string | undefined, options: st
 // numbered, with the digit keys bound to them, from 2026-10-07 until 2026-10-15, when the maintainer had
 // both rolled back: letters read better for multiple choice, and the key mode never made clear which
 // question a digit would answer. A worker-written fence keeps whatever it wrote — its text is the
-// worker's — and a live card shows its POSITION in the gutter regardless (see splitOptionId).
+// worker's. Since 2026-12-02 the card draws no identifier at all: a row leads with a radio or checkbox
+// mark, and splitOptionId takes the letter off the label.
 export function optionLetter(index: number): string {
   let n = index, out = ""
   do { out = String.fromCharCode(65 + (n % 26)) + out; n = Math.floor(n / 26) - 1 } while (n >= 0)
@@ -652,8 +657,8 @@ export function optionLetter(index: number): string {
 }
 
 // Split an option line into its leading identifier and the rest ("2. SQLite — …" → "2" + "SQLite — …",
-// "AA) Ten" → "AA" + "Ten"). The card draws the identifier in the option's gutter rather than inline
-// with the label, so the label must arrive without it. No identifier ⇒ `id` undefined, text untouched.
+// "AA) Ten" → "AA" + "Ten"). The card draws no identifier (a row leads with its radio or checkbox mark),
+// so the label must arrive without it. No identifier ⇒ `id` undefined, text untouched.
 export function splitOptionId(opt: string): { id?: string; rest: string } {
   const m = opt.match(/^\s*([A-Za-z]{1,2}|\d+)[.)]\s+/)
   return m ? { id: m[1].toUpperCase(), rest: opt.slice(m[0].length) } : { rest: opt }
@@ -687,4 +692,22 @@ export function composeBlockAnswer(block: ParsedQuestion, ans: BlockAnswer): str
     return joined || text
   }
   return ans.chosen != null ? block.options[ans.chosen] ?? "" : text
+}
+
+/** "B. Postgres — one more service to run" → the label and its trade-off. A one-line trade-off rides the
+ *  option line after an em dash in every producer's grammar (the fence convention, a registered option's
+ *  `description`, a native ask's description), so the row splits it back out and draws it on its own line,
+ *  in a quieter tone, under the label. A producer that knows the label (`name`: a registered or native
+ *  option) splits after it, so a label with an em dash of its own ("Ship — then tag") stays whole; a fence
+ *  written as prose splits at its FIRST em dash. */
+export function splitOptionTrade(text: string, name?: string): { label: string; trade?: string } {
+  if (name && text.startsWith(name)) {
+    const rest = text.slice(name.length)
+    if (!rest.trim()) return { label: name }
+    if (rest.startsWith(" — ")) return rest.slice(3).trim() ? { label: name, trade: rest.slice(3).trim() } : { label: name }
+  }
+  const at = text.indexOf(" — ")
+  if (at <= 0) return { label: text }
+  const trade = text.slice(at + 3).trim()
+  return trade ? { label: text.slice(0, at), trade } : { label: text.slice(0, at) }
 }

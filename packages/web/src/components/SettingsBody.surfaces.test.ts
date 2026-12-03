@@ -12,6 +12,7 @@ import { TooltipProvider } from "./Tooltip.tsx"
 // forks. A new row that lands on one surface alone, or a fork that closes, fails here until this list
 // says so, which puts the choice in front of the review instead of leaving the two to drift apart.
 const PHONE_ONLY = [
+  "changelog", // in the phone's Status group beside the version; the desktop opens it from ⌘K and the update toast
   "connection", // the desktop's status row under the prompt box shows the connection
   "queue-show", // filters the phone board's Queue tab; the desktop cue steps through every waiting thread
   "snooze-length", // the desktop asks for a length on every snooze

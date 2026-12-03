@@ -48,6 +48,7 @@ import { rpc } from "../api/rpc.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { SHELL_WATCHED_NOTE } from "../lib/threadOps.ts"
 import { RestSnoozeInBarContext } from "../lib/threadContexts.ts"
+import { restingCardWins, type RungThread } from "./runtimeStatusRung.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -1148,7 +1149,7 @@ export function hasAwaitingWaitRows(thread: Pick<ThreadView, "id" | "subAgents" 
   return items.prs.length + items.issues.length + items.runs.length + items.shells.length + items.agents.length + items.children.length + items.timers.length + items.commands.length > 0
 }
 
-function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, now: number, opts: AwaitingWaitOptions = {}): Array<{ head: string; rows: ReactNode[] }> {
+function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, now: number, opts: AwaitingWaitOptions = {}): WaitGroup[] {
   const { prs, issues, runs, shells, agents, children, timers, commands } = awaitingWaitItems(thread, opts)
   // GROUPED BY KIND (maintainer 2026-08-15: "Definitely group them by kind"), and the order is the one
   // the ops strip already settled, for the same reason: a sub-agent and a shell are running RIGHT NOW,
@@ -1183,6 +1184,9 @@ export interface WaitGroup {
   count?: number
   collapsed?: boolean
   onToggle?: () => void
+  /** Draw the rows without the heading: the resting card's ONE group, whose rows already say what they
+   *  are (a PR ref, a sub-agent's task), so "Pull requests" over a single PR labeled nothing. */
+  headless?: boolean
 }
 
 // The heading's caret TRAILS the label rather than leading it, so a collapsible heading's label sits
@@ -1198,7 +1202,12 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
   // was one line; once names wrap, a two-line row is 40px tall and 10px no longer read as a section
   // break (maintainer 2026-10-08: "We need more spacing between sections").
   const cls = `px-2 text-[10.5px] uppercase tracking-wide text-muted-45 ${first ? "" : "mt-4"}`
+  if (group.headless) return null
   if (!group.onToggle) return <div className={cls} title={group.title}>{group.head}</div>
+  // `self-start max-w-full`: WaitGrid is a `flex-col` whose children stretch full-width by default.
+  // Stretched, hovering the empty dark space to the right of a heading still lit `hover:text-muted-80`
+  // with no background fill, making one heading look like a different resting color than the one below
+  // it (maintainer 2026-12-01). Hugging the label + count + caret limits hover to the control itself.
   return (
     <button
       type="button"
@@ -1206,10 +1215,10 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
       onClick={group.onToggle}
       aria-expanded={!group.collapsed}
       onMouseDown={(e) => e.stopPropagation()}
-      className={`${cls} flex items-baseline rounded-sm text-left transition-colors hover:text-muted-80`}
+      className={`${cls} flex self-start max-w-full items-baseline rounded-sm text-left transition-colors hover:text-muted-80`}
     >
       <span>{group.head}</span>
-      {group.count !== undefined && <span className="ml-1.5 tabular-nums">{group.count}</span>}
+      {group.count !== undefined && <span className="ml-1.5 shrink-0 tabular-nums">{group.count}</span>}
       <ChevronRight size={10} aria-hidden className={`${ON_CAP} ml-[5px] transition-transform ${group.collapsed ? "" : "rotate-90"}`} />
     </button>
   )
@@ -1267,19 +1276,24 @@ export function AwaitingWaitTable({ thread, divider, hints }: {
 // too (queueOpsCounts): a to-do list the card carries is not counted a second time over the box.
 export { showsRestingCard }
 
-type RestSnoozeThread = Pick<ThreadView, "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "lastFence" | "humanTodos">
-
 /** What the resting card's snooze slot holds for this rest: its Snooze (the event-snooze, "until new
  *  activity"), the readout of a park the worker already made (`watching`), or nothing. ONE rule, read by
  *  the card and by the phone's bottom bar, which carries the verb in the card's place (PhoneSnoozeButton):
  *  the bar used to restate the card's conditions, which is how two doors drift. Read off the thread's
- *  `lastFence`, the fence the resting card states; the card's comment on `slot` gives each exclusion. */
+ *  `lastFence`, the fence the resting card states; the card's comment on `slot` gives each exclusion.
+ *
+ *  restingCardWins, not showsRestingCard: the resting card must be the rung that HOLDS the slot, not merely
+ *  one that would draw if nothing outranked it. A thread snoozed on the clock draws the snooze card there
+ *  instead, and the bar offered a second Snooze over it that would swap the wake time for "until activity"
+ *  (colinhacks/frizz#165). The card itself only renders on that rung, so this changes nothing for it. */
+type RestSnoozeThread = RungThread & Pick<ThreadView, "kind" | "state" | "archived" | "waitStatus" | "humanTodos">
+
 export function restSnoozeSlot(thread: RestSnoozeThread | undefined): "snooze" | "parked" | null {
   if (!thread) return null
   const hints = thread.lastFence?.kind === "awaiting" ? thread.lastFence.hints : NO_HINTS
   // A rest that names steps, or carries the list an earlier one left owed (carriesOwedSteps), waits on the
   // reader, so it takes no Snooze: parking it would hide what the thread is queued on.
-  if (awaitingSteps(hints).length > 0 || carriesOwedSteps(thread) || !showsRestingCard(thread) || !threadLifecycleAvailability(thread).snooze) return null
+  if (awaitingSteps(hints).length > 0 || carriesOwedSteps(thread) || !restingCardWins(thread, false) || !threadLifecycleAvailability(thread).snooze) return null
   return thread.waitStatus === "watching" ? "parked" : "snooze"
 }
 
@@ -1393,7 +1407,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   //
   // OPTIONAL since 2026-09-04: a fence card in a SUB-AGENT's own transcript has no owning thread, so it
   // has no rows and no verb — but it is still this card, at this heading, with this prose.
-  thread?: Pick<ThreadView, "id" | "sessionId" | "kind" | "foreign" | "state" | "archived" | "awaitingBackground" | "waitStatus" | "runtime" | "bgSnoozed" | "subAgents" | "bgShells" | "watches" | "lastFence" | "humanTodos">
+  thread?: RestSnoozeThread & Pick<ThreadView, "id" | "sessionId" | "subAgents" | "bgShells" | "watches">
   /** The fence this card STATES, when it is not the one the board is holding. Defaults to the thread's
    *  own `lastFence` — which is the at-rest case, and the only one until 2026-09-04.
    *
@@ -1466,7 +1480,11 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // idle in that case — it is what keeps the card whole where the board has forgotten the fence (a
   // bg-snoozed thread, see AwaitingWaitOptions).
   const childThreads = useChildThreads(work.id)
-  const groups = listsWork ? awaitingWaitGroups(work, now, { hints, childThreads }) : []
+  const allGroups = listsWork ? awaitingWaitGroups(work, now, { hints, childThreads }) : []
+  // ONE GROUP DRAWS NO HEADING (2026-12-02): its rows say what they are, a PR's ref, a sub-agent's task, a
+  // timer's countdown, so "Pull requests" over the one PR the title also named labeled nothing. Two or more
+  // keep theirs, since then the heading is what tells the kinds apart.
+  const groups = allGroups.length === 1 ? [{ ...allGroups[0], headless: true }] : allGroups
   const unrowed = listsWork ? unrowedWatchRefs(work, hints) : []
   // THE SNOOZE IS THE ONE THING THAT VARIES WITH THE RUNTIME, and the maintainer ruled it the only
   // thing that may (2026-09-04: "you can remove the snooze button and stuff because the interactive

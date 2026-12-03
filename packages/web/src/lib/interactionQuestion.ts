@@ -49,10 +49,11 @@ function questionFor(optionField: InteractionField | undefined, notesField: Inte
       // The question itself is the field's description (the provider's full question text); the label
       // is the short header chip, used only when a producer supplied no description.
       contextMd: anchor.description ?? anchor.label,
-      // Lettered exactly as a registered question's options are (`A. …`). Not decoration: the card
-      // draws the identifier in each option's gutter, and an operator answering in the composer refers
-      // to options by letter.
+      // Lettered exactly as a registered question's options are (`A. …`), so every producer hands the
+      // card one option-line shape. The card does not draw the letter: it strips it (splitOptionId) and
+      // leads the row with a radio or checkbox mark. The answer sent back is the option's value.
       options: options.map((option, index) => `${optionLetter(index)} ${option.label}`),
+      optionNames: options.map((option) => option.label),
       // A tool call has no notion of a recommended option — that is a frizz fence convention — so the
       // badge simply does not appear rather than being faked.
       recommendedIdxs: [],
@@ -129,6 +130,7 @@ export function settledAskView(q: AskQuestion, answer: string | null | undefined
       danger: false,
       contextMd: q.question,
       options: q.options.map((option, index) => `${optionLetter(index)} ${option.label}${option.description ? ` — ${option.description}` : ""}`),
+      optionNames: q.options.map((option) => option.label),
       recommendedIdxs: [],
     },
     chosenIdxs,

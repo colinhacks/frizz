@@ -28,6 +28,10 @@ import { showsSnoozeCard } from "./SnoozeCard.tsx"
 // yet — the copies still agreed, rung for rung — but every one of them had to be edited in lockstep
 // forever, and that is not a property to rely on. So the ladder is stated ONCE, here: `runtimeStatusRung`
 // decides which rung wins, and everything else is derived from that answer rather than re-deriving it.
+/** The fields the ladder reads, so a caller holding part of a thread (the resting card's own Snooze rule,
+ *  restSnoozeSlot) can ask it too. */
+export type RungThread = Pick<ThreadView, "providerError" | "providerFault" | "foreign" | "limitPause" | "runtime" | "pendingAsk" | "pendingInteraction" | "actionableInteraction" | "snoozedUntil" | "awaitingBackground" | "bgSnoozed" | "lastFence">
+
 export type RuntimeStatusRung = "provider-fault" | "provider-error" | "limit-pause" | "pending-ask" | "working" | "snooze" | "resting" | "registered-done" | "rested"
 
 /** What each caller knows that the ladder cannot work out for itself. `registeredDone`/`restedCard` are
@@ -49,7 +53,7 @@ export interface RuntimeStatusState {
  *  resting card, and `rested` is the residual. Background sub-agents and shells are NOT here: they live
  *  in the anchored ops strip, which stays visible mid-turn. There is no permission-prompt rung: a prompt
  *  is the ask row's own card, and what this slot may say around one is lib/operatorBlock.ts. */
-export function runtimeStatusRung({ thread, showWorking, registeredDone, restedCard, errorVisible }: RuntimeStatusState): RuntimeStatusRung | null {
+export function runtimeStatusRung({ thread, showWorking, registeredDone, restedCard, errorVisible }: Omit<RuntimeStatusState, "thread"> & { thread: RungThread | undefined }): RuntimeStatusRung | null {
   if (thread?.providerError?.retrying) return "provider-error"
   if (thread?.providerFault && !thread.foreign) return "provider-fault"
   if (thread?.limitPause && !thread.foreign) return "limit-pause"
@@ -75,6 +79,6 @@ export function runtimeStatusRung({ thread, showWorking, registeredDone, restedC
  *  The ladder's own answer, not its conditions restated. The three inputs the shell does not have only
  *  decide rungs BELOW "resting" (`registeredDone`, `restedCard`) or between nothing and the provider error
  *  above it (`errorVisible`), so they cannot change whether "resting" wins. */
-export function restingCardWins(thread: ThreadView | undefined, running: boolean): boolean {
+export function restingCardWins(thread: RungThread | undefined, running: boolean): boolean {
   return runtimeStatusRung({ thread, showWorking: running, registeredDone: false, restedCard: false }) === "resting"
 }

@@ -2,7 +2,9 @@ import { useState } from "react"
 import { Check, Hourglass, Loader2 } from "lucide-react"
 import type { CompletionHold, ThreadView } from "@frizz/shared"
 import { markDoneAndAdvance, snoozeUntilActivityAndAdvance } from "../lib/mobileTriage.ts"
-import { completionHoldCanSnooze } from "../lib/threadLifecycle.ts"
+import { completionHoldCanSnooze, threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
+import { owesSteps } from "../lib/stepsAnswer.ts"
+import { offersRestSnooze } from "./AwaitingBackgroundCard.tsx"
 import { CompletionHoldBody } from "./CompletionHoldBody.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 
@@ -102,16 +104,39 @@ export function PhoneDoneButton({ thread, compact }: { thread: ThreadView; compa
   )
 }
 
+/**
+ * WHICH VERB A RESTING THREAD'S PHONE BAR OFFERS: "done" (PhoneDoneButton), "snooze" (PhoneSnoozeButton),
+ * or none. ONE verb, never both (2026-12-02). Snooze wins wherever the resting card would offer it
+ * (offersRestSnooze): the rest is waiting on something that wakes the thread by itself, a PR watch, a
+ * timer, work still running. Done beside it read as a second way out of the same rest, and it is not one:
+ * Done archives the thread, and an archived thread's watches never wake it, so "waits on the merge" filed
+ * as done stays filed when the merge lands, while Snooze brings it back then. A one-tap verb that quietly
+ * drops the wake the worker asked for does not belong beside the one that keeps it, so the bar draws one,
+ * and the ⋯ sheet carries Mark as done for this rest (MobileThreadActionsSheet), as it does for a running
+ * thread.
+ *
+ * Read by the bar and the sheet alike, so the sheet offers Done exactly where the bar stopped.
+ */
+export function phoneRestVerb(thread: ThreadView): "done" | "snooze" | null {
+  const turnRunning = thread.runtime === "running" || thread.runtime === "spawning"
+  // Not while the thread owes steps: the list is ticked to say "I did this", and a check beside it would
+  // mean "archive the thread"; on a phone the two read as one.
+  if (!threadLifecycleAvailability(thread).archive || turnRunning || owesSteps(thread)) return null
+  // A thread snoozed on the clock gets Done too: the snooze card holds the slot, so the card's rule offers no
+  // Snooze (restSnoozeSlot), and the ⋯ sheet's Snooze row changes the wake time.
+  return offersRestSnooze(thread) ? "snooze" : "done"
+}
+
 // The phone thread bar's Snooze: the resting awaiting card's own event-snooze, "until new activity"
-// (AwaitingBackgroundCard), carried by the bar beside Done on a phone instead of by the card. In the card
-// it sat mid-transcript, scrolled away with it, and left the bar under it offering only Done. The bar
-// draws it exactly where the card would (offersRestSnooze), and only in the resting row: once the field
-// opens the bar is a prompt, and its toolbar keeps the one verb.
+// (AwaitingBackgroundCard), carried by the bar on a phone instead of by the card. In the card it sat
+// mid-transcript, scrolled away with it, and left the bar under it offering only Done. The bar draws it
+// exactly where the card would (phoneRestVerb), and only in the resting row: once the field opens the
+// bar is a prompt.
 //
-// It leaves the thread as Done does, with the same Undo in its toast (lib/mobileTriage
+// It is the rest's ONE verb, so it takes Done's solid chrome (phoneRestVerb says why Done is not beside
+// it). It leaves the thread as Done does, with the same Undo in its toast (lib/mobileTriage
 // snoozeUntilActivityAndAdvance), and as the desktop's Snooze leaves the drawer: both take the thread off
-// the reader's plate. The secondary chrome of the bar's round
-// + (outlined, panel fill), so Done stays the one solid verb in the row.
+// the reader's plate.
 export function PhoneSnoozeButton({ thread }: { thread: ThreadView }) {
   const [pending, setPending] = useState(false)
   async function snooze() {
@@ -127,7 +152,7 @@ export function PhoneSnoozeButton({ thread }: { thread: ThreadView }) {
       onClick={() => void snooze()}
       disabled={pending}
       aria-label="Snooze until new activity"
-      className="flex h-[42px] shrink-0 items-center justify-center gap-1 rounded-full border border-border-strong bg-panel pl-[12px] pr-[15px] text-[15px] font-semibold text-fg active:bg-hover disabled:opacity-45"
+      className="flex h-[42px] shrink-0 items-center justify-center gap-1 rounded-full bg-fg pl-[13px] pr-[16px] text-[15px] font-semibold text-bg disabled:opacity-45"
     >
       {pending
         ? <Loader2 aria-hidden size={16} className="animate-spin" />

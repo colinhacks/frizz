@@ -7,6 +7,7 @@ import { LinkedHtml } from "./LinkedHtml.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { questionNeedsMachine } from "../lib/registeredQuestion.ts"
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
+import { RecommendedStar } from "./QuestionBlockCard.tsx"
 
 // ON A PHONE THE TRANSCRIPT'S QUESTIONS ARE A READING SURFACE (mockup v2 §3, "The questions in the
 // transcript"; the maintainer's 2026-08-17 review: the questions stay visible in the context that
@@ -15,7 +16,7 @@ import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
 // free-text box, no per-card Send. The descriptions live in the sheet (RegisteredAnswerSheet), where a
 // thumb-sized row has room for them; the verb that opens it is the bottom bar's "Answer".
 //
-// The accent is on the numbers and the RECOMMENDED tags and nowhere else (not a card border): the
+// The accent is on the numbers and the recommended stars and nowhere else (not a card border): the
 // accent means "awaiting you", and on this card that is the question and the worker's own pick.
 //
 // PROVIDED, NOT DETECTED. The phone thread page (ChatView with `phone`) provides this context; every
@@ -39,16 +40,6 @@ export const PhoneQuestionsContext = createContext<PhoneQuestions | null>(null)
 export function usePhoneQuestions(): PhoneQuestions | null {
   return useContext(PhoneQuestionsContext)
 }
-
-/** THE RECOMMENDED TAG ADDS NOTHING TO ITS LABEL'S LINE. It is 11px type set inline on a larger label,
- *  and an inline box that inherits the label's line-height at a smaller font hangs its half-leading
- *  below the label's own: the line grew 1px, so a tagged option row stood 1px taller than its
- *  neighbours — 47 against 46px in the answer sheet (a 22px label line against 21), 25 against 24px in
- *  the list (21 against 20), measured in sans at 390px, 2026-10-13. With no leading of its own the tag
- *  sits inside the label's line and every row of a question is one height. Its baseline does not move
- *  (29.00px from the row's top before and after), and its type is the size it was. Shared by the list
- *  below and the sheet (RegisteredAnswerSheet's OptionRow). */
-export const RECOMMENDED_TAG_LINE = "leading-none"
 
 /** Several open registered questions in ONE bordered card, a hairline between each — the mockup's
  *  shape for the questions a rest asked together. A placed card (inside a message) is a list of one. */
@@ -89,7 +80,7 @@ function CompactQuestion({ q, n }: { q: RegisteredQuestionView; n: number }) {
           <span className="w-3 shrink-0 font-bold">{optionLetter(i).slice(0, -1)}</span>
           <span className="min-w-0">
             <InlineLabel md={option.label} />
-            {option.recommended && <span className={`ml-1 text-[11px] font-semibold ${RECOMMENDED_TAG_LINE} text-accent`}>RECOMMENDED</span>}
+            {option.recommended && <RecommendedStar size={12} />}
           </span>
         </div>
       ))}

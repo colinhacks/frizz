@@ -39,6 +39,7 @@
 //
 // Usage: nub scripts/seed-signoff-fold.mjs <home> <projectDir>
 import { execFileSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
 import fs from "node:fs"
 import path from "node:path"
 import { formatGithubWakeSteer, prWatchWakeMessage, shellDoneMessage, wakeDeliveryToken } from "../packages/shared/src/index.ts"
@@ -290,7 +291,7 @@ const stretch = (s, ask) => [
   // Real files for the gallery to draw, inside the project the image proxy serves.
   const shots = path.join(projectDir, "shots")
   fs.mkdirSync(shots, { recursive: true })
-  const repo = path.join(path.dirname(new URL(import.meta.url).pathname), "..")
+  const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..")
   fs.copyFileSync(path.join(repo, "assets/goal.png"), path.join(shots, "before.png"))
   fs.copyFileSync(path.join(repo, "assets/board.png"), path.join(shots, "after.png"))
   write("fold-picture", s, "Geometry values, with screenshots mid-work", [

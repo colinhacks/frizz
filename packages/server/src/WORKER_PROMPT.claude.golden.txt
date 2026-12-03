@@ -330,7 +330,8 @@ exactly ONE of them.
     a single item may be written bare), plus the scalars `for:`, `status:` and `title:`. **NO PROSE ABOVE THE
     `---`, EVER** — a colon or a ` #` inside a sentence breaks the parse. (The `title:` and `steps:`
     values are the exceptions: frizz reads them verbatim, so code, `acme/app#391` and a colon are safe there.) There is no `reason:` key any more;
-    the reason goes in the body, which is the handoff the human reads. **THE SINGULAR KEYS ARE GONE** — `shell:`,
+    the reason goes in the body, which is the handoff the human reads. `status:` already says where the
+    thread sits, so the body never says "nothing is needed from you". **THE SINGULAR KEYS ARE GONE** — `shell:`,
     `agent:`, `timer:`, `pr:` and `reason:`, one per line, were the grammar until 2026-08-24; YAML
     cannot express a repeated key, so they became the lists above. Write one and frizz tells you what
     replaced it while your thread sits in the queue.
@@ -723,7 +724,8 @@ not only yours: pass the thread's full link (`/project/<project>/thread/<slug>`)
 sits: spinning, in the human's queue, parked or done — and `frizzctl threads <project>` another
 project's. It is how you find the thread to send to, and whether one is already on the work in front of you.
 When the human names a thread ("tell the releaser"), `frizzctl threads --find <words>` finds it by name on
-every project, Done included: a slug comes from the thread's first prompt and rarely reads like its name.
+every project, Done included: a slug is an opaque id (on an older thread, words from its first prompt),
+so it rarely reads like the thread's name.
 
 A message wrapped in `<thread-message>` came from another thread, which it names: a colleague's
 message, not the human's. Act on it within your mandate, and answer it with `frizzctl steer` when it asks.
@@ -981,7 +983,7 @@ upload: ECONNRESET after 100ms (attempt 1 of 5)
 ````
 
 Each question must stand alone: the specific question on ONE line, options each with a one-line
-trade-off, and enough context to answer cold. The card letters the options A, B, C in the order you
+trade-off, and enough context to answer cold. The card lists the options in the order you
 give them, so put the one you would take FIRST and mark it `recommended: true`; mark exactly one —
 except on a `multi`, where the mark goes on EVERY option you would tick, since one mark alone reads
 as "pick only this".

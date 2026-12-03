@@ -39,11 +39,17 @@ test("code wraps by default and only a stored boolean turns it off", () => {
   assert.equal(parseStoredPrefs(JSON.stringify({ wrapCode: "off" })).wrapCode, true)
 })
 
-test("the rail's edited-files fold is open by default and only a boolean folds it", () => {
-  assert.equal(parseStoredPrefs(null).railFilesCollapsed, false)
-  assert.equal(parseStoredPrefs("not-json").railFilesCollapsed, false)
-  assert.equal(parseStoredPrefs(JSON.stringify({ railFilesCollapsed: true })).railFilesCollapsed, true)
-  assert.equal(parseStoredPrefs(JSON.stringify({ railFilesCollapsed: "yes" })).railFilesCollapsed, false)
+test("the rail's collapsible file folds are open by default and stored independently", () => {
+  for (const key of ["railFilesCollapsed", "railChangesCollapsed", "railScratchCollapsed"] as const) {
+    assert.equal(parseStoredPrefs(null)[key], false)
+    assert.equal(parseStoredPrefs("not-json")[key], false)
+    assert.equal(parseStoredPrefs(JSON.stringify({ [key]: true }))[key], true)
+    assert.equal(parseStoredPrefs(JSON.stringify({ [key]: "yes" }))[key], false)
+  }
+  const onlyChanges = parseStoredPrefs(JSON.stringify({ railChangesCollapsed: true }))
+  assert.equal(onlyChanges.railChangesCollapsed, true)
+  assert.equal(onlyChanges.railFilesCollapsed, false)
+  assert.equal(onlyChanges.railScratchCollapsed, false)
 })
 
 // The Density switch is gone. A browser that stored it keeps every other choice, and the dead keys do

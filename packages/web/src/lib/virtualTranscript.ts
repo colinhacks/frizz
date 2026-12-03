@@ -143,3 +143,43 @@ export function buildVirtualTranscriptMessageRows(
 
   return rows
 }
+
+export interface InitialTranscriptOffsetInput {
+  openAtRest: boolean
+  hasTranscriptKey: boolean
+  remembered: { kind: "tail" } | { kind: "anchor"; index: number; anchor: { viewportTop: number } } | null
+  /** Target row index for a cold open at rest (`-1` when the list opens at its top). */
+  landingIndex: number
+  rowCount: number
+  estimateRow: (index: number) => number
+  padPx: number
+  viewportHeight: number
+}
+
+// Where the virtualizer starts its first render, before the DOM has measured anything.
+//
+// Aiming a tail-opening thread (a running turn, a pending prompt, or a revisit left at the tail) at
+// `total - viewportHeight` rather than 0 or `total` lets the first render mount the whole visible tail
+// viewport instead of rows 0..N (which flashed blank while waiting for the async scroll event after
+// `syncTailFollow` jumped to the end) or only the last `overscan` rows (which left blank space above
+// short tail rows until the next frame). For a remembered anchor scrolled far off the top, clamping the
+// negative `viewportTop` keeps the anchored row itself inside that first range so `land()` aligns it in
+// the same commit.
+export function initialTranscriptOffset(input: InitialTranscriptOffsetInput): number {
+  const { openAtRest, hasTranscriptKey, remembered, landingIndex, rowCount, estimateRow, padPx, viewportHeight } = input
+  const tailOffset = () => {
+    let total = padPx * 2
+    for (let i = 0; i < rowCount; i++) total += estimateRow(i)
+    return Math.max(0, total - viewportHeight)
+  }
+  if (!openAtRest) return tailOffset()
+  if (!hasTranscriptKey) return 0
+  if (remembered?.kind === "tail") return tailOffset()
+  const at = remembered ? remembered.index : landingIndex
+  let offset = at < 0 ? 0 : padPx
+  for (let i = 0; i < at; i++) offset += estimateRow(i)
+  if (remembered?.kind === "anchor") {
+    return Math.max(0, offset - Math.max(remembered.anchor.viewportTop, -estimateRow(at)))
+  }
+  return offset
+}

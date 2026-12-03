@@ -13,7 +13,7 @@ import { prefersReducedMotion } from "../lib/sheet.ts"
 import { HEADER_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { InlineFolderBrowser, useAddProject, type AddProject } from "./AddProjectDialog.tsx"
-import { ProjectSquare } from "./ProjectRail.tsx"
+import { asksLabel, ProjectSquare } from "./ProjectRail.tsx"
 import { CheckMark } from "./ui/CheckRow.tsx"
 import { CountBadge } from "./CountBadge.tsx"
 
@@ -409,10 +409,6 @@ function RowAsks({ asks }: { asks: number }) {
   return <CountBadge count={asks} size="row" label={asksLabel(asks)} data-mobile-project-counts />
 }
 
-/** What a screen reader hears for a count of asks: a row's badge, the board's ‹, and a folded Pinned shelf. */
-export function asksLabel(asks: number): string {
-  return `${asks} need you`
-}
 
 /**
  * The asks a phone has to go to the Projects page to reach: every open project's but the board's own, whose

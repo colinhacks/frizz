@@ -26,6 +26,7 @@
 // Usage: nub scripts/verify-answers-delivery.mjs     (exit 0 = fixed, exit 1 = a check failed)
 // Pass --expect-bug to invert the two bug checks: exit 0 when the pre-fix behaviour reproduces.
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
@@ -42,7 +43,7 @@ const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? "PAS
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const root = mkdtempSync(join(tmpdir(), "verify-answers-delivery-"))
-const fixture = new URL("../packages/server/src/backend/claude-agent-sdk.fixtures/fake-claude-cli.mjs", import.meta.url).pathname
+const fixture = fileURLToPath(new URL("../packages/server/src/backend/claude-agent-sdk.fixtures/fake-claude-cli.mjs", import.meta.url))
 const capture = join(root, "capture.jsonl")
 const exe = join(root, "fake-claude--basic.mjs")
 const failFlag = join(root, "resume-fails")

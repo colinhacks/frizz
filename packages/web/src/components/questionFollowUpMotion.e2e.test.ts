@@ -3,7 +3,7 @@ import test from "node:test"
 import type { Page } from "puppeteer"
 
 // A FOLLOW-UP OPENS UNDER THE PICK THAT ASKED IT, AND CLOSES WHEN THE PICK GOES (RegisteredQuestionCards
-// FollowUpBranch, lib/presence; maintainer 2026-11-27: "conditional questions should animate in when an
+// FollowUps, lib/presence; maintainer 2026-11-27: "conditional questions should animate in when an
 // answer is selected. expand/collapse animation"). Until then a follow-up popped in and out with the pick.
 // Driven on the fixture's ?tree=1 question, whose "Land it" opens two follow-ups and "Hold it" one, with
 // the page's animations slowed so every frame of the motion can be read.
@@ -105,20 +105,29 @@ test("a pick opens its follow-ups, a switch trades them, and taking the pick bac
     }
     assert.ok(open.every((f) => f.rootTop === open[0].rootTop), "the question above does not move")
 
-    // At rest the branch is laid out as the gap-and-border branch was: 8px under the root card, the rule
-    // 12px in and level with the first follow-up's top, the cards 13px past it.
+    // At rest a follow-up is a question of the SAME card, indented behind one rule (2026-12-02: "there
+    // should be an indent on follow-ups … doesn't need to be a nested card"): 20px under the options above
+    // it, the rule 12px in from the root's edge and level with the first follow-up's ask, the follow-ups
+    // 25px in.
     const geometry = await page.evaluate((card) => {
       const article = document.querySelector(card)!
-      const cards = [article.firstElementChild!, ...article.querySelectorAll("[data-question-followup] > div > div > div")].map((n) => n.getBoundingClientRect())
+      const shell = article.firstElementChild!
+      const texts = [...article.querySelectorAll("[data-question-text]")].map((n) => n.getBoundingClientRect())
+      const grids = [...article.querySelectorAll("[data-question-grid]")].map((n) => n.getBoundingClientRect())
       const rule = article.querySelector("[data-question-branch] > span")!.getBoundingClientRect()
-      const a = article.getBoundingClientRect()
-      return { rootBottom: cards[0].bottom, firstTop: cards[1].top, ruleTop: rule.top, ruleLeft: rule.left - a.left, ruleWidth: rule.width, cardLeft: cards[1].left - a.left, lastBottom: cards.at(-1)!.bottom, ruleBottom: rule.bottom, gap: cards[2].top - cards[1].bottom }
+      return {
+        lefts: texts.map((r) => r.left - texts[0].left),
+        inside: [...article.querySelectorAll("[data-question-followup]")].every((row) => shell.contains(row)),
+        gaps: texts.slice(1).map((r, i) => r.top - grids[i].bottom),
+        rule: [rule.left - texts[0].left, rule.width, rule.top - texts[1].top, rule.bottom - grids.at(-1)!.bottom],
+        rules: article.querySelectorAll("[data-question-branch]").length,
+      }
     }, CARD)
-    assert.equal(geometry.firstTop - geometry.rootBottom, 8, "8px under the root card")
-    assert.equal(geometry.gap, 8, "8px between follow-ups")
-    assert.equal(geometry.ruleTop, geometry.firstTop, "the rule starts level with the first follow-up")
-    assert.equal(geometry.ruleBottom, geometry.lastBottom, "and ends with the last")
-    assert.deepEqual([geometry.ruleLeft, geometry.ruleWidth, geometry.cardLeft], [12, 1, 25], "12px in, 1px wide, cards at 25px")
+    assert.deepEqual(geometry.lefts, [0, 25, 25], "the root, and its two follow-ups 25px in")
+    assert.equal(geometry.inside, true, "the follow-ups are inside the root's card")
+    assert.deepEqual(geometry.gaps, [20, 20], "20px under the options above")
+    assert.equal(geometry.rules, 1, "one branch")
+    assert.deepEqual(geometry.rule, [12, 1, 0, 0], "a 1px rule 12px in, from the first follow-up's ask to the last one's options")
 
     // ── Switch: the two old follow-ups close where they were, inert, while the new one opens below ──
     const swap = await pick(page, "Hold it")
@@ -188,5 +197,205 @@ test("under reduced motion a follow-up appears and goes at once", { skip: !baseU
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
+  }
+})
+
+// EXPANDING A CONDITIONAL FOLLOW-UP NEVER SCROLLS OR FIRES A SCROLL EVENT (maintainer 2026-12-01:
+// "When I click an answer on a question card and it expands out a conditional question beneath it, it
+// should never scroll. It should never cause a scroll event."). Three mechanisms used to scroll here:
+// QuestionBlockCard's `gridRef.current?.focus()` without `{ preventScroll: true }`, TanStack Virtual's
+// `wasAtEnd` / `shouldAdjustScrollPositionOnItemSizeChange`, and ChatView's `syncTailFollow`.
+async function clickAndMeasureScroll(page: Page, cardSelector: string, optionLabel: string, waitMs = 600) {
+  const before = await page.evaluate((sel, label) => {
+    const scroller = document.querySelector<HTMLElement>("[data-virtualized-transcript-scroll]")!
+    const card = document.querySelector<HTMLElement>(sel)!
+    const option = [...card.querySelectorAll<HTMLElement>("[data-question-option]")].find((o) => o.textContent?.includes(label))
+    if (!option) throw new Error(`no option ${label}`)
+    const rect = option.getBoundingClientRect()
+    const w = window as unknown as { __scrollEvents: Array<{ target: string; scrollTop: number; winY: number }>; __stopScroll?: () => void }
+    w.__scrollEvents = []
+    const onScroller = () => w.__scrollEvents.push({ target: "scroller", scrollTop: scroller.scrollTop, winY: window.scrollY })
+    const onWin = () => w.__scrollEvents.push({ target: "window", scrollTop: scroller.scrollTop, winY: window.scrollY })
+    scroller.addEventListener("scroll", onScroller)
+    window.addEventListener("scroll", onWin)
+    w.__stopScroll = () => {
+      scroller.removeEventListener("scroll", onScroller)
+      window.removeEventListener("scroll", onWin)
+    }
+    return {
+      x: rect.left + Math.min(rect.width / 2, 120),
+      y: rect.top + Math.min(rect.height / 2, 18),
+      scrollTop: scroller.scrollTop,
+      scrollHeight: scroller.scrollHeight,
+      winY: window.scrollY,
+      cardTop: Math.round(card.getBoundingClientRect().top),
+    }
+  }, cardSelector, optionLabel)
+
+  await page.mouse.click(before.x, before.y)
+  await new Promise((r) => setTimeout(r, waitMs))
+
+  return page.evaluate((sel, prev) => {
+    const scroller = document.querySelector<HTMLElement>("[data-virtualized-transcript-scroll]")!
+    const card = document.querySelector<HTMLElement>(sel)!
+    const w = window as unknown as { __scrollEvents: Array<{ target: string; scrollTop: number; winY: number }>; __stopScroll?: () => void }
+    w.__stopScroll?.()
+    return {
+      before: { scrollTop: prev.scrollTop, scrollHeight: prev.scrollHeight, winY: prev.winY, cardTop: prev.cardTop },
+      after: {
+        scrollTop: scroller.scrollTop,
+        scrollHeight: scroller.scrollHeight,
+        winY: window.scrollY,
+        cardTop: Math.round(card.getBoundingClientRect().top),
+      },
+      scrollEvents: w.__scrollEvents,
+      followUpCount: card.querySelectorAll("[data-question-followup]").length,
+    }
+  }, cardSelector, before)
+}
+
+async function openBoundedTranscript(
+  query: string,
+  viewport: { width: number; height: number },
+  opts: { reduced?: boolean; scrollTo?: "bottom" | number } = {},
+) {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on("console", (m) => { if (m.type() === "error" && !/404|favicon/i.test(m.text())) errors.push(m.text()) })
+  page.on("pageerror", (e) => errors.push(String(e)))
+  await page.setViewport(viewport)
+  await page.evaluateOnNewDocument(() => localStorage.clear())
+  if (opts.reduced) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
+  await page.goto(`${baseUrl}/registered-question-fixture.html${query}`, { waitUntil: "networkidle0" })
+  await page.waitForSelector("[data-virtualized-transcript-scroll]")
+  await page.waitForSelector("[data-question-option]")
+  // Bound <main> as ThreadPane/ThreadSheet/StandaloneThreadPage do so the transcript pane itself scrolls.
+  await page.evaluate(() => {
+    const main = document.querySelector("main")!
+    main.style.display = "flex"
+    main.style.flexDirection = "column"
+    main.style.overflow = "hidden"
+  })
+  // Wait out the opening landing hold so the transcript is settled at rest before interaction.
+  await new Promise((r) => setTimeout(r, 1100))
+  if (opts.scrollTo !== undefined) {
+    await page.evaluate((target) => {
+      const scroller = document.querySelector<HTMLElement>("[data-virtualized-transcript-scroll]")!
+      scroller.scrollTop = target === "bottom" ? scroller.scrollHeight : target
+    }, opts.scrollTo)
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  return { browser, page, errors }
+}
+
+test("expanding, switching, or collapsing a conditional follow-up never scrolls or fires a scroll event", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  // 1. Short viewport at the tail: expanding overflows the pane (used to scroll 348px over 23 scroll events).
+  {
+    const { browser, page, errors } = await openBoundedTranscript("?tree=1&font=sans", { width: 900, height: 550 })
+    try {
+      const expanded = await clickAndMeasureScroll(page, CARD, "Land it")
+      assert.equal(expanded.followUpCount, 2, "follow-ups expanded")
+      assert.ok(expanded.after.scrollHeight > expanded.before.scrollHeight, "transcript grew on expand")
+      assert.deepEqual(expanded.scrollEvents, [], "zero scroll events on expand")
+      assert.equal(expanded.after.scrollTop, expanded.before.scrollTop, "scrollTop unchanged on expand")
+      assert.equal(expanded.after.winY, 0, "window unchanged on expand")
+      assert.equal(expanded.after.cardTop, expanded.before.cardTop, "clicked card did not move on expand")
+
+      const switched = await clickAndMeasureScroll(page, CARD, "Hold it")
+      assert.equal(switched.followUpCount, 1, "switched to Hold it follow-up")
+      assert.deepEqual(switched.scrollEvents, [], "zero scroll events on switch")
+      assert.equal(switched.after.scrollTop, switched.before.scrollTop, "scrollTop unchanged on switch")
+      assert.equal(switched.after.cardTop, switched.before.cardTop, "clicked card did not move on switch")
+
+      const collapsed = await clickAndMeasureScroll(page, CARD, "Hold it")
+      assert.equal(collapsed.followUpCount, 0, "follow-up collapsed")
+      assert.deepEqual(collapsed.scrollEvents, [], "zero scroll events on collapse")
+      assert.equal(collapsed.after.scrollTop, collapsed.before.scrollTop, "scrollTop unchanged on collapse")
+      assert.equal(collapsed.after.cardTop, collapsed.before.cardTop, "clicked card did not move on collapse")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  }
+
+  // 2. Message spanning the top fold (NOT at bottom): expanding inside that message used to drag scrollTop down.
+  {
+    const fencedCard = "[data-question-id='qst_f3nc3d0001']"
+    const { browser, page, errors } = await openBoundedTranscript("?fence=placed&font=sans", { width: 900, height: 500 }, { scrollTo: 260 })
+    try {
+      const expanded = await clickAndMeasureScroll(page, fencedCard, "SQLite")
+      assert.equal(expanded.followUpCount, 1, "fenced follow-up expanded")
+      assert.ok(expanded.after.scrollHeight > expanded.before.scrollHeight)
+      assert.deepEqual(expanded.scrollEvents, [], "zero scroll events when message spans top fold")
+      assert.equal(expanded.after.scrollTop, 260, "scrollTop stays at 260")
+      assert.equal(expanded.after.cardTop, expanded.before.cardTop, "clicked card stays put")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  }
+
+  // 3. Scrollable transcript AT THE VERY BOTTOM (tail-following active, scrollTop > 0) when the answer is clicked.
+  {
+    const { browser, page, errors } = await openBoundedTranscript("?tree=1&font=sans", { width: 900, height: 430 }, { scrollTo: "bottom" })
+    try {
+      const atBottom = await page.evaluate(() => {
+        const s = document.querySelector<HTMLElement>("[data-virtualized-transcript-scroll]")!
+        return { scrollTop: s.scrollTop, distance: s.scrollHeight - s.clientHeight - s.scrollTop }
+      })
+      assert.ok(atBottom.scrollTop > 0, `must start scrolled down (scrollTop=${atBottom.scrollTop})`)
+      assert.ok(atBottom.distance <= 1, `must start at the very bottom (distance=${atBottom.distance})`)
+      const expanded = await clickAndMeasureScroll(page, CARD, "Land it")
+      assert.equal(expanded.followUpCount, 2)
+      assert.ok(expanded.after.scrollHeight > expanded.before.scrollHeight)
+      assert.deepEqual(expanded.scrollEvents, [], "zero scroll events when expanding from scrolled bottom")
+      assert.equal(expanded.after.scrollTop, expanded.before.scrollTop)
+      assert.equal(expanded.after.cardTop, expanded.before.cardTop)
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  }
+
+  // 4. Multi-question transcript (mid-scroll): clicking an option whose grid extends past the viewport edge.
+  {
+    const { browser, page, errors } = await openBoundedTranscript("?many=1&font=sans", { width: 900, height: 600 }, { scrollTo: "bottom" })
+    try {
+      const beforeScroll = await page.evaluate((sel) => {
+        const scroller = document.querySelector<HTMLElement>("[data-virtualized-transcript-scroll]")!
+        const card = document.querySelector<HTMLElement>(sel)!
+        const r = card.getBoundingClientRect()
+        const sr = scroller.getBoundingClientRect()
+        if (r.top < sr.top + 20 || r.bottom > sr.bottom) scroller.scrollTop += r.top - sr.top - 40
+        return scroller.scrollTop
+      }, CARD)
+      await new Promise((r) => setTimeout(r, 150))
+      const expanded = await clickAndMeasureScroll(page, CARD, "Land it")
+      assert.equal(expanded.followUpCount, 2)
+      assert.deepEqual(expanded.scrollEvents, [], "zero scroll events in multi-question transcript")
+      assert.equal(expanded.after.scrollTop, beforeScroll)
+      assert.equal(expanded.after.cardTop, expanded.before.cardTop)
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  }
+
+  // 5. Reduced motion: follow-up snaps to full height on the very first commit, still zero scroll events.
+  {
+    const { browser, page, errors } = await openBoundedTranscript("?tree=1&font=sans", { width: 900, height: 550 }, { reduced: true })
+    try {
+      const expanded = await clickAndMeasureScroll(page, CARD, "Land it", 350)
+      assert.equal(expanded.followUpCount, 2)
+      assert.ok(expanded.after.scrollHeight > expanded.before.scrollHeight)
+      assert.deepEqual(expanded.scrollEvents, [], "zero scroll events under reduced motion")
+      assert.equal(expanded.after.scrollTop, expanded.before.scrollTop)
+      assert.equal(expanded.after.cardTop, expanded.before.cardTop)
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
   }
 })

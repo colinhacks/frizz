@@ -71,7 +71,7 @@ async function uploadToBoard(file: File, name: string, project: string | undefin
 //   "bar"  — a thread's bottom bar (the approved phone design, 2026-09-30). At rest it is ONE row: a
 //            round + (attach), a pill field, and one verb on the right. The verb follows the draft: with
 //            text it is Send; with none it is whatever the caller passes as `idlePrimary` (the thread's
-//            Done), or a disabled ↑. Focus or text opens the field into a box whose second row carries
+//            Done, or the resting card's Snooze where the rest wakes by itself), or a disabled ↑. Focus or text opens the field into a box whose second row carries
 //            the + , the caller's `tools` (the model chip) and the verb. `override` is the seam for a
 //            bar that is not a prompt at all — see PhoneBarApi.
 //   "page" — the new-thread page: the textarea fills the space it is given, and the tool row (+ and

@@ -111,8 +111,8 @@ function openChildren(threads: readonly ThreadView[]): Map<string, ThreadView[]>
 // ── `frizzctl threads --find`: A THREAD BY ITS NAME, ON EVERY BOARD ──────────────────────────────────
 //
 // The human names threads by what they are called ("tell the releaser", "the resolver cache thread"), and a
-// worker can only message one by its slug, which is minted from the first prompt and never changes: the
-// releaser's is `cut-a-patch`. Until 2026-11-19 the worker's only way across was to list one project's open
+// worker can only message one by its slug, which never changes and is an opaque id (before 2026-12-02,
+// words from the first prompt: the releaser's is `cut-a-patch`). Until 2026-11-19 the worker's only way across was to list one project's open
 // threads and match the titles by eye, which quietly missed a thread in Done (212 of them on this board
 // that day) or on any of the other projects (25). This searches all of them at once.
 //

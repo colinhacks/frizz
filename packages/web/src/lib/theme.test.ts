@@ -120,6 +120,27 @@ test("a focus-revealed icon edge never rides a box-shadow transition", () => {
   assert.deepEqual(offenders, [])
 })
 
+// The muted ink's steps (`muted-15`, `muted-45`, …) are INK: translucent in the dark palette, but one
+// opaque gray (#636363) in the light one, which keeps secondary text at contrast. So a fill or an edge
+// painted with a step is a faint tint in dark and solid ink in light. It happened twice: the pinned tab's
+// ghost bars (styles.css, .pinned-demo-ghost) and an answered question's picked key, whose letter sat dark
+// on dark gray (colinhacks/frizz#172). A fill takes `bg-hover-strong` or a color-mix of the ink instead.
+// Mockup fixtures are left alone: they draw candidates, not the product.
+test("no surface paints a fill or an edge with a muted ink step", () => {
+  const src = new URL("../", import.meta.url)
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !/-fixture\.tsx?$/.test(f))
+  const paintsWithInk = /^(?:[\w-]+:)*(?:bg|border(?:-[trblxy])?|ring|outline|divide|fill|stroke|from|via|to|decoration)-muted-\d+(?:\/\d+)?$/
+  const offenders: string[] = []
+  for (const file of files) {
+    for (const [literal] of readFileSync(new URL(file, src), "utf8").matchAll(/"[^"\n]*"|`[^`]*`/g)) {
+      const bad = literal.split(/[\s"`{}]+/).filter((token) => paintsWithInk.test(token))
+      if (bad.length) offenders.push(`${file}: ${bad.join(" ")}`)
+    }
+  }
+  assert.ok(files.length > 100, `scanned only ${files.length} files — the scan is broken`)
+  assert.deepEqual(offenders, [])
+})
+
 test("both palettes are complete, including OS fallback and recovery subset parity", () => {
   const css = readFileSync(new URL("../theme.css", import.meta.url), "utf8")
   const dark = declarations(css.split(':root, :root[data-theme="dark"] {')[1]!.split("}")[0]!)

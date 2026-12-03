@@ -9,6 +9,7 @@ import {
   isDeclaredAwaiting,
   isSnoozed,
   needsAction,
+  restsOnOwedSteps,
   queuedThread,
   drawnUnderParent,
   sectionOf,
@@ -587,6 +588,12 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   // and one handed off with a ```done fence wore it in place of its check — with no question card at
   // that rest in either case. The older question keeps its card where it was asked.
   if (hasStandingQuestion(t)) return "needs-input"
+  // STEPS ONLY THE HUMAN CAN PERFORM are an ask too, at the same height and for the same reasons: below
+  // "working" so a worker that is still running keeps its spinner, above the parks because the server
+  // keeps a steps rest in the queue (shared needsAction says the same). Until 2026-12-02 a rest on
+  // `steps:` fell through to the background wait below and wore the bare-rest mark, so an approval only
+  // the human could give looked like a thread that wanted nothing.
+  if (restsOnOwedSteps(t)) return "needs-input"
 
   if (isSnoozed(t)) return "snoozed"
   // KILLED BY A USAGE LIMIT. Its own kind, because its tooltip and its line name the limit and when it

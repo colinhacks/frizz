@@ -274,7 +274,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   assert.match(code, /const unrowed = listsWork \? unrowedWatchRefs\(work, hints\) : \[\]/, "a PR the table already rows gets no chip — one PR, one place")
   // A steps card lists none of the work: its box sits right under the steps (maintainer 2026-10-15).
   assert.match(code, /const listsWork = steps\.length === 0/)
-  assert.match(code, /const groups = listsWork \? awaitingWaitGroups\(work, now, \{ hints, childThreads \}\) : \[\]/)
+  assert.match(code, /const allGroups = listsWork \? awaitingWaitGroups\(work, now, \{ hints, childThreads \}\) : \[\]/)
   // THE VERBS ARE THE ONLY THINGS THE RUNTIME MAY CHANGE, and each is withheld rather than re-styled: a
   // thread already bg-snoozed has no rest for the Snooze to park, and a thread that has left the rest its
   // steps were posted at has nobody waiting on the steps' Done (2026-10-03). A steps card takes no Snooze
@@ -286,7 +286,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // predicate is restSnoozeSlot, which the phone's bottom bar reads too (colinhacks/frizz#162): the card
   // adds only its own exclusion, the fence handed in.
   const slotRule = cardSource.slice(cardSource.indexOf("export function restSnoozeSlot("), cardSource.indexOf("export function offersRestSnooze("))
-  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| carriesOwedSteps\(thread\) \|\| !showsRestingCard\(thread\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
+  assert.match(slotRule, /if \(awaitingSteps\(hints\)\.length > 0 \|\| carriesOwedSteps\(thread\) \|\| !restingCardWins\(thread, false\) \|\| !threadLifecycleAvailability\(thread\)\.snooze\) return null/)
   assert.match(slotRule, /return thread\.waitStatus === "watching" \? "parked" : "snooze"/)
   assert.match(code, /const slot = fence === undefined \? restSnoozeSlot\(thread\) : null/)
   assert.match(code, /const parkedByWorker = slot === "parked"/)
