@@ -141,6 +141,8 @@ test("the fence becomes one clause: the PR it watches, then what it counts", () 
 test("a runtime id never reaches the popover — it is counted, not listed", () => {
   assert.equal(awaitingWaitClause([{ kind: "shell", value: "bvg44v4ij" }]), "waiting on a background shell")
   assert.equal(awaitingWaitClause([{ kind: "timer", value: "tmr_a1b2c3" }]), "waiting on a timer")
+  assert.equal(awaitingWaitClause([{ kind: "thread", value: "kid" }]), "waiting on a thread")
+  assert.equal(awaitingProseBlock("threads: [kid-a, kid-b]\nstatus: working"), null, "a threads line is machinery, not prose")
   // A monitor (2026-10-11) is counted too: its `cmw_…` id names nothing a human can look at.
   assert.equal(awaitingWaitClause([{ kind: "command", value: "cmw_0123456789ab" }]), "waiting on a monitor")
   assert.equal(

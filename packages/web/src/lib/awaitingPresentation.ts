@@ -1,4 +1,4 @@
-import { awaitingQuestions, awaitingSteps, RETIRED_AWAITING_KINDS, type AwaitingHint, type HumanTodo, type ThreadView, type ThreadWatchView } from "@frizz/shared"
+import { AWAITING_LINE_KEYS, awaitingQuestions, awaitingSteps, RETIRED_AWAITING_KINDS, type AwaitingHint, type AwaitingItemKind, type HumanTodo, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import { githubRefUrl } from "./githubRef.ts"
 import { runRefUrl } from "./runWatch.ts"
 
@@ -195,9 +195,10 @@ export function awaitingProseBlock(body: string | undefined): string | null {
  *  It strips ONLY a line whose key is a key: a retired kind, or one of the live YAML keys. That
  *  narrowness is the point — a handoff that opens "Note: the macOS leg is flaky" is prose, and a filter
  *  keyed on "has a colon" would eat it. */
-// The answer lines are machinery too: `status:` (2026-10-05) and the `needs_input:` it replaced, in both
-// spellings the parser reads.
-const FENCE_SYNTAX_KEYS = new Set<string>([...RETIRED_AWAITING_KINDS, "shells", "agents", "timers", "prs", "issues", "runs", "monitors", "commands", "for", "title", "status", "needs_input", "needs-input"])
+// The keys are the parser's own (AWAITING_LINE_KEYS: every item kind's sequence, and the scalars), so a
+// new kind is machinery here the day it parses. This was a copy until 2026-12-03, and `threads:` never
+// reached it.
+const FENCE_SYNTAX_KEYS = new Set<string>([...RETIRED_AWAITING_KINDS, ...AWAITING_LINE_KEYS])
 function stripFenceSyntax(body: string): string {
   return body
     .split("\n")
@@ -208,6 +209,26 @@ function stripFenceSyntax(body: string): string {
     .join("\n")
     .trim()
 }
+
+/** How the clause says each item kind. A Record over AwaitingItemKind, so a new kind fails typecheck
+ *  here until it is given its words — rather than reaching the reader as its raw fence line, which is how
+ *  a park on two child threads read until 2026-12-03 (`threads: [79fecfb6-…` on the phone row). A PR, an
+ *  issue and a run are named by their refs (prWatchRefs), a lone monitor by its description; the rest are
+ *  counted, in this order. A `threads:` line names a child thread or a thread this one steered, and
+ *  "thread" is true of both. */
+const WAIT_CLAUSE_WORDS: Record<AwaitingItemKind, "ref" | "monitor" | readonly [one: string, many: string]> = {
+  pr: "ref",
+  issue: "ref",
+  run: "ref",
+  shell: ["background shell", "background shells"],
+  agent: ["sub-agent", "sub-agents"],
+  thread: ["thread", "threads"],
+  timer: ["timer", "timers"],
+  command: "monitor",
+}
+const COUNTED_KINDS = Object.entries(WAIT_CLAUSE_WORDS).flatMap(([kind, words]) =>
+  typeof words === "string" ? [] : [[kind as AwaitingItemKind, words[0], words[1]] as const],
+)
 
 /** WHAT THIS THREAD IS WAITING ON, as a CLAUSE — the middle of a sentence the row's popover finishes.
  *
@@ -243,9 +264,7 @@ export function awaitingWaitClause(hints: readonly AwaitingHint[], watches: read
     plural(count("question"), "answer from you", "answers from you"),
     ...prWatchRefs(hints).map((pr) => pr.ref),
     named ? `the monitor “${named}”` : null,
-    plural(count("shell"), "background shell", "background shells"),
-    plural(count("agent"), "sub-agent", "sub-agents"),
-    plural(count("timer"), "timer", "timers"),
+    ...COUNTED_KINDS.map(([kind, one, many]) => plural(count(kind), one, many)),
     named ? null : plural(commands, "monitor", "monitors"),
   ].filter((part): part is string => part !== null)
   return parts.length > 0 ? `waiting on ${joinList(parts)}` : null

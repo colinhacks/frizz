@@ -195,21 +195,24 @@ test("the board carries the verdict, and the bands and the running count follow 
     // A parent parked on its CHILD THREAD, the shape the contract prescribes for one (2026-11-24).
     "parent-working": fence({ kind: "thread", value: "kid-working" }, FOR_2H, status("working")),
     "parent-watching": fence({ kind: "thread", value: "kid-watching" }, FOR_2H, status("watching")),
+    // …and one whose child has already handed its rest back: nothing is out, so the park names nothing live.
+    "parent-reported": fence({ kind: "thread", value: "kid-reported" }, FOR_2H, status("working")),
   }
   for (const slug of Object.keys(fences)) {
     storage.upsertSession(row({ slug, session_id: `sess-${slug}`, thread_name: `frizz-${slug}`, spawned_at: slug === "legacy-watcher" ? LEGACY_SPAWN : NEW_SPAWN }))
     storage.setBackend(slug, "claude")
     storage.setClaudeRuntime(slug, "broker")
   }
-  for (const [kid, parent] of [["kid-working", "parent-working"], ["kid-watching", "parent-watching"]] as const) {
+  for (const [kid, parent] of [["kid-working", "parent-working"], ["kid-watching", "parent-watching"], ["kid-reported", "parent-reported"]] as const) {
     storage.upsertSession(row({ slug: kid, session_id: `sess-${kid}`, thread_name: `frizz-${kid}` }))
     storage.setParentSlug(kid, parent)
   }
+  storage.setChildReportedAt("kid-reported", AT)
   storage.armPrWatch({ id: "prw_1", slug: "ci", owner: "acme", repo: "app", number: 391, createdAtMs: Date.parse(AT), expiresAtMs: Date.parse(AT) + 86_400_000 })
   storage.setSetting(GITHUB_STATUS_SETTING, { [PR]: ci() })
   const tailer = {
     // The shells and children report their own instants; the rest is the fence the worker left.
-    get: (slug: string) => slug.startsWith("kid-") ? tele({ turn: "in-flight", lastAssistantAt: undefined }) : tele({ turn: "idle", lastActivityAt: AT, ...fences[slug] }),
+    get: (slug: string) => slug === "kid-reported" ? tele({ turn: "idle", lastAssistantAt: AT }) : slug.startsWith("kid-") ? tele({ turn: "in-flight", lastAssistantAt: undefined }) : tele({ turn: "idle", lastActivityAt: AT, ...fences[slug] }),
     foreignIds: () => [], subAgent: () => undefined, forget: () => {},
     start: () => {}, stop: () => {}, tick: () => {},
   } satisfies Tailer
@@ -229,6 +232,11 @@ test("the board carries the verdict, and the bands and the running count follow 
     // A working child is motion its parent named, like a sub-agent; a watching park on one stays still.
     assert.deepEqual(bandOf("parent-working"), { waitStatus: "working", section: "active", running: true })
     assert.deepEqual(bandOf("parent-watching"), { waitStatus: "watching", section: "snoozed", running: false })
+    // …and its page says so: the resting card rows the children it waits on (2026-12-03: a parent listed
+    // under Running whose own page said only "Rested").
+    assert.equal(view("parent-working").awaitingBackground, true)
+    assert.equal(view("parent-watching").awaitingBackground, true)
+    assert.equal(view("parent-reported").awaitingBackground, false, "a child that has reported is not a wait")
     // The queued rest: in the cue, never counted as running, never banded.
     assert.equal(view("ready").needsYou, true)
     assert.deepEqual(bandOf("ready"), { waitStatus: undefined, section: "active", running: false })
