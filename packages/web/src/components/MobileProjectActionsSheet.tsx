@@ -27,6 +27,8 @@ import {
 } from "./ProjectActions.tsx"
 import { Switch } from "./ui/Switch.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { IconChoiceList, NameChoiceList, useIconChoices } from "./ProjectChoices.tsx"
+import { useProjectsList } from "../lib/projectsQueries.ts"
 
 // THE PHONE'S PROJECT SHEET — a project's icon, its name, and removing it (ProjectActions.tsx), the items
 // the desktop keeps in the project's dropdown and the rail's right-click menu. A phone had none of them
@@ -41,18 +43,18 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 // it, so `useProjectSheet` keeps the project's actions mounted until the next project replaces them, and the
 // sheet is only their list.
 //
-// EXCEPT THE ICON, WHICH KEEPS THE SHEET UP. iOS opens its file picker as a menu over the row that was
-// tapped (Photo Library, Take Photo, Choose File), and a sheet that closed under it left that menu
-// floating over the board, with nothing to say what it was for. So the sheet stays through the pick and
-// the upload, the row saying "Uploading…" once a file is chosen, and closes when the icon is saved. A
-// cancelled pick changes nothing: the sheet is where it was, as a cancelled iOS menu leaves its sheet.
-//
-// AND RENAMING AND REMOVING, WHICH HAPPEN IN THE SHEET, each on a page of its own rather than in the
+// EXCEPT THE ICON, THE NAME AND REMOVING, WHICH HAPPEN IN THE SHEET, each on a page of its own rather than in the
 // desktop's dialog: that hung from the top of the screen, out of the thumb's reach, over a sheet that had
 // just gone. An action sheet that asks before its act is the platform's own shape for this (iOS's
 // confirmation dialogs rise from the bottom). The pages are headed as the thread sheet's are
 // (MobileBottomSheet SheetPageTitle): ‹ goes back to the actions, and Escape, the scrim and a phone's own
 // Back close the sheet. The act sits under the page (SheetKeyboardFooter).
+//
+// THE ICON PAGE IS THE SCAN'S LIST (ProjectChoices.tsx), worn on a tap, with the header's square showing
+// it at once, so the page stays up until ‹ or a close. Its "Choose a file…" row opens the file picker
+// INSIDE the tap, as Safari requires, and the page stays through the pick and the upload: iOS draws its
+// picker as a menu over the tapped row, and a sheet that closed under it left that menu floating over the
+// board with nothing to say what it was for.
 //
 // THE RENAME FIELD IS FOCUSED INSIDE THE TAP. iOS raises the keyboard only for a focus made inside the
 // tap, and the desktop's dialog mounted after the sheet had closed, a history pop later: its field took the
@@ -109,6 +111,10 @@ function ProjectSheetHost({ project, home, shown, closeRef, onClose }: {
   closeRef: RefObject<((then: () => void) => void) | null>
   onClose: () => void
 }) {
+  // THE CARD AS THE LIST HAS IT NOW, not as the row was pressed: the icon page wears a choice in place,
+  // and its square and its ticks must follow. A removed project drops out of the list, and keeps its card.
+  const live = useProjectsList().data?.find((p) => p.id === project.id) ?? project
+  project = live
   const actions = useProjectActions(project, home)
   // THE REMOVAL AND THE RENAME LIVE HERE, NOT IN THE SHEET, because either can outlast the sheet: a phone's
   // Back closes the sheet through its own history entry (lib/backDismiss), whatever the sheet would rather,
@@ -136,7 +142,7 @@ function ProjectSheetHost({ project, home, shown, closeRef, onClose }: {
 }
 
 /** The sheet's pages: its actions, then each act that asks something first. */
-type ProjectSheetPage = "actions" | "rename" | "remove"
+type ProjectSheetPage = "actions" | "icon" | "rename" | "remove"
 
 function ProjectSheet({ project, home, actions, removal, rename, registerClose, onClose }: {
   project: ProjectCard
@@ -183,7 +189,7 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
   }
   return (
     <MobileBottomSheet
-      title={page === "rename" ? `Rename ${project.name}` : page === "remove" ? `Remove ${project.name}?` : `${project.name} actions`}
+      title={page === "icon" ? `Icon for ${project.name}` : page === "rename" ? `Rename ${project.name}` : page === "remove" ? `Remove ${project.name}?` : `${project.name} actions`}
       // An act in flight finishes with the sheet up, so its error has somewhere to show.
       onRequestClose={() => {
         if (removal.pending || rename.pending) return false
@@ -194,7 +200,9 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
       // The act sits under the page, on the keyboard when the page has a field (SheetKeyboardFooter).
       footer={page === "rename" ? <RenameAct rename={rename} /> : page === "remove" ? <RemoveAct removal={removal} /> : undefined}
     >
-      {page === "rename" ? (
+      {page === "icon" ? (
+        <IconPage project={project} home={home} actions={actions} back={back} />
+      ) : page === "rename" ? (
         <RenamePage project={project} home={home} rename={rename} fieldRef={nameField} back={back} />
       ) : page === "remove" ? (
         <RemovePage project={project} home={home} removal={removal} back={back} />
@@ -229,21 +237,11 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
             ) : null}
             {actions.items.map((item) =>
               item.key === "icon" ? (
-                // The file picker opens INSIDE the tap: Safari refuses one opened later.
-                <button
-                  key={item.key}
-                  type="button"
-                  data-mobile-project-icon
-                  className={ROW_CLASS}
-                  // Busy, not disabled: a disabled row is drawn at 45%, and "Uploading…" is what the row has to say.
-                  aria-disabled={actions.uploading || undefined}
-                  onClick={() => { if (!actions.uploading) actions.chooseIconFile(() => dismiss()) }}
-                >
+                // A page, like the name's: the scan's images, and a file of your own (ProjectChoices.tsx).
+                <button key={item.key} type="button" data-mobile-project-icon className={ROW_CLASS} onClick={() => setPage("icon")}>
                   {/* ImagePlus paints high in its box: beside the 15.5px label it read 0.5px above the cap band,
                       where the sheet's other glyphs read 0 (dark and light, 2026-11-30), so it alone comes down. */}
-                  {actions.uploading
-                    ? <Loader2 size={19} className="shrink-0 animate-spin text-muted" aria-hidden />
-                    : <item.icon size={19} className="shrink-0 translate-y-[0.5px] text-muted" aria-hidden />}
+                  <item.icon size={19} className="shrink-0 translate-y-[0.5px] text-muted" aria-hidden />
                   {sheetLabel(item.label)}
                 </button>
               ) : (
@@ -322,6 +320,9 @@ function RenamePage({ project, home, rename, fieldRef, back }: {
         <p className="m-0 text-[13px] leading-[18px] text-muted">
           <RenameAddress project={project} slug={rename.slug} />
         </p>
+        <div className="-mx-[18px]">
+          <NameChoiceList project={project} name={rename.name} onPick={(value) => { rename.setName(value); fieldRef.current?.focus() }} />
+        </div>
         {rename.offerFolder ? (
           <label className="flex cursor-pointer items-start gap-2.5 rounded-[10px] border border-border/70 px-3 py-2.5">
             <input
@@ -339,6 +340,19 @@ function RenamePage({ project, home, rename, fieldRef, back }: {
         {rename.error ? <p className="m-0 text-[13.5px] leading-[19px] text-danger">{rename.error}</p> : null}
       </div>
     </form>
+  )
+}
+
+/** The icon page: the scan's images and a file of your own, each worn on a tap (ProjectChoices.tsx). */
+function IconPage({ project, home, actions, back }: { project: ProjectCard; home: string | undefined; actions: ProjectActions; back: () => void }) {
+  const icon = useIconChoices(project)
+  return (
+    <div data-mobile-project-icon-page="">
+      <SheetPageTitle back={back}><ProjectHeader project={project} home={home} /></SheetPageTitle>
+      <div className="border-t border-border/70 pt-1">
+        <IconChoiceList project={project} icon={icon} chooseFile={() => { if (!actions.uploading) actions.chooseIconFile(() => {}) }} uploading={actions.uploading} />
+      </div>
+    </div>
   )
 }
 

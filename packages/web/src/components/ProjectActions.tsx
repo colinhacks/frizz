@@ -20,7 +20,7 @@
 // home (`/`), rather than leaving the page on an address that no longer answers.
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Fragment, useRef, useState, type ReactNode } from "react"
-import { CircleMinus, ImagePlus, Loader2, Pencil, RotateCcw, type LucideIcon } from "lucide-react"
+import { CircleMinus, ImagePlus, Loader2, Pencil, type LucideIcon } from "lucide-react"
 import { useLocation, useNavigate } from "react-router"
 import { slugify, type ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -28,6 +28,7 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { PROJECT_PREFIX, projectSlug } from "../lib/base-path.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useIsMobile } from "../lib/mobile.ts"
+import { IconChoiceList, NameChoiceList, folderName, useIconChoices } from "./ProjectChoices.tsx"
 import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
 import { useProjectIconChange } from "./ProjectRail.tsx"
@@ -41,7 +42,7 @@ import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
  * where the dropdown's and the phone's did.
  */
 export interface ProjectAction {
-  key: "icon" | "reset-icon" | "rename" | "remove"
+  key: "icon" | "rename" | "remove"
   /** As a desktop menu reads it. The phone's sheet drops the trailing "…" (MobileProjectActionsSheet). */
   label: string
   icon: LucideIcon
@@ -52,7 +53,7 @@ export interface ProjectAction {
 export interface ProjectActions {
   /** In menu order: the icon's, then the project's. Remove is absent for a built-in project (Home). */
   items: readonly ProjectAction[]
-  /** The menu's opening: "Choose an icon…" is one move away, so the server builds its picker now. */
+  /** The menu's opening: "Choose a file…" is two moves away, so the server builds its picker now. */
   warm: () => void
   /**
    * The browser's own file picker, then `onUploaded` once the icon is saved: the phone sheet stays up
@@ -91,8 +92,8 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   const mayChange = useMayChangeProjects()
   const [renaming, setRenaming] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [choosingIcon, setChoosingIcon] = useState(false)
   const icon = useProjectIconChange(project)
-  const isMobile = useIsMobile()
   const location = useLocation()
   const navigate = useNavigate()
   const inView = projectSlug(location.pathname) === project.slug
@@ -114,12 +115,10 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
 
   if (!mayChange) return null
   const items: ProjectAction[] = [
-    // A PHONE GOES STRAIGHT TO ITS OWN FILE PICKER. The native panel is asked of the server, which answers
-    // `unavailable` to a phone (it would open on the computer, not in the hand), and the fallback then
-    // clicks the file input — after a network round trip, by which time Safari has dropped the tap's user
-    // activation and refuses to open a picker at all. Clicked inside the tap, it opens.
-    { key: "icon", label: icon.uploading ? "Uploading…" : "Choose an icon…", icon: ImagePlus, run: isMobile ? () => icon.chooseFile() : icon.choose },
-    ...(icon.canReset ? [{ key: "reset-icon" as const, label: icon.resetLabel, icon: RotateCcw, run: icon.reset }] : []),
+    // ONE ROW EACH for the icon and the name, opening the same kind of list (ProjectChoices.tsx): what
+    // Frizz found, the Default among it, and one of your own. The icon had two rows until 2026-12-03,
+    // "Choose an icon…" and "Use the detected icon", and the second never said what it had detected.
+    { key: "icon", label: "Change icon…", icon: ImagePlus, run: () => setChoosingIcon(true) },
     { key: "rename", label: "Rename…", icon: Pencil, run: () => setRenaming(true) },
     // REMOVE, NOT DELETE: what it does by default is take the project off Frizz's list, and its folder and
     // its threads stay where they are, so adding the folder again brings it all back. "Delete" beside a
@@ -137,6 +136,7 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     host: (
       <>
         {icon.fileInput}
+        {choosingIcon ? <IconDialog project={project} icon={icon} onClose={() => setChoosingIcon(false)} /> : null}
         {renaming ? <RenameProjectDialog project={project} home={home} onRenamed={onRenamed} onClose={() => setRenaming(false)} /> : null}
         {removing ? <RemoveProjectDialog project={project} home={home} onRemoved={afterRemove} onClose={() => setRemoving(false)} /> : null}
       </>
@@ -185,11 +185,6 @@ const PHONE_BODY = "phone:text-[14px]"
 // The label sits a pixel above the box's middle: on a whole 20px line, centered, the 15px sans cap band
 // read 0.67px low in the 44px button, and text moves in whole pixels (2026-11-30).
 const PHONE_BUTTON = "phone:min-h-[44px] phone:flex-1 phone:justify-center phone:pt-[5px] phone:pb-[7px] phone:text-[15px] phone:leading-5"
-
-/** The last path segment, on either separator: the registry stores native paths and Windows uses `\\`. */
-function folderName(path: string): string {
-  return path.split(/[\\/]/u).filter(Boolean).pop() ?? path
-}
 
 /**
  * A rename: the field's text, the call, and what follows it, for the desktop's dialog below and the phone
@@ -354,6 +349,9 @@ function RenameProjectDialog({
         <p>
           <RenameAddress project={project} slug={rename.slug} />
         </p>
+        <div className="-mx-2">
+          <NameChoiceList project={project} name={rename.name} onPick={(value) => { rename.setName(value); inputRef.current?.focus() }} />
+        </div>
         {rename.offerFolder ? (
           <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
             <input
@@ -373,6 +371,38 @@ function RenameProjectDialog({
         ) : null}
         {error ? <p className="text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
       </form>
+    </Dialog>
+  )
+}
+
+/**
+ * The desktop's icon list: the rail's and the dropdown's "Change icon…". A row is worn as it is clicked,
+ * and the dialog stays up with the tick moved, so a choice is judged on the project's own square and
+ * undone on the same list. "Choose a file…" opens the native picker standing in the project's folder.
+ */
+function IconDialog({ project, icon, onClose }: {
+  project: ProjectCard
+  icon: ReturnType<typeof useProjectIconChange>
+  onClose: () => void
+}) {
+  // The card as the list now has it, not as the menu was opened on: the rows tick what the project wears.
+  const live = useProjectsList().data?.find((p) => p.id === project.id) ?? project
+  const choices = useIconChoices(live)
+  // A PHONE GOES STRAIGHT TO ITS OWN FILE PICKER. The native panel is asked of the server, which answers
+  // `unavailable` to a phone (it would open on the computer, not in the hand), and the fallback then
+  // clicks the file input — after a network round trip, by which time Safari has dropped the tap's user
+  // activation and refuses to open a picker at all. Clicked inside the tap, it opens.
+  const isMobile = useIsMobile()
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => { if (!open) onClose() }}
+      title={`Icon for ${live.name}`}
+      className={`w-[440px] max-w-[92vw] ${PHONE_DIALOG}`}
+    >
+      <div className={`p-2 ${PHONE_BODY}`}>
+        <IconChoiceList project={live} icon={choices} chooseFile={isMobile ? () => icon.chooseFile() : icon.choose} uploading={icon.uploading} />
+      </div>
     </Dialog>
   )
 }

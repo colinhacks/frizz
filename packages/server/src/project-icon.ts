@@ -625,6 +625,19 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     if (!measured.has(path)) measured.set(path, imageDimensions(path))
     return measured.get(path)
   }
+  let realRoot = root
+  try {
+    realRoot = realpathSync(root)
+  } catch {
+    // An unreadable root lists nothing below, so nothing is asked of it.
+  }
+  const insideProject = (path: string) => {
+    try {
+      return realpathSync(path).startsWith(realRoot + sep)
+    } catch {
+      return false
+    }
+  }
 
   const files: { path: string; directory: string }[] = []
   const fromManifest = new Set<string>()
@@ -673,6 +686,10 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     // brand kit holding it as the square cut, or a native app declaring it as its icon. Without this,
     // `public/team-photo.png` is a candidate in every repo that has one.
     if (!named && !isProjectNamed && !viaManifest && !squareCut && !native) continue
+    // INSIDE THE PROJECT, past any link. A directory listing keeps symlinks beside files and a manifest
+    // can name `../`, so `public/logo.png` could lead anywhere on the disk. The icon route refuses to
+    // serve such a file, so one picked here drew the monogram, and the picker would have offered it.
+    if (!insideProject(path)) continue
 
     const dimensions = measure(path)
     if (!dimensions) continue
@@ -736,6 +753,93 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
 /** The one icon to represent this project, or undefined if it does not ship anything usable. */
 export function detectProjectIcon(root: string): ProjectIconCandidate | undefined {
   return projectIconCandidates(root)[0]
+}
+
+/** How many of the scan's candidates the icon picker offers. */
+export const ICON_CHOICE_LIMIT = 8
+
+/** One of the picker's choices, with the hash of its bytes: the tile's URL carries it as `v`. */
+export interface ProjectIconChoice extends ProjectIconCandidate {
+  hash: string
+}
+
+/**
+ * The picker's list as it was last made, per project root, so its tiles are served from it: one picker
+ * opening is the list's query and then a request per tile, and each tile ran the whole scan again
+ * (up to nine scans per opening, every one on the main thread). A path stays servable for a minute after
+ * the scan offered it; what is served is still checked against the project's tree as it is now.
+ */
+const offered = new Map<string, { at: number; choices: ProjectIconChoice[] }>()
+const OFFERED_FOR_MS = 60_000
+
+/** A size in a file's name (`icon-192`, `favicon-32x32`, `logo@2x`), so one directory's sizes of one picture share a key. */
+const SIZE_SUFFIX = /(?:[-_@]?\d+(?:x\d+)?|@\d+x)$/u
+
+/**
+ * The candidates the icon picker offers, best first: the scan's own pick, then its runners-up.
+ *
+ * The scan picks one of these and used to throw the rest away, so a wrong pick left the operator one
+ * way out, uploading the right file by hand from wherever it lived. Showing the runners-up turns that
+ * into a tap.
+ *
+ * ONE PICTURE, ONE CHOICE. A repo commonly carries the same logo in two or three places (a docs site's
+ * `public/` and the root's `logo.svg` copied from it), and at two or three sizes in one place
+ * (`icon-192.png` and `icon-512.png`), and a list of the same picture over and over reads as broken.
+ * Identical bytes collapse into the best-ranked copy, and so do one directory's sizes of one name.
+ */
+export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): ProjectIconChoice[] {
+  const seen = new Set<string>()
+  const choices: ProjectIconChoice[] = []
+  for (const candidate of projectIconCandidates(root)) {
+    let hash: string
+    try {
+      hash = iconContentHash(readFileSync(candidate.path))
+    } catch {
+      continue
+    }
+    const sized = join(dirname(candidate.path), basename(candidate.path, extname(candidate.path)).toLowerCase().replace(SIZE_SUFFIX, ""))
+    if (seen.has(hash) || seen.has(sized)) continue
+    seen.add(hash)
+    seen.add(sized)
+    choices.push({ ...candidate, hash })
+    if (choices.length >= limit) break
+  }
+  offered.set(root, { at: Date.now(), choices })
+  return choices
+}
+
+/**
+ * Serve one of the picker's choices by its path RELATIVE to the project — what the picker's tiles
+ * draw. Only a path the scan offered is served (the list just made, or a fresh scan), so this route
+ * cannot be aimed at any other file in the project. The file is read past any link, must still be an
+ * image inside the project's tree, and is typed by what it really is rather than by the name it was
+ * offered under: a link swapped in since the scan cannot hand out a source file as `image/png`.
+ */
+export function resolveProjectIconChoiceResponse(
+  id: string | undefined,
+  choice: string,
+  options: { home?: string } = {},
+): ProjectIconResult {
+  if (!id) return { status: 400 }
+  const home = options.home ?? homedir()
+  const entry = readRegistry(home).projects.find((project) => project.id === id)
+  if (!entry) return { status: 404 }
+  const wanted = join(entry.path, choice)
+  const memo = offered.get(entry.path)
+  const choices = memo && Date.now() - memo.at < OFFERED_FOR_MS ? memo.choices : projectIconChoices(entry.path)
+  const found = choices.find((candidate) => candidate.path === wanted)
+  if (!found) return { status: 404 }
+  try {
+    const real = realpathSync(found.path)
+    const root = realpathSync(entry.path)
+    const contentType = iconMediaType(real)
+    if (!contentType || !real.startsWith(root + sep) || !statSync(real).isFile()) return { status: 404 }
+    const body = readFileSync(real)
+    const hash = iconContentHash(body)
+    return { status: 200, contentType, body, hash, etag: `W/"${hash}"` }
+  } catch {
+    return { status: 404 }
+  }
 }
 
 const MEDIA_TYPES: Record<string, string> = {

@@ -643,8 +643,10 @@ export function findProjectBySegment(segment: string, home = homedir()): Registr
  *     square sat unread in `public/logos/`.
  * 5 — native app icons: an Xcode asset catalog's `.appiconset` and Android's launcher mipmaps. An iOS
  *     app (rateful) had cached a miss while a 1024px icon sat in `ios/App/Assets.xcassets/`.
+ * 6 — a file whose link leads out of the project is no candidate. It was picked, then refused by the
+ *     icon route, so the square drew its monogram while a file inside the project went unused.
  */
-export const ICON_SCAN_VERSION = 5
+export const ICON_SCAN_VERSION = 6
 
 /**
  * How long one scan's answer stands — a miss or a pick — before the next icon request scans again.
