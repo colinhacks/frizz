@@ -74,7 +74,14 @@ export function mayHoldQuestionFence(text: string): boolean {
 // question; after it the search for the question's own closer goes on as before.
 //
 // What stays CommonMark: a nested opener with NO info string, made of the question's own character, is
-// indistinguishable from the question's closer, so it closes the question; a line indented four or more
+// indistinguishable from the question's closer, so it closes the question — with ONE exception, where the
+// text itself tells them apart. If reading that line as the closer would leave the bare fence lines after
+// it pairing up into an EMPTY code block (two such lines with only blank lines between), the worker wrote a
+// plain ``` example block and closed the question right after it: nobody writes an empty code block on
+// purpose. A real rateful thread did exactly that on 2026-12-03 ("Reply in any shape, for example:" over a
+// bare block): read to the letter, the card lost its example, the example leaked into the thread as prose,
+// and the question's own closer drew an empty code block with a copy button. So those lines nest, and the
+// question closes on the line that would have closed the empty block (`bareBlockCloser`). A line indented four or more
 // spaces (an option's `detail: |` block) is no fence line at all; and nothing nests inside any other fence —
 // a ````md sample quoting a question is read exactly as a renderer reads it.
 //
@@ -112,13 +119,45 @@ export function questionFenceClose(lines: readonly string[], from: number, ticks
       continue
     }
     if (bare) {
-      if (char === fence && len >= ticks) return { close: j, cutShort: false }
+      if (char === fence && len >= ticks) return { close: bareBlockCloser(lines, j, ticks, fence) ?? j, cutShort: false }
       continue
     }
     // A backtick fence's info string may not hold a backtick — such a line opens nothing.
     if (!(char === "`" && m[2].includes("`"))) nested = { char, len }
   }
   return commonMark === -1 ? undefined : { close: commonMark, cutShort: true }
+}
+
+/** The question's real closer when the bare line at `at` OPENS a plain inner block instead (see "What stays
+ *  CommonMark" above): the bare fence lines from `at` on, each the question's character and at least its
+ *  length, pair up as inner blocks, and the next one after a pair, with only blank lines since, is the
+ *  closer. Under CommonMark those last two lines would be an empty code block. Any other fence line on the
+ *  way (an info string, the other character, a shorter run) or a pair that cannot close leaves the
+ *  CommonMark reading standing. */
+function bareBlockCloser(lines: readonly string[], at: number, ticks: number, fence: "`" | "~"): number | undefined {
+  let openLen = lines[at].replace(/\r$/, "").match(FENCE_LINE)![1].length
+  let inBlock = true
+  let blankSince = false
+  for (let j = at + 1; j < lines.length; j++) {
+    const line = lines[j].replace(/\r$/, "")
+    const m = line.match(FENCE_LINE)
+    if (!m) {
+      if (line.trim() !== "") blankSince = false
+      continue
+    }
+    if (m[2].trim() !== "" || m[1][0] !== fence || m[1].length < ticks) return undefined
+    const len = m[1].length
+    if (inBlock) {
+      if (len < openLen) return undefined
+      inBlock = false
+      blankSince = true
+      continue
+    }
+    if (blankSince) return j
+    inBlock = true
+    openLen = len
+  }
+  return undefined
 }
 
 // CommonMark, kept to the parts that matter here: a backtick fence's info string may not contain a

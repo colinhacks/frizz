@@ -164,6 +164,9 @@ const handMade: Record<string, string> = {
   "code in the context, then an awaiting fence": `${NESTED}\n\n\`\`\`awaiting\nstatus: blocked\n\`\`\``,
   "code in the context, the question never closed": `Lead.\n\n\`\`\`question\n${TEXT}\n---\n\`\`\`\`sql\nSELECT 1\n\`\`\`\`\n\nNotes.`,
   "a bare code block in the context": `${fence(`${TEXT}\n---\nRun:\n\`\`\`\nls\n\`\`\`\ntell me`)}`,
+  // A plain example block ending the context, three backticks outside: the lines nest (code-fences.ts).
+  "a bare example block ending the context": `Lead.\n\n${fence(`${TEXT}\n---\nFor example:\n\n\`\`\`\nName: …\n\`\`\``)}\n\nAfter.`,
+  "a bare example block ending the context, then a done fence": `${fence(`${TEXT}\n---\n\`\`\`\nName: …\n\`\`\``)}\n\n\`\`\`done\nShipped.\n\`\`\``,
   "probe: two questions, code in the first one's context": PROBE_TWO_QUESTIONS,
   "probe: three-tick fence, code in a detail": PROBE_DETAIL_CODE,
   "reply: three outside, three inside": REPLY_THREE_THREE,
@@ -288,6 +291,7 @@ test("a question holding a code block: the server registers it whole and the web
     // The second question used to be swallowed by the block the first one's real closer opened.
     ["probe: two questions, code in the first one's context", ["orders-archived-at", "orders-backfill"], 0],
     ["probe: three-tick fence, code in a detail", ["retry-backoff"], 0],
+    ["a bare example block ending the context", ["x"], 0],
   ]
   for (const [name, ids, faults] of expected) {
     const v = view(inputs[name])
@@ -295,7 +299,7 @@ test("a question holding a code block: the server registers it whole and the web
   }
   // THE SPAN. What the web hands marked is the message with each question cut out at the shared reader's
   // offsets — so no half of a fence is left behind for marked to open a code block on.
-  for (const name of ["code in the context, fences the same length", "reply: three outside, three inside", "reply: three outside, four inside", "probe: two questions, code in the first one's context"]) {
+  for (const name of ["code in the context, fences the same length", "a bare example block ending the context", "reply: three outside, three inside", "reply: three outside, four inside", "probe: two questions, code in the first one's context"]) {
     const segments = splitMessageQuestions(inputs[name], true)
     const prose = segments.flatMap((s) => (s.kind === "prose" ? [s.text] : []))
     for (const text of prose) assert.doesNotMatch(text, /^ {0,3}(`{3,}|~{3,})/m, `${name}: no fence line is left in the prose`)
@@ -312,7 +316,7 @@ test("a question holding a code block: the server registers it whole and the web
 })
 
 test("a done or awaiting fence written after a question that holds a code block is still a signal fence", () => {
-  for (const [name, kind] of [["code in the context, then a done fence", "done"], ["code in the context, then an awaiting fence", "awaiting"]] as const) {
+  for (const [name, kind] of [["code in the context, then a done fence", "done"], ["a bare example block ending the context, then a done fence", "done"], ["code in the context, then an awaiting fence", "awaiting"]] as const) {
     const segments = splitFenceBlocks(inputs[name])
     assert.deepEqual(segments.map((s) => (s.kind === "fence" ? s.fenceKind : "prose")), ["prose", kind], name)
     // The prose run it leaves is the question, whole, which the question splitter then cuts as one card.
