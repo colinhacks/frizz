@@ -1,4 +1,4 @@
-import type { QuotaSnapshot, ProviderQuota } from "@frizz/shared"
+import type { AccountList, QuotaSnapshot, ProviderQuota } from "@frizz/shared"
 import { readCodexQuota } from "./backend/codex-quota.ts"
 import { readClaudeQuota } from "./backend/claude-quota.ts"
 import { log as frizzLog } from "./logging.ts"
@@ -82,8 +82,24 @@ export async function withHelperAccounts(snapshot: QuotaSnapshot, helper: Accoun
   const wait = <T>(work: Promise<T>) => Promise.race([work, new Promise<undefined>((resolve) => { setTimeout(resolve, ACCOUNTS_WAIT_MS) })])
   const [claude, codex] = await Promise.all([wait(helper.accounts("claude")), wait(helper.accounts("codex"))])
   return {
-    claude: claude ? { ...snapshot.claude, helperAccounts: claude } : snapshot.claude,
-    codex: codex ? { ...snapshot.codex, helperAccounts: codex } : snapshot.codex,
+    claude: claude ? { ...snapshot.claude, helperAccounts: withSignedInReading(claude, snapshot.claude) } : snapshot.claude,
+    codex: codex ? { ...snapshot.codex, helperAccounts: withSignedInReading(codex, snapshot.codex) } : snapshot.codex,
+  }
+}
+
+/** The account in use is the one the provider's own windows were just read for, so its row carries those
+ *  readings: the helper's list is read at the helper's own time and held for a minute, and its number for
+ *  the same account drifted a point from the gauge drawn above it (15% left over 14%). A window the
+ *  provider's read did not report keeps the helper's reading. */
+function withSignedInReading(list: AccountList, quota: ProviderQuota): AccountList {
+  if (list.active === undefined || quota.status !== "ok" || quota.windows.length === 0) return list
+  const own = new Set(quota.windows.map((w) => w.key))
+  return {
+    ...list,
+    accounts: list.accounts.map((account) => account.id !== list.active ? account : {
+      ...account,
+      windows: [...quota.windows, ...account.windows.filter((w) => !own.has(w.key))],
+    }),
   }
 }
 

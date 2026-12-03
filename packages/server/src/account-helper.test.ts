@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { createAccountHelper, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
+import { withHelperAccounts } from "./quota.ts"
 
 // A REAL helper process: a node script that answers from a JSON file the test writes, and appends every
 // request it was sent to a log. The runner is the seam the operator's own tool plugs into, so it is
@@ -137,6 +138,36 @@ test("the account list carries the helper's name and is held for a minute, then 
     while ((await helper.accounts("claude"))?.active !== "b" && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20))
     assert.equal((await helper.accounts("claude"))?.active, "b", "and the refreshed one after it lands")
     assert.equal(f.requests().filter((r) => r.op === "accounts").length, 2, "exactly one refresh")
+  } finally {
+    f.done()
+  }
+})
+
+test("the account in use carries the provider's own reading, so its row and the gauge above it agree", async () => {
+  // The helper read account a at 96% used a minute ago; the gauge has just read it at 97%.
+  const f = fixture({ describe: DESCRIBE, "accounts:claude": {
+    active: "a",
+    accounts: [
+      { id: "a", label: "a@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 96 }, { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 3 }] },
+      { id: "c", label: "c@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 40 }] },
+    ],
+  } })
+  try {
+    const helper = createAccountHelper({ readConfig: () => f.config, log: () => {} })
+    const gauge = { key: "weekly", label: "Weekly", usedPercent: 97, resetsAt: 1_800_000_000 }
+    const snapshot = await withHelperAccounts({
+      claude: { status: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 19 }, gauge] },
+      codex: { status: "unavailable", windows: [] },
+    }, helper)
+    const accounts = snapshot.claude.helperAccounts?.accounts ?? []
+    const weekly = (id: string) => accounts.find((a) => a.id === id)?.windows.find((w) => w.key === "weekly")?.usedPercent
+    assert.equal(weekly("a"), 97, "the account in use reads what the gauge reads")
+    assert.equal(weekly("c"), 40, "every other account keeps the helper's reading")
+    assert.equal(accounts.find((a) => a.id === "a")?.windows.find((w) => w.key === "weekly-fable")?.usedPercent, 3, "a window the provider did not report keeps the helper's")
+
+    // A provider read that failed has nothing to agree with, so the helper's reading stands.
+    const failed = await withHelperAccounts({ claude: { status: "unavailable", windows: [] }, codex: { status: "unavailable", windows: [] } }, helper)
+    assert.equal(failed.claude.helperAccounts?.accounts.find((a) => a.id === "a")?.windows.find((w) => w.key === "weekly")?.usedPercent, 96)
   } finally {
     f.done()
   }
