@@ -248,7 +248,7 @@ function PhoneHome() {
 /**
  * The grid itself. It shows no project's board, and it does not disturb a PROJECT's feed (above) — but a
  * feed the Console holds is handed back, because the Console's N connections serve nothing here
- * (api/socket.ts `leaveConsole`). The phone's Projects page, opened from a board's title (`keepFeed`), is
+ * (api/socket.ts `leaveConsole`). The phone's Projects page, opened from a board's ‹ (`keepFeed`), is
  * the exception: it keeps the Console's too, since its checked row goes Back there (api/consoleFeed.ts
  * `keepConsoleFeedOn`), and leaving it for a project hands the feed over as any switch does.
  *

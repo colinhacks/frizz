@@ -214,7 +214,7 @@ test("the Console's feed shows a board only once every project in it has answere
     fire("focus")
     assert.equal(FakeWebSocket.instances.slice(before).filter((s) => new URL(s.url).pathname === "/_frizz/ws").length, 0)
 
-    // 4½. THE PHONE'S PROJECTS PAGE KEEPS THE FEED (2026-12-03). Opened from the Console's title, its checked
+    // 4½. THE PHONE'S PROJECTS PAGE KEEPS THE FEED (2026-12-03). Opened from the Console's ‹, its checked
     //     row goes Back there, and a feed handed back on the way started over: no board, every project read
     //     again. A project's board came back as it was left, and so does the Console's now.
     const delta = (seq: number, id: string) => ({ t: "event", event: { type: "board-delta", seq, bootId: "boot-test", upserts: [thread(id)], removed: [] } }) as SocketServerMsg

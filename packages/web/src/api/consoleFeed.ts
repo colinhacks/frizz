@@ -88,7 +88,7 @@ let keptOn: string | null = null
 
 /**
  * KEEP THE FEED LIVE ON A PAGE THE CONSOLE COMES BACK TO: the phone's Projects page, opened from the
- * Console's title (routes.tsx GridRoute). Its checked row goes Back to the Console as it was left, the way a
+ * Console's ‹ (routes.tsx GridRoute). Its checked row goes Back to the Console as it was left, the way a
  * project's row goes back to a board whose feed the page never touched. The page handed the feed back
  * until 2026-12-03, so Back started it over: no board, every project read again, the rows' badges gone
  * and their arrival replayed (Lubos: "It seems to reload the page"). Kept, its messages keep landing here
