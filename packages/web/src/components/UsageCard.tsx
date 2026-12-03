@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ChevronRight, Loader2 } from "lucide-react"
+import { Check, ChevronRight, Loader2 } from "lucide-react"
 import { antigravityModelId, type AccountList, type HelperAccount, type OpencodeUsage, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
@@ -292,7 +292,7 @@ const ACCOUNT_STATE_WORDS: Record<Exclude<HelperAccount["state"], "ok">, string>
  * THE ACCOUNT HELPER'S ACCOUNTS (docs/account-helper.md): every account the operator's helper can sign this
  * provider in as, each read on ONE window, so the column answers "which account has the most of what I am
  * about to spend". On the desktop that is the window the gauge reads; the phone has no gauge, so it is the
- * window the gauge would pick. The one in use is in full foreground with its own marker, and the helper's
+ * window the gauge would pick. The one in use is in full foreground with a tick after it, and the helper's
  * reason for an account it cannot use rides the address's title.
  */
 function AccountsBlock({ list, window, scale }: { list: AccountList; window: QuotaWindow | undefined; scale: Scale }) {
@@ -315,11 +315,18 @@ function AccountsBlock({ list, window, scale }: { list: AccountList; window: Quo
           const tone = left === undefined ? "" : left <= 8 ? "text-danger" : left <= HEALTHY_MIN ? "text-accent" : "text-fg/80"
           return (
             <li key={account.id} data-helper-account={account.id} aria-current={active || undefined} className={`flex items-baseline justify-between gap-3 ${scale.row}`}>
-              {/* The address truncates and the marker never does: a long address clipped "· in use" to
-                  "in u…" when they shared one truncating span (#156, measured at 18rem). */}
+              {/* The address truncates and the tick never does: a long address clipped the old "· in use" to
+                  "in u…" when they shared one truncating span (#156, measured at 18rem). The tick is the mark
+                  the project menu and ⌘K give the current project, after the name; on the cap band by the
+                  browser-computed offset, so it holds at both scales. */}
               <span className="flex min-w-0 items-baseline">
                 <span className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted"}`} title={account.detail ? `${account.label} — ${account.detail}` : account.label}>{account.label}</span>
-                {active && <span className="shrink-0 whitespace-pre text-muted"> · in use</span>}
+                {active && (
+                  <span className="ml-1 shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] text-fg/70" title="In use">
+                    <Check aria-hidden size="1em" className="block" />
+                    <span className="sr-only">In use</span>
+                  </span>
+                )}
               </span>
               <span className="shrink-0 tabular-nums">
                 {account.state === "ok"
