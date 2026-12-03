@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { Check } from "lucide-react"
 import type { AskedOption, RegisteredQuestionView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
@@ -177,31 +177,51 @@ function QuestionStep({ a, step, writing, onWrite, onPick }: {
 
 export const ROW = "flex w-full items-start gap-3 border-t border-border px-[18px] py-3 outline-none active:bg-hover focus-visible:bg-hover"
 
+// THE HIT AREA IS A STRETCHED, EMPTY BUTTON LAID OVER THE ROW, as on the desktop card (QuestionBlockCard's
+// OptionRow), and not a button wrapped around the text. An option's label and body are worker-written
+// markdown that carries links (`owner/repo#123`, a URL, a file path). Wrapped in the button, a tap on one
+// picked the option, and the pick advanced the sheet to the next step, so the link could not be followed
+// (2026-12-04). styles.css raises each live thing in the text above the button, so a tap on a link follows
+// it and picks nothing, and a tap on any other pixel of the row picks the option.
 function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi: boolean; on: boolean; onClick: () => void }) {
   const line = oneLineDescription(option.description)
   // A multi-line description (or a legacy `preview`) is the option's rich body — a list, a diff — and
   // it decides the choice, so it renders in full under the label, as the desktop card does.
   const body = [line ? undefined : option.description?.trim(), option.preview?.trim()].filter(Boolean).join("\n\n")
-  // A picture in the body — a gallery tile, a Markdown image — is there to be LOOKED AT before choosing:
-  // its tap opens the lightbox (its own handler, or lib/local-file-links.ts) and does not also pick the
-  // option, as on the desktop card (QuestionBlockCard's Chip).
+  const labelId = useId()
+  // The row-level tap is for the body's RAISED content that is not itself live: a code block sits above
+  // the button so it can scroll sideways, and a gallery's mat between its tiles. The guards keep it from
+  // double-firing on a tap the button caught (it bubbles here), from taking a link's or a picture's own tap
+  // (a picture is there to be LOOKED AT before choosing: it opens the lightbox), and from turning a text
+  // selection into a pick.
   const pick = (e: MouseEvent) => {
-    if ((e.target as Element).closest("[data-lightbox-tile], img[data-local-path]")) return
+    if ((e.target as Element).closest("a, button, summary, [data-lightbox-tile], img[data-local-path], .local-file-action, .local-file-code")) return
+    if (window.getSelection()?.toString()) return
     onClick()
   }
   return (
-    <button type="button" role={multi ? "checkbox" : "radio"} aria-checked={on} data-answer-option data-on={on || undefined} onClick={pick} className={`${ROW} text-left`}>
+    <div data-answer-option data-on={on || undefined} onClick={pick} className={`relative ${ROW} has-[>button:focus-visible]:bg-hover`}>
+      <button
+        type="button"
+        role={multi ? "checkbox" : "radio"}
+        aria-checked={on}
+        aria-labelledby={labelId}
+        onClick={onClick}
+        className="absolute inset-0 outline-none"
+      />
       <Mark multi={multi} on={on} />
       <span className="min-w-0 flex-1">
-        <span className="block text-[15.5px] font-medium leading-[21px] text-fg">
+        <span id={labelId} className="block text-[15.5px] font-medium leading-[21px] text-fg">
           <InlineLabel md={option.label} />
           {/* The star is the worker's suggestion; once the row is picked the mark says it all. */}
           {option.recommended && !on && <RecommendedStar size={13} />}
         </span>
-        {line && <span className="mt-px block text-[13px] leading-[18px] text-muted">{line}</span>}
+        {/* Inline markdown, as the desktop card's trade-off line is: printed as text it showed a code span's
+            backticks and left an `owner/repo#123` or a URL dead (2026-12-04). */}
+        {line && <span className="mt-px block text-[13px] leading-[18px] text-muted"><InlineLabel md={line} /></span>}
         {body && <OptionBody md={body} />}
       </span>
-    </button>
+    </div>
   )
 }
 

@@ -1660,8 +1660,10 @@ a[href] {
    — the text cannot live inside the button, because a link inside a button is invalid HTML and Gecko
    swallows the click). Positioning the three live things in the text paints them ABOVE that button, so
    a click on a link, a local-file action or a resolved path follows the reference, and a click on any
-   other pixel of the row picks the option. */
-[data-question-option] :is(a, .local-file-action, .local-file-code) {
+   other pixel of the row picks the option. The phone's answer sheet draws its option rows the same way
+   (RegisteredAnswerSheet's OptionRow, `[data-answer-option]`), so each rule here names both. */
+[data-question-option] :is(a, .local-file-action, .local-file-code),
+[data-answer-option] :is(a, .local-file-action, .local-file-code) {
   position: relative;
   z-index: 1;
 }
@@ -1669,7 +1671,8 @@ a[href] {
    a picture or a gallery tile opens the lightbox, and the option is picked by the rest of the row (the
    chip's div-level onClick skips the picture, as it skips a link). A gallery's mat, between its tiles,
    still picks the option — that click reaches the chip's handler with no button or picture under it. */
-[data-question-option] :is(img[data-local-path], .md-lightbox) {
+[data-question-option] :is(img[data-local-path], .md-lightbox),
+[data-answer-option] :is(img[data-local-path], .md-lightbox) {
   position: relative;
   z-index: 1;
 }
@@ -1691,14 +1694,16 @@ a[href] {
    button, or wheel/drag scrolling targets the button and the overflow is unreachable. Unlike a link,
    a click here must still pick the option: the chip's div-level onClick routes it (QuestionBlockCard's
    Chip), skipping only links and real text selections. */
-[data-question-option] .md-body pre {
+[data-question-option] .md-body pre,
+[data-answer-option] .md-body pre {
   position: relative;
   z-index: 1;
 }
 /* …and the block's copy button rides one layer above THAT. It overlays the `pre`'s corner as a sibling
    in `.md-code`, which makes no stacking context, so at its base `z-index: auto` the raised `pre` painted
    over it: the glyph still showed on hover, but the click landed on the code and picked the option. */
-[data-question-option] .md-body .md-code-copy {
+[data-question-option] .md-body .md-code-copy,
+[data-answer-option] .md-body .md-code-copy {
   z-index: 2;
 }
 /* Block chrome INSIDE an answer chip sits on a bg that changes with the chip's state — the card's own

@@ -197,11 +197,13 @@ const FENCED: RegisteredQuestionView = {
     options: [
       {
         label: "SQLite",
-        description: "transactional, and one store to back up",
+        description: "transactional, and one store to back up ([why](https://example.com/sqlite))",
         recommended: true,
         followUps: [{ handle: "sqlite-path", question: "Where should the database file live?", kind: "question", options: [{ label: "Beside the sessions database" }, { label: "In the project's `.frizz/`" }] }],
       },
-      { label: "JSON file", description: "no dependency, hand-editable" },
+      // A link in a one-line description (SQLite's) and in a multi-line body (this one's): the phone
+      // sheet's row must follow each without picking the option (phoneAnswerRows.e2e.test.ts).
+      { label: "JSON file", description: "No dependency, hand-editable.\n\n- Format: [the spec](https://example.com/json-format)" },
     ],
     context: [
       "Settings are read on every request and written by the server and by every worker's `frizzctl` calls.",
