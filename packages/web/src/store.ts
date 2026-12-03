@@ -12,6 +12,7 @@ import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { innerPath, isConsolePath, projectHref, projectSlug } from "./lib/base-path.ts"
 import { isMobileViewport } from "./lib/mobile.ts"
 import { holdKeyboard } from "./lib/focusInTap.ts"
+import { FileIntakeHandle } from "./lib/fileDrop.ts"
 import { bareSlug, splitThreadKey } from "./lib/threadKey.ts"
 import { setGithubRepo } from "./lib/githubAutolink.ts"
 import { resetGithubCards } from "./lib/githubHovercards.ts"
@@ -147,10 +148,19 @@ export const store = proxy({
   composerContext: {} as Record<string, ComposerContextItem[]>,
 })
 
-export function openNewThread(): void {
+/** Files a new thread starts with, held until the new-thread page's prompt box mounts and takes them
+ *  through its own intake (the type and size checks, the upload, the chips). */
+export const newThreadIntake = new FileIntakeHandle()
+
+/** `files`: start the thread with these attached — the phone board's long-press on its + (PhoneNewThreadSheet). */
+export function openNewThread(files?: File[]): void {
   // A phone's page slides up from below the screen, and its prompt takes the focus once it has arrived:
   // until then a stand-in on screen holds the keyboard this tap raises (lib/focusInTap.ts holdKeyboard).
-  if (isMobileViewport()) holdKeyboard()
+  // Not with files: they come from a picker or the clipboard, after the tap, when no keyboard can be raised.
+  // Files an earlier start held for a page that never mounted are dropped first: they belong to no thread now.
+  newThreadIntake.drop()
+  if (files?.length) newThreadIntake.give(files)
+  else if (isMobileViewport()) holdKeyboard()
   store.showNewThread = true
 }
 

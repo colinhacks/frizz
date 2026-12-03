@@ -90,6 +90,10 @@ export class FileIntakeHandle {
     if (this.take) this.take(files)
     else this.held.push(...files)
   }
+  /** Forget what is held for a box that never mounted, so it cannot reach the next box that does. */
+  drop(): void {
+    this.held = []
+  }
 }
 
 /** One handle for the life of the surface. */
