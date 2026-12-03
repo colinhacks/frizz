@@ -239,9 +239,17 @@ let inPlace: string | null = null
  * `leaveFiledThread`). The filed thread's entry becomes the next thread's, so however many threads the
  * loop runs through, the history under the open one is what it was under the first: Back, the edge
  * swipe and the header's ← all land where the loop started, in one step.
+ *
+ * ONE TASK LONG. The store's notification reaches the sync a microtask after the opening, so by the next
+ * task it has been spent or will never be: an opening the sync skips (a drawer over a thread's own page,
+ * a slug the Console sends to its project's page) would otherwise leave it armed, and a later, unrelated
+ * opening of the same thread would replace the entry it should have pushed, losing a Back.
  */
 export function openInPlace(slug: string): void {
   inPlace = slug
+  setTimeout(() => {
+    if (inPlace === slug) inPlace = null
+  }, 0)
 }
 
 /**
