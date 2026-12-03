@@ -90,7 +90,7 @@ async function copy(button: HTMLElement) {
 const COPIED_FEEDBACK_MS = 1500
 const resetTimers = new WeakMap<HTMLElement, number>()
 
-function flashCopied(button: HTMLElement, label: string) {
+export function flashCopied(button: HTMLElement, label: string) {
   button.classList.add(CODE_COPIED_CLASS)
   button.title = "Copied"
   const pending = resetTimers.get(button)

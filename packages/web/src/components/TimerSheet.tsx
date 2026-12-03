@@ -1,14 +1,13 @@
 import { Clock } from "lucide-react"
-import { showToast } from "../store.ts"
 import { useThreadTimer } from "../hooks.ts"
-import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { formatAgo, formatCompactElapsed } from "../lib/durationLabels.ts"
 import { useInnerHtml } from "../lib/innerHtml.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
-import { DrawerCopyButton, DrawerField } from "./ui/DrawerField.tsx"
+import { DrawerField } from "./ui/DrawerField.tsx"
+import { InsetCopyBlock } from "./ui/InsetCopyBlock.tsx"
 import { BLOCK_RADIUS } from "./TranscriptCard.tsx"
 
 /**
@@ -57,16 +56,6 @@ export function TimerSheet({
         : "cancelled"
   const unavailable = query.isError || timer === null
 
-  async function copyPrompt() {
-    if (!timer) return
-    try {
-      await copyTextToClipboard(timer.prompt)
-      showToast("Prompt copied")
-    } catch {
-      showToast("Could not copy the prompt")
-    }
-  }
-
   return (
     <Sheet id={id} depth={depth} widthDepth={widthDepth}>
       {(close) => (
@@ -106,17 +95,16 @@ export function TimerSheet({
                     <p className="text-[13px] text-muted-60">{query.isLoading ? "Loading…" : ""}</p>
                   )}
                 </div>
-                <DrawerField
-                  label="Prompt"
-                  aside={timer && (
-                    <DrawerCopyButton onClick={copyPrompt} />
-                  )}
-                >
-                  {timer ? (
-                    <div data-timer-prompt className={`md-body ${BLOCK_RADIUS} border border-border bg-inset px-4 py-3 text-[13px]`} dangerouslySetInnerHTML={inner} />
-                  ) : (
-                    <div data-timer-prompt className={`${BLOCK_RADIUS} border border-border bg-inset px-4 py-3 text-[12px] text-muted-60`}>{query.isLoading ? "Loading…" : ""}</div>
-                  )}
+                <DrawerField label="Prompt">
+                  <InsetCopyBlock text={timer?.prompt ?? null} label="Copy prompt">
+                    {/* Prose fills every line to the edge, so its right padding clears the copy icon (a command's
+                        block lets the icon overlay its first line, as every code block's does). */}
+                    {timer ? (
+                      <div data-timer-prompt className={`md-body ${BLOCK_RADIUS} border border-border bg-inset py-3 pl-4 pr-9 text-[13px]`} dangerouslySetInnerHTML={inner} />
+                    ) : (
+                      <div data-timer-prompt className={`${BLOCK_RADIUS} border border-border bg-inset px-4 py-3 text-[12px] text-muted-60`}>{query.isLoading ? "Loading…" : ""}</div>
+                    )}
+                  </InsetCopyBlock>
                 </DrawerField>
               </div>
             )}
