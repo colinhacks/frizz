@@ -214,6 +214,25 @@ test("the Console's feed shows a board only once every project in it has answere
     fire("focus")
     assert.equal(FakeWebSocket.instances.slice(before).filter((s) => new URL(s.url).pathname === "/_frizz/ws").length, 0)
 
+    // 4½. THE PHONE'S PROJECTS PAGE KEEPS THE FEED (2026-12-03). Opened from the Console's title, its checked
+    //     row goes Back there, and a feed handed back on the way started over: no board, every project read
+    //     again. A project's board came back as it was left, and so does the Console's now.
+    const delta = (seq: number, id: string) => ({ t: "event", event: { type: "board-delta", seq, bootId: "boot-test", upserts: [thread(id)], removed: [] } }) as SocketServerMsg
+    const kept = [socketFor("/_frizz/alpha/ws")!, socketFor("/_frizz/beta/ws")!]
+    here.pathname = "/"
+    const release = feed.keepConsoleFeedOn("/")
+    kept[0]!.message(delta(2, "a2"))
+    assert.deepEqual(ids(), ["alpha~a", "alpha~a2", "beta~b"], "what happens meanwhile still lands")
+    here.pathname = "/console"
+    release()
+    assert.equal(socket.feedIsConsole(), true, "back on the Console, nothing to bind again")
+    assert.ok(kept.every((s) => s.readyState === FakeWebSocket.OPEN), "on the same connections")
+    // The control: a `/` that keeps nothing (a bare `/` forwarding) is not the Console's page, and drops it.
+    here.pathname = "/"
+    kept[1]!.message(delta(2, "b2"))
+    assert.deepEqual(ids(), ["alpha~a", "alpha~a2", "beta~b"], "released, the page writes nothing to the board")
+    here.pathname = "/console"
+
     // 5. A HELLO MAKES THE SOCKET READY FOR TRANSCRIPTS, whether or not the board's read has landed:
     //    a project whose board is slow to read still pushes its transcripts. (A board too big for its
     //    socket used to be the case that left one unready; no board rides the socket now.)
