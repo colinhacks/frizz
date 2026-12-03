@@ -4,7 +4,7 @@ import { useSnapshot } from "valtio"
 import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
-import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
+import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
@@ -34,7 +34,6 @@ import { StatusListView } from "./StatusListView.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
 import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_LABEL, THREAD_LOADER_LABEL, THREAD_LOADER_SIZE } from "./FrizzLoader.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
-import { updateNews } from "./RestartFrizzButton.tsx"
 import { AllProjectsFolder, asksElsewhere } from "./MobileProjectRows.tsx"
 import { asksLabel } from "./ProjectRail.tsx"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
@@ -42,9 +41,7 @@ import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
-import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { canUpdateRestart, isPreparingUpdate } from "../api/restart.ts"
-import { bootViewFraction } from "./BootProgress.tsx"
+import { PHONE_HEADER_HIT_Y, PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
 import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
@@ -713,58 +710,9 @@ function ShelfHead({ label, folded, asks = 0, onToggle }: { label: string; folde
   )
 }
 
-// The gear's update dot. Placed from the gear's PAINTED ink, not its box (dsf-8 pixel scan, dark,
-// 2026-10-08): lucide's six-tooth Settings at 21px paints 17.4 × 19.1px, and its upper-right teeth sit
-// at 0° and 60°, so the 45° notch between them is empty. A 5px dot at right/top 9.5/10.5px sits in that
-// notch with 1.73px of clearance to the nearest tooth, about one pen width (1.9 × 21/24 = 1.66px), so it
-// reads as attached to the gear without touching it. 6px out-weighed the gear's stroke; 4px read as a
-// speck at this glyph size; a bg-coloured ring to cut it out of the teeth notched a tooth instead.
-// Re-measure if the gear's size or stroke moves.
-const GEAR_DOT = "pointer-events-none absolute right-[9.5px] top-[10.5px] size-[5px] rounded-full bg-accent"
-
-// THE GEAR WHILE AN UPDATE GETS READY (2026-12-02). Tapping Update in Settings starts a download that runs
-// with the sheet closed, and once the sheet was closed nothing on the board said so: the gear kept its
-// still dot until the restart overlay cut in. Now a thin ring circles the gear and fills with the
-// download, as the desktop button's ring does (RestartFrizzButton.tsx PrepareRing); with no total yet a
-// quarter arc turns instead. It circles the whole gear rather than wearing a ring on the dot, which has no
-// room in the teeth's notch (GEAR_DOT above). 30px across, so its 1.5px pen clears the gear's 19.1px of
-// ink by about 4px a side and stays inside the 44px press.
-const GEAR_RING_RADIUS = 14.25
-const GEAR_RING_CIRCUMFERENCE = 2 * Math.PI * GEAR_RING_RADIUS
-function GearPrepareRing({ fraction }: { fraction: number | undefined }) {
-  const known = typeof fraction === "number"
-  const filled = known ? Math.max(0.02, Math.min(1, fraction)) : 0.25
-  return (
-    <svg
-      aria-hidden="true"
-      data-mobile-update-ring={known ? Math.round(filled * 100) : "indeterminate"}
-      viewBox="0 0 30 30"
-      className={`pointer-events-none absolute inset-0 m-auto size-[30px] -rotate-90 ${known ? "" : "animate-spin motion-reduce:animate-none"}`}
-    >
-      <circle cx="15" cy="15" r={GEAR_RING_RADIUS} fill="none" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.5" />
-      <circle
-        cx="15"
-        cy="15"
-        r={GEAR_RING_RADIUS}
-        fill="none"
-        className="stroke-accent transition-[stroke-dashoffset] duration-[400ms]"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeDasharray={GEAR_RING_CIRCUMFERENCE}
-        strokeDashoffset={GEAR_RING_CIRCUMFERENCE * (1 - filled)}
-      />
-    </svg>
-  )
-}
-
 // THE HEADER'S MEASURE (lib/phoneHeader.ts): the header's row is drawn at HEADER_ROW_PX and the list pads its
 // top by UNDER_HEADER, so the two cannot drift apart (mobileStickySections.e2e.test.ts checks the painted
-// edges agree).
-
-// THE HEADER'S BUTTONS REACH ITS EDGES. The ‹ and the gear are 44px circles in the 56px row, so a tap 6px
-// above or below either hit nothing until 2026-11-30. Each takes the row's full height through a
-// transparent `::before`, and the 2px to its own edge of the screen.
-const HEADER_HIT_Y = "before:absolute before:-inset-y-1.5"
+// edges agree). Its buttons reach its edges (PhoneSettingsButton PHONE_HEADER_HIT_Y).
 
 /**
  * A tab of the bar: its icon over a 10.5px label, the open one in the foreground, the rest muted. Its
@@ -817,12 +765,6 @@ export function MobileBoard() {
   const board = useBoard()
   const snap = useSnapshot(store)
   const now = useNowMs()
-  // Any update the launcher names lights the gear, a patch included, as it lights the Settings row the
-  // gear opens: the gear is the phone's only sign of an update (updateNews has the rule and its history).
-  const supervisor = useSupervisorStatus().data ?? null
-  const updateBadge = updateNews({ update: canUpdateRestart(supervisor), version: supervisor?.version, updateVersion: supervisor?.updateVersion }) !== "none"
-  // An update downloading ahead of its restart, from this tab or another: the gear wears its ring.
-  const preparing = isPreparingUpdate(supervisor) ? supervisor?.progress : undefined
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
@@ -1063,7 +1005,7 @@ export function MobileBoard() {
             state={projectsPageState(scope)}
             data-mobile-projects
             aria-label={projectsAsks > 0 ? `Projects, ${asksLabel(projectsAsks)}` : "Projects"}
-            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${HEADER_HIT_Y} before:left-[-2px] before:right-0`}
+            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-0`}
           >
             {/* 1.2px down: the chevron's ink is centered in its box, and the title's cap band sits below the
                 row's center, so it rode 1.19px high against a capitalized name (dsf 8, sans, 2026-12-02). */}
@@ -1100,19 +1042,7 @@ export function MobileBoard() {
               </div>
             )}
           </div>
-          <button
-            aria-label={preparing ? `Settings, ${preparing.title}` : updateBadge ? "Settings, update available" : "Settings"}
-            data-mobile-settings
-            onClick={() => (store.showSettings = true)}
-            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${HEADER_HIT_Y} before:left-0 before:right-[-2px]`}
-          >
-            <SettingsIcon size={21} strokeWidth={1.9} />
-            {preparing ? (
-              <GearPrepareRing fraction={bootViewFraction(preparing)} />
-            ) : updateBadge ? (
-              <span data-mobile-update-notification aria-hidden className={GEAR_DOT} />
-            ) : null}
-          </button>
+          <PhoneSettingsButton />
         </div>
       </div>
 
