@@ -69,21 +69,12 @@ export function diskLine(d: DiskUsage, rate: number | undefined): string {
   return `${free} · ${rate > 0 ? "using" : "freeing"} ${formatRate(Math.abs(rate))} a minute`
 }
 
-/** How busy the processor is, from the one-minute load average over the cores: 0 to 1, capped at 1. */
-export function busyShare(load: number, cpus: number): number {
-  return cpus > 0 ? Math.min(1, Math.max(0, load / cpus)) : 0
-}
-
 /** The processor ring's color: amber from three quarters busy, red from nine tenths. */
 export function busyTone(share: number): "danger" | "accent" | undefined {
   return share >= 0.9 ? "danger" : share >= 0.75 ? "accent" : undefined
 }
 
-/**
- * "14 cores · load 6.8": what the ring's share is made of, for a reader who knows load averages. A null load
- * is a platform that keeps none (Windows), which is said, rather than shown as an idle 0%.
- */
-export function processorLine(load: number | null, cpus: number): string {
-  const cores = `${cpus} ${cpus === 1 ? "core" : "cores"}`
-  return load === null ? `${cores} · load isn't reported here` : `${cores} · load ${load.toFixed(1)}`
+/** "10 cores": what the processor ring's share is of. */
+export function coresLine(cpus: number): string {
+  return `${cpus} ${cpus === 1 ? "core" : "cores"}`
 }

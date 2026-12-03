@@ -1,5 +1,6 @@
 import { statfs } from "node:fs/promises"
-import { availableParallelism, homedir, loadavg, uptime } from "node:os"
+import { setTimeout as sleep } from "node:timers/promises"
+import { cpus, homedir, uptime } from "node:os"
 import type { DiskUsage, MachineStatus } from "@frizz/shared"
 
 /**
@@ -10,18 +11,54 @@ import type { DiskUsage, MachineStatus } from "@frizz/shared"
  * Free is `bavail`, what a user process may still write, which is what `df` and Finder call available. Used
  * is everything else: on APFS the volumes of one container share its free space, so the home volume's own
  * `blocks - bfree` would leave out the system volume and the snapshots that fill the same disk.
+ *
+ * Undefined when the folder's file system answers nothing usable (a statfs refused, or a size of zero, as
+ * some network and container mounts report), so the row shows no reading rather than a wrong one.
  */
-export async function readDiskUsage(path = homedir()): Promise<DiskUsage> {
-  const s = await statfs(path)
+export async function readDiskUsage(path = homedir()): Promise<DiskUsage | undefined> {
+  const s = await statfs(path).catch(() => undefined)
+  if (!s || !(s.blocks > 0) || !(s.bsize > 0)) return undefined
   return { totalBytes: s.blocks * s.bsize, freeBytes: s.bavail * s.bsize, readAt: Date.now() }
 }
 
-/**
- * The disk, with how long the machine has been up and how busy it is: the kernel's counters, read as asked.
- * Windows keeps no load average, and Node answers zeros there, which would read as an idle machine under any
- * load, so the load is null on Windows and the page says it isn't reported.
- */
-export async function readMachineStatus(platform: NodeJS.Platform = process.platform): Promise<MachineStatus> {
-  const load = platform === "win32" ? null : (loadavg()[0] ?? 0)
-  return { disk: await readDiskUsage(), uptimeSec: uptime(), load, cpus: availableParallelism() }
+// HOW BUSY THE PROCESSOR IS, FROM THE TIME ITS CORES SPENT IDLE (2026-12-03), not the load average. On macOS
+// the load average counts threads waiting on the disk and the network too: this Mac read 85 on 10 cores while
+// `top` had it 67% idle, so load over cores drew a full red ring on a machine with room to spare. Busy is one
+// minus the idle share of the cores' time between two reads: the last ask's, while Settings asks every few
+// seconds, or a quarter second's on the first ask after a pause.
+const CPU_SPAN_MS = 250
+const CPU_FRESH_MS = 30_000
+let lastCpu: { at: number; idle: number; total: number } | undefined
+let lastBusy: number | undefined
+
+function cpuTimes() {
+  let idle = 0
+  let total = 0
+  for (const { times } of cpus()) {
+    idle += times.idle
+    total += times.user + times.nice + times.sys + times.idle + times.irq
+  }
+  return { at: Date.now(), idle, total }
+}
+
+/** 0 to 1, or undefined where the platform reports no core times (os.cpus() is empty on some). */
+export async function readCpuBusy(): Promise<number | undefined> {
+  if (!lastCpu || Date.now() - lastCpu.at > CPU_FRESH_MS) {
+    lastCpu = cpuTimes()
+    await sleep(CPU_SPAN_MS)
+  }
+  const prev = lastCpu
+  const now = cpuTimes()
+  // A second reader inside the span (two tabs open at once) gets the last answer, not a reading over a few ms.
+  if (now.at - prev.at < CPU_SPAN_MS) return lastBusy
+  lastCpu = now
+  const total = now.total - prev.total
+  lastBusy = total > 0 ? Math.min(1, Math.max(0, 1 - (now.idle - prev.idle) / total)) : undefined
+  return lastBusy
+}
+
+/** The disk, how busy the processor is, and how long the machine has been up: the kernel's counters, read as asked. */
+export async function readMachineStatus(): Promise<MachineStatus> {
+  const [disk, cpuBusy] = await Promise.all([readDiskUsage(), readCpuBusy()])
+  return { disk, uptimeSec: uptime(), cpuBusy, cpus: cpus().length }
 }

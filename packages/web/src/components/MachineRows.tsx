@@ -1,7 +1,7 @@
 import { Clock, Cpu, HardDrive, type LucideIcon } from "lucide-react"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
-import { busyShare, busyTone, diskLine, diskTone, processorLine, usedFraction } from "../lib/machineReadings.ts"
+import { busyTone, coresLine, diskLine, diskTone, usedFraction } from "../lib/machineReadings.ts"
 import { SettingsRow } from "./SettingsParts.tsx"
 
 // THE ROWS ABOUT THE MACHINE RUNNING FRIZZ (2026-12-03). Storage sits in the desktop's Status group; on the
@@ -13,14 +13,14 @@ import { SettingsRow } from "./SettingsParts.tsx"
 
 type Tone = "danger" | "accent" | undefined
 
-/** What it reads while there is no reading: two lines in every state, so the card never changes height. */
-function waiting(connected: boolean, failed: boolean): string {
-  return !connected ? "Can't be read until it reconnects" : failed ? "Couldn't read the computer" : "Reading…"
-}
+// With no reading (before the first answer, disconnected, or a disk that reports no size) a row shows a dash
+// under its name, not a sentence: the Connected row already says when the computer is out of reach, and the
+// line keeps the card's height from jumping when the reading lands.
+const NO_READING = "—"
 
 /** How full the disk holding the home folder is, and whether it is filling right now (lib/machineReadings.ts). */
 export function StorageRow({ phone }: { phone: boolean }) {
-  const { status, rate, connected, failed } = useMachineStatus()
+  const { status, rate } = useMachineStatus()
   const d = status?.disk
   return (
     <SettingsRow
@@ -28,24 +28,23 @@ export function StorageRow({ phone }: { phone: boolean }) {
       setting="storage"
       leading={<RowMark phone={phone} icon={HardDrive} />}
       label="Storage"
-      description={<span data-storage-line className="block truncate tabular-nums">{d ? diskLine(d, rate) : waiting(connected, failed)}</span>}
+      description={<span data-storage-line className="block truncate tabular-nums">{d ? diskLine(d, rate) : NO_READING}</span>}
       control={d ? <Ring share={usedFraction(d)} tone={diskTone(d)} phone={phone} label="full" data="data-storage-meter" /> : undefined}
     />
   )
 }
 
-/** How busy the processor is: the one-minute load average over its cores, as the same ring. */
+/** How busy the processor is, from its cores' idle time (server: machine-status.ts), as the same ring. */
 export function ProcessorRow({ phone }: { phone: boolean }) {
-  const { status, connected, failed } = useMachineStatus()
-  // No ring where the platform keeps no load (Windows): its zeros would read as an idle machine.
-  const share = status && status.load !== null ? busyShare(status.load, status.cpus) : undefined
+  const { status } = useMachineStatus()
+  const share = status?.cpuBusy
   return (
     <SettingsRow
       phone={phone}
       setting="processor"
       leading={<RowMark phone={phone} icon={Cpu} />}
       label="Processor"
-      description={<span data-processor-line className="block truncate tabular-nums">{status ? processorLine(status.load, status.cpus) : waiting(connected, failed)}</span>}
+      description={<span data-processor-line className="block truncate tabular-nums">{status && status.cpus > 0 ? coresLine(status.cpus) : NO_READING}</span>}
       control={share === undefined ? undefined : <Ring share={share} tone={busyTone(share)} phone={phone} label="busy" data="data-processor-meter" />}
     />
   )
@@ -53,14 +52,13 @@ export function ProcessorRow({ phone }: { phone: boolean }) {
 
 /** How long since the machine started, in the house duration grammar ("1d 7h"). */
 export function UptimeRow({ phone }: { phone: boolean }) {
-  const { status, connected, failed } = useMachineStatus()
+  const { status } = useMachineStatus()
   return (
     <SettingsRow
       phone={phone}
       setting="uptime"
-      leading={<RowMark phone={phone} icon={Clock} />}
-      label="Running for"
-      description={status ? undefined : waiting(connected, failed)}
+      leading={<RowMark phone={phone} icon={Clock} oneLine />}
+      label="Uptime"
       control={status ? <span data-uptime className={`shrink-0 tabular-nums text-fg ${phone ? "text-[15.5px]" : "text-[13px]"}`}>{formatRuntimeElapsed(status.uptimeSec * 1000)}</span> : undefined}
     />
   )
@@ -103,10 +101,12 @@ function Ring({ share, tone, phone, label, data }: { share: number; tone: Tone; 
 }
 
 // The circled mark the Status and GitHub rows lead with (GithubAccountField's GithubMark), at its sizes, so
-// the names start on one line.
-function RowMark({ phone, icon: Icon }: { phone: boolean; icon: LucideIcon }) {
+// the names start on one line. On a two-line row it centers on both lines, as the GitHub row's does; on the
+// phone's one-line Uptime row it sat 0.38px low of the name's cap band (2026-12-03, sans, ink-align), so it
+// lifts by that much there.
+function RowMark({ phone, icon: Icon, oneLine = false }: { phone: boolean; icon: LucideIcon; oneLine?: boolean }) {
   return (
-    <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg ${phone ? "size-[30px]" : "size-7"}`}>
+    <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg ${phone ? "size-[30px]" : "size-7"} ${phone && oneLine ? "-translate-y-[0.375px]" : ""}`}>
       <Icon size={phone ? 16 : 14} />
     </span>
   )

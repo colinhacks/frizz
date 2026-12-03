@@ -12,7 +12,7 @@ import { DISK_POLL_MS, fillRate, keepReadings } from "../lib/machineReadings.ts"
 let kept: DiskUsage[] = []
 
 /**
- * THE FRIZZ MACHINE, READ ONLY WHILE SOMETHING SHOWS IT (2026-12-04). Every 3s while a row that reads it is
+ * THE FRIZZ MACHINE, READ ONLY WHILE SOMETHING SHOWS IT (2026-12-03). Every 3s while a row that reads it is
  * mounted, which is only while Settings is open; nothing reads it otherwise.
  *
  * The reading comes from the same machine over the same connection, so the two go down together (an update's
@@ -21,7 +21,7 @@ let kept: DiskUsage[] = []
  * clears the answer, so on reconnecting the rows wait for a reading from this connection rather than showing
  * the one from before it (after a reboot, the old uptime beside a fresh connection).
  */
-export function useMachineStatus(): { status?: MachineStatus; rate?: number; connected: boolean; failed: boolean } {
+export function useMachineStatus(): { status?: MachineStatus; rate?: number } {
   const { connection } = useSnapshot(store)
   const connected = connection === "open"
   const client = useQueryClient()
@@ -29,7 +29,7 @@ export function useMachineStatus(): { status?: MachineStatus; rate?: number; con
     queryKey: ["machineStatus"],
     queryFn: async ({ signal }) => {
       const status = await rpc.machineStatus(undefined, { signal })
-      kept = keepReadings(kept, status.disk)
+      kept = status.disk ? keepReadings(kept, status.disk) : []
       return status
     },
     refetchInterval: DISK_POLL_MS,
@@ -46,5 +46,5 @@ export function useMachineStatus(): { status?: MachineStatus; rate?: number; con
     if (!connected) client.getQueryCache().find({ queryKey: ["machineStatus"], exact: true })?.reset()
   }, [connected, query.isError, client])
   const status = connected && !query.isError ? query.data : undefined
-  return { status, rate: status ? fillRate(kept) : undefined, connected, failed: connected && query.isError }
+  return { status, rate: status?.disk ? fillRate(kept) : undefined }
 }

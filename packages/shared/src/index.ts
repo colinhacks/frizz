@@ -5758,12 +5758,12 @@ export type DiskUsage = z.infer<typeof DiskUsage>
 // The machine running Frizz, for Settings' computer page and its Storage row. Read on demand, only while
 // Settings is open: a statfs call and the kernel's own counters, no process and nothing kept between reads.
 export const MachineStatus = z.object({
-  disk: DiskUsage,
+  /** Absent when the home folder's file system reports no usable size. */
+  disk: DiskUsage.optional(),
   /** Seconds since the machine booted. */
   uptimeSec: z.number(),
-  /** The one-minute load average: how many processes wanted a core, on average. Null where the platform keeps
-   *  none (Windows, whose `os.loadavg()` is always zeros). */
-  load: z.number().nullable(),
+  /** How busy the processor is, 0 to 1, from its cores' idle time; absent where the platform reports none. */
+  cpuBusy: z.number().optional(),
   cpus: z.number(),
 })
 export type MachineStatus = z.infer<typeof MachineStatus>

@@ -194,7 +194,7 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
   // Each level of the page steps back one: a release to the changelog, the changelog to Settings.
   const back = () => (kind === "changelog" && nav.release ? nav.back() : changelog.close())
   const title = !changelog.shown ? "Settings"
-    : kind === "computer" ? machine ?? "This computer"
+    : kind === "computer" ? computerTitle(machine)
     : nav.release ? releaseTitle(nav.release) : "Changelog"
   return (
     <ModalSurface
@@ -277,11 +277,17 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
 
 type SettingsPage = "changelog" | "computer"
 
+/** The computer page's title: the supervisor's "the Mac" as a heading ("Mac"), or "This computer" on its own. */
+function computerTitle(host: string | undefined): string {
+  const name = host?.replace(/^the /, "")
+  return name ? name[0]!.toUpperCase() + name.slice(1) : "This computer"
+}
+
 /** Opens a page inside the phone Settings sheet. Null outside it (the desktop drawer has no pages). */
 const SettingsPages = createContext<((page: SettingsPage) => void) | null>(null)
 
 /**
- * THE COMPUTER BEHIND THE CONNECTED ROW (2026-12-04): what this phone is connected to, and how that machine is
+ * THE COMPUTER BEHIND THE CONNECTED ROW (2026-12-03): what this phone is connected to, and how that machine is
  * doing. Storage was its own Status row until then, and when the connection dropped two rows said so; the
  * connection and the readings now sit together, and the Connected row keeps the free space on its line.
  * Every reading here is asked only while the page is open (api/machineStatus.ts).
@@ -598,7 +604,7 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
  * machine instead (the supervisor's `remoteHost`, "the Mac"), says what this session may do there, and
  * offers the one thing a phone can do about a dropped connection, which is to load the page again.
  *
- * In Settings it is also the way to the computer's page (2026-12-04): a press anywhere opens it, and the line
+ * In Settings it is also the way to the computer's page (2026-12-03): a press anywhere opens it, and the line
  * carries the free space, the one reading worth a glance. On that page it is the plain row, with no way
  * further in.
  */
@@ -649,7 +655,7 @@ function PageChevron({ label, onClick }: { label: string; onClick: () => void })
 /**
  * The release notes. On the phone the changelog opens as a page inside Settings, so back returns to Settings
  * (PhoneSettingsSheet). The desktop has no pages, so it closes Settings and opens the changelog's own sheet,
- * as ⌘K and the toast an update leaves do; it was phone-only until 2026-12-04, which left the desktop's
+ * as ⌘K and the toast an update leaves do; it was phone-only until 2026-12-03, which left the desktop's
  * Settings with no way to it.
  */
 function ChangelogRow({ phone }: { phone: boolean }) {
@@ -674,10 +680,11 @@ function ChangelogRow({ phone }: { phone: boolean }) {
 // Two ink corrections, read off 8x pixels in sans on a phone (2026-12-02): the megaphone's ink sat 0.69px low
 // in its circle, and on this one-line row the circle sat 0.375px high of the name's cap band. Within 0.125px
 // of both after. The desktop's 28px circle (the GitHub row's size) takes the glyph's correction scaled to its
-// 14px; the circle's own shift was the phone's one-line row and is not carried over.
+// 14px, and on the desktop's one-line row the circle sat 0.75px high of the name's cap band (2026-12-03, sans,
+// ink-align); the glyph read +0.1px after.
 function ChangelogMark({ phone }: { phone: boolean }) {
   return (
-    <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg ${phone ? "size-[30px] translate-y-[0.5px]" : "size-7"}`}>
+    <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-full border border-border-strong bg-panel-2 text-fg ${phone ? "size-[30px] translate-y-[0.5px]" : "size-7 translate-y-[0.75px]"}`}>
       <Megaphone size={phone ? 15 : 14} className={phone ? "-translate-y-[0.7px]" : "-translate-y-[0.65px]"} />
     </span>
   )
