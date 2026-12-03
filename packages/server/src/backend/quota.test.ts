@@ -1056,6 +1056,15 @@ test("claude quota: a session's report from another account, or from an unrecord
   const fromB = withObservedClaudeQuota(served, T, report("B@example.com"), T + 2 * MIN)
   assert.equal(fromB.account, "b@example.com", "a report from b's own session keeps the name")
   assert.equal(JSON.stringify(fromB.windows).includes("account"), false, "and no window carries a session's account out")
+
+  // A session the recorded account cannot vouch for (routed through a gateway by a setting nobody read):
+  // its window resets on another account's clock, so the reading stops naming b all the same.
+  const otherClock = { at: T + MIN, windows: [{ key: "5h", label: "5h", usedPercent: 85, resetsAt: 1791768000, at: T + MIN, account: "b@example.com" }] }
+  assert.equal(withObservedClaudeQuota(served, T, otherClock, T + 2 * MIN).account, undefined, "a report on another reset clock")
+  const sameClock = { at: T + MIN, windows: [{ key: "5h", label: "5h", usedPercent: 13, resetsAt: 1791757201, at: T + MIN, account: "b@example.com" }] }
+  assert.equal(withObservedClaudeQuota(served, T, sameClock, T + 2 * MIN).account, "b@example.com", "the headers' reset a second off the endpoint's is the same clock")
+  const noClock = { at: T + MIN, windows: [{ key: "5h", label: "5h", usedPercent: 13, at: T + MIN, account: "b@example.com" }] }
+  assert.equal(withObservedClaudeQuota(served, T, noClock, T + 2 * MIN).account, undefined, "and a report naming no reset cannot be checked")
 })
 
 test("claude quota: a session's report newer than the endpoint's reading takes over the windows it names, and only those", () => {
@@ -1194,6 +1203,11 @@ test("claude quota: a session's reports name the profile's account only when not
         assert.equal(await projectAccount(), undefined, `a gateway in the project's ${file}`)
         await rm(join(project, ".claude", file))
       }
+      // A drop-in beside a managed file loads with it, even where the managed file itself is absent.
+      await mkdir(join(project, "managed-settings.d"))
+      await writeFile(join(project, "managed-settings.d", "10-gateway.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8787" } }))
+      assert.equal(await projectAccount({ managedPaths: [join(project, "managed-settings.json")] }), undefined, "a gateway in a managed drop-in")
+      await rm(join(project, "managed-settings.d"), { recursive: true })
       await writeFile(join(project, "managed.json"), JSON.stringify({ apiKeyHelper: "/usr/local/bin/key" }))
       assert.equal(await projectAccount({ managedPaths: [join(project, "managed.json")] }), undefined, "a key helper in managed settings")
       assert.equal(

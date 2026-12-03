@@ -1,8 +1,8 @@
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { frizzRoots } from "../frizz-paths.ts"
 import { homedir, platform } from "node:os"
 import { createHash } from "node:crypto"
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import type { ProviderQuota, QuotaWindow } from "@frizz/shared"
@@ -350,10 +350,22 @@ export interface SessionSettingsSources {
  *  overriding credential or gateway is, so then its reports name no account. Deliberately broader than
  *  resolveConfiguredRoute, which asks only whether Frizz can send its OWN usage request that way. */
 export async function sessionAccount(configDir: string, env: NodeJS.ProcessEnv, profileAccount: string | undefined, sources: SessionSettingsSources = {}): Promise<string | undefined> {
+  const managed = sources.managedPaths ?? CLAUDE_MANAGED_SETTINGS_PATHS
+  const dropIns: string[] = []
+  for (const file of managed) {
+    // Each managed file's `managed-settings.d/` drop-ins load beside it.
+    const dir = join(dirname(file), "managed-settings.d")
+    try {
+      dropIns.push(...(await readdir(dir)).filter((name) => name.endsWith(".json")).sort().map((name) => join(dir, name)))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return undefined
+    }
+  }
   const files = [
     join(configDir, "settings.json"),
     ...(sources.projectDir ? [join(sources.projectDir, ".claude", "settings.json"), join(sources.projectDir, ".claude", "settings.local.json")] : []),
-    ...(sources.managedPaths ?? CLAUDE_MANAGED_SETTINGS_PATHS),
+    ...managed,
+    ...dropIns,
   ]
   const documents: unknown[] = []
   for (const file of files) {
@@ -973,6 +985,10 @@ function agoLabel(ms: number): string {
  *    reading carried no longer describes what is shown, so it is replaced; a reading that carried none
  *    stays silent.
  */
+// The endpoint and a session's headers name the same reset a second apart (1791792001 against
+// 1791792000, captured 2026-10-11; claude-quota-observed.ts), so a match is within a minute.
+const RESET_CLOCK_TOLERANCE_S = 60
+
 export function withObservedClaudeQuota(
   served: ProviderQuota,
   servedAt: number | undefined,
@@ -994,10 +1010,15 @@ export function withObservedClaudeQuota(
   const latest = Math.max(...[...newer.values()].map((w) => w.at))
   // A report from a session of another account (one started before a switch), or of an account nobody
   // recorded, still freshens the gauge as before; it only stops the reading naming the served account,
-  // so it is not laid over that account's row in the account list.
+  // so it is not laid over that account's row in the account list. The window's reset clock checks what
+  // the recorded account cannot: each account's windows reset on its own clock (two rarely share a
+  // minute; account-helper.ts relies on the same), so a report whose reset is not the endpoint's for
+  // that window came from somewhere else, however the session was routed there. A window that rolled
+  // over since the endpoint's read fails it too, and the row keeps the helper's reading until the next.
+  const sameClock = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && Math.abs(a - b) <= RESET_CLOCK_TOLERANCE_S
   const foreign = served.account !== undefined && served.windows.some((w) => {
     const report = newer.get(w.key)
-    return report !== undefined && report.account?.toLowerCase() !== served.account?.toLowerCase()
+    return report !== undefined && (report.account?.toLowerCase() !== served.account?.toLowerCase() || !sameClock(report.resetsAt, w.resetsAt))
   })
   const { account: _account, ...unnamed } = served
   return {
