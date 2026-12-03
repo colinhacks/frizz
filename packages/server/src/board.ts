@@ -2479,6 +2479,7 @@ function sessionThreadView(
     answersInFlight: inFlightAnswers,
     deliveryInFlight: deliveryInFlight || undefined,
     lastUserAt: tele?.lastUserAt,
+    lastHumanAt: tele?.restFromAt,
     // Runtime provider-auth rejection (claude-auth plan): only the typed category travels — the raw
     // error/provider text never leaves the server. Drives the trusted sign-in recovery card in ChatView.
     providerFault: tele?.authFault

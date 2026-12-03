@@ -9,11 +9,18 @@
 // "Jump to latest" or expanded a fold): pinned to the tail if they were at the tail, or the top visible
 // row's key and its offset in the pane if they were mid-thread, with the folds they had open. It is
 // stamped with the thread as it stood: the human's latest message (`steerKey`), the newest sign-off after
-// it (`latestSignOffKey`) and the board's `lastActivityAt`. Coming back to a thread that has not moved
-// since restores the place. Coming back to one that has — a steer from another tab, a sign-off, a wake —
-// opens on its landing again, as `openLanding` intends for a new handoff. The board's stamp is what
-// decides that: a transcript no surface shows is not kept live (api/transcript-live.ts), so the copy a
-// revisit paints first can predate what happened while the reader was away, and the board never does.
+// it (`latestSignOffKey`), the board's `lastActivityAt` and the board's `lastHumanAt`. Coming back to a
+// thread that has not moved since restores the place. Coming back to one that has — a steer from another
+// tab, a sign-off, a wake — opens a mid-thread place on its landing again, as `openLanding` intends for a
+// new handoff. The board's stamps are what decide that: a transcript no surface shows is not kept live
+// (api/transcript-live.ts), so the copy a revisit paints first can predate what happened while the reader
+// was away, and the board never does.
+//
+// A READER WHO LEFT ON THE TAIL COMES BACK TO THE TAIL unless the human has written to the thread since
+// (`lastHumanAt`, which a wake does not move). Whatever arrived below them — a wake, a child thread's
+// handoff, a new sign-off — is what the tail shows, so landing on the old steer instead hauled them back
+// up to a message they had already read past. A parent thread woken by its children every few minutes
+// opened there on nearly every visit.
 // While the reader stays on the thread, each place they move to is stamped with whatever arrives, so what
 // they watched land does not count as moving while away. The transcript reads all this only for a thread
 // at rest: one whose turn is in flight still opens on its tail.
@@ -37,6 +44,8 @@ export interface TranscriptLandingEpoch {
   latestSignOffKey: string | undefined
   /** The board's `lastActivityAt` for the thread: anything appended to it since moves this. */
   activityAt: string | undefined
+  /** The board's `lastHumanAt`: only a message the human typed moves this, never a wake. */
+  humanAt?: string | undefined
 }
 
 export type TranscriptEpochMsgLike = HumanTurnLike & {
@@ -66,16 +75,24 @@ function threadKey(slug: string): string {
 
 function current(slug: string, epoch: TranscriptLandingEpoch): StoredTranscriptScroll | undefined {
   const entry = byThread.get(threadKey(slug))
-  return entry && sameEpoch(entry.epoch, epoch) ? entry : undefined
+  return entry && (sameEpoch(entry.epoch, epoch) || (entry.followingTail && sameSteer(entry.epoch, epoch))) ? entry : undefined
+}
+
+function sameSteer(a: TranscriptLandingEpoch, b: TranscriptLandingEpoch): boolean {
+  return a.steerKey === b.steerKey && a.humanAt === b.humanAt
 }
 
 function sameEpoch(a: TranscriptLandingEpoch, b: TranscriptLandingEpoch): boolean {
-  return a.steerKey === b.steerKey && a.latestSignOffKey === b.latestSignOffKey && a.activityAt === b.activityAt
+  return sameSteer(a, b) && a.latestSignOffKey === b.latestSignOffKey && a.activityAt === b.activityAt
 }
 
 /** The human's latest message and the newest sign-off after it, which together identify the handoff the
- *  thread is currently at, and the board's last activity on it. */
-export function transcriptLandingEpoch(messages: readonly TranscriptEpochMsgLike[], activityAt: string | undefined): TranscriptLandingEpoch {
+ *  thread is currently at, and the board's last activity on it and last message from the human. */
+export function transcriptLandingEpoch(
+  messages: readonly TranscriptEpochMsgLike[],
+  activityAt: string | undefined,
+  humanAt?: string | undefined,
+): TranscriptLandingEpoch {
   const at = lastHumanTurnIndex(messages)
   const steerAt = messages[at] !== undefined && isHumanTurn(messages[at]) ? at : -1
   const steerKey = steerAt >= 0 ? (messages[steerAt]?.sourceId ?? `idx:${steerAt}`) : undefined
@@ -86,7 +103,7 @@ export function transcriptLandingEpoch(messages: readonly TranscriptEpochMsgLike
       break
     }
   }
-  return { steerKey, latestSignOffKey, activityAt }
+  return { steerKey, latestSignOffKey, activityAt, humanAt }
 }
 
 /** Record where the reader is in `slug`, with the folds they have open. Newest last: a Map iterates in
