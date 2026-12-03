@@ -229,7 +229,7 @@ test("a park on a command watch alone rows the command, its cadence and its last
   assert.doesNotMatch(html, /Waiting for an external update/)
   assert.match(html, /data-wait-row="cmw_12f995833a5b" data-wait-kind="command"/)
   const shown = html.replace(/<[^>]+>/g, " ")
-  assert.match(shown, /Monitors/)
+  assert.doesNotMatch(shown, /Monitors/, "one group draws no heading: its row already says what it is")
   assert.match(shown, /node others-idle\.mjs/, "the command, its long paths cut")
   assert.doesNotMatch(shown, /\.cache\/nub/, "…not the directories")
   assert.match(shown, /every 2m/)
@@ -289,9 +289,9 @@ test("every kind the thread declared gets a row, under its own heading", () => {
 test("an armed timer gets a row: named by its description, counting down, opening its drawer", () => {
   const t = { ...thread([], []), watches: [timerWatch()] } as NonNullable<Parameters<typeof AwaitingBackgroundCard>[0]["thread"]>
   const body = text(t)
-  assert.match(body, /Timers/)
+  assert.doesNotMatch(body, /Timers/, "one group draws no heading")
   assert.match(body, /Re-check: tip quiet, install green/, "no description: the prompt's first line")
-  assert.match(render(t), /data-wait-status[^>]*>in 3[34]m</, "the Timers heading carries the verb")
+  assert.match(render(t), /data-wait-status[^>]*>in 3[34]m</, "the row counts down to the fire instant")
   const rows = renderToStaticMarkup(createElement(AwaitingWaitTable, { thread: t, divider: false }))
   assert.match(rows, /lucide-chevron-right/, "it opens a drawer, so it wears the chevron")
   assert.match(rows, /<button[^>]*title="Read this timer’s prompt|<button[^>]*title="Read this timer&#x27;s prompt/)
@@ -305,18 +305,30 @@ test("an armed timer gets a row: named by its description, counting down, openin
 })
 
 // The kind-naming kind line is for background shells and NOTHING else: with a timer beside them the card
-// holds a Timers group too, and "Background shells running" would name only half the wait.
+// holds a Timers group too, and "Background shells running" would name only half the wait. The two groups
+// keep their headings.
 test("a timer beside running shells takes the generic kind", () => {
   const t = { ...thread([], [shell("running")]), watches: [shellWatch("bzvtnt3ig"), timerWatch()] } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"]
   assert.deepEqual(head(t), { kind: "Awaiting", title: null })
+  assert.match(text(t), /Background shells.*Timers/)
   assert.doesNotMatch(text(t), /Background shells running/)
 })
 
-test("a heading never appears over an empty group", () => {
+test("a heading never appears over an empty group, nor over the only one", () => {
   const agentsOnly = text(thread([agent("running")], []))
-  assert.match(agentsOnly, /Sub-agents/)
+  assert.doesNotMatch(agentsOnly, /Sub-agents/)
   assert.doesNotMatch(agentsOnly, /Background shells/)
   assert.doesNotMatch(agentsOnly, /Pull requests/)
+  const mixed = text({ ...thread([agent("running")], []), watches: [watcher()] } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"])
+  assert.match(mixed, /Sub-agents/)
+  assert.match(mixed, /Pull requests/)
+})
+
+// ONE WAIT GROUP, NO HEADING (2026-12-02): a watched PR alone is its row, under the generic kind.
+test("a watched PR alone draws its row with no heading over it", () => {
+  const pr = { ...thread([], []), watches: [watcher()] } as Parameters<typeof AwaitingBackgroundCard>[0]["thread"]
+  assert.deepEqual(head(pr), { kind: "Awaiting", title: null })
+  assert.doesNotMatch(text(pr), /Pull requests/)
 })
 
 // A SHELL REACHES THIS CARD ONLY WHEN THE WORKER DECLARED IT — the same rule the server applies to decide

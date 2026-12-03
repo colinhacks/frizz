@@ -6106,7 +6106,7 @@ export function createRouter(ctx: AppContext) {
 
     /**
      * Each project's queue size and Active-band size, keyed by project id — the rail's counts — plus its
-     * ask count (`boardAskThread`), which only the phone's projects list reads.
+     * ask count (`boardAskThread`), the phone's projects list's badge and a part of the rail's tooltip.
      *
      * The rail draws one yellow badge per project whose number is `queued`, and names `running` beside
      * it in the square's tooltip (issue #41: which projects still have work in flight). `running` is

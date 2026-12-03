@@ -1149,7 +1149,7 @@ export function hasAwaitingWaitRows(thread: Pick<ThreadView, "id" | "subAgents" 
   return items.prs.length + items.issues.length + items.runs.length + items.shells.length + items.agents.length + items.children.length + items.timers.length + items.commands.length > 0
 }
 
-function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, now: number, opts: AwaitingWaitOptions = {}): Array<{ head: string; rows: ReactNode[] }> {
+function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, now: number, opts: AwaitingWaitOptions = {}): WaitGroup[] {
   const { prs, issues, runs, shells, agents, children, timers, commands } = awaitingWaitItems(thread, opts)
   // GROUPED BY KIND (maintainer 2026-08-15: "Definitely group them by kind"), and the order is the one
   // the ops strip already settled, for the same reason: a sub-agent and a shell are running RIGHT NOW,
@@ -1184,6 +1184,9 @@ export interface WaitGroup {
   count?: number
   collapsed?: boolean
   onToggle?: () => void
+  /** Draw the rows without the heading: the resting card's ONE group, whose rows already say what they
+   *  are (a PR ref, a sub-agent's task), so "Pull requests" over a single PR labeled nothing. */
+  headless?: boolean
 }
 
 // The heading's caret TRAILS the label rather than leading it, so a collapsible heading's label sits
@@ -1199,6 +1202,7 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
   // was one line; once names wrap, a two-line row is 40px tall and 10px no longer read as a section
   // break (maintainer 2026-10-08: "We need more spacing between sections").
   const cls = `px-2 text-[10.5px] uppercase tracking-wide text-muted-45 ${first ? "" : "mt-4"}`
+  if (group.headless) return null
   if (!group.onToggle) return <div className={cls} title={group.title}>{group.head}</div>
   // `self-start max-w-full`: WaitGrid is a `flex-col` whose children stretch full-width by default.
   // Stretched, hovering the empty dark space to the right of a heading still lit `hover:text-muted-80`
@@ -1476,7 +1480,11 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // idle in that case — it is what keeps the card whole where the board has forgotten the fence (a
   // bg-snoozed thread, see AwaitingWaitOptions).
   const childThreads = useChildThreads(work.id)
-  const groups = listsWork ? awaitingWaitGroups(work, now, { hints, childThreads }) : []
+  const allGroups = listsWork ? awaitingWaitGroups(work, now, { hints, childThreads }) : []
+  // ONE GROUP DRAWS NO HEADING (2026-12-02): its rows say what they are, a PR's ref, a sub-agent's task, a
+  // timer's countdown, so "Pull requests" over the one PR the title also named labeled nothing. Two or more
+  // keep theirs, since then the heading is what tells the kinds apart.
+  const groups = allGroups.length === 1 ? [{ ...allGroups[0], headless: true }] : allGroups
   const unrowed = listsWork ? unrowedWatchRefs(work, hints) : []
   // THE SNOOZE IS THE ONE THING THAT VARIES WITH THE RUNTIME, and the maintainer ruled it the only
   // thing that may (2026-09-04: "you can remove the snooze button and stuff because the interactive

@@ -3280,7 +3280,8 @@ function unlistSteps(steps: HumanStep[] | undefined): HumanStep[] | undefined {
 
 const unlistedAtRest = new WeakMap<HumanStep[], HumanStep[] | undefined>()
 
-function humanStepsOf(state: FoldState): HumanStep[] | undefined {
+// Exported for tests that build telemetry by hand (handoff-rest.test.ts), so they read the list the board does.
+export function humanStepsOf(state: FoldState): HumanStep[] | undefined {
   // A rest on an empty `steps:` has cleared the list already, before anything settles it.
   if (state.turn === "idle" && state.lastFence?.clearsSteps && state.humanSteps) {
     const base = state.humanSteps

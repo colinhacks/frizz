@@ -11,13 +11,13 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { boardQueuedThread, isSnoozed, wakeDeliveryToken, type GithubWatchStatus } from "@frizz/shared"
+import { boardQueuedThread, isSnoozed, needsAction, wakeDeliveryToken, type GithubWatchStatus } from "@frizz/shared"
 import { GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { Bus } from "./bus.ts"
 import { createBoard } from "./board.ts"
 import type { Project } from "./project.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
-import { applyEvent, applyRecord, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
+import { applyEvent, applyRecord, humanStepsOf, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
 
 const T0 = Date.now() + 7 * 86_400_000
 const at = (minute: number) => new Date(T0 + minute * 60_000).toISOString()
@@ -56,7 +56,8 @@ function world(backend: "claude" | "codex") {
     turn: "idle", permPrompt: false, subAgents: [], bgShells: [], retiredShells: [], retiredSubAgents: [], pendingQuestion: false,
     lastActivityAt: s.lastActivityAt, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine,
     lastUserAt: s.lastUserAt, restFromAt: s.restFromAt, handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, lastUserText: s.lastUserText, lastFence: s.lastFence,
-    humanSteps: s.humanSteps,
+    // At rest, as `turn` above says: Claude's fold settles its turn on a backstop this harness skips.
+    humanSteps: humanStepsOf({ ...s, turn: "idle" }),
   } as SessionTelemetry)
   const tailer = {
     get: (x: string) => (x === slug ? tele() : undefined), foreignIds: () => [], subAgent: () => undefined,
@@ -389,3 +390,32 @@ test("claude: an earlier handoff a mid-turn fence stamped over still holds, once
     assert.equal(w.view().needsYou, true, "the merge handed over at minute 1 is still unreached")
   } finally { w.close() }
 })
+
+// THE QUEUE AND THE BOARD COUNT ONE "NEEDS YOU" FOR STEPS (2026-12-02, colinhacks/frizz#174). The server
+// files a queued rest as an ask or as a report (`plainReport`), and the board's own ask predicate
+// (`needsAction`: the [?] mark, the "need you" badges) must say the same. They disagreed about a steps rest
+// until both read shared restsOnOwedSteps; each shape below runs through the real fold and the real board
+// and asks both. None of these shapes crashes, stops on a limit or errs, so an ask is exactly a queued rest
+// that is not a report.
+for (const backend of ["claude", "codex"] as const) {
+  test(`${backend}: the server's ask and the board's needsAction agree on every steps shape`, () => {
+    const shapes: { name: string; run: (w: ReturnType<typeof world>) => void; ask: boolean }[] = [
+      { name: "a rest on steps", ask: true, run: (w) => { w.user(0, `own ${PR}`); w.say(1, MERGE) } },
+      { name: "a quiet park holding steps the human has not reached", ask: true, run: (w) => { w.user(0, `own ${PR}`); w.say(1, MERGE); w.user(5, WAKE); w.say(6, QUIET) } },
+      { name: "a report after the human answered the steps in words", ask: false, run: (w) => { w.user(0, `own ${PR}`); w.say(1, MERGE); w.user(5, "merged it"); w.say(6, READY) } },
+      { name: "a report after every step was reported done", ask: false, run: (w) => { w.user(0, `own ${PR}`); w.say(1, TWO_STEPS); w.user(5, ALL_DONE[0]!); w.say(6, READY) } },
+      { name: "a report after one of two steps", ask: true, run: (w) => { w.user(0, `own ${PR}`); w.say(1, TWO_STEPS); w.user(5, ONE_OF_TWO); w.say(6, TWO_STEPS) } },
+      { name: "a plain report", ask: false, run: (w) => { w.user(0, `own ${PR}`); w.say(1, READY) } },
+    ]
+    for (const shape of shapes) {
+      const w = world(backend)
+      try {
+        shape.run(w)
+        const v = w.view()
+        assert.equal(v.needsYou, true, `${shape.name}: queued`)
+        assert.equal(v.plainReport !== true, shape.ask, `${shape.name}: the server's reading`)
+        assert.equal(needsAction(v), shape.ask, `${shape.name}: the board's reading`)
+      } finally { w.close() }
+    }
+  })
+}
