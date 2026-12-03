@@ -1,5 +1,7 @@
 import type { ChangelogEntry } from "@frizz/shared"
 import type { FrizzSupervisorStatus } from "../api/restart.ts"
+import { relativeAge } from "./activityTime.ts"
+import { formatElapsedMinutes } from "./durationLabels.ts"
 
 // The release notes the server reads from GitHub (server/src/changelog.ts), as the changelog sheet and
 // the update popover both read them.
@@ -115,4 +117,33 @@ export function plainSummary(md: string): string {
     .replace(/(\*\*|__|`)/gu, "")
     .replace(/\s+/gu, " ")
     .trim()
+}
+
+/** How long a release reads as an age before it reads as a date. */
+export const RECENT_RELEASE_DAYS = 7
+
+const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
+const DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" })
+const INSTANT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
+
+/**
+ * When a release came out: `2h ago` today, `1d 8h ago` this week, a date past it. Releases land several a
+ * day, so a list of bare dates showed the same `Dec 3` on every recent row, and a bare `1d ago` did the
+ * same to yesterday's three. Past a day the reading keeps its hours (`formatElapsedMinutes`). A date
+ * carries its year outside the current one, or always with `full`.
+ */
+export function releaseWhen(iso: string, nowMs: number, full = false): string {
+  const at = Date.parse(iso)
+  if (!Number.isFinite(at)) return iso
+  const age = nowMs - at
+  if (age < 86_400_000) return relativeAge(iso, nowMs) ?? iso
+  if (age < RECENT_RELEASE_DAYS * 86_400_000) return `${formatElapsedMinutes(Math.floor(age / 60_000))} ago`
+  const date = new Date(at)
+  return !full && date.getFullYear() === new Date(nowMs).getFullYear() ? DAY.format(date) : DATE.format(date)
+}
+
+/** The exact date and time, for the hover title of a `releaseWhen` reading. */
+export function releaseInstant(iso: string): string | undefined {
+  const at = Date.parse(iso)
+  return Number.isFinite(at) ? INSTANT.format(at) : undefined
 }
