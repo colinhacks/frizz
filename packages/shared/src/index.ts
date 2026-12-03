@@ -5746,6 +5746,16 @@ export const QuotaSnapshot = z.object({
 })
 export type QuotaSnapshot = z.infer<typeof QuotaSnapshot>
 
+// How full the disk holding the home folder is, on the machine running Frizz (server: disk-usage.ts).
+// Read on demand, only while Settings is open: one statfs call, no process and nothing kept between reads.
+export const DiskUsage = z.object({
+  totalBytes: z.number(),
+  freeBytes: z.number(),
+  /** When the server read it, in epoch ms: the page works out how fast it is filling from two of these. */
+  readAt: z.number(),
+})
+export type DiskUsage = z.infer<typeof DiskUsage>
+
 // ---- Provider auth (local credential presence) ----
 // Whether a provider's LOCAL credential exists — the signal the new-thread dispatch gate keys on.
 // DISTINCT from quota's "unavailable": that is overloaded with transient endpoint failures, whereas

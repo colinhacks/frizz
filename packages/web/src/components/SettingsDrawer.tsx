@@ -15,6 +15,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { UsageCard } from "./UsageCard.tsx"
+import { StorageRow } from "./StorageRow.tsx"
 import { navigate } from "../lib/navigation.ts"
 import { RestartFailureNotice, updateNews, useUpdateCheck, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { useTickingElapsed } from "./BootProgress.tsx"
@@ -335,18 +336,17 @@ export function SettingsBody({
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
   return (
     <>
-      {/* PHONE ONLY: the readings. The desktop's status row under the prompt box carries the connection and
-          the version, and its gauge beside the model chip opens the same usage card; the phone has neither,
-          and these are what it opens Settings to check, so they lead. */}
+      {/* The readings lead. The desktop's status row under the prompt box carries the connection and the
+          version, and its gauge beside the model chip opens the same usage card, so its Status group holds
+          only the disk, which nothing else shows. The phone has none of those, and these are what it opens
+          Settings to check. */}
+      <SettingsGroup label="Status" phone={phone}>
+        {phone ? <StatusRows offerUpdate={offerUpdate} /> : <StorageRow phone={false} />}
+      </SettingsGroup>
       {phone ? (
-        <>
-          <SettingsGroup label="Status" phone>
-            <StatusRows offerUpdate={offerUpdate} />
-          </SettingsGroup>
-          <SettingsGroup label="Usage" phone>
-            <UsageCard phone />
-          </SettingsGroup>
-        </>
+        <SettingsGroup label="Usage" phone>
+          <UsageCard phone />
+        </SettingsGroup>
       ) : null}
 
       {/* FIRST of the settings, on purpose: the one row that is an account rather than a preference, and
@@ -549,6 +549,7 @@ function StatusRows({ offerUpdate }: { offerUpdate: boolean }) {
   return (
     <>
       <ConnectionRow />
+      <StorageRow phone />
       <MobileUpdateRow installable={offerUpdate} fallback={versionRow} />
       <ChangelogRow />
     </>
