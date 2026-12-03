@@ -709,6 +709,39 @@ a[href] {
   cursor: pointer;
 }
 
+/* UNDER A FINGER, A CONTROL IS NEVER TEXT A LONG-PRESS SELECTS (2026-12-03). iOS turns a press held on
+   a button into a text selection with Copy / Look Up over it: held on the phone Settings' Changelog row,
+   it selected the row and the Check button above it. A native control never does that, so the same
+   controls the rule above points at, by what they ARE, take no selection and no callout, disabled or not.
+   A tap target that is not a control by tag or role (a row whose whole box is the press, SettingsRow)
+   marks itself `data-press-row`, and everything inside it goes with it.
+
+   Links stay out: a link in a paragraph is part of the text someone selects, and its callout (open in a
+   new tab, copy link) is its own. Fields stay out too, with their caret and their own selection. */
+@media (pointer: coarse) {
+  button,
+  :is(
+    [role="button"],
+    [role="link"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    [role="checkbox"],
+    [role="radio"],
+    [role="switch"]
+  ),
+  select,
+  summary,
+  label:has(> input:is([type="checkbox"], [type="radio"])),
+  [data-press-row] {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+
 /* Reserve the owner/repo measure before the first board keyframe. This is deliberately static: a
    loading shimmer adds motion to persistent corner chrome, and should not be required to convey
    state (the parent has an accessible loading label). */
