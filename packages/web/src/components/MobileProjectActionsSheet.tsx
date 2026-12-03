@@ -35,9 +35,9 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 // until 2026-11-30: they were the desktop grid's tile menu, and the phone's Projects list has no menus, so
 // a project added from a phone could not be renamed or removed from one.
 //
-// Two doors, so no gesture is the only way in (the phone design's rule, lib/longPress.ts): a long-press on
-// a row of the Projects list (MobileProjectRows), and a tap on a project board's title (MobileBoard), the
-// phone's counterpart of clicking the desktop crumb.
+// Its door is a long-press on a row of the Projects list (MobileProjectRows), as a rail square's right-click
+// is on desktop. A tap on a project board's title was a second one until 2026-12-03, when the title became
+// the switcher that opens that list (MobileBoard), as the desktop crumb is.
 //
 // THE SHEET CLOSES, THE HOST STAYS. A picked row closes the sheet and opens a dialog, which must outlive
 // it, so `useProjectSheet` keeps the project's actions mounted until the next project replaces them, and the

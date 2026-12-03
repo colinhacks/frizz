@@ -11,10 +11,10 @@ import { bootViewFraction } from "./BootProgress.tsx"
 // to the Projects page nudged the gear sideways; the Projects page's gear also never lit for an update.
 // Its row pads its right edge by 2px (`pr-0.5`) on both pages, which mobileThreadBack.e2e.test.ts checks.
 
-// THE HEADER'S BUTTONS REACH ITS EDGES. The ‹ and the gear are 44px circles in the 56px row, so a tap 6px
-// above or below either hit nothing until 2026-11-30. Each takes the row's full height through a
-// transparent `::before`, and the 2px to its own edge of the screen.
-export const PHONE_HEADER_HIT_Y = "before:absolute before:-inset-y-1.5"
+// THE GEAR REACHES THE HEADER'S EDGES. It is a 44px circle in the 56px row, so a tap 6px above or below it
+// hit nothing until 2026-11-30. It takes the row's full height through a transparent `::before`, and the
+// 2px to the screen's edge.
+const PHONE_HEADER_HIT_Y = "before:absolute before:-inset-y-1.5"
 
 // The gear's update dot. Placed from the gear's PAINTED ink, not its box (dsf-8 pixel scan, dark,
 // 2026-10-08): lucide's six-tooth Settings at 21px paints 17.4 × 19.1px, and its upper-right teeth sit

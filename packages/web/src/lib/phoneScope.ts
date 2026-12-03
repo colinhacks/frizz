@@ -9,9 +9,10 @@ import { CONSOLE_PATH, projectHref } from "./base-path.ts"
 // All projects once there are two open projects for it to gather, the one project when there is one, and
 // the Projects page only when there is none (routes.tsx GridRoute).
 //
-// THE BOARD'S ‹ OPENS THE PROJECTS PAGE (2026-12-02, colinhacks/frizz#175). It was a tab of the board's
-// bottom bar from colinhacks/frizz#91 until then; the maintainer moved it back to the header, as the ←
-// it had been before #91, so the bar holds lists alone. The ‹ pushes `/` with PROJECTS_PAGE state naming
+// THE BOARD'S TITLE OPENS THE PROJECTS PAGE. It was a tab of the board's bottom bar from colinhacks/frizz#91,
+// then a ‹ in the header from colinhacks/frizz#175 (2026-12-02), so the bar holds lists alone, and since
+// 2026-12-03 the title itself, a switcher as the desktop crumb is (MobileBoard). It pushes `/` with
+// PROJECTS_PAGE state naming
 // the board it came from, which keeps that `/` from forwarding back to the board (a reload of the page
 // keeps the state, so it stays the page too) and checks that board's row.
 //
@@ -54,13 +55,13 @@ export function phoneHome(projects: readonly ProjectCard[], remembered: PhoneSco
   return open.length === 1 ? projectHref(open[0]!.slug) : null
 }
 
-/** The history state the board's ‹ opens the Projects page with: the board it came from. */
+/** The history state the board's title opens the Projects page with: the board it came from. */
 export function projectsPageState(from: PhoneScope | null): { phoneProjectsFrom: PhoneScope } {
   return { phoneProjectsFrom: from ?? "" }
 }
 
 /** The board a Projects page entry was opened from, "" for one whose scope was not known yet, or null for
- *  an entry the ‹ did not open. */
+ *  an entry the title did not open. */
 export function projectsPageFrom(state: unknown): PhoneScope | null {
   if (typeof state !== "object" || state === null) return null
   const from = (state as { phoneProjectsFrom?: unknown }).phoneProjectsFrom

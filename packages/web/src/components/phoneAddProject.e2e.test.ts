@@ -14,7 +14,7 @@ import type { Page } from "puppeteer"
 const baseUrl = process.env.FRIZZ_PHONE_ADD_PROJECT_E2E_URL
 
 // "ADD A PROJECT" ON A PHONE. It was desktop-only until 2026-11-30 (39db08a6: adding meant a native picker on
-// the computer running Frizz). The phone's Projects page draws the row (on `/`, and from a board's ‹), and on
+// the computer running Frizz). The phone's Projects page draws the row (on `/`, and from a board's title), and on
 // a touch screen it opens the folder browser without asking for the picker (AddProjectDialog
 // useAddProject): a phone is never the computer the panel would open on. A folder is reached by tapping, not
 // by typing its path (maintainer 2026-11-30: "typing out a full path is not a good experience"). The browser
@@ -102,7 +102,7 @@ test("a phone adds projects by tapping through folders and suggestions, and land
       await page.waitForSelector("[data-mobile-board]", { timeout: 15_000 })
       await closed("the browser closed behind the navigation")
     }
-    // The Projects page again, from the board's ‹, at once: the suggestions asked for before the add may still be
+    // The Projects page again, from the board's title, at once: the suggestions asked for before the add may still be
     // on their way, and the page must ask afresh rather than draw them (AddProjectDialog, 2026-12-02).
     const projectsPage = async () => {
       await page.tap("[data-mobile-projects]")
@@ -172,7 +172,7 @@ test("a phone adds projects by tapping through folders and suggestions, and land
     await tapRow(alpha)
     await landedOn(alpha)
 
-    // From the board's ‹: the same row. The repos beside the one just added are suggested now, under the
+    // From the board's title: the same row. The repos beside the one just added are suggested now, under the
     // folder they sit in, and a search narrows them.
     await projectsPage()
     await open()

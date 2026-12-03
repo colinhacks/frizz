@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// A project picked on the phone's Projects page (the board header's ‹) opens on the list tab that was open
+// A project picked on the phone's Projects page (the board header's title) opens on the list tab that was open
 // (lib/phoneTabMemory.ts, the last list tab), and picking the checked project goes Back to its board as it was
 // left. Real server, two real projects, real history. Neither project may have asks: a row showing asks opens
 // its board on the Queue instead (lib/phoneTabMemory.ts ASKS_LANDING).
@@ -65,7 +65,7 @@ test("a project picked on the Projects page opens on the list tab that was open"
     await waitForTab("done")
     assert.equal(await page.evaluate(() => history.length), depth + 1, "the Projects page's entry is all that was added")
 
-    // Back past the Projects page B's ‹ opened returns to B's board on the Snoozed it left: an entry's own tab
+    // Back past the Projects page B's title opened returns to B's board on the Snoozed it left: an entry's own tab
     // outranks the last list tab (Done).
     await page.goBack()
     await page.waitForSelector("[data-mobile-projects-page]")

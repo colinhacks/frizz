@@ -67,7 +67,7 @@ test("mobile thread Back returns direct/reloaded links to their project and pops
     await page.goto(threadUrl, { waitUntil: "networkidle2" })
     await waitForThread()
     await backToBoard()
-    // The header's ‹ then opens the Projects page, this board checked, and Back returns to the board ←
+    // The header's title then opens the Projects page, this board checked, and Back returns to the board ←
     // landed on.
     // The gear stays where it was: both pages draw PhoneSettingsButton in a row padded alike, and #175
     // moved the board's 3px without the Projects page's.

@@ -6,7 +6,7 @@ import { useSnapshot } from "valtio"
 import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
-import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, type LucideIcon } from "lucide-react"
+import { Activity, AlarmClock, Check, ChevronDown, ChevronRight, CircleCheck, Clock, Inbox, Plus, type LucideIcon } from "lucide-react"
 import { boardAskThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
@@ -40,10 +40,8 @@ import { AllProjectsFolder, asksElsewhere } from "./MobileProjectRows.tsx"
 import { asksLabel } from "./ProjectRail.tsx"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
-import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
-import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
-import { PHONE_HEADER_HIT_Y, PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
+import { PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
 import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
@@ -106,9 +104,10 @@ import { CountBadge } from "./CountBadge.tsx"
 //     accent. Snoozed and Done carry none: nothing in either waits on you. `/status/archived`, the Done
 //     list's page of its own until then, lands on the Done tab.
 //   · NEW IS A FLOATING + at the bottom right, over the bar, rather than a tab-shaped slot in it.
-//   · PROJECTS IS THE HEADER'S ‹, back to the Projects page (ProjectGrid MobileProjectList), as the ← was
-//     before #91. It wears the accent badge the Projects tab did: the asks this board's Queue cannot show,
-//     every other open project's (MobileProjectRows asksElsewhere), none on All projects.
+//   · PROJECTS IS THE HEADER'S TITLE, a switcher to the Projects page (ProjectGrid MobileProjectList); it was a
+//     bare ‹ until 2026-12-03, as the ← was before #91. It wears the accent badge the Projects tab did: the
+//     asks this board's Queue cannot show, every other open project's (MobileProjectRows asksElsewhere), none
+//     on All projects.
 //   · PINNED IS A SHELF AT THE HEAD OF THE QUEUE, under a "Pinned" head that folds it, then a "Queue" head
 //     over the rest (ShelfHead). The fold is the rail's own, kept per board (lib/sidebarBands.ts); folded,
 //     the head wears its asks in the accent. Pinned was the top of the Queue until 2026-11-19, unlabeled
@@ -117,8 +116,8 @@ import { CountBadge } from "./CountBadge.tsx"
 //   · THE QUEUE STAYS ONE LIST, ordered by time alone as the desktop cue is (lib/mobileTriage phoneBands).
 //     Settings › Queue › Show can narrow it to the threads asking for an answer (prefs.phoneQueueShow).
 //
-// CHANGED 2026-11-30: THE HEADER SAYS WHERE YOU ARE, ON ONE LINE, and the bar says which list: the ‹, the
-// scope's mark and name, and the gear. Its second line, "3 need you · 5 working", is gone: the Queue badge
+// CHANGED 2026-11-30: THE HEADER SAYS WHERE YOU ARE, ON ONE LINE, and the bar says which list: the
+// scope's mark and name with a ⌄, and the gear. Its second line, "3 need you · 5 working", is gone: the Queue badge
 // already counts what needs you, the Running badge what is running, and a header two lines tall on some
 // tabs and one on others jumped under the reader's thumb.
 
@@ -714,7 +713,7 @@ function ShelfHead({ label, folded, asks = 0, onToggle }: { label: string; folde
 
 // THE HEADER'S MEASURE (lib/phoneHeader.ts): the header's row is drawn at HEADER_ROW_PX and the list pads its
 // top by UNDER_HEADER, so the two cannot drift apart (mobileStickySections.e2e.test.ts checks the painted
-// edges agree). Its buttons reach its edges (PhoneSettingsButton PHONE_HEADER_HIT_Y).
+// edges agree). The gear reaches its edges (PhoneSettingsButton PHONE_HEADER_HIT_Y), and the title the row's height.
 
 /**
  * A tab of the bar: its icon over a 10.5px label, the open one in the foreground, the rest muted. Its
@@ -831,9 +830,9 @@ export function MobileBoard() {
   // predicate the badges count asks with. A filter, never a re-sort: the asks keep the Queue's order.
   const queueRows = useMemo(() => (phoneQueueShow === "asks" ? lists.queue.filter(needsAction) : lists.queue), [lists.queue, phoneQueueShow])
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
-  // counts for the projects list's badges, so the shelf's badge and the ‹'s count one thing.
+  // counts for the projects list's badges, so the shelf's badge and the title's count one thing.
   const pinnedAsks = useMemo(() => lists.pinned.filter(boardAskThread).length, [lists.pinned])
-  // The registry and every project's counts, for the header's mark and the ‹'s badge. Polled while the board
+  // The registry and every project's counts, for the header's mark and the title's badge. Polled while the board
   // is up, because the badge reads them: the desktop rail polls the same key the whole time (ProjectRail),
   // so this costs a phone what it costs a desktop.
   const registry = useProjectsList()
@@ -937,8 +936,6 @@ export function MobileBoard() {
   // shelf, an empty Queue says so in a line under its head instead.
   const auroraEmpty = queueShownEmpty && !shelfShown
 
-  const currentProject = useCurrentProject()
-  const projectSheet = useProjectSheet(currentProject?.home)
   // The scope's own mark beside its name, the one its row on the Projects page wears: the project's square,
   // or the All projects folder on the Console. The Console's is known from the path, so its frame is there
   // from the first paint and its squares fill in when the registry answers.
@@ -982,7 +979,7 @@ export function MobileBoard() {
   // list blank for a round trip, started the loader and then cut the aurora in at full strength: a flash per
   // switch, even between two projects with nothing queued (Lubos: "switching between multiple projects with
   // empty Queue flashes it every time"). The rail's counts (lib/projectsQueries.ts, polled every 5s for the
-  // ‹'s badge) already say how many each project has queued, so a zero there draws the empty Queue at once,
+  // title's badge) already say how many each project has queued, so a zero there draws the empty Queue at once,
   // as opening the Queue tab does, with no loader over it. When the board lands it agrees, and nothing
   // moves; if a row arrived in between, it arrives as any first row does and the aurora fades under it.
   // Under Show's asks alone a zero still holds (the asks are a part of what `queued` counts). A pinned
@@ -1008,51 +1005,42 @@ export function MobileBoard() {
           here can show and every real device would. */}
       <div data-mobile-board-header className={`fixed inset-x-0 top-0 ${Z_CHROME} border-b border-border/70 bg-bg pt-[env(safe-area-inset-top)]`}>
         <div className="flex items-center gap-0.5 px-0.5" style={{ height: HEADER_ROW_PX }}>
-          {/* ‹ TO THE PROJECTS PAGE (lib/phoneScope.ts projectsPageState): a new entry, so Back from the page
-              comes back here, and its state names this board, which the page checks and which keeps the bare
-              `/` from forwarding straight back. Its badge is the asks this board's Queue cannot show, every
-              other open project's, cut out of the header's fill as a tab's badge is out of the bar's. */}
-          <Link
-            to="/"
-            state={projectsPageState(scope)}
-            data-mobile-projects
-            aria-label={projectsAsks > 0 ? `Projects, ${asksLabel(projectsAsks)}` : "Projects"}
-            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-0`}
-          >
-            {/* 1.2px down: the chevron's ink is centered in its box, and the title's cap band sits below the
-                row's center, so it rode 1.19px high against a capitalized name (dsf 8, sans, 2026-12-02). */}
-            <span className="relative flex h-[26px] w-[26px] translate-y-[1.2px] items-center justify-center">
-              <ChevronLeft size={26} strokeWidth={2} />
-              {/* 14px in, not the bar's 17: the chevron's ink ends 17.3px into its 26px box, so at 17 the badge
-                  missed it and sat 2px off the avatar; at 14 it cuts the tip as the bar's badges cut theirs. */}
-              <PhoneTabBadge count={projectsAsks} ask left={14} />
-            </span>
-          </Link>
-          <div className="min-w-0 flex-1">
-            {/* ON A PROJECT'S BOARD THE TITLE IS A BUTTON: the project's sheet (MobileProjectActionsSheet),
-                the phone's counterpart of the desktop crumb's dropdown, and the door to it that is not a
-                gesture (the Projects page's long-press is the other). The mark is in the button too, so
-                the whole of it is the target. */}
-            {currentProject && projectSheet.open ? (
-              <button
-                type="button"
-                data-mobile-board-title
-                aria-label={boardTitle ? `${boardTitle}: project actions` : "Project actions"}
-                onClick={() => projectSheet.open?.(currentProject.project)}
-                // The 21px line is the ink; the TARGET is the header's whole 56px. The empty stretch between
-                // it and the gear stays inert, so a stray tap there opens nothing. The truncation is the
-                // inner span's: on the button, its overflow clip would clip this.
-                className={`${PHONE_TITLE} relative rounded text-left active:opacity-70 before:absolute before:inset-x-0 before:top-1/2 before:h-[56px] before:-translate-y-1/2 before:content-['']`}
-              >
-                {headerIcon}
+          {/* THE TITLE IS THE SWITCHER (2026-12-03): the scope's square, its name and a ⌄, all one link to
+              the Projects page (lib/phoneScope.ts projectsPageState), as the desktop crumb's name and ⌄ open
+              its switcher (ProjectCrumb.tsx). A bare ‹ stood left of the title until then and read as Back,
+              which it is not: the page is pushed as a new entry, so Back from it comes back here, and its
+              state names this board, which the page checks and which keeps the bare `/` from forwarding
+              straight back. The title opened the project's sheet (MobileProjectActionsSheet) before; that
+              sheet is the Projects page's long-press now, as a rail square's right-click is on desktop.
+              The ⌄ wears the asks this board's Queue cannot show, every other open project's, cut out of
+              the header's fill as a tab's badge is out of the bar's. */}
+          <div className="flex min-w-0 flex-1 self-stretch">
+            <Link
+              to="/"
+              state={projectsPageState(scope)}
+              data-mobile-projects
+              data-mobile-board-title
+              aria-label={`${boardTitle ?? "Projects"}: switch project${projectsAsks > 0 ? `, ${asksLabel(projectsAsks)} elsewhere` : ""}`}
+              // The row's full height is the target, and the stretch between the ⌄ and the gear stays inert,
+              // so a stray tap there opens nothing. 16px in, so the square stands 18px from the screen's
+              // edge, on the Projects page title's line.
+              className={`${PHONE_TITLE} w-auto pl-4 pr-2 active:opacity-70`}
+            >
+              {headerIcon}
+              {/* The name and its ⌄ as the desktop crumb draws them (lib/statusRow.ts STATUS_ROW_CRUMB_CHEVRON):
+                  the ⌄ on the name's cap band, computed by the browser. 6px of ink after the name, where the crumb
+                  has 4: at this weight and size 4 read as touching. */}
+              <span className="flex min-w-0 items-baseline gap-1.5">
                 <span className="truncate">{titleText}</span>
-              </button>
-            ) : (
-              <div data-mobile-board-title className={PHONE_TITLE}>
-                {headerIcon}
-                <span className="truncate">{titleText}</span>
-              </div>
-            )}
+                <ChevronDown aria-hidden strokeWidth={2.2} className="-ml-[0.25em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] text-muted" />
+              </span>
+              {/* The badge stands beside the ⌄ on the name's line, not on its corner: a superscript on a glyph
+                  this small floated off it. Placed by its left edge, so two digits grow away from the ⌄; its
+                  fill starts 6px past the ⌄'s ink, and 0.04em down puts its center on the cap band. */}
+              <span className="relative -ml-2.5 h-[17px] w-[17px] shrink-0 translate-y-[0.04em]">
+                <PhoneTabBadge count={projectsAsks} ask left={0} top={0} />
+              </span>
+            </Link>
           </div>
           <PhoneSettingsButton />
         </div>
@@ -1172,7 +1160,6 @@ export function MobileBoard() {
       </nav>
       <SheetPresence>{attachSheet ? <PhoneNewThreadSheet onClose={() => setAttachSheet(false)} /> : null}</SheetPresence>
       <SheetPresence>{actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}</SheetPresence>
-      {projectSheet.element}
     </div>
   )
 }

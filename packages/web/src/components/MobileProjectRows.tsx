@@ -17,7 +17,7 @@ import { asksLabel, ProjectSquare } from "./ProjectRail.tsx"
 import { CheckMark } from "./ui/CheckRow.tsx"
 import { CountBadge } from "./CountBadge.tsx"
 
-// THE PHONE'S LIST OF PROJECTS, drawn by the Projects page (ProjectGrid MobileProjectList), which a board's ‹
+// THE PHONE'S LIST OF PROJECTS, drawn by the Projects page (ProjectGrid MobileProjectList), which a board's title
 // opens (MobileBoard). It was also the Projects tab of the board's bottom bar from colinhacks/frizz#91 until
 // 2026-12-02 (colinhacks/frizz#175).
 
@@ -49,7 +49,7 @@ const ROW_FOLDER_INSET = 3
  *
  * Each row answers "where should I go": the project's own square, its name, its path, and at the right
  * the project's asks in an accent badge. The number is `asks`, not the rail's `queued`: the threads waiting on
- * a human answer, counted with `boardAskThread`, the rule the badge on the board's ‹ counts with.
+ * a human answer, counted with `boardAskThread`, the rule the badge on the board's title counts with.
  *
  * `current` is the board the page was opened from: its row wears a check where its badge would be
  * (CurrentCheck), and picking it calls `onPickCurrent`, which goes back to that board as it was left.
@@ -413,7 +413,7 @@ function RowAsks({ asks }: { asks: number }) {
 /**
  * The asks a phone has to go to the Projects page to reach: every open project's but the board's own, whose
  * are in its Queue already. None on All projects, whose Queue holds every project's. The badge on the
- * board's ‹, counted with the rows' `asks`, so it is the sum of the badges on every other project's row.
+ * board's title, counted with the rows' `asks`, so it is the sum of the badges on every other project's row.
  */
 export function asksElsewhere(projects: readonly ProjectCard[] | undefined, counts: Record<string, ProjectRailCounts> | undefined, scope: PhoneScope | null): number {
   if (!projects || !counts || scope === null || scope === CONSOLE_SCOPE) return 0
@@ -463,7 +463,7 @@ export function AllProjectsFolder({ projects, counts, size }: {
 /**
  * The scope the board in view shows, at the row's right edge IN PLACE OF its badge (maintainer 2026-12-01: the
  * check and the badge side by side read as two marks fighting for one slot). That board's asks are in its own
- * Queue tab, which is why the badge on the board's ‹ leaves them out too (asksElsewhere).
+ * Queue tab, which is why the badge on the board's title leaves them out too (asksElsewhere).
  */
 function CurrentCheck() {
   return (

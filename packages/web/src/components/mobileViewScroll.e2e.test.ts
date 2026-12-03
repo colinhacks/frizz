@@ -6,7 +6,7 @@ import test from "node:test"
 // already that far down; and Back from the Done list brought the Working tab back wherever the Done list
 // had been left. Since 2026-12-02 every list is a tab of the bar (Queue · Running · Snoozed · Done): a tab
 // picked from the bar starts at its top, the tab already shown too, a thread opened over a list and closed
-// again moves nothing, Back to an entry (from the Projects page the header's ‹ opens) lands where that entry's
+// again moves nothing, Back to an entry (from the Projects page the header's title opens) lands where that entry's
 // list was left, and a reload opens the list it showed at its top. Real server, real board, real history.
 //
 // An isolated adhoc-stack with eight snoozed and fourteen Done threads, so both lists scroll at 390×420.
@@ -82,7 +82,7 @@ test("each phone list keeps its own scroll offset across the bar, a thread and B
     near(await scrollY(), beforeThread, "Back from a thread opened over the Done list")
     await list("done")
 
-    // The ‹ to the Projects page is a new entry, and Back from it returns to this one: the Done list where it
+    // The title to the Projects page is a new entry, and Back from it returns to this one: the Done list where it
     // was left.
     await scrollTo(150)
     const beforeProjects = await scrollY()

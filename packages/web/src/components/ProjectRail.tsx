@@ -317,7 +317,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
 const SQUARE = 40
 
 /** The words for a count of asks, wherever one is read or heard: the rail's tooltip, a phone Projects
- *  row's badge, the phone board's ‹, and a folded Pinned shelf. */
+ *  row's badge, the phone board's title, and a folded Pinned shelf. */
 export function asksLabel(asks: number): string {
   return `${asks} ${asks === 1 ? "needs" : "need"} you`
 }

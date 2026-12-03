@@ -4,7 +4,8 @@ import test from "node:test"
 // A PHONE REMOVES A PROJECT IN ITS SHEET (MobileProjectActionsSheet RemovePage). "Remove project"
 // turns the project's sheet into its confirmation, at the bottom of the screen, rather than closing it for
 // a dialog that hung from the top. Its ‹ returns to the actions; the switch adds deleting the threads,
-// and says what that means; the act removes the project, and from its own board the page leaves for `/`.
+// and says what that means; the act removes the project, and Back to the board it was opened from lands on
+// the Projects page rather than a board that is gone.
 //
 // Real server, two projects:
 //   git init app && git init other
@@ -39,16 +40,19 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     const GO = `${SHEET} [data-mobile-project-remove-go]`
     const text = (sel: string) => page.$eval(sel, (el) => el.textContent?.trim() ?? "")
 
-    // FROM THE PROJECTS PAGE (the board header's ‹): a long-press on the row, then Remove project.
+    // FROM THE PROJECTS PAGE (the board header's title): a long-press on the row, then Remove project.
+    const openSheet = async (slug: string) => {
+      await page.click("[data-mobile-board-title]")
+      const row = `[data-mobile-project-row="${slug}"]`
+      await page.waitForSelector(row, { visible: true })
+      const box = (await (await page.$(row))!.boundingBox())!
+      await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
+      await new Promise((r) => setTimeout(r, 700))
+      await page.touchscreen.touchEnd()
+      await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
+    }
     await page.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
-    await page.click("[data-mobile-projects]")
-    const row = `[data-mobile-project-row="${other.slug}"]`
-    await page.waitForSelector(row, { visible: true })
-    const box = (await (await page.$(row))!.boundingBox())!
-    await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
-    await new Promise((r) => setTimeout(r, 700))
-    await page.touchscreen.touchEnd()
-    await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
+    await openSheet(other.slug)
     await shot("1-actions")
 
     await page.click(`${SHEET} [data-mobile-project-remove]`)
@@ -87,9 +91,8 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     assert.ok(app)
     await page.goto(`${baseUrl}/project/${app.slug}`, { waitUntil: "networkidle2" })
     await page.click('[data-mobile-tab="queue"]')
-    await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "app", { timeout: 10_000 })
-    await page.click("[data-mobile-board-title]")
-    await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
+    await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] .truncate")?.textContent === "app", { timeout: 10_000 })
+    await openSheet(app.slug)
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(CONFIRM, { visible: true })
     await page.click(`${CONFIRM} [data-switch="delete-threads"]`)
@@ -103,26 +106,20 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.keyboard.press("Escape")
     await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 5_000 }, SHEET)
 
-    // FROM ITS OWN BOARD: the title's sheet removes it, and the page leaves the board that is gone — even
-    // when Back closed the sheet while the removal was still on its way. The removal is held for a moment
-    // so the Back lands first.
-    await page.setRequestInterception(true)
-    page.on("request", (request) => {
-      if (/\/rpc\/projectRemove\b/.test(request.url())) setTimeout(() => void request.continue(), 800)
-      else void request.continue()
-    })
+    // THE BOARD IT WAS OPENED FROM: removed from the Projects page, Back lands on the Projects page with a
+    // toast rather than on a board that is gone.
     await page.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
-    // The title opens the sheet once the registry has answered with the project it names.
-    await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "other", { timeout: 10_000 })
-    await page.click("[data-mobile-board-title]")
-    await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
+    await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] .truncate")?.textContent === "other", { timeout: 10_000 })
+    await openSheet(other.slug)
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(GO, { visible: true })
     await page.click(GO)
-    await page.evaluate(() => history.back())
     await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 10_000 }, SHEET)
-    await page.waitForFunction((slug) => !location.pathname.startsWith(`/project/${slug}`), { timeout: 10_000 }, other.slug)
+    for (let i = 0; i < 50 && ((await api.query("projectsList")) as Project[]).some((p) => p.id === other.id); i++) await new Promise((r) => setTimeout(r, 200))
     assert.equal(((await api.query("projectsList")) as Project[]).some((p) => p.id === other.id), false, "the server forgot it")
+    await page.waitForFunction((slug) => !document.querySelector(`[data-mobile-project-row="${slug}"]`), { timeout: 5_000 }, other.slug)
+    await page.goBack()
+    await page.waitForSelector("[data-mobile-projects-page]", { timeout: 10_000 })
     await page.waitForSelector("[data-toast]", { visible: true, timeout: 5_000 })
     await shot("4-removed")
 

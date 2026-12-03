@@ -6,7 +6,7 @@ import test from "node:test"
 // up and writes the new order on the lift. Until 2026-12-02 the same finger scrolled the page under the
 // sheet's scrim instead, and a phone had no way to reorder projects at all. Nothing scrolls the page while
 // a row is held: not that finger, not a second one, and not the finger resting by the screen's bottom edge.
-// The rows are the Projects page's, which the board header's ‹ opens.
+// The rows are the Projects page's, which the board header's title opens.
 //
 // Real server, a dozen projects so the page can scroll (the test scrolls it part-way, so a page that moved
 // with the finger would show):

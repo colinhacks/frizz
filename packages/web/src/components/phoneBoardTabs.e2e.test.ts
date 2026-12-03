@@ -2,14 +2,14 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // THE PHONE BOARD'S CHROME (MobileBoard, colinhacks/frizz#175): a bar of four lists, Queue · Running ·
-// Snoozed · Done, a floating +, and the header's ‹ to the Projects page. Pinned threads are a shelf at the head
+// Snoozed · Done, a floating +, and the header's title to the Projects page. Pinned threads are a shelf at the head
 // of the Queue. Real server, real board, real history.
 //
 //   · Each tab shows its own list, and only that list's rows. Queue's badge counts the Queue and the pinned
 //     asks, Running's its rows, and Snoozed and Done carry none.
 //   · A cold `/status/archived` (the Done list's own page until 2026-12-02) opens the Done tab, and the address
 //     goes back to the board's.
-//   · The ‹ opens the Projects page with this board checked, wearing the other projects' asks; the checked row
+//   · The title opens the Projects page with this board checked, wearing the other projects' asks; the checked row
 //     goes Back to the board, on the tab it left.
 //   · The Pinned shelf folds, wears its asks while folded, and stays folded across a reload.
 //   · Settings › Queue › Show › Needs you leaves only the asks in the Queue, and the Queue badge still counts
@@ -28,7 +28,7 @@ const url = process.env.FRIZZ_PHONE_BOARD_TABS_E2E_URL?.replace(/\/$/, "")
 
 const TABS = ["queue", "running", "snoozed", "done"] as const
 
-test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", { skip: !url, timeout: 180_000 }, async () => {
+test("the phone board's four tabs, its title, its Pinned shelf, Show and its +", { skip: !url, timeout: 180_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   try {
@@ -105,7 +105,7 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
       .catch(() => assert.fail(`the address stayed ${page.url()}`))
     assert.equal((await rows()).length, counts.done, "the whole Done list")
 
-    // THE ‹ opens the Projects page, this board checked, wearing every other project's asks.
+    // THE TITLE opens the Projects page, this board checked, wearing every other project's asks.
     const chevronAsks = await badgeDigits('[data-mobile-projects] [data-mobile-tab-badge="ask"]')
     await page.tap("[data-mobile-projects]")
     await page.waitForSelector("[data-mobile-projects-page]")
@@ -115,7 +115,7 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
     const elsewhere = await page.$$eval(`[data-mobile-project-row]:not([data-mobile-project-row="${slug}"]) [data-mobile-project-counts]`, (all) =>
       all.reduce((sum, b) => sum + Number(b.querySelector("[aria-hidden]")?.textContent ?? 0), 0))
     assert.ok(elsewhere > 0, "another project has asks; seed one")
-    assert.equal(chevronAsks, elsewhere, "the ‹'s badge is the other projects' asks")
+    assert.equal(chevronAsks, elsewhere, "the title's badge is the other projects' asks")
     // A reload of the page stays on it.
     await page.reload({ waitUntil: "networkidle2" })
     await page.waitForSelector(`[data-mobile-projects-page] [data-mobile-project-row="${slug}"] [data-mobile-project-current]`)

@@ -207,7 +207,7 @@ function GridRoute() {
   // `/` is the home the operator KEEPS: while that is the Console, the grid forwards to it. The houses link
   // to the grid's own address (lib/homeView.ts PROJECTS_HREF), which never forwards, so the grid is always
   // one click away. A phone forwards by its own rule instead (PhoneHome): it opens on the board it last
-  // showed, whose ‹ comes back here with state saying so (lib/phoneScope.ts projectsPageState), which
+  // showed, whose title comes back here with state saying so (lib/phoneScope.ts projectsPageState), which
   // never forwards.
   //
   // Only a BARE `/` forwards. Anything after it is for the grid to read — PROJECTS_HREF's marker, the

@@ -389,7 +389,7 @@ function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
 /**
  * THE PHONE'S PROJECTS PAGE — a plain list, one row per project (phone design 2026-09-30, § 6).
  *
- * A phone reaches it from a board's ‹ (MobileBoard), when a bare `/` has no board to forward to
+ * A phone reaches it from a board's title (MobileBoard), when a bare `/` has no board to forward to
  * (lib/phoneScope.ts), or through an address that says it was asked for: PROJECTS_HREF, the launcher's
  * `?add=`, the server's `?unknown=`. Opened from a board, that board's row wears a check, and picking it goes
  * Back to the board as it was left rather than opening it again on a new entry.

@@ -5,7 +5,7 @@ import test from "node:test"
 // only for a focus made inside the tap, and the rename used to open the desktop's dialog after the sheet's
 // history pop, so its field took the focus with no keyboard. So the one thing this pins is WHEN the field
 // is focused: by the time the tap's click handler returns, with its text selected. Then the rename itself
-// goes through, and the page follows the new slug.
+// goes through, and the Projects page lists the new name.
 //
 // Real server, two projects:
 //   git init app && git init other
@@ -33,11 +33,17 @@ test("a phone renames a project in its sheet, its field focused inside the tap",
     const PAGE = `${SHEET} [data-mobile-project-rename-page]`
     const FIELD = `${PAGE} input[aria-label="Project name"]`
 
-    // From its own board: the title's sheet, then Rename.
+    // From its own board: the title opens the Projects page, a long-press on the row its sheet, then Rename.
     await page.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
     await page.click('[data-mobile-tab="queue"]')
-    await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "other", { timeout: 10_000 })
+    await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] .truncate")?.textContent === "other", { timeout: 10_000 })
     await page.click("[data-mobile-board-title]")
+    const row = `[data-mobile-project-row="${other.slug}"]`
+    await page.waitForSelector(row, { visible: true })
+    const box = (await (await page.$(row))!.boundingBox())!
+    await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
+    await new Promise((r) => setTimeout(r, 700))
+    await page.touchscreen.touchEnd()
     await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
 
     // THE TAP: the field holds the focus, its text selected, the moment the click handler has returned.
@@ -58,11 +64,12 @@ test("a phone renames a project in its sheet, its field focused inside the tap",
     await page.$eval(`${SHEET} [data-mobile-project-rename]`, (row) => (row as HTMLElement).click())
     assert.equal(await page.$eval(FIELD, (f) => (f as HTMLInputElement).value), "other")
 
-    // The act renames it: the sheet closes and the page follows the new slug.
+    // The act renames it: the sheet closes and the list names it anew.
     await page.keyboard.type("renamed")
     await page.click(`${SHEET} [data-mobile-project-rename-go]`)
     await page.waitForFunction((sel) => !document.querySelector(sel), { timeout: 10_000 }, SHEET)
-    await page.waitForFunction(() => location.pathname.startsWith("/project/renamed"), { timeout: 10_000 })
+    await page.waitForSelector('[data-mobile-project-row="renamed"]', { timeout: 10_000 })
+    assert.equal(new URL(page.url()).pathname, "/")
     const after = ((await api.query("projectsList")) as Project[]).find((p) => p.id === other.id)
     assert.deepEqual({ name: after?.name, slug: after?.slug }, { name: "renamed", slug: "renamed" })
 
