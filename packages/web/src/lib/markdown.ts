@@ -281,8 +281,14 @@ export const MARKDOWN_OPTIONS = {
       }),
     // Every fence goes through the one builder (codeBlock.ts): marked lines, a rendered diff, a long
     // block's clamp and a lone title are all read off the info string there.
-    code: (token: Tokens.Code) =>
-      renderCodeBlock([{ info: token.lang ?? "", text: token.text, closed: isClosedFence(token) }]),
+    // A CLOSED block with nothing in it draws nothing: an empty frame with a copy button that copies
+    // nothing says only that a fence went wrong (a question fence closed by its own example block drew
+    // one, 2026-12-03). One still being written keeps its frame, so a block does not pop in mid-stream.
+    code: (token: Tokens.Code) => {
+      const closed = isClosedFence(token)
+      if (closed && token.text.trim() === "") return ""
+      return renderCodeBlock([{ info: token.lang ?? "", text: token.text, closed }])
+    },
     // A quote files its Markdown for the copy button the sanitizer mints (quoteCopy.ts). Outside
     // mdToHtml it steps aside and marked draws the plain quote.
     blockquote: renderBlockquote,

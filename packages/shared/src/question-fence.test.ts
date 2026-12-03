@@ -365,6 +365,31 @@ test("what stays CommonMark: a bare inner fence closes the question, and a detai
   assert.equal(taught.asks[0]?.spec.options?.[0].description, "```diff\n-a\n```")
 })
 
+test("a bare inner block the question closes right after is part of the question, not its closer", () => {
+  // The rateful thread's reply, verbatim in shape (2026-12-03): three backticks outside, a bare example
+  // block at the end of the context, and the question's own closer on the next line. Read to the letter it
+  // was a question with no example, the example as prose, and an empty code block.
+  const example = "First and last name: …\nPhone (with country code): …\nContact email: …"
+  const text = `Lead.\n\n\`\`\`question\nid: beta-review-contact\nkind: text\nquestion: What contact details should the review use?\n---\nApple requires these once.\n\nReply in any shape, for example:\n\n\`\`\`\n${example}\n\`\`\`\n\`\`\`\n\nEvery nightly build after that one reaches only internal testers.\n\n\`\`\`question\nid: nightly-external\nkind: choice\nquestion: Should every nightly go to Testers?\noptions:\n  - Keep it manual\n  - Send every nightly\n\`\`\``
+  const out = questionFencesIn(text)
+  assert.deepEqual(out.faults, [])
+  assert.deepEqual(out.asks.map((a) => a.id), ["beta-review-contact", "nightly-external"])
+  assert.equal(out.asks[0].spec.context, `Apple requires these once.\n\nReply in any shape, for example:\n\n\`\`\`\n${example}\n\`\`\``)
+  // Nothing of the first question is left in the prose around the two cards.
+  const blocks = questionFenceBlocks(text)
+  assert.equal(text.slice(0, blocks[0].start) + text.slice(blocks[0].end, blocks[1].start) + text.slice(blocks[1].end), "Lead.\n\n\nEvery nightly build after that one reaches only internal testers.\n\n")
+  // Two bare blocks, blank lines before the closer, and a longer inner run: the same reading.
+  const two = questionFencesIn("```question\nid: x\nkind: text\nquestion: Q?\n---\nUp:\n```\nUP\n```\nDown:\n````\nDOWN\n````\n\n```")
+  assert.equal(two.asks[0]?.spec.context, "Up:\n```\nUP\n```\nDown:\n````\nDOWN\n````")
+  // Controls: with text between the inner block and the next fence line there is no empty block to
+  // read away, so the first bare line still closes the question (the CommonMark case above) — and so it
+  // does when an info-string fence follows, which a plain example block would not be.
+  for (const tail of ["```\nls\n```\nand tell me.\n```", "```\nls\n```\n```done\nok\n```"]) {
+    const [b] = questionFenceBlocks(`\`\`\`question\nid: x\nkind: text\nquestion: Q?\n---\nRun this:\n${tail}`)
+    assert.equal(b.read.form === "ask" && b.read.spec.context, "Run this:", tail)
+  }
+})
+
 test("a fence whose only closing line closes a code block inside it is refused, with the fix spelled out", () => {
   const FIX = /the `question` lines take four backticks \(````question to open, ```` to close\); the code block inside keeps three$/
   // The inner block is closed and the question never is: under the nested reading nothing closes the
