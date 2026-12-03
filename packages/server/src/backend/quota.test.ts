@@ -1173,6 +1173,11 @@ test("claude quota: a session's reports name the profile's account only when no 
     assert.equal(await sessionAccount(configDir, {}, "b@example.com"), "b@example.com", "signed in through .claude.json alone")
     assert.equal(await sessionAccount(configDir, { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-a" }, "b@example.com"), undefined, "a worker handed a's token in its environment")
     assert.equal(await sessionAccount(configDir, { ANTHROPIC_BASE_URL: "http://127.0.0.1:8787", ANTHROPIC_AUTH_TOKEN: "placeholder" }, "b@example.com"), undefined, "a worker behind a proxy")
+    assert.equal(await sessionAccount(configDir, { ANTHROPIC_BASE_URL: "http://127.0.0.1:8787" }, "b@example.com"), undefined, "a gateway alone, carrying the stored login to whichever account it answers for")
+    assert.equal(await sessionAccount(configDir, { CLAUDE_CODE_USE_BEDROCK: "1" }, "b@example.com"), undefined, "another provider")
+  })
+  await withSettings({ ANTHROPIC_BASE_URL: "https://gateway.example" }, async (configDir) => {
+    assert.equal(await sessionAccount(configDir, {}, "b@example.com"), undefined, "a gateway in Claude Code's settings")
   })
   await withSettings({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-a" }, async (configDir) => {
     assert.equal(await sessionAccount(configDir, {}, "b@example.com"), undefined, "a token in Claude Code's settings")

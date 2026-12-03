@@ -328,15 +328,29 @@ async function readSettingsEnv(configDir: string): Promise<Record<string, string
   }
 }
 
+// What can send a session's requests somewhere other than the sign-in `.claude.json` names: a credential
+// Claude Code prefers to that sign-in, an address other than Anthropic's (a gateway can answer for any
+// upstream account, even one carrying the stored login), or another provider altogether.
+const SESSION_OVERRIDE_VARS = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", ...CLOUD_PROVIDER_VARS] as const
+
 /** The account a Claude Code session started with this environment reports its usage for: the sign-in
- *  `.claude.json` names (`profileAccount`), unless a configured route outranks it. Claude Code prefers an
- *  environment or settings credential to that sign-in, and nothing local says whose that credential is. */
+ *  `.claude.json` names (`profileAccount`), and only while nothing in its environment or its settings
+ *  could route it elsewhere. Nothing local says whose an overriding credential or gateway is, so then
+ *  its reports name no account. Deliberately broader than resolveConfiguredRoute, which asks only
+ *  whether Frizz can send its OWN usage request that way. */
 export async function sessionAccount(configDir: string, env: NodeJS.ProcessEnv, profileAccount: string | undefined): Promise<string | undefined> {
+  let settings: { env?: unknown; apiKeyHelper?: unknown }
   try {
-    return (await resolveConfiguredRoute(configDir, env)) ? undefined : profileAccount
-  } catch {
-    return undefined
+    settings = JSON.parse(await readFile(join(configDir, "settings.json"), "utf8")) as typeof settings
+  } catch (error) {
+    // No settings file is the ordinary case; one that cannot be read might hold an override.
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return undefined
+    settings = {}
   }
+  if (typeof settings?.apiKeyHelper === "string" && settings.apiKeyHelper.trim()) return undefined
+  const fromSettings = settings?.env && typeof settings.env === "object" ? (settings.env as Record<string, unknown>) : {}
+  const set = (name: string) => [fromSettings[name], env[name]].some((v) => typeof v === "string" && v.trim() !== "")
+  return SESSION_OVERRIDE_VARS.some(set) ? undefined : profileAccount
 }
 
 export async function resolveConfiguredRoute(configDir: string, env: NodeJS.ProcessEnv = process.env): Promise<ConfiguredRoute | undefined> {
