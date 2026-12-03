@@ -255,6 +255,7 @@ import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } fro
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
 import { findBoardThreads, listBoardThreads } from "./thread-listing.ts"
 import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSearchRefusal, listItems, hydrateIssue, hydratePr, renderGithubPrompt, effectiveTemplate, DEFAULT_GITHUB_PROMPT } from "./github.ts"
+import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
 import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
@@ -300,6 +301,20 @@ import { projectStateDir } from "./frizz-paths.ts"
 import { leaveRelocationLink, stampRelocation } from "./project-relocation.ts"
 
 const SlugInput = z.object({ slug: ThreadSlug }).strict()
+
+/** A watch on something Frizz's own GitHub sign-in cannot read. When a missing GitHub App install explains
+ *  it, the refusal hands the worker that step for the human instead of the generic checklist, which left
+ *  a worker on 2026-12-03 polling a private repo's checks from a shell. */
+function unreadableWatchRefusal(target: string, noun: string, probe: { reason: string; appInstall?: string }): RpcRefusal {
+  const head = `\`${target}\` cannot be watched as ${noun} — Frizz could not read it: ${probe.reason}. `
+  if (probe.appInstall) return new RpcRefusal(head + probe.appInstall)
+  return new RpcRefusal(
+    head +
+    "Frizz polls with its OWN read-only GitHub sign-in (Settings → GitHub), not yours or the `gh` CLI's, so a private " +
+    "repo is readable only where that sign-in can see it. Check that, and that it exists, then register again. " +
+    "If GitHub itself was briefly down, registering again in a minute is enough.",
+  )
+}
 
 // GitHub is a delayed confirmation flow, so validate its captured tuple again at the final server
 // boundary. This intentionally rejects stale model/effort pairs; neither is normalized, clamped, or
@@ -2388,14 +2403,7 @@ export function createRouter(ctx: AppContext) {
       throw new RpcRefusal(`this thread already watches ${armed.length} pull requests, issues and runs (the limit is ${PR_WATCH_MAX_ARMED}) — drop one first`)
     }
     const probe = await ctx.probeRun(ref, input.workflow)
-    if (!probe.ok) {
-      throw new RpcRefusal(
-        `\`${input.target}\` cannot be watched as a workflow run — Frizz could not read it: ${probe.reason}. ` +
-        "Frizz polls with its OWN read-only GitHub sign-in (Settings → GitHub), not yours or the `gh` CLI's, so a private " +
-        "repo is readable only where that sign-in can see it. Check that, and that the run exists, then register again. " +
-        "If GitHub itself was briefly down, registering again in a minute is enough.",
-      )
-    }
+    if (!probe.ok) throw unreadableWatchRefusal(input.target, "a workflow run", probe)
     const run = probe.run
     const late = run ? findExisting(run.id, probe.sha, probe.workflow) : probe.sha ? findExisting(undefined, probe.sha, probe.workflow) : undefined
     if (late) return answer(late, true)
@@ -4954,14 +4962,7 @@ export function createRouter(ctx: AppContext) {
         // the worker rests believing it is covered (a user's board, 2026-08-25: 12h+). Checked after the
         // idempotent short-circuit above, so a re-registration during a GitHub blip still answers.
         const probe = kind === "issue" ? await ctx.probeIssue(ref) : await ctx.probePr(ref)
-        if (!probe.ok) {
-          throw new RpcRefusal(
-            `\`${target}\` cannot be watched as ${kind === "issue" ? "an issue" : "a pull request"} — Frizz could not read it: ${probe.reason}. ` +
-            "Frizz polls with its OWN read-only GitHub sign-in (Settings → GitHub), not yours or the `gh` CLI's, so a private " +
-            "repo is readable only where that sign-in can see it. Check that, and that the repo exists, then register again. " +
-            "If GitHub itself was briefly down, registering again in a minute is enough.",
-          )
-        }
+        if (!probe.ok) throw unreadableWatchRefusal(target, kind === "issue" ? "an issue" : "a pull request", probe)
         const now = Date.now()
         // The id prefix names the kind, so a `drop` id in a transcript reads as what it dropped.
         const id = `${kind === "issue" ? "isw" : "prw"}_${randomUUID().replace(/-/g, "").slice(0, 12)}`
@@ -6680,11 +6681,15 @@ export function createRouter(ctx: AppContext) {
         } catch (error) {
           // Search refuses a moved repo's old name. When the remote still names the old place, the
           // remote check in resolveRepo saw nothing, so ask gh again, which follows the move, and search
-          // once more under the name it gives. The same name back means the refusal was something else.
+          // once more under the name it gives. The same name back means the refusal was something else:
+          // most often a private repo Frizz's GitHub App is not installed on, which the picker names
+          // with the page that fixes it rather than a `gh` command line.
           if (!isSearchRefusal(error)) throw error
           const moved = await resolveRepo({ fresh: true })
-          if (!moved || moved === repo) throw error
-          return await listItems(moved, input.kind, input.sort, input.page, input.perPage)
+          if (moved && moved !== repo) return await listItems(moved, input.kind, input.sort, input.page, input.perPage)
+          const appInstall = await githubAppInstallGapFor(repo.split("/")[0] ?? repo)
+          if (!appInstall) throw error
+          return { items: [], total: 0, page: 1, pageCount: 1, appInstall }
         }
       },
     }),
