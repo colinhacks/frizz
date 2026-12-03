@@ -274,6 +274,18 @@ export function Composer({
   // be stale (the user typed, or another intake landed); it re-derives from this ref instead.
   const valueRef = useRef(value)
   valueRef.current = value
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  // The picture viewer's Remove (previewAttachment): it runs after the render that opened the viewer, so
+  // it reads the draft as it is now and drops just that path.
+  const removeAttachment = (path: string) => {
+    const latest = splitComposerValue(valueRef.current)
+    const paths = latest.attachments.map((a) => a.path)
+    const at = paths.indexOf(path)
+    if (at < 0) return
+    paths.splice(at, 1)
+    onChangeRef.current(joinComposerValue(latest.prose, paths))
+  }
   // Synchronous in-box edits funnel through here: the textarea edits prose (paths unchanged); chip
   // removal edits the path list (prose unchanged). Either way the parent gets the rejoined value.
   const setProse = (nextProse: string) => onChange(joinComposerValue(nextProse, attachmentPaths))
@@ -902,7 +914,7 @@ export function Composer({
             attachment={a}
             disabled={busy}
             large={page}
-            onOpen={() => previewAttachment(attachments, i)}
+            onOpen={() => previewAttachment(attachments, i, removeAttachment)}
             onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
           />
         ))}
@@ -1150,7 +1162,7 @@ export function Composer({
               key={`${a.path}-${i}`}
               attachment={a}
               disabled={busy}
-              onOpen={() => previewAttachment(attachments, i)}
+              onOpen={() => previewAttachment(attachments, i, removeAttachment)}
               onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
             />
           ))}
@@ -1358,14 +1370,15 @@ function AttachmentChip({
 }
 
 // Opens one attachment of a draft. A picture opens in the lightbox viewer with the draft's other pictures
-// beside it, so a draft of three screenshots pages through all three; anything else opens the way a path
-// in a message does (lib/local-file-links.ts).
-function previewAttachment(attachments: readonly { path: string; kind: "image" | "file" }[], index: number) {
+// beside it, so a draft of three screenshots pages through all three, and the viewer's one action is to
+// remove the picture on screen from the draft; anything else opens the way a path in a message does
+// (lib/local-file-links.ts).
+function previewAttachment(attachments: readonly { path: string; kind: "image" | "file" }[], index: number, remove: (path: string) => void) {
   const picked = attachments[index]
   if (!picked) return
   if (picked.kind !== "image") return openLocalPath(picked.path)
   const pictures = attachments.filter((a) => a.kind === "image")
-  openLightbox(pictures.map((a) => lightboxImageFor(a.path, null)), pictures.indexOf(picked))
+  openLightbox(pictures.map((a) => lightboxImageFor(a.path, null)), pictures.indexOf(picked), remove)
 }
 
 // The phone page's anchor for the `/` menu: a strip over the line the token sits on. The mirror is the

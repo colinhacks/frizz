@@ -130,8 +130,10 @@ export const store = proxy({
   // The open image LIGHTBOX — one ```lightbox gallery's pictures and which of them is on screen. Here
   // rather than in the gallery's own state because the gallery is a transcript row: the virtualizer
   // unmounts it once it scrolls out of the window, and a worker still writing below a gallery the
-  // human is looking through scrolls it there. Rendered by <LightboxHost>; null when closed.
-  lightbox: null as { images: LightboxImage[]; index: number } | null,
+  // human is looking through scrolls it there. Rendered by <LightboxHost>; null when closed. `remove` is
+  // set when the pictures are a DRAFT's attachments (Composer.tsx previewAttachment): the human's own
+  // files, so the viewer offers to take one out of the message rather than to download or open it.
+  lightbox: null as { images: LightboxImage[]; index: number; remove?: (path: string) => void } | null,
   // The /full page's SPLIT file viewer. True only while StandaloneThreadPage is mounted; while it is,
   // a `.md` click renders BESIDE the thread (the thread column slides left) instead of as an overlay
   // drawer — the whole point of /full is seeing the transcript, and a sheet over it defeated that.
@@ -188,9 +190,20 @@ export function toastShowing(): boolean {
   return store.toast !== null && Date.now() < toastUntil
 }
 
-export function openLightbox(images: LightboxImage[], index: number): void {
+export function openLightbox(images: LightboxImage[], index: number, remove?: (path: string) => void): void {
   if (images.length === 0) return
-  store.lightbox = { images, index: Math.min(Math.max(index, 0), images.length - 1) }
+  store.lightbox = { images, index: Math.min(Math.max(index, 0), images.length - 1), ...(remove ? { remove } : {}) }
+}
+
+// Takes the picture on screen out of the draft it is attached to, and out of the viewer: the next one
+// moves into its place, and the viewer closes with the last.
+export function removeLightboxImage(): void {
+  const box = store.lightbox
+  if (!box?.remove) return
+  const [gone] = box.images.splice(box.index, 1)
+  box.remove(gone.path)
+  if (box.images.length === 0) store.lightbox = null
+  else box.index = Math.min(box.index, box.images.length - 1)
 }
 
 export function closeLightbox(): void {
