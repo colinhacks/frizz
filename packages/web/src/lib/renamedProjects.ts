@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react"
 import { PROJECT_PREFIX, projectSlug } from "./base-path.ts"
 
 // A PROJECT RENAMED IN THIS TAB KEEPS ITS OLD ADDRESS WORKING, FOR THIS TAB'S HISTORY (2026-12-03). A rename
@@ -16,7 +17,9 @@ import { PROJECT_PREFIX, projectSlug } from "./base-path.ts"
 // tab does not, so a reload of the Projects page still finds the board under it. A slug the registry names
 // again (renamed back, or a new project took it) is that project's, and the list's every read forgets it here
 // (lib/projectsQueries.ts). Any Projects page in the history reads the board it came from through this too
-// (lib/phoneScope.ts projectsPageFrom), so an older one checks the renamed row.
+// (lib/phoneScope.ts projectsPageFrom), so an older one checks the renamed row. A page that reads it while it
+// renders subscribes (useRenamedProjects): the phone's sheet notes the rename once it has closed, after the
+// list has already drawn the new name, and the list's refetch that follows changes nothing it would redraw for.
 
 const STORAGE_KEY = "frizz:renamedProjects"
 const renamed = new Map<string, string>(readKept())
@@ -29,6 +32,15 @@ function readKept(): [string, string][] {
   } catch {
     return []
   }
+}
+
+const listeners = new Set<() => void>()
+let version = 0
+
+function changed(): void {
+  version += 1
+  keep()
+  for (const listener of listeners) listener()
 }
 
 function keep(): void {
@@ -47,12 +59,22 @@ export function noteProjectRenamed(from: string, to: string): void {
   renamed.delete(to)
   for (const [old, current] of renamed) if (current === from) renamed.set(old, to)
   renamed.set(from, to)
-  keep()
+  changed()
 }
 
 /** The slug a project this tab renamed from `slug` has now, or null. */
 export function renamedSlug(slug: string): string | null {
   return renamed.get(slug) ?? null
+}
+
+/** Re-render whenever this tab's renames change, for a component that reads them while it renders. */
+export function useRenamedProjects(): void {
+  useSyncExternalStore(subscribe, () => version)
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
 }
 
 /** `pathname` with its `/project/<from>` prefix moved to `/project/<to>`. */
@@ -63,9 +85,9 @@ export function renamedPath(pathname: string, from: string, to: string): string 
 
 /** Forget every rename whose old slug names a live project again. */
 export function forgetLiveSlugs(live: readonly string[]): void {
-  let changed = false
-  for (const slug of live) changed = renamed.delete(slug) || changed
-  if (changed) keep()
+  let forgot = false
+  for (const slug of live) forgot = renamed.delete(slug) || forgot
+  if (forgot) changed()
 }
 
 if (typeof window !== "undefined") {
@@ -81,5 +103,5 @@ if (typeof window !== "undefined") {
 /** For tests: forget every rename. */
 export function resetRenamedProjects(): void {
   renamed.clear()
-  keep()
+  changed()
 }

@@ -39,6 +39,7 @@ import { PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
 import { FOLDER_PROJECTS, homeDirOf, MobileProjectRows, shortPath } from "./MobileProjectRows.tsx"
 import { HEADER_ROW_PX } from "../lib/phoneHeader.ts"
 import { projectsPageFrom } from "../lib/phoneScope.ts"
+import { useRenamedProjects } from "../lib/renamedProjects.ts"
 
 /**
  * The mark, at the size where it is legible AS a mark.
@@ -406,6 +407,8 @@ function MobileProjectList({ projects, home }: { projects: readonly ProjectCard[
   const counts = useProjectCounts()
   const readAndAnswerHost = useReadAndAnswerHost()
   const navigate = useNavigate()
+  // Through this tab's renames, so renaming the board it was opened from moves the check (lib/renamedProjects.ts).
+  useRenamedProjects()
   const from = projectsPageFrom(useLocation().state)
   return (
     // No viewport height: a phone page is as tall as its rows (MobileBoard EmptyStage says why).
