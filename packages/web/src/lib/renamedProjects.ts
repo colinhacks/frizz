@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { PROJECT_PREFIX, projectSlug } from "./base-path.ts"
+import { createListeners } from "./listeners.ts"
 
 // A PROJECT RENAMED IN THIS TAB KEEPS ITS OLD ADDRESS WORKING, FOR THIS TAB'S HISTORY (2026-12-03). A rename
 // moves the project's slug, and every history entry under the page still names the old one: on a phone, the
@@ -34,13 +35,13 @@ function readKept(): [string, string][] {
   }
 }
 
-const listeners = new Set<() => void>()
+const listeners = createListeners()
 let version = 0
 
 function changed(): void {
   version += 1
   keep()
-  for (const listener of listeners) listener()
+  listeners.notify()
 }
 
 function keep(): void {
@@ -69,12 +70,7 @@ export function renamedSlug(slug: string): string | null {
 
 /** Re-render whenever this tab's renames change, for a component that reads them while it renders. */
 export function useRenamedProjects(): void {
-  useSyncExternalStore(subscribe, () => version)
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+  useSyncExternalStore(listeners.subscribe, () => version)
 }
 
 /** `pathname` with its `/project/<from>` prefix moved to `/project/<to>`. */
