@@ -34,9 +34,11 @@ test("each layer covers what it is declared to cover", () => {
   }
 })
 
+/** The LAYER key a `Z_` class is named for: `Z_DIALOG_OVER_DIALOG` → `dialogOverDialog`. */
+const camel = (name: string) => name.slice(2).toLowerCase().replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+
 test("each layer's class string names its number", () => {
   const classes = Object.entries(layers).filter(([name]) => name.startsWith("Z_")) as [string, string][]
-  const camel = (name: string) => name.slice(2).toLowerCase().replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
   assert.ok(classes.length > 0)
   for (const [name, cls] of classes) {
     const key = camel(name) as keyof typeof LAYER
@@ -161,7 +163,8 @@ test("every Radix content surface is portaled", () => {
 // Content, or ui/ModalSurface for one the app draws itself. Every thread drawer is a Radix dialog (a modal
 // one on the phone), and a surface outside that stack loses to it whatever its z: Escape closed the drawer
 // under ⌘K and Settings, and on the phone ⌘K over a drawer took no tap and no keystroke (2026-11-01).
-const FULL_SCREEN_LAYERS = ["Z_MODAL", "Z_PALETTE", "Z_DIALOG", "Z_DIALOG_OVER_DIALOG"]
+// The restart scrim is one while it blocks; once stalled it is a notice (ui/TopLayer), in the same file.
+const FULL_SCREEN_LAYERS = ["Z_MODAL", "Z_PALETTE", "Z_DIALOG", "Z_DIALOG_OVER_DIALOG", "Z_RESTART"]
 
 test("every full-screen layer is in Radix's layer stack", () => {
   const found: string[] = []
@@ -206,7 +209,7 @@ function openingTag(text: string, start: number): string {
 const BODY_PORTALS_ALLOWED: Record<string, string> = {
   "components/ui/AnchoredLayer.tsx": "the anchored-panel primitive itself (rule 2)",
   "components/Tooltip.tsx": "the tooltip's hand-placed fallback: read-only text, nothing to tap or focus",
-  "components/ui/TopLayer.tsx": "the primitive for the toast and the restart scrim, which must clear a page root the phone's Settings sheet transforms",
+  "components/ui/TopLayer.tsx": "the notice primitive (rule 4's exception): a toast blocks nothing and takes no focus, so it stays out of Radix's stack",
 }
 
 test("only the layer primitives portal to <body> by hand", () => {
@@ -216,16 +219,34 @@ test("only the layer primitives portal to <body> by hand", () => {
   assert.deepEqual(found, [])
 })
 
-// The two layers above every modal that are not Radix layers, the toast and the restart scrim, are drawn
-// outside the page. Left in `#root`, they rank under anything portaled to <body> once `#root` is a stacking
-// context, and the phone's Settings sheet makes it one by scaling it: an update started from the sheet
-// showed "Updating…" while its restart card, with the download's progress, sat under the sheet (2026-12-03).
-test("the toast and the restart scrim render through ui/TopLayer", () => {
+// Rule 2 for layers: every layer above the page's own chrome is drawn OUTSIDE the page. `#root` is a
+// stacking context too while the phone's Settings sheet pins and scales it, and whatever is drawn inside it
+// then ranks under everything portaled to <body>, whatever its z: the update's restart card and a toast sat
+// under that sheet, and a tap on the toast's button landed on the setting beneath (2026-12-03). The list is
+// LAYER itself, so a layer added there is held to this with no edit here, and so is an alias a module
+// exports for one (lib/overlaySurface's `OVERLAY_Z_CLASS = Z_POPOVER`). A file that names one draws through
+// a portal, or only hands it on as a prop to a component that does (`menuZClass={…}`).
+const OUT_OF_THE_PAGE = /<\w+\.Portal\b|<ModalSurface\b|<AnchoredLayer\b|<TopLayer\b/
+
+test("every layer above the page's chrome is drawn outside the page", () => {
+  const above = new Set(Object.keys(layers).filter((name) => name.startsWith("Z_") && LAYER[camel(name) as keyof typeof LAYER] > LAYER.chrome))
+  assert.ok(above.has("Z_TOAST") && above.has("Z_RESTART") && !above.has("Z_CHROME"))
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const text of sources.values()) {
+      for (const [, name, value] of text.matchAll(/export const (\w+)\s*=\s*([^\n]+)/g)) {
+        if (above.has(name!) || ![...above].some((layer) => new RegExp(`\\b${layer}\\b`).test(value!))) continue
+        above.add(name!)
+        grew = true
+      }
+    }
+  }
   const found: string[] = []
   for (const [file, text] of sources) {
-    const layer = ["Z_TOAST", "Z_RESTART"].find((name) => new RegExp(`\\$\\{${name}\\}`).test(text))
-    if (!layer) continue
-    if (!/<TopLayer>/.test(text)) found.push(`${file} takes ${layer} inside the page: wrap it in ui/TopLayer`)
+    if (!file.endsWith(".tsx") || BODY_PORTALS_ALLOWED[file] || OUT_OF_THE_PAGE.test(text)) continue
+    const code = text.replace(/^import\b[\s\S]*?\bfrom\s*["'][^"']+["']/gm, "").replace(/\w+=\{\w+\}/g, "")
+    const named = [...above].filter((layer) => new RegExp(`\\b${layer}\\b`).test(code))
+    if (named.length) found.push(`${file} draws ${named.join(", ")} inside the page: portal it (ui/ModalSurface, ui/TopLayer, ui/AnchoredLayer, or Radix's Portal)`)
   }
   assert.deepEqual(found, [])
 })

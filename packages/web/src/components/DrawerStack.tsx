@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react"
 import { useSnapshot } from "valtio"
-import { closeFilePanel, closeGithubPicker, store, threadBySlug } from "../store.ts"
+import { closeFilePanel, overlayOverDrawersCloser, store, threadBySlug } from "../store.ts"
 import { useBoard } from "../hooks.ts"
 import { displayTitle } from "../groups.ts"
-import { closeDrawerAnimated, closeSettingsAnimated } from "../lib/overlays.ts"
+import { closeDrawerAnimated } from "../lib/overlays.ts"
 import { dismissOpenSelect } from "../lib/selectOverlay.ts"
 import { ThreadSheet } from "./ThreadSheet.tsx"
 import { BackgroundShellSheet, ChangelogDrawer, MarkdownDrawer, MonitorSheet, SubAgentSheet, ThreadDrawer, TimerSheet } from "./lazySurfaces.tsx"
@@ -54,12 +54,10 @@ export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } 
       // reaching here otherwise means the page is at rest. Settings + the
       // open-thread sheet route through their OWN animated close (fall back to the store write if
       // nothing registered) so Esc slides them out instead of unmounting instantly.
-      // The picker before New thread: it opens from New thread's GitHub mark (the phone's "Issue or PR"
-      // chip) and is then the layer on top of it.
-      if (store.showPalette) store.showPalette = false
-      else if (store.showGithubPicker) closeGithubPicker()
-      else if (store.showNewThread) store.showNewThread = false
-      else if (store.showSettings) { if (!closeSettingsAnimated()) store.showSettings = false }
+      // The app's overlays over the drawers first, in their order (store.ts overlayOverDrawersCloser,
+      // which a thread drawer asks too before it takes the key).
+      const closeOverlay = overlayOverDrawersCloser()
+      if (closeOverlay) closeOverlay()
       // The drawer STACK unwinds topmost-first, one layer per Esc.
       else if (store.drawers.length > 0) {
         const top = store.drawers[store.drawers.length - 1]

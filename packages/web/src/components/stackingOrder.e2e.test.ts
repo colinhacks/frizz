@@ -11,7 +11,9 @@ import test, { after, before } from "node:test"
 //   · a toast fired from inside the sign-in modal was painted under the modal's scrim;
 //   · the project rail stayed lit and clickable through the Settings scrim;
 //   · the drawer's "Jump to latest" pill painted across the composer's skills menu;
-//   · on the phone board a toast sat on the "New thread" button and its Undo took the tap.
+//   · on the phone board a toast sat on the "New thread" button and its Undo took the tap;
+//   · and, found 2026-12-03, the update's restart card and a toast went under the phone's Settings sheet,
+//     which scales the page, and an Escape in the sheet's first frames closed the drawer beneath it.
 //
 // Point at the BOARD URL of an isolated adhoc-stack seeded with board threads (its snoozed-0 is the
 // drawer), never the live instance:
@@ -149,11 +151,10 @@ async function overlaysOverADrawer(viewport: "desktop" | "phone"): Promise<void>
     await page.keyboard.press("Enter")
     const settings = viewport === "phone" ? "[data-mobile-settings-page]" : "[data-settings-panel]"
     await page.waitForSelector(settings)
-    // Slid fully in: its right edge on the window's. The phone's sheet rises from below instead, so its
-    // right edge is in place from the first frame: there it is in once the sheet has risen. An Escape
-    // pressed in the frames before that could reach the drawer beneath, which kept it.
+    // Slid fully in: its right edge on the window's. The phone's sheet rises from below instead, so this
+    // passes on its first frame, and the Escape below lands while it is still rising: in the frames before
+    // Settings joins Radix's layer stack the drawer took that Escape and Settings stayed up (2026-12-03).
     await page.waitForFunction((sel) => Math.abs(document.querySelector(sel)!.getBoundingClientRect().right - document.documentElement.clientWidth) < 1, {}, settings)
-    if (viewport === "phone") await waitForSettingsSheetRisen(page)
     assert.deepEqual(await page.evaluate(coveredPoints, settings), { covered: 0, by: [] }, "Settings is drawn over the drawer")
     await page.keyboard.press("Escape")
     await page.waitForSelector(settings, { hidden: true, timeout: 5_000 })
@@ -270,11 +271,15 @@ test("on the phone the restart dialog and a toast are drawn over the Settings sh
 
     await page.evaluate(async () => {
       const { showToast } = await import("/src/store.ts" as string)
-      showToast("Settings saved", { sticky: true })
+      showToast("Updated to 0.15.71", { sticky: true, action: { label: "What’s new", run: () => void ((window as { ran?: boolean }).ran = true) } })
     })
     await page.waitForSelector("[data-toast]")
     await settle(400)
     assert.deepEqual(await page.evaluate(coveredPoints, "[data-toast]"), { covered: 0, by: [] }, "the toast is drawn over the sheet")
+    // And its button takes the tap: under the sheet, the tap landed on the setting beneath it.
+    const action = (await (await page.$("[data-toast-action]"))!.boundingBox())!
+    await page.touchscreen.tap(action.x + action.width / 2, action.y + action.height / 2)
+    await page.waitForFunction(() => (window as { ran?: boolean }).ran === true, { timeout: 3_000 })
 
     supervisorSays = { protocol: 1, updateRestart: false, state: "restarting", artifactDigest: "build-a" }
     await page.evaluate(() => window.dispatchEvent(new Event("frizz:supervisor-status-wake")))
@@ -287,6 +292,12 @@ test("on the phone the restart dialog and a toast are drawn over the Settings sh
       return { width: Math.round(r.width), height: Math.round(r.height), vw: innerWidth, vh: innerHeight }
     })
     assert.deepEqual({ width: scrim.width, height: scrim.height }, { width: scrim.vw, height: scrim.vh }, "the scrim covers the window")
+    // It is the top layer, not only the top paint: the focus is on its card, and the sheet beneath is
+    // hidden from a screen reader rather than readable through the block.
+    assert.deepEqual(await page.evaluate(() => ({
+      focus: Boolean(document.querySelector("[data-restart-overlay]")?.contains(document.activeElement)),
+      sheetHidden: Boolean(document.querySelector("[data-settings-sheet]")?.closest('[aria-hidden="true"]')),
+    })), { focus: true, sheetHidden: true })
     assert.deepEqual(errors, [])
   } finally {
     supervisorSays = null

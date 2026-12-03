@@ -7,6 +7,7 @@ import { pressesShortcut } from "../lib/shortcuts.ts"
 import { requestFrizzOpenNow } from "../api/restart.ts"
 import { restartCardView } from "../lib/restartCardView.ts"
 import { BootProgressCard } from "./BootProgress.tsx"
+import { ModalSurface } from "./ui/ModalSurface.tsx"
 import { TopLayer } from "./ui/TopLayer.tsx"
 
 // The copy once the hold has run past its deadline (finding 1, audit 2026-09-11): the old process is
@@ -170,33 +171,38 @@ export function RestartOverlay({
       if (!answer.ok) setOpenNow({ sent: false, error: answer.message })
     })
   }
+  const card = (
+    <BootProgressCard
+      view={view}
+      cardRef={cardRef}
+      ready={ready}
+      detail={detail}
+      onOpenNow={requestOpenNow}
+      openNowSent={openNow.sent}
+      openNowError={openNow.error}
+    />
+  )
+  const scrim = {
+    role: "alertdialog",
+    "aria-modal": "true" as const,
+    "data-restart-overlay": "",
+    // z-[300] beats the shared Radix Dialog (z-[200]) so a dialog already open when a
+    // supervisor-initiated restart begins is covered, not tied. A heavier black wash than the
+    // frosted dialogs (black/55 vs /30) reads as a genuine block; the scrim captures pointer events —
+    // `pointer-events-auto` said outright, because a modal Radix layer underneath (a phone drawer,
+    // Settings, ⌘K) makes <body> click-through, and an inherited `none` let clicks through the block.
+    // `restart-overlay-in` fades the scrim in and lifts the card (styles.css): it used to cut in mid-tap.
+    className: `restart-overlay-in pointer-events-auto fixed inset-0 ${Z_RESTART} flex items-center justify-center bg-scrim-55 px-4 backdrop-blur-md backdrop-saturate-150`,
+  }
+  // A server render (RestartOverlay.test.ts reads the markup) has no <body> to portal to: the scrim in place.
+  if (typeof document === "undefined") return <div {...scrim} aria-label={view.title}>{card}</div>
   return (
-    // Drawn outside the page (ui/TopLayer): the phone's Settings sheet scales `#root`, which held this
-    // card under the sheet while an update started there ran.
-    <TopLayer>
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-label={view.title}
-        data-restart-overlay=""
-        // z-[300] beats the shared Radix Dialog (z-[200]) so a dialog already open when a
-        // supervisor-initiated restart begins is covered, not tied. A heavier black wash than the
-        // frosted dialogs (black/55 vs /30) reads as a genuine block; the scrim captures pointer events —
-        // `pointer-events-auto` said outright, because a modal Radix layer underneath (a phone drawer,
-        // Settings, ⌘K) makes <body> click-through, and an inherited `none` let clicks through the block.
-        // `restart-overlay-in` fades the scrim in and lifts the card (styles.css): it used to cut in mid-tap.
-        className={`restart-overlay-in pointer-events-auto fixed inset-0 ${Z_RESTART} flex items-center justify-center bg-scrim-55 px-4 backdrop-blur-md backdrop-saturate-150`}
-      >
-        <BootProgressCard
-          view={view}
-          cardRef={cardRef}
-          ready={ready}
-          detail={detail}
-          onOpenNow={requestOpenNow}
-          openNowSent={openNow.sent}
-          openNowError={openNow.error}
-        />
-      </div>
-    </TopLayer>
+    // A full-screen block, so a member of Radix's layer stack (lib/layers.ts rule 4), portaled out of the
+    // page: the phone's Settings sheet scales `#root`, which held this card under the sheet while an update
+    // started there ran, and the sheet's controls stayed reachable to a screen reader behind it (2026-12-03).
+    // Over Settings, ⌘K or a drawer, it is now the top layer: theirs go inert and hidden beneath it.
+    <ModalSurface label={view.title} {...scrim}>
+      {card}
+    </ModalSurface>
   )
 }

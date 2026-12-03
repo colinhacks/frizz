@@ -40,10 +40,9 @@ export function Toaster() {
   if (!toast) return null
   return (
     // Drawn outside the page (ui/TopLayer), so a toast raised under the phone's Settings sheet, which
-    // scales `#root`, is not held beneath it. `text-sm`: the app frame's type, which a portal to <body>
-    // leaves behind.
+    // scales `#root`, is not held beneath it. Its type is its own, so it reads the same out there.
     <TopLayer>
-      <div className={`pointer-events-none fixed right-4 ${Z_TOAST} flex text-sm justify-end ${drawerOpen ? "bottom-20" : "bottom-[calc(var(--queue-dock-inset,0px)+1rem)]"}`}>
+      <div className={`pointer-events-none fixed right-4 ${Z_TOAST} flex justify-end ${drawerOpen ? "bottom-20" : "bottom-[calc(var(--queue-dock-inset,0px)+1rem)]"}`}>
         <div
           data-toast
           role="status"

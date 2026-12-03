@@ -73,8 +73,9 @@ export function PageFrame({ className, style, children }: { className: string; s
       {/* While restarting, the whole page subtree goes inert so nothing behind the scrim is focusable or
           clickable; the overlay above is a sibling OUTSIDE it so it stays interactive. Once the hold has
           stalled the overlay stops blocking, and so does this. The overlay is `fixed` and portaled to
-          <body> (ui/TopLayer), so it is clear of anything transformed: the full-screen page's sliding row,
-          and `#root` itself, which the phone's Settings sheet scales. */}
+          <body> (a ModalSurface while it blocks, ui/TopLayer once it is a notice), so it is clear of
+          anything transformed: the full-screen page's sliding row, and `#root` itself, which the phone's
+          Settings sheet scales. */}
       <div inert={blocking} className={className} style={style}>
         {children}
       </div>

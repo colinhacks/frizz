@@ -220,6 +220,8 @@ export function BootProgressCard({
     <div
       ref={cardRef}
       tabIndex={-1}
+      // Where the overlay's ModalSurface puts the focus as it opens: on the card, never behind it.
+      data-autofocus=""
       data-boot-progress={view.kind}
       // 28rem, two over the plain restart card: the sentence under the title fits one line, and a
       // download's line of bytes, speed and time left fits beside nothing.

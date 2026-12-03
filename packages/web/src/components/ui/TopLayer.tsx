@@ -1,17 +1,19 @@
 import type { ReactNode } from "react"
 import { createPortal } from "react-dom"
 
-// THE LAYERS ABOVE EVERY MODAL, DRAWN OUTSIDE THE PAGE: the toast and the restart scrim (lib/layers.ts,
-// `toast` and `restart`). Their z only ranks inside the nearest stacking context, and the page's root can
-// become one: the phone's Settings sheet recedes the page by scaling `#root` (lib/settingsSheetMotion),
-// and a transformed `#root` holds everything inside it under the sheet, which Radix portals to <body>.
-// An update started from the sheet then read "Updating…" with no progress, while the restart card with
-// its download sat under the sheet, shrunk with the page; a toast fired there went under it too
-// (2026-12-03). Portaled to <body>, they rank against the sheet and every other layer by their z alone.
+// A NOTICE ABOVE EVERY LAYER, DRAWN OUTSIDE THE PAGE: the toast and the stalled-restart notice. Like every
+// layer above the page's chrome it must leave `#root` (lib/layers.ts rule 2): the page's root can become a
+// stacking context, since the phone's Settings sheet recedes the page by pinning and scaling `#root`
+// (lib/settingsSheetMotion), and then everything inside it ranks under the sheet, which Radix portals to
+// <body>. A toast fired with the sheet up went under it, and a tap on its button landed on the setting
+// beneath (2026-12-03).
 //
-// Not a member of Radix's layer stack, and neither needs to be: a toast is click-through but for its own
-// button, and the restart scrim makes its own block (RestartOverlay.tsx: the page inert beneath it, its own
-// key guard, `pointer-events-auto` over a click-through <body>).
+// Portaled by hand rather than through Radix, on purpose (rule 4's one exception): a notice blocks nothing
+// and takes no focus, and joining Radix's layer stack as a modal layer would do both, making whatever is
+// open under it inert. A toast is click-through but for its own buttons, which take the pointer
+// themselves (`pointer-events-auto`) over a <body> a modal Radix layer has made click-through; and its
+// live region is never hidden from a screen reader, since Radix's `hideOthers` spares `aria-live`.
+// Anything that BLOCKS is a ModalSurface instead, as the restart scrim is while it holds the page.
 //
 // With no document (a server render, as RestartOverlay.test.ts reads the markup) there is no page to
 // escape, so it renders in place.
