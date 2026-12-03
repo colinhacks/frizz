@@ -40,8 +40,10 @@ export function useMachineStatus(): { status?: MachineStatus; rate?: number; con
   // A gap is not a minute of no change: the trend starts again once it reads again.
   useEffect(() => {
     if (!connected || query.isError) kept = []
-    // Disabled while disconnected, so the reset clears the answer without asking again.
-    if (!connected) void client.resetQueries({ queryKey: ["machineStatus"], exact: true })
+    // The query itself, not resetQueries: that refetches a query any observer still holds enabled, and on the
+    // computer page the first row's effect runs before the other two rows have disabled theirs. reset() cancels
+    // what is in flight and clears the answer, and asks nothing.
+    if (!connected) client.getQueryCache().find({ queryKey: ["machineStatus"], exact: true })?.reset()
   }, [connected, query.isError, client])
   const status = connected && !query.isError ? query.data : undefined
   return { status, rate: status ? fillRate(kept) : undefined, connected, failed: connected && query.isError }
