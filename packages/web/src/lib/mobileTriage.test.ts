@@ -36,7 +36,7 @@ test("the phone Queue is one time-ordered list, asks and handoffs together, in e
   assert.deepEqual(phoneQueue(threads, "lifo"), lifo.queue, "the triage loop walks the tab the board shows")
 })
 
-test("a pinned thread is on the Pinned shelf alone, and the triage loop reaches its ask before the Queue", () => {
+test("a pinned thread is on the Pinned shelf alone, and the triage loop reaches its ask only from the shelf", () => {
   const pinnedAsk = row("project-b~pinned-ask", { pendingAsk, lastAssistantAt: "2026-11-18T10:00:00Z", pinnedAt: "2026-10-15T09:00:00Z" })
   const pinnedWorker = row("project-a~pinned-running", { runtime: "running", needsYou: false, pinnedAt: "2026-10-16T09:00:00Z" })
   const handoff = rested("project-a~handoff", "2026-11-18T09:00:00Z")
@@ -47,8 +47,22 @@ test("a pinned thread is on the Pinned shelf alone, and the triage loop reaches 
   assert.deepEqual(bands.queue, [handoff], "no pin in the Queue, not even one that is asking")
   assert.deepEqual(bands.running, [worker], "nor in Running")
   assert.deepEqual(phoneQueue(threads, "lifo"), [pinnedAsk, pinnedWorker, handoff], "the Queue tab's order, shelf first")
-  assert.equal(nextThreadNeedingYou(threads, "elsewhere", "lifo", {})?.id, "project-b~pinned-ask", "as the desktop pane steps the pinned band first")
-  assert.equal(nextThreadNeedingYou(threads, "project-b~pinned-ask", "lifo", {})?.id, "project-a~handoff", "then the Queue, past the running pin")
+  assert.equal(nextThreadNeedingYou(threads, "elsewhere", "lifo", {})?.id, "project-a~handoff", "off the shelf, the loop passes over the pinned ask")
+  assert.equal(nextThreadNeedingYou(threads, "project-b~pinned-ask", "lifo", {})?.id, "project-a~handoff", "from a pin, on to the Queue, past the running pin")
+})
+
+test("Done on a Queue row never lands on a pin; Done on a pin reaches the shelf's asks, then the Queue", () => {
+  const pin = (id: string, pinnedAt: string) => row(id, { pendingAsk, lastAssistantAt: "2026-11-18T10:00:00Z", pinnedAt })
+  const first = pin("pinned-first", "2026-10-15T09:00:00Z")
+  const second = pin("pinned-second", "2026-10-16T09:00:00Z")
+  const current = rested("current", "2026-11-18T08:00:00Z")
+  const later = rested("later", "2026-11-18T09:00:00Z")
+  const threads = [current, later, first, second]
+  assert.equal(nextThreadNeedingYou(threads, "current", "fifo", {})?.id, "later")
+  assert.equal(nextThreadNeedingYou([current, first, second], "current", "fifo", {}), undefined, "the last Queue row goes back to the board, not to a pin")
+  assert.equal(nextThreadNeedingYou(threads, "pinned-first", "fifo", {})?.id, "pinned-second")
+  assert.equal(nextThreadNeedingYou(threads, "pinned-second", "fifo", {})?.id, "pinned-first")
+  assert.equal(nextThreadNeedingYou([current, first], "pinned-first", "fifo", {})?.id, "current")
 })
 
 test("while the Queue lists the asks alone, the triage loop passes over the handoffs it hid", () => {

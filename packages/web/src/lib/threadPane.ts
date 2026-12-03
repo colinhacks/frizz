@@ -65,10 +65,12 @@ export function paneRailWanted(artifacts: PaneArtifacts, wide: boolean, folded: 
 }
 
 // The queue in the order the pane walks it, published by the mounted pane (usePaneQueue), so a click
-// handler anywhere can ask for the next one without re-deriving the order.
+// handler anywhere can ask for the next one without re-deriving the order, and which of its rows are pinned.
 let queueIds: readonly string[] = []
-export function publishPaneQueue(ids: readonly string[]): void {
+let pinnedIds: ReadonlySet<string> = new Set()
+export function publishPaneQueue(ids: readonly string[], pinned: readonly string[] = []): void {
   queueIds = ids
+  pinnedIds = new Set(pinned)
 }
 
 // A thread just dismissed stays on the board for a moment after the human moved on, and the next
@@ -81,9 +83,15 @@ function liveQueue(): string[] {
   return queueIds.filter((id) => !left.has(id))
 }
 
-/** The thread after `slug`, wrapping to the first; null when nothing else is waiting. */
+/** The thread after `slug`, wrapping to the first; null when nothing else is waiting.
+ *
+ *  OFF A PINNED THREAD ONLY: moving on from a Queue row never lands on the pinned band, wrapping included.
+ *  A pin is a thread kept aside on purpose, so bringing one up after Done sent the operator back to the
+ *  sidebar for the next Queue row (2026-12-03). lib/mobileTriage `nextThreadNeedingYou` is the phone's half.
+ *  Stepping row by row (`stepPane`) and opening the first item still reach a pin: those name a row. */
 export function nextQueuedAfter(slug: string): string | null {
-  const live = liveQueue()
+  const queue = liveQueue()
+  const live = pinnedIds.has(slug) ? queue : queue.filter((id) => !pinnedIds.has(id))
   const rest = live.filter((id) => id !== slug)
   if (rest.length === 0) return null
   const at = live.indexOf(slug)
