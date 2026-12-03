@@ -10,7 +10,7 @@ import { ProjectRail, RAIL_INSET_CLASS } from "./components/ProjectRail.tsx"
 import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
-import { applyLocation, isGridAddress, poppedTo, registerNavigate, threadParam } from "./lib/router.ts"
+import { applyLocation, isGridAddress, registerNavigate, routerSettled, threadParam } from "./lib/router.ts"
 import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
@@ -430,8 +430,9 @@ export const router = createBrowserRouter([
     ],
   },
 ])
-// Back or Forward, as the router hears it, before anything renders it (lib/router.ts poppedTo). A pop
-// lands before its render does, so this is the one place that sees one the render never shows.
+// Every navigation the router comes to rest at, Back and Forward or a push and a replace, before anything
+// renders it (lib/router.ts routerSettled). It lands before its render does, so this is the one place
+// that sees one the render never shows.
 router.subscribe((state) => {
-  if (state.historyAction === "POP" && state.navigation.state === "idle") poppedTo(state.location.pathname, state.location.search)
+  if (state.navigation.state === "idle") routerSettled(state.location.pathname, state.location.search)
 })
