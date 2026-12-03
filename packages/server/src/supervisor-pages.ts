@@ -1,4 +1,5 @@
-import { safeSameOriginTarget } from "./local-origin.ts"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { DOCUMENT_ISOLATION_HEADERS, isDocumentNavigation, safeSameOriginTarget } from "./local-origin.ts"
 
 // The pages the DURABLE launcher draws itself, with no disposable child behind it: the recovery page a
 // restart puts up, and the two refusals an exposed board answers with.
@@ -559,6 +560,34 @@ export function unauthorizedPage(reason?: "unknown" | "expired" | "already-used"
     title: "Unauthorized",
     body: `<h1>Unauthorized</h1><p class="detail">${detail}</p>`,
   })
+}
+
+/**
+ * A tab that loaded a board URL another site linked to, in place of a bare "Forbidden". The gate that
+ * refuses it stays exactly as strict; this only gives the person a way back to the board. Shown on a
+ * navigation alone (local-origin.ts isDocumentNavigation): a fetch or an `<img>` keeps the plain 403.
+ */
+export function refusedLinkPage(): string {
+  return documentShell({
+    title: "Can't open this link | Frizz",
+    // For its button styles; the rest of the recovery sheet styles nothing this page draws.
+    style: RECOVERY_STYLE,
+    appearance: true,
+    body: `<h1>Can't open this link</h1>`
+      + `<p class="detail">This address can only be opened from inside Frizz.</p>`
+      + `<div class="actions"><a class="btn primary" href="/">Open Frizz</a></div>`,
+  })
+}
+
+/** The origin gate's 403, from the server's gate and the launcher's alike: a page for a tab, the bare word for anything else. */
+export function refuseOrigin(req: IncomingMessage, res: ServerResponse): void {
+  if (isDocumentNavigation(req.headers)) {
+    res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...DOCUMENT_ISOLATION_HEADERS })
+    res.end(req.method === "HEAD" ? undefined : refusedLinkPage())
+    return
+  }
+  res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
+  res.end("Forbidden")
 }
 
 /**

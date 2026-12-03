@@ -23,6 +23,7 @@ import {
   DOCUMENT_ISOLATION_HEADERS,
   isTrustedLocalHttpRequest,
   LOOPBACK_BIND_HOST,
+  missingOriginAllowed,
   parseLocalHost,
   safeSameOriginTarget,
   unlistedHostName,
@@ -41,14 +42,14 @@ import {
 import { projectStateDir } from "./frizz-paths.ts"
 import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { findProjectBySegment } from "./project-registry.ts"
-import { recoveryPage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
+import { recoveryPage, refuseOrigin, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
 import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditAction, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
 import { refuseTransforms } from "./no-transform.ts"
 import { answerThrows, dropOnThrow } from "./raw-listener.ts"
 import { type RelayAccess } from "@frizz/shared/relay-protocol"
-import { FRIZZ_ROUTE_PREFIX, frizzRoute } from "@frizz/shared/routes"
+import { FRIZZ_ROUTE_PREFIX, frizzRoute, RPC_CALL_HEADER } from "@frizz/shared/routes"
 
 export const SUPERVISOR_CONTROL_PREFIX = "/_frizz/control"
 export const SUPERVISOR_RESTART_PATH = `${SUPERVISOR_CONTROL_PREFIX}/restart`
@@ -954,11 +955,19 @@ export class RestartSupervisorProxy {
    * this request.
    */
   private refuseUnlessSameOrigin(req: IncomingMessage, res: ServerResponse): boolean {
-    const allowMissingOrigin = req.headers.origin === undefined
-      && (req.headers["sec-fetch-site"] === "same-origin" || this.vouchesSameOrigin(req))
+    // The vouch stands in for the stamp the browser could not send, as proxyHeaders supplies it to the child.
+    const vouched = this.vouchesSameOrigin(req)
+    const allowMissingOrigin = req.headers.origin === undefined && missingOriginAllowed({
+      method: req.method,
+      path: new URL(req.url ?? "/", "http://frizz.invalid").pathname,
+      fetchSite: vouched ? "same-origin" : firstHeader(req.headers["sec-fetch-site"]),
+      fetchMode: firstHeader(req.headers["sec-fetch-mode"]),
+      fetchDest: firstHeader(req.headers["sec-fetch-dest"]),
+      vouched,
+      rpcCall: req.headers[RPC_CALL_HEADER] !== undefined,
+    })
     if (this.authorityAccepted(req, allowMissingOrigin)) return false
-    res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
-    res.end("Forbidden")
+    refuseOrigin(req, res)
     return true
   }
 
