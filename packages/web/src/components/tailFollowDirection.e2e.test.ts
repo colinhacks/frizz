@@ -43,8 +43,8 @@ const GESTURE_WINDOW_MS = 1000
 
 // One finger on the transcript, dragged in 2px steps until `done` says the scroller is where it should be,
 // then held still before it lifts so no fling carries on. `dir` is the way the CONTENT scrolls: "down"
-// drags the finger up the screen.
-async function drag(page: Page, x: number, y: number, dir: "up" | "down", done: (r: Reading) => boolean) {
+// drags the finger up the screen. `wobble` rolls the finger back that many px, 1px a frame, before the lift.
+async function drag(page: Page, x: number, y: number, dir: "up" | "down", done: (r: Reading) => boolean, wobble = 0) {
   const sign = dir === "down" ? -1 : 1
   await page.touchscreen.touchStart(x, y)
   let at = y
@@ -53,6 +53,11 @@ async function drag(page: Page, x: number, y: number, dir: "up" | "down", done: 
     await page.touchscreen.touchMove(x, at)
     await pause(16)
     if (done(await read(page))) break
+  }
+  for (let i = 0; i < wobble; i++) {
+    at -= sign
+    await page.touchscreen.touchMove(x, at)
+    await pause(16)
   }
   await pause(250)
   await page.touchscreen.touchEnd()
@@ -130,3 +135,22 @@ test("a reader who nudges up 10px from the latest is left exactly where they are
   }
 })
 
+// A thumb rolls back a pixel or two as it leaves the glass, and the scroller follows it. That is not a scroll
+// up: a reader going down turns only past REVERSAL_PX (4px), measured from the furthest-down point.
+test("a finger that wobbles back 2px as it lifts keeps the reader following", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { browser, page, errors, x, y } = await open()
+  try {
+    await drag(page, x, y - 150, "up", (r) => r.distance >= 200)
+    assert.ok((await read(page)).jumpVisible, "off the tail first")
+    await drag(page, x, y + 150, "down", (r) => r.distance <= 12, 2)
+    const lifted = await read(page)
+    assert.ok(lifted.distance > 12 && lifted.distance <= 24, `the wobble carried the transcript back up by about 2px: ${Math.round(lifted.distance)}px short`)
+    assert.equal(lifted.jumpVisible, false, `${Math.round(lifted.distance)}px short after a 2px lift wobble is still attached`)
+    await append(page)
+    const followed = await read(page)
+    assert.ok(followed.distance <= 1 && !followed.jumpVisible, `the next message pins them to the bottom: ${Math.round(followed.distance)}px off it`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

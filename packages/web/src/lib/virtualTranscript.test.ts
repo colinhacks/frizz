@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ChatMessage } from "../hooks.ts"
-import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, nextReaderScrollDirection, nextTailFollow, TAIL_FOLLOW_DOWN_PX, TAIL_FOLLOW_PX, tailFollowBand } from "./virtualTranscript.ts"
+import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, REVERSAL_PX, TAIL_FOLLOW_DOWN_PX, TAIL_FOLLOW_PX, tailFollowBand } from "./virtualTranscript.ts"
 
 function message(over: Partial<ChatMessage>): ChatMessage {
   return {
@@ -217,20 +217,56 @@ test("the three uses read one band, chosen by direction", () => {
 })
 
 test("the reader's direction is read off their own movement, never off the content moving", () => {
-  const still = { previous: null, scrollTop: 1000, previousScrollTop: 1000, scrollHeight: 2000, previousScrollHeight: 2000, clientHeight: 700, previousClientHeight: 700, readerMoved: true } as const
-  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1012 }), "down")
-  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 999, previous: "down" }), "up", "even 1px up is up")
+  const up = { direction: "up", upSince: 0 } as const
+  const down = { direction: "down", upSince: 0 } as const
+  const still = { previous: NO_READER_SCROLL, scrollTop: 1000, previousScrollTop: 1000, scrollHeight: 2000, previousScrollHeight: 2000, clientHeight: 700, previousClientHeight: 700, readerMoved: true }
+  const dir = (over: Partial<typeof still>) => nextReaderScroll({ ...still, ...over }).direction
+  assert.equal(dir({ scrollTop: 1012 }), "down")
+  assert.equal(dir({ scrollTop: 999 }), "up", "from no direction, any movement up is up")
+  assert.equal(dir({ scrollTop: 1001, previous: up }), "down", "any movement down turns an up into a down")
+  assert.equal(dir({ scrollTop: 1000 - REVERSAL_PX, previous: down }), "up", "a deliberate nudge up turns a down into an up")
   // Nothing moved, or only sub-pixel rounding: the last direction carries.
-  assert.equal(nextReaderScrollDirection({ ...still, previous: "down" }), "down")
-  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1000.3, previous: "up" }), "up")
+  assert.equal(dir({ previous: down }), "down")
+  assert.equal(dir({ scrollTop: 1000.3, previous: up }), "up")
   // No gesture in flight: whatever moved the scroller was not the reader (a hold, a re-pin) — carry.
-  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1200, readerMoved: false, previous: "up" }), "up")
+  assert.equal(dir({ scrollTop: 1200, readerMoved: false, previous: up }), "up")
   // The content or the pane changed size: a row above correcting from its estimate pushes scrollTop down,
   // which must not read as the reader scrolling down.
-  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1300, scrollHeight: 2300, previous: "up" }), "up")
-  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1020, clientHeight: 680, previous: "up" }), "up")
+  assert.equal(dir({ scrollTop: 1300, scrollHeight: 2300, previous: up }), "up")
+  assert.equal(dir({ scrollTop: 1020, clientHeight: 680, previous: up }), "up")
   // Before the first reconciliation there is nothing to compare against.
-  assert.equal(nextReaderScrollDirection({ ...still, scrollTop: 1200, previousScrollTop: -1 }), null)
+  assert.equal(dir({ scrollTop: 1200, previousScrollTop: -1 }), null)
+})
+
+test("the wobble of a lifting finger is not a scroll up; a nudge is", () => {
+  // Down to 14px short, then the finger rolls back 2px as it lifts: still going down, still attached.
+  let scroll = readerMovement(NO_READER_SCROLL, 300)
+  scroll = readerMovement(scroll, -2)
+  assert.equal(scroll.direction, "down")
+  assert.deepEqual(
+    nextTailFollow(view(2000, 14, { following: false, readerMoved: true, lastReaderDirection: scroll.direction })),
+    { following: true, scrollTop: null },
+  )
+  // Down, then 6px back up: that is a nudge to re-read, and it detaches.
+  scroll = readerMovement(readerMovement(NO_READER_SCROLL, 300), -6)
+  assert.equal(scroll.direction, "up")
+  assert.deepEqual(
+    nextTailFollow(view(2000, 18, { following: true, readerMoved: true, lastReaderDirection: scroll.direction })),
+    { following: false, scrollTop: null },
+  )
+  // Measured from the furthest-down point, so tiny steps up add up like one…
+  scroll = readerMovement(NO_READER_SCROLL, 300)
+  for (const step of [-1, -1, -1]) scroll = readerMovement(scroll, step)
+  assert.equal(scroll.direction, "down", "3px back up is still a wobble")
+  assert.equal(readerMovement(scroll, -1).direction, "up", "the fourth px is a nudge")
+  // …and a step back down moves that point only once it passes it.
+  scroll = readerMovement(readerMovement(readerMovement(NO_READER_SCROLL, 300), -3), 1)
+  assert.equal(readerMovement(scroll, -2).direction, "up", "2 up, 1 down, 2 up is 4px above the furthest-down point")
+  // Through the scroller's own movement too.
+  const still = { scrollTop: 1000, previousScrollTop: 1000, scrollHeight: 2000, previousScrollHeight: 2000, clientHeight: 700, previousClientHeight: 700, readerMoved: true }
+  const wobbled = nextReaderScroll({ ...still, previous: { direction: "down", upSince: 0 }, scrollTop: 998 })
+  assert.deepEqual(wobbled, { direction: "down", upSince: 2 })
+  assert.equal(nextReaderScroll({ ...still, previous: wobbled, previousScrollTop: 998, scrollTop: 996 }).direction, "up")
 })
 
 test("earlier-page loading fires once at the top until the reader leaves or explicitly rearms", () => {

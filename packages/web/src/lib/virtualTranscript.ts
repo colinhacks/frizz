@@ -44,8 +44,36 @@ export const TAIL_FOLLOW_PX = 4
 // never moves under a finger that has just stopped.
 export const TAIL_FOLLOW_DOWN_PX = 24
 
+// …AND A LIFT IS NOT A SCROLL UP. A thumb that has just carried the transcript down rolls back a pixel or two as
+// it leaves the glass, and the scroller follows it 1:1. Read literally that is a scroll UP, and a reader 12px
+// short would be detached by the act of lifting — the very harshness the down band exists to end. So a reader
+// going down must come back up REVERSAL_PX past the furthest-down point of their scroll before they count as
+// going up: measured from that point, never move to move, so several tiny steps up add up like one. A
+// deliberate nudge — 4px, about a tenth of a line — still detaches exactly as it did. The other way needs no
+// such allowance: any real movement down turns an up into a down, as the band is only ever generous.
+export const REVERSAL_PX = 4
+
 /** Which way the reader's own most recent scroll moved the transcript; null until they have scrolled. */
 export type ReaderScrollDirection = "up" | "down" | null
+
+export interface ReaderScroll {
+  direction: ReaderScrollDirection
+  /** While going down: how far the reader has come back up from the furthest-down point of the scroll. */
+  upSince: number
+}
+
+export const NO_READER_SCROLL: ReaderScroll = { direction: null, upSince: 0 }
+
+// One step of the reader's own movement, `delta` px with positive meaning the transcript scrolled DOWN. The
+// one rule every input reads direction through: the scroller's movement, a wheel, a finger.
+export function readerMovement(previous: ReaderScroll, delta: number): ReaderScroll {
+  // Sub-pixel jitter is layout rounding, not a scroll.
+  if (Math.abs(delta) < 0.5) return previous
+  if (delta > 0) return { direction: "down", upSince: previous.direction === "down" ? Math.max(0, previous.upSince - delta) : 0 }
+  if (previous.direction !== "down") return { direction: "up", upSince: 0 }
+  const upSince = previous.upSince - delta
+  return upSince >= REVERSAL_PX ? { direction: "up", upSince: 0 } : { direction: "down", upSince }
+}
 
 // THE ONE PLACE THE BAND IS CHOSEN. The virtualizer's scrollEndThreshold, "Jump to latest" and the re-pin all
 // read the reader's band through this, so the three cannot disagree about a reader inside 4-24px. (nextTailFollow
@@ -54,9 +82,9 @@ export function tailFollowBand(direction: ReaderScrollDirection): number {
   return direction === "down" ? TAIL_FOLLOW_DOWN_PX : TAIL_FOLLOW_PX
 }
 
-export interface ReaderScrollDirectionInput {
-  /** The direction carried from the previous reconciliation. */
-  previous: ReaderScrollDirection
+export interface ReaderScrollInput {
+  /** The reader's scroll as of the previous reconciliation. */
+  previous: ReaderScroll
   scrollTop: number
   /** The scrollTop at the previous reconciliation (-1, or absent, before the first one). */
   previousScrollTop?: number
@@ -74,17 +102,14 @@ export interface ReaderScrollDirectionInput {
 // correcting from its estimate pushes it down, the re-pin writes it), and counting that as the reader
 // scrolling down would widen the band for a reader who had just nudged up. With nothing to read, the last
 // direction carries: a fling that is still gliding after its gesture window has ended keeps the direction
-// the finger gave it.
-export function nextReaderScrollDirection(input: ReaderScrollDirectionInput): ReaderScrollDirection {
+// the finger gave it. A turn back up is judged by REVERSAL_PX (readerMovement).
+export function nextReaderScroll(input: ReaderScrollInput): ReaderScroll {
   const { previousScrollTop } = input
   if (!input.readerMoved || previousScrollTop === undefined || previousScrollTop < 0) return input.previous
   const resized = input.scrollHeight !== input.previousScrollHeight
     || (input.previousClientHeight !== undefined && input.previousClientHeight >= 0 && input.clientHeight !== input.previousClientHeight)
   if (resized) return input.previous
-  const delta = input.scrollTop - previousScrollTop
-  // Sub-pixel jitter is layout rounding, not a scroll.
-  if (Math.abs(delta) < 0.5) return input.previous
-  return delta > 0 ? "down" : "up"
+  return readerMovement(input.previous, input.scrollTop - previousScrollTop)
 }
 
 export interface TailFollowInput {
@@ -106,7 +131,7 @@ export interface TailFollowInput {
   /** The reader is actively driving the scroller (a wheel/touch/key gesture is in flight). */
   readerMoved: boolean
   /**
-   * Which way the reader's own most recent scroll went (nextReaderScrollDirection). It picks the band a
+   * Which way the reader's own most recent scroll went (nextReaderScroll). It picks the band a
    * reader's distance is judged against (tailFollowBand): absent or null is the epsilon.
    */
   lastReaderDirection?: ReaderScrollDirection
