@@ -807,17 +807,14 @@ function ShellWatchRow({ watch, thread, slug, now }: {
   )
 }
 
-/** The strip's × for a rail row: STOP while the op runs, CLEAR once it does not — ChildOpRow's two
- *  meanings and words. Whether there is a × at all is the caller's `childOpDismisser`, as on the strip.
+/** The strip's × for a rail row, in ChildOpRow's words. Whether there is a × at all is the caller's
+ *  `childOpDismisser`, as on the strip.
  *
- *  A RUNNING row that OPENS carries none (maintainer 2026-10-08: "it's fine if you need to open the
- *  subagent to close it"), and the × cost a wrapped title its width on every live row. Its drawer had a
- *  stop until 2026-12-04 and has none now: the reader tells the worker. The × stays for CLEAR on a
- *  settled row, which no drawer offers, and STOP on a running row with no drawer to open. */
-function railDismiss(onDismiss: (() => void) | undefined, running: boolean, openable: boolean, kind: "AGENT" | "SHELL", label: string) {
-  if (!onDismiss || (running && openable)) return undefined
-  const tone = running ? "running" : "settled"
-  return { onDismiss, title: CHILD_DISMISS_TITLE[tone], label: `${CHILD_DISMISS_VERB[tone]} ${CHILD_DISMISS_NOUN[kind]}: ${label}` }
+ *  It CLEARS a settled row, which no drawer offers. A running row carries none: nothing on the board stops
+ *  running work since 2026-12-04, and the reader tells the worker instead (`childOpDismisser`). */
+function railDismiss(onDismiss: (() => void) | undefined, running: boolean, kind: "AGENT" | "SHELL", label: string) {
+  if (!onDismiss || running) return undefined
+  return { onDismiss, title: CHILD_DISMISS_TITLE, label: `${CHILD_DISMISS_VERB} ${CHILD_DISMISS_NOUN[kind]}: ${label}` }
 }
 
 /** A background shell as a row — the declared-watch row above once its target resolved, and the
@@ -856,7 +853,7 @@ export function BgShellRow({ shell, slug, now, testId, onDismiss, watched }: {
       // light gray metadata"). The mark already says which: shell blue while it runs, grey once the OS
       // confirms it gone, and the tooltip spells it out.
       status={elapsed}
-      dismiss={railDismiss(onDismiss, running, !!openable, "SHELL", shell.label)}
+      dismiss={railDismiss(onDismiss, running, "SHELL", shell.label)}
     />
   )
 }
@@ -1037,7 +1034,7 @@ export function AgentRow({ agent, slug, now, onDismiss }: { agent: ThreadView["s
       onOpen={agent.id ? () => pushSubAgentDrawer(slug, agent.id!, { label: agent.label, subagentType: agent.subagentType, startedAt: agent.startedAt }) : undefined}
       title={agent.id ? `Open this sub-agent${profile ? ` (${profile})` : ""} — ${stale ? CHILD_STALE_TITLE : `working for ${elapsed}`}` : agent.label}
       status={elapsed}
-      dismiss={railDismiss(onDismiss, agent.state === "running", !!agent.id, "AGENT", agent.label)}
+      dismiss={railDismiss(onDismiss, agent.state === "running", "AGENT", agent.label)}
     />
   )
 }

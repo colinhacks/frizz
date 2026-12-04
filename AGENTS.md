@@ -38,7 +38,7 @@ When the maintainer says "cut a patch" or "cut a release", this is the whole job
 Frizz is driven by the prompt. When something is the agent's to do, the way to get it done is to tell the agent, and Frizz adds no button, menu or setting for it. Every control is UI someone must learn and keep, on the desktop and on a phone, and most first-party agent harnesses get by without them. So before adding a control, ask whether a sentence to the agent already does the job. If it does, leave the control out. Bring the question to the maintainer before building it, not after.
 
 - **Worktrees** are left out on purpose: the agent makes and cleans up its own.
-- **Stopping a shell, a monitor or a sub-agent** has no control in its drawer (removed 2026-12-04, after a check and then a labeled Stop button). Tell the agent to stop it. The maintainer: *"Honestly, most like first-party harnesses don't have like a stop button. It also just seems kind of weird to me that it exists … I want to really avoid this if possible. Like unnecessary UI."*
+- **Stopping a shell, a monitor or a sub-agent** has no control anywhere: not in its drawer, and not as a × on its row in the list of background work (both removed 2026-12-04; the row's × still clears a finished op). Tell the agent to stop it. The maintainer: *"Honestly, most like first-party harnesses don't have like a stop button. It also just seems kind of weird to me that it exists … I want to really avoid this if possible. Like unnecessary UI."*
 
 # Web UI completion rule — proportionate, not reflexive
 
