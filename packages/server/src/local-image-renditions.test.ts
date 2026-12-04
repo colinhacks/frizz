@@ -152,6 +152,9 @@ test("never enlarged, never re-encoded from a format it cannot read: the origina
   const jpeg = served(await resolveLocalImageRequest(photo, null, "480", { cacheDir }))
   assert.equal(jpeg.file, photo)
   assert.equal(jpeg.contentType, "image/jpeg")
+  // Under its own tag, as the plain route answers it, so a URL with a width revalidates it too (Pullfrog on
+  // #222, b20bbe6: a matching tag was answered 200 with the whole JPEG).
+  assert.equal(jpeg.etag, localImageEtag(jpeg))
 
   // An APNG: shrinking would decode its first frame and drop the animation.
   const animated = join(root, "animated.png")

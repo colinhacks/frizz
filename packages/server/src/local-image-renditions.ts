@@ -74,7 +74,9 @@ export async function resolveLocalImageRequest(
     return plain.status === 200 ? { ...plain, etag: localImageEtag(plain) } : plain
   }
   const original = resolveLocalImage(rawPath, null, options.restore)
-  if (original.status !== 200 || original.contentType !== "image/png") return original
+  if (original.status !== 200) return original
+  // Not a PNG, so no copy: the original whole, under its own tag, as the plain route would answer it.
+  if (original.contentType !== "image/png") return { ...original, etag: localImageEtag(original) }
   const etag = renditionEtag(original, snapped)
   // The tag names the file's version and the width, not the copy, so a page that already holds this one is
   // answered 304 by the caller without the copy being made again: copies are pruned, and a reopened thread
