@@ -367,3 +367,31 @@ test("on the phone board a toast rides above the bottom bar", { skip: !url, time
     await page.close()
   }
 })
+
+// The sheet hands the bar and the + back as it STARTS to close (ui/ModalSurface's `leaving`). Released when it
+// unmounted instead, the toast sat on the bar and the + for the last 250ms, with the sheet already gone.
+test("on the phone a toast up while the Settings sheet closes rises above the bar as the close starts", { skip: !url, timeout: 120_000 }, async () => {
+  const { page, errors } = await open("phone", 844, 390)
+  const lift = () => page.evaluate(() => Math.round(innerHeight - document.querySelector("[data-toast]")!.getBoundingClientRect().bottom))
+  try {
+    await page.goto(url!, { waitUntil: "networkidle2" })
+    await (await page.waitForSelector("[data-mobile-settings]"))!.click()
+    await waitForSettingsSheetRisen(page)
+    await page.evaluate(async () => {
+      const { showToast } = await import("/src/store.ts" as string)
+      showToast("Updated to 0.15.71", { sticky: true })
+    })
+    await page.waitForSelector("[data-toast]")
+    await settle(400)
+    assert.equal(await lift(), 16, "the toast sits 1rem from the bottom over the sheet")
+    await page.click("[data-settings-done]")
+    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--queue-dock-inset") !== "")
+    assert.ok(await page.$("[data-settings-sheet]"), "the floats are released while the sheet is still sliding away")
+    await page.waitForFunction(() => !document.querySelector("[data-settings-sheet]"))
+    const clear = await page.evaluate(() => document.querySelector("[data-toast]")!.getBoundingClientRect().bottom <= document.querySelector("[data-mobile-bottom-bar]")!.getBoundingClientRect().top)
+    assert.ok(clear, "back on the board, the toast stands above the bar")
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
+  }
+})

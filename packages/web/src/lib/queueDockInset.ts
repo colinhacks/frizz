@@ -22,6 +22,9 @@ import { createListeners } from "./listeners.ts"
 // the bar and the +, and a toast still lifted above them stood a third of the way up the sheet, over nothing
 // (2026-12-04). While one is up the floats count for nothing, and the toast sits at the bottom again. The
 // same holds for a thread drawer's prompt box under it, which the toaster clears on its own (bottomCovered).
+// Every ui/ModalSurface takes one while it is open, so a full-screen surface needs nothing of its own. A sheet
+// whose own buttons sit on the bottom edge takes none, and a toast keeps the lift that clears them: the
+// phone's answer sheet over a drawer (`holdsBottomEdge`), and every MobileBottomSheet.
 const heights = new Map<string, number>()
 const coverListeners = createListeners()
 const floats = new Set<string>()
