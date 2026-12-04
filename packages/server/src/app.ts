@@ -309,7 +309,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     // `choice` is one of the icon picker's tiles (project-icon.ts projectIconChoices), by its path in the
     // project. Its `v` is that file's hash, so it caches as the icon's own URL does.
     const choice = c.req.query("choice")
-    const r = choice !== undefined ? resolveProjectIconChoiceResponse(c.req.query("id"), choice) : resolveProjectIconResponse(c.req.query("id"), { size })
+    const r = choice !== undefined ? resolveProjectIconChoiceResponse(c.req.query("id"), choice, { size }) : resolveProjectIconResponse(c.req.query("id"), { size })
     // No icon: nothing to cache either, since one committed later must be found on the next load.
     if (r.status === 204) return c.body(null, 204, { "cache-control": "private, no-cache" })
     if (r.status !== 200) return c.text(String(r.status), r.status)

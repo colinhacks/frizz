@@ -18,6 +18,7 @@ import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
 
 /** The scan's images for this project, and which it wears. Home is never scanned, so it has none. */
 export function useIconChoices(project: ProjectCard) {
@@ -36,6 +37,9 @@ export function useIconChoices(project: ProjectCard) {
 }
 
 /** A tile in the list: the picture, or the glyph of a row that is not one, on the same square. */
+/** The tile's largest size, `phone:size-9`. */
+const TILE_PX = 36
+
 function Tile({ children, dashed }: { children: ReactNode; dashed?: boolean }) {
   return (
     <span
@@ -103,6 +107,9 @@ export function IconChoiceList({ project, icon, chooseFile, uploading }: {
   const pending = icon.use.isPending ? icon.use.variables : icon.clear.isPending ? "" : undefined
   // The project wears an upload, which is none of the scan's: it keeps a row of its own at the top while it does.
   const uploaded = project.iconIsCustom === true && data?.current == null
+  // A tile's picture at the tile's size in device pixels (36px, the phone's; the desktop's 32 shrinks it a
+  // little), as the square asks for its icon (ProjectSquare): a scan's pick is routinely a 512px logo.
+  const tilePx = Math.round(TILE_PX * useDevicePixelRatio())
   return (
     <div className="flex flex-col" data-project-icon-choices="">
       {uploaded ? (
@@ -118,7 +125,7 @@ export function IconChoiceList({ project, icon, chooseFile, uploading }: {
             visual={
               <Tile>
                 <img
-                  src={`/_frizz/project-icon?id=${encodeURIComponent(project.id)}&choice=${encodeURIComponent(choice.path)}&v=${choice.version}`}
+                  src={`/_frizz/project-icon?id=${encodeURIComponent(project.id)}&choice=${encodeURIComponent(choice.path)}&v=${choice.version}&s=${tilePx}`}
                   alt=""
                   className="size-full object-contain"
                 />

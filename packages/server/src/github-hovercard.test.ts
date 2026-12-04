@@ -346,3 +346,10 @@ test("a mergeability GitHub has not computed yet is re-asked like a running chec
   await service.preview(["nubjs/nub#701"])
   assert.equal(calls, 2)
 })
+
+test("every avatar is asked for at the size a card draws, not GitHub's full picture", () => {
+  const { query } = buildRefQuery([parseRef("nubjs/nub#701")!, parseRef("nubjs/nub@0123456789abcdef0123456789abcdef01234567")!])
+  const avatars = query.match(/avatarUrl(?:\([^)]*\))?/g) ?? []
+  assert.ok(avatars.length >= 5)
+  for (const avatar of avatars) assert.equal(avatar, "avatarUrl(size: 64)")
+})

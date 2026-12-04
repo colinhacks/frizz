@@ -169,3 +169,21 @@ test("a project with no icon answers 204 with no body, and an unknown id answers
 
   assert.equal((await app("0d6c5b1e-8f3a-4b7e-9c2d-1a2b3c4d5e6f")("&s=80")).status, 404, "an id nobody registered")
 })
+
+test("an icon picker tile gets a copy its own size, which never touches the icon's kept copies", async (t) => {
+  const { home, dir } = sandbox(t)
+  writeFileSync(join(dir, "logo.png"), logo(512, 3))
+  mkdirSync(join(dir, "site", "public"), { recursive: true })
+  writeFileSync(join(dir, "site", "public", "icon-512.png"), logo(512, 4))
+  const get = app()
+  await get("&s=80")
+  const kept = readdirSync(iconRenditionDir(A, home))
+  // A 36px tile at 2x: the scan's second pick, which is not the icon.
+  const tile = await get(`&choice=${encodeURIComponent(join("site", "public", "icon-512.png"))}&s=72`)
+  assert.equal(tile.status, 200)
+  assert.equal(tile.headers.get("content-type"), "image/png")
+  assert.deepEqual(rasterDimensions(Buffer.from(await tile.arrayBuffer())), { width: 72, height: 72 })
+  assert.deepEqual(readdirSync(iconRenditionDir(A, home)), kept, "a tile's copy was kept, or cost the icon its own")
+  // Without a size, the original, as before.
+  assert.deepEqual(rasterDimensions(Buffer.from(await (await get(`&choice=logo.png`)).arrayBuffer())), { width: 512, height: 512 })
+})
