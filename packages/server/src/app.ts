@@ -12,7 +12,7 @@ import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
 import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, missingOriginAllowed, VOUCHED_HEADER } from "./local-origin.ts"
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
-import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
+import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { restoreToolImage } from "./transcript.ts"
 import { LOCAL_FILE_COMPRESS_MAX_BYTES, localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
 import { resolveProjectIconChoiceResponse, resolveProjectIconResponse } from "./project-icon.ts"
@@ -262,6 +262,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     const r = resolveLocalImage(effectivePath ?? undefined, c.req.header("range"), restoreToolImage)
     if (r.status === 416) return c.body(null, 416, { "content-range": `bytes */${r.size}`, "accept-ranges": "bytes" })
     if (r.status === 400 || r.status === 404) return c.text(String(r.status), r.status)
+    if (localImageNotModified(r, c.req.header("if-none-match"))) return c.body(null, 304, { etag: localImageEtag(r), "cache-control": localImageHeaders(r)["cache-control"] })
     // Hono answers a HEAD by running this handler and dropping the body, so open no file for one.
     const stream = c.req.method === "HEAD" ? null : localImageStream(r)
     if (!stream) return c.body(null, r.status, localImageHeaders(r))
