@@ -51,3 +51,14 @@ export const RAIL_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-top-2.
 // The gear: half the gap to reload, or up to the hairline when reload is not drawn, and down to the
 // window's bottom edge.
 export const RAIL_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-1 first:before:-top-2.5 before:-bottom-3"
+
+/**
+ * A row of the labeled project sidebar: a 20px mark and its name, the way a dashboard's sidebar reads
+ * (Linear, Vercel). Every control in the column is one of these, so a project, the Console, the add
+ * button, the updater and Settings share one height, inset and hover.
+ */
+export const SIDEBAR_ROW =
+  "group relative flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-[13px] leading-none outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+
+/** The pitch between two project rows, which the drag reorder steps by: the row's 32px and a 2px gap. */
+export const SIDEBAR_STEP_PX = 34

@@ -27,7 +27,7 @@ import { rpc } from "../api/rpc.ts"
 import { changelogQueryKey, pendingSummaries } from "../lib/changelog.ts"
 import { PACKAGE_LABEL } from "../lib/changelogNav.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON } from "../lib/railControls.ts"
+import { SIDEBAR_ROW } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction, useTickingSteps } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
@@ -483,7 +483,7 @@ export function RestartActionButton({
   // UP TO DATE IS NOT A DEAD END (2026-12-01): where the launcher can look on request, the button that
   // greyed out says nothing is newer and checks again on a click. A launcher that cannot keeps it greyed.
   const checks = current && onCheck !== undefined
-  const square = rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
+  const square = rail ? `${SIDEBAR_ROW} text-muted-80` : STATUS_ROW_ACTION
   if (preparing) {
     return (
       <button
@@ -499,6 +499,7 @@ export function RestartActionButton({
         onBlur={onBlur}
       >
         <PrepareRing fraction={bootViewFraction(preparing)} />
+        {rail ? <span className="flex-1 text-left">Updating…</span> : null}
       </button>
     )
   }
@@ -519,7 +520,14 @@ export function RestartActionButton({
       onBlur={onBlur}
       onClick={checks ? onCheck : current ? undefined : onClick}
     >
-      <RefreshCw size={rail ? RAIL_ICON : STATUS_ROW_ICON} aria-hidden="true" className={busy || checking ? "animate-spin" : undefined} />
+      {rail ? (
+        <span className="relative flex w-5 shrink-0 justify-center">
+          <RefreshCw size={16} aria-hidden="true" className={busy || checking ? "animate-spin" : undefined} />
+        </span>
+      ) : (
+        <RefreshCw size={STATUS_ROW_ICON} aria-hidden="true" className={busy || checking ? "animate-spin" : undefined} />
+      )}
+      {rail ? <span className="flex-1 text-left">{current && rejected ? "Update undone" : checks ? "Check for updates" : current ? "Up to date" : update ? "Update Frizz" : "Restart Frizz"}</span> : null}
       {/* The popover only opens on hover, so the mark calls out a new RELEASE LINE, not routine patch
           churn. frizz-dev stays unbadged: it names commits, never a release line. */}
       {/* 4px at a 2px inset, both MEASURED (dsf-8 crop + geometry, 2026-08-24): RefreshCw's ink corner
@@ -535,7 +543,7 @@ export function RestartActionButton({
         <span
           aria-hidden="true"
           data-update-dot=""
-          className={rail ? "absolute right-[7px] top-[7px] h-[5px] w-[5px] rounded-full bg-accent" : "absolute right-[2px] top-[2px] h-[4px] w-[4px] rounded-full bg-accent"}
+          className={rail ? "h-[6px] w-[6px] shrink-0 rounded-full bg-accent" : "absolute right-[2px] top-[2px] h-[4px] w-[4px] rounded-full bg-accent"}
         />
       )}
     </button>
@@ -953,7 +961,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
     // On the rail the wrapper takes the button's hit area too (lib/railControls.ts RAIL_HIT_RELOAD): when
     // there is nothing to install the button takes no pointer, and the popover saying so opens on the
     // wrapper's hover, which would otherwise stop at the square.
-    <div className={placement === "rail" ? `relative ${RAIL_HIT_RELOAD}` : control.preparing ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <div className={placement === "rail" ? "relative w-full" : control.preparing ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <RestartActionButton
         update={control.update}
         busy={control.busy}

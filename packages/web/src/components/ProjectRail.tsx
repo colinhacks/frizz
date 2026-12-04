@@ -37,7 +37,7 @@ import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./Pro
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
-import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON } from "../lib/railControls.ts"
+import { SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
@@ -82,8 +82,8 @@ import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
  * lands beside it. Full screen's sidebar peek did not, and with the rail on it could not be reached
  * (2026-11-30, once the rail was on by default; ThreadPane.tsx).
  */
-export const RAIL_WIDTH_CLASS = "w-[57px]"
-export const RAIL_INSET_CLASS = "[--rail-inset:57px] max-columns:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
+export const RAIL_WIDTH_CLASS = "w-[224px]"
+export const RAIL_INSET_CLASS = "[--rail-inset:224px] max-columns:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
 
 /**
  * A stable hue per project, from its id.
@@ -314,7 +314,7 @@ export function ProjectSquare({ project, size }: { project: ProjectCard; size: n
   )
 }
 
-const SQUARE = 40
+const SQUARE = 20
 
 /** The words for a count of asks, wherever one is read or heard: the rail's tooltip, a phone Projects
  *  row's badge, the phone board's ‹, and a folded Pinned shelf. */
@@ -355,14 +355,14 @@ export function projectSquareLabel(project: ProjectCard, queued: number, running
  * where the numbers said 13. 1px is what Chrome was already drawing, so nothing moved there; it makes
  * every browser draw the same.
  */
-function QueueBadge({ count, className }: { count: number; className: string }) {
+function QueueBadge({ count }: { count: number }) {
   return (
     <CountBadge
       count={count}
       size="rail"
       label={`${count} in the queue`}
       data-rail-queue-count={count}
-      className={`pointer-events-none absolute border border-bg ${className}`}
+      className="pointer-events-none"
     />
   )
 }
@@ -400,22 +400,11 @@ function RailAllProjects({ projects, counts, current }: {
         aria-current={current ? "page" : undefined}
         data-rail-console=""
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
-        className={`group relative flex h-10 w-full shrink-0 items-center justify-center outline-none ${RAIL_HIT_SQUARE}`}
+        className={`${SIDEBAR_ROW} ${current ? "bg-elevated text-fg" : "text-muted-80"}`}
       >
-        <span
-          aria-hidden
-          className={`absolute left-0 w-[3px] rounded-r-full bg-fg transition-all duration-150 ${
-            current ? "h-7 opacity-100" : "h-2.5 opacity-0 group-hover:opacity-60"
-          }`}
-        />
-        <span
-          className={`rounded-[30%] transition-[transform,opacity] duration-150 group-hover:scale-[1.06] group-focus-visible:ring-1 group-focus-visible:ring-focus-ink-60 ${
-            current ? "" : "opacity-75 group-hover:opacity-100"
-          }`}
-        >
-          <AllProjectsFolder projects={projects} counts={counts} size={SQUARE} />
-        </span>
-        {queued ? <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" /> : null}
+        <AllProjectsFolder projects={projects} counts={counts} size={SQUARE} />
+        <span className="min-w-0 flex-1 truncate">{CONSOLE_LABEL}</span>
+        {queued ? <QueueBadge count={queued} /> : null}
       </Link>
     </Tooltip>
   )
@@ -462,7 +451,7 @@ export function RailLink({
   const offset = !pinned && drag
     ? held
       ? drag.deltaY
-      : shiftFor(index, drag.fromIndex, drag.toIndex)
+      : shiftFor(index, drag.fromIndex, drag.toIndex, SIDEBAR_STEP_PX)
     : 0
   return (
     // Suppressed while ANY square is held: the pointer is necessarily inside the square it is
@@ -494,57 +483,19 @@ export function RailLink({
         onContextMenu={onContextMenu ? (event: MouseEvent_<HTMLAnchorElement>) => onContextMenu(event, project) : undefined}
         // Native image-drag would fight the pointer drag.
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
-        className={`group relative flex h-10 w-full items-center justify-center outline-none ${RAIL_HIT_SQUARE} ${
-          held ? "z-10 cursor-grabbing" : ""
-        }`}
+        className={`${SIDEBAR_ROW} ${current ? "bg-elevated text-fg" : "text-muted-80"} ${
+          held ? "z-10 cursor-grabbing bg-elevated shadow-lg shadow-shadow-ink/50" : ""
+        } ${project.stale ? "opacity-50" : ""}`}
         style={{
           transform: offset ? `translateY(${offset}px)` : undefined,
-          // The held square must track the pointer exactly; its neighbours are the ones that animate, and
-          // only while a drag is in flight. At the drop a passed square's offset and its move to the new
-          // slot land in one render, so a transition left on played the 48px back out: each one jumped a
-          // slot past its new place and slid in over 160ms, the first one over the home button (measured
-          // frame by frame, 2026-11-12). The pinned band's drag (Sidebar.tsx) has the same rule.
           transition: !pinned && drag && !held ? "transform 160ms ease" : "none",
         }}
       >
-        {/* 28 of the square's 40px — 70%. Discord runs 40 of 48 (83%) and 24 of 40 read as a stub
-            against the square beside it; 28 is the same confident mark at this size. The hover stub
-            is deliberately short: it says "this one" without pretending to be the current page. */}
-        <span
-          aria-hidden
-          className={`absolute left-0 w-[3px] rounded-r-full bg-fg transition-all duration-150 ${
-            current ? "h-7 opacity-100" : "h-2.5 opacity-0 group-hover:opacity-60"
-          }`}
-        />
-        <span
-          className={`rounded-[30%] transition-[transform,opacity,box-shadow] duration-150 group-focus-visible:ring-1 group-focus-visible:ring-focus-ink-60 ${
-            held
-              ? "scale-[1.12] opacity-100 shadow-lg shadow-shadow-ink/50"
-              : `group-hover:scale-[1.06] ${current ? "" : "opacity-75 group-hover:opacity-100"}`
-          } ${project.stale ? "grayscale" : ""}`}
-        >
+        <span className={project.stale ? "grayscale" : undefined}>
           <ProjectSquare project={project} size={SQUARE} />
         </span>
-        {queued ? (
-          // THE QUEUE BADGE — how many threads in this project are waiting on the human, and nothing
-          // else. From 2026-09-24 the number was the queue PLUS the threads in flight, with a spinner
-          // lapping the badge while any were (issue #41); the maintainer took both back out on
-          // 2026-10-11 ("showing just the number of threads in the queue is probably more useful for
-          // what the average person needs"). Work in flight is named in the square's tooltip instead, and
-          // so is how much of the queue asks something. Badging the asks alone was tried and declined on
-          // 2026-12-02 (colinhacks/frizz#174): finished handoffs are queue too, and the badge is what sends
-          // the human to read and mark them done.
-          //
-          // THE PLACEMENT is Discord's: on the square's bottom-right corner, overlapping it, with a cut-out
-          // border in the rail's own colour so it reads as sitting ON the square rather than beside it.
-          // Accent, because the badge answers the queue's question: "go there". A SIBLING of the opacity
-          // wrapper, not a child: a non-current square is dimmed to 75%, and a signal must not dim with
-          // the surface it is reporting on. Positioned against the LINK (56px wide, the 40px square
-          // centred in it), so `right-[3px]` puts the badge 5px past the square's right edge and
-          // `-bottom-[5px]` 5px past its bottom — into the 8px gap, clear of the next square, and
-          // inside the band's bottom padding for the last one.
-          <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" />
-        ) : null}
+        <span className="min-w-0 flex-1 truncate">{project.name}</span>
+        {queued ? <QueueBadge count={queued} /> : null}
       </Link>
     </Tooltip>
   )
@@ -815,7 +766,7 @@ export function ProjectRail() {
       }
       scrollAccumulated += scrolled
       const deltaY = clientY - startY + scrollAccumulated
-      latest = { id: list[index]!.id, fromIndex: index, toIndex: dropIndex(index, deltaY, list.length), deltaY, list }
+      latest = { id: list[index]!.id, fromIndex: index, toIndex: dropIndex(index, deltaY, list.length, SIDEBAR_STEP_PX), deltaY, list }
       setDrag(latest)
     }
 
@@ -883,7 +834,7 @@ export function ProjectRail() {
     <nav
       aria-label="Projects"
       data-project-rail
-      className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col items-center border-r border-border bg-panel/60 py-3 max-columns:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
+      className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col border-r border-border bg-panel/60 px-2 py-3 max-columns:hidden phone:hidden ${RAIL_WIDTH_CLASS}`}
     >
       {/* A HOME GLYPH, not the Frizz mark. Two reasons, and the second is why it stopped being the
           mark: this slot is a destination ("all projects"), and the wordmark said whose app you are
@@ -898,18 +849,17 @@ export function ProjectRail() {
           Console; the grid's All projects tile carries that count (ProjectGrid.tsx AllProjectsTile).
           Its label is "Projects", the grid's own name. It read "All projects" until 2026-11-11, when the
           grid's way to the Console took that name, and one name cannot point at two pages. */}
-      <Tooltip side="right" label="Projects">
         <Link
           to={PROJECTS_HREF}
           aria-label="Projects"
           aria-current={onGrid ? "page" : undefined}
           data-rail-home
-          className={`${RAIL_ACTION} ${RAIL_HIT_HEAD}`}
+          className={`${SIDEBAR_ROW} ${onGrid ? "bg-elevated text-fg" : "text-muted-80"}`}
         >
-          <House size={RAIL_ICON} />
+          <span className="flex w-5 shrink-0 justify-center"><House size={16} /></span>
+          Projects
         </Link>
-      </Tooltip>
-      <hr className="mt-2.5 w-6 shrink-0 border-0 border-t border-border" />
+      <hr className="my-2 w-full shrink-0 border-0 border-t border-border" />
 
       {/* The scrolling band. `min-h-0` is what lets it actually scroll inside a flex column, and the
           hidden scrollbar keeps a 57px column from spending 8px of itself on a track (the bottom fade
@@ -926,7 +876,7 @@ export function ProjectRail() {
         // The band begins AT the hairline and clips there, so a scrolled square slides under the rule
         // itself rather than vanishing 10px short of it, into a gap (maintainer 2026-12-03). The 10px
         // that seats the first square under the rule at rest is the band's own `pt-2.5`, which scrolls.
-        className="frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pt-2.5 pb-1.5"
+        className="frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-1.5"
       >
         {allCounts ? <RailAllProjects projects={projects} counts={allCounts} current={isConsolePath(here.pathname)} /> : null}
         {pinned.map((project, index) => (
@@ -958,27 +908,22 @@ export function ProjectRail() {
             onContextMenu={onContextMenu}
           />
         ))}
+        {addProject ? (
+            <button
+              type="button"
+              disabled={addProject.choosing}
+              onPointerEnter={addProject.warm}
+              onFocus={addProject.warm}
+              onClick={addProject.start}
+              aria-label="Add a project"
+              className={`${SIDEBAR_ROW} mt-0.5 text-muted-70 disabled:opacity-50`}
+            >
+              <span className="flex w-5 shrink-0 justify-center"><Plus size={16} /></span>
+              Add project
+            </button>
+        ) : null}
       </div>
 
-      {addProject ? (
-        <Tooltip side="right" label="Add a project">
-          <button
-            type="button"
-            disabled={addProject.choosing}
-            onPointerEnter={addProject.warm}
-            onFocus={addProject.warm}
-            onClick={addProject.start}
-            aria-label="Add a project"
-            // A DOTTED squircle, matching the project squares' own `rounded-[30%]` so it reads as an empty
-            // slot in the same list rather than a control bolted under it. Dotted and not dashed: at 40px
-            // a dashed border resolves into four long strokes that read as a frame, where dots read as
-            // "nothing here yet" — which is what it is.
-            className={`${RAIL_HIT_ADD} relative mt-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50`}
-          >
-            <Plus size={16} />
-          </button>
-        </Tooltip>
-      ) : null}
       <RailFoot />
       {addProject?.dialog}
       {menu ? <RailProjectMenu key={menu.key} project={menu.project} x={menu.x} y={menu.y} home={homeDirOf(data)} /> : null}
@@ -1056,9 +1001,9 @@ function RailFoot() {
   return (
     // The hairline's 10px each side is the head's (the house's `mt-2.5` over it, the band's `pt-2.5` under
     // it), and `gap-2` the band's 8px between squares.
-    <div data-rail-foot className="flex w-full shrink-0 flex-col items-center">
-      <hr className="my-2.5 w-6 shrink-0 border-0 border-t border-border" />
-      <div className="flex flex-col items-center gap-2">
+    <div data-rail-foot className="flex w-full shrink-0 flex-col">
+      <hr className="my-2 w-full shrink-0 border-0 border-t border-border" />
+      <div className="flex w-full flex-col gap-0.5">
         <RestartFrizzButton placement="rail" />
         <Tooltip side="right" label="Settings" shortcut={shortcutHint("settings", keys)}>
           <button
@@ -1066,9 +1011,11 @@ function RailFoot() {
             aria-label="Settings"
             data-rail-settings
             onClick={() => (store.showSettings = true)}
-            className={`${RAIL_ACTION} ${RAIL_HIT_GEAR}`}
+            className={`${SIDEBAR_ROW} text-muted-80`}
           >
-            <SettingsIcon size={RAIL_ICON} aria-hidden="true" />
+            <span className="flex w-5 shrink-0 justify-center"><SettingsIcon size={16} aria-hidden="true" /></span>
+            <span className="flex-1 text-left">Settings</span>
+            {shortcutHint("settings", keys) ? <kbd className="font-sans text-[11px] text-muted-60">{shortcutHint("settings", keys)}</kbd> : null}
           </button>
         </Tooltip>
       </div>
