@@ -264,6 +264,20 @@ test("a Console click's late answer is dropped once another thread has been open
     assert.deepEqual(h.opened(), ["nub~recent"], "the late hit does not open over it")
     assert.deepEqual(h.navigations, [])
 
+    // A queued thread that has never run, picked from the board: it opens as a DOCUMENT drawer, which
+    // leaves the top thread and the URL as they were (Pullfrog on #224).
+    store.drawers = []
+    store.paneSlug = null
+    store.board!.threads.push({ id: "nub~queued", dependsOn: [], runtime: "none" } as unknown as ThreadView)
+    assert.equal(h.click("/project/nub/thread/lost-doc"), true)
+    const { openThread } = await import("../store.ts")
+    openThread("nub~queued")
+    assert.deepEqual(store.drawers.map((d) => d.kind), ["doc"])
+    h.answer("lost-doc", false)
+    await h.settle()
+    assert.deepEqual(h.navigations, [], "the late miss does not navigate away from the document")
+    assert.deepEqual(h.opened(), ["nub~queued"])
+
     // Untouched, the click still lands.
     store.drawers = []
     store.paneSlug = null

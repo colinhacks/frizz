@@ -56,17 +56,23 @@ async function settle(key: string): Promise<"held" | "elsewhere"> {
 }
 
 // The latest click this listener took. A delayed open or redirect is the click's only while nothing has
-// moved since: not another link, not another thread opened some other way (a row, the palette), not the
-// page itself. Otherwise an empty answer to a link tapped and then abandoned navigated away from the thread
-// opened after it (Pullfrog on #224).
+// moved since: not another link, not another layer opened or closed some other way (a row, the palette,
+// a queued thread's document), not the page itself. Otherwise an empty answer to a link tapped and then
+// abandoned navigated away from what was opened after it (Pullfrog on #224). The open layers are read
+// whole, every kind: a thread that has never run opens as a DOCUMENT drawer, which left the top thread and
+// the URL as they were, so a guard on those two alone let the late miss close it (Pullfrog on #224 again).
 let latestClick = 0
+
+function openLayers(): string {
+  const drawers = store.drawers.filter((d) => !d.closing).map((d) => `${d.kind}:${d.id}`)
+  return `${drawers.join(",")}|${store.paneSlug ?? ""}|${location.href}`
+}
 
 function openOrFollow(key: string, href: string): void {
   const click = latestClick
-  const top = topThreadSlug()
-  const at = location.href
+  const layers = openLayers()
   void settle(key).then((place) => {
-    if (click !== latestClick || topThreadSlug() !== top || location.href !== at) return
+    if (click !== latestClick || openLayers() !== layers) return
     if (place === "held") openThread(key)
     else navigate(href, { reason: "a thread link the Console's boards do not have" })
   })
