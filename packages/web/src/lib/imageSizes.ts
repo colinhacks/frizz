@@ -38,8 +38,9 @@ export function learnImageSizes(known: Readonly<Record<string, readonly [number,
  * True when what is known changed.
  *
  * A shrunken copy (`&w=`, server/local-image-renditions.ts) decodes at the copy's size, not the file's, so
- * only its SHAPE can correct what is known: within 1% (a copy's height is rounded to a whole pixel) the
- * known size stands, and past it the known width is kept at the copy's shape. Taken as the file's, a copy's
+ * only its SHAPE can correct what is known: within what rounding a copy to whole pixels can move its shape
+ * (half a pixel each way, which is past 1% for a copy under 50px tall), the known size stands, and past it
+ * the known width is kept at the copy's shape. Taken as the file's, a copy's
  * size capped a framed picture at the copy's width (framedImageBox) on a surface wider than the one that
  * asked for it, and opened the viewer at it.
  */
@@ -47,7 +48,8 @@ export function learnLoadedImageSize(path: string, width: number, height: number
   if (!(width > 0 && height > 0)) return false
   const known = sizes.get(path)
   if (isShrunkCopy(src)) {
-    if (!known || Math.abs(known[0] / known[1] / (width / height) - 1) < 0.01) return false
+    const slack = Math.max(0.01, 1 / width + 1 / height)
+    if (!known || Math.abs(known[0] / known[1] / (width / height) - 1) <= slack) return false
     remember(path, [known[0], Math.round((known[0] * height) / width)])
     return true
   }

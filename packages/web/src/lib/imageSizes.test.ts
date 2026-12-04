@@ -23,6 +23,13 @@ test("a shrunken copy teaches no size, and keeps the one the server read when th
   // 480×300 is 1.600 and the file 1.599: the copy's height is rounded to a whole pixel.
   assert.equal(learnLoadedImageSize(sized, 480, 300, localImageUrl(sized, { width: 480 })), false)
   assert.deepEqual(knownImageSize(sized), [2880, 1801])
+
+  // A banner's copy is a few pixels tall, so its rounding moves the shape by more than 1%: 2880×200 at 240
+  // wide is 16.7px, drawn 17, 2% off.
+  const banner = "/shots/banner.png"
+  learnImageSizes({ [banner]: [2880, 200] })
+  assert.equal(learnLoadedImageSize(banner, 240, 17, localImageUrl(banner, { width: 240 })), false)
+  assert.deepEqual(knownImageSize(banner), [2880, 200])
 })
 
 test("a shrunken copy whose shape disagrees corrects the shape at the file's known width", () => {
