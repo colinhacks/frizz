@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { deflateSync } from "node:zlib"
-import { decodePngAsync, decodeRaster, encodePng, rasterDimensions, resizeTo, resizeToAsync, resizeToFit, type Raster } from "./raster.ts"
+import { deflateSync, inflateSync } from "node:zlib"
+import { decodePngAsync, decodeRaster, encodePng, encodePngAsync, rasterDimensions, resizeTo, resizeToAsync, resizeToFit, type Raster } from "./raster.ts"
 
 // These pin the codec's contract on images whose pixels are known by construction. Its agreement
 // with a real decoder was measured separately (2026-10-21): 141 PNG and ICO files from this machine
@@ -153,6 +153,64 @@ test("a picture decoded and shrunk in steps comes out the same as an icon done i
   const stepped = (await decodePngAsync(file))!
   assert.deepEqual(stepped.rgba, whole.rgba)
   assert.deepEqual((await resizeToAsync(stepped, 480, 343)).rgba, resizeTo(whole, 480, 343).rgba)
+})
+
+/**
+ * The longest stretch `work` held the thread, read as the widest gap between turns of a loop of
+ * setImmediate run beside it, including the stretch from its last turn to the end of the work.
+ */
+async function longestHold<T>(work: () => Promise<T>): Promise<{ value: T; longest: number }> {
+  let running = true
+  let last = performance.now()
+  let longest = 0
+  const spin = () => {
+    const now = performance.now()
+    longest = Math.max(longest, now - last)
+    last = now
+    if (running) setImmediate(spin)
+  }
+  setImmediate(spin)
+  const value = await work()
+  running = false
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  return { value, longest }
+}
+
+function timed<T>(work: () => T): { value: T; ms: number } {
+  const start = performance.now()
+  const value = work()
+  return { value, ms: performance.now() - start }
+}
+
+test("a picture's decode and shrink let the event loop run between bands, rather than holding it throughout", async () => {
+  // 2400×1500 of noise: 3.6M pixels, two dozen bands. Held throughout, the decode's unfilter took ~60ms
+  // and the shrink ~40ms in one stretch; banded, each stretch is a few ms (measured 2026-12-04, M1 Max).
+  // Against the work's own one-piece time, so a slower machine moves both sides.
+  const width = 2400, height = 1500
+  const rgba = new Uint8Array(width * height * 4)
+  let state = 7
+  for (let i = 0; i < rgba.length; i++) {
+    state = (state * 1103515245 + 12345) >>> 0
+    rgba[i] = i % 4 === 3 ? 255 : (state >> 16) & 0xff
+  }
+  const file = encodePng({ width, height, rgba })
+  // Warm, so the one-piece timings are not a cold JIT's. The decode's own share is what is left after the
+  // inflate, which the stepped decode runs on libuv's pool.
+  resizeTo(decodeRaster(file)!, 960, 600)
+  const inflate = timed(() => inflateSync(file.subarray(41, 41 + file.readUInt32BE(33))))
+  const whole = timed(() => decodeRaster(file))
+  const unfilter = whole.ms - inflate.ms
+
+  const decoded = await longestHold(() => decodePngAsync(file))
+  assert.deepEqual(decoded.value, whole.value)
+  assert.ok(decoded.longest < unfilter / 3, `the decode held the thread ${decoded.longest.toFixed(1)}ms at a stretch, of ${unfilter.toFixed(1)}ms in one piece`)
+
+  const wholeResize = timed(() => resizeTo(whole.value!, 960, 600))
+  const small = await longestHold(() => resizeToAsync(whole.value!, 960, 600))
+  assert.deepEqual(small.value, wholeResize.value)
+  assert.ok(small.longest < wholeResize.ms / 3, `the shrink held the thread ${small.longest.toFixed(1)}ms at a stretch, of ${wholeResize.ms.toFixed(1)}ms in one piece`)
+
+  assert.deepEqual(decodeRaster(await encodePngAsync(small.value)), small.value)
 })
 
 test("resizeToFit keeps proportions and never enlarges", () => {
