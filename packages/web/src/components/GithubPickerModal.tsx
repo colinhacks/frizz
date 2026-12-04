@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation } from "@tanstack/react-query"
 import { ArrowLeft, ArrowUpRight, Check, CircleCheck, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Github, Inbox, Loader2, MessageSquare } from "lucide-react"
 import { type DispatchInput, type DispatchProfileSnapshot, type GithubBatchInput, type GithubItem } from "@frizz/shared"
@@ -21,6 +21,7 @@ import { githubLabelColors } from "../lib/githubLabelColors.ts"
 import { PRIMER } from "../lib/primer.ts"
 import { compactAge } from "../lib/activityTime.ts"
 import { useIsMobile } from "../lib/mobile.ts"
+import { trackLayerEdge } from "../lib/queueDockInset.ts"
 
 type Kind = "issues" | "prs"
 type Sort = "recent" | "reactions"
@@ -58,6 +59,15 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
   const phone = useIsMobile()
   // The footer row, which the settings panel hangs off (GithubPromptPopover says why).
   const footerRef = useRef<HTMLDivElement>(null)
+  // ON A PHONE IT IS A PAGE WHOSE START SITS ON THE BOTTOM EDGE, and starting a batch raises a toast while it is
+  // open: its footer row is published, so the toast stands above it (lib/queueDockInset.ts trackLayerEdge),
+  // whatever it opened over. The row mounts a commit after this (the overlay's portal), hence the state.
+  const [footer, setFooter] = useState<HTMLDivElement | null>(null)
+  const footerRefs = useCallback((el: HTMLDivElement | null) => {
+    footerRef.current = el
+    setFooter(el)
+  }, [])
+  useEffect(() => (phone && footer ? trackLayerEdge("github-picker-footer", footer) : undefined), [phone, footer])
   // The batch dispatches with the SAME durable new-thread profile the prompt box uses — the selector
   // below writes it, so choosing here also becomes the composer's next default (one profile, not a
   // picker-local copy that silently diverges). A Codex cache refresh can invalidate the saved pair
@@ -391,7 +401,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
             least actionable number here, and the one that goes on a phone once anything is checked)
             gives way. Checked rows can be scrolled far out of view, so this is the only place the full
             count is always visible. */}
-        <div ref={footerRef} className="-mx-5 mt-3 flex items-center gap-3 border-t border-border/60 px-5 pt-3">
+        <div ref={footerRefs} className="-mx-5 mt-3 flex items-center gap-3 border-t border-border/60 px-5 pt-3">
           {/* No count over a repo the App cannot see: its zero is unknown, not none. */}
           {pages && !appInstall && (
             <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[11.5px] text-muted-60 pointer-coarse:text-[13px]">
