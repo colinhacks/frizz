@@ -40,6 +40,14 @@ Frizz is driven by the prompt. When something is the agent's to do, the way to g
 - **Worktrees** are left out on purpose: the agent makes and cleans up its own.
 - **Stopping a shell, a monitor or a sub-agent** has no control in its drawer (removed 2026-12-04, after a check and then a labeled Stop button). Tell the agent to stop it. The maintainer: *"Honestly, most like first-party harnesses don't have like a stop button. It also just seems kind of weird to me that it exists … I want to really avoid this if possible. Like unnecessary UI."*
 
+# Controls stay put: no icon that comes and goes with state
+
+A control is drawn in the same place whatever the state, and its state shows in how it looks (grayed, dotted, spinning), never in whether it is there. No icon appears only when there is something to do, waits on a fetch before it is drawn, or swaps for a different icon in the same slot when a layout changes. The row never reflows under the pointer, and the reader never wonders where a control went (maintainer 2026-12-04: *"I don't really like it when the UI just like is magically changing"*).
+
+- **The update icon** in the status row and at the rail's foot is drawn from the first frame, grayed while there is nothing to install or before the launcher has answered. It used to wait for that answer, and it never showed on a board no launcher answered for.
+- **The thread pane's header has no full-screen door.** Hiding the sidebar is full screen, and the line between them (`PaneEdgeToggle`) and ⌘\ already do it, so the header's ⤢ and its folded twin ⤡ were a second control that changed shape with the layout. Both were removed 2026-12-04.
+- When a control truly does not apply, gray it out and let its tooltip say why. Remove it only when it never applies on that surface at all.
+
 # Web UI completion rule — proportionate, not reflexive
 
 Browser QA is for the changes where a browser is what actually settles the question, not for every diff
