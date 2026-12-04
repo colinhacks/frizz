@@ -210,6 +210,40 @@ test("repeat restart clicks coalesce and status is served by the public owner", 
   }
 })
 
+test("an unchanged status is a bodiless 304, and a restart changes its tag", async () => {
+  const current = await child("one")
+  let release: ((result: RestartResult) => void) | undefined
+  const port = await freePort()
+  const proxy = new RestartSupervisorProxy({ port, childPort: () => current.port, restart: () => new Promise<RestartResult>((resolve) => { release = resolve }) })
+  const origin = { origin: `http://127.0.0.1:${port}` }
+  try {
+    await proxy.listen()
+    const first = await getBytes(port, SUPERVISOR_STATUS_PATH, origin)
+    assert.equal(first.status, 200)
+    assert.equal(first.headers["cache-control"], "private, no-cache, no-transform", "stored, and asked for every time")
+    const etag = String(first.headers.etag)
+    assert.match(etag, /^W\/"/)
+    const again = await getBytes(port, SUPERVISOR_STATUS_PATH, { ...origin, "if-none-match": etag })
+    assert.equal(again.status, 304)
+    assert.equal(again.body.length, 0)
+    assert.equal(again.headers.etag, etag)
+
+    // A restart is a different answer: never the cached one.
+    // The restart's own answer waits for the restart, which this test holds open until it has looked.
+    const restart = getBytes(port, SUPERVISOR_RESTART_PATH, origin, "POST")
+    await eventually(() => (release ? true : undefined), "the restart action")
+    const during = await getBytes(port, SUPERVISOR_STATUS_PATH, { ...origin, "if-none-match": etag })
+    assert.equal(during.status, 200)
+    assert.match(during.body.toString(), /"state":"restarting"/)
+    assert.notEqual(during.headers.etag, etag)
+    release!({ state: "ready" })
+    assert.equal((await restart).status, 202)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
 test("public supervisor fails closed on a forbidden restart or occupied public port", async () => {
   const current = await child("one")
   const port = await freePort()

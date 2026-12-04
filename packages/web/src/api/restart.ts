@@ -347,7 +347,10 @@ export function isDevFrizzBuild(status: FrizzSupervisorStatus | null): boolean {
 
 export async function getFrizzSupervisorStatus(fetcher: typeof fetch = fetch): Promise<FrizzSupervisorStatus | null> {
   try {
-    const response = await fetcher("/_frizz/control/status", { headers: { "cache-control": "no-store" } })
+    // No `no-store`: the launcher answers `no-cache` with a validator, so the browser asks every time and an
+    // unchanged status comes back as a bodiless 304 (server restart-supervisor.ts). A launcher from before
+    // still says `no-store`, which the browser obeys without being asked.
+    const response = await fetcher("/_frizz/control/status")
     if (response.status === 401) {
       evictExpiredRemoteSession()
       return null
