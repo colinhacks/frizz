@@ -37,7 +37,7 @@ import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./Pro
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
-import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_ICON, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
 import { useProjectRailLabeled, useProjectRailShowing, type ProjectRailStyle } from "../lib/projectRail.ts"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
@@ -372,8 +372,9 @@ function QueueBadge({ count, className }: { count: number; className?: string })
       size="rail"
       label={`${count} in the queue`}
       data-rail-queue-count={count}
-      // With no placement it sits at the end of a labeled row, in the line, rather than on a square's corner.
-      className={className === undefined ? "pointer-events-none" : `pointer-events-none absolute border border-bg ${className}`}
+      // With no placement it sits at the end of a labeled row, in the line, rather than on a square's corner,
+      // lowered with the row's icon onto the label's cap band (railControls.ts SIDEBAR_ICON_SLOT).
+      className={className === undefined ? "pointer-events-none translate-y-[0.375px]" : `pointer-events-none absolute border border-bg ${className}`}
     />
   )
 }
@@ -416,7 +417,7 @@ function RailAllProjects({ projects, counts, current, labeled }: {
       >
         {labeled ? (
           <>
-            <AllProjectsFolder projects={projects} counts={counts} size={ROW_SQUARE} />
+            <span className={SIDEBAR_ICON_SLOT}><AllProjectsFolder projects={projects} counts={counts} size={ROW_SQUARE} /></span>
             <span className="min-w-0 flex-1 truncate">{CONSOLE_LABEL}</span>
             {queued ? <QueueBadge count={queued} /> : null}
           </>
@@ -534,7 +535,7 @@ export function RailLink({
       >
         {labeled ? (
           <>
-            <span className={project.stale ? "grayscale" : undefined}>
+            <span className={`${SIDEBAR_ICON_SLOT} ${project.stale ? "grayscale" : ""}`}>
               <ProjectSquare project={project} size={ROW_SQUARE} />
             </span>
             <span className="min-w-0 flex-1 truncate">{project.name}</span>
@@ -951,7 +952,7 @@ export function ProjectRail() {
         >
           {labeled ? (
             <>
-              <span className="flex w-5 shrink-0 justify-center"><House size={SIDEBAR_ICON} /></span>
+              <span className={SIDEBAR_ICON_SLOT}><House size={SIDEBAR_ICON} className={SIDEBAR_HOUSE_NUDGE} /></span>
               Projects
             </>
           ) : (
@@ -1021,7 +1022,7 @@ export function ProjectRail() {
             onClick={addProject.start}
             className={`${SIDEBAR_ROW} mt-0.5 text-muted-70 disabled:opacity-50`}
           >
-            <span className="flex w-5 shrink-0 justify-center"><Plus size={SIDEBAR_ICON} /></span>
+            <span className={SIDEBAR_ICON_SLOT}><Plus size={SIDEBAR_ICON} /></span>
             Add project
           </button>
         ) : null}
@@ -1138,7 +1139,7 @@ function RailFoot({ labeled }: { labeled: boolean }) {
           >
             {labeled ? (
               <>
-                <span className="flex w-5 shrink-0 justify-center"><SettingsIcon size={SIDEBAR_ICON} aria-hidden="true" /></span>
+                <span className={SIDEBAR_ICON_SLOT}><SettingsIcon size={SIDEBAR_ICON} aria-hidden="true" /></span>
                 Settings
               </>
             ) : (

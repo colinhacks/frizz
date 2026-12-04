@@ -27,7 +27,7 @@ import { rpc } from "../api/rpc.ts"
 import { changelogQueryKey, pendingSummaries } from "../lib/changelog.ts"
 import { PACKAGE_LABEL } from "../lib/changelogNav.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON, SIDEBAR_ICON, SIDEBAR_ROW } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction, useTickingSteps } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
@@ -523,7 +523,7 @@ export function RestartActionButton({
       onClick={checks ? onCheck : current ? undefined : onClick}
     >
       {sidebar ? (
-        <span className="flex w-5 shrink-0 justify-center">
+        <span className={SIDEBAR_ICON_SLOT}>
           <RefreshCw size={SIDEBAR_ICON} aria-hidden="true" className={busy || checking ? "animate-spin" : undefined} />
         </span>
       ) : (

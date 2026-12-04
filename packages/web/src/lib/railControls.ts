@@ -65,3 +65,15 @@ export const SIDEBAR_STEP_PX = 34
 
 /** The glyph in a labeled row's 20px icon slot (House, Plus, the gear, reload). */
 export const SIDEBAR_ICON = 16
+
+/**
+ * A labeled row's 20px icon slot, lowered onto its label's cap band. MEASURED 2026-12-04 with ink-align in
+ * the sans UI font at 13px, dark and light: every icon in a `SIDEBAR_ROW` sat 0.38px HIGH of its label's cap
+ * band under `items-center` (a project's square, the Console folder, Plus, the gear, reload), because the
+ * label's cap band sits below the middle of its line box. Text moves in whole pixels and a transform does
+ * not, so the icon moves. Re-measure if the row's type size or font changes.
+ */
+export const SIDEBAR_ICON_SLOT = "flex w-5 shrink-0 justify-center translate-y-[0.375px]"
+
+/** lucide's House paints its ink 0.31px above its box's center at 16px (measured as above): its extra drop. */
+export const SIDEBAR_HOUSE_NUDGE = "translate-y-[0.3px]"
