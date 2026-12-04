@@ -8,43 +8,23 @@
 // at a time and queues the rest, so a new aside can show as waiting before it starts.
 //
 // It opens from the header and the phone's actions sheet (a question about the whole thread) and from the
-// comment selection bar beside Comment (a question about a passage, which the aside is shown quoted).
+// comment selection bar beside Comment (a question about a passage, which the aside is shown quoted). It
+// renders Markdown, so it is part of the thread-surfaces chunk (threadSurfaces.ts), and the page hosts it
+// through AsideHost.tsx, which is all the entry carries.
 import { useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useSnapshot } from "valtio"
 import { ChevronLeft, Loader2 } from "lucide-react"
 import type { AsidePassage, AsideStatus, ThreadView } from "@frizz/shared"
+import { isForcedSendChord, boxKey } from "../lib/composerKeyboard.ts"
 import { rpc } from "../api/rpc.ts"
-import { showToast, store } from "../store.ts"
+import { showToast } from "../store.ts"
 import { Dialog } from "./ui/Dialog.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { draftKey, draftStore, mergeIntoDraft, useProjectDir, useThreadSessionId } from "../lib/drafts.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { parseStoredComments, serializeStoredComments } from "../lib/transcriptComments.ts"
-import { useThreadSnapshot } from "../hooks.ts"
 import { openForkDialog } from "./ForkThreadDialog.tsx"
-
-/** Where an aside was asked from: the whole thread, or a passage of one message. */
-export interface AsideRequest {
-  slug: string
-  /** The passage, with where it is, for an aside started from a selection. */
-  passage?: AsidePassage
-}
-
-/** Open Ask aside for a thread, or for a passage of it. */
-export function openAside(request: AsideRequest): void {
-  store.aside = request
-}
-
-/** The one Ask aside dialog, hosted by the page (PageHosts) like the Fork dialog. */
-export function AsideHost() {
-  const request = useSnapshot(store).aside as AsideRequest | null
-  const thread = useThreadSnapshot(request?.slug)
-  if (!request || !thread) return null
-  const key = `${request.slug}:${request.passage?.sourceId ?? ""}:${request.passage?.start ?? ""}`
-  return <AsideDialog key={key} thread={thread} passage={request.passage} onClose={() => { store.aside = null }} />
-}
 
 /** The question and answer as one block of text, for the prompt box or a comment. */
 export function asideTranscript(question: string, answer: string): string {
@@ -56,7 +36,7 @@ const POLL_MS = 1000
 const LIST_SHOWN = 5
 const unfinished = (status: AsideStatus | undefined) => status === "waiting" || status === "running"
 
-function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; passage?: AsideRequest["passage"]; onClose: () => void }) {
+export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; passage?: AsidePassage; onClose: () => void }) {
   const [question, setQuestion] = useState("")
   const field = useRef<HTMLTextAreaElement>(null)
   const projectDir = useProjectDir()
@@ -167,10 +147,11 @@ function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; passage
         {!shownId ? (
           <>
             <textarea
+              data-1p-ignore
               ref={field}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }}
+              onKeyDown={(e) => { if (isForcedSendChord(boxKey(e))) { e.preventDefault(); submit() } }}
               rows={3}
               aria-label="Your question"
               placeholder={passage ? "What do you want to know about this?" : "What do you want to know about this thread?"}

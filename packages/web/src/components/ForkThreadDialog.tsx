@@ -18,6 +18,7 @@ import { Dialog } from "./ui/Dialog.tsx"
 import { Select } from "./ui/Select.tsx"
 import { Switch } from "./ui/Switch.tsx"
 import { draftKey, draftStore, useProjectDir } from "../lib/drafts.ts"
+import { boxKey, isForcedSendChord } from "../lib/composerKeyboard.ts"
 import { buildMessageWithComments, parseStoredComments, serializeStoredComments, type TranscriptComment } from "../lib/transcriptComments.ts"
 import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
 import { useThreadSnapshot } from "../hooks.ts"
@@ -191,10 +192,11 @@ export function ForkThreadDialog({ thread, initialPrompt = "", onClose }: { thre
         <label className="flex flex-col gap-1.5">
           <span className="text-[11px] font-medium text-muted-75">First message to the fork</span>
           <textarea
+            data-1p-ignore
             ref={field}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }}
+            onKeyDown={(e) => { if (isForcedSendChord(boxKey(e))) { e.preventDefault(); submit() } }}
             rows={4}
             placeholder="What should the fork do differently?"
             className="w-full resize-y rounded-md border border-border-strong bg-bg px-2.5 py-2 text-fg outline-none placeholder:text-muted-60 focus:border-focus-ink-60"

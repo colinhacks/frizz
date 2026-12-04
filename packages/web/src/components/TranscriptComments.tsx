@@ -15,7 +15,7 @@ import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
 import { useThreadSnapshot } from "../hooks.ts"
 import { offersFork } from "../lib/forkDividers.ts"
-import { openAside } from "./AsideDialog.tsx"
+import { openAside } from "./AsideHost.tsx"
 import {
   COMMENT_UI_ATTR,
   COMMENTABLE_ATTR,

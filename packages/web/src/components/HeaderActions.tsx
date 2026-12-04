@@ -12,7 +12,7 @@ import { ExpandThreadLink } from "./ExpandThreadLink.tsx"
 import { CollapseThreadLink } from "./CollapseThreadLink.tsx"
 import { openForkDialog } from "./ForkThreadDialog.tsx"
 import { offersFork } from "../lib/forkDividers.ts"
-import { openAside } from "./AsideDialog.tsx"
+import { openAside } from "./AsideHost.tsx"
 
 // The retry message + follow-up now live in lib/retrySession so the sidebar's hover-revealed Retry
 // shares this exact recovery path. Re-exported for existing importers.

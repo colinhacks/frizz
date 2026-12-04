@@ -50,7 +50,7 @@ function ForkList({ slugs, sourceId }: { slugs: string[]; sourceId?: string }) {
       {open && (
         // The ruled aside an opened divider shows its body in (FrizzWake's TimerDivider), scrolling past a
         // dozen so a turn forked a hundred times stays one screen tall.
-        <ul id={listId} className="m-0 mt-1.5 flex max-h-[320px] list-none flex-col overflow-y-auto border-l border-border/70 p-0 pl-1.5" data-fork-list="">
+        <ul id={listId} data-scroll-view="one" className="m-0 mt-1.5 flex max-h-[320px] list-none flex-col overflow-y-auto border-l border-border/70 p-0 pl-1.5" data-fork-list="">
           {slugs.map((slug) => <ForkListRow key={slug} slug={slug} />)}
         </ul>
       )}

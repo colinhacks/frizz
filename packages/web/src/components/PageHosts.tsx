@@ -2,7 +2,7 @@ import { GithubHovercards } from "./GithubHovercards.tsx"
 import { LightboxHost } from "./lazySurfaces.tsx"
 import { Toaster } from "./Toaster.tsx"
 import { ForkDialogHost } from "./ForkThreadDialog.tsx"
-import { AsideHost } from "./AsideDialog.tsx"
+import { AsideHost } from "./AsideHost.tsx"
 import { useKeyboardPanGuard } from "../lib/touchPanGuard.ts"
 import { useEdgeSwipePassThrough } from "../lib/edgeSwipe.ts"
 
