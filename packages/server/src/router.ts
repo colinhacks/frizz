@@ -3799,7 +3799,12 @@ export function createRouter(ctx: AppContext) {
       handler: ({ input }) => audit("scheduleRunNow", { project: thisProject, detail: { schedule: input.id } }, async () => {
         scheduleNamed(input.id)
         if (!scheduleRunner) throw new RpcRefusal("Schedules are not available in this project.")
-        const made = await scheduleRunner.runNow(input.id)
+        // A dispatch that fails here (signed out, a runtime missing) is already recorded on the schedule as its
+        // `lastError`, so it answers as a refusal carrying the same words, not as a server fault.
+        const made = await scheduleRunner.runNow(input.id).catch((err: unknown) => {
+          if (err instanceof RpcRefusal) throw err
+          throw new RpcRefusal(err instanceof Error ? err.message : String(err))
+        })
         return { slug: made.slug }
       }, (result) => ({ thread: result.slug })),
     }),
