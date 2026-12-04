@@ -17,7 +17,7 @@ import { ContextReading } from "./ContextMeter.tsx"
 import { HeaderFacts } from "./ThreadHeaderFacts.tsx"
 import { LifecycleReadout } from "./ThreadLifecycle.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
-import { SheetLoader } from "./FrizzLoader.tsx"
+import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
 import { PHONE_SHEET_BAR, PHONE_SHEET_TITLE, SheetClose } from "./ui/SheetHeader.tsx"
 
 // One SUB-AGENT layer of the side-drawer stack: a right sheet (same slide/backdrop family as the
@@ -220,7 +220,9 @@ export function SubAgentSheet({
                 Transcript unavailable (agent completed or cleaned up).
               </div>
             ) : !bodyReady || q.isLoading || messages.length === 0 ? (
-              <SheetLoader label="Loading transcript" />
+              // The conversation's placeholder (ThreadSkeleton.tsx), on the column's own inset, under the
+              // real header and steer box: a sub-agent's transcript is a thread's, drawn in a drawer.
+              <TranscriptSkeleton label="Loading transcript" />
             ) : (
               // A child that dispatched children of its OWN renders Agent cards and completion
               // dividers in here. Without a slug those titles were dead text — the maintainer's "some

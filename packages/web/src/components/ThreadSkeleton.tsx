@@ -31,8 +31,8 @@ const SKELETON_DELAY_MS = 250
  * a mount that takes over from another (the route's, then the chunk's, then the transcript's) carries on
  * from that one rather than fading in from blank again: the bones already on screen stay there.
  */
-function useSkeletonReveal(): CSSProperties {
-  const [clock] = useState(() => loaderClockFor(THREAD_LOADER_LABEL))
+function useSkeletonReveal(label: string): CSSProperties {
+  const [clock] = useState(() => loaderClockFor(label))
   const [elapsed] = useState(() => clock.elapsed(performance.now()))
   useLayoutEffect(() => {
     clock.enter(performance.now())
@@ -86,14 +86,16 @@ function Turn({ turn: [steer, tools, prose], first }: { turn: (typeof SKELETON_T
 /**
  * The conversation's placeholder: the first turns of a thread, top down from where its first row lands,
  * fading out toward the prompt box so a column taller than the pattern never ends on a cut bone. It fills
- * the space it is given, the transcript's scroller or the column under a placeholder header.
+ * the space it is given, the transcript's scroller or the column under a placeholder header. `label` names
+ * the wait, for a screen reader and for its fade's clock: a sub-agent's drawer is its own wait, not its
+ * thread's.
  */
-export function TranscriptSkeleton() {
-  const reveal = useSkeletonReveal()
+export function TranscriptSkeleton({ label = THREAD_LOADER_LABEL }: { label?: string }) {
+  const reveal = useSkeletonReveal(label)
   return (
     <div
       role="status"
-      aria-label={THREAD_LOADER_LABEL}
+      aria-label={label}
       data-transcript-skeleton
       className="skeleton-reveal flex h-full min-h-0 flex-1 flex-col overflow-hidden px-6 pt-5 [mask-image:linear-gradient(to_bottom,black_55%,transparent)]"
       style={reveal}
@@ -113,7 +115,7 @@ export function TranscriptSkeleton() {
 export function ThreadSkeleton({ onClose, phone: forcePhone }: { onClose?: () => void; phone?: boolean }) {
   const mobile = useIsMobile()
   const phone = forcePhone ?? (mobile && onClose !== undefined)
-  const reveal = useSkeletonReveal()
+  const reveal = useSkeletonReveal(THREAD_LOADER_LABEL)
   return (
     <div data-thread-skeleton className="flex min-h-0 flex-1 flex-col">
       {phone ? <PhoneHeaderSkeleton onClose={onClose} reveal={reveal} /> : <HeaderSkeleton onClose={onClose} reveal={reveal} />}
