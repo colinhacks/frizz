@@ -199,6 +199,43 @@ test("the open-questions bar above the prompt box jumps to embedded and virtuali
       earlyId,
     )
 
+    // 3. A pick that opens a follow-up counts it: one registration, two questions on screen.
+    const fuSlug = "open-qnav-followup"
+    const fuSession = "42e85cbe-5555-4000-9000-000000000003"
+    execFileSync("sqlite3", [db, `DELETE FROM thread_question WHERE project_id = '${board.projectId}' AND thread_slug = '${fuSlug}';`])
+    execFileSync("sqlite3", [db, `INSERT OR REPLACE INTO session
+      (project_id, slug, session_id, thread_name, spawned_at, title, backend, claude_runtime, model, effort, permission_mode, rested_at)
+      VALUES ('${board.projectId}', '${fuSlug}', '${fuSession}', 'frizz-${fuSlug}',
+      '2026-12-01T20:00:00Z', 'Follow-up question', 'claude', 'broker', 'opus', 'high', 'default', '2026-12-01T20:05:00Z')`])
+    await api.mutate("ask", {
+      slug: fuSlug,
+      questions: [{
+        handle: "store",
+        kind: "question",
+        question: "Should the settings store use SQLite or a JSON file?",
+        options: [
+          { label: "SQLite", recommended: true, followUps: [{ handle: "store-path", kind: "question", question: "Where should the database file live?", options: [{ label: "Beside the sessions database" }, { label: "In .frizz/" }] }] },
+          { label: "JSON file" },
+        ],
+      }],
+    })
+    writeFileSync(join(jsonlDir, `${fuSession}.jsonl`), [
+      JSON.stringify({ type: "user", uuid: "fu-1", timestamp: "2026-12-01T20:01:00.000Z", message: { role: "user", content: "Pick a settings store." } }),
+      JSON.stringify({ type: "assistant", uuid: "fa-1", timestamp: "2026-12-01T20:05:00.000Z", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "One call:\n\n```question\nid: store\n```" }] } }),
+    ].join("\n") + "\n")
+    const fuSurface = `[data-thread-surface="${fuSlug}"]`
+    await page.goto(`${baseUrl}/project/${board.projectSlug}?thread=${fuSlug}`, { waitUntil: "networkidle2" })
+    await page.waitForSelector(`${fuSurface} [data-open-questions="1"]`, { visible: true, timeout: 30_000 })
+    const pick = (label: string) => page.evaluate((s, l) => {
+      const option = [...document.querySelectorAll<HTMLElement>(`${s} [data-question-option]`)].find((o) => o.textContent?.includes(l))
+      option!.querySelector<HTMLButtonElement>("button")!.click()
+    }, fuSurface, label)
+    await pick("SQLite")
+    await page.waitForSelector(`${fuSurface} [data-open-questions="2"]`, { timeout: 5_000 })
+    assert.match(await page.$eval(`${fuSurface} [data-open-questions] > button`, (b) => b.textContent ?? ""), /2 questions/)
+    await pick("JSON file")
+    await page.waitForSelector(`${fuSurface} [data-open-questions="1"]`, { timeout: 5_000 })
+
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
 import { Bus } from "./bus.ts"
 import type { CodexModel, ServerEvent } from "@frizz/shared"
-import { AwaitingHint, QUESTION_FENCE_RETIRED_AT, shellDoneMessage, wakeDeliveryToken } from "@frizz/shared"
+import { AwaitingHint, mergedWakeMessage, networkResumeSteer, QUESTION_FENCE_RETIRED_AT, shellDoneMessage, wakeDeliveryToken } from "@frizz/shared"
 import { permMarkerPath, type Project } from "./project.ts"
 import { degradeIfAwaitingAnswer, deriveNeedsYou } from "./board.ts"
 import { frizzHookFailure, hookFailureLine, FRIZZ_HOOK_FILES, HOOK_FAILURE_REPORT_EVERY_MS, type HookFailure, parseLine, applyRecord, applyEvent, computeTurn, newTailState, createTailer, shellProbeTtlMs, defaultBrokerDaemonAlive, hasQuestionBlock, isClaudeAuthErrorText, isRealUserMessage, parseSignalFence, FENCE_BODY_MAX, markerDecision, pendingCallDeadline, unwrapShellCommand, FOREIGN_FRESH_MS, parseWindowsShellHolderReport, probeShellsAlive, probeShellVerdicts, findShellProcesses, shellForkWindow, shellForkWindowClosesAt, windowsShellHolderCommand, type ShellLaunch, type ShellVerdict } from "./tailer.ts"
@@ -6069,4 +6069,138 @@ test("a steps report is the human coming in: the fence again after it is a reply
   assert.equal(run("Done"), false, "after the human's Done: a reply")
   assert.equal(run("Done 1 of 2:\n- [x] Approve the npm sign-in.\n- [ ] Merge it."), false, "a partial report too")
   assert.equal(run("Done 1 of 1:\n- [x] Approve the npm sign-in."), false, "and one of every step done")
+})
+
+// ---- ANTHROPIC REFUSED THE NETWORK (backend/network-block.ts) ----
+const NETWORK_BLOCKED_TEXT = "API Error: Request blocked before it reached Anthropic's API (HTTP 403) · the network this request came from isn't allowed: usually an unsupported region, or a VPN, proxy or hosting network · signing in again won't change this · check your VPN or network and retry"
+const networkBlocked = (at: string) => ({
+  type: "assistant", isApiErrorMessage: true, error: "invalid_request", apiErrorStatus: 403, timestamp: at,
+  message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: NETWORK_BLOCKED_TEXT }] },
+})
+
+const userSays = (at: string, text: string) => ({ type: "user", timestamp: at, message: { content: [{ type: "text", text }] } })
+const modelSays = (at: string, text: string) => ({ type: "assistant", timestamp: at, message: { model: "claude-opus-4-8", content: [{ type: "text", text }] } })
+
+test("networkBlock: the blocked record raises it, a user record clears it, and it reaches telemetry's shape", () => {
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, networkBlocked("2026-12-04T09:53:11.180Z"))
+  assert.deepEqual(s.networkBlock, { cause: "blocked", at: "2026-12-04T09:53:11.180Z", since: "2026-12-04T09:53:11.180Z", bounces: 0 })
+  assert.equal(s.apiFault, true)
+  assert.equal(s.limitFault, undefined)
+  applyRecord(s, userSays("2026-12-04T09:54:00.000Z", "try again"))
+  assert.equal(s.networkBlock, undefined, "the continue that answers it is what clears it")
+  applyRecord(s, networkBlocked("2026-12-04T09:54:01.000Z"))
+  assert.deepEqual(s.networkBlock, { cause: "blocked", at: "2026-12-04T09:54:01.000Z", since: "2026-12-04T09:53:11.180Z", bounces: 0 }, "a second block is the same outage, and a human's retry is not Frizz's bounce")
+  applyRecord(s, modelSays("2026-12-04T09:55:00.000Z", "On it."))
+  assert.equal(s.networkBlock, undefined, "a real answer clears it")
+})
+
+test("networkBlock: one outage across Frizz's refused continues, ended only by the model answering", () => {
+  const s = newTailState("t", "sid", "/x")
+  const resumed = `${networkResumeSteer()}\n\n${wakeDeliveryToken("abc123")}`
+  applyRecord(s, networkBlocked("2026-12-04T09:00:00.000Z"))
+  applyRecord(s, userSays("2026-12-04T09:05:00.000Z", resumed))
+  applyRecord(s, networkBlocked("2026-12-04T09:05:01.000Z"))
+  assert.deepEqual(s.networkBlock, { cause: "blocked", at: "2026-12-04T09:05:01.000Z", since: "2026-12-04T09:00:00.000Z", bounces: 1 }, "Frizz's continue refused again is a bounce")
+  applyRecord(s, userSays("2026-12-04T09:07:00.000Z", resumed))
+  applyRecord(s, networkBlocked("2026-12-04T09:07:01.000Z"))
+  assert.equal(s.networkBlock?.bounces, 2)
+  applyRecord(s, userSays("2026-12-04T09:08:00.000Z", resumed))
+  applyRecord(s, modelSays("2026-12-04T09:08:05.000Z", "Picking up where I left off."))
+  assert.equal(s.networkBlock, undefined)
+  applyRecord(s, userSays("2026-12-04T10:00:00.000Z", "next task"))
+  applyRecord(s, networkBlocked("2026-12-04T10:00:01.000Z"))
+  assert.deepEqual(s.networkBlock, { cause: "blocked", at: "2026-12-04T10:00:01.000Z", since: "2026-12-04T10:00:01.000Z", bounces: 0 }, "after a real answer, a block starts a new outage")
+})
+
+test("networkBlock: a thread resting on a done, a question or steps is never one to continue", () => {
+  const rests = {
+    done: "Shipped.\n\n```done\n- Fixed it.\n```",
+    question: "Which store?\n\n```question\nid: store\nkind: choice\nquestion: Which store?\noptions:\n  - SQLite\n  - JSON file\n```",
+    steps: "```awaiting\nsteps:\n  - Approve the sign-in.\n```",
+  }
+  for (const [kind, text] of Object.entries(rests)) {
+    const s = newTailState("t", "sid", "/x")
+    applyRecord(s, userSays("2026-12-04T09:00:00.000Z", "go"))
+    applyRecord(s, networkBlocked("2026-12-04T09:00:01.000Z"))
+    applyRecord(s, userSays("2026-12-04T09:05:00.000Z", "try again"))
+    applyRecord(s, modelSays("2026-12-04T09:05:05.000Z", text))
+    assert.equal(s.networkBlock, undefined, `${kind}: its rest is the thread's last word, and no block stands under it`)
+    assert.ok(s.lastFence || s.lastAssistantHasQuestion, `${kind}: the rest itself registered`)
+  }
+})
+
+// THE MACHINE WENT OFFLINE: the same fault, another cause. Shapes copied from real transcripts.
+const offline = (at: string, apiError: string | undefined, text: string, stop = "stop_sequence") => ({
+  type: "assistant", isApiErrorMessage: true, error: "server_error", ...(apiError ? { apiError } : {}), timestamp: at,
+  message: { model: "<synthetic>", stop_reason: stop, content: [{ type: "text", text }] },
+})
+
+test("networkBlock: a connection failure raises it as offline, and joins the outage a block began", () => {
+  const cases: [string | undefined, string][] = [
+    ["connection_failed", "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"],
+    ["connection_failed", "API Error: Connection lost mid-response. The response above may be incomplete."],
+    ["stream_idle_timeout", "API Error: The response stopped arriving. The response above may be incomplete."],
+    ["computer_slept", "API Error: Your computer went to sleep mid-response. The response above may be incomplete."],
+  ]
+  for (const [code, text] of cases) {
+    const s = newTailState("t", "sid", "/x")
+    applyRecord(s, offline("2026-12-04T09:00:00.000Z", code, text))
+    assert.deepEqual(s.networkBlock, { cause: "offline", at: "2026-12-04T09:00:00.000Z", since: "2026-12-04T09:00:00.000Z", bounces: 0 }, `${code ?? "no code"}: ${text}`)
+  }
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, networkBlocked("2026-12-04T09:00:00.000Z"))
+  applyRecord(s, userSays("2026-12-04T09:05:00.000Z", `${networkResumeSteer()}\n\n${wakeDeliveryToken("abc")}`))
+  applyRecord(s, offline("2026-12-04T09:05:01.000Z", "connection_failed", "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"))
+  assert.deepEqual(s.networkBlock, { cause: "offline", at: "2026-12-04T09:05:01.000Z", since: "2026-12-04T09:00:00.000Z", bounces: 1 }, "the newest record names the cause; the outage keeps its start and its bounces")
+})
+
+test("networkBlock: a response cut off mid-stream keeps the outage and its bounces; a completed one ends it", () => {
+  const resumed = `${networkResumeSteer()}\n\n${wakeDeliveryToken("abc")}`
+  const stopped = "API Error: The response stopped arriving. The response above may be incomplete."
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, networkBlocked("2026-12-04T09:00:00.000Z"))
+  applyRecord(s, userSays("2026-12-04T09:05:00.000Z", resumed))
+  applyRecord(s, modelSays("2026-12-04T09:05:02.000Z", "Picking up where"))
+  applyRecord(s, offline("2026-12-04T09:05:40.000Z", "stream_idle_timeout", stopped))
+  assert.deepEqual(s.networkBlock, { cause: "offline", at: "2026-12-04T09:05:40.000Z", since: "2026-12-04T09:00:00.000Z", bounces: 1 }, "partial output before the stream stopped is not an answer")
+  applyRecord(s, userSays("2026-12-04T09:07:00.000Z", resumed))
+  applyRecord(s, modelSays("2026-12-04T09:07:02.000Z", "Picking up"))
+  applyRecord(s, offline("2026-12-04T09:07:40.000Z", "stream_idle_timeout", stopped))
+  assert.equal(s.networkBlock?.bounces, 2)
+  // A completed response: the model's output, then the next user record (here a tool result) with no fault between.
+  applyRecord(s, userSays("2026-12-04T09:09:00.000Z", resumed))
+  applyRecord(s, modelSays("2026-12-04T09:09:02.000Z", "Reading the file."))
+  applyRecord(s, { type: "user", timestamp: "2026-12-04T09:09:03.000Z", message: { content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } })
+  applyRecord(s, offline("2026-12-04T09:10:00.000Z", "stream_idle_timeout", stopped))
+  assert.deepEqual(s.networkBlock, { cause: "offline", at: "2026-12-04T09:10:00.000Z", since: "2026-12-04T09:10:00.000Z", bounces: 0 }, "a completed response ended the outage, so this is a new one")
+})
+
+test("networkBlock: other server errors are not offline", () => {
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, { ...offline("2026-12-04T09:00:00.000Z", undefined, "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment."), apiErrorStatus: 529 })
+  assert.equal(s.networkBlock, undefined, "an overload is Anthropic's, and a continue on a probe would only meet it again")
+  applyRecord(s, offline("2026-12-04T09:00:01.000Z", "rate_limited", "API Error: Can't reach the API server"))
+  assert.equal(s.networkBlock, undefined, "a code the CLI names decides, whatever the wording")
+  // The pinned CLI writes these words with no code for a stream it aborted itself, an interrupt included.
+  applyRecord(s, offline("2026-12-04T09:00:02.000Z", undefined, "API Error: Connection lost mid-response. The response above may be incomplete."))
+  assert.equal(s.networkBlock, undefined, "no code, no continue: the wording alone also covers an aborted stream")
+})
+
+test("networkBlock: an ordinary 400 never raises it", () => {
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, error400("2026-07-01T00:00:01.000Z"))
+  assert.equal(s.networkBlock, undefined)
+})
+
+test("networkBlock: Frizz's continue bundled with another wake is still its continue, so a refusal counts", () => {
+  const s = newTailState("t", "sid", "/x")
+  const bundled = `${mergedWakeMessage([
+    { reason: "timer fired", message: "Re-poll the rollout." },
+    { reason: "Anthropic's API is reachable again", message: networkResumeSteer() },
+  ], Date.parse("2026-12-04T09:05:00.000Z"))}\n\n${wakeDeliveryToken("abc123")}`
+  applyRecord(s, networkBlocked("2026-12-04T09:00:00.000Z"))
+  applyRecord(s, userSays("2026-12-04T09:05:00.000Z", bundled))
+  applyRecord(s, networkBlocked("2026-12-04T09:05:01.000Z"))
+  assert.equal(s.networkBlock?.bounces, 1)
 })

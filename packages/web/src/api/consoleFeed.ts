@@ -86,6 +86,29 @@ let publishDeadline: ReturnType<typeof setTimeout> | null = null
 const PUBLISH_DEADLINE_MS = 2_500
 // Has the route said which projects this start covers? Until it has, every project is still to come.
 let projectsKnown = false
+// A page other than the Console's that keeps its feed live while it is shown (keepConsoleFeedOn), by path.
+let keptOn: string | null = null
+
+/**
+ * KEEP THE FEED LIVE ON A PAGE THE CONSOLE COMES BACK TO: the phone's Projects page, opened from the
+ * Console's ‹ (routes.tsx GridRoute). Its checked row goes Back to the Console as it was left, the way a
+ * project's row goes back to a board whose feed the page never touched. The page handed the feed back
+ * until 2026-12-03, so Back started it over: no board, every project read again, the rows' badges gone
+ * and their arrival replayed (Lubos: "It seems to reload the page"). Kept, its messages keep landing here
+ * too, heartbeats included, so the watchdog has nothing to reopen and the board is current on the way
+ * back. Returns the release, for the page's unmount.
+ */
+export function keepConsoleFeedOn(path: string): () => void {
+  keptOn = path
+  return () => {
+    if (keptOn === path) keptOn = null
+  }
+}
+
+/** Is the Console's board what this page shows, or holds for its return? Every write to it asks. */
+function consoleShown(): boolean {
+  return isConsolePath() || (active && keptOn !== null && location.pathname === keptOn)
+}
 
 /**
  * The merged board's own fields. It belongs to no project, so it carries no project's identity. Its name is
@@ -253,7 +276,7 @@ class ProjectFeed {
       }
     }
     sock.onmessage = (e) => {
-      if (this.ws !== sock || this.closed || !isConsolePath()) return
+      if (this.ws !== sock || this.closed || !consoleShown()) return
       this.lastMsg = Date.now()
       try {
         if (this.handle(JSON.parse(e.data) as SocketServerMsg)) this.failures = 0
@@ -440,7 +463,7 @@ class ProjectFeed {
     try {
       const out = await rpcFor(this.project).boardDeltas(held)
       // A socket that opened meanwhile resumes from the board held when it said hello; this answer is its.
-      if (this.closed || !isConsolePath() || !this.fellBack) return
+      if (this.closed || !consoleShown() || !this.fellBack) return
       noteServerBootId(out.bootId)
       this.failures = 0
       if (this.state !== "open") this.setState("open")
@@ -599,7 +622,7 @@ class ProjectFeed {
   }
 
   private adoptKeyframe(board: BoardSnapshot): boolean {
-    if (!isConsolePath() || !active) return false
+    if (!consoleShown() || !active) return false
     mergeKeyframe(store.board ?? (staged ??= emptyUnion()), this.project, board)
     noteBoardKeyframe(this.project, board)
     // The repo this project's `#123` and commit hashes link to. The merged board carries no project's
@@ -705,7 +728,7 @@ class ProjectFeed {
  * on — or once the deadline says to stop waiting for the stragglers (`force`).
  */
 function maybePublish(force = false): void {
-  if (!active || store.board || !isConsolePath()) return
+  if (!active || store.board || !consoleShown()) return
   if (!force && [...feeds.values()].some((feed) => !feed.keyframed && feed.state !== "closed")) return
   store.board = staged ?? emptyUnion()
   staged = null
@@ -715,7 +738,7 @@ function maybePublish(force = false): void {
 
 /** The status bar's one reading of N connections: live once every project's is, closed if any is. */
 function reportConnection(): void {
-  if (!isConsolePath()) return
+  if (!consoleShown()) return
   const states = [...feeds.values()].map((feed) => feed.state)
   store.connection = states.length === 0 || states.every((state) => state === "open") ? "open" : states.includes("closed") ? "closed" : "connecting"
 }

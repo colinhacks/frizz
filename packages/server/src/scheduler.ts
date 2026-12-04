@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
+import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, restartResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
@@ -11,6 +11,7 @@ import type { SessionTelemetry } from "./tailer.ts"
 import type { LimitFault } from "./backend/types.ts"
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import type { ProviderError, ThreadMessageSender, ThreadView } from "@frizz/shared"
+import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
 import { limitFaultResetKey, limitPauseIsStale, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
@@ -513,6 +514,94 @@ function isLimitFenceId(fenceId: string): boolean {
   return fenceId.startsWith(LIMIT_FENCE_PREFIX)
 }
 
+// ---- THE NETWORK-BLOCK RESUME ----------------------------------------------------------------------
+// Anthropic refused the network a thread's request left from (backend/network-block.ts) — an unsupported
+// region, a hosting network, a proxy or VPN it refuses. The fault standing on the tail is the set to
+// continue, exactly as a limit fault is, and it clears on the first user record, so the continue delivered
+// here is one per block. What decides WHEN is a probe of the API from this machine, so a network change
+// continues every blocked thread within a probe interval and nobody has to type "try again" into each one.
+const NETWORK_FENCE_PREFIX = "network:"
+// A continue the operator's snooze or a proxied route cancelled before it went out has not answered its
+// block, so the block may be offered again once it is eligible: each retry is a new generation of the
+// same block (`network:<at>#2`, …). Unbounded on purpose, so the card's promise and the scheduler never
+// part: a generation is only cancelled by the operator snoozing or re-routing Claude after it was queued,
+// and selection queues none while either holds, so no generation is minted without a human act.
+function networkFenceId(at: string, generation = 1): string {
+  return generation === 1 ? `${NETWORK_FENCE_PREFIX}${at}` : `${NETWORK_FENCE_PREFIX}${at}#${generation}`
+}
+function isNetworkFenceFor(fenceId: string, at: string): boolean {
+  const base = networkFenceId(at)
+  return fenceId === base || fenceId.startsWith(`${base}#`)
+}
+function isNetworkFenceId(fenceId: string): boolean {
+  return fenceId.startsWith(NETWORK_FENCE_PREFIX)
+}
+
+// ---- THE RESTART RESUME -----------------------------------------------------------------------------
+// The machine shut down (or lost power, or restarted) in the middle of a turn. A Claude worker is a
+// detached broker daemon, so a Frizz restart leaves it running, but a machine going down does not: the
+// thread comes back as a dead process with its turn unfinished, the board's Stalled row, and until this
+// pass it waited for the human to click Retry on each one. Its recovery is that same Retry, so it is
+// sent here, once per cut-off, as soon as the server is back.
+//
+// What makes it a SHUTDOWN and not a crash is the clock: the turn's newest record is older than this
+// machine's boot, so no process from that turn can have outlived it. A worker that died while this
+// machine stayed up is a crash, and Retry stays the human's: resuming a crash on its own could loop.
+const CUTOFF_FENCE_PREFIX = "cutoff:"
+// A turn cut off more than a day ago is not restarted unannounced: whatever it was doing may no longer be
+// wanted. The Stalled row still offers Retry. The network block's cutoff, for the same reason.
+const CUTOFF_RESUME_MAX_AGE_MS = 24 * 60 * 60_000
+// A reboot cuts off every thread that was mid-turn at once, and each resume forks a fresh `claude`. One is
+// queued per tick (10s), so a machine that is still booting is not handed a dozen cold starts in the same
+// second; the rest follow on the next ticks.
+const CUTOFF_RESUMES_PER_TICK = 1
+// …and one per spacing across the whole SERVER: every project runs its own scheduler, each with an
+// immediate first tick, so five projects with one cut-off each would still fork five `claude`s together.
+// The server hands every scheduler the same pacer (context.ts), taken at the SEND (deliverDue), so a
+// queued resume, a retry and one whose tick ran late all share it. Just under a tick, so one scheduler's
+// consecutive ticks are never refused by its own previous resume.
+const CUTOFF_RESUME_SPACING_MS = 9_000
+export interface RestartPacer {
+  take(nowMs: number): boolean
+}
+export function createRestartPacer(spacingMs = CUTOFF_RESUME_SPACING_MS): RestartPacer {
+  let lastMs = -Infinity
+  return {
+    take(nowMs) {
+      if (nowMs - lastMs < spacingMs) return false
+      lastMs = nowMs
+      return true
+    },
+  }
+}
+/** The one the server uses: shared by every project's scheduler. */
+export const sharedRestartPacer = createRestartPacer()
+// Keyed on the turn's newest record, which is what the resume moves past: one continue per cut-off. A
+// continue the operator's snooze cancelled before it went out has not answered its cut-off, so the cut-off
+// is offered again once the snooze ends, as a new generation (`cutoff:<at>#2`), the way networkFenceId does.
+function cutOffFenceId(lastActivityAt: string, generation = 1): string {
+  return generation === 1 ? `${CUTOFF_FENCE_PREFIX}${lastActivityAt}` : `${CUTOFF_FENCE_PREFIX}${lastActivityAt}#${generation}`
+}
+function cutOffFenceAt(fenceId: string): string {
+  return fenceId.slice(CUTOFF_FENCE_PREFIX.length).replace(/#\d+$/, "")
+}
+// The instant the turn was cut off: its newest record, or a steer handed over mid-turn after it (a
+// `queued_command` moves lastMidTurnDeliveryAt and not lastActivityAt), whichever is later. A steer that
+// reached the worker just before the machine went down is part of the turn the resume picks up.
+function cutOffAt(tele: Pick<SessionTelemetry, "lastActivityAt" | "lastMidTurnDeliveryAt">): string | undefined {
+  const a = tele.lastActivityAt
+  const m = tele.lastMidTurnDeliveryAt
+  if (!a || !m) return a ?? m
+  return Date.parse(m) > Date.parse(a) ? m : a
+}
+function cutOffIsStale(lastActivityAt: string, nowMs: number): boolean {
+  const atMs = Date.parse(lastActivityAt)
+  return !Number.isFinite(atMs) || nowMs - atMs > CUTOFF_RESUME_MAX_AGE_MS
+}
+function isCutOffFenceId(fenceId: string): boolean {
+  return fenceId.startsWith(CUTOFF_FENCE_PREFIX)
+}
+
 // The message the resumed worker actually receives now lives in @frizz/shared (imported above), beside
 // its parser and every other wake formatter — the chat rebuilds this delivery's hairline from the
 // delivered text alone, so the pair has to sit in the one package both sides can reach.
@@ -574,6 +663,12 @@ interface ArmedSnooze {
 }
 // A row's CURRENT scheduled bump, if it has one. A snooze without a prompt is the historical reminder
 // (the board owns its expiry) and never reaches the waker.
+// Any wall-clock snooze still in the future, with or without a prompt: the operator parked the thread.
+function snoozedNow(row: Pick<SessionRow, "snoozed_until">, nowMs: number): boolean {
+  const untilMs = row.snoozed_until ? Date.parse(row.snoozed_until) : NaN
+  return Number.isFinite(untilMs) && untilMs > nowMs
+}
+
 function armedSnooze(row: Pick<SessionRow, "snoozed_until" | "snooze_prompt">): ArmedSnooze | undefined {
   const until = row.snoozed_until
   const prompt = row.snooze_prompt?.trim()
@@ -1453,6 +1548,17 @@ export interface SchedulerDeps {
   // limit message's own text can't say (every weekly limit, since its clock carries no date). Absent
   // in tests that exercise the text path; a read that throws is treated as indeterminate.
   readQuota?: () => Promise<QuotaSnapshot>
+  // Can this machine reach Anthropic's API right now (backend/network-block.ts)? Read only while a thread
+  // stands blocked by the network, to decide when to continue it. `undefined` is "could not tell". Absent
+  // in tests that do not exercise it, where a network block simply waits for the human.
+  // A bare boolean is taken as observed now; the server's cached probe says when it really measured.
+  probeNetwork?: (freshAfterMs: number) => Promise<boolean | undefined | { reachable: boolean | undefined; atMs: number }>
+  // The newest finished probe from ANY caller (the server's probe cache is shared by every project's
+  // scheduler), read at the send: another project's newer "blocked" holds this one's continue too.
+  latestNetworkProbe?: () => { reachable: boolean | undefined; atMs: number } | undefined
+  // Is Claude set to use a proxy the probe cannot follow (backend/network-block.ts)? Then no continue is
+  // queued or sent on the probe's word. Absent in tests that do not exercise it.
+  networkRouteUnverifiable?: (fresh?: boolean) => boolean
   // The operator's account helper (account-helper.ts), when one is configured: the switch to another
   // account it made after a fault, and the background request for one. Absent in tests that do not
   // exercise it, and on a machine with no helper, where every limit waits out its window as before.
@@ -1485,6 +1591,13 @@ export interface SchedulerDeps {
   // scheduler hold the wake as sent and confirm or re-send it later; "unknown" (or no hook at all) keeps
   // the old behaviour, delivered on return. See deliverDue and reconcileOutbox.
   wakeRuntimeState?: (slug: string, sessionId: string) => "alive" | "dead" | "unknown"
+  // When this machine last booted (epoch ms). A turn whose newest record is older was cut off by the
+  // machine going down, which the restart resume continues by itself (evalCutOffs). Absent in tests that
+  // do not exercise it, where a cut-off turn waits for the human's Retry.
+  machineBootedAtMs?: () => number
+  // The server-wide allowance for restart resumes (createRestartPacer), shared by every project's
+  // scheduler. Absent in tests that do not exercise it, where only the per-tick limit applies.
+  restartPacer?: RestartPacer
   // How long a sent wake waits for its transcript token before the runtime's survival alone confirms it.
   confirmGraceMs?: number
   // The per-thread quiet window (wake-store.ts WAKE_QUIET_WINDOW_MS): how long after a wake is handed
@@ -1580,6 +1693,12 @@ export const WAKE_HOLD_DEFERRAL = "delivery deferred until exact awaiting teleme
 /** Why a Codex limit resume was handed back unsent: the capacity re-read at the send failed or did not
  *  show room. Its own words, because the hold's read as a busy thread to whoever opened the outbox. */
 export const CODEX_CAPACITY_UNCONFIRMED = "Codex capacity could not be confirmed at the send; held without spending a delivery attempt"
+/** Why a network continue was handed back unsent: no recent probe found Anthropic's API reachable. */
+export const RESTART_ALLOWANCE_TAKEN = "Another restart resume took the server's allowance for this spacing; held without spending a delivery attempt"
+export const NETWORK_REACHABILITY_UNCONFIRMED = "Anthropic's API was not confirmed reachable at the send; held without spending a delivery attempt"
+/** Why a restart resume already tried was handed back unsent: the operator snoozed the thread. */
+export const CUTOFF_HELD_BY_SNOOZE = "The thread is snoozed; held until the snooze ends without spending a delivery attempt"
+const CUTOFF_SNOOZE_RECHECK_MS = 15_000
 
 export function createScheduler(deps: SchedulerDeps): Scheduler {
   const now = deps.now ?? Date.now
@@ -1706,6 +1825,59 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const fault = tele.limitFault
       if (!fault || limitFenceId(fault) !== item.fenceId) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
+    }
+    // A network-block continue is bound to its block in the same way: any user record clears the fault,
+    // so a delivery that already reached the worker reads as superseded rather than being sent twice. And
+    // it holds only while Frizz would still choose it: one queued before the server went down for a day
+    // must not go out past the outage's cutoff when it comes back.
+    if (isNetworkFenceId(item.fenceId)) {
+      const block = tele.networkBlock
+      if (!block || !isNetworkFenceFor(item.fenceId, block.at) || !networkBlockAutoResumes(block, now())) return "superseded"
+      // The operator snoozed it after the continue was queued, or Claude has since been set to use a proxy
+      // the probe cannot follow: the continue no longer holds. Selection offers the block again once it is
+      // eligible (networkFenceId's generations), so a snooze with no prompt of its own cannot cancel
+      // recovery. The route is read FRESH here: a proxy set while the probe was out must stop this send.
+      if (snoozedNow(row, now()) || deps.networkRouteUnverifiable?.(true) === true) return "superseded"
+      // The operator STOPPED the thread (killAgent marks it exited): a continue would start what they ended.
+      // Only an explicit stop sets the flag, and resuming the thread clears it.
+      if (row.exited === 1) return "superseded"
+      return tele.turn === "idle" ? "current-idle" : "current-busy"
+    }
+    // A restart resume is bound to the cut-off it answers: the turn's newest record. Anything newer (the
+    // human's Retry, the resume itself reaching the worker) supersedes it, and so does a live process,
+    // which means someone already brought the thread back. Only a dead worker is addressable, and a dead
+    // worker is idle by definition: the in-flight turn is the cut-off, not work in progress.
+    //
+    // Some things end it whether or not it went out: the operator stopping the thread (`exited`, which only
+    // a stop writes on a broker row), and the cut-off passing its day, so a send that kept failing cannot
+    // restart a day-old turn. Once SENT, the rest of the reading is the ordinary sent-wake path: the cold
+    // start's own placeholder record and its live daemon are the resume arriving, not news superseding it,
+    // so a live worker confirms it and a dead one is sent again (reconcileOutbox).
+    if (isCutOffFenceId(item.fenceId)) {
+      if (row.exited === 1 || cutOffIsStale(cutOffFenceAt(item.fenceId), now())) return "superseded"
+      const runtime = deps.wakeRuntimeState?.(row.slug, row.session_id)
+      // Sent and awaiting its confirmation. A lost wake handed back to the queue keeps its `sentAt`, but it
+      // is not in flight any more, so it takes every check below before it goes again, alone or carried.
+      if (item.sentAt !== null && item.state === "leased") return runtime === "dead" ? "current-idle" : "current-busy"
+      // A snooze cancels a resume Frizz has not tried yet, and selection offers the cut-off again once it
+      // ends. One already tried is HELD through it instead (below), as the same row with the same attempt
+      // count: selection re-offers only what never went out, and cannot at all once the failed cold start
+      // has written a record after the boot, so superseding it here would end the restart for good. Tried
+      // is read from the attempts, not `sentAt`, which the claim of its retry clears; that claim counts one.
+      const snoozed = snoozedNow(row, now())
+      const tried = item.attempts > (item.state === "leased" ? 1 : 0)
+      if (snoozed && !tried) return "superseded"
+      // Any newer record supersedes it before Frizz has tried it. After an attempt, a newer record may be
+      // that attempt's own cold start, written before the daemon died again, so only what a cold start never
+      // writes supersedes it: a message to the worker that is not this wake (its token would have confirmed
+      // it, above), whether a turn of its own or one handed over mid-turn (a `queued_command`), or a finished
+      // turn. Any of them means the thread has moved on, and the resume is stale.
+      const at = cutOffFenceAt(item.fenceId)
+      if (item.attempts === 0 && cutOffAt(tele) !== at) return "superseded"
+      const atMs = Date.parse(at)
+      if (tele.turn !== "in-flight" || Date.parse(tele.lastUserAt ?? "") > atMs || Date.parse(tele.lastMidTurnDeliveryAt ?? "") > atMs) return "superseded"
+      if (runtime !== "dead") return "superseded"
+      return snoozed ? "unknown" : "current-idle"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
     // a re-snooze (a different fence id) and an ordinary follow-up (clears the row too — see
@@ -1891,6 +2063,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // reading goes out anyway, so a turn that never ends — or a reading that never says so — cannot starve
   // the thread's whole queue. Measured from the row's creation, which is the instant the news existed.
   function isDeliverableNow(item: WakeDelivery, context: DeliveryContext, nowMs: number): boolean {
+    // A network continue goes out — alone or bundled with another wake, first send or a resend — only on a
+    // recent reachable reading; otherwise it is HELD, never cancelled, so one already sent keeps its
+    // confirmation window and lost-wake recovery, and selection asks for a fresh probe meanwhile.
+    if (isNetworkFenceId(item.fenceId) && (context === "current-idle" || context === "current-busy") && !networkProbeFresh(nowMs)) return false
     if (context === "current-idle") return true
     if (context !== "current-busy") return false
     // The post-compaction trigger joins the mid-turn pair for the reason it exists at all: a compaction
@@ -2158,6 +2334,127 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // left, but only once per thread: a thread it already resumed is on the new account, so a second fault
   // there is that account's own wall (two accounts that reset at the same minute), and asks again.
   const resumedBySwitch = new Map<string, number>()
+
+  // The newest probe verdict this scheduler has seen, and when it was MEASURED (not looked up). A queued
+  // continue is sent only while it says reachable and is recent: a later "blocked" reading, or none for two
+  // probe intervals, holds the send until a fresh reachable one (networkProbeFresh, isDeliverableNow).
+  let networkProbe: { reachable: boolean | undefined; atMs: number } | undefined
+  function noteNetworkProbe(result: boolean | undefined | { reachable: boolean | undefined; atMs: number }): boolean | undefined {
+    const observed = typeof result === "object" ? result : { reachable: result, atMs: now() }
+    if (!networkProbe || observed.atMs >= networkProbe.atMs) networkProbe = observed
+    return observed.reachable
+  }
+  function networkProbeFresh(nowMs: number): boolean {
+    const shared = deps.latestNetworkProbe?.()
+    const probe = shared && (!networkProbe || shared.atMs >= networkProbe.atMs) ? shared : networkProbe
+    return probe?.reachable === true && nowMs - probe.atMs <= NETWORK_PROBE_INTERVAL_MS * 2
+  }
+
+  async function evalNetworkBlocks(nowMs: number): Promise<void> {
+    if (!deps.probeNetwork) return
+    const blocked: { slug: string; sessionId: string; at: string; deliveryId: string; fenceId: string }[] = []
+    let newestBlockMs = 0
+    let probeFor = Number.NEGATIVE_INFINITY
+    for (const row of deps.storage.allSessions()) {
+      if (row.state === "archived" || row.archived === 1) continue
+      const tele = deps.tailer.get(row.slug)
+      const block = tele?.networkBlock
+      if (!block || tele?.turn !== "idle") continue
+      // The outage's age and the continues it has already refused both come off the transcript
+      // (backend/network-block.ts), so neither the 24h cutoff nor the backoff resets on a restart, and a
+      // continue refused again writes a new block without renewing either.
+      if (!networkBlockAutoResumes(block, nowMs) || nowMs < networkContinueNotBefore(block)) continue
+      // The operator snoozed it: their park holds, and its own wake picks the thread up. Or they stopped it.
+      if (snoozedNow(row, nowMs) || row.exited === 1) continue
+      // One live continue per block. A generation that was SUPERSEDED before it reached the worker (a
+      // snooze, a proxy) leaves the block standing, so the next generation may go; any other state means
+      // this block already has its continue.
+      let generation = 1
+      let fenceId = networkFenceId(block.at)
+      let deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+      let prior = outbox.get(deliveryId)
+      while (prior?.state === "superseded" && prior.sentAt === null) {
+        generation++
+        fenceId = networkFenceId(block.at, generation)
+        deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+        prior = outbox.get(deliveryId)
+      }
+      // A continue still waiting to be sent is held for a fresh reachable reading (isDeliverableNow), so it
+      // asks for a probe without queueing another.
+      if (prior?.state === "pending" || (prior?.state === "leased" && prior.sentAt === null)) {
+        probeFor = Math.max(probeFor, Date.parse(block.at) || 0)
+        continue
+      }
+      if (prior) continue
+      blocked.push({ slug: row.slug, sessionId: row.session_id, at: block.at, deliveryId, fenceId })
+      newestBlockMs = Math.max(newestBlockMs, Date.parse(block.at) || 0)
+    }
+    // No probe, and no read of Claude's settings files, while nothing is blocked: both go out only for a reason.
+    if (blocked.length === 0 && probeFor === Number.NEGATIVE_INFINITY) return
+    if (deps.networkRouteUnverifiable?.() === true) return
+    if (noteNetworkProbe(await deps.probeNetwork(Math.max(newestBlockMs, probeFor, 0))) !== true) return
+    for (const b of blocked) {
+      const item = outbox.enqueue({
+        id: b.deliveryId,
+        slug: b.slug,
+        sessionId: b.sessionId,
+        fenceId: b.fenceId,
+        hintKey: NETWORK_FENCE_PREFIX,
+        message: networkResumeSteer(),
+        reason: `Anthropic's API is reachable again (blocked ${b.at})`,
+      }, now()).delivery
+      log(`waker: queued ${b.slug} — ${item.reason}`)
+      checkpoint("after-enqueue", item)
+    }
+  }
+
+  function evalCutOffs(nowMs: number): void {
+    if (!deps.machineBootedAtMs || !deps.wakeRuntimeState) return
+    const bootedAtMs = deps.machineBootedAtMs()
+    let queued = 0
+    for (const row of deps.storage.allSessions()) {
+      if (row.state === "archived" || row.archived === 1) continue
+      if (row.backend !== "claude" || row.claude_runtime !== "broker") continue
+      // The operator stopped it: a stop is never undone by a restart.
+      if (row.exited === 1) continue
+      const tele = deps.tailer.get(row.slug)
+      const cutAt = tele && cutOffAt(tele)
+      if (!tele || tele.turn !== "in-flight" || !cutAt) continue
+      // A frozen AskUserQuestion was waiting on the human, and a continue would answer it for them.
+      if (tele.pendingAsk) continue
+      const atMs = Date.parse(cutAt)
+      // Died after this boot: a crash, not a shutdown (see CUTOFF_FENCE_PREFIX).
+      if (!Number.isFinite(atMs) || atMs >= bootedAtMs || cutOffIsStale(cutAt, nowMs)) continue
+      // The operator snoozed it: their park holds.
+      if (snoozedNow(row, nowMs)) continue
+      if (deps.wakeRuntimeState(row.slug, row.session_id) !== "dead") continue
+      // One live continue per cut-off; a generation superseded before it went out (a snooze) leaves the
+      // cut-off standing, so the next may go.
+      let generation = 1
+      let fenceId = cutOffFenceId(cutAt)
+      let deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+      let prior = outbox.get(deliveryId)
+      while (prior?.state === "superseded" && prior.sentAt === null) {
+        generation++
+        fenceId = cutOffFenceId(cutAt, generation)
+        deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+        prior = outbox.get(deliveryId)
+      }
+      if (prior) continue
+      const item = outbox.enqueue({
+        id: deliveryId,
+        slug: row.slug,
+        sessionId: row.session_id,
+        fenceId,
+        hintKey: CUTOFF_FENCE_PREFIX,
+        message: restartResumeSteer(),
+        reason: `the machine went down mid-turn (last record ${cutAt})`,
+      }, now()).delivery
+      log(`waker: queued ${row.slug} — ${item.reason}`)
+      checkpoint("after-enqueue", item)
+      if (++queued >= CUTOFF_RESUMES_PER_TICK) return
+    }
+  }
 
   async function evalLimits(nowMs: number): Promise<void> {
     const candidates = limitCandidates(nowMs)
@@ -5800,6 +6097,27 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         }
         continue
       }
+      // The same for a network continue with no recent reachable reading: handed back unsent and uncounted,
+      // so an outage that comes back for an hour cannot use up its attempts, and looked at again next tick
+      // (evalNetworkBlocks asks for a fresh probe while it waits). A resend of a lost wake comes here too:
+      // its claim cleared `sentAt`.
+      const sendContext = deliveryContext(item)
+      if (isNetworkFenceId(item.fenceId) && (sendContext === "current-idle" || sendContext === "current-busy") && !networkProbeFresh(claimedAt)) {
+        const releasedAt = now()
+        outbox.release(item.id, deliveryOwner, releasedAt, releasedAt + 1_000, NETWORK_REACHABILITY_UNCONFIRMED)
+        continue
+      }
+      // A restart resume already tried, held by a snooze (deliveryContext's `unknown`): handed back unsent
+      // and uncharged, so waiting it out cannot spend the attempt it is waiting to use. Looked at again at the
+      // snooze's end or within CUTOFF_SNOOZE_RECHECK_MS, whichever is sooner: wake-now or a shorter snooze
+      // changes only the session row, and must not leave the resume parked until the old deadline.
+      if (isCutOffFenceId(item.fenceId) && sendContext === "unknown") {
+        const releasedAt = now()
+        const snoozeEnds = Date.parse(deps.storage.getSession(item.slug)?.snoozed_until ?? "")
+        const recheckAt = releasedAt + CUTOFF_SNOOZE_RECHECK_MS
+        outbox.release(item.id, deliveryOwner, releasedAt, Number.isFinite(snoozeEnds) && snoozeEnds > releasedAt ? Math.min(snoozeEnds, recheckAt) : recheckAt, CUTOFF_HELD_BY_SNOOZE)
+        continue
+      }
       // The live read awaited above can race a manual follow-up, archival, or a new turn. Re-read
       // supersession/busy state at the actual delivery boundary, not from before that await.
       if (!isDeliverableNow(item, deliveryContext(item), claimedAt)) {
@@ -5813,11 +6131,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         )
         continue
       }
-
       // The frame: the carrier plus everything else waiting for this thread that may go out now, in
       // creation order. One `resume`, one turn; see adoptCompanions.
       const companions = adoptCompanions(item, claimedAt)
       const frame = [...companions, item].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      // A restart resume forks a `claude`, and the server's allowance (createRestartPacer) is taken here, at
+      // the handoff, so no two reach their workers together whichever project queued them and however late
+      // its tick ran. It is taken for the whole FRAME: a restart riding with a timer forks the same
+      // `claude`, and splitting them would send the timer without the note that the machine went down. A
+      // frame the allowance refuses goes back unsent and uncounted, every wake in it, for a later tick.
+      if (deps.restartPacer && frame.some((d) => isCutOffFenceId(d.fenceId)) && !deps.restartPacer.take(claimedAt)) {
+        const releasedAt = now()
+        for (const d of frame) outbox.release(d.id, deliveryOwner, releasedAt, releasedAt + 1_000, RESTART_ALLOWANCE_TAKEN)
+        continue
+      }
       const message = companions.length === 0
         ? restampedWakeMessage(item.message, deps.tailer.get(item.slug)?.lastAssistantAt)
         : mergedWakeMessage(frame, now(), deps.tailer.get(item.slug)?.lastAssistantAt)
@@ -5981,6 +6308,18 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     } catch (err) {
       if (err instanceof InjectedSchedulerCrash) throw err
       log(`waker: limit-resume pass failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      await evalNetworkBlocks(now())
+    } catch (err) {
+      if (err instanceof InjectedSchedulerCrash) throw err
+      log(`waker: network-block resume pass failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      evalCutOffs(now())
+    } catch (err) {
+      if (err instanceof InjectedSchedulerCrash) throw err
+      log(`waker: restart resume pass failed: ${err instanceof Error ? err.message : String(err)}`)
     }
     try {
       evalSnoozes(now())

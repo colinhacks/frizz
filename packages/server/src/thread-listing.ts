@@ -52,6 +52,7 @@ export function threadListing(t: ThreadView, nowMs: number, children: readonly T
     watches: (t.watches ?? []).filter((w) => w.state === "armed" && w.kind !== "shell").map(watchLabel),
     ...(children.length ? { children: children.map((c) => ({ slug: c.id, title: displayTitle(c), runtime: c.runtime })) } : {}),
     ...(t.limitPause ? { limited: true as const } : {}),
+    ...(t.networkBlock ? { networkBlocked: true as const } : {}),
     ...(t.crashed ? { crashed: true as const } : {}),
     ...(t.spawnedAt ? { spawnedAt: t.spawnedAt } : {}),
     ...(t.lastAssistantAt ? { restedAt: t.lastAssistantAt } : {}),
