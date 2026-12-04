@@ -179,10 +179,11 @@ let droppedOpen: object | null = null
  * an open one is dropped starts "open": the scrim stays as it was and the new panel replaces the old,
  * as a view changing inside one dialog would.
  */
-export function useDialogPhase(open = true, { exitsAtOnce }: {
-  /** Asked as it starts to leave: true skips the fade. ⌘K after a command, which hands the screen to
-   *  whatever the command opened, and must not fade over it. */
-  exitsAtOnce?: () => boolean
+export function useDialogPhase(open = true, { animated = true }: {
+  /** False: it is drawn open on its first frame and goes at once. ⌘K, a launcher, whose 120ms entrance
+   *  measured about 50ms slower to read than the pop-in it replaced, and which must not fade over whatever
+   *  a command opened (review of colinhacks/frizz#234, painted frames). */
+  animated?: boolean
 } = {}): {
   phase: SheetPhase
   /** Whether to draw it at all: open, or still fading out. */
@@ -193,19 +194,17 @@ export function useDialogPhase(open = true, { exitsAtOnce }: {
   const exit = useContext(SheetExitContext)
   const live = open && !(exit?.leaving ?? false)
   const [drawn, setDrawn] = useState(live)
-  const [entered, setEntered] = useState(false)
+  const [entered, setEntered] = useState(!animated)
   const [wasLive, setWasLive] = useState(live)
   if (live !== wasLive) {
     setWasLive(live)
     if (live) {
       setDrawn(true)
-      setEntered(false)
+      setEntered(!animated)
     }
   }
   const liveRef = useRef(live)
   liveRef.current = live
-  const exitsAtOnceRef = useRef(exitsAtOnce)
-  exitsAtOnceRef.current = exitsAtOnce
   const exitRef = useRef(exit)
   exitRef.current = exit
   const finish = useCallback(() => {
@@ -248,13 +247,13 @@ export function useDialogPhase(open = true, { exitsAtOnce }: {
   // ever entered has nothing to fade.
   useEffect(() => {
     if (live || !drawn) return
-    if (!entered || exitsAtOnceRef.current?.()) {
+    if (!entered || !animated) {
       finish()
       return
     }
     const timer = window.setTimeout(finish, DIALOG_OUT_MS + 150)
     return () => window.clearTimeout(timer)
-  }, [live, drawn, entered, finish])
+  }, [live, drawn, entered, animated, finish])
   const onTransitionEnd = useCallback((event: SyntheticEvent<HTMLElement>) => {
     // The panel's own fade, not a row's hover inside it.
     if (event.target === event.currentTarget) finish()

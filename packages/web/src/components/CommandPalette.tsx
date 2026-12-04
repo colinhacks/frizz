@@ -40,9 +40,9 @@ export function CommandPalette() {
 
 function PaletteDialog() {
   const snap = useSnapshot(store)
-  // A command hands the screen to what it opened (Settings, New thread, a thread), so the palette goes at once
-  // rather than fading over it; Escape and a click outside fade it.
-  const { phase, drawn, onTransitionEnd } = useDialogPhase(true, { exitsAtOnce: () => ranCommand.current })
+  // A launcher: open on the first frame, and gone at once, so it never fades over what a command opened
+  // (lib/sheetMotion useDialogPhase `animated`).
+  const { phase, drawn, onTransitionEnd } = useDialogPhase(true, { animated: false })
   const board = useBoard()
   const boardThreads = useBoardThreads()
   const now = useNowMs()

@@ -1035,8 +1035,9 @@ a[href] {
    "open", then "leaving" until the panel's transition ends and its owner lets it go. The scrim fades; the
    panel fades, rises 2px and grows from 98%, on the curve and at the size the retired pop-in used (110ms),
    and leaves in a quicker, accelerating fade that shrinks it only to 98%: it is going somewhere nobody asked
-   to watch. 120ms in, 100ms out: a 180ms entrance made ⌘K measurably slower to read than pop-in had (review
-   of colinhacks/frizz#234, painted frames). The duration is the TARGET phase's, so "open" carries the entrance and the base rule the exit.
+   to watch. 120ms in, 100ms out, near the pop-in's 110ms. ⌘K and the desktop's New thread do not move at
+   all: a 180ms entrance made both measurably slower to read than they had been (review of
+   colinhacks/frizz#234, painted frames). The duration is the TARGET phase's, so "open" carries the entrance and the base rule the exit.
    A leaving dialog takes no taps (the `[data-sheet-phase="leaving"]` rule below).
    Reduced motion: nothing moves or grows, and both fade on the same timings.
    `transform`, not `translate` or `scale`: a centered panel is placed with Tailwind's `-translate-*`,
