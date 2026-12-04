@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, utimesSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, utimesSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -2329,6 +2329,13 @@ test("projectAdd: a folder of a checkout that is a project already opens as itse
   const opened = await add({ path: web })
   assert.equal(opened.kind === "added" && opened.project.id, own, "its own id, never the checkout's")
   assert.deepEqual(listProjects(home).map((entry) => `${entry.path} ${entry.id}`).sort(), [`${repo} ${legacy}`, `${web} ${own}`].sort())
+
+  // Renamed, with a symlink left where it was registered: the listing still finds the project, and so does the add.
+  const renamed = join(repo, "packages", "web-app")
+  renameSync(web, renamed)
+  symlinkSync(renamed, web)
+  const reopened = await add({ path: renamed })
+  assert.equal(reopened.kind === "added" && reopened.project.id, own)
 })
 
 // The kirby bug (2026-09-02) through the route: an adopted plain directory is no checkout, so a folder in

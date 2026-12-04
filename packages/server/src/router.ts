@@ -297,7 +297,7 @@ import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
 import { projectTranscriptImageSizes } from "./image-size.ts"
-import { clearProjectIcon, customIconPath, findById, findByPath, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
+import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, ProjectIconChoices, boardQueuedThread } from "@frizz/shared"
@@ -915,12 +915,8 @@ function folderInside(input: string, home = homedir()): FolderInside | undefined
   } catch {
     return undefined
   }
-  // A folder that is a project already opens as itself, as the browser's "Open" says it will, even inside a
-  // checkout: it was registered before the add asked about one.
-  if (findByPath(folder, home)) return undefined
-  const inside = containingProject(folder, home)
-  if (!inside) return undefined
-  // Compared as the disk spells them, so `/tmp/x` finds the project registered as `/private/tmp/x`.
+  // Compared as the disk spells them, so `/tmp/x` finds the project registered as `/private/tmp/x`, and a
+  // project registered at a symlink finds its folder, as the folder browser's listing matches them.
   const real = (path: string) => {
     try {
       return (realpathSync.native ?? realpathSync)(path)
@@ -928,8 +924,15 @@ function folderInside(input: string, home = homedir()): FolderInside | undefined
       return path
     }
   }
+  const projects = listProjects(home)
+  // A folder that is a project already opens as itself, as the browser's "Open" says it will, even inside a
+  // checkout: it was registered before the add asked about one.
+  const chosen = real(folder)
+  if (projects.some((entry) => real(entry.path) === chosen)) return undefined
+  const inside = containingProject(folder, home)
+  if (!inside) return undefined
   const root = real(inside.root)
-  const project = listProjects(home).find((entry) => real(entry.path) === root)
+  const project = projects.find((entry) => real(entry.path) === root)
   return {
     kind: "inside",
     folder: { path: folder, name: basename(folder), addable: !inside.whole },
