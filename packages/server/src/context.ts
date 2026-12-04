@@ -24,6 +24,7 @@ import type Database from "./sqlite.ts"
 import { getSettings, setSettings, resetSettings } from "./settings.ts"
 import { getDispatchPreferences, hasSavedDispatchPreferences, setDispatchPreference } from "./dispatch-preferences.ts"
 import { readQuota } from "./quota.ts"
+import { sharedAnthropicProbe, workerRouteUnverifiable } from "./backend/network-block.ts"
 import { accountHelper, onAccountSwitch, type AccountHelper } from "./account-helper.ts"
 import { refreshClaudeQuotaInBackground } from "./backend/claude-quota.ts"
 import { createBoard, resolveSessionTitle, type BoardManager } from "./board.ts"
@@ -31,7 +32,7 @@ import { createSessionPeerResolver, type SessionPeerThread } from "./session-pee
 import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts"
 import { createTailer, defaultLogDir, hookFailureLine, type Tailer } from "./tailer.ts"
 import { createDispatcher, acpWorkerContract, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
-import { createScheduler, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
+import { createScheduler, sharedRestartPacer, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
 import { probeRunReadable, type RunProbe, type RunRef } from "./github-run.ts"
 import {
 resumeThread,
@@ -102,7 +103,7 @@ import {
 import { log as frizzLog } from "./logging.ts"
 import { createQuestionFaultBook, createQuestionRegistrar, type QuestionFaultBook } from "./question-fences.ts"
 import { projectScopedEnvironment } from "./project-launch.ts"
-import { homedir } from "node:os"
+import { homedir, uptime } from "node:os"
 
 export const CONTEXT_STARTUP_CLEANUP_TIMEOUT_MS = 4_000
 
@@ -405,6 +406,12 @@ export interface ContextOptions {
 // process-spawn on the maintainer's board and grew linearly with thread count, the larger half of the
 // "context" boot phase. Batching that inventory into one ≤900ms-old snapshot removed the cost; the
 // transport cutover removed the question.
+/** When this machine last booted (epoch ms). `uptime` counts from boot through sleep, so a laptop that only
+ *  slept never reads as restarted. */
+export function machineBootedAtMs(): number {
+  return Date.now() - uptime() * 1000
+}
+
 export function reconcileSessions(storage: Storage) {
   for (const row of storage.allSessions()) {
     // A headless thread (codex app-server OR broker Claude) has NO process of frizz's own to look at by
@@ -1310,10 +1317,27 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // so consulting it per tick costs a live request only every few minutes. Read through the resolved
     // runtimes, as the quota RPC does: a bare call would start whatever `codex` is first on PATH.
     readQuota: () => readQuota({ claudeBin: opts.claudeBin, codexBin: opts.codexBin }),
+    // The network-block resume (scheduler): one cached probe shared by every project, so a fleet blocked
+    // across projects sends one request per interval, not one per project.
+    // A project whose Claude takes a route the probe cannot follow (a proxy, a gateway) sends nothing on its
+    // word, so its blocks wait for Continue (workerRouteUnverifiable).
+    probeNetwork: async (freshAfterMs) => {
+      const observed = await sharedAnthropicProbe.observe(freshAfterMs)
+      return { reachable: observed.value, atMs: observed.startedAt }
+    },
+    latestNetworkProbe: () => {
+      const observed = sharedAnthropicProbe.latest()
+      return observed && { reachable: observed.value, atMs: observed.startedAt }
+    },
+    networkRouteUnverifiable: (fresh) => workerRouteUnverifiable(project.dir, Date.now(), fresh === true),
     // The operator's account helper, shared by every project so one wall asks for one handover. With
     // none configured it answers nothing and asks nothing, and limits wait out their windows as before.
     accountHandover: accountHelper(home),
     codexTurnLiveness: (slug, sessionId) => codexAppServer?.turnLiveness(slug, sessionId),
+    // The restart resume (scheduler evalCutOffs): a turn whose newest record predates this boot was cut
+    // off by the machine going down.
+    machineBootedAtMs,
+    restartPacer: sharedRestartPacer,
     // The only runtime that can answer is the broker: its daemon record is on disk while the daemon
     // lives and is unlinked when it dies (liveBrokerRecords checks the pid), so "did the process that
     // took this wake survive" is one directory read. Codex and any row whose session moved on answer
@@ -1321,7 +1345,11 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     wakeRuntimeState: (slug, sessionId) => {
       const row = storage.getSession(slug)
       if (!row || row.session_id !== sessionId || row.backend !== "claude" || row.claude_runtime !== "broker" || !claudeBroker) return "unknown"
-      return liveBrokerRecords(project.stateDir).some((r) => r.sessionId === sessionId) ? "alive" : "dead"
+      // A record written before this machine booted cannot name a live daemon, however its pid answers:
+      // after a power loss the pid can belong to any process now (daemon-identity.ts). Read as dead, so a
+      // turn the shutdown cut off is resumed rather than skipped as alive.
+      const bootedAtMs = machineBootedAtMs()
+      return liveBrokerRecords(project.stateDir).some((r) => r.sessionId === sessionId && !(Date.parse(r.createdAt ?? "") < bootedAtMs)) ? "alive" : "dead"
     },
     resume: (slug, message, deliveryId) => {
       // An answer wake carrying a secret's path: its 15 minutes run from here (rearmSecretsIn).
