@@ -16,6 +16,7 @@ import {
   consoleFeedActive,
   consoleRetryTranscript,
   consoleSubscribeFile,
+  consoleTranscriptPushed,
   consoleSubscribeTranscript,
   consoleUnsubscribeFile,
   consoleUnsubscribeTranscript,
@@ -116,9 +117,22 @@ function wsUrl(): string {
 }
 
 // The last whole window of each subscribed transcript on the CURRENT socket, which its tails splice
-// onto (wirePatch.ts). Emptied whenever a socket is opened: the server starts each subscription on a new
-// socket with a whole window.
+// onto (wirePatch.ts). Emptied whenever a socket is opened: each subscription on a new socket starts from
+// the window it names as held (`transcriptSub`), or from a whole window.
 const tails = new TranscriptTails()
+
+// What the server said it takes in its hello: a `sub` naming the window held, and a `ping`. A server from
+// before either would close the socket on the field or the message, so neither is sent to one.
+let serverTakesHeld = false
+let serverTakesPing = false
+
+// A transcript subscription, naming the window the cache already holds when the server takes that — an
+// HTTP read as the thread opened, or what the last socket left before the page slept — so the server
+// answers with only the tail it lacks (app-socket.ts `claimedTranscripts`).
+function transcriptSub(slug: string): SocketClientMsg {
+  const held = serverTakesHeld ? tails.claim(slug, cachedMessages(qc, slug)) : undefined
+  return held ? { t: "sub", topic: "transcript", slug, held } : { t: "sub", topic: "transcript", slug }
+}
 
 // WHICH PROJECT THE LIVE FEED IS ON — one copy of that fact, kept by the module that actually holds the
 // connection, and readable by anyone who needs to ask (`feedIsBoundTo`). It covers BOTH transports,
@@ -225,6 +239,10 @@ function dropWs(): void {
   const sock = ws
   ws = null
   protocolReady = false
+  if (pingTimer) {
+    clearTimeout(pingTimer)
+    pingTimer = null
+  }
   resume.dropped()
   if (!sock) return
   sock.onopen = null
@@ -267,10 +285,40 @@ function scheduleReconnect(immediate = false): void {
   }, delay)
 }
 
+// IS A QUIET SOCKET DEAD, OR WAS THE PAGE ASLEEP? A phone suspends a backgrounded page, so a page coming
+// back has heard nothing for however long it was away whether or not its socket survived, and until
+// 2026-12-04 any return after 35s threw the socket away and opened a new one. A socket that survived
+// delivers what queued up on it the moment the page runs again, and one that is merely quiet answers a
+// `ping` within a round trip; only one that does neither is replaced. The wait is generous for a phone
+// radio waking from idle (it can take a second or two before the first byte moves), and a socket that
+// died outright is not waited on: it reads as closing or closed, and `wake` reconnects it at once.
+const PING_WAIT_MS = 2_500
+let pingTimer: ReturnType<typeof setTimeout> | null = null
+let pingFor: WebSocket | null = null // the socket the pending ping was sent on
+
+/** The socket has heard nothing past the heartbeat: ask it, and replace it only if it does not answer. */
+function checkQuietSocket(immediate: boolean): void {
+  const sock = ws
+  if (!sock) return
+  if (!serverTakesPing || !protocolReady || sock.readyState !== WebSocket.OPEN) return forceReconnect(immediate)
+  if (pingTimer && pingFor === sock) return // already asked; the answer or the timeout decides
+  if (pingTimer) clearTimeout(pingTimer)
+  pingFor = sock
+  const askedAt = Date.now()
+  send({ t: "ping" })
+  pingTimer = setTimeout(() => {
+    pingTimer = null
+    // Anything at all since the ask is an answer: the heartbeat, or a frame queued ahead of it.
+    if (ws === sock && lastMsg < askedAt) forceReconnect(immediate)
+  }, PING_WAIT_MS)
+}
+
 function installHealth(): void {
   if (health) return
   health = setInterval(() => {
-    if (ws && Date.now() - lastMsg > HEARTBEAT_TIMEOUT) forceReconnect()
+    // The interval can be the first thing to run when a suspended page wakes, so it asks rather than
+    // assumes, exactly as the wake signals below do.
+    if (ws && Date.now() - lastMsg > HEARTBEAT_TIMEOUT) checkQuietSocket(false)
   }, 10_000)
 
   // Timers throttle in hidden tabs and stall across machine sleep, so a dead socket can sit unnoticed.
@@ -284,7 +332,8 @@ function installHealth(): void {
     // A socket that died without a close event (an iOS resume, a page restored from the back-forward
     // cache) reads as closing or closed: reconnect at once rather than waiting out the heartbeat.
     const dead = ws !== null && (ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED)
-    if (!ws || dead || Date.now() - lastMsg > HEARTBEAT_TIMEOUT) forceReconnect(true)
+    if (!ws || dead) forceReconnect(true)
+    else if (Date.now() - lastMsg > HEARTBEAT_TIMEOUT) checkQuietSocket(true)
   }
   window.addEventListener("focus", wake)
   window.addEventListener("online", wake)
@@ -380,6 +429,8 @@ function handle(msg: SocketServerMsg): boolean {
   switch (msg.t) {
     case "hello":
       noteServerBootId(msg.bootId)
+      serverTakesHeld = msg.transcriptHeld === true
+      serverTakesPing = msg.ping === true
       return true
     case "board-resync":
       // The server could not resume from the seq named (`reason` says why); the board is read again.
@@ -490,7 +541,7 @@ function resubscribe(): void {
   const replayBatch = (): void => {
     replayTimer = null
     for (const slug of pending.splice(0, REPLAY_BATCH)) {
-      if (subs.has(slug) && !store.socketTranscriptFallbacks[slug]) send({ t: "sub", topic: "transcript", slug })
+      if (subs.has(slug) && !store.socketTranscriptFallbacks[slug]) send(transcriptSub(slug))
     }
     if (pending.length) replayTimer = setTimeout(replayBatch, REPLAY_MS)
   }
@@ -515,7 +566,18 @@ export function subscribeTranscript(slug: string): void {
   if (isConsolePath()) return
   const n = (subs.get(slug) ?? 0) + 1
   subs.set(slug, n)
-  if (n === 1 && !store.socketTranscriptFallbacks[slug]) send({ t: "sub", topic: "transcript", slug })
+  if (n === 1 && !store.socketTranscriptFallbacks[slug]) send(transcriptSub(slug))
+}
+
+/**
+ * Does the socket push this transcript? A subscription this page holds on a socket that has proved itself
+ * and is not on the SSE fallback (a drop between reconnects still counts: the next hello resubscribes,
+ * naming the window held). A key belongs to its own project's Console feed, which answers for itself.
+ */
+export function transcriptPushed(slug: string): boolean {
+  if (splitThreadKey(slug)) return consoleTranscriptPushed(slug)
+  if (isConsolePath()) return false
+  return confirmed && !fellBack && subs.has(slug) && !store.socketTranscriptFallbacks[slug]
 }
 
 // Drop one surface's interest. The LAST one sends `unsub` and forgets the slug (no leak); others decrement.
@@ -561,7 +623,7 @@ export function retryTranscriptSocket(slug: string): void {
   if (!store.socketTranscriptFallbacks[slug]) return
   cancelBudgetRetry(slug)
   delete store.socketTranscriptFallbacks[slug]
-  if (subs.has(slug)) send({ t: "sub", topic: "transcript", slug })
+  if (subs.has(slug)) send(transcriptSub(slug))
 }
 
 // A read-budget refusal is TRANSIENT by its own definition — the server names the retry-after — so the
@@ -585,7 +647,7 @@ function scheduleBudgetRetry(slug: string, retryAfterMs: number): void {
     const fallback = store.socketTranscriptFallbacks[slug]
     if (!fallback || fallback.kind !== "read-budget") return
     delete store.socketTranscriptFallbacks[slug]
-    if (subs.has(slug)) send({ t: "sub", topic: "transcript", slug })
+    if (subs.has(slug)) send(transcriptSub(slug))
   }, delay))
 }
 

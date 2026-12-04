@@ -8,6 +8,7 @@ import {
   restartCardView,
   sightPrepare,
   startRestartRecord,
+  updatedNoticeChangelogVersion,
   updatedNoticeText,
 } from "./restartCardView.ts"
 
@@ -127,4 +128,12 @@ test("the reloaded page's notice reads only a well-formed note", () => {
   assert.equal(updatedNoticeText(null), null)
   assert.equal(updatedNoticeText("{"), null)
   assert.equal(updatedNoticeText(JSON.stringify({ to: "" })), null)
+})
+
+test("only a published release's notice opens the changelog", () => {
+  assert.equal(updatedNoticeChangelogVersion(JSON.stringify({ from: "0.4.2", to: "0.5.0" })), "0.5.0")
+  const dev = JSON.stringify({ from: "a1b2c3d", to: "e4f5a6b-dirty", dev: true })
+  assert.equal(updatedNoticeText(dev), "Updated Frizz to e4f5a6b-dirty")
+  assert.equal(updatedNoticeChangelogVersion(dev), null)
+  assert.equal(updatedNoticeChangelogVersion(null), null)
 })

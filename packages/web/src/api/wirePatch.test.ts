@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { QueryClient } from "@tanstack/react-query"
-import { diffJson, type BoardDelta, type ThreadView, type TranscriptMessage } from "@frizz/shared"
+import { diffJson, heldWindowSplice, type BoardDelta, type ThreadView, type TranscriptMessage } from "@frizz/shared"
 import { cachedMessages, expandBoardDelta, TranscriptTails } from "./wirePatch.ts"
 import { keyThread, unkeyThread } from "./consoleFeed.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
@@ -76,4 +76,25 @@ test("on the Console a patch is applied to the thread as its project holds it, t
   const whole = expandBoardDelta(event, (slug) => (slug === "a" ? unkeyThread(keyed) : undefined))
   assert.ok(whole)
   assert.deepEqual(keyThread("proj", whole.upserts[0]!), keyThread("proj", after))
+})
+
+// A CLAIM REACHES THE WINDOW'S HEAD. The server's latest window is up to 300 messages, extended by up to
+// 100 to keep the human's ask, with earlier instructions before it and pinned background cards after
+// (server transcript.ts latestTranscriptWindow). A claim that names only the last 300 misses that head
+// and reuses nothing: the whole window again for a thread that did not move.
+test("a claim names a long window whole, pinned cards included, and the server's splice keeps all of it", () => {
+  const at = (i: number, over: Partial<TranscriptMessage> = {}) => ({ role: "assistant", text: `m${i}`, tools: [], parts: [], sourceId: `s${i}`, ...over }) as TranscriptMessage
+  const window = [
+    at(0, { role: "user", agentInstruction: true } as Partial<TranscriptMessage>),
+    ...Array.from({ length: 398 }, (_, i) => at(i + 1)),
+    at(999, { pinnedFromSourceId: "s-early", sourceId: "pinned:s-early" }),
+  ]
+  const tails = new TranscriptTails()
+  const held = tails.claim("t", [...window, { ...at(1000), queued: true } as TranscriptMessage])!
+  assert.equal(held.length, window.length, "every message the server sent, and not the page's own bubble")
+  const parts = window.map((m) => JSON.stringify(m))
+  assert.deepEqual(heldWindowSplice(held, parts), { drop: 0, keep: window.length })
+  // What the tail is spliced onto is the window named.
+  const rebuilt = tails.tail({ t: "transcript-tail", slug: "t", from: window.length, drop: 0, keep: window.length, messages: [] })
+  assert.deepEqual(rebuilt, window)
 })

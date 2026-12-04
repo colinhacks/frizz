@@ -94,6 +94,7 @@ import {
   Settings,
   TranscriptMessage,
   TranscriptPage,
+  ThreadFiles,
   TranscriptEarlierInput,
   ClaudeModel,
   ChangelogResult,
@@ -252,6 +253,7 @@ import { noteSubAgentsEndedByInterrupt, runningSubAgentsOf } from "./interrupt-e
 import {
   readEarlierThreadTranscriptPage,
   readLatestThreadTranscriptPageWithFiles,
+  readLatestThreadFiles,
   readClaudeTranscriptOpening,
   transcriptFoldCaughtUp,
   readTranscriptFile,
@@ -3199,7 +3201,7 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
-    // The deltas after a board the client holds, from the ring a socket's resume replays — what the
+    // What changed after a board the client holds, as the catch-up a socket's resume sends — what the
     // Console polls for a project whose /ws never opened (@frizz/shared BoardDeltasResult has the why).
     boardDeltas: query({
       input: BoardDeltasInput,
@@ -3236,6 +3238,17 @@ export function createRouter(ctx: AppContext) {
         await transcriptFoldCaughtUp(ctx.project, ctx.storage, input.slug, ctx.backendFor)
         const page = await readLatestThreadTranscriptPageWithFiles(ctx.project, ctx.storage, input.slug, ctx.backendFor)
         return retireOpsInPage(input.slug, projectTranscriptPageAgentLifecycles(page, (id) => ctx.tailer.subAgent(input.slug, id), (taskId) => ctx.tailer.subAgentByTaskId?.(input.slug, taskId), ctx.sessionPeerThread))
+      },
+    }),
+
+    // The latest page's file groups alone (@frizz/shared ThreadFiles): the Focus Rail's refresh on a return
+    // to a thread the socket keeps current, a few KB where the page read is the whole window again.
+    threadFiles: query({
+      input: SlugInput,
+      output: ThreadFiles,
+      handler: async ({ input }) => {
+        await transcriptFoldCaughtUp(ctx.project, ctx.storage, input.slug, ctx.backendFor)
+        return readLatestThreadFiles(ctx.project, ctx.storage, input.slug, ctx.backendFor)
       },
     }),
 
