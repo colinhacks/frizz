@@ -16,9 +16,6 @@ import { InsetCopyBlock } from "./ui/InsetCopyBlock.tsx"
 import { LiveDot } from "./LiveDot.tsx"
 
 // Shared by the command block and its no-command fallback so the two cannot drift apart.
-// What a monitor's stop ends, on a phone's stop sheet (DrawerStopCheck): a Claude Code Monitor and a Frizz
-// monitor alike wake the worker from what their script prints.
-const MONITOR_STOP_DETAIL = "Ends the script. It won't wake the worker again."
 
 const commandBlockClass =`font-mono-keep overflow-x-auto whitespace-pre-wrap break-words ${BLOCK_RADIUS} border border-border bg-bg/75 px-4 py-2.5 text-[12px] leading-relaxed text-fg/85`
 
@@ -114,7 +111,7 @@ export function BackgroundShellSheet({
       emptyText={isMonitor
         ? (state === "done" ? "It delivered no events." : "No events yet.")
         : (state === "done" ? "No output was captured." : "No output yet.")}
-      stop={!unavailable && query.data?.stoppable ? { label: isMonitor ? "Stop monitor" : "Stop shell", detail: isMonitor ? MONITOR_STOP_DETAIL : "Ends the running command.", stopping, onStop: stop } : undefined}
+      stop={!unavailable && query.data?.stoppable ? { label: isMonitor ? "Stop monitor" : "Stop shell", detail: isMonitor ? "Ends the script. What it prints won't wake the worker any more." : "Ends the running command.", stopping, onStop: stop } : undefined}
       // A RUNNING shell frizz cannot reach states why where nothing offers to stop it, because "no
       // control and no explanation" is what sent the maintainer looking for a stop in the first place.
       // A finished shell needs neither (its state readout already says "finished").
@@ -222,7 +219,7 @@ export function MonitorSheet({
             : `Frizz ran this every ${check.every} until it exited 0, then woke the worker.`
           : "Frizz keeps this script running, and every line it prints wakes the worker."}
       outputNote={lastRun ? `${checkRunClause(lastRun)} · ${formatAgo(lastRun.at)}` : undefined}
-      stop={!unavailable && data?.stoppable ? { label: "Stop monitor", detail: MONITOR_STOP_DETAIL, stopping, onStop: stop } : undefined}
+      stop={!unavailable && data?.stoppable ? { label: "Stop monitor", detail: "Ends the script, and tells the worker it was stopped.", stopping, onStop: stop } : undefined}
     />
   )
 }
