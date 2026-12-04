@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join, relative } from "node:path"
 import { test } from "node:test"
 import type { TranscriptMessage } from "@frizz/shared"
 import { splitComposerValue, splitProseAttachments } from "../../web/src/lib/imagePaths.ts"
@@ -86,7 +86,8 @@ function openUnder(root: string) {
   return (path: string): string | null => {
     try {
       const real = realpathSync(path)
-      return real.startsWith(`${root}/`) ? real : null
+      const inside = relative(root, real)
+      return inside && !inside.startsWith("..") && !isAbsolute(inside) ? real : null
     } catch {
       return null
     }
@@ -223,6 +224,8 @@ test("a confined reader never gets the size of a file it may not open, through a
   assert.deepEqual(full, { [link]: [30, 40] })
   rmSync(link)
   symlinkSync(join(root, "repo", "open.png"), link)
+  // The reader may open what the link names now, so only the size's own file can withhold it.
+  assert.equal(openUnder(join(root, "repo"))(link), join(root, "repo", "open.png"))
   assert.equal(messageImageSizes(message, base, openUnder(join(root, "repo"))), undefined)
   const json = JSON.stringify({ ...message, imageSizes: full })
   assert.equal(JSON.parse(confineImageSizesJson(json, openUnder(join(root, "repo")))).imageSizes, undefined)
@@ -242,7 +245,8 @@ test("a confined reader never gets the size of a file it may not open, through a
   const full = messageImageSizes(message, { dir: root, home: "" })
   assert.deepEqual(full, { [asked]: [30, 40] })
   rmSync(join(root, "home"), { recursive: true })
-  symlinkSync(join(root, "repo"), join(root, "home"))
+  symlinkSync(join(root, "repo"), join(root, "home"), "junction")
+  assert.equal(openUnder(join(root, "repo"))(asked), join(root, "repo", "b.png"))
   assert.equal(messageImageSizes(message, { dir: root, home: "" }, openUnder(join(root, "repo"))), undefined)
   const json = JSON.stringify({ ...message, imageSizes: full })
   assert.equal(JSON.parse(confineImageSizesJson(json, openUnder(join(root, "repo")))).imageSizes, undefined)
