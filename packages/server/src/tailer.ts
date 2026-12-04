@@ -30,7 +30,7 @@ import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeD
 import { createCodexSubAgentTracker, type CodexSubAgentTracker } from "./codex-subagents.ts"
 import { defaultCodexHome, readCodexThreadNames, scanForeignRollouts } from "./backend/codex.ts"
 import {
-  isModelFacingCarrier, reportKind, blockTaskIds, parseReportBlock, relayedTaskIds,
+  isModelFacingCarrier, isNotificationCarrier, reportKind, blockTaskIds, parseReportBlock, relayedTaskIds,
   MAX_TRACKED_REPORTS, type QueuedReport,
 } from "./completion-relay.ts"
 import {
@@ -2693,6 +2693,7 @@ function reviveRestarted(state: TailState, runtime: readonly ClaudeRuntimeTask[]
 // retires nothing — usually because nothing is live to move, and, when a `SendMessage` resume landed
 // between the two copies, because `foldedTerminals` recognises the second copy (see TailState).
 function notificationText(rec: Record): string | undefined {
+  if (!isNotificationCarrier(rec.type)) return undefined
   if (typeof rec.content === "string") return rec.content
   if (typeof rec.attachment?.prompt === "string") return rec.attachment.prompt
   const c = rec.message?.content
@@ -2813,7 +2814,7 @@ function trackCompletions(state: TailState, rec: Record): void {
 // joins them by `taskId` when it asks. The root transcript also carries the queue-operations of a
 // SUB-AGENT's own Monitors, which this thread never shows; they cost a slot and are evicted first.
 function collectMonitorEvents(state: TailState, rec: Record): void {
-  if (rec.type !== "queue-operation" && rec.type !== "user" && rec.type !== "attachment") return
+  if (!isNotificationCarrier(rec.type)) return
   const raw = notificationText(rec)
   if (!raw || !raw.includes("<event>")) return
   const carrier = rec.type === "queue-operation" ? `queue:${typeof rec.operation === "string" ? rec.operation : ""}` : rec.type

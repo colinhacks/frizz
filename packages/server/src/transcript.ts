@@ -44,7 +44,7 @@ import { underAnyRoot, worktreeChanges } from "./worktree-changes.ts"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { repoCarriedEditedFiles } from "./repo-files.ts"
 import { stripDeliveryMarkers } from "./delivery-marker.ts"
-import { RELAYED_MARKER, relayNotificationBlock } from "./completion-relay.ts"
+import { RELAYED_MARKER, isNotificationCarrier, relayNotificationBlock } from "./completion-relay.ts"
 import { CODEX_FIRST_FINAL_TITLE_TRANSPORT, CODEX_LEGACY_FIRST_FINAL_TITLE_TRANSPORT, parseCodexLine, createCodexBackend, extractCodexFrizzTitle } from "./backend/codex.ts"
 import { projectAcpTranscript, readAcpTranscriptFile, type AcpUserRecordProjector } from "./backend/acp-transcript.ts"
 import { projectOpencodeTranscript, readOpencodeTranscriptFile, type OpencodeToolCardBuilder } from "./backend/opencode-transcript.ts"
@@ -2538,6 +2538,7 @@ function uncorrelatedWakeLabel(rawDesc: string, status: string, raw: string): st
 //     left the card "running" forever even though the live chip retired (the tailer fixed the same
 //     race on 2026-07-22).
 function notificationCarrierText(rec: Raw): string | undefined {
+  if (!isNotificationCarrier(rec.type)) return undefined
   if (typeof rec.content === "string") return rec.content
   if (typeof rec.attachment?.prompt === "string") return rec.attachment.prompt
   const c = rec.message?.content

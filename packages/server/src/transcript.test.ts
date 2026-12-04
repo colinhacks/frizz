@@ -3552,6 +3552,33 @@ test("a completion re-delivered ACROSS a rest draws the wake that explains the r
   assert.equal(msgs[restIdx + 2].text, "Gate is green.")
 })
 
+// A request-log COPY of a delivered notification is not a delivery. Claude Code 2.1.300+ logs each
+// request's messages as `api-request-blob` records, and a new process (a resume, or a fork's first turn)
+// logs the whole history again, old notices included. Read as a carrier after a rest, an old shell's
+// "stopped" notice drew its divider a second time: every fork of a thread that had one showed it under
+// the fork's first message (2026-12-03).
+test("a request record copying an old completion after a rest draws nothing", () => {
+  const launch = JSON.stringify({
+    type: "assistant",
+    timestamp: "2026-07-01T00:00:00.000Z",
+    message: { id: "m1", content: [{ type: "tool_use", id: "bash-3", name: "Bash", input: { command: "sleep 5400", description: "Waiting on the build", run_in_background: true } }] },
+  })
+  const stopped = taskNotification("bash-3", "stopped", "2026-07-01T00:00:05.000Z")
+  const rested = JSON.stringify({
+    type: "assistant",
+    timestamp: "2026-07-01T00:00:09.000Z",
+    message: { id: "m2", content: [{ type: "text", text: "It stopped." }], stop_reason: "end_turn" },
+  })
+  const notice = JSON.parse(stopped).content
+  const blob = JSON.stringify({ type: "api-request-blob", sessionId: "s", hash: "h-notice", message: { role: "user", content: [{ type: "text", text: notice }] } })
+  const next = JSON.stringify({ type: "user", timestamp: "2026-07-01T00:01:00.000Z", message: { role: "user", content: "Try again." } })
+  const wakes = (lines: string[]) => parseTranscript(lines.join("\n")).filter((m) => m.boundary === "wake").length
+  assert.equal(wakes([launch, stopped, rested, blob, next]), 1, "the copy draws no second divider")
+  // Negative control: the same notice on a carrier after the rest IS a re-delivery, and draws one.
+  const userCarrier = JSON.stringify({ type: "user", timestamp: "2026-07-01T00:00:10.000Z", message: { role: "user", content: [{ type: "text", text: notice }] } })
+  assert.equal(wakes([launch, stopped, rested, userCarrier, next]), 2)
+})
+
 // …and the de-dup it replaces still holds WITHIN one turn, or every coalesced double-carrier delivery
 // would draw two identical hairlines in a row.
 test("a completion re-delivered inside the SAME turn still draws only one wake", () => {
