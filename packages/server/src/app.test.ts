@@ -1,15 +1,27 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, existsSync, readFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, existsSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { createApp, resolveLocalImage, type AppOptions } from "./app.ts"
+import { encodePng } from "./raster.ts"
 import type { AppContext } from "./context.ts"
 import { CALLER_HEADER, encodeCallerStamp } from "./audit.ts"
 import { ATTACHMENT_MAX_PIECES, ATTACHMENT_PIECE_BYTES, ATTACHMENT_PIECE_MAX_BASE64_CHARS } from "@frizz/shared/attachments"
 
 // A 1x1 PNG's leading bytes are enough — the route serves the bytes verbatim, it doesn't decode.
 const PNG = Buffer.from("89504e470d0a1a0a", "hex")
+
+/** A real PNG whose noise no encoder flattens, so a shrunken copy is smaller than it. */
+function noisyPng(width: number, height: number): Buffer {
+  const rgba = new Uint8Array(width * height * 4)
+  let state = 1
+  for (let i = 0; i < rgba.length; i++) {
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+    rgba[i] = i % 4 === 3 ? 255 : (state >> 16) & 0xff
+  }
+  return encodePng({ width, height, rgba })
+}
 
 function originTestApp(port: number, onDispatch?: () => void, options: Partial<AppOptions> = {}, stateDir = "/tmp/origin-test-state", overrides: Partial<AppContext> = {}) {
   const inert = new Proxy({}, { get: () => () => {} })
@@ -458,6 +470,29 @@ test("/_frizz/local-image route serves an agent screenshot under /tmp end-to-end
   assert.equal(served.status, 200, "worker screenshot serves")
   assert.equal(served.headers.get("content-type"), "image/png")
   assert.deepEqual(Buffer.from(await served.arrayBuffer()), PNG)
+})
+
+test("/_frizz/local-image?w= answers a shrunken copy with a tag, and a 304 to a page that holds it", async (t) => {
+  const port = 49_236
+  const root = mkdtempSync(join(tmpdir(), "frizz-picture-route-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const app = originTestApp(port, undefined, { pictureRenditionDir: join(root, "cache") })
+  const shot = join(root, "wide.png")
+  const original = noisyPng(1000, 500)
+  writeFileSync(shot, original)
+  const url = `http://127.0.0.1:${port}/_frizz/local-image?path=${encodeURIComponent(shot)}&w=320`
+  const headers = { host: `127.0.0.1:${port}`, "sec-fetch-site": "same-origin" }
+  const copy = await app.request(url, { headers })
+  assert.equal(copy.status, 200)
+  assert.equal(copy.headers.get("content-type"), "image/png")
+  const etag = copy.headers.get("etag")
+  assert.match(etag ?? "", /-w320\./)
+  const body = Buffer.from(await copy.arrayBuffer())
+  assert.ok(body.length < original.length, `${body.length} < ${original.length}`)
+  assert.equal(Number(copy.headers.get("content-length")), body.length)
+  const again = await app.request(url, { headers: { ...headers, "if-none-match": etag! } })
+  assert.equal(again.status, 304)
+  assert.equal((await again.arrayBuffer()).byteLength, 0)
 })
 
 test("/_frizz/local-image route plays a video: byte ranges, a HEAD with no body, a 416 past the end", async () => {

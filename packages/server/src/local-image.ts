@@ -38,6 +38,8 @@ export interface LocalImageFile {
   contentType: string
   file: string
   size: number
+  /** The file's modification time, which with its size names this version of it (localImageEtag). */
+  mtimeMs: number
   start: number
   end: number
 }
@@ -78,18 +80,20 @@ export function resolveLocalImage(rawPath: string | undefined, range?: string | 
   if (!CONTENT_TYPE[extname(real).toLowerCase()]) return { status: 400 }
 
   let size: number
+  let mtimeMs: number
   try {
     const stat = statSync(real)
     if (!stat.isFile()) return { status: 404 }
     size = stat.size
+    mtimeMs = stat.mtimeMs
   } catch {
     return { status: 404 }
   }
 
   const span = range ? byteRange(range, size) : null
   if (span === "unsatisfiable") return { status: 416, size }
-  if (span) return { status: 206, contentType, file: real, size, start: span.start, end: span.end }
-  return { status: 200, contentType, file: real, size, start: 0, end: size - 1 }
+  if (span) return { status: 206, contentType, file: real, size, mtimeMs, start: span.start, end: span.end }
+  return { status: 200, contentType, file: real, size, mtimeMs, start: 0, end: size - 1 }
 }
 
 /**
