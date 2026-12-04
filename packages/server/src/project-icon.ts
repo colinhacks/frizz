@@ -83,8 +83,12 @@ const ASSET_DIRECTORIES = [
   "public/images", "public/img", "public/icons", "public/assets", "public/static",
   "static/img", "static/images", "static/icons",
   "assets/images", "assets/img", "assets/icons",
+  // `public/assets/` is what Astro and Vite sites put their assets under, and Hey API's favicon is
+  // `web/public/assets/icons/favicon.svg`: the site's `<link rel="icon">` and its build both point there,
+  // and the scan offered only the 48px `favicon.ico` until 2026-12-04.
+  "public/assets/images", "public/assets/img", "public/assets/icons",
   "resources/icons", "src/app", "src/assets",
-  ...["", "public/", "static/", "assets/"].flatMap((parent) => BRAND_KIT_DIRECTORIES.map((kit) => parent + kit)),
+  ...["", "public/", "static/", "assets/", "public/assets/"].flatMap((parent) => BRAND_KIT_DIRECTORIES.map((kit) => parent + kit)),
 ]
 
 /** Places that are not "a host with assets" and so cannot come out of the cross product. */
@@ -140,8 +144,17 @@ interface NativeIcon {
  * the hashes are `ionic-team/capacitor`'s `ios-pods-template`, `ios-spm-template` and
  * `android-template` icons, unchanged since 2018 (read 2026-12-03). Blob hashes rather than content
  * hashes so the next check is one `gh api …/contents/<path>` away, with no download.
+ *
+ * A web starter's favicon is the same trap once a scalable favicon scores as a logo: opencode's
+ * `packages/docs/` still holds Mintlify's leaf as `favicon.svg` beside the `favicon-v3.svg` its
+ * `docs.json` names, and the leaf took the rail from opencode's own mark. The Mintlify hashes are
+ * every `favicon.svg` `mintlify/starter` has shipped (read 2026-12-03).
  */
 const STARTER_ICON_BLOBS = new Set([
+  "6a3233265c1f787e19c4adaab8554241b5526766", // mintlify/starter favicon.svg, 2023-10
+  "b785c738bf178e7072e15ad6770e13ad1032d54b", // mintlify/starter favicon.svg, 2025-02 (the leaf)
+  "9b64609e5d469fdfb9aa39b4828c7ea3c734d0fb", // mintlify/starter favicon.svg, 2026-03
+  "d50ceedd083237a802fb6501277de1f03e7ad07f", // mintlify/starter favicon.svg, 2026-03
   "adf6ba01dbe256605c5152ac1fd78ae99aaa2a8d", // ios AppIcon-512@2x.png
   "72905b854cb4d39e8717090424302e370239a08e", // mipmap-mdpi ic_launcher.png
   "9502e47a2c575c50c925b987f397bc5244c57b90", // mipmap-mdpi ic_launcher_round.png
@@ -226,6 +239,9 @@ const NAME_SCORES: [RegExp, number, string][] = [
   [/^logo-|^icon-|-logo$|-icon$/u, 6, "a logo file"],
   [/^favicon$/u, 6, "the favicon"],
 ]
+
+/** What a SCALABLE favicon's name is worth: the project logo's, since nothing about it is 16px. */
+const SCALABLE_FAVICON = 18
 
 /**
  * How far a colourless SVG falls.
@@ -659,8 +675,15 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
         continue
       }
       if (!MEASURABLE_IMAGE_EXTENSIONS.has(extension)) continue
-      const stem = name.slice(0, name.length - extension.length)
-      if (normalizeStem(stem).normalized === "favicon") iconHomes.add(directory)
+      const stem = normalizeStem(name.slice(0, name.length - extension.length))
+      if (stem.normalized === "favicon") iconHomes.add(directory)
+      // ONLY A FILE ITS NAME COULD VOUCH FOR SPENDS THE BUDGET. The scoring below drops the rest anyway,
+      // and counting them let 400 photos in a root `public/assets/images` end the scan before it reached
+      // `apps/site/public/favicon.svg` (Pullfrog, on colinhacks/frizz#217). A file only a manifest vouches
+      // for is pushed from the manifest itself.
+      const squareCut = stem.square && BRAND_KIT_DIRECTORIES.includes(basename(directory))
+      if (NEVER_AN_ICON.test(stem.normalized)) continue
+      if (!nameScore(stem.normalized) && !(stem.normalized === projectStem && projectStem.length > 1) && !squareCut) continue
       files.push({ path: join(directory, name), directory })
       if (files.length >= MAX_CANDIDATES) break
     }
@@ -690,6 +713,8 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     // can name `../`, so `public/logo.png` could lead anywhere on the disk. The icon route refuses to
     // serve such a file, so one picked here drew the monogram, and the picker would have offered it.
     if (!insideProject(path)) continue
+    // A starter icon is never a candidate, wherever it sits (STARTER_ICON_BLOBS).
+    if (isStarterIcon(path)) continue
 
     const dimensions = measure(path)
     if (!dimensions) continue
@@ -701,8 +726,12 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     const home = iconHomes.has(directory)
     const segments = directory === root ? [] : relative(root, directory).split(sep)
     const generated = segments.some((segment) => GENERATED_DIRECTORIES.has(segment))
-    // A declared native icon is an app icon whatever it is called, so its name scores as one.
-    const nameValue = native ? NAME_SCORES[0]![1] : named?.score ?? 0
+    // A declared native icon is an app icon whatever it is called, so its name scores as one. An SVG
+    // favicon scores as the logo it is: `favicon` is low for the 16px raster browsers ask for, and a
+    // scalable one is the mark itself. Frizz's own `favicon.svg` lost to `icon-512.png`, a raster of it.
+    const nameValue = native
+      ? NAME_SCORES[0]![1]
+      : named && normalized === "favicon" && dimensions.scalable ? SCALABLE_FAVICON : named?.score ?? 0
     const score =
       sizeScore(dimensions)
       + (FORMAT_SCORES[extension] ?? 0)
@@ -758,9 +787,10 @@ export function detectProjectIcon(root: string): ProjectIconCandidate | undefine
 /** How many of the scan's candidates the icon picker offers. */
 export const ICON_CHOICE_LIMIT = 8
 
-/** One of the picker's choices, with the hash of its bytes: the tile's URL carries it as `v`. */
+/** One of the picker's choices, with the hash of its bytes (the tile's URL carries it as `v`) and their count. */
 export interface ProjectIconChoice extends ProjectIconCandidate {
   hash: string
+  bytes: number
 }
 
 /**
@@ -791,17 +821,18 @@ export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): Pro
   const seen = new Set<string>()
   const choices: ProjectIconChoice[] = []
   for (const candidate of projectIconCandidates(root)) {
-    let hash: string
+    let body: Buffer
     try {
-      hash = iconContentHash(readFileSync(candidate.path))
+      body = readFileSync(candidate.path)
     } catch {
       continue
     }
+    const hash = iconContentHash(body)
     const sized = join(dirname(candidate.path), basename(candidate.path, extname(candidate.path)).toLowerCase().replace(SIZE_SUFFIX, ""))
     if (seen.has(hash) || seen.has(sized)) continue
     seen.add(hash)
     seen.add(sized)
-    choices.push({ ...candidate, hash })
+    choices.push({ ...candidate, hash, bytes: body.length })
     if (choices.length >= limit) break
   }
   offered.set(root, { at: Date.now(), choices })
@@ -818,7 +849,7 @@ export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): Pro
 export function resolveProjectIconChoiceResponse(
   id: string | undefined,
   choice: string,
-  options: { home?: string } = {},
+  options: { home?: string; size?: number } = {},
 ): ProjectIconResult {
   if (!id) return { status: 400 }
   const home = options.home ?? homedir()
@@ -836,6 +867,9 @@ export function resolveProjectIconChoiceResponse(
     if (!contentType || !real.startsWith(root + sep) || !statSync(real).isFile()) return { status: 404 }
     const body = readFileSync(real)
     const hash = iconContentHash(body)
+    // A tile's own size, as the square asks for its icon's: a 512px logo drawn in a 36px tile.
+    const rendition = options.size ? projectIconRendition(id, body, hash, options.size, { home, keep: false }) : undefined
+    if (rendition) return { status: 200, contentType: "image/png", body: rendition, hash, etag: `W/"${hash}-${options.size}.v${RENDITION_VERSION}"` }
     return { status: 200, contentType, body, hash, etag: `W/"${hash}"` }
   } catch {
     return { status: 404 }

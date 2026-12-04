@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { githubRefFromUrl } from "./githubAutolink.ts"
 import type { GithubRefCard } from "@frizz/shared"
-import { githubRefsInHtml, isGithubCardStale } from "./githubHovercards.ts"
+import { canHover, githubRefsInHtml, isGithubCardStale } from "./githubHovercards.ts"
 
 // The hovercard's HANDLE: every anchor in rendered prose gets its canonical `owner/repo#N` /
 // `owner/repo@sha` key stamped on it from its HREF (lib/markdown.ts's sanitizer), and the render hook
@@ -65,4 +65,20 @@ test("a PR whose checks are running or whose mergeability is uncomputed revalida
   // A merged PR's last check run is history, not motion.
   assert.equal(isGithubCardStale({ card: pr({ state: "MERGED", checks: running, mergeStateStatus: "UNKNOWN" }) }, now), false)
   assert.equal(isGithubCardStale({ card: pr({ state: "DRAFT", checks: running }) }, now), true)
+})
+
+test("a screen with no pointer that hovers prefetches no card: nothing on it can open one", (t) => {
+  const asked: string[] = []
+  const media = (hover: boolean) => (query: string) => {
+    asked.push(query)
+    return { matches: hover } as MediaQueryList
+  }
+  const global = globalThis as { matchMedia?: unknown }
+  t.after(() => { delete global.matchMedia })
+  assert.equal(canHover(), true, "no matchMedia: keep the prefetch")
+  global.matchMedia = media(false)
+  assert.equal(canHover(), false)
+  global.matchMedia = media(true)
+  assert.equal(canHover(), true)
+  assert.deepEqual(asked, ["(any-hover: hover)", "(any-hover: hover)"])
 })

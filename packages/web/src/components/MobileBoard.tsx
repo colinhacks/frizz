@@ -7,7 +7,7 @@ import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
 import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, type LucideIcon } from "lucide-react"
-import { boardAskThread, type ProjectCard, type ThreadView } from "@frizz/shared"
+import { activeBandThread, boardAskThread, boardQueuedThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
@@ -38,7 +38,7 @@ import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_L
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { AllProjectsFolder } from "./MobileProjectRows.tsx"
 import { asksLabel } from "./ProjectRail.tsx"
-import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
+import { useProjectCounts, useProjectsList, useRefreshCountsOn } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
@@ -57,6 +57,8 @@ import { forgoAuroraEntrance, QueueAurora } from "./QueueAurora.tsx"
 import { PhoneTabBadge } from "./PhoneTabBadge.tsx"
 import { useShownTitle } from "../lib/pendingRename.ts"
 import { CountBadge } from "./CountBadge.tsx"
+import { loadMoreDone, useDoneList, type DoneList } from "../lib/doneHistory.ts"
+import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 
 // THE PHONE'S BOARD — a header, ONE list, a bar at the bottom (Queue · Running · Snoozed · Done), and a +.
 //
@@ -672,6 +674,68 @@ function useBoardArrival(loaded: boolean): boolean {
   return arriving
 }
 
+// How far below the screen the end of the Done tab's rows may be before the next page is read: a screen
+// and more, so a reader scrolling at a reading pace meets rows rather than the placeholders below them.
+const DONE_READ_AHEAD_PX = 1200
+// Placeholder rows under the last Done row read: enough to fill what a fast flick reveals at the end.
+const DONE_PLACEHOLDER_ROWS = 3
+
+/**
+ * THE FOOT OF THE DONE TAB while older Done threads are still on the server (lib/doneHistory.ts): the
+ * placeholder rows every Done list draws for rows still to come (DonePlaceholder.tsx). It reads the next
+ * page once it comes within DONE_READ_AHEAD_PX of the screen — asked on every scroll and after every page
+ * lands, since a page that leaves it still in reach must read another. A read that failed offers to try
+ * again rather than trying forever.
+ */
+function DoneMore({ list }: { list: DoneList }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const { loading, failed } = list
+  const rowCount = list.rows.length
+  useEffect(() => {
+    if (loading || failed) return
+    let frame = 0
+    const check = () => {
+      frame = 0
+      const el = ref.current
+      if (el && el.getBoundingClientRect().top < window.innerHeight + DONE_READ_AHEAD_PX) loadMoreDone()
+    }
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(check)
+    }
+    check()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    window.addEventListener("resize", onScroll)
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      window.removeEventListener("scroll", onScroll)
+      window.removeEventListener("resize", onScroll)
+    }
+  }, [loading, failed, rowCount])
+  return (
+    <div ref={ref} data-mobile-done-more aria-busy={loading || undefined}>
+      {failed ? (
+        <div className="py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px]">
+          <DoneReadFailed />
+        </div>
+      ) : (
+        Array.from({ length: DONE_PLACEHOLDER_ROWS }, (_, i) => (
+          // A row's shape (MobileThreadRow): its title's line and its summary's, at their sizes and
+          // padding, and the rule a real row draws under it, so the placeholders keep the rows' pitch.
+          <div key={i} data-done-placeholder className="flex h-[65px] flex-col gap-px pb-[11px] pl-[46px] pr-4 pt-[11px]">
+            {/* The title's line as MobileThreadRow sets it, baseline-aligned with the 12px rest time beside
+                it, which makes it a pixel taller than its own 21px and is where the summary line starts. */}
+            <span className="flex items-baseline gap-2.5">
+              <span className="flex-1 text-[15.5px] leading-[21px]"><DonePlaceholderBar /></span>
+              <span className="text-[12px] leading-[21px]">{"\u00a0"}</span>
+            </span>
+            <span className="text-[13.5px] leading-[19px]"><DonePlaceholderBar width="40%" height={7} /></span>
+          </div>
+        ))
+      )}
+    </div>
+  )
+}
+
 function EmptyBand({ label }: { label: string }) {
   return (
     <EmptyStage>
@@ -817,7 +881,8 @@ export function MobileBoard() {
   // is derived — so a row's appearance and its band always land together. The phone adds a just-swiped
   // Snooze (lib/optimisticSnooze.ts), which moves the row into Snoozed the same way.
   // Untracked, like the desktop rail's (hooks.ts useBoardThreads): the bands below walk every thread.
-  const all = useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useBoardThreads()))))
+  const boardThreads = useBoardThreads()
+  const all = useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads))))
   const { queueOrder, phoneQueueShow } = useSnapshot(prefs)
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
 
@@ -837,6 +902,13 @@ export function MobileBoard() {
   // (ProjectRail), so this costs a phone what it costs a desktop.
   const registry = useProjectsList()
   const projectCounts = useProjectCounts()
+  // …asked for again when this board's own change (lib/projectsQueries.ts useRefreshCountsOn), counted off the
+  // board as the server counts it, with no optimistic overlay. Not on the Console, whose board is every project's.
+  const ownCounts = useMemo(
+    () => (board && !onConsole ? { queued: boardThreads.filter(boardQueuedThread).length, running: boardThreads.filter(activeBandThread).length, asks: boardThreads.filter(boardAskThread).length } : undefined),
+    [board, onConsole, boardThreads],
+  )
+  useRefreshCountsOn(ownCounts)
   // The Pinned shelf's fold, the rail's own for this board (lib/sidebarBands.ts): open until it is folded,
   // and remembered per board in this browser.
   const pinnedFolded = useBandFolds(bandScope()).pinned
@@ -878,7 +950,10 @@ export function MobileBoard() {
   const [pinnedShelfUp, setPinnedShelfUp] = useState(false)
   const onPinnedShownEmpty = useCallback((empty: boolean | null) => setPinnedShelfUp(empty === false), [])
   const shelfShown = onQueueTab && !!board && (lists.pinned.length > 0 || pinnedShelfUp)
-  const rows = statusView ? null : tab === "queue" ? queueRows : lists[tab]
+  // The Done tab draws the Done threads down to the oldest the board is sure of: it holds only the newest
+  // of them, and reads older pages as the tab is scrolled near its end (lib/doneHistory.ts, DoneMore).
+  const doneList = useDoneList(lists.done, boardThreads)
+  const rows = statusView ? null : tab === "queue" ? queueRows : tab === "done" ? doneList.rows : lists[tab]
   // The empty Running list's entrance plays again when its last row leaves while the tab is open
   // (WorkingEmpty).
   const onRunning = tab === "running" && !statusView
@@ -1104,6 +1179,7 @@ export function MobileBoard() {
         ) : (
           <>
             <div><ThreadRows key={rowsKey} rows={rows ?? []} list={tab} rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
+            {tab === "done" && doneList.more ? <DoneMore list={doneList} /> : null}
             {/* The empty Running list is the empty card the Queue's aurora matches (WorkingEmpty); the other
                 two lists say so in a line. */}
             {listShownEmpty ? (

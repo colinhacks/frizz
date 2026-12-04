@@ -54,6 +54,7 @@ test("a thread at rest opens on the human's latest message and the first sign-of
       "land-snoozed": (t) => !t.needsYou && !!t.snoozedUntil,
       "land-done": (t) => t.archived === true,
       "land-running": (t) => t.runtime === "running",
+      "land-clamped": (t) => !t.needsYou && !!t.snoozedUntil,
     }
     let ready = false
     for (let i = 0; i < 120 && !ready; i++) {
@@ -255,6 +256,64 @@ test("a thread at rest opens on the human's latest message and the first sign-of
     await jumpDuringTheHold(`${boardUrl}/thread/land-queued`, `[data-thread-surface="land-queued"]`, "a phone's full-screen page, tapped inside the landing's hold", { tap: true })
     await page.goto(`${boardUrl}?thread=land-snoozed`, { waitUntil: "networkidle2" })
     await jumpFromTop(`[data-thread-surface="land-snoozed"]`, "a phone's drawer, from the top of a whole transcript", { tap: true })
+
+    // 4. A LANDING THAT CLAMPS AGAINST THE BOTTOM. The steer and a short sign-off are the end of the
+    // thread, so the pane cannot scroll the steer to its top: it opens on its tail. It stays there through
+    // the measurements of a cold open, whose first commit still has the rows at their estimates, and it
+    // stays put when a row grows under the reader during the hold, where it used to slide toward the steer
+    // (274px on a phone, 300ms after the thread drew), and after the hold lets go, when an iPhone sizes the
+    // rows above and a correction virtual-core held back during the hold used to slide it 56px.
+    const clampedSurface = `[data-thread-surface="land-clamped"]`
+    type Frame = { t: number; fromTail: number; row: string; y: number; grown?: true }
+    const frames = () => page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames)
+    const recordFrames = (growAfterMs: number | null) => page.evaluateOnNewDocument((grow) => {
+      const out: { t: number; fromTail: number; row: string; y: number; grown?: true }[] = []
+      ;(window as unknown as { __frames: typeof out }).__frames = out
+      let first = 0
+      const tick = () => {
+        const scroller = document.querySelector<HTMLElement>("[data-thread-surface=\"land-clamped\"] [data-drawer-transcript-scroll]")
+        const rows = scroller ? [...scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]")] : []
+        if (scroller && rows.length) {
+          first ||= performance.now()
+          const top = scroller.getBoundingClientRect().top
+          const row = rows.find((r) => r.getBoundingClientRect().bottom > top + 1)!
+          out.push({ t: performance.now() - first, fromTail: Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop), row: row.dataset.transcriptRowKey ?? "", y: Math.round(row.getBoundingClientRect().top - top) })
+          if (grow !== null && performance.now() - first >= grow && !scroller.dataset.grown) {
+            scroller.dataset.grown = "1"
+            const pad = document.createElement("div")
+            pad.style.height = "900px"
+            rows.at(-1)!.appendChild(pad)
+            out[out.length - 1].grown = true
+          }
+        }
+        if (!first || performance.now() - first < 2000) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }, growAfterMs)
+    for (const [viewport, where] of [[phone, "a phone's full-screen page"], [desktop, "a desktop's full-screen page"]] as const) {
+      await page.setViewport(viewport)
+      const cold = await recordFrames(null)
+      await page.goto(`${boardUrl}/thread/land-clamped`, { waitUntil: "networkidle2" })
+      const opened = await settled(clampedSurface)
+      const coldFrames = await frames()
+      assert.ok(coldFrames.length > 0 && coldFrames[0].fromTail <= 4, `${where}: a clamped landing draws its first frame on the tail (${JSON.stringify(coldFrames.slice(0, 3))})`)
+      assert.ok(opened.fromTail <= 4, `${where}: and is still on the tail once it settles, ${opened.fromTail}px from it`)
+      await page.removeScriptToEvaluateOnNewDocument(cold.identifier)
+      const grow = await recordFrames(250)
+      await page.goto(`${boardUrl}/thread/land-clamped`, { waitUntil: "networkidle2" })
+      await settled(clampedSurface)
+      await page.waitForFunction(() => ((window as unknown as { __frames: { t: number }[] }).__frames.at(-1)?.t ?? 0) >= 1900, { timeout: 10_000 })
+      // From the frame the row grew in to a second past the end of the hold (900ms from the first frame). The
+      // frames before it are the cold open's own measurements, which the check above holds to the tail.
+      const recorded = await frames()
+      const at = recorded.findIndex((f) => f.grown)
+      const held = recorded.slice(at)
+      assert.ok(at >= 0 && held.length > 10 && recorded[at].t < 850, `${where}: the row grew inside the hold, and the frames after it were recorded`)
+      const before = recorded[at]
+      const moved = held.filter((f) => f.row !== before.row || Math.abs(f.y - before.y) > 2)
+      assert.deepEqual(moved, [], `${where}: a row growing under a clamped landing moves nothing on screen (the frame it grew in: ${JSON.stringify(before)})`)
+      await page.removeScriptToEvaluateOnNewDocument(grow.identifier)
+    }
 
     assert.deepEqual(errors, [], "no console or page errors")
   } finally {
