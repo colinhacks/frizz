@@ -27,7 +27,10 @@ window.fetch = async (input, init) => {
   // A large file goes up in pieces (lib/attachmentUpload.ts): each piece is taken, and the commit names the file.
   if (url.pathname === "/_frizz/attach/piece") return new Response(JSON.stringify({ piece: 0 }), { headers: { "content-type": "application/json" } })
   if (url.pathname === "/_frizz/attach" || url.pathname === "/_frizz/attach/commit") {
-    const { name } = JSON.parse(String(init?.body ?? "{}")) as { name?: string }
+    // A file goes up as its own bytes with its name in the query (lib/attachmentUpload.ts); a commit is JSON.
+    const { name } = url.searchParams.has("name")
+      ? { name: url.searchParams.get("name") ?? undefined }
+      : (JSON.parse(String(init?.body ?? "{}")) as { name?: string })
     await new Promise((resolve) => setTimeout(resolve, attachDelay))
     return new Response(JSON.stringify({ path: `/tmp/frizz-att/${name ?? "file"}` }), { headers: { "content-type": "application/json" } })
   }

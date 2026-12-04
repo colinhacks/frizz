@@ -7,7 +7,7 @@ import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
 import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, type LucideIcon } from "lucide-react"
-import { boardAskThread, type ProjectCard, type ThreadView } from "@frizz/shared"
+import { activeBandThread, boardAskThread, boardQueuedThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
@@ -38,7 +38,7 @@ import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_L
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { AllProjectsFolder } from "./MobileProjectRows.tsx"
 import { asksLabel } from "./ProjectRail.tsx"
-import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
+import { useProjectCounts, useProjectsList, useRefreshCountsOn } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
@@ -902,6 +902,14 @@ export function MobileBoard() {
   // (ProjectRail), so this costs a phone what it costs a desktop.
   const registry = useProjectsList()
   const projectCounts = useProjectCounts()
+  // …asked for again when this board's own change (lib/projectsQueries.ts useRefreshCountsOn), counted off the
+  // board as the server counts it, with no optimistic overlay. Not on the Console, whose board is every project's.
+  const boardThreads = useBoardThreads()
+  const ownCounts = useMemo(
+    () => (board && !onConsole ? { queued: boardThreads.filter(boardQueuedThread).length, running: boardThreads.filter(activeBandThread).length, asks: boardThreads.filter(boardAskThread).length } : undefined),
+    [board, onConsole, boardThreads],
+  )
+  useRefreshCountsOn(ownCounts)
   // The Pinned shelf's fold, the rail's own for this board (lib/sidebarBands.ts): open until it is folded,
   // and remembered per board in this browser.
   const pinnedFolded = useBandFolds(bandScope()).pinned
