@@ -56,6 +56,8 @@ export const REMOTE_ACCESS = {
   board: "allow",
   boardState: "allow",
   boardDeltas: "allow",
+  boardDone: "allow",
+  boardThreads: "allow",
   threadBody: "allow",
   threadTranscript: "allow",
   threadFiles: "allow",

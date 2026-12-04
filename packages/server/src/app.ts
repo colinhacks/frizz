@@ -26,6 +26,7 @@ import { REMOTE_SETUP_PATH } from "./remote-setup-protocol.ts"
 import { createRemoteSetupRoute, type RemoteSetupRouteOptions } from "./remote-setup/route.ts"
 import { openableFileRoots, resolveProject } from "./project.ts"
 import { registeredWorktreeRoots } from "./worktree-changes.ts"
+import { windowBoard } from "./board-window.ts"
 import { ProjectServedElsewhereError, projectServedElsewhere } from "./project-serving.ts"
 
 export { resolveLocalImage } from "./local-image.ts"
@@ -403,7 +404,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
         // label the board with a seq one delta off, and the client's dup-guard would then drop a delta
         // it needed or apply one it already had.
         const { board, seq } = await ctx.board.snapshotState()
-        await send({ type: "board", board, seq, bootId: ctx.bootId })
+        await send({ type: "board", board: windowBoard(board), seq, bootId: ctx.bootId })
       } catch {
         // board not ready — a buffered/live bus publish will deliver the first delta instead
       }

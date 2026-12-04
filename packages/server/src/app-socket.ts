@@ -2,7 +2,8 @@ import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
 import { WebSocketServer, type WebSocket } from "ws"
 import type { BoardDelta, BoardResyncReason, ServerEvent, SocketServerMsg, ThreadView, TranscriptMessage, TranscriptPushPage } from "@frizz/shared"
-import { diffJson, heldWindowSplice, windowSplice, type WindowSplice } from "@frizz/shared"
+import { heldWindowSplice, windowSplice, type WindowSplice } from "@frizz/shared"
+import { patchedBoardDelta } from "./board-window.ts"
 import { projectTranscriptSessionPeers, type SessionPeerThread } from "./session-peer.ts"
 import { SocketClientMsg, frizzRoute, type RelayAccess } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
@@ -646,17 +647,9 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   let wholeFrame: EncodedMessage | null | undefined
   let patchedFrame: EncodedMessage | null = null
 
-  function patchedDelta(event: BoardDelta): BoardDelta | null {
-    const upserts: ThreadView[] = []
-    const patches: { id: string; ops: unknown[][] }[] = []
-    for (const thread of event.upserts) {
-      const held = boardViews.get(thread.id)
-      const ops = held ? diffJson(held, thread) : null
-      if (!ops?.length || JSON.stringify(ops).length >= JSON.stringify(thread).length) upserts.push(thread)
-      else patches.push({ id: thread.id, ops })
-    }
-    return patches.length ? { ...event, upserts, patches } : null
-  }
+  // Which threads of a delta go as patches, and which whole: board-window.ts `patchedBoardDelta`, beside
+  // the window that decides which views a page can be holding.
+  const patchedDelta = (event: BoardDelta): BoardDelta | null => patchedBoardDelta(event, (id) => boardViews.get(id))
 
   const offBoardViews = deps.bus.subscribe((event) => {
     if (event.type !== "board-delta") return
