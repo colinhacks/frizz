@@ -261,11 +261,12 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
       ? remoteReadablePath(rawPath ?? "", remoteProjectDirs(ctx.project.dir))
       : rawPath
     if (accessIn(c) === "read-and-answer" && !effectivePath) return c.text("404", 404)
-    const r = await resolveLocalImageRequest(effectivePath ?? undefined, c.req.header("range"), c.req.query("w"), { restore: restoreToolImage, cacheDir: options.pictureRenditionDir })
+    const ifNoneMatch = c.req.header("if-none-match")
+    const r = await resolveLocalImageRequest(effectivePath ?? undefined, c.req.header("range"), c.req.query("w"), { restore: restoreToolImage, cacheDir: options.pictureRenditionDir, fresh: (etag) => etagMatches(ifNoneMatch, etag) })
     if (r.status === 416) return c.body(null, 416, { "content-range": `bytes */${r.size}`, "accept-ranges": "bytes" })
     if (r.status === 400 || r.status === 404) return c.text(String(r.status), r.status)
     const headers: Record<string, string> = { ...localImageHeaders(r), ...(r.etag ? { etag: r.etag } : {}) }
-    if (r.etag && etagMatches(c.req.header("if-none-match"), r.etag)) return c.body(null, 304, { etag: r.etag, "cache-control": headers["cache-control"]! })
+    if (r.etag && etagMatches(ifNoneMatch, r.etag)) return c.body(null, 304, { etag: r.etag, "cache-control": headers["cache-control"]! })
     // Hono answers a HEAD by running this handler and dropping the body, so open no file for one.
     const stream = c.req.method === "HEAD" ? null : localImageStream(r)
     if (!stream) return c.body(null, r.status, headers)

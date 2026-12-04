@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { deflateSync } from "node:zlib"
-import { decodeRaster, encodePng, rasterDimensions, resizeToFit, type Raster } from "./raster.ts"
+import { decodePngAsync, decodeRaster, encodePng, rasterDimensions, resizeTo, resizeToAsync, resizeToFit, type Raster } from "./raster.ts"
 
 // These pin the codec's contract on images whose pixels are known by construction. Its agreement
 // with a real decoder was measured separately (2026-10-21): 141 PNG and ICO files from this machine
@@ -122,6 +122,32 @@ test("formats it does not decode, and broken files, come back undefined rather t
   const whole = png(1, 1, 8, 6, [[1, 2, 3, 4]])
   assert.equal(decodeRaster(whole.subarray(0, whole.length - 20)), undefined)
   assert.equal(rasterDimensions(Buffer.from("GIF89a")), undefined)
+})
+
+test("pixel data that inflates past what the header needs is refused before it is allocated", async () => {
+  // 32 MB of zeros deflates to ~32 KB: a 16×16 picture has no use for more than 1 KB of it.
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(16, 0)
+  header.writeUInt32BE(16, 4)
+  header[8] = 8
+  header[9] = 6
+  const bomb = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.alloc(32 * 1024 * 1024))),
+    chunk("IEND", Buffer.alloc(0)),
+  ])
+  assert.equal(decodeRaster(bomb), undefined)
+  assert.equal(await decodePngAsync(bomb), undefined)
+})
+
+test("a picture decoded and shrunk in steps comes out the same as an icon done in one piece", async () => {
+  const rgba = Uint8Array.from({ length: 700 * 500 * 4 }, (_, i) => (i * 7919) % 251)
+  const file = encodePng({ width: 700, height: 500, rgba })
+  const whole = decodeRaster(file)!
+  const stepped = (await decodePngAsync(file))!
+  assert.deepEqual(stepped.rgba, whole.rgba)
+  assert.deepEqual((await resizeToAsync(stepped, 480, 343)).rgba, resizeTo(whole, 480, 343).rgba)
 })
 
 test("resizeToFit keeps proportions and never enlarges", () => {

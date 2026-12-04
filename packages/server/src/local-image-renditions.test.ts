@@ -71,6 +71,19 @@ test("a wide PNG asked for at a width is shrunk to it once, kept on disk, and na
   assert.match(snapped.etag ?? "", /-w640\./)
 })
 
+test("a page that already holds a copy is answered by its tag, without the copy being made again", async (t) => {
+  const { root, cacheDir } = scratch(t)
+  const file = join(root, "shot.png")
+  writeFileSync(file, screenshot(1200, 600))
+  const made = served(await resolveLocalImageRequest(file, null, "480", { cacheDir }))
+  rmSync(cacheDir, { recursive: true, force: true })
+  const asked: string[] = []
+  const revalidated = served(await resolveLocalImageRequest(file, null, "480", { cacheDir, fresh: (etag) => (asked.push(etag), etag === made.etag) }))
+  assert.deepEqual(asked, [made.etag])
+  assert.equal(revalidated.etag, made.etag)
+  assert.deepEqual(readdirSync(root), ["shot.png"], "no copy made to answer a 304")
+})
+
 test("concurrent asks for one copy make it once", async (t) => {
   const { root, cacheDir } = scratch(t)
   const file = join(root, "shot.png")

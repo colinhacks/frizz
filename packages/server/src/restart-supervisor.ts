@@ -1028,7 +1028,8 @@ export class RestartSupervisorProxy {
     const url = new URL(req.url ?? "/", "http://frizz.invalid")
     const requestedPath = url.searchParams.get("path") ?? undefined
     // `&w=` asks for a shrunken copy (local-image-renditions.ts), exactly as app.ts answers it.
-    const result = await resolveLocalImageRequest(requestedPath, req.headers.range, url.searchParams.get("w"), { cacheDir: this.options.pictureRenditionDir })
+    const ifNoneMatch = req.headers["if-none-match"]
+    const result = await resolveLocalImageRequest(requestedPath, req.headers.range, url.searchParams.get("w"), { cacheDir: this.options.pictureRenditionDir, fresh: (etag) => etagMatches(ifNoneMatch, etag) })
     // The client may have gone while the copy was made.
     if (res.destroyed || res.headersSent) return
     const origin = typeof req.headers.origin === "string"
@@ -1052,7 +1053,7 @@ export class RestartSupervisorProxy {
     if (this.callerVia(req) !== "loopback") {
       this.auditSupervisorEvent(req, "localImage", "ok", { path: result.file })
     }
-    if (result.etag && etagMatches(req.headers["if-none-match"], result.etag)) {
+    if (result.etag && etagMatches(ifNoneMatch, result.etag)) {
       res.writeHead(304, { ...sharedHeaders, etag: result.etag, "cache-control": localImageHeaders(result)["cache-control"] })
       res.end()
       return

@@ -1,7 +1,8 @@
 import { promisify } from "node:util"
-import { deflate, deflateSync, inflateSync } from "node:zlib"
+import { deflate, deflateSync, inflate, inflateSync } from "node:zlib"
 
 const deflateAsync = promisify(deflate)
+const inflateAsync = promisify(inflate)
 
 // SMALL RASTER CODECS FOR PROJECT ICONS AND SCREENSHOTS — decode PNG and ICO, shrink, encode PNG. No
 // dependency.
@@ -92,6 +93,47 @@ const ADAM7 = [
  * a 64px icon can afford; an APNG decodes as its default (first) image.
  */
 export function decodePng(buffer: Buffer): Raster | undefined {
+  const layout = pngLayout(buffer)
+  if (!layout) return undefined
+  return finish(pngPixels(layout, inflateSync(Buffer.concat(layout.data), { maxOutputLength: layout.inflated })))
+}
+
+/**
+ * decodePng for a picture rather than an icon, without holding the thread: the inflate runs on libuv's
+ * pool and the rows are unfiltered in bands with a turn of the event loop between them. A 2,880×1,800
+ * capture held the thread for ~160ms in one piece, and a 4096² one ~500ms (measured 2026-12-04, M1 Max
+ * under load), on the process that answers every request and socket frame. Undefined for a broken file.
+ */
+export async function decodePngAsync(buffer: Buffer): Promise<Raster | undefined> {
+  try {
+    const layout = pngLayout(buffer)
+    if (!layout) return undefined
+    return await finishAsync(pngPixels(layout, await inflateAsync(Buffer.concat(layout.data), { maxOutputLength: layout.inflated })))
+  } catch {
+    return undefined
+  }
+}
+
+interface PngLayout {
+  width: number
+  height: number
+  depth: number
+  colorType: number
+  interlace: number
+  channels: number
+  palette: Buffer | undefined
+  transparency: Buffer | undefined
+  data: Buffer[]
+  /**
+   * The most the pixel data may inflate to: what the header's size and format need, plus slack for an
+   * encoder that pads. A stream that inflates past it is refused rather than allocated, so a few KB of
+   * hostile PNG cannot ask for gigabytes.
+   */
+  inflated: number
+}
+
+/** The chunk walk: the header, the palette, the transparency and the compressed pixel data, checked. */
+function pngLayout(buffer: Buffer): PngLayout | undefined {
   let at = 8
   let width = 0
   let height = 0
@@ -121,15 +163,27 @@ export function decodePng(buffer: Buffer): Raster | undefined {
   const channels = CHANNELS[colorType]
   if (!channels || width === 0 || height === 0 || width * height > MAX_DECODE_PIXELS || data.length === 0) return undefined
   if (colorType === 3 && !palette) return undefined
-  const raw = inflateSync(Buffer.concat(data))
+  let inflated = 0
+  for (const [x0, y0, dx, dy] of interlace === 1 ? ADAM7 : NOT_INTERLACED) {
+    const passWidth = Math.ceil((width - x0) / dx)
+    const passHeight = Math.ceil((height - y0) / dy)
+    if (passWidth > 0 && passHeight > 0) inflated += passHeight * (1 + Math.ceil((passWidth * channels * depth) / 8))
+  }
+  return { width, height, depth, colorType, interlace, channels, palette, transparency, data, inflated: inflated + 65_536 }
+}
+
+const NOT_INTERLACED = [[0, 0, 1, 1]] as const
+
+/** The pixels, row by row, yielding after each ROWS_PER_TURN_PIXELS of them. */
+function* pngPixels({ width, height, depth, colorType, interlace, channels, palette, transparency }: PngLayout, raw: Buffer): Steps<Raster | undefined> {
   const rgba = new Uint8Array(width * height * 4)
   const bitsPerPixel = channels * depth
   // The filter's "corresponding byte to the left": a whole pixel back, or one byte when pixels are
   // smaller than a byte.
   const filterStride = Math.max(1, bitsPerPixel >> 3)
   let offset = 0
-  const passes = interlace === 1 ? ADAM7 : ([[0, 0, 1, 1]] as const)
-  for (const [x0, y0, dx, dy] of passes) {
+  let done = 0
+  for (const [x0, y0, dx, dy] of interlace === 1 ? ADAM7 : NOT_INTERLACED) {
     const passWidth = Math.ceil((width - x0) / dx)
     const passHeight = Math.ceil((height - y0) / dy)
     if (passWidth <= 0 || passHeight <= 0) continue
@@ -147,6 +201,10 @@ export function decodePng(buffer: Buffer): Raster | undefined {
         writePixel(rgba, target, current, column, colorType, depth, palette, transparency)
       }
       previous = current
+      if ((done += passWidth) >= ROWS_PER_TURN_PIXELS) {
+        done = 0
+        yield
+      }
     }
   }
   return { width, height, rgba }
@@ -374,7 +432,17 @@ export function resizeToFit(image: Raster, size: number): Raster {
  * A target no smaller on either side answers the image as it is: this never enlarges.
  */
 export function resizeTo(image: Raster, width: number, height: number): Raster {
+  return finish(resizeSteps(image, width, height))
+}
+
+/** resizeTo with a turn of the event loop after each ROWS_PER_TURN_PIXELS of work (decodePngAsync says why). */
+export function resizeToAsync(image: Raster, width: number, height: number): Promise<Raster> {
+  return finishAsync(resizeSteps(image, width, height))
+}
+
+function* resizeSteps(image: Raster, width: number, height: number): Steps<Raster> {
   if (width >= image.width && height >= image.height) return image
+  let done = 0
   const columns = coverage(image.width, width)
   const rows = coverage(image.height, height)
   // Horizontal pass: every source row, shrunk to `width` premultiplied linear pixels.
@@ -398,6 +466,10 @@ export function resizeTo(image: Raster, width: number, height: number): Raster {
       band[out + 2] = b
       band[out + 3] = a
     }
+    if ((done += image.width) >= ROWS_PER_TURN_PIXELS) {
+      done = 0
+      yield
+    }
   }
   // Vertical pass, then back to straight sRGB.
   const rgba = new Uint8Array(width * height * 4)
@@ -420,6 +492,10 @@ export function resizeTo(image: Raster, width: number, height: number): Raster {
         rgba[out + 2] = toSrgb8(b / a)
       }
       rgba[out + 3] = Math.max(0, Math.min(255, Math.round(a * 255)))
+    }
+    if ((done += width * rows[y]!.weights.length) >= ROWS_PER_TURN_PIXELS) {
+      done = 0
+      yield
     }
   }
   return { width, height, rgba }
@@ -470,13 +546,35 @@ export async function encodePngAsync(image: Raster, chunks: readonly Buffer[] = 
   const band = Math.max(1, Math.floor(ROWS_PER_TURN_PIXELS / image.width))
   for (let y = 0; y < image.height; y += band) {
     filterRows(image, y, Math.min(image.height, y + band), filtered)
-    await new Promise<void>((resolve) => setImmediate(resolve))
+    await nextTurn()
   }
   return assemblePng(image, await deflateAsync(filtered, { level: 9 }), chunks)
 }
 
 /** About 10ms of filtering per turn of the event loop. */
 const ROWS_PER_TURN_PIXELS = 150_000
+
+// Work that yields between bands of rows: run whole for an icon (`finish`), or with a turn of the event loop
+// at each yield for a picture (`finishAsync`), whose work is a hundred times an icon's. One decoder and one
+// filter either way, so the two cannot drift.
+type Steps<T> = Generator<void, T, void>
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+function finish<T>(steps: Steps<T>): T {
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+  }
+}
+
+async function finishAsync<T>(steps: Steps<T>): Promise<T> {
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+    await nextTurn()
+  }
+}
 
 function filterRows(image: Raster, from: number, to: number, filtered: Buffer): void {
   const { width, rgba } = image

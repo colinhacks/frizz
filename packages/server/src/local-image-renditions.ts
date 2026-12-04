@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { snapLocalImageWidth } from "@frizz/shared/local-image-widths"
 import { frizzPaths } from "./frizz-paths.ts"
 import { resolveLocalImage, type LocalImageFile, type LocalImageResult } from "./local-image.ts"
-import { decodeRaster, encodePngAsync, MAX_DECODE_PIXELS, pngInfo, rasterDimensions, resizeTo } from "./raster.ts"
+import { decodePngAsync, encodePngAsync, MAX_DECODE_PIXELS, pngInfo, rasterDimensions, resizeToAsync } from "./raster.ts"
 
 // SHRUNKEN COPIES OF A WORKER'S SCREENSHOTS — `/local-image?path=…&w=<device px>`.
 //
@@ -27,8 +27,9 @@ import { decodeRaster, encodePngAsync, MAX_DECODE_PIXELS, pngInfo, rasterDimensi
 // The same machinery as the project icons' renditions (icon-renditions.ts, raster.ts), and no image
 // dependency: raster.ts says why. What differs is the size of the work. A 2,880×1,800 capture takes ~100ms
 // to decode and ~60ms to shrink on an M1 Max, and the process doing it is the one answering every request
-// (the restart supervisor serves this route for the main user), so copies are made ONE AT A TIME, with a
-// turn of the event loop between the steps, and the encode yields inside itself (encodePngAsync).
+// (the restart supervisor serves this route for the main user), so copies are made ONE AT A TIME, and the
+// decode, the shrink and the encode each yield to the event loop every ~10ms of work (raster.ts
+// decodePngAsync); in one piece each, a 4096² capture held the thread for ~500ms.
 
 /** Bump to remake every copy on the machine — a better filter, a different encoding. */
 export const PICTURE_RENDITION_VERSION = 1
@@ -38,6 +39,12 @@ export const PICTURE_RENDITION_VERSION = 1
  * board's working set — the pictures of the threads someone actually opens — is far smaller.
  */
 export const PICTURE_RENDITIONS_KEPT = 400
+
+/**
+ * The largest file a copy is made from. A screenshot is 1–8 MB and a 4096² one at most ~65 MB; a PNG past
+ * this is padded with chunks no picture needs, and is served as it is rather than read into memory whole.
+ */
+export const MAX_PICTURE_SOURCE_BYTES = 64 * 1024 * 1024
 
 export function pictureRenditionDir(): string {
   return join(frizzPaths().cache, "picture-renditions")
@@ -57,14 +64,19 @@ export async function resolveLocalImageRequest(
   rawPath: string | undefined,
   range: string | null | undefined,
   width: string | null | undefined,
-  options: { restore?: (path: string) => boolean; cacheDir?: string } = {},
+  options: { restore?: (path: string) => boolean; cacheDir?: string; fresh?: (etag: string) => boolean } = {},
 ): Promise<ServedLocalImage> {
   const snapped = width ? snapLocalImageWidth(Number(width)) : undefined
   if (snapped === undefined) return resolveLocalImage(rawPath, range, options.restore)
   const original = resolveLocalImage(rawPath, null, options.restore)
   if (original.status !== 200 || original.contentType !== "image/png") return original
+  const etag = renditionEtag(original, snapped)
+  // The tag names the file's version and the width, not the copy, so a page that already holds this one is
+  // answered 304 by the caller without the copy being made again: copies are pruned, and a reopened thread
+  // revalidating its tiles would otherwise remake every one that was.
+  if (options.fresh?.(etag)) return { ...original, etag }
   const served = await pictureRendition(original, snapped, options.cacheDir ?? pictureRenditionDir())
-  return { ...served, etag: renditionEtag(original, snapped) }
+  return { ...served, etag }
 }
 
 // Weak: it names the file's version and the width asked rather than the bytes. The bytes for one version at
@@ -117,9 +129,8 @@ function fileSize(file: string): number | undefined {
   }
 }
 
-const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
-
 async function makeRendition(original: LocalImageFile, width: number, dir: string, key: string, version: string, stem: string): Promise<string | undefined> {
+  if (original.size > MAX_PICTURE_SOURCE_BYTES) return undefined
   const bytes = await readFile(original.file)
   // Rewritten between the stat and the read: answer with the original, and keep nothing under a name that
   // no longer describes the file.
@@ -147,12 +158,9 @@ async function shrink(bytes: Buffer, width: number): Promise<Buffer | undefined>
   const info = pngInfo(bytes)
   const size = rasterDimensions(bytes)
   if (!info || info.animated || !size || size.width <= width || size.width * size.height > MAX_DECODE_PIXELS) return undefined
-  await nextTurn()
-  const image = decodeRaster(bytes)
+  const image = await decodePngAsync(bytes)
   if (!image) return undefined
-  await nextTurn()
-  const small = resizeTo(image, width, Math.max(1, Math.round((image.height * width) / image.width)))
-  await nextTurn()
+  const small = await resizeToAsync(image, width, Math.max(1, Math.round((image.height * width) / image.width)))
   const png = await encodePngAsync(small, info.colorChunks)
   return png.length < bytes.length ? png : undefined
 }
