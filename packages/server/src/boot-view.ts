@@ -297,8 +297,9 @@ function listNames(names: string[]): string {
 
 function openNowCallout(why: "opening" | "slow" | "stalled", downloading: string[]): NonNullable<BootView["callout"]> {
   const names = listNames(downloading)
-  // `short` is the card's footer line beside the button, where the whole sentence does not fit.
-  if (why === "opening") return { text: `Opening Frizz. ${names || "The download"} keeps downloading in the background.`, short: `${names || "The download"} ${downloading.length > 1 ? "keep" : "keeps"} downloading in the background.` }
+  // `short` is the card's footer line beside the button, where the whole sentence does not fit: it names no
+  // runtime, since "Claude Code and Codex" alone fills most of that line, and the running step above names it.
+  if (why === "opening") return { text: `Opening Frizz. ${names || "The download"} ${downloading.length > 1 ? "keep" : "keeps"} downloading in the background.`, short: "Downloading in the background." }
   if (why === "stalled") {
     return {
       lead: "The download stopped receiving data.",
@@ -311,7 +312,7 @@ function openNowCallout(why: "opening" | "slow" | "stalled", downloading: string
     text: `Frizz can open now and finish ${names || "the download"} in the background. ${
       downloading.length === 1 ? `A new ${names} thread waits for it; everything else works right away.` : "A new thread on either waits for its download."
     }`,
-    short: `This connection is slow. ${names || "The download"} can finish later.`,
+    short: "Slow connection. Finishes in the background.",
   }
 }
 

@@ -59,7 +59,7 @@ const OVERLAYS: Record<string, unknown> = {
   slow: {
     kind: "update", title: "Updating Frizz to 0.5.0", elapsedMs: 192_000, openNow: true, hint: "slow", downloading: ["Codex"],
     steps: [stop, claudeReady, { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "live", note: "60%", fraction: 0.61, meta: "212 of 348 MB · 480 KB/s · about 5m left" }, threadsTodo],
-    callout: { lead: "This connection is slow.", text: "Frizz can open now and finish Codex in the background. A new Codex thread waits for it; everything else works right away.", short: "This connection is slow. Codex can finish later." },
+    callout: { lead: "This connection is slow.", text: "Frizz can open now and finish Codex in the background. A new Codex thread waits for it; everything else works right away.", short: "Slow connection. Finishes in the background." },
   },
   stalled: {
     kind: "update", title: "Updating Frizz to 0.5.0", elapsedMs: 268_000, openNow: true, hint: "stalled", downloading: ["Codex"],
@@ -69,7 +69,7 @@ const OVERLAYS: Record<string, unknown> = {
   opening: {
     kind: "update", title: "Updating Frizz to 0.5.0", elapsedMs: 201_000, openNow: false, opening: true, downloading: ["Codex"],
     steps: [stop, claudeReady, { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "live", note: "62%", fraction: 0.62, meta: "216 of 348 MB · 480 KB/s · about 5m left" }, threadsTodo],
-    callout: { text: "Opening Frizz. Codex keeps downloading in the background.", short: "Codex keeps downloading in the background." },
+    callout: { text: "Opening Frizz. Codex keeps downloading in the background.", short: "Downloading in the background." },
   },
 }
 const overlay = params.get("overlay")

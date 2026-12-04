@@ -59,7 +59,7 @@ test("an update on a slow connection: what stopped, the download with its number
   assert.deepEqual(view.callout, {
     lead: "This connection is slow.",
     text: "Frizz can open now and finish Codex in the background. A new Codex thread waits for it; everything else works right away.",
-    short: "This connection is slow. Codex can finish later.",
+    short: "Slow connection. Finishes in the background.",
   })
 })
 
@@ -101,7 +101,7 @@ test("once the request is made the button gives way to Opening; two downloads re
   const opening = bootView({ kind: "start", startedAt: NOW - 30_000, now: NOW, progress: progress(both), openNowRequested: true })
   assert.equal(opening.openNow, false)
   assert.equal(opening.opening, true)
-  assert.deepEqual(opening.callout, { text: "Opening Frizz. Claude Code and Codex keeps downloading in the background.", short: "Claude Code and Codex keep downloading in the background." })
+  assert.deepEqual(opening.callout, { text: "Opening Frizz. Claude Code and Codex keep downloading in the background.", short: "Downloading in the background." })
 })
 
 test("an older server's phase string still draws a download, but is never offered Open Frizz now", () => {
