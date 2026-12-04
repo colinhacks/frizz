@@ -1847,10 +1847,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // Any newer record supersedes it before Frizz has tried it. After an attempt, a newer record may be
       // that attempt's own cold start, written before the daemon died again, so only what a cold start never
       // writes supersedes it: a message to the worker that is not this wake (its token would have confirmed
-      // it, above), or a finished turn. Either means the thread has moved on, and the resume is stale.
+      // it, above), whether a turn of its own or one handed over mid-turn (a `queued_command`), or a finished
+      // turn. Any of them means the thread has moved on, and the resume is stale.
       const at = cutOffFenceAt(item.fenceId)
       if (item.attempts === 0 && tele.lastActivityAt !== at) return "superseded"
-      if (tele.turn !== "in-flight" || Date.parse(tele.lastUserAt ?? "") > Date.parse(at)) return "superseded"
+      const atMs = Date.parse(at)
+      if (tele.turn !== "in-flight" || Date.parse(tele.lastUserAt ?? "") > atMs || Date.parse(tele.lastMidTurnDeliveryAt ?? "") > atMs) return "superseded"
       return runtime === "dead" ? "current-idle" : "superseded"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),

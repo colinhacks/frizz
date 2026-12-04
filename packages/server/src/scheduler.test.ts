@@ -4180,7 +4180,7 @@ test("restart resume: every project's scheduler shares one allowance, so a reboo
 })
 
 test("restart resume: a retry never revives a thread that has since moved on", async () => {
-  for (const moved of ["a message to the worker", "a finished turn"] as const) {
+  for (const moved of ["a message to the worker", "a steer handed over mid-turn", "a finished turn"] as const) {
     const h = harness()
     const bootedAt = h.clock.ms - 60_000
     const cutAt = iso(bootedAt - 60_000)
@@ -4199,7 +4199,9 @@ test("restart resume: a retry never revives a thread that has since moved on", a
     // The operator typed to it (or it finished a turn) between the failed send and the retry.
     h.tele.set("t", moved === "a message to the worker"
       ? cutOffTele(iso(h.clock.ms), { lastUserAt: iso(h.clock.ms) })
-      : cutOffTele(iso(h.clock.ms), { turn: "idle" }))
+      : moved === "a steer handed over mid-turn"
+        ? cutOffTele(iso(h.clock.ms), { lastMidTurnDeliveryAt: iso(h.clock.ms) })
+        : cutOffTele(iso(h.clock.ms), { turn: "idle" }))
     failing = false
     for (let i = 0; i < 3; i++) { h.clock.ms += 1_100; await s.tick() }
     assert.equal(h.resumes.length, 1, `${moved}: the old resume is not sent again`)
