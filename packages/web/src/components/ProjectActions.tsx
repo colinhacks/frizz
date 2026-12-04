@@ -14,9 +14,9 @@
 // Not Settings: the drawer holds machine and browser preferences only, and a project's things are edited
 // where the project is (maintainer 2026-09-19, pinned by SettingsDrawer.test.ts).
 //
-// THE MENU DOES THINGS; THE PANEL HOLDS WHAT THE PROJECT IS SET TO (maintainer 2026-12-05, option B of
-// the project menu review). The menu had become a list of every project setting, one row each, so every
-// new one made it longer, and in the dropdown the rows fell below the switcher's cap. Now a door's menu has
+// THE MENU DOES THINGS; THE PANEL HOLDS WHAT THE PROJECT IS SET TO (colinhacks/frizz#234). The menu had
+// become a list of every project setting, one row each, so every new one made it longer, and in the
+// dropdown the rows fell below the switcher's cap. Now a door's menu has
 // the ways out (Open on GitHub, and the rail's link rows) and one "Project settings…", which opens a panel
 // listing each setting with its value on its row, so the panel is read at a glance before anything in it
 // is opened. A setting is one entry in `ProjectActions.settings`: a new one is a row in the panel, never a
