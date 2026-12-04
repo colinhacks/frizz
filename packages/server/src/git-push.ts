@@ -409,6 +409,15 @@ async function runPush(root: string, target: Target, timeoutMs: number): Promise
   if (/\((stale info|fetch first|non-fast-forward)\)/.test(pushed.output)) {
     const fetched = await runRemote(root, ["fetch", "--no-tags", "--no-recurse-submodules", target.remote, target.remoteRef], env, FETCH_TIMEOUT_MS)
     if (fetched.ok) throw new Error(`${target.destination} changed since the last fetch. It's fetched now, so this shows what's there.\n\n${pushed.output}`)
+    // The branch was deleted on the remote (a merged PR's branch, say). Fetching it fails and leaves the old
+    // tracking ref, so the panel would offer the same refused push forever. Only once the remote has said the
+    // branch is not there, never on a network or sign-in failure, forget it, if it is still where the lease
+    // saw it: the next read then offers to publish the branch, where git would.
+    if (target.base && /couldn't find remote ref/i.test(fetched.output)) {
+      if ((await gitOut(["update-ref", "-d", target.trackingRef, target.base], root)) !== undefined) {
+        throw new Error(`${target.destination} was deleted on ${target.remote}. Review the commits and push again to publish it.\n\n${pushed.output}`)
+      }
+    }
   }
   throw new Error(pushFailure(pushed.output))
 }
@@ -468,7 +477,11 @@ function runRemote(root: string, args: string[], env: NodeJS.ProcessEnv, timeout
     child.on("error", (err) => settle(false, err.message))
     // `exit`, not `close`: an ssh that outlives git (a ControlPersist master) can hold the pipes open. The
     // short wait lets output already written drain first.
-    child.on("exit", (code) => setTimeout(() => settle(code === 0, output), 50))
+    // The deadline is cleared at exit, not after the drain: a push that ended just before it is not a timeout.
+    child.on("exit", (code) => {
+      clearTimeout(timer)
+      setTimeout(() => settle(code === 0, output), 50)
+    })
   })
 }
 

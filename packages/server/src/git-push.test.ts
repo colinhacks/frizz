@@ -258,6 +258,28 @@ test("a remote that moved after the last fetch is fetched on rejection, so the p
   }
 })
 
+test("a branch deleted on the remote is forgotten once the remote says so, so the next push publishes it", async () => {
+  const { remote, repo, done } = setup()
+  try {
+    git(repo, "checkout", "-q", "-b", "feat/x")
+    commit(repo, "x.txt", "feature")
+    git(repo, "push", "-q", "-u", "origin", "feat/x")
+    // Merged and deleted upstream; this checkout still has `origin/feat/x`.
+    git(remote, "update-ref", "-d", "refs/heads/feat/x")
+    const head = commit(repo, "y.txt", "more")
+    const before = await readPushState(repo)
+    assert.deepEqual([before.destination, before.ahead, before.publish], ["origin/feat/x", 1, undefined])
+    await assert.rejects(pushCheckout(repo, seen(repo, head, "origin/feat/x")), (err: Error) => /^origin\/feat\/x was deleted on origin\./.test(err.message))
+    const after = await readPushState(repo)
+    // Both commits: the remote has neither any more.
+    assert.deepEqual([after.destination, after.publish, after.ahead], ["origin/feat/x", true, 2])
+    await pushCheckout(repo, seen(repo, head, "origin/feat/x"))
+    assert.equal(git(remote, "rev-parse", "refs/heads/feat/x"), head)
+  } finally {
+    done()
+  }
+})
+
 test("a push stuck on its ssh answers that it is running, refuses a second, and is stopped with its ssh", async () => {
   const { dir, repo, done } = setup()
   try {
