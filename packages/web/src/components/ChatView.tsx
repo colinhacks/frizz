@@ -1902,6 +1902,19 @@ function VirtualizedThreadTranscript({
     }
   }, [readerTouchScrolling, transcriptRef])
 
+  // Where the reader is actually looking: the first row whose box reaches the pane top, and the offset
+  // it sits at.
+  const captureReaderAnchor = useCallback((): { rowKey: string; viewportTop: number } | null => {
+    const scroller = transcriptRef.current
+    if (!scroller) return null
+    const scrollerTop = scroller.getBoundingClientRect().top
+    const first = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]"))
+      .find((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
+    const rowKey = first?.dataset.transcriptRowKey
+    if (!first || !rowKey) return null
+    return { rowKey, viewportTop: first.getBoundingClientRect().top - scrollerTop }
+  }, [transcriptRef])
+
   useLayoutEffect(() => {
     if (!transcriptKey || rows.length === 0 || initialTranscriptKeyRef.current === transcriptKey) return
     initialTranscriptKeyRef.current = transcriptKey
@@ -2017,12 +2030,8 @@ function VirtualizedThreadTranscript({
         // away, about 50 writes per open (measured 2026-12-04).
         if (top !== undefined) top = Math.max(0, Math.min(top, max))
         if (top !== undefined && Math.abs(scroller.scrollTop - top) >= 0.5) scroller.scrollTop = top
-        if (clamped && clampedAt === scroller.scrollHeight && drawnAsMeasured(scroller)) {
-          const scrollerTop = scroller.getBoundingClientRect().top
-          const row = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]")).find((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
-          const rowKey = row?.dataset.transcriptRowKey
-          if (row && rowKey) painted = { rowKey, viewportTop: row.getBoundingClientRect().top - scrollerTop }
-        } else if (frame) clampedAt = clamped ? scroller.scrollHeight : null
+        if (clamped && clampedAt === scroller.scrollHeight && drawnAsMeasured(scroller)) painted = captureReaderAnchor()
+        else if (frame) clampedAt = clamped ? scroller.scrollHeight : null
         // "Jump to latest" says where the reader IS, from the first frame: a thread that fits its pane
         // lands on its tail. Until 2026-11-18 a landing called itself off the tail for the whole hold and
         // took that back when it ended, so every such thread opened with the button over it for 900ms.
@@ -2123,7 +2132,7 @@ function VirtualizedThreadTranscript({
       }
       hold()
     })
-  }, [alignToScreenTop, claimScroller, releaseClaim, rows.length, slug, transcriptKey, virtualizer])
+  }, [alignToScreenTop, captureReaderAnchor, claimScroller, releaseClaim, rows.length, slug, transcriptKey, virtualizer])
 
   // A MOVE TO THE TAIL OUTRANKS A HOLD KEEPING THE READER ELSEWHERE: the opening landing, the full-screen
   // hand-off, a fold opening, or an earlier page still landing, whose restore would otherwise put them back on
@@ -2156,19 +2165,6 @@ function VirtualizedThreadTranscript({
     releaseHoldsForTail()
     scroller.scrollTop = scroller.scrollHeight
   }, [releaseHoldsForTail, sentAt, transcriptRef])
-
-  // Where the reader is actually looking: the first row whose box reaches the pane top, and the offset
-  // it sits at.
-  const captureReaderAnchor = useCallback((): { rowKey: string; viewportTop: number } | null => {
-    const scroller = transcriptRef.current
-    if (!scroller) return null
-    const scrollerTop = scroller.getBoundingClientRect().top
-    const first = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]"))
-      .find((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
-    const rowKey = first?.dataset.transcriptRowKey
-    if (!first || !rowKey) return null
-    return { rowKey, viewportTop: first.getBoundingClientRect().top - scrollerTop }
-  }, [transcriptRef])
 
   // Put a remembered anchor back under the reader's eye. ABSOLUTE, not a delta: it scrolls to wherever
   // that row now is, so running it after some other corrector already got it right is a no-op rather
