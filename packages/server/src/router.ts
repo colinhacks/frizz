@@ -1365,19 +1365,47 @@ export function createRouter(ctx: AppContext) {
     return { backend: prefs.backend, ...(slot.model ? { model: slot.model } : {}), ...(chosen ? { effort: chosen } : {}) }
   }
 
-  /** One run: a dispatch exactly as the prompt box's, audited as one, with the schedule named. Permission
-   *  is the server's to decide, as for every human dispatch (workerDispatchPermission). */
+  /** The cap a schedule's runs start under (ThreadScheduleRow `ceiling_*`), after one write. A worker that
+   *  writes what a run does (its prompt or profile) caps it at what that worker runs as, as a `frizzctl
+   *  spawn-thread` of its own would be: on the same backend the tighter of the old cap and the writer's is
+   *  kept, and on another the writer's replaces it. The human's write leaves the cap as it was. */
+  function scheduleCeiling(
+    row: Pick<ThreadScheduleRow, "ceiling_backend" | "ceiling_mode"> | undefined,
+    writer: ThreadPermission | undefined,
+  ): { ceilingBackend: string | null; ceilingMode: string | null } {
+    const kept = { ceilingBackend: row?.ceiling_backend ?? null, ceilingMode: row?.ceiling_mode ?? null }
+    if (!writer) return kept
+    const keptMode = PermissionMode.safeParse(kept.ceilingMode)
+    if (kept.ceilingBackend === writer.backend && keptMode.success) {
+      const tighter = !writer.permissionMode || permissionIsTighter(keptMode.data, writer.permissionMode) ? keptMode.data : writer.permissionMode
+      return { ceilingBackend: writer.backend, ceilingMode: tighter }
+    }
+    return { ceilingBackend: writer.backend, ceilingMode: writer.permissionMode ?? null }
+  }
+
+  /** One run: a dispatch exactly as the prompt box's, audited as one, with the schedule named. A schedule a
+   *  worker wrote starts no looser than that worker (scheduleCeiling, dispatch.ts spawnedThreadPermission),
+   *  a timed run and Run now alike; one only the human wrote takes the server's default, as every human
+   *  dispatch does (workerDispatchPermission). */
   async function dispatchScheduled(row: ThreadScheduleRow): Promise<{ slug: string; sessionId: string }> {
     const profile = await scheduleRunProfile(row)
     const input = { title: row.title, prompt: row.prompt + scheduledThreadFooter(row), ...profile }
+    const capMode = PermissionMode.safeParse(row.ceiling_mode)
+    const ceiling: ThreadPermission | undefined = row.ceiling_backend
+      ? { backend: row.ceiling_backend as ThreadPermission["backend"], ...(capMode.success ? { permissionMode: capMode.data } : {}) }
+      : undefined
+    const permissionMode = ceiling ? spawnedThreadPermission(profile.backend, ceiling, ctx.getSettings()) : undefined
     return audit(
       "dispatch",
       {
         project: thisProject,
-        detail: { prompt: textDigest(row.prompt), backend: profile.backend, model: profile.model ?? null, effort: profile.effort ?? null, schedule: row.id },
+        detail: {
+          prompt: textDigest(row.prompt), backend: profile.backend, model: profile.model ?? null, effort: profile.effort ?? null, schedule: row.id,
+          ...(row.created_by ? { scheduledBy: row.created_by } : {}),
+        },
       },
-      () => ctx.dispatcher.dispatch(input, { backend: profile.backend }),
-      (result) => ({ thread: result.slug, detail: { sessionId: result.sessionId } }),
+      () => ctx.dispatcher.dispatch(input, { backend: profile.backend, ...(permissionMode ? { permissionMode } : {}) }),
+      (result) => ({ thread: result.slug, detail: { sessionId: result.sessionId, permissionMode: ctx.storage.getSession(result.slug)?.permission_mode ?? null } }),
     )
   }
 
@@ -3768,7 +3796,8 @@ export function createRouter(ctx: AppContext) {
         },
         async () => {
           const cron = scheduleCadence(input.cron)
-          if (input.from && !ctx.storage.getSession(input.from)) {
+          const writer = input.from ? ctx.storage.getSession(input.from) : undefined
+          if (input.from && !writer) {
             throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
           }
           if (ctx.storage.listSchedules().length >= SCHEDULES_MAX) {
@@ -3781,6 +3810,7 @@ export function createRouter(ctx: AppContext) {
           ctx.storage.createSchedule({
             id, title: input.title, prompt: input.prompt, cron, ...profile, enabled,
             nextRunAtMs: enabled ? nextScheduledRun(cron, nowMs) : null,
+            ...scheduleCeiling(undefined, writer ? threadPermissionOf(writer) : undefined),
             createdBy: input.from ?? null, createdAtMs: nowMs,
           })
           return scheduleView(ctx.storage.getSchedule(id)!)
@@ -3794,9 +3824,13 @@ export function createRouter(ctx: AppContext) {
       output: ScheduleView,
       handler: ({ input }) => audit(
         "scheduleUpdate",
-        { project: thisProject, detail: { schedule: input.id, fields: Object.keys(input).filter((k) => k !== "id") } },
+        { project: thisProject, ...(input.from ? { thread: input.from } : {}), detail: { schedule: input.id, fields: Object.keys(input).filter((k) => k !== "id" && k !== "from") } },
         async () => {
           const row = scheduleNamed(input.id)
+          const writer = input.from ? ctx.storage.getSession(input.from) : undefined
+          if (input.from && !writer) {
+            throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
+          }
           const cron = input.cron !== undefined ? scheduleCadence(input.cron) : row.cron
           // A new backend without a model drops the old model, which belonged to the old backend.
           const backendMoved = input.backend !== undefined && input.backend !== row.backend
@@ -3817,8 +3851,12 @@ export function createRouter(ctx: AppContext) {
             : cron !== row.cron || row.enabled !== 1 || row.next_run_at === null
               ? nextScheduledRun(cron, nowMs)
               : row.next_run_at
+          // A worker's write to what a run does caps it at that worker (scheduleCeiling); a pause, a resume,
+          // a new title or cadence changes nothing a run is allowed to do.
+          const writesRun = input.prompt !== undefined || profileTouched
+          const ceiling = scheduleCeiling(row, writer && writesRun ? threadPermissionOf(writer) : undefined)
           ctx.storage.updateSchedule(row.id, {
-            title: input.title ?? row.title, prompt: input.prompt ?? row.prompt, cron, ...profile, enabled, nextRunAtMs,
+            title: input.title ?? row.title, prompt: input.prompt ?? row.prompt, cron, ...profile, enabled, nextRunAtMs, ...ceiling,
           }, nowMs)
           return scheduleView(ctx.storage.getSchedule(row.id)!)
         },

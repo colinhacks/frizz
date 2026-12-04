@@ -132,7 +132,7 @@ test("cronMinGapMs and scheduleCronProblem hold the 15-minute floor", () => {
     assert.equal(scheduleCronProblem("0 9 * * 1-5", now), null)
     assert.match(scheduleCronProblem("*/10 * * * *", now)!, /at most every 15m/)
     assert.match(scheduleCronProblem("0,5 9 * * *", now)!, /at most every 15m/)
-    assert.match(scheduleCronProblem("0 0 30 2 *", now)!, /never matches/)
+    assert.match(scheduleCronProblem("0 0 30 2 *", now)!, /next five years/)
     assert.equal(scheduleCronProblem("0 25 * * *", now), "The hour field takes 0–23; got 25.")
   })
 })

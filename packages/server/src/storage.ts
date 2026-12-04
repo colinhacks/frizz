@@ -462,6 +462,11 @@ export interface ThreadScheduleRow {
   last_error: string | null
   /** 1 when the newest run was skipped because the last run's thread was still working. */
   last_skipped: 0 | 1
+  /** What the thread that wrote the prompt runs as (context.ts ThreadPermission): each run starts no looser,
+   *  as a `frizzctl spawn-thread` does (dispatch.ts spawnedThreadPermission). Kept on the row, so the cap
+   *  outlives that thread. Both null for a schedule only the human has written. */
+  ceiling_backend: string | null
+  ceiling_mode: string | null
 }
 
 /** How one run of a schedule ended (thread-schedules.ts). */
@@ -477,6 +482,9 @@ export interface ScheduleWrite {
   effort: string | null
   enabled: boolean
   nextRunAtMs: number | null
+  /** ThreadScheduleRow `ceiling_backend` / `ceiling_mode`. */
+  ceilingBackend: string | null
+  ceilingMode: string | null
 }
 
 /** One row of `thread_timer` — a worker's one-off alarm. Instants are epoch ms in the table (they are
@@ -1535,6 +1543,8 @@ export const STORAGE_SCHEMA = `
       last_thread_slug TEXT,
       last_error       TEXT,
       last_skipped     INTEGER NOT NULL DEFAULT 0,
+      ceiling_backend  TEXT,
+      ceiling_mode     TEXT,
       PRIMARY KEY (project_id, id)
     );
     CREATE INDEX IF NOT EXISTS thread_schedule_due
@@ -1814,6 +1824,9 @@ export function ensureStorageSchema(db: Database): void {
     // `thread_schedule.last_skipped` (2026-12-04, review of colinhacks/frizz#234): a run skipped because the
     // last run's thread was still working. Its branch made the table without it.
     ["thread_schedule", "last_skipped INTEGER NOT NULL DEFAULT 0"],
+    // `thread_schedule.ceiling_*` (2026-12-04, Pullfrog on colinhacks/frizz#234): what the writing worker
+    // runs as, so a schedule never starts a thread looser than the worker that wrote its prompt.
+    ["thread_schedule", "ceiling_backend TEXT"], ["thread_schedule", "ceiling_mode TEXT"],
   ] as const) {
     try {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`)
@@ -2346,12 +2359,13 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const schedulesStmt = scope.prepare<[], ThreadScheduleRow>("SELECT * FROM thread_schedule WHERE project_id = @project_id ORDER BY created_at, id")
   const scheduleByIdStmt = scope.prepare<[string], ThreadScheduleRow>("SELECT * FROM thread_schedule WHERE project_id = @project_id AND id = ?")
   const createScheduleStmt = scope.prepare(`
-    INSERT INTO thread_schedule (project_id, id, title, prompt, cron, backend, model, effort, enabled, created_by, created_at, updated_at, next_run_at)
-    VALUES (@project_id, @id, @title, @prompt, @cron, @backend, @model, @effort, @enabled, @createdBy, @createdAtMs, @createdAtMs, @nextRunAtMs)
+    INSERT INTO thread_schedule (project_id, id, title, prompt, cron, backend, model, effort, enabled, created_by, created_at, updated_at, next_run_at, ceiling_backend, ceiling_mode)
+    VALUES (@project_id, @id, @title, @prompt, @cron, @backend, @model, @effort, @enabled, @createdBy, @createdAtMs, @createdAtMs, @nextRunAtMs, @ceilingBackend, @ceilingMode)
   `)
   const updateScheduleStmt = scope.prepare(`
     UPDATE thread_schedule SET title = @title, prompt = @prompt, cron = @cron, backend = @backend, model = @model,
-      effort = @effort, enabled = @enabled, next_run_at = @nextRunAtMs, updated_at = @updatedAtMs
+      effort = @effort, enabled = @enabled, next_run_at = @nextRunAtMs, updated_at = @updatedAtMs,
+      ceiling_backend = @ceilingBackend, ceiling_mode = @ceilingMode
     WHERE project_id = @project_id AND id = @id
   `)
   const deleteScheduleStmt = scope.prepare("DELETE FROM thread_schedule WHERE project_id = @project_id AND id = ?")
@@ -2377,6 +2391,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const scheduleWrite = (write: ScheduleWrite) => ({
     title: write.title, prompt: write.prompt, cron: write.cron, backend: write.backend, model: write.model,
     effort: write.effort, enabled: write.enabled ? 1 : 0, nextRunAtMs: write.nextRunAtMs,
+    ceilingBackend: write.ceilingBackend, ceilingMode: write.ceilingMode,
   })
   // ---- ONE-OFF TIMERS ----------------------------------------------------------------------------
   const armTimerStmt = scope.prepare(`

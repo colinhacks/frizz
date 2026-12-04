@@ -205,7 +205,7 @@ export function cronMinGapMs(spec: CronSpec, fromMs: number, runs = 100): number
 export function scheduleCronProblem(expr: string, nowMs: number): string | null {
   const parsed = parseCron(expr)
   if (!parsed.ok) return parsed.error
-  if (nextCronRun(parsed.spec, nowMs) === undefined) return "This cron expression never matches a valid date."
+  if (nextCronRun(parsed.spec, nowMs) === undefined) return "This cron expression matches no date in the next five years."
   if (cronMinGapMs(parsed.spec, nowMs) < SCHEDULE_MIN_GAP_MS) return `Schedules can run at most every ${SCHEDULE_MIN_GAP_MS / 60_000}m.`
   return null
 }

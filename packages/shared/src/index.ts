@@ -6237,6 +6237,9 @@ export const ScheduleUpdateInput = z.object({
   model: z.string().trim().min(1).nullable().optional(),
   effort: Settings.shape.effort.unwrap().nullable().optional(),
   enabled: z.boolean().optional(),
+  /** The calling thread's slug, set by `frizzctl schedule update|pause|resume` from its environment, never
+   *  by a page. A worker's write to the prompt or profile caps the schedule's runs at that worker. */
+  from: ThreadSlug.optional(),
 }).strict()
 export type ScheduleUpdateInput = z.infer<typeof ScheduleUpdateInput>
 

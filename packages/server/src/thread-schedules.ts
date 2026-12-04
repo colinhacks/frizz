@@ -97,13 +97,28 @@ export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
         deps.storage.recordScheduleOutcome(row.id, { error: `The schedule's cadence no longer reads: ${parsed.error}` })
         continue
       }
-      // The run is claimed, so a skip spends it: the next one is already armed.
-      if (row.last_thread_slug && deps.stillWorking && await Promise.resolve(deps.stillWorking(row.last_thread_slug)).catch(() => false)) {
-        const outcome = { skipped: true } as const
-        deps.storage.recordScheduleOutcome(row.id, outcome)
-        deps.onRun?.(row, outcome)
-        deps.log?.info(`schedule ${row.id} ("${row.title}") skipped a run: ${row.last_thread_slug} is still working`)
-        continue
+      // The run is claimed, so a skip spends it: the next one is already armed. A check that fails is no
+      // answer, so the run fails CLOSED: it is recorded as failed and opens nothing, where reading the
+      // failure as "not working" would start the second thread this check exists to prevent.
+      if (row.last_thread_slug && deps.stillWorking) {
+        const working = await Promise.resolve(deps.stillWorking(row.last_thread_slug)).then(
+          (value) => ({ value }),
+          (err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }),
+        )
+        if ("error" in working) {
+          const outcome = { error: `Couldn't check whether the last run's thread is still working: ${working.error}` }
+          deps.storage.recordScheduleOutcome(row.id, outcome)
+          deps.onRun?.(row, outcome)
+          deps.log?.warn(`schedule ${row.id} ("${row.title}") skipped a run: ${outcome.error}`)
+          continue
+        }
+        if (working.value) {
+          const outcome = { skipped: true } as const
+          deps.storage.recordScheduleOutcome(row.id, outcome)
+          deps.onRun?.(row, outcome)
+          deps.log?.info(`schedule ${row.id} ("${row.title}") skipped a run: ${row.last_thread_slug} is still working`)
+          continue
+        }
       }
       await dispatchRun(row).catch(() => {})
     }

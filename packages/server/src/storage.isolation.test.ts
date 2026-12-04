@@ -72,7 +72,7 @@ function seed(storage: Storage): void {
   storage.reserveAdoptionClaim({ slug: "gamma-thread", attemptToken: UUID, sessionId: `adopt-${storage.projectId}`, reservedAtMs: 1, leaseExpiresAtMs: 2 })
   storage.createSchedule({
     id: `${storage.projectId}-sch`, title: "Triage", prompt: "Triage.", cron: "0 9 * * *", backend: null, model: null, effort: null,
-    enabled: true, nextRunAtMs: 5, createdBy: null, createdAtMs: 1,
+    enabled: true, nextRunAtMs: 5, ceilingBackend: null, ceilingMode: null, createdBy: null, createdAtMs: 1,
   })
 }
 
@@ -179,7 +179,7 @@ test("every mutating method touches only its own project", () => {
     ["claimScheduleRun", () => a.claimScheduleRun("project-b-sch", 5, 9, 6)],
     ["claimScheduleRun (own)", () => a.claimScheduleRun("project-a-sch", 5, 9, 6)],
     ["recordScheduleOutcome", () => a.recordScheduleOutcome("project-b-sch", { threadSlug: "alpha-thread" }, 7)],
-    ["updateSchedule", () => a.updateSchedule("project-b-sch", { title: "x", prompt: "x", cron: "0 9 * * *", backend: null, model: null, effort: null, enabled: false, nextRunAtMs: null }, 8)],
+    ["updateSchedule", () => a.updateSchedule("project-b-sch", { title: "x", prompt: "x", cron: "0 9 * * *", backend: null, model: null, effort: null, enabled: false, nextRunAtMs: null, ceilingBackend: null, ceilingMode: null }, 8)],
     ["deleteSchedule", () => a.deleteSchedule("project-b-sch")],
     ["markThreadTimerFired", () => a.markThreadTimerFired("project-b-timer", 5)],
     ["dropPrWatch", () => a.dropPrWatch("alpha-thread", "project-a-pr", 5)],

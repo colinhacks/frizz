@@ -32,7 +32,7 @@ function seed(storage: Storage, over: { id?: string; cron?: string; nextRunAtMs:
   storage.createSchedule({
     id, title: over.title ?? "Triage new issues", prompt: "Triage the issues opened since yesterday.", cron: over.cron ?? "0 * * * *",
     backend: null, model: null, effort: null, enabled: over.enabled ?? true, nextRunAtMs: over.nextRunAtMs,
-    createdBy: null, createdAtMs: 1,
+    ceilingBackend: null, ceilingMode: null, createdBy: null, createdAtMs: 1,
   })
   return id
 }
@@ -49,7 +49,7 @@ test("a due run is claimed once: two runners on one database open ONE thread", a
     const row = a.getSchedule(id)!
     assert.equal(a.claimScheduleRun(id, row.next_run_at!, now + HOUR, now), true)
     assert.equal(b.claimScheduleRun(id, row.next_run_at!, now + HOUR, now), false)
-    a.updateSchedule(id, { title: row.title, prompt: row.prompt, cron: row.cron, backend: null, model: null, effort: null, enabled: true, nextRunAtMs: now - 1_000 }, now)
+    a.updateSchedule(id, { title: row.title, prompt: row.prompt, cron: row.cron, backend: null, model: null, effort: null, enabled: true, nextRunAtMs: now - 1_000, ceilingBackend: null, ceilingMode: null }, now)
 
     let dispatched = 0
     const dispatch = async () => {
@@ -173,6 +173,28 @@ test("a run that comes due while the last run's thread is still working is skipp
   } finally { t.close() }
 })
 
+test("a run whose still-working check fails opens nothing and is recorded as failed", async () => {
+  const t = tempStorage()
+  try {
+    const now = Date.parse("2026-12-05T12:00:30Z")
+    const id = seed(t.storage, { cron: "0 * * * *", nextRunAtMs: Date.parse("2026-12-05T12:00:00Z") })
+    t.storage.recordScheduleOutcome(id, { threadSlug: "slow-run" })
+    const opened: string[] = []
+    const runner = createScheduleRunner({
+      storage: t.storage, now: () => now, log: quiet,
+      stillWorking: async () => { throw new Error("board unavailable") },
+      dispatch: async () => { opened.push("new"); return { slug: "second" } },
+    })
+    await runner.tick()
+    const row = t.storage.getSchedule(id)!
+    assert.deepEqual(opened, [], "an unanswered check is not a yes to a second thread")
+    assert.match(row.last_error ?? "", /board unavailable/)
+    assert.equal(row.last_thread_slug, "slow-run")
+    assert.equal(row.next_run_at, Date.parse("2026-12-05T13:00:00Z"), "the run is spent; the next one is still armed")
+    runner.stop()
+  } finally { t.close() }
+})
+
 test("the footer names the schedule and its cadence, in the page's clock", () => {
   assert.equal(
     scheduledThreadFooter({ title: "Triage new issues", cron: "0 9 * * 1-5" }),
@@ -230,7 +252,7 @@ test("scheduleCreate refuses a cadence the parser cannot read, or one under 15 m
     await refusal(create("0 24 * * *"), /^The hour field takes 0–23; got 24\.$/)
     await refusal(create("0 9 * *"), /^A schedule takes five fields/)
     await refusal(create("*/5 * * * *"), /^Schedules can run at most every 15m/)
-    await refusal(create("0 0 30 2 *"), /never matches/)
+    await refusal(create("0 0 30 2 *"), /next five years/)
     assert.deepEqual(h.storage.listSchedules(), [])
     // The wire shape refuses what no handler should see.
     assert.equal(ScheduleCreateInput.safeParse({ title: "", prompt: "x", cron: "0 9 * * *" }).success, false)

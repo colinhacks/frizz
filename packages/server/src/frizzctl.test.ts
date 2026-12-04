@@ -1292,10 +1292,10 @@ test("`schedule` adds as the calling thread, takes the id bare, and exits 2 on t
 
     fake.seen.length = 0
     for (const [argv, procedure, body] of [
-      [["schedule", "pause", "sch_a1b2c3d4e5f6"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", enabled: false }],
-      [["schedule", "resume", "sch_a1b2c3d4e5f6"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", enabled: true }],
-      [["schedule", "update", "sch_a1b2c3d4e5f6", "--cron", "0 10 * * 1-5"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", cron: "0 10 * * 1-5" }],
-      [["schedule", "update", "sch_a1b2c3d4e5f6", "--default-profile"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", backend: null, model: null, effort: null }],
+      [["schedule", "pause", "sch_a1b2c3d4e5f6"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", from: "the-caller", enabled: false }],
+      [["schedule", "resume", "sch_a1b2c3d4e5f6"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", from: "the-caller", enabled: true }],
+      [["schedule", "update", "sch_a1b2c3d4e5f6", "--cron", "0 10 * * 1-5"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", from: "the-caller", cron: "0 10 * * 1-5" }],
+      [["schedule", "update", "sch_a1b2c3d4e5f6", "--default-profile"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", from: "the-caller", backend: null, model: null, effort: null }],
       [["schedule", "rm", "sch_a1b2c3d4e5f6"], "scheduleDelete", { id: "sch_a1b2c3d4e5f6" }],
       [["schedule", "run", "sch_a1b2c3d4e5f6"], "scheduleRunNow", { id: "sch_a1b2c3d4e5f6" }],
     ] as Array<[string[], string, unknown]>) {

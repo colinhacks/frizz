@@ -2625,7 +2625,7 @@ async function schedule(args) {
   }
 
   /** @type {Record<string, unknown>} */
-  const change = { id }
+  const change = { id, from: threadSlug() }
   if (action === "pause") change.enabled = false
   else if (action === "resume") change.enabled = true
   else {
@@ -2634,7 +2634,7 @@ async function schedule(args) {
     if (text(args.prompt)) change.prompt = text(args.prompt)
     if (text(args.cron)) change.cron = text(args.cron)
     Object.assign(change, profile(args.default_profile === true))
-    if (Object.keys(change).length === 1) throw new Error("`update` changes what you pass: give at least one of `--title`, `--prompt`, `--cron`, `--model`, `--effort`, `--backend` or `--default-profile`")
+    if (Object.keys(change).length === 2) throw new Error("`update` changes what you pass: give at least one of `--title`, `--prompt`, `--cron`, `--model`, `--effort`, `--backend` or `--default-profile`")
   }
   const updated = (await callRpc("scheduleUpdate", change))?.result
   if (!updated?.id) throw new Error(`scheduleUpdate returned no schedule: ${JSON.stringify(updated)?.slice(0, 300)}`)
