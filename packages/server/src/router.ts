@@ -6669,6 +6669,27 @@ export function createRouter(ctx: AppContext) {
         return readPushState(root)
       },
     }),
+    // EVERY OPEN PROJECT'S CHECKOUT AT ONCE, for All projects (GitPush.tsx `useAllPushStates`): one request
+    // where it made one per project, each a round trip through the relay on a phone (the mobile data audit,
+    // 2026-12-04). Machine-wide, so whichever project's app answers it does not matter. Keyed by project id,
+    // over the boards this process has open, as `projectsRailCounts` is; a project with the button switched off
+    // is left out, and its checkout is not read. A few at a time: each read is three git processes or more.
+    gitPushStates: query({
+      output: z.record(z.string(), GitPushState),
+      handler: async () => {
+        const open = (ctx.activeTenants?.() ?? [{ project: ctx.project }]).map(({ project }) => project).filter((project) => !findById(project.id)?.pushHidden)
+        const states: Record<string, GitPushState> = {}
+        let next = 0
+        const worker = async () => {
+          while (next < open.length) {
+            const project = open[next++]!
+            states[project.id] = await readPushState(project.dir)
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(4, open.length) }, worker))
+        return states
+      },
+    }),
     gitPush: mutation({
       input: GitPushInput,
       output: GitPushResult,

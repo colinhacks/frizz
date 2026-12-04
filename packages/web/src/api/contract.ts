@@ -518,6 +518,8 @@ export interface Api {
   // hydrates each selected item fresh + spins up one thread per item (sequential, reuses dispatch).
   githubStatus(): Promise<GithubStatus>
   gitPushState(input: { root?: string }): Promise<GitPushState>
+  /** Every open project's own checkout, by project id: All projects' one read (server router `gitPushStates`). */
+  gitPushStates(): Promise<Record<string, GitPushState>>
   gitPush(input: GitPushInput): Promise<GitPushResult>
   projectPushHide(input: { id: string; hidden: boolean }): Promise<ProjectCard>
   // Frizz's OWN GitHub sign-in (Settings → GitHub): read-only, machine-wide, never the operator's `gh`.
@@ -679,6 +681,7 @@ export const PROCEDURES = {
   githubPromptDefaults: "query",
   githubStatus: "query",
   gitPushState: "query",
+  gitPushStates: "query",
   gitPush: "mutation",
   projectPushHide: "mutation",
   githubAccount: "query",

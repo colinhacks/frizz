@@ -159,6 +159,7 @@ export const REMOTE_ACCESS = {
   // The push runs with this machine's own git sign-in, but full control can already dispatch a thread that
   // pushes, so it is `full` like `dispatch`: only a read-and-answer session is refused it.
   gitPushState: "allow",
+  gitPushStates: "allow",
   gitPush: "full",
   projectPushHide: "full",
   githubAccount: "full",

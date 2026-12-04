@@ -1,15 +1,15 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUp, Check, ChevronLeft, Loader2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
 import type { DispatchInput, GitPushCommit, GitPushState, ProjectCard } from "@frizz/shared"
-import { rpc, rpcFor } from "../api/rpc.ts"
+import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { ProjectScope, scopedKey, useProjectScope, useRpc } from "../lib/projectScope.tsx"
-import { useProjectsList } from "../lib/projectsQueries.ts"
+import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { showToast } from "../store.ts"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
 import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
@@ -42,7 +42,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 // back). One that lands on a local `main` and pushes only at release would otherwise wear `main ↑N` all day.
 // The server then reads nothing for it (router `gitPushState`).
 
-const POLL_MS = 30_000
+// HOW OFTEN IT LOOKS (2026-12-04, from the mobile data audit: every poll is a round trip through the relay on
+// a phone, and git processes on the computer). Commits come from threads, so the state is read again when a
+// thread's turn ends anywhere (`useTurnEndRefresh`, off the rail's counts, which are polled anyway), after a
+// push, and when the window gets focus; the timer is only the backstop for a commit made outside Frizz. All
+// projects reads every project in ONE request (router `gitPushStates`), and that answer also fills each By
+// project header's chip, which then does not poll on its own.
+const POLL_MS = 3 * 60_000
 /** While a push runs on after its request answered (an SSH agent waiting on a fingerprint). */
 const RUNNING_POLL_MS = 2_000
 
@@ -80,10 +86,12 @@ const refetchInterval = (query: { state: { data?: GitPushState } }, every: numbe
 export function usePushState(root?: string) {
   const project = useProjectScope()
   const api = useRpc()
+  // On All projects a project's own checkout is read by `useAllPushStates`, which writes each answer here.
+  const fedByAll = isConsolePath() && root === undefined
   return useQuery({
     queryKey: scopedKey(["gitPushState", root ?? ""], project),
     queryFn: () => api.gitPushState(root ? { root } : {}).then(notePushOutcome),
-    enabled: project !== undefined || !isConsolePath(),
+    enabled: project !== undefined && !fedByAll || !isConsolePath(),
     staleTime: 10_000,
     refetchInterval: (query) => refetchInterval(query, POLL_MS),
     refetchOnWindowFocus: true,
@@ -181,6 +189,8 @@ export function GitPushChip({ size = "row" }: { size?: ChipSize } = {}) {
 /** One project's chip: its branch and what it has not pushed. Nothing when nothing is. */
 function ProjectPushChip({ size }: { size: ChipSize }) {
   const { data } = usePushState()
+  // On All projects the status row's chip refreshes every project; a By project header need not too.
+  useTurnEndRefresh(!isConsolePath())
   const { open, onOpenChange, shown: state, landed, land } = useLanding(data, data?.root ? [data.root] : [])
   if (!state?.destination || state.ahead === 0) return null
   const exit = leaving(landed)
@@ -213,26 +223,63 @@ function ProjectPushChip({ size }: { size: ChipSize }) {
  * projects reads every project on the machine. A project with the button switched off is not read at all.
  */
 function useAllPushStates(): { project: ProjectCard; state: GitPushState }[] {
+  const queryClient = useQueryClient()
   const { projects: all } = useConsoleProjectList()
   const projects = all.filter((project) => !project.pushHidden)
-  const results = useQueries({
-    queries: projects.map((project) => ({
-      queryKey: scopedKey(["gitPushState", ""], project.slug),
-      queryFn: () => rpcFor(project.slug).gitPushState({}).then(notePushOutcome),
-      staleTime: 10_000,
-      refetchInterval: (query: { state: { data?: GitPushState } }) => refetchInterval(query, POLL_MS * 2),
-      refetchOnWindowFocus: true,
-    })),
+  const { data } = useQuery({
+    queryKey: ["gitPushStates"],
+    queryFn: async () => {
+      const states = await rpc.gitPushStates()
+      for (const state of Object.values(states)) notePushOutcome(state)
+      return states
+    },
+    staleTime: 10_000,
+    refetchInterval: (query) => (Object.values(query.state.data ?? {}).some((state) => state.pushingSince) ? RUNNING_POLL_MS : POLL_MS),
+    refetchOnWindowFocus: true,
   })
-  return projects.flatMap((project, i) => {
-    const state = results[i]?.data
+  // Each project's chip on a By project header reads its own key, which this answer fills.
+  useEffect(() => {
+    for (const project of projects) {
+      const state = data?.[project.id]
+      if (state) queryClient.setQueryData(scopedKey(["gitPushState", ""], project.slug), state)
+    }
+  }, [data, projects, queryClient])
+  return projects.flatMap((project) => {
+    const state = data?.[project.id]
     return state?.destination && state.ahead > 0 ? [{ project, state }] : []
   })
+}
+
+/**
+ * Read the push state again when a thread's turn ends in any project: its worker may just have committed.
+ * The rail's counts (polled every 5s for the rail anyway) say how many threads each project has spinning;
+ * one fewer is a turn that ended.
+ */
+function useTurnEndRefresh(enabled = true) {
+  const queryClient = useQueryClient()
+  const { data } = useProjectCounts({ enabled })
+  const last = useRef<Record<string, number> | null>(null)
+  useEffect(() => {
+    if (!data) return
+    const before = last.current
+    const now = Object.fromEntries(Object.entries(data).map(([id, counts]) => [id, counts.running]))
+    last.current = now
+    if (before && Object.entries(before).some(([id, running]) => (now[id] ?? 0) < running)) refreshPushStates(queryClient)
+  }, [data, queryClient])
+}
+
+/** Every push-state read: a project's own and a worktree's (`gitPushState`, scoped), and All projects' one. */
+const refreshPushStates = (queryClient: ReturnType<typeof useQueryClient>) => {
+  // Several hooks see the same turn end: a read already in flight answers them all, rather than each
+  // cancelling it and starting another.
+  void queryClient.invalidateQueries({ queryKey: ["gitPushState"] }, { cancelRefetch: false })
+  void queryClient.invalidateQueries({ queryKey: ["gitPushStates"] }, { cancelRefetch: false })
 }
 
 /** All projects' chip: the one project with something to push, or how many; its panel lists them. */
 function AllProjectsPushChip({ size }: { size: ChipSize }) {
   const live = useAllPushStates()
+  useTurnEndRefresh()
   // The checkout whose panel is open, read when a push lands: another project's landing must not mark this
   // one pushed or close it.
   const showing = useRef<string | undefined>(undefined)
@@ -338,6 +385,8 @@ function PushedMark({ className }: { className: string }) {
 /** A registered worktree's push line, at the head of its Changes group on the rail. Nothing when nothing to push. */
 export function WorktreePushLine({ root, inset }: { root: string; inset: number }) {
   const { data } = usePushState(root)
+  // A thread's full-screen page has no status row: the line refreshes its own checkout on a turn's end.
+  useTurnEndRefresh()
   const { open, onOpenChange, shown: state, landed, land } = useLanding(data, [root])
   if (!state?.branch || !state.destination || state.ahead === 0) return null
   const exit = leaving(landed)
@@ -390,7 +439,7 @@ export function PushPanel({ state, project: given, landed = false, onPushed, onD
   const destination = state.destination ?? ""
   // Every push-state read, not this project's alone: a scoped key ends in its project, so a prefix that
   // carried it would match nothing, and All projects' chip reads this project too.
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: ["gitPushState"] })
+  const refresh = () => refreshPushStates(queryClient)
   // The failure of whichever action ran last, push, merge or hide: a refused push can turn the panel into a
   // merge offer, and a merge that then fails must not be hidden behind the push's older error. A retry keeps
   // the old error on screen, dimmed, until its own answer replaces it: cleared on press, the panel would
