@@ -1521,6 +1521,18 @@ function VirtualizedThreadTranscript({
       const content = contentRef.current
       if (adjustments !== undefined && content && content.offsetHeight < instance.getTotalSize()) content.style.height = `${instance.getTotalSize()}px`
       element.scrollTo({ top: adjustments === undefined ? offset : element.scrollTop + adjustments, behavior })
+      // AND A CORRECTION IS SPENT THE MOMENT IT IS WRITTEN. virtual-core zeroes its pending adjustment after
+      // a correction it applies at once, and otherwise only on the next scroll event. On iOS it HOLDS a
+      // correction back while it thinks a scroll is moving, which our own writes during the opening hold
+      // look like, and then hands the whole held sum over here without zeroing it. A write that moved
+      // nothing (the hold puts the reader back, or the bottom clamps it) fires no scroll event, so the sum
+      // stayed pending and rode along with the next row the premeasure sized: the reader's row slid 56px
+      // just after the hold let go. So zero it here and give the library the offset that was actually
+      // reached, which is also what a correction cut short by the clamp should leave it believing.
+      if (adjustments !== undefined) {
+        ;(instance as unknown as { scrollAdjustments: number }).scrollAdjustments = 0
+        instance.scrollOffset = element.scrollTop
+      }
     },
   })
   const [atEnd, setAtEnd] = useState(true)

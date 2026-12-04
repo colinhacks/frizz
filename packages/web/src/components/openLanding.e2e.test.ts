@@ -261,7 +261,8 @@ test("a thread at rest opens on the human's latest message and the first sign-of
     // thread, so the pane cannot scroll the steer to its top: it opens on its tail. It stays there through
     // the measurements of a cold open, whose first commit still has the rows at their estimates, and it
     // stays put when a row grows under the reader during the hold, where it used to slide toward the steer
-    // (274px on a phone, 300ms after the thread drew).
+    // (274px on a phone, 300ms after the thread drew), and after the hold lets go, when an iPhone sizes the
+    // rows above and a correction virtual-core held back during the hold used to slide it 56px.
     const clampedSurface = `[data-thread-surface="land-clamped"]`
     type Frame = { t: number; fromTail: number; row: string; y: number; grown?: true }
     const frames = () => page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames)
@@ -285,7 +286,7 @@ test("a thread at rest opens on the human's latest message and the first sign-of
             out[out.length - 1].grown = true
           }
         }
-        if (!first || performance.now() - first < 1500) requestAnimationFrame(tick)
+        if (!first || performance.now() - first < 2000) requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
     }, growAfterMs)
@@ -301,12 +302,13 @@ test("a thread at rest opens on the human's latest message and the first sign-of
       const grow = await recordFrames(250)
       await page.goto(`${boardUrl}/thread/land-clamped`, { waitUntil: "networkidle2" })
       await settled(clampedSurface)
-      // From the frame the row grew in to the end of the hold (900ms from the first frame). The frames before
-      // it are the cold open's own measurements, which the check above holds to the tail.
+      await page.waitForFunction(() => ((window as unknown as { __frames: { t: number }[] }).__frames.at(-1)?.t ?? 0) >= 1900, { timeout: 10_000 })
+      // From the frame the row grew in to a second past the end of the hold (900ms from the first frame). The
+      // frames before it are the cold open's own measurements, which the check above holds to the tail.
       const recorded = await frames()
       const at = recorded.findIndex((f) => f.grown)
-      const held = recorded.slice(at).filter((f) => f.t < 850)
-      assert.ok(at >= 0 && held.length > 10, `${where}: the row grew inside the hold, and the frames after it were recorded`)
+      const held = recorded.slice(at)
+      assert.ok(at >= 0 && held.length > 10 && recorded[at].t < 850, `${where}: the row grew inside the hold, and the frames after it were recorded`)
       const before = recorded[at]
       const moved = held.filter((f) => f.row !== before.row || Math.abs(f.y - before.y) > 2)
       assert.deepEqual(moved, [], `${where}: a row growing under a clamped landing moves nothing on screen (the frame it grew in: ${JSON.stringify(before)})`)
