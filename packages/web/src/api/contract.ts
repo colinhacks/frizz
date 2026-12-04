@@ -27,6 +27,10 @@ import type {
   BoardSnapshot,
   BoardState,
   BoardDeltasInput,
+  BoardDoneInput,
+  BoardDonePage,
+  BoardThreadsInput,
+  BoardThreadsResult,
   BoardDeltasResult,
   Settings,
   DispatchInput,
@@ -222,6 +226,10 @@ export interface Api {
   boardState(): Promise<BoardState>
   // The deltas after (bootId, seq), or `resync`: the Console's poll for a project whose /ws never opened.
   boardDeltas(input: BoardDeltasInput): Promise<BoardDeltasResult>
+  // The Done threads the board read left out (BoardSnapshot.olderDone): a page after a cursor, or a search.
+  boardDone(input: BoardDoneInput): Promise<BoardDonePage>
+  // Threads by slug, whatever the board read held: a route or a link to a Done thread it left out.
+  boardThreads(input: BoardThreadsInput): Promise<BoardThreadsResult>
   threadBody(input: { slug: string }): Promise<{ markdown: string }>
   threadTranscript(input: { slug: string }): Promise<TranscriptPage>
   threadTranscriptEarlier(input: TranscriptEarlierInput): Promise<TranscriptPage>
@@ -537,6 +545,8 @@ export const PROCEDURES = {
   board: "query",
   boardState: "query",
   boardDeltas: "query",
+  boardDone: "query",
+  boardThreads: "query",
   threadBody: "query",
   threadTranscript: "query",
   threadSettledQuestions: "query",

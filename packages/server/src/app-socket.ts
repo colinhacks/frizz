@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
 import { WebSocketServer, type WebSocket } from "ws"
 import type { BoardDelta, BoardResyncReason, ServerEvent, SocketServerMsg, ThreadView, TranscriptMessage, TranscriptPushPage } from "@frizz/shared"
-import { diffJson, windowSplice } from "@frizz/shared"
+import { diffJson, windowableDone, windowSplice } from "@frizz/shared"
 import { projectTranscriptSessionPeers, type SessionPeerThread } from "./session-peer.ts"
 import { SocketClientMsg, frizzRoute, type RelayAccess } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
@@ -651,7 +651,10 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     const patches: { id: string; ops: unknown[][] }[] = []
     for (const thread of event.upserts) {
       const held = boardViews.get(thread.id)
-      const ops = held ? diffJson(held, thread) : null
+      // A Done thread goes whole: a page's board holds only the newest of them (board-window.ts), so the
+      // view a patch would edit may be one the page was never sent, and a patch it cannot expand costs it
+      // a whole board read. An old Done thread changes rarely, and whole is what its page needs.
+      const ops = held && !windowableDone(held) ? diffJson(held, thread) : null
       if (!ops?.length || JSON.stringify(ops).length >= JSON.stringify(thread).length) upserts.push(thread)
       else patches.push({ id: thread.id, ops })
     }

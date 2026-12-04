@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, activeBandThreadAt, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, BoardDiffer, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -3297,12 +3297,16 @@ export function createBoard(
     const shipped = new Map<string, ThreadView>()
     for (const t of threads) shipped.set(t.id, t)
     shippedViews = shipped
+    // The Done band's true size: a page's board holds only its newest Done threads (board-window.ts).
+    let doneCount = 0
+    for (const t of threads) if (doneBandThread(t)) doneCount++
     return {
       ...base,
       threads,
       errors: [],
       warnings: [],
       errorItems: [],
+      doneCount,
     }
   }
 

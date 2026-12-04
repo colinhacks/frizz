@@ -5343,6 +5343,78 @@ export function activeBandThreadAt(t: ThreadView, nowMs: number): boolean {
   return sectionAt(t, nowMs) === "active" && inActiveBand(t)
 }
 
+// ── THE DONE WINDOW ────────────────────────────────────────────────────────────────────────────────
+//
+// The board a page reads (`boardState`) carries every thread that can still move, and only the newest
+// DONE_WINDOW of the threads that cannot: a board shipped every thread its project ever finished until
+// 2026-12-04, ~780 KB of JSON at 472 threads and 14 MB at 5,000, on every page load and every resync,
+// for a Done list a phone may never scroll to. The rest is read on demand, a page at a time
+// (`boardDone`), or by slug when something names one (`boardThreads`). These are the rules both ends
+// share, so the server's window and the client's Done list agree on what "newer" means.
+
+// When a USER INTERACTION last happened: an answer, a steer, or the dispatch itself (groups.ts says why
+// this, and not lastActivityAt). Neither timestamp → 0.
+function interactionAt(t: Pick<ThreadView, "lastUserAt" | "spawnedAt">): number {
+  const u = Date.parse(t.lastUserAt ?? "")
+  const s = Date.parse(t.spawnedAt ?? "")
+  const max = Math.max(Number.isFinite(u) ? u : -Infinity, Number.isFinite(s) ? s : -Infinity)
+  return Number.isFinite(max) ? max : 0
+}
+
+/** The at-rest listing key, ms: when the thread's own agent last came to rest, or for a turn in flight
+ *  its last interaction. web groups.ts has the reasoning; it lives here so the server's Done window sorts
+ *  exactly as the Done band does. */
+export function lastActiveAt(t: Pick<ThreadView, "runtime" | "lastAssistantAt" | "lastUserAt" | "spawnedAt">): number {
+  if (t.runtime === "running" || t.runtime === "spawning") return interactionAt(t)
+  const rest = Date.parse(t.lastAssistantAt ?? "")
+  return Number.isFinite(rest) ? rest : interactionAt(t)
+}
+
+/** When a Done thread was marked done, ms — what the Done band is sorted by, newest first (groups.ts
+ *  orderDone). A thread archived before `archivedAt` existed falls back to its rest time. */
+export function doneAt(t: Pick<ThreadView, "archivedAt" | "runtime" | "lastAssistantAt" | "lastUserAt" | "spawnedAt">): number {
+  const at = Date.parse(t.archivedAt ?? "")
+  return Number.isFinite(at) ? at : lastActiveAt(t)
+}
+
+/** A place in the Done band's order: `doneAt`, newest first, the id ascending on a tie (orderDone's
+ *  order). A page of older Done threads starts strictly after one. */
+export const DoneCursor = z.object({ at: z.number(), id: z.string().min(1).max(600) })
+export type DoneCursor = z.infer<typeof DoneCursor>
+
+export function doneCursorOf(t: Pick<ThreadView, "id" | "archivedAt" | "runtime" | "lastAssistantAt" | "lastUserAt" | "spawnedAt">): DoneCursor {
+  return { at: doneAt(t), id: t.id }
+}
+
+/** Negative when `a` comes before `b` in the Done band (it is newer), positive when after, 0 when equal. */
+export function compareDone(a: DoneCursor, b: DoneCursor): number {
+  return b.at - a.at || a.id.localeCompare(b.id)
+}
+
+/** A row of the Done band, exactly as the sidebar draws it (groups.ts sectionThreads): a session, not
+ *  foreign, not pinned (a pin lifts a row out of every band), whose section is Done. What `doneCount`
+ *  counts. */
+export function doneBandThread(t: ThreadView): boolean {
+  return t.kind === "session" && t.foreign !== true && typeof t.pinnedAt !== "string" && sectionAt(t, 0) === "inactive"
+}
+
+/**
+ * A thread a board may leave out of its window: archived, at rest, unpinned, nothing in flight, so no
+ * band but Done draws it and nothing about it can move without a delta saying so. web
+ * lib/boardPartition.ts `settledThread`, plus an archived CHILD: a child is drawn under its parent only
+ * while it is open (lib/childThreads.ts listedChildThread), so a finished one is drawn nowhere.
+ */
+export function windowableDone(t: ThreadView): boolean {
+  return (
+    t.kind === "session" &&
+    t.foreign !== true &&
+    typeof t.pinnedAt !== "string" &&
+    t.state === "archived" &&
+    t.deliveryInFlight !== true &&
+    !isActivelyRunning(t)
+  )
+}
+
 // THE TITLE A THREAD SHOWS, and the helpers it is built from. Moved here from web/src/groups.ts (which
 // re-exports it) on 2026-11-03 so the SERVER names a thread with the rule the sidebar does: `frizzctl
 // threads` reports each thread's title to other agents, and a second copy of this ladder would drift
@@ -5644,6 +5716,17 @@ export const BoardSnapshot = z.object({
   // snapshot that omits it still parses; the client treats absent as "no structured errors" and
   // falls back to rendering the plain `errors` strings.
   errorItems: z.array(BoardErrorItem).optional(),
+  // THE DONE BAND'S TRUE SIZE (doneBandThread), counted on the server's whole board. A page's board holds
+  // only a window of the Done threads (see `olderDone`), so counting its rows undercounts; this is the
+  // count the Done header shows. A board-level field, so a delta's meta carries it whenever it moves.
+  // Optional so a pre-restart server keeps working; absent means the page counts its own rows.
+  doneCount: z.number().int().min(0).optional(),
+  // SET ONLY ON A BOARD A PAGE READS (`boardState`, the SSE keyframe), never on the server's own: the
+  // threads this board left out. Every one of them is `windowableDone` and comes after `before` in the
+  // Done band's order (compareDone), so the page holds every Done thread down to `before` and reads the
+  // rest with `boardDone({ before })` as its Done list is scrolled. `count` is how many were left out.
+  // A thread that names a left-out one (a link, a route) is read with `boardThreads`. Absent: nothing was.
+  olderDone: z.object({ before: DoneCursor, count: z.number().int().min(0) }).optional(),
 })
 export type BoardSnapshot = z.infer<typeof BoardSnapshot>
 
@@ -5659,6 +5742,29 @@ export const BoardState = z.object({
   bootId: z.string(),
 })
 export type BoardState = z.infer<typeof BoardState>
+
+/** `boardDone`: the Done threads a page's board left out (BoardSnapshot.olderDone), newest first. With
+ *  `before`, those strictly after it in the Done band's order; with `query`, those whose title or slug
+ *  holds it (the command palette's search), wherever they fall. */
+export const BoardDoneInput = z.object({
+  before: DoneCursor.optional(),
+  limit: z.number().int().min(1).max(500),
+  query: z.string().trim().min(1).max(200).optional(),
+}).strict()
+export type BoardDoneInput = z.infer<typeof BoardDoneInput>
+export const BoardDonePage = z.object({
+  threads: z.array(ThreadView),
+  /** Where the next page starts; absent when this page reached the end. Never set for a `query`. */
+  next: DoneCursor.optional(),
+})
+export type BoardDonePage = z.infer<typeof BoardDonePage>
+
+/** `boardThreads`: threads by slug, whatever window the page's board holds — each with the threads it is
+ *  a child of, so a thread opened by its address can name its parent. A slug the board has not is left out. */
+export const BoardThreadsInput = z.object({ slugs: z.array(z.string().min(1).max(300)).min(1).max(100) }).strict()
+export type BoardThreadsInput = z.infer<typeof BoardThreadsInput>
+export const BoardThreadsResult = z.object({ threads: z.array(ThreadView) })
+export type BoardThreadsResult = z.infer<typeof BoardThreadsResult>
 
 // ---- Provider quota (subscription rate-limit windows) ----
 // A single usage window for a provider's plan — the 5-hour rolling window or the weekly window that

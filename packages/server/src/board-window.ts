@@ -1,0 +1,115 @@
+import type { BoardDonePage, BoardSnapshot, DoneCursor, ThreadView } from "@frizz/shared"
+import { compareDone, displayTitle, doneCursorOf, windowableDone } from "@frizz/shared"
+
+// THE BOARD A PAGE READS: every thread that can still move, and only the newest Done ones.
+//
+// The board shipped every thread its project ever finished until 2026-12-04: ~780 KB of JSON (150 KB
+// brotli) at 472 threads, 14 MB at 5,000, on every page load and every resync, and a phone reloads far
+// more often than a desktop does (iOS evicts a backgrounded tab). Nearly all of it was Done rows, which
+// the phone shows only on a tab of their own and the desktop only in a band that opens collapsed.
+//
+// So `boardState` (and the SSE keyframe) carries the board less its Done threads past the newest
+// DONE_WINDOW (`windowBoard`), says where it stopped (BoardSnapshot.olderDone), and the page reads the
+// rest as its Done list is scrolled (`doneAfter`, the `boardDone` query), or by slug when something names
+// one it lacks (`threadsBySlug`, the `boardThreads` query). The server's own board is untouched: the
+// differ, the counts, `frizzctl threads` and every lookup here still read every thread, and the deltas a
+// page receives are the whole board's. A page therefore never loses a thread it holds to a delta, and a
+// Done thread it was not sent arrives the moment anything about it changes.
+//
+// WHY 50. The window must fill the first screen of every Done list without a read, with a screen to
+// spare so the first scroll does not wait on one. The phone's Done tab draws ~60px rows under a 56px
+// header and above an 83px bar: 844pt of iPhone shows 12 of them, and the 932pt Pro Max 13. The desktop
+// rail's Done band draws 27px rows (Sidebar.tsx DONE_ROW_ESTIMATE): a 1440px-tall window, the band at
+// the rail's top, shows ~50, and 1080px ~38. The Console's Done band opens on 10 rows (BAND_PAGE). 50
+// fills all of them and keeps a phone's cold board at a few KB of Done rows, where 472 Done threads were
+// ~740 KB of it.
+export const DONE_WINDOW = 50
+
+// Every windowable thread of a board, newest first — the Done band's order, and the order pages are
+// cut from. Kept per threads array: the server's board is rebuilt only when a thread changes, so a page's
+// reads and its scrolls sort once per board state.
+const ordered = new WeakMap<readonly ThreadView[], ThreadView[]>()
+function doneOrder(threads: readonly ThreadView[]): ThreadView[] {
+  let out = ordered.get(threads)
+  if (!out) {
+    const keyed = threads.filter(windowableDone).map((t) => ({ t, key: doneCursorOf(t) }))
+    keyed.sort((a, b) => compareDone(a.key, b.key))
+    ordered.set(threads, (out = keyed.map((k) => k.t)))
+  }
+  return out
+}
+
+/** The board a page reads: `board` less its windowable threads past the newest `n`, with `olderDone`
+ *  saying where it stopped. The same board when nothing is left out. */
+export function windowBoard(board: BoardSnapshot, n: number = DONE_WINDOW): BoardSnapshot {
+  const order = doneOrder(board.threads)
+  if (order.length <= n) return board
+  const omit = new Set<string>()
+  for (let i = n; i < order.length; i++) omit.add(order[i]!.id)
+  // A KEPT CHILD KEEPS ITS PARENT: an open child is drawn under the thread that started it, Done or not
+  // (shared drawnUnderParent), and a parent left out would leave it drawn nowhere. Up the chain, since a
+  // parent kept this way may be a child itself.
+  const byId = new Map(board.threads.map((t) => [t.id, t]))
+  for (const t of board.threads) {
+    if (omit.has(t.id)) continue
+    let parent = t.parentSlug
+    for (let hops = 0; parent && omit.has(parent) && hops < 32; hops++) {
+      omit.delete(parent)
+      parent = byId.get(parent)?.parentSlug
+    }
+  }
+  if (omit.size === 0) return board
+  return {
+    ...board,
+    threads: board.threads.filter((t) => !omit.has(t.id)),
+    olderDone: { before: doneCursorOf(order[n - 1]!), count: omit.size },
+  }
+}
+
+/** A page of the windowable threads strictly after `before` in the Done band's order (from the newest
+ *  when absent), at most `limit` of them; `next` is where the following page starts. */
+export function doneAfter(board: BoardSnapshot, before: DoneCursor | undefined, limit: number): BoardDonePage {
+  const order = doneOrder(board.threads)
+  let from = 0
+  if (before) {
+    // Binary search: the order is sorted by compareDone, and a cursor need not name a thread that is
+    // still there (it may have been reopened or deleted since the page read it).
+    let lo = 0
+    let hi = order.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (compareDone(doneCursorOf(order[mid]!), before) <= 0) lo = mid + 1
+      else hi = mid
+    }
+    from = lo
+  }
+  const threads = order.slice(from, from + limit)
+  const more = from + limit < order.length
+  return more && threads.length > 0 ? { threads, next: doneCursorOf(threads.at(-1)!) } : { threads }
+}
+
+/** The windowable threads whose title or slug contains `query` (case-insensitive, as the command
+ *  palette matches), newest first, at most `limit`. */
+export function doneMatching(board: BoardSnapshot, query: string, limit: number): BoardDonePage {
+  const q = query.toLowerCase()
+  const threads: ThreadView[] = []
+  for (const t of doneOrder(board.threads)) {
+    if (`${displayTitle(t)} ${t.id}`.toLowerCase().includes(q)) threads.push(t)
+    if (threads.length >= limit) break
+  }
+  return { threads }
+}
+
+/** The threads `slugs` names, each with the chain of threads it is a child of. Unknown slugs are left out. */
+export function threadsBySlug(board: BoardSnapshot, slugs: readonly string[]): ThreadView[] {
+  const byId = new Map(board.threads.map((t) => [t.id, t]))
+  const out = new Map<string, ThreadView>()
+  for (const slug of slugs) {
+    let t = byId.get(slug)
+    for (let hops = 0; t && !out.has(t.id) && hops < 32; hops++) {
+      out.set(t.id, t)
+      t = t.parentSlug ? byId.get(t.parentSlug) : undefined
+    }
+  }
+  return [...out.values()]
+}
