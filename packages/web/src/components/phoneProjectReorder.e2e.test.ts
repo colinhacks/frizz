@@ -123,7 +123,8 @@ test("holding a phone Projects row and moving reorders the projects, and the pag
     await page.touchscreen.touchStart(otherBox.x + otherBox.width / 2, otherBox.y + otherBox.height / 2)
     await new Promise((r) => setTimeout(r, 450))
     await page.touchscreen.touchEnd()
-    await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-rename]", { visible: true, timeout: 2_000 })
+    // The sheet's first page: its menu, or the settings when the menu would be Project settings alone.
+    await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-settings], [data-mobile-project-sheet] [data-mobile-project-settings-page]", { visible: true, timeout: 2_000 })
     assert.deepEqual((await movable()).map((p) => p.slug), expected.map((p) => p.slug))
     assert.deepEqual(errors, [])
   } finally {
