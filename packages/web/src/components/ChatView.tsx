@@ -210,12 +210,10 @@ function useChildDrillSlug(): string | null {
 // prompt box until 2026-10-05; its verbs and the context reading moved into ThreadHeader, and the Goal
 // into the prompt box's rail.)
 /** What the one-thread pane hands the thread view it hosts: where acting on the thread takes
- *  the human, whether the header offers full screen, whether the rail stands beside it (full screen or in
- *  the three columns, unless the human put it away), and whether the thread was in the queue when it was
- *  opened, which draws it as its card does. */
+ *  the human, whether the rail stands beside it (full screen or in the three columns, unless the human put
+ *  it away), and whether the thread was in the queue when it was opened, which draws it as its card does. */
 export interface ThreadPaneHooks {
   exit: SurfaceExit
-  expand: boolean
   railBeside?: boolean
   queueWindow?: boolean
 }
@@ -3012,11 +3010,15 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
             thread={thread}
             // The /full page is the one surface with a fullscreen to LEAVE, and it leaves through the
             // same slot it was entered by.
-            collapse={showReturnToQueue}
-            // The fullscreen door, before Retry — only where there
-            // is a drawer to leave, since the /full page is already there. The drawer mounted its own
-            // after the whole strip until 2026-10-09, so the icon sat on the other side of Retry here.
-            expand={Boolean(onClose) || pane?.expand === true}
+            //
+            // NOT IN THE PANE, either way (maintainer 2026-12-04: "the full screen icon's a little useless").
+            // There full screen is the sidebar hidden, which the line beside the thread (ThreadPane.tsx
+            // PaneEdgeToggle) and ⌘\ already do, and a door here swapped ⤢ for ⤡ as the layout changed.
+            collapse={showReturnToQueue && !pane}
+            // The fullscreen door, before Retry — only where there is a drawer to leave, since the /full
+            // page is already there. The drawer mounted its own after the whole strip until 2026-10-09, so
+            // the icon sat on the other side of Retry here.
+            expand={Boolean(onClose)}
             onDoc={hasDoc ? () => pushDrawer("doc", thread.id) : undefined}
             onDone={() => markComplete.mutate(undefined, { onSuccess: onStatusApplied ?? pane?.exit.dismiss })}
             doneBusy={markComplete.isPending}

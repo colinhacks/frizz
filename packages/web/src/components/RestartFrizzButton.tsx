@@ -934,7 +934,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
   const news = usePendingNews(control)
   // ALWAYS DRAWN, whether or not there is anything to install (maintainer 2026-12-04: "The updater icon
   // should always be visible, even if there's no update required"). Before a supervisor has answered, and
-  // where none ever does, it sits greyed as when up to date: `current` holds with no status, so it takes
+  // where none ever does, it sits grayed as when up to date: `current` holds with no status, so it takes
   // no click and its popover says there is nothing to install. It used to wait for that answer, so it
   // popped into the row a beat after the page and never appeared on a board no launcher serves.
 
