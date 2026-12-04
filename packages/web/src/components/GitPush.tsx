@@ -156,7 +156,13 @@ function useLanding<T>(live: T, roots: readonly string[], shows?: (root: string)
     shown: landed ? landed.value : live,
     landed: landed !== null,
     landedRoot: landed?.root,
-    land: (root: string) => setLanded({ value: live, root }),
+    // A push that landed within its request asks the same question: on All projects the panel may have moved
+    // to another project while it ran, and landing there would close that project's panel.
+    land: (root: string) => {
+      if (showsNow.current && !showsNow.current(root)) return false
+      setLanded({ value: live, root })
+      return true
+    },
   }
 }
 
@@ -428,8 +434,11 @@ export function PushPanel({ state, project: given, landed = false, onPushed, onD
   project?: ProjectCard
   /** The push went out: the button reads "Pushed" while the door holds the state it pushed. */
   landed?: boolean
-  /** Called with the checkout when a push lands at once; the door then shows it landing and closes on its own. */
-  onPushed: (root: string) => void
+  /**
+   * Called with the checkout when a push lands at once; the door then shows it landing and closes on its own.
+   * False when the door no longer shows that checkout.
+   */
+  onPushed: (root: string) => boolean
   onDone: () => void
 }) {
   const api = useRpc()
@@ -459,8 +468,9 @@ export function PushPanel({ state, project: given, landed = false, onPushed, onD
         if (result.since !== undefined) awaiting.set(state.root, { since: result.since, count: state.ahead, destination })
         return
       }
-      // No toast: the button says "Pushed" and the chip shows a check before both leave.
-      onPushed(state.root)
+      // No toast: the button says "Pushed" and the chip shows a check before both leave. Unless no panel shows
+      // this checkout any more (All projects moved on to another project while it ran): then a toast says so.
+      if (!onPushed(state.root)) showToast(`Pushed ${plural(result.pushed, "commit")} to ${result.destination}`)
     },
     onSettled: refresh,
   })
