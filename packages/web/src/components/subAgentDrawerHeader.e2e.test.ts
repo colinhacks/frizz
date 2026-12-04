@@ -2,15 +2,15 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // THE SUB-AGENT DRAWER'S HEADER reads like a thread header: "Last active · ◔ context" under the name,
-// and the stop as the check at the far right — not a labelled button in a footer of its own — which
-// gives way to how the run ended once it has. Driven off subagent-steer-fixture.html, whose mocked RPC
+// and at the far right how the run ended, once it has. It carries no stop (2026-12-04): the reader tells
+// the worker. Driven off subagent-steer-fixture.html, whose mocked RPC
 // answers are the router's own shape.
 //
 //   FRIZZ_SUBAGENT_DRAWER_HEADER_E2E_URL=http://127.0.0.1:<vite port> nub run test <this file>
 // or `nub run test:e2e -- <this file>`, which boots the vite itself.
 const baseUrl = process.env.FRIZZ_SUBAGENT_DRAWER_HEADER_E2E_URL
 
-test("the sub-agent drawer states its facts in the header and stops from the header's check", {
+test("the sub-agent drawer states its facts in the header and offers no stop", {
   skip: !baseUrl,
   timeout: 90_000,
 }, async () => {
@@ -36,53 +36,39 @@ test("the sub-agent drawer states its facts in the header and stops from the hea
     const header = (page: Awaited<ReturnType<typeof open>>) => page.$eval("[data-subagent-header]", (element) => ({
       text: (element as HTMLElement).innerText,
       height: element.getBoundingClientRect().height,
-      stop: !!element.querySelector("[data-stop-subagent]"),
+      // Controls past the title group (close, name, facts): none, on a running child and a finished one.
+      buttons: [...element.querySelectorAll("button")].filter((button) => !element.firstElementChild!.contains(button)).length,
       outcome: element.querySelector("[data-subagent-outcome]")?.getAttribute("data-subagent-outcome") ?? null,
-      // The check's INK, from the sheet's right edge: where the thread header's own check sits (21px).
-      checkInset: (() => {
-        const ink = element.querySelector("[data-stop-subagent] svg path, [data-stop-subagent] svg polyline")?.getBoundingClientRect()
-        const sheet = element.closest(".frizz-sheet-panel")?.getBoundingClientRect()
-        return ink && sheet ? Math.round(sheet.right - ink.right) : null
-      })(),
     }))
 
     const running = await open("rich")
     const live = await header(running)
     assert.match(live.text, /Last active \d+s ago/)
     assert.match(live.text, /14% context/, "71,733 of 500,000 tokens")
-    assert.ok(live.stop, "a stoppable child offers the check in its header")
-    assert.equal(live.checkInset, 21)
+    assert.equal(live.buttons, 0, "a running child's bar offers no stop")
+    assert.equal(live.outcome, null)
     assert.equal(live.height, 48, "one pane-header row")
     assert.equal(await running.$("[data-subagent-lifecycle-footer]"), null, "no lifecycle footer under the prompt box")
-    await running.click("[data-stop-subagent]")
-    await running.waitForSelector("[data-subagent-header] [data-subagent-outcome=killed]")
-    const after = await header(running)
-    assert.ok(!after.stop, "the check gives way once the child has stopped")
-    assert.match(after.text, /Stopped/)
 
-    // A narrow drawer keeps the lone check on the title's row rather than wrapping it onto its own.
     const narrow = await header(await open("rich", 760))
     assert.equal(narrow.height, 48)
-    assert.ok(narrow.stop)
 
     // On a phone the sheet is the whole screen and wears the phone's bar (ui/SheetHeader, since
-    // 2026-11-19): the thread header's own 56px, the facts on a second line under the title, and the
-    // check still on the bar.
+    // 2026-11-19): the thread header's own 56px, the facts on a second line under the title.
     const phone = await header(await open("rich", 430))
     assert.equal(phone.height, 56, "the phone thread header's height")
-    assert.ok(phone.stop)
+    assert.equal(phone.buttons, 0)
     assert.match(phone.text, /Last active \d+s ago/)
 
     for (const [state, outcome, word] of [["settled", "completed", "Finished"], ["stopped", "killed", "Stopped"], ["failed", "failed", "Failed"]] as const) {
       const settled = await header(await open(state))
       assert.equal(settled.outcome, outcome)
       assert.match(settled.text, new RegExp(word))
-      assert.ok(!settled.stop, `${state}: nothing left to stop`)
+      assert.equal(settled.buttons, 0, `${state}: the outcome is a reading, not a control`)
     }
 
-    // A running child the header cannot stop shows no check; its footer says why instead.
+    // A running child that cannot be steered says why in its footer.
     const codex = await open("note-codex")
-    assert.ok(!(await header(codex)).stop)
     assert.match(await codex.$eval("[data-subagent-steer-note]", (element) => (element as HTMLElement).innerText), /Codex runs its sub-agents/)
 
     assert.deepEqual(errors, [], `browser console/page errors: ${errors.join("\n")}`)
