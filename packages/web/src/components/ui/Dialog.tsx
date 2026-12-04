@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { X } from "lucide-react"
+import { ChevronLeft, X } from "lucide-react"
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react"
 import { dialogDefaultButton, enterTargetOf, isDefaultEnter, ownsEnter } from "../../lib/dialogDefault.ts"
 import { handleDialogEscape } from "../../lib/selectOverlay.ts"
@@ -26,6 +26,8 @@ export function Dialog({
   className = "w-[640px] max-w-[92vw] max-h-[82vh]",
   style,
   onOpenAutoFocus,
+  onBack,
+  scrollKey,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -45,6 +47,14 @@ export function Dialog({
    * button). A dialog whose body is a text field calls `preventDefault` and focuses the field itself.
    */
   onOpenAutoFocus?: (event: Event) => void
+  /**
+   * A dialog that pages through several views (the project settings panel, ProjectActions.tsx) draws a ‹
+   * before its title on every view but its first, and this is where it goes. The × still closes the whole
+   * dialog from any view, and so does Escape.
+   */
+  onBack?: () => void
+  /** The view the body shows, for a dialog that pages: a new view remounts the body at its top. */
+  scrollKey?: string
 }) {
   const { phase, drawn, onTransitionEnd } = useDialogPhase(open)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -96,6 +106,14 @@ export function Dialog({
               2026-11-24, held by lib/dialogFooter.guard.test.ts). So under a finger its 23px box takes a 44px
               target, the header's whole height. */}
           <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
+            {/* The ‹ is the ×'s twin, the same box and hover in the same inset, so its ink stands as far from
+                the left edge as the ×'s from the right (`-ml-0.5`: the chevron's ink sits 2px further into its box than the ×'s). `-mr-2.5` takes the box's dead space back from the gap,
+                leaving the title's ink ~8px from the chevron's, a label and its handle. */}
+            {onBack ? (
+              <button type="button" aria-label="Back" data-dialog-back="" onClick={onBack} className="relative -ml-0.5 -mr-2.5 rounded-md p-1 text-muted outline-none transition-colors hover:bg-panel-2 hover:text-fg pointer-coarse:after:absolute pointer-coarse:after:-inset-[10.5px] pointer-coarse:after:content-['']">
+                <ChevronLeft size={15} />
+              </button>
+            ) : null}
             <RadixDialog.Title className="min-w-0 flex-1 truncate text-[13px] font-medium">
               {title}
             </RadixDialog.Title>
@@ -103,9 +121,9 @@ export function Dialog({
               <X size={15} />
             </RadixDialog.Close>
           </header>
-          {/* Every dialog shows one view. One that comes to page through several needs a key on this body,
-              as MobileBottomSheet takes a `scrollKey` (scrollViews.guard.test.ts). */}
-          {children != null && <div data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
+          {/* A dialog shows one view, or pages through several and names the one it shows (`scrollKey`): the key
+              remounts the body at its top, as MobileBottomSheet's `scrollKey` does (scrollViews.guard.test.ts). */}
+          {children != null && <div key={scrollKey ?? "one"} className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
           {footer && (
             <footer className={`flex shrink-0 items-center justify-end gap-2 px-4 py-3 ${children != null ? "border-t border-border" : ""}`}>
               {footer}

@@ -1,0 +1,104 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+
+// A PROJECT'S MENU DOES THINGS; ITS SETTINGS PANEL HOLDS WHAT IT IS SET TO (ProjectActions.tsx). Every desktop
+// door's menu ends on one "Project settings…", which opens a dialog listing each setting with its value on
+// its row; a row steps into its page in place and ‹ comes back; Remove project… is the panel's foot. And the
+// status row's dropdown keeps that row in view however many projects there are: its switcher scrolls in a
+// band of its own (ProjectCrumb.tsx), where until 2026-12-05 the project's rows fell below the menu's cap.
+//
+// Real server, eight projects, the launcher with a github.com origin and a seeded thread so its board draws
+// the status row:
+//   git init app && git -C app remote add origin https://github.com/acme/app.git
+//   for p in p2 p3 p4 p5 p6 p7 doomed; do git init $p; done   (each with one commit)
+//   nub scripts/adhoc-stack.mjs --port=<port> --project=<abs app> --also-project=<abs p2> … --also-project=<abs doomed>
+//   nub scripts/seed-done-thread.mjs --home=<stack home> --port=<port> --cwd=<abs app>
+//   FRIZZ_PROJECT_SETTINGS_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
+const baseUrl = process.env.FRIZZ_PROJECT_SETTINGS_E2E_URL
+
+type Project = { id: string; slug: string; name: string }
+
+test("every desktop door opens the project's settings panel, whose rows reach their pages and back, and remove", { skip: !baseUrl, timeout: 180_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${baseUrl}/`)
+  const projects = (await api.query("projectsList")) as Project[]
+  const app = projects.find((p) => p.name === "app")
+  const doomed = projects.find((p) => p.name === "doomed")
+  assert.ok(app && doomed && projects.length >= 8, `the stack lists app, doomed and six more: ${JSON.stringify(projects.map((p) => p.name))}`)
+  const browser = await launchHeadless()
+  const errors: string[] = []
+  try {
+    const page = await browser.newPage()
+    page.on("pageerror", (e) => errors.push(String(e)))
+    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
+    const PANEL = '[role="dialog"]'
+    const onPage = (name: string) => page.waitForSelector(`${PANEL} [data-project-settings-page="${name}"]`, { visible: true })
+
+    // THE DROPDOWN, at a width with no rail: the project's rows are inside the menu's box, every one of them.
+    await page.setViewport({ width: 780, height: 820 })
+    await page.goto(`${baseUrl}/project/${app.slug}`, { waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-project-crumb]", { visible: true })
+    await page.click("[data-project-crumb]")
+    await page.waitForSelector('[data-project-crumb-action="settings"]', { visible: true })
+    const fit = await page.$eval("[data-project-crumb-menu]", (menu) => {
+      const box = menu.getBoundingClientRect()
+      const band = menu.querySelector("[data-project-crumb-projects]")!
+      return {
+        rows: [...menu.querySelectorAll("[data-project-crumb-github], [data-project-crumb-action]")].map((row) => {
+          const r = row.getBoundingClientRect()
+          return { text: row.textContent?.trim(), inside: r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 }
+        }),
+        bandScrolls: band.scrollHeight > band.clientHeight,
+        current: (() => { const r = band.querySelector('[aria-current="page"]')!.getBoundingClientRect(), b = band.getBoundingClientRect(); return r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5 })(),
+      }
+    })
+    assert.deepEqual(fit.rows, [{ text: "Open acme/app on GitHub", inside: true }, { text: "Project settings…", inside: true }])
+    assert.equal(fit.bandScrolls, true, "eight projects overflow the switcher's band, not the menu")
+    assert.equal(fit.current, true, "the band opens with the project in view showing")
+
+    // THE PANEL: each setting with its value, Remove at the foot.
+    await page.click('[data-project-crumb-action="settings"]')
+    await onPage("settings")
+    assert.deepEqual(await page.$$eval(`${PANEL} [data-project-setting]`, (rows) => rows.map((r) => r.getAttribute("data-project-setting"))), ["icon", "name", "remove"])
+    assert.equal(await page.$eval(`${PANEL} [data-project-setting-value="name"]`, (v) => v.textContent), "app")
+    assert.equal(await page.$(`${PANEL} [data-dialog-back]`), null, "the list is the panel's first page")
+
+    // Each row steps in, and ‹ comes back.
+    await page.click(`${PANEL} [data-project-setting="icon"]`)
+    await onPage("icon")
+    await page.click(`${PANEL} [data-dialog-back]`)
+    await onPage("settings")
+    await page.click(`${PANEL} [data-project-setting="name"]`)
+    await onPage("rename")
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Project name", "the rename opens with its field focused")
+    await page.click(`${PANEL} [data-dialog-back]`)
+    await onPage("settings")
+    await page.click(`${PANEL} [data-project-setting="remove"]`)
+    await onPage("remove")
+    await page.click(`${PANEL} [data-dialog-back]`)
+    await onPage("settings")
+    await page.keyboard.press("Escape")
+    await page.waitForSelector(PANEL, { hidden: true })
+
+    // THE RAIL: a right-click's menu has the same rows after the link menu's own, and removes from the panel.
+    await page.setViewport({ width: 1280, height: 820 })
+    const square = await page.waitForSelector(`nav a[href$="/project/${doomed.slug}"]`, { visible: true })
+    const box = (await square!.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" })
+    await page.waitForSelector("[role=menu]", { visible: true })
+    assert.deepEqual(await page.$$eval("[role=menu] [role=menuitem]", (items) => items.map((i) => i.textContent?.trim())), ["Open in a new tab", "Copy link", "Project settings…"])
+    await page.$$eval("[role=menu] [role=menuitem]", (items) => (items.at(-1) as HTMLElement).click())
+    await onPage("settings")
+    await page.click(`${PANEL} [data-project-setting="remove"]`)
+    await onPage("remove")
+    await page.click(`${PANEL} [data-project-settings-remove-go]`)
+    await page.waitForSelector(PANEL, { hidden: true, timeout: 10_000 })
+    const after = (await api.query("projectsList")) as Project[]
+    assert.equal(after.some((p) => p.id === doomed.id), false, "the panel's Remove removed it")
+
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

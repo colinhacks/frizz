@@ -127,7 +127,7 @@ const production = globSync("**/*.tsx", { cwd: src })
 test("every phone sheet mounted by a flag is mounted inside <SheetPresence>", () => {
   const { sheets, bare } = scan(production)
   // The scan is only worth its answer while it finds the sheets.
-  for (const known of ["MobileBottomSheet", "MobileModelSheet", "MobileAnswerSheet", "NewThreadDialog", "ThreadActionsSheet", "CommentSheet", "QueuedMessageSheet", "RegisteredAnswerSheet", "PhoneApprovalSheet", "Dialog", "Overlay", "RenameProjectDialog", "AddProjectDialog", "GithubPickerModal", "SignInModal"]) {
+  for (const known of ["MobileBottomSheet", "MobileModelSheet", "MobileAnswerSheet", "NewThreadDialog", "ThreadActionsSheet", "CommentSheet", "QueuedMessageSheet", "RegisteredAnswerSheet", "PhoneApprovalSheet", "Dialog", "Overlay", "ProjectSettingsDialog", "AddProjectDialog", "GithubPickerModal", "SignInModal"]) {
     assert.ok(sheets.has(known), `${known} is a sheet the scan must find (it found ${[...sheets].join(", ")})`)
   }
   assert.deepEqual(bare, [], "wrap the flag and the sheet or dialog in <SheetPresence> (lib/sheetMotion), so it leaves as it arrived")

@@ -1,5 +1,5 @@
-// WHAT CAN BE DONE TO A PROJECT — choose its icon, rename it, see its schedules, remove it — in ONE place,
-// for every surface that offers it.
+// WHAT CAN BE DONE TO A PROJECT — open it on GitHub, see its schedules, and open its settings: its icon, its
+// name, removing it — in ONE place, for every surface that offers it.
 //
 // These lived inside the home grid's tile menu (ProjectGrid.tsx) until 2026-11-30, which made the grid the
 // only place on any device to rename or remove a project or change its icon: a phone, whose Projects list
@@ -14,17 +14,29 @@
 // Not Settings: the drawer holds machine and browser preferences only, and a project's things are edited
 // where the project is (maintainer 2026-09-19, pinned by SettingsDrawer.test.ts).
 //
+// THE MENU DOES THINGS; THE PANEL HOLDS WHAT THE PROJECT IS SET TO (maintainer 2026-12-05, option B of
+// the project menu review). The menu had become a list of every project setting, one row each, so every
+// new one made it longer, and in the dropdown the rows fell below the switcher's cap. Now a door's menu has
+// the ways out (Open on GitHub, and the rail's link rows) and one "Project settings…", which opens a panel
+// listing each setting with its value on its row, so the panel is read at a glance before anything in it
+// is opened. A setting is one entry in `ProjectActions.settings`: a new one is a row in the panel, never a
+// row in a menu. Schedules… stays in the menu: it is a list of things the project does, not a value it is
+// set to. The panel is a dialog on a desktop (ProjectSettingsDialog, below) and a page of the
+// phone's sheet, and Remove is at its foot.
+//
 // THE CURRENT PAGE FOLLOWS THE PROJECT. Renaming changes the slug in the URL, and removing takes away the
 // board: done from the grid that never mattered, but from the dropdown or the rail it is usually the
-// project on screen. So a rename of the project in view moves the address to the new slug, and a removal of it goes
-// home (`/`), rather than leaving the page on an address that no longer answers.
+// project on screen. So a rename of the project
+// in view moves the address to the new slug, and a removal of it goes home (`/`), rather than leaving the
+// page on an address that no longer answers.
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Fragment, useRef, useState, type ReactNode } from "react"
-import { CircleMinus, ImagePlus, Loader2, Pencil, type LucideIcon } from "lucide-react"
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
+import { ArrowUpRight, ChevronRight, CircleMinus, Loader2, SlidersHorizontal, type LucideIcon } from "lucide-react"
 import { useLocation, useNavigate } from "react-router"
 import { slugify, type ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
+import { useBoard } from "../hooks.ts"
 import { PROJECT_PREFIX, projectSlug } from "../lib/base-path.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useIsMobile } from "../lib/mobile.ts"
@@ -33,23 +45,36 @@ import { SCHEDULES_ICON, SchedulesDialog, useSchedules } from "./SchedulesDialog
 import { schedulesStatus } from "../lib/schedules.ts"
 import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
-import { useProjectIconChange } from "./ProjectRail.tsx"
+import { ProjectSquare, useProjectIconChange } from "./ProjectRail.tsx"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
+import { Switch } from "./ui/Switch.tsx"
 
 /**
- * One thing that can be done to a project. Every door draws `ProjectActions.items` in its own shape and
- * writes no list of its own, so no door can offer an action the others do not, or skip a rule the
- * others keep: the rail's and the grid's copies did not ask whether the session may change projects,
- * where the dropdown's and the phone's did.
+ * Where a menu row belongs: the ways out to the project (its repository, and the rail's own link rows),
+ * then what is done to it. Every door draws a separator where the group changes (`startsGroup`) and
+ * nowhere else, so the doors cannot come to divide the same rows differently. They did: the rail set the
+ * icon's row apart from the rest, a leftover of the grid's tile menu, and the dropdown did not.
+ */
+export type ProjectActionGroup = "open" | "project"
+
+/**
+ * One row of a project's menu. Every door draws `ProjectActions.items` in its own shape and writes no list
+ * of its own, so no door can offer an action the others do not, or skip a rule the others keep: the rail's
+ * and the grid's copies did not ask whether the session may change projects, where the dropdown's and the
+ * phone's did.
  */
 export interface ProjectAction {
-  key: "icon" | "rename" | "schedules" | "remove"
+  key: "github" | "schedules" | "settings" | "tab" | "copy"
   /** As a desktop menu reads it. The phone's sheet drops the trailing "…" (MobileProjectActionsSheet). */
   label: string
   icon: LucideIcon
-  danger?: true
+  group: ProjectActionGroup
+  /** A way out: opened in a tab of its own. */
+  href?: string
+  /** What the row names beside its label: the repository, owner/repo. */
+  detail?: string
   /**
    * What the action stands at, drawn at the row's end so it is read without opening it: `2 on`, `None`.
    * Absent for an action with nothing to report, and while it loads or cannot be read.
@@ -58,9 +83,61 @@ export interface ProjectAction {
   run: () => void
 }
 
+/** An action's status at its menu row's end (ProjectAction.status), on the desktop's two menus alike. */
+export function ActionStatus({ item }: { item: ProjectAction }) {
+  return (
+    <span data-project-action-status={item.key} className="ml-4 shrink-0 tabular-nums text-muted-60">
+      {item.status}
+    </span>
+  )
+}
+
+
+/** Whether a separator goes above `items[index]`: the first row of a group that is not the menu's first. */
+export const startsGroup = (items: readonly Pick<ProjectAction, "group">[], index: number): boolean =>
+  index > 0 && items[index - 1]!.group !== items[index]!.group
+
+/**
+ * OPEN ON GITHUB, the same row on every door: the arrow the dropdown has always drawn (the phone drew a
+ * box-and-arrow, the rail had none), and the repository named beside it. A link, never a navigation:
+ * the repository opens in a tab of its own.
+ */
+export function githubAction(repo: string): ProjectAction {
+  const href = `https://github.com/${repo}`
+  return { key: "github", label: "Open on GitHub", icon: ArrowUpRight, group: "open", href, detail: repo, run: () => window.open(href, "_blank", "noopener,noreferrer") }
+}
+
+/** The panel's pages past its list, on both platforms: each setting that opens is one of them. */
+export type ProjectSettingsPage = "icon" | "rename" | "remove"
+
+/**
+ * ONE THING A PROJECT IS SET TO: a row of its settings panel, on the desktop's dialog and the phone's sheet
+ * alike. The VALUE is drawn on the row, so the panel says what everything is set to before anything in it
+ * is opened. A setting is one of three kinds:
+ *   · `page`, a page of the panel, with ‹ back to the list (the icon's list, the rename)
+ *   · `switch`, flipped on the row itself
+ *   · `open`, a surface of its own that the setting already has, opened over the panel
+ */
+export type ProjectSetting = {
+  key: string
+  label: string
+  /** What it is set to, at the row's end. */
+  value?: ReactNode
+  /** The value in words, where `value` is a picture or is cut short: the row's tooltip and its accessible name. */
+  valueText?: string
+} & (
+  | { kind: "page"; page: Exclude<ProjectSettingsPage, "remove"> }
+  | { kind: "switch"; checked: boolean; set: (on: boolean) => void }
+  | { kind: "open"; run: () => void }
+)
+
 export interface ProjectActions {
-  /** In menu order: the icon's, then the project's. Remove is absent for a built-in project (Home). */
+  /** The menu's rows, in order and grouped (ProjectActionGroup): the ways out, then Project settings…. */
   items: readonly ProjectAction[]
+  /** The settings panel's rows, in order (ProjectSetting). Remove is not one: it is the panel's foot. */
+  settings: readonly ProjectSetting[]
+  /** Whether the panel offers Remove at its foot. A built-in project (Home) cannot be removed. */
+  removable: boolean
   /** The menu's opening: "Choose a file…" is two moves away, so the server builds its picker now. */
   warm: () => void
   /**
@@ -81,8 +158,8 @@ export interface ProjectActions {
    */
   afterRename: (updated: ProjectCard) => void
   /**
-   * The hidden file input and whichever dialog is open. Render it once, OUTSIDE any menu: a menu unmounts
-   * its items when it closes, and the click that opens a dialog is the one that closes the menu.
+   * The hidden file input and the settings panel when it is open. Render it once, OUTSIDE any menu: a menu
+   * unmounts its items when it closes, and the click that opens the panel is the one that closes the menu.
    */
   host: ReactNode
 }
@@ -95,17 +172,28 @@ export function useMayChangeProjects(): boolean {
   return useReadAndAnswerHost() === null
 }
 
+/**
+ * The project's repository on github.com, or null. The card names it once the server has opened the project,
+ * and the list a card came from may be older than that: the server announces the opening
+ * (projects-changed.ts), but only to the streams open when it goes out, and a tab switching to that project
+ * can attach after it. The board in view carries the same repo from the same project, so the project on
+ * screen reads it there when its card has none. Host-strict either way: only a github.com origin.
+ */
+export function useProjectGithubRepo(project: ProjectCard): string | null {
+  const board = useBoard()
+  return project.githubRepo ?? (board?.projectSlug === project.slug ? board.githubRepo : undefined) ?? null
+}
+
 /** The project's actions, or null where this session may not change projects (useMayChangeProjects). */
 export function useProjectActions(project: ProjectCard, home: string | undefined): ProjectActions | null {
   const mayChange = useMayChangeProjects()
-  const [renaming, setRenaming] = useState(false)
-  const [removing, setRemoving] = useState(false)
-  const [choosingIcon, setChoosingIcon] = useState(false)
+  const [panel, setPanel] = useState(false)
   const [scheduling, setScheduling] = useState(false)
   // How many schedules are on, read for the row (schedulesStatus). Not asked of a session that may not
   // change projects, which is offered no row.
   const schedules = useSchedules(project.slug, { enabled: mayChange })
   const icon = useProjectIconChange(project)
+  const githubRepo = useProjectGithubRepo(project)
   const location = useLocation()
   const navigate = useNavigate()
   const inView = projectSlug(location.pathname) === project.slug
@@ -124,26 +212,31 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   const afterRemove = () => {
     if (inView) leave({ pathname: "/" })
   }
-
   if (!mayChange) return null
   const items: ProjectAction[] = [
-    // ONE ROW EACH for the icon and the name, opening the same kind of list (ProjectChoices.tsx): what
-    // Frizz found, the Default among it, and one of your own. The icon had two rows until 2026-12-03,
-    // "Choose an icon…" and "Use the detected icon", and the second never said what it had detected.
-    { key: "icon", label: "Change icon…", icon: ImagePlus, run: () => setChoosingIcon(true) },
-    { key: "rename", label: "Rename…", icon: Pencil, run: () => setRenaming(true) },
+    ...(githubRepo ? [githubAction(githubRepo)] : []),
     // Prompts that open a new thread on a clock (SchedulesDialog.tsx). A project's, so here and not in
     // Settings. Only for a session that may change projects: the server refuses every schedule write to a
     // read-and-answer one, and a list it could not act on is not worth a row.
-    { key: "schedules", label: "Schedules…", icon: SCHEDULES_ICON, status: schedulesStatus(schedules.data?.schedules), run: () => setScheduling(true) },
-    // REMOVE, NOT DELETE: what it does by default is take the project off Frizz's list, and its folder and
-    // its threads stay where they are, so adding the folder again brings it all back. "Delete" beside a
-    // path read as "delete that directory". Deleting is the dialog's opt-in, for the threads alone. A minus,
-    // not a bin, for the same reason.
-    ...(project.builtin ? [] : [{ key: "remove" as const, label: "Remove project…", icon: CircleMinus, danger: true as const, run: () => setRemoving(true) }]),
+    { key: "schedules", label: "Schedules…", icon: SCHEDULES_ICON, group: "project", status: schedulesStatus(schedules.data?.schedules), run: () => setScheduling(true) },
+    { key: "settings", label: "Project settings…", icon: SlidersHorizontal, group: "project", run: () => setPanel(true) },
+  ]
+  const settings: ProjectSetting[] = [
+    // ONE ROW EACH for the icon and the name, opening the same kind of list (ProjectChoices.tsx): what
+    // Frizz found, the Default among it, and one of your own. The icon had two rows until 2026-12-03,
+    // "Choose an icon…" and "Use the detected icon", and the second never said what it had detected.
+    { key: "icon", label: "Icon", kind: "page", page: "icon", value: <ProjectSquare project={project} size={18} /> },
+    { key: "name", label: "Name", kind: "page", page: "rename", value: project.name, valueText: project.name },
   ]
   return {
     items,
+    settings,
+    // REMOVE, NOT DELETE: what it does by default is take the project off Frizz's list, and its folder and
+    // its threads stay where they are, so adding the folder again brings it all back. "Delete" beside a
+    // path read as "delete that directory". Deleting is the confirmation's opt-in, for the threads alone. A
+    // minus, not a bin, for the same reason. It is the panel's foot since 2026-12-05, two steps from any
+    // menu: last, set apart, and never one slip away.
+    removable: !project.builtin,
     warm: icon.warm,
     chooseIconFile: icon.chooseFile,
     uploading: icon.uploading,
@@ -153,10 +246,8 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
       <>
         {icon.fileInput}
         {/* Each in a <SheetPresence>, so it fades out as it faded in (ui/Dialog). */}
-        <SheetPresence>{choosingIcon ? <IconDialog project={project} icon={icon} onClose={() => setChoosingIcon(false)} /> : null}</SheetPresence>
-        <SheetPresence>{renaming ? <RenameProjectDialog project={project} home={home} onRenamed={onRenamed} onClose={() => setRenaming(false)} /> : null}</SheetPresence>
+        <SheetPresence>{panel ? <ProjectSettingsDialog project={project} home={home} icon={icon} settings={settings} removable={!project.builtin} onRenamed={onRenamed} onRemoved={afterRemove} onClose={() => setPanel(false)} /> : null}</SheetPresence>
         <SheetPresence>{scheduling ? <SchedulesDialog project={project} onClose={() => setScheduling(false)} /> : null}</SheetPresence>
-        <SheetPresence>{removing ? <RemoveProjectDialog project={project} home={home} onRemoved={afterRemove} onClose={() => setRemoving(false)} /> : null}</SheetPresence>
       </>
     ),
   }
@@ -177,14 +268,13 @@ export function useCurrentProject(): { project: ProjectCard; home: string | unde
 }
 
 /** The actions as menu items: the grid tile's ⋯ menu and the rail square's right-click menu. */
-export function ProjectMenuItems({ actions }: { actions: ProjectActions }) {
+export function ProjectMenuItems({ items }: { items: readonly ProjectAction[] }) {
   return (
     <>
-      {actions.items.map((item, index) => (
+      {items.map((item, index) => (
         <Fragment key={item.key}>
-          {/* The project's own actions are set apart from its icon's. */}
-          {item.key === "rename" && index > 0 ? <MenuSeparator /> : null}
-          <MenuItem icon={<item.icon size={13} />} danger={item.danger} onSelect={item.run}>
+          {startsGroup(items, index) ? <MenuSeparator /> : null}
+          <MenuItem icon={<item.icon size={13} />} onSelect={item.run}>
             {item.status === undefined ? item.label : (
               <>
                 <span className="min-w-0 flex-1">{item.label}</span>
@@ -198,20 +288,12 @@ export function ProjectMenuItems({ actions }: { actions: ProjectActions }) {
   )
 }
 
-/** An action's status at its menu row's end (ProjectAction.status), on the desktop's two menus alike. */
-export function ActionStatus({ item }: { item: ProjectAction }) {
-  return (
-    <span data-project-action-status={item.key} className="ml-4 shrink-0 tabular-nums text-muted-60">
-      {item.status}
-    </span>
-  )
-}
-
-// ON A PHONE the two dialogs are sized for a finger. They HANG FROM THE TOP: the keyboard shrinks only
-// the visual viewport (lib/keyboardInset.ts), so a dialog centered in a 390x844 layout viewport had its
-// button under the keyboard the rename field summons. Their text is 14px, their one button a 44px target
-// across the footer, and the rename field 16px, because iOS zooms the page into any field set smaller and
-// leaves it zoomed after the dialog closes.
+// ON A PHONE the settings panel is sized for a finger (a phone reaches it from a dialog-drawing door, where the
+// sheet is not the one in use). It HANGS FROM THE TOP: the keyboard shrinks only the visual viewport
+// (lib/keyboardInset.ts), so a dialog centered in a 390x844 layout viewport had its button under the
+// keyboard the rename field summons. Its text is 14px, its one button a 44px target across the footer, and
+// the rename field 16px, because iOS zooms the page into any field set smaller and leaves it zoomed after
+// the dialog closes.
 const PHONE_DIALOG = "phone:top-[calc(env(safe-area-inset-top)+12px)] phone:translate-y-0"
 const PHONE_BODY = "phone:text-[14px]"
 // The label sits a pixel above the box's middle: on a whole 20px line, centered, the 15px sans cap band
@@ -315,127 +397,225 @@ export function RenameFolderHint({ project, home, rename }: { project: ProjectCa
     : <>Left off, the folder keeps its name and only what Frizz calls it changes.</>
 }
 
-/** The desktop's rename: the rail's and the dropdown's "Rename…". */
-function RenameProjectDialog({
+/**
+ * THE PROJECT'S SETTINGS PANEL on a desktop: every door's "Project settings…" (ProjectActions.items).
+ *
+ * ONE DIALOG THAT PAGES, as the phone's sheet does (MobileProjectActionsSheet): the list of settings, each
+ * with its value on its row, and a row that opens steps into its page in place, the icon's list or the
+ * rename, with ‹ back to the list. The icon, the rename and the removal were three dialogs of their own
+ * until 2026-12-05, each opened from its own menu row.
+ *
+ * Remove is the foot of the list, apart from the settings and red (ProjectActions.removable), and its
+ * confirmation is a page too. A rename or a removal closes the panel once it is done: the page in view may
+ * be moving to a new address or leaving one that no longer answers (useProjectActions).
+ */
+function ProjectSettingsDialog({
   project,
   home,
+  icon,
+  settings,
+  removable,
   onRenamed,
+  onRemoved,
   onClose,
 }: {
   project: ProjectCard
   home: string | undefined
-  /** After the server has renamed it, before the dialog closes. */
-  onRenamed?: (updated: ProjectCard) => void
+  icon: ReturnType<typeof useProjectIconChange>
+  settings: readonly ProjectSetting[]
+  removable: boolean
+  /** After the server has renamed it, before the panel closes. */
+  onRenamed: (updated: ProjectCard) => void
+  /** After the server has removed it, before the panel closes. */
+  onRemoved: () => void
   onClose: () => void
 }) {
-  const inputRef = useRef<HTMLInputElement>(null)
-  const rename = useRenameProject(project, (updated) => {
-    onRenamed?.(updated)
+  // The card as the list now has it, not as the menu was opened on: the icon's rows tick what the project
+  // wears, and the list's square and name follow a choice made a page in.
+  const live = useProjectsList().data?.find((p) => p.id === project.id) ?? project
+  const [page, setPage] = useState<"settings" | ProjectSettingsPage>("settings")
+  const nameField = useRef<HTMLInputElement>(null)
+  const rename = useRenameProject(live, (updated) => {
+    onRenamed(updated)
     onClose()
   })
-  const { error } = rename
+  const removal = useRemoveProject(live, () => {
+    onRemoved()
+    onClose()
+  })
+  const busy = rename.pending || removal.pending
+  // Not mid-act: an act in flight finishes on its own page, so its error has somewhere to show.
+  const back = () => { if (!busy) setPage("settings") }
+  const open = (next: ProjectSettingsPage) => {
+    // Every visit starts where the first did: the project's own name, the threads kept, no earlier error.
+    if (next === "rename") rename.reset()
+    if (next === "remove") removal.reset()
+    setPage(next)
+  }
+  // The rename's field, selected, so typing replaces the name: a page that opens with nothing to type into
+  // is a click short. On a page change, not the dialog's open, which has already happened.
+  useEffect(() => {
+    if (page !== "rename") return
+    nameField.current?.focus()
+    nameField.current?.select()
+  }, [page])
+  // The list sorts the rows that open a page from the rest, so a row cannot name a page the panel lacks.
+  const rows = settings.map((setting) => ({ ...setting, act: setting.kind === "page" ? () => open(setting.page) : setting.kind === "open" ? setting.run : undefined }))
 
   return (
     <Dialog
       open
-      onOpenChange={(open) => { if (!open && !rename.pending) onClose() }}
-      title={`Rename ${project.name}`}
+      onOpenChange={(next) => { if (!next && !busy) onClose() }}
+      title={page === "icon" ? `Icon for ${live.name}` : page === "rename" ? `Rename ${live.name}` : page === "remove" ? `Remove ${live.name}?` : `${live.name} settings`}
+      onBack={page === "settings" ? undefined : back}
+      scrollKey={page}
       className={`w-[440px] max-w-[92vw] ${PHONE_DIALOG}`}
-      // The field, selected, so typing replaces the name — the header's Close button is what Radix
-      // would focus otherwise, and a rename dialog that opens with nothing to type into is a click short.
-      onOpenAutoFocus={(event) => {
-        event.preventDefault()
-        inputRef.current?.focus()
-        inputRef.current?.select()
-      }}
       footer={
-        <button
-          type="submit"
-          form="rename-project"
-          data-dialog-default
-          disabled={rename.pending || rename.trimmed.length === 0}
-          className={`flex items-center gap-1.5 rounded-md border border-accent-fill bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-on-accent outline-none hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60 disabled:opacity-50 ${PHONE_BUTTON}`}
-        >
-          {rename.pending && <Loader2 size={12} className="animate-spin" />}
-          {renameLabel(rename)}
-        </button>
+        page === "rename" ? (
+          <button
+            type="submit"
+            form="rename-project"
+            data-dialog-default
+            disabled={rename.pending || rename.trimmed.length === 0}
+            className={`flex items-center gap-1.5 rounded-md border border-accent-fill bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-on-accent outline-none hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60 disabled:opacity-50 ${PHONE_BUTTON}`}
+          >
+            {rename.pending && <Loader2 size={12} className="animate-spin" />}
+            {renameLabel(rename)}
+          </button>
+        ) : page === "remove" ? (
+          <RemoveButton removal={removal} />
+        ) : page === "settings" && removable ? (
+          // The foot's one act, at its LEFT: it is not the answer to anything the panel asks, and the right
+          // end is where a dialog's answer sits (lib/dialogDefault.ts). Never `data-dialog-default`: Enter is
+          // never the reflex that removes.
+          <button
+            type="button"
+            data-project-setting="remove"
+            onClick={() => open("remove")}
+            className="mr-auto -ml-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-[12.5px] text-danger outline-none transition-colors hover:bg-panel-2 hover:text-danger-soft focus-visible:bg-panel-2"
+          >
+            {/* The minus reads 0.78px low beside 12.5px sans centred, as the rows' chevrons do: the same lift. */}
+            <span className="flex w-3.5 shrink-0 -translate-y-[0.06em] justify-center"><CircleMinus size={13} aria-hidden /></span>
+            Remove project…
+          </button>
+        ) : undefined
       }
     >
-      <form
-        id="rename-project"
-        onSubmit={(event) => {
-          event.preventDefault()
-          rename.submit()
-        }}
-        className={`flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted ${PHONE_BODY}`}
-      >
-        <input
-          ref={inputRef}
-          value={rename.name}
-          onChange={(event) => rename.setName(event.target.value)}
-          {...NAME_FIELD_PROPS}
-          className={`w-full rounded-md border bg-bg px-2.5 py-2 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-accent-60 phone:min-h-[44px] phone:text-[16px] ${
-            error ? "border-danger-fill/60" : "border-border-strong"
-          }`}
-        />
-        <p>
-          <RenameAddress project={project} slug={rename.slug} />
-        </p>
-        <div className="-mx-2">
-          <NameChoiceList project={project} name={rename.name} onPick={(value) => { rename.setName(value); inputRef.current?.focus() }} />
-        </div>
-        {rename.offerFolder ? (
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
-            <input
-              type="checkbox"
-              checked={rename.renameDirectory}
-              onChange={(event) => rename.setRenameDirectory(event.target.checked)}
-              // Same cap-band correction as the remove dialog's checkbox — see the readings there.
-              className="mt-[3px] accent-[var(--color-accent)]"
-            />
-            <span className="flex flex-col gap-0.5">
-              <span>{RENAME_FOLDER_LABEL}</span>
-              <span className="text-[11.5px] text-muted-80 phone:text-[13px]">
-                <RenameFolderHint project={project} home={home} rename={rename} />
-              </span>
-            </span>
-          </label>
-        ) : null}
-        {error ? <p className="text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
-      </form>
+      <div data-project-settings-page={page} className={PHONE_BODY}>
+        {page === "icon" ? (
+          <IconPage project={live} icon={icon} />
+        ) : page === "rename" ? (
+          <RenameForm project={live} home={home} rename={rename} fieldRef={nameField} />
+        ) : page === "remove" ? (
+          <RemoveBody project={live} home={home} removal={removal} />
+        ) : (
+          // `pr-0`: the body reserves the 7px scrollbar gutter on the right (styles.css), so the list's own
+          // right padding would set the chevrons 7px further from the edge than the names are from theirs.
+          // A touch screen reserves none, and keeps the padding.
+          <div className="p-1.5 pr-0 pointer-coarse:pr-1.5">
+            {rows.map((row) => row.kind === "switch" ? (
+              // The whole row flips the switch: the label is the switch's, so a click on its words is a click on it.
+              <label key={row.key} data-project-setting={row.key} className={`${SETTING_ROW} cursor-pointer`}>
+                <span className="min-w-0 flex-1">{row.label}</span>
+                {row.value === undefined ? null : <span data-project-setting-value={row.key} className={SETTING_VALUE}>{row.value}</span>}
+                <Switch size="sm" checked={row.checked} onChange={row.set} label={row.label} />
+              </label>
+            ) : (
+              <button key={row.key} type="button" data-project-setting={row.key} onClick={row.act} title={row.valueText} className={SETTING_ROW}>
+                <span className="min-w-0 flex-1">{row.label}</span>
+                {row.value === undefined ? null : (
+                  <span data-project-setting-value={row.key} className={SETTING_VALUE}>
+                    {/* A value that is a picture (the icon's square) is lifted as the chevron is; a word sits on the label's baseline already. */}
+                    {typeof row.value === "string" ? row.value : <span className="-translate-y-[0.06em]">{row.value}</span>}
+                  </span>
+                )}
+                {/* Lifted 0.06em onto the label's cap band: centred in the 34px row, the 14px chevron and the 18px
+                    square both read 0.78px low beside 12.5px sans (dark, 2026-12-05); lifted, 0.03px. */}
+                <ChevronRight size={14} aria-hidden className="shrink-0 -translate-y-[0.06em] text-muted-60" />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </Dialog>
   )
 }
 
+// A setting's row: its name at the left, what it is set to at the right, and the chevron that says the row
+// opens. 34px tall, the dialog's 12.5px type; the value is quiet so the names are what a glance reads down.
+const SETTING_ROW = "flex min-h-[34px] w-full items-center gap-3 rounded-md px-2.5 text-left text-[12.5px] text-fg outline-none transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 phone:min-h-[44px]"
+const SETTING_VALUE = "flex min-w-0 max-w-[60%] shrink items-center justify-end truncate text-muted"
+
 /**
- * The desktop's icon list: the rail's and the dropdown's "Change icon…". A row is worn as it is clicked,
- * and the dialog stays up with the tick moved, so a choice is judged on the project's own square and
- * undone on the same list. "Choose a file…" opens the native picker standing in the project's folder.
+ * The icon's page: the scan's list (ProjectChoices.tsx). A row is worn as it is clicked, and the page stays up
+ * with the tick moved, so a choice is judged on the project's own square and undone on the same list.
+ * "Choose a file…" opens the native picker standing in the project's folder.
  */
-function IconDialog({ project, icon, onClose }: {
-  project: ProjectCard
-  icon: ReturnType<typeof useProjectIconChange>
-  onClose: () => void
-}) {
-  // The card as the list now has it, not as the menu was opened on: the rows tick what the project wears.
-  const live = useProjectsList().data?.find((p) => p.id === project.id) ?? project
-  const choices = useIconChoices(live)
+function IconPage({ project, icon }: { project: ProjectCard; icon: ReturnType<typeof useProjectIconChange> }) {
+  const choices = useIconChoices(project)
   // A PHONE GOES STRAIGHT TO ITS OWN FILE PICKER. The native panel is asked of the server, which answers
   // `unavailable` to a phone (it would open on the computer, not in the hand), and the fallback then
   // clicks the file input — after a network round trip, by which time Safari has dropped the tap's user
   // activation and refuses to open a picker at all. Clicked inside the tap, it opens.
   const isMobile = useIsMobile()
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => { if (!open) onClose() }}
-      title={`Icon for ${live.name}`}
-      className={`w-[440px] max-w-[92vw] ${PHONE_DIALOG}`}
+    <div className="p-2">
+      <IconChoiceList project={project} icon={choices} chooseFile={isMobile ? () => icon.chooseFile() : icon.choose} uploading={icon.uploading} />
+    </div>
+  )
+}
+
+/** The rename's page: the field, the address it will get, the names Frizz found, and the folder option. */
+function RenameForm({ project, home, rename, fieldRef }: {
+  project: ProjectCard
+  home: string | undefined
+  rename: RenameProject
+  fieldRef: RefObject<HTMLInputElement | null>
+}) {
+  const { error } = rename
+  return (
+    <form
+      id="rename-project"
+      onSubmit={(event) => {
+        event.preventDefault()
+        rename.submit()
+      }}
+      className="flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted phone:text-[14px]"
     >
-      <div className={`p-2 ${PHONE_BODY}`}>
-        <IconChoiceList project={live} icon={choices} chooseFile={isMobile ? () => icon.chooseFile() : icon.choose} uploading={icon.uploading} />
+      <input
+        ref={fieldRef}
+        value={rename.name}
+        onChange={(event) => rename.setName(event.target.value)}
+        {...NAME_FIELD_PROPS}
+        className={`w-full rounded-md border bg-bg px-2.5 py-2 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-accent-60 phone:min-h-[44px] phone:text-[16px] ${
+          error ? "border-danger-fill/60" : "border-border-strong"
+        }`}
+      />
+      <p>
+        <RenameAddress project={project} slug={rename.slug} />
+      </p>
+      <div className="-mx-2">
+        <NameChoiceList project={project} name={rename.name} onPick={(value) => { rename.setName(value); fieldRef.current?.focus() }} />
       </div>
-    </Dialog>
+      {rename.offerFolder ? (
+        <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
+          <input
+            type="checkbox"
+            checked={rename.renameDirectory}
+            onChange={(event) => rename.setRenameDirectory(event.target.checked)}
+            // Same cap-band correction as the removal's checkbox — see the readings there.
+            className="mt-[3px] accent-[var(--color-accent)]"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span>{RENAME_FOLDER_LABEL}</span>
+            <span className="text-[11.5px] text-muted-80 phone:text-[13px]">
+              <RenameFolderHint project={project} home={home} rename={rename} />
+            </span>
+          </span>
+        </label>
+      ) : null}
+      {error ? <p className="text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
+    </form>
   )
 }
 
@@ -493,66 +673,48 @@ export function useRemoveProject(project: ProjectCard, onRemoved?: () => void) {
 
 export type RemoveProject = ReturnType<typeof useRemoveProject>
 
-/** The desktop's confirmation: the rail's and the dropdown's "Remove project…". */
-function RemoveProjectDialog({
-  project,
-  home,
-  onRemoved,
-  onClose,
-}: {
-  project: ProjectCard
-  home: string | undefined
-  /** After the server has removed it, before the dialog closes. */
-  onRemoved?: () => void
-  onClose: () => void
-}) {
-  const removal = useRemoveProject(project, () => {
-    onRemoved?.()
-    onClose()
-  })
-
+/** The confirmation's one act, red, at the foot of the panel's last page. */
+function RemoveButton({ removal }: { removal: RemoveProject }) {
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => { if (!open && !removal.pending) onClose() }}
-      title={`Remove ${project.name}?`}
-      className={`w-[440px] max-w-[92vw] ${PHONE_DIALOG}`}
-      footer={
-        <button
-          type="button"
-          onClick={removal.remove}
-          disabled={removal.pending}
-          className={`button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60 ${PHONE_BUTTON}`}
-        >
-          {removal.pending && <Loader2 size={12} className="animate-spin" />}
-          {removeLabel(removal.deleteThreads)}
-        </button>
-      }
+    <button
+      type="button"
+      data-project-settings-remove-go=""
+      onClick={removal.remove}
+      disabled={removal.pending}
+      className={`button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60 ${PHONE_BUTTON}`}
     >
-      <div className={`flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted ${PHONE_BODY}`}>
-        <p className="m-0">
-          Frizz stops showing this project. Its folder,{" "}
-          <span className="font-mono text-[11.5px] phone:text-[13px] text-fg/80">{shortPath(project.path, home)}</span>, isn't touched.
-        </p>
-        <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
-          <input
-            type="checkbox"
-            checked={removal.deleteThreads}
-            onChange={(event) => removal.setDeleteThreads(event.target.checked)}
-            // `mt-[3px]` sets the 13px box on the first line's CAP BAND rather than its line box — the
-            // same ink-over-box correction every mark beside text here gets. Measured 2026-08-26
-            // against a `1cap` probe on the label's own baseline, with the inline body font cleared so
-            // both settings are really exercised: 0.48px low in mono, 0.10px high in sans. Both are
-            // inside the instrument's ±0.75px floor, so there is nothing left to correct.
-            className="mt-[3px] accent-[var(--color-accent)]"
-          />
-          <span className="flex flex-col gap-0.5">
-            <span>{DELETE_THREADS_LABEL}</span>
-            <span className="text-[11.5px] text-muted-80 phone:text-[13px]">{deleteThreadsHint(removal.deleteThreads)}</span>
-          </span>
-        </label>
-        {removal.error ? <p className="m-0 text-[11.5px] text-danger phone:text-[13.5px]">{removal.error}</p> : null}
-      </div>
-    </Dialog>
+      {removal.pending && <Loader2 size={12} className="animate-spin" />}
+      {removeLabel(removal.deleteThreads)}
+    </button>
+  )
+}
+
+/** The desktop's confirmation: the settings panel's last page, from the Remove project… at its foot. */
+function RemoveBody({ project, home, removal }: { project: ProjectCard; home: string | undefined; removal: RemoveProject }) {
+  return (
+    <div data-project-settings-remove-confirm="" className="flex flex-col gap-3 p-4 text-[12.5px] leading-relaxed text-muted">
+      <p className="m-0">
+        Frizz stops showing this project. Its folder,{" "}
+        <span className="font-mono text-[11.5px] phone:text-[13px] text-fg/80">{shortPath(project.path, home)}</span>, isn't touched.
+      </p>
+      <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-bg/30 px-2.5 py-2 text-fg/85">
+        <input
+          type="checkbox"
+          checked={removal.deleteThreads}
+          onChange={(event) => removal.setDeleteThreads(event.target.checked)}
+          // `mt-[3px]` sets the 13px box on the first line's CAP BAND rather than its line box — the
+          // same ink-over-box correction every mark beside text here gets. Measured 2026-08-26
+          // against a `1cap` probe on the label's own baseline, with the inline body font cleared so
+          // both settings are really exercised: 0.48px low in mono, 0.10px high in sans. Both are
+          // inside the instrument's ±0.75px floor, so there is nothing left to correct.
+          className="mt-[3px] accent-[var(--color-accent)]"
+        />
+        <span className="flex flex-col gap-0.5">
+          <span>{DELETE_THREADS_LABEL}</span>
+          <span className="text-[11.5px] text-muted-80 phone:text-[13px]">{deleteThreadsHint(removal.deleteThreads)}</span>
+        </span>
+      </label>
+      {removal.error ? <p className="m-0 text-[11.5px] text-danger phone:text-[13.5px]">{removal.error}</p> : null}
+    </div>
   )
 }

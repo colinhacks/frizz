@@ -99,6 +99,7 @@ const NEEDS_REAL_STACK = [
   "packages/web/src/components/phoneProjectHeader.e2e.test.ts",
   "packages/web/src/components/phoneProjectRemove.e2e.test.ts",
   "packages/web/src/components/phoneProjectRename.e2e.test.ts",
+  "packages/web/src/components/projectSettingsPanel.e2e.test.ts",
   "packages/web/src/components/phoneFocusInTap.e2e.test.ts",
   "packages/web/src/components/phoneBoardTabs.e2e.test.ts",
   "packages/web/src/components/phoneNewThreadSheet.e2e.test.ts",
