@@ -5695,6 +5695,9 @@ export const HelperAccount = z.object({
   label: z.string(),
   state: z.enum(["ok", "spent", "reserved", "needs-login", "error"]),
   detail: z.string().optional(), // why the state is what it is, in the helper's words
+  // The account's sign-in email, so Frizz can file its own reading of the provider under this account
+  // (server/quota.ts). Without it, a `label` that is an email address stands in.
+  email: z.string().optional(),
   windows: z.array(QuotaWindow),
 })
 export type HelperAccount = z.infer<typeof HelperAccount>
@@ -5703,6 +5706,7 @@ export const AccountList = z.object({
   helper: z.string(), // the helper's own name, from its `describe` answer
   active: z.string().optional(), // the id of the account the provider's CLI is signed in as
   accounts: z.array(HelperAccount),
+  readAt: z.number().optional(), // when Frizz received this answer, unix milliseconds
 })
 export type AccountList = z.infer<typeof AccountList>
 
@@ -5712,6 +5716,11 @@ export const ProviderQuota = z.object({
   status: z.enum(["ok", "unavailable"]),
   planType: z.string().optional(), // "pro" / "max" / etc. when the source reports it
   windows: z.array(QuotaWindow),
+  // Whose windows these are and when they were read, when the reader could tell: the sign-in email the
+  // credential belonged to across the whole read, and the read's time in unix milliseconds. An account
+  // helper's list is merged against them (server/quota.ts), so a reading lands only on its own account.
+  account: z.string().optional(),
+  readAt: z.number().optional(),
   detail: z.string().optional(), // why unavailable, or an extra note
   // Recovery evidence from a LIVE Codex read only. Rollout quota has no account identity or freshness
   // guarantee and must never wake a failed thread. accountKey is a hash, not a credential/account id.

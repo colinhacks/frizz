@@ -1207,3 +1207,52 @@ test("claude quota: a reading another process wrote with the old weekly label re
     else process.env.CLAUDE_CONFIG_DIR = saved
   }
 }))
+
+test("claude quota: a reading names its account, and after a switch the old account's reading is never served", () => withCache(async (cacheDir) => {
+  let account = "a@example.com"
+  let status = 200
+  let body: unknown = endpointBody
+  let fetches = 0
+  const fetchImpl = (async () => { fetches++; return new Response(status === 200 ? JSON.stringify(body) : "", { status }) }) as unknown as typeof fetch
+  const deps = (at: number) => ({ cacheDir, readToken: signedIn, readAccount: () => account, fetchImpl, now: () => at })
+
+  const first = await readClaudeQuota("claude-test", deps(0))
+  assert.equal(first.account, "a@example.com")
+  assert.equal(first.readAt, 0)
+  await readClaudeQuota("claude-test", deps(30_000))
+  assert.equal(fetches, 1, "inside its TTL, the same account's reading is served")
+
+  // The old account's token is refused: its deadline is that token's, not the next account's.
+  status = 429
+  await readClaudeQuota("claude-test", deps(40_000), { force: true })
+  assert.equal(fetches, 2)
+
+  account = "b@example.com"
+  status = 200
+  body = fiveHour(5)
+  const switched = await readClaudeQuota("claude-test", deps(50_000))
+  assert.equal(fetches, 3, "another account's reading is read again at once, rate-limited or not")
+  assert.equal(switched.account, "b@example.com")
+  assert.deepEqual(switched.windows.map((w) => [w.key, w.usedPercent]), [["5h", 5]])
+
+  // A sign-in that changes during the read names no account.
+  let reads = 0
+  const flipping = { ...deps(60_000), readAccount: () => `user${reads++}@example.com` }
+  const unnamed = await readClaudeQuota("claude-test", flipping, { force: true })
+  assert.equal(unnamed.account, undefined)
+}))
+
+test("codex quota: a live reading names its account, and a new sign-in is read at once rather than served the old one's", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts) => {
+  const signInAs = (accountId: string, email: string) => writeFile(join(home, "auth.json"), JSON.stringify({
+    tokens: { access_token: "tok", account_id: accountId, id_token: `x.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.y` },
+  }))
+  await signInAs("acct-1", "one@example.com")
+  const first = await readCodexQuota(home, bin, { now: () => 0 })
+  assert.equal(first.account, "one@example.com")
+  assert.equal(typeof first.readAt, "number")
+  assert.equal(await starts(), 1)
+  await signInAs("acct-2", "two@example.com")
+  const second = await readCodexQuota(home, bin, { now: () => 10 * SEC })
+  assert.equal(await starts(), 2, "inside the minute, but under another sign-in")
+  assert.equal(second.account, "two@example.com")
+}))
