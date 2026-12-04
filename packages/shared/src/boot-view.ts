@@ -342,8 +342,10 @@ export function bootNow(view: BootView, ready = false, detail?: string | null): 
   const behind = runtimes.filter((step) => step.note === BOOT_RUNTIME_BACKGROUND_NOTE)
   const names = (steps: BootViewStep[]) => steps.map((step) => step.label).join(" and ")
   let line = live.meta ?? (detail?.trim() || undefined)
-  if (!line && live.key === "threads" && runtimes.length > 0) line = behind.length > 0 ? `${names(behind)} ${BOOT_RUNTIME_BACKGROUND_NOTE}` : `${names(runtimes)} ready`
   const last = done.at(-1)
+  // The runtimes are summed up by name, never written out as the step before: under "Downloading Codex",
+  // "Claude Code 2.1.325 · on this Mac" read as Codex's own version and place.
+  if (!line && runtimes.length > 0 && (live.key === "threads" || (last !== undefined && last.key in BOOT_RUNTIME_NAMES))) line = behind.length > 0 ? `${names(behind)} ${BOOT_RUNTIME_BACKGROUND_NOTE}` : `${names(runtimes)} ready`
   if (!line && last) line = [`${last.label}${last.version ? ` ${last.version}` : ""}`, last.note].filter(Boolean).join(" · ")
   return {
     state: live.state,

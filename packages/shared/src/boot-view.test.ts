@@ -58,6 +58,9 @@ test("the running step's slot names the step, its reading, and what is worth a s
   assert.deepEqual(bootNow(view("restart", [stopped, claude, downloading])), { state: "live", label: "Downloading Codex", version: "0.169.0", note: "60%", line: "212 of 348 MB" })
   assert.deepEqual(bootNow(view("restart", [stopped, claude, codex, { key: "threads", label: BOOT_STEP_LABELS.threads.live, state: "live" }])), { state: "live", label: BOOT_STEP_LABELS.threads.live, line: "Claude Code and Codex ready" })
   assert.deepEqual(bootNow(view("restart", [stopped, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }])), { state: "live", label: BOOT_STEP_LABELS.start.live, line: "Stopped 0.4.2 · 900ms" })
+  // Codex connecting, nothing to read yet: Claude Code's version and place are not Codex's.
+  const connecting: BootViewStep = { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "live", note: "connecting" }
+  assert.equal(bootNow(view("update", [stopped, claude, connecting])).line, "Claude Code ready")
   assert.equal(bootNow(view("restart", [{ key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" }]), false, "Waiting for the old server").line, "Waiting for the old server")
   assert.deepEqual(bootNow(view("restart", [stopped]), true), { state: "done", label: BOOT_READY_LABEL })
 })
