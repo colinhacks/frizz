@@ -164,7 +164,10 @@ test("the GitHub picker carries the repo link in its header, one settings gear b
   assert.doesNotMatch(pickerSource, /PromptControlGroup/)
   assert.match(promptPopoverSource, /<PopoverContent\s+side="top"\s+align="end"\s+alignOffset=\{20\}/)
   assert.match(promptPopoverSource, /<PopoverAnchor virtualRef=\{anchor/)
-  assert.match(pickerSource, /<div ref=\{footerRef\} className="-mx-5 mt-3 flex items-center gap-3 border-t border-border\/60 px-5 pt-3">/)
+  // The footer's ref is a callback that also publishes the row for a toast to clear (trackLayerEdge), and it
+  // still fills `footerRef`, the popover's anchor.
+  assert.match(pickerSource, /<div ref=\{footerRefs\} className="-mx-5 mt-3 flex items-center gap-3 border-t border-border\/60 px-5 pt-3">/)
+  assert.match(pickerSource, /const footerRefs = useCallback\(\(el: HTMLDivElement \| null\) => \{\s*footerRef\.current = el/)
   // The slug is no longer an em-dashed suffix of the title (the dash must be gone from the MARKUP;
   // the comments above it are prose and may carry one).
   assert.doesNotMatch(header.slice(header.indexOf("<h2")), /—/)
