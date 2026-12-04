@@ -228,3 +228,29 @@ test("a palette query typed over stops reading its pages", async () => {
   for (let i = 0; i < 10; i++) await settle()
   assert.equal(reads, 1, "the read already on its way, and no more")
 })
+
+// Pullfrog on #224: a resync while a lookup was on its way made the surface ask again, and the ask got
+// the OLD read's promise back, whose answer is discarded on landing, so the surface sat on its loader.
+test("a lookup asked again after a new board read, while the old read is still on its way, makes a read of its own", async () => {
+  resetProjectState()
+  const old = NEWEST_FIRST[20]!
+  const pending: (() => void)[] = []
+  setDoneSource("", {
+    boardDone: async () => ({ threads: [] }),
+    boardThreads: () => new Promise((resolve) => pending.push(() => resolve({ threads: [old] }))),
+    hold: (threads) => void holdThreads(threads),
+    key: (slug) => slug,
+  })
+  setBoard(serverBoard(10))
+  const first = requestThread(old.id)
+  setBoard(serverBoard(10)) // the resync, with the first read still out
+  const second = requestThread(old.id)
+  assert.notEqual(second, first, "not the outdated read")
+  assert.equal(pending.length, 2, "a read of the new board's own")
+  pending[1]!() // the new read lands first, then the old one
+  await second
+  pending[0]!()
+  await first
+  assert.ok(store.board!.threads.some((t) => t.id === old.id), "found")
+  assert.equal(doneHistory.lookups[old.id], undefined, "settled, not pending")
+})

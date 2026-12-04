@@ -62,8 +62,9 @@ export const doneHistory = proxy({
 })
 
 const sources = new Map<string, DoneSource>()
-// The lookups on their way, so a second asker waits on the same read.
-const inFlight = new Map<string, Promise<void>>()
+// The lookups on their way, so a second asker waits on the same read — only one made of the board read
+// the scope holds now: a read of an older one is discarded when it lands (Pullfrog on #224).
+const inFlight = new Map<string, { generation: number; read: Promise<void> }>()
 // Ids a delta removed since the scope's board was read: a page or a lookup read before the removal must
 // not put the thread back.
 const removedSince = new Map<string, Set<string>>()
@@ -299,8 +300,6 @@ export function useThreadLookup(id: string | null | undefined, held: boolean): "
 /** Ask the server for a thread the board does not hold. Once per id until its board is read again, or
  *  until a read that failed is asked again. Resolves when the answer has landed, whatever it was. */
 export function requestThread(id: string): Promise<void> {
-  const asked = inFlight.get(id)
-  if (asked) return asked
   const now = doneHistory.lookups[id]
   if (now === "missing") return Promise.resolve()
   const scope = scopeOf(id)
@@ -308,6 +307,8 @@ export function requestThread(id: string): Promise<void> {
   const source = sources.get(scope)
   if (!s?.windowed || !source) return Promise.resolve()
   const gen = s.generation
+  const asked = inFlight.get(id)
+  if (asked?.generation === gen) return asked.read
   doneHistory.lookups[id] = "pending"
   const read = source.boardThreads({ slugs: [scope === "" ? id : (splitThreadKey(id)?.slug ?? id)] }).then(
     ({ threads }) => {
@@ -321,7 +322,10 @@ export function requestThread(id: string): Promise<void> {
       // surface that opens it (useThreadLookup), never cached as the server's word.
       if (doneHistory.scopes[scope]?.generation === gen) doneHistory.lookups[id] = "failed"
     },
-  ).finally(() => inFlight.delete(id))
-  inFlight.set(id, read)
+  ).finally(() => {
+    // Only its own entry: a read of a newer board may have taken the slot meanwhile.
+    if (inFlight.get(id)?.read === read) inFlight.delete(id)
+  })
+  inFlight.set(id, { generation: gen, read })
   return read
 }
