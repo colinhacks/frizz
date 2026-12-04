@@ -4,7 +4,7 @@ import type { BoardDonePage, BoardSnapshot, ThreadView } from "@frizz/shared"
 import { compareDone, doneCursorOf } from "@frizz/shared"
 import { applyDelta, holdThreads, resetProjectState, setBoard, store } from "../store.ts"
 import { orderDone } from "../groups.ts"
-import { doneHistory, doneRowsShown, loadMoreDone, requestThread, setDoneSource, threadLookupState } from "./doneHistory.ts"
+import { doneHistory, doneRowsShown, loadMoreDone, requestThread, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
 
 // A PAGE'S BOARD HOLDS ONLY THE NEWEST DONE THREADS (server board-window.ts), and lib/doneHistory.ts reads
 // the rest as they are needed. These pin the client's half of that contract: the Done list never draws a
@@ -190,4 +190,41 @@ test("a new board read drops a lookup in flight, and the same id is asked of the
   await requestThread(old.id)
   assert.equal(calls.length, 2)
   assert.ok(store.board!.threads.some((t) => t.id === old.id))
+})
+
+test("a palette search reads every match the window left out, page by page from its edge", async () => {
+  resetProjectState()
+  const asked: { before?: string; query?: string }[] = []
+  setDoneSource("", {
+    // Every thread matches the query: the window holds the newest 10, and the search must reach the other 20.
+    boardDone: async ({ before, query, limit }) => {
+      asked.push({ before: before?.id, query })
+      return page(before, Math.min(limit, 7))
+    },
+    boardThreads: async () => ({ threads: [] }),
+    hold: (threads) => void holdThreads(threads),
+    key: (slug) => slug,
+  })
+  setBoard(serverBoard(10))
+  searchDone("t")
+  for (let i = 0; i < 10; i++) await settle()
+  assert.equal(store.board!.threads.length, ALL.length, "every match is on the board")
+  assert.equal(asked[0]!.before, NEWEST_FIRST[9]!.id, "the first read starts at the window's edge")
+  assert.ok(asked.every((a) => a.query === "t"))
+})
+
+test("a palette query typed over stops reading its pages", async () => {
+  resetProjectState()
+  let reads = 0
+  setDoneSource("", {
+    boardDone: async ({ before }) => (reads++, page(before, 3)),
+    boardThreads: async () => ({ threads: [] }),
+    hold: (threads) => void holdThreads(threads),
+    key: (slug) => slug,
+  })
+  setBoard(serverBoard(10))
+  const cancel = searchDone("t")
+  cancel()
+  for (let i = 0; i < 10; i++) await settle()
+  assert.equal(reads, 1, "the read already on its way, and no more")
 })

@@ -68,36 +68,44 @@ export function windowBoard(board: BoardSnapshot, n: number = DONE_WINDOW): Boar
   }
 }
 
+// The first position in `order` strictly after `before`. Binary search: the order is sorted by
+// compareDone, and a cursor need not name a thread that is still there (it may have been reopened or
+// deleted since the page read it).
+function firstAfter(order: readonly ThreadView[], before: DoneCursor): number {
+  let lo = 0
+  let hi = order.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (compareDone(doneCursorOf(order[mid]!), before) <= 0) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
 /** A page of the windowable threads strictly after `before` in the Done band's order (from the newest
  *  when absent), at most `limit` of them; `next` is where the following page starts. */
 export function doneAfter(board: BoardSnapshot, before: DoneCursor | undefined, limit: number): BoardDonePage {
   const order = doneOrder(board.threads)
-  let from = 0
-  if (before) {
-    // Binary search: the order is sorted by compareDone, and a cursor need not name a thread that is
-    // still there (it may have been reopened or deleted since the page read it).
-    let lo = 0
-    let hi = order.length
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1
-      if (compareDone(doneCursorOf(order[mid]!), before) <= 0) lo = mid + 1
-      else hi = mid
-    }
-    from = lo
-  }
+  const from = before ? firstAfter(order, before) : 0
   const threads = order.slice(from, from + limit)
   const more = from + limit < order.length
   return more && threads.length > 0 ? { threads, next: doneCursorOf(threads.at(-1)!) } : { threads }
 }
 
 /** The windowable threads whose title or slug contains `query` (case-insensitive, as the command
- *  palette matches), newest first, at most `limit`. */
-export function doneMatching(board: BoardSnapshot, query: string, limit: number): BoardDonePage {
+ *  palette matches), newest first, at most `limit`, strictly after `before` when given; `next` is where
+ *  the following page of matches starts. The palette searches from its board's window edge: the matches
+ *  newer than that are on the board already, and searching from the newest returned only those whenever
+ *  a query had `limit` of them in the window (Pullfrog on #224). */
+export function doneMatching(board: BoardSnapshot, query: string, limit: number, before?: DoneCursor): BoardDonePage {
   const q = query.toLowerCase()
+  const order = doneOrder(board.threads)
   const threads: ThreadView[] = []
-  for (const t of doneOrder(board.threads)) {
-    if (`${displayTitle(t)} ${t.id}`.toLowerCase().includes(q)) threads.push(t)
-    if (threads.length >= limit) break
+  for (let i = before ? firstAfter(order, before) : 0; i < order.length; i++) {
+    const t = order[i]!
+    if (!`${displayTitle(t)} ${t.id}`.toLowerCase().includes(q)) continue
+    if (threads.length === limit) return { threads, next: doneCursorOf(threads.at(-1)!) }
+    threads.push(t)
   }
   return { threads }
 }

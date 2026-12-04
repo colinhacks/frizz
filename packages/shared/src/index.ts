@@ -5743,9 +5743,9 @@ export const BoardState = z.object({
 })
 export type BoardState = z.infer<typeof BoardState>
 
-/** `boardDone`: the Done threads a page's board left out (BoardSnapshot.olderDone), newest first. With
- *  `before`, those strictly after it in the Done band's order; with `query`, those whose title or slug
- *  holds it (the command palette's search), wherever they fall. */
+/** `boardDone`: the Done threads a page's board left out (BoardSnapshot.olderDone), newest first: those
+ *  strictly after `before` in the Done band's order, and with `query` only those whose title or slug holds
+ *  it (the command palette's search, paged from the board's window edge like the Done list). */
 export const BoardDoneInput = z.object({
   before: DoneCursor.optional(),
   limit: z.number().int().min(1).max(500),
@@ -5754,7 +5754,7 @@ export const BoardDoneInput = z.object({
 export type BoardDoneInput = z.infer<typeof BoardDoneInput>
 export const BoardDonePage = z.object({
   threads: z.array(ThreadView),
-  /** Where the next page starts; absent when this page reached the end. Never set for a `query`. */
+  /** Where the next page starts (for a `query`, the next page of its matches); absent at the end. */
   next: DoneCursor.optional(),
 })
 export type BoardDonePage = z.infer<typeof BoardDonePage>

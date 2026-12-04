@@ -64,12 +64,17 @@ export function CommandPalette() {
   const threads = useMemo(() => (snap.showPalette ? sortThreads(boardThreads) : []), [snap.showPalette, boardThreads])
 
   // THE BOARD HOLDS ONLY THE NEWEST DONE THREADS (lib/doneHistory.ts), so a search also asks the server
-  // for the older ones it matches. They land on the board, where the filter below finds them like any
-  // other row. A pause in typing first, so a word is one read and not one per letter.
+  // for the older ones it matches, a page at a time from the window's edge. They land on the board, where
+  // the filter below finds them like any other row. A pause in typing first, so a word is one read and not
+  // one per letter, and a query typed over stops reading.
   useEffect(() => {
     if (!snap.showPalette || !search.trim()) return
-    const timer = setTimeout(() => searchDone(search), PALETTE_SEARCH_PAUSE_MS)
-    return () => clearTimeout(timer)
+    let cancel = () => {}
+    const timer = setTimeout(() => (cancel = searchDone(search)), PALETTE_SEARCH_PAUSE_MS)
+    return () => {
+      clearTimeout(timer)
+      cancel()
+    }
   }, [snap.showPalette, search])
 
   if (!snap.showPalette) return null

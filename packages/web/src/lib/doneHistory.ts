@@ -221,21 +221,42 @@ export function loadMoreDone(): void {
   )
 }
 
-/** The command palette's search, past the board's window: the Done threads the server finds for `query`
- *  land on the board, where the palette's own filter then finds them. */
-export function searchDone(query: string, limit = 50): void {
-  const q = query.trim()
-  if (!q) return
+/** How many older matches one palette query reads at most, a page at a time. Past it the query is too
+ *  broad to scan by eye, and a longer one narrows it. */
+export const SEARCH_MATCH_CAP = 500
+const SEARCH_PAGE = 100
+
+/**
+ * The command palette's search, past the board's window: the Done threads the server finds for `query`
+ * land on the board, where the palette's own filter then finds them. Read from each board's window edge,
+ * since every match newer than that is on the board already, and page by page from there until the
+ * matches run out or SEARCH_MATCH_CAP is read (Pullfrog on #224: searched from the newest, a query with
+ * 50 matches in the window read back only those). Returns a cancel, for a query typed over.
+ */
+export function searchDone(query: string): () => void {
+  const q = query.trim().slice(0, 200)
+  let cancelled = false
+  if (!q) return () => {}
   for (const [scope, s] of Object.entries(doneHistory.scopes)) {
     const source = sources.get(scope)
-    if (!s.windowed || !source) continue
+    if (!s.before || !source) continue
     const gen = s.generation
-    source.boardDone({ query: q.slice(0, 200), limit }).then(
-      (page) => {
-        if (doneHistory.scopes[scope]?.generation === gen) hold(scope, page.threads)
-      },
-      () => {},
-    )
+    let read = 0
+    const next = (before: DoneCursor): void => {
+      source.boardDone({ query: q, before, limit: SEARCH_PAGE }).then(
+        (page) => {
+          if (cancelled || doneHistory.scopes[scope]?.generation !== gen) return
+          hold(scope, page.threads)
+          read += page.threads.length
+          if (page.next && read < SEARCH_MATCH_CAP) next(page.next)
+        },
+        () => {},
+      )
+    }
+    next(s.before)
+  }
+  return () => {
+    cancelled = true
   }
 }
 

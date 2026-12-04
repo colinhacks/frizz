@@ -3103,7 +3103,7 @@ export function createRouter(ctx: AppContext) {
       output: BoardDonePage,
       handler: async ({ input }) => {
         const board = await ctx.board.snapshot()
-        return input.query !== undefined ? doneMatching(board, input.query, input.limit) : doneAfter(board, input.before, input.limit)
+        return input.query !== undefined ? doneMatching(board, input.query, input.limit, input.before) : doneAfter(board, input.before, input.limit)
       },
     }),
 

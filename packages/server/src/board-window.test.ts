@@ -125,6 +125,26 @@ test("a search finds Done threads by title or slug, newest first", () => {
   assert.deepEqual(ids(doneMatching(b, "sign-in", 10).threads), ["fix-auth"])
 })
 
+// Pullfrog on #224, its own case: 101 Done threads match, the newest 50 are the window. Searched from the
+// newest, the palette got back only those 50, which it already had, and the other 51 never appeared.
+test("a search pages its matches from the window's edge, so every older match is reachable", () => {
+  const threads = Array.from({ length: 101 }, (_, i) => done(`deploy-${String(i).padStart(3, "0")}`, i % 60, { title: "Deployment check", archivedAt: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString() }))
+  const b = board([...threads, done("other", 59, { title: "Something else", archivedAt: new Date(Date.UTC(2026, 11, 1, 0, 50)).toISOString() })])
+  const w = windowBoard(b, 50)
+  const held = new Set(ids(w.threads))
+  const found: string[] = []
+  let before = w.olderDone?.before
+  for (let guard = 0; guard < 10; guard++) {
+    const page = doneMatching(b, "deployment", 20, before)
+    found.push(...ids(page.threads))
+    if (!page.next) break
+    before = page.next
+  }
+  assert.equal(found.length + [...held].filter((id) => id.startsWith("deploy-")).length, 101, "the window and the search pages are every match")
+  assert.ok(found.every((id) => !held.has(id)), "the search reads only what the window left out")
+  assert.equal(new Set(found).size, found.length, "each once")
+})
+
 test("a lookup by slug brings the thread and its parents, and skips a slug the board has not", () => {
   const b = board([done("grand", 1), done("parent", 2, { parentSlug: "grand" }), done("child", 3, { parentSlug: "parent" }), done("x", 4)])
   assert.deepEqual(ids(threadsBySlug(b, ["child", "nope"])), ["child", "parent", "grand"])
