@@ -182,6 +182,21 @@ export interface DoneList {
   failed: boolean
 }
 
+/**
+ * Whether a Done list has rows still to read: a window stopped short of its board's oldest thread, and
+ * the list draws fewer rows than the servers count. The pages past a window can hold nothing but
+ * finished children, which no Done list draws (they sit under their parent), so a list that already
+ * draws every counted row stops there rather than reading every child behind it (Pullfrog on #224,
+ * a58ef3a: one newest parent over 450 older children read 251 of them in three pages, for no row).
+ * A server that sends no count is read to its end, as before.
+ */
+export function doneListMore(scopes: Scopes, drawn: number): boolean {
+  const all = Object.values(scopes)
+  if (!all.some((s) => s.before !== null)) return false
+  if (all.some((s) => s.doneCount === undefined)) return true
+  return drawn < all.reduce((sum, s) => sum + (s.doneCount ?? 0), 0)
+}
+
 /** The Done band as a list can draw it (see the header). `rows` is the band in its order. */
 export function useDoneList(rows: readonly ThreadView[]): DoneList {
   const { scopes } = useSnapshot(doneHistory)
@@ -190,7 +205,7 @@ export function useDoneList(rows: readonly ThreadView[]): DoneList {
   const all = Object.values(scopes)
   return {
     rows: shown,
-    more: all.some((s) => s.before !== null),
+    more: doneListMore(scopes, shown.length),
     loading: all.some((s) => s.loading),
     failed: all.some((s) => s.failed && s.before !== null),
   }

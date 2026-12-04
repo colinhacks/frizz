@@ -4,7 +4,7 @@ import type { BoardDonePage, BoardSnapshot, ThreadView } from "@frizz/shared"
 import { compareDone, doneCursorOf } from "@frizz/shared"
 import { applyDelta, holdThreads, resetProjectState, setBoard, store } from "../store.ts"
 import { orderDone } from "../groups.ts"
-import { doneHistory, doneRowsShown, loadMoreDone, requestThread, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
+import { doneHistory, doneListMore, doneRowsShown, loadMoreDone, requestThread, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
 
 // A PAGE'S BOARD HOLDS ONLY THE NEWEST DONE THREADS (server board-window.ts), and lib/doneHistory.ts reads
 // the rest as they are needed. These pin the client's half of that contract: the Done list never draws a
@@ -382,4 +382,19 @@ test("a lookup asked again after a new board read, while the old read is still o
   await first
   assert.ok(store.board!.threads.some((t) => t.id === old.id), "found")
   assert.equal(doneHistory.lookups[old.id], undefined, "settled, not pending")
+})
+
+// The pages past a window can be nothing but finished children, which no Done list draws. A list that
+// draws every row the servers count has nothing left to read, however much history is behind it
+// (Pullfrog on #224, a58ef3a: one newest parent over 450 older children read 251 of them for no row).
+test("a Done list that draws every counted row reads no further", () => {
+  resetProjectState()
+  source({ calls: 0 })
+  setBoard({ ...serverBoard(10), doneCount: 10 }) // the 20 older threads are children: none of them is counted
+  const scopes = doneHistory.scopes
+  assert.ok(scopes[""]!.before, "the window stopped short of the board's oldest thread")
+  assert.equal(doneListMore(scopes, 10), false, "all ten counted rows drawn")
+  assert.equal(doneListMore(scopes, 9), true, "a counted row still unread")
+  assert.equal(doneListMore({ "": { ...scopes[""]!, doneCount: undefined } }, 10), true, "no count: read to the end")
+  assert.equal(doneListMore({ "": { ...scopes[""]!, before: null } }, 0), false, "nothing past the window")
 })
