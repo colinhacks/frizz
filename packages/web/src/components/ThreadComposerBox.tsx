@@ -25,7 +25,7 @@ import { PhoneDoneButton, PhoneSnoozeButton, phoneRestVerb } from "./PhoneDoneBu
 import { RecurringPromptControl } from "./RecurringPromptControl.tsx"
 import type { PhoneBarApi } from "./Composer.tsx"
 import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
-import { SendScopeContext } from "../lib/sendScope.tsx"
+import { SendScopeContext, useRecommendedPresent } from "../lib/sendScope.tsx"
 import { useStepsAnswer } from "../lib/stepsAnswer.ts"
 import { sendPlaceholder, setSendMode, useSendMode } from "../lib/sendMode.ts"
 import { QueueDismissContext, RestSnoozeInBarContext } from "../lib/threadContexts.ts"
@@ -345,6 +345,13 @@ function LocalThreadComposerBox({
     }
   }, [composerHandle, replyHandle])
 
+  // ENTER IN THE EMPTY BOX PRESSES THE REST'S RECOMMENDATION (lib/sendScope): the done card's Mark as done
+  // or the awaiting card's Snooze, whichever is drawn. The desktop box only: the phone bar's resting row
+  // draws that verb as its own button, and Return on a phone is a newline.
+  const recommended = scope?.recommended
+  const recommendation = useRecommendedPresent(recommended)
+  const onEmptyEnter = !phoneBar && recommendation && recommended ? () => void recommended.run() : undefined
+
   if (phoneBar) {
     return (
       <div data-thread-composer-box={SURFACE} data-thread-action-bar="" data-phone-thread-bar="">
@@ -402,6 +409,7 @@ function LocalThreadComposerBox({
         draftKey={key}
         onSubmit={() => send()}
         onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
+        onEmptyEnter={onEmptyEnter}
         slashSuggest={slashSuggest}
         placeholder={placeholder}
         // NOT `|| followUp.pending`. The send is already committed locally (draft cleared, bubble

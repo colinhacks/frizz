@@ -212,7 +212,7 @@ export function readLocalTextFile(rawPath: string, roots: readonly LocalFileRoot
   }
 }
 
-export type ServedLocalFile = { path: string; size: number; name: string; pdf: boolean; html: boolean }
+export type ServedLocalFile = { path: string; size: number; name: string; pdf: boolean; html: boolean; etag: string }
 
 /**
  * A local file's BYTES, for the `/local-file` route: behind the same openable roots as the readers,
@@ -228,8 +228,9 @@ export type ServedLocalFile = { path: string; size: number; name: string; pdf: b
 export function resolveServedLocalFile(rawPath: string, roots: readonly LocalFileRoot[]): ServedLocalFile {
   const path = resolveLocalFile(rawPath, roots)
   const requested = rawPath.trim()
+  const stat = statSync(path, { bigint: true })
   return {
-    path, size: statSync(path).size, name: basename(path),
+    path, size: Number(stat.size), name: basename(path), etag: localFileEtag(stat),
     pdf: PDF_FILE_EXT.test(requested) && PDF_FILE_EXT.test(path),
     html: HTML_FILE_EXT.test(requested) && HTML_FILE_EXT.test(path),
   }
@@ -261,6 +262,18 @@ export const HTML_PAGE_CSP = [
   "frame-ancestors 'none'",
 ].join("; ")
 
+/** The largest HTML page `/local-file` compresses (app.ts): read whole into memory to do it, 8 MB of text. */
+export const LOCAL_FILE_COMPRESS_MAX_BYTES = 8 * 1024 * 1024
+
+/**
+ * The served file's validator: its size, its modification time to the nanosecond and its inode, so a worker
+ * that rewrites the page in place, or replaces it by a rename, is a new tag. Weak, because one tag stands for
+ * the bytes whether they go out whole or compressed (app.ts).
+ */
+export function localFileEtag(stat: { size: bigint; mtimeNs: bigint; ino: bigint }): string {
+  return `W/"${stat.size.toString(36)}-${stat.mtimeNs.toString(36)}-${stat.ino.toString(36)}"`
+}
+
 export function localFileHeaders(file: ServedLocalFile): Record<string, string> {
   // RFC 6266 / 5987: the name percent-encoded, plus the characters encodeURIComponent leaves alone.
   const name = encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
@@ -270,7 +283,12 @@ export function localFileHeaders(file: ServedLocalFile): Record<string, string> 
     "content-length": String(file.size),
     "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
     "x-content-type-options": "nosniff",
-    "cache-control": "private, no-store",
+    // Kept, and asked about every time it opens: a worker rewrites the same path, so it must never be served
+    // from cache unchecked, but an unchanged page or PDF is a bodiless 304 instead of the whole file again.
+    // It was `no-store` until 2026-12-04 with no reason written down; `private` already keeps it out of any
+    // shared cache, and /local-image keeps a worker's screenshots in the browser's cache the same way.
+    "cache-control": "private, no-cache",
+    etag: file.etag,
     // A CSP sandbox stops Chrome's PDF viewer from loading at all, so only the page and the download
     // carry one. The board's own reader frames a PDF, and nobody else may.
     ...(file.pdf

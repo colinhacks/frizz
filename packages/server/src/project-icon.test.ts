@@ -203,6 +203,133 @@ test("the reason names the size, the evidence and the place", (t) => {
   assert.match(projectIconCandidates(root)[1]!.reason, /^48×48, the favicon, in public$/u)
 })
 
+test("an SVG favicon is the mark itself and beats a raster cut of it (Frizz)", (t) => {
+  // Measured wrong: Frizz's `packages/web/public/` holds `favicon.svg` beside `icon-512.png`, a raster
+  // of the same mark, and the PNG won 75 to 62 because `favicon` scores as the 16px raster browsers ask
+  // for. Scalable, it is the logo, and it outranks the PNG on format as any SVG of equal standing does.
+  const root = project(t, "frizz", {
+    "packages/web/public/favicon.svg": svg(512),
+    "packages/web/public/favicon-32.png": png(32, 32),
+    "packages/web/public/icon-512.png": png(512, 512),
+    "packages/web/public/apple-touch-icon.png": png(180, 180),
+  })
+  assert.equal(picked(root), join("packages", "web", "public", "favicon.svg"))
+})
+
+test("a folder of ordinary images does not spend the scan's budget (Pullfrog, on #217)", (t) => {
+  // 400 photos in a root `public/assets/images` used to fill the 400-file cap before the scan reached
+  // the monorepo member holding the real favicon, and the picker offered nothing at all.
+  const photos = Object.fromEntries(Array.from({ length: 420 }, (_, i) => [`public/assets/images/photo-${i}.svg`, svg(64)]))
+  const root = project(t, "mono", { ...photos, "apps/site/public/favicon.svg": svg(64) })
+  assert.equal(picked(root), join("apps", "site", "public", "favicon.svg"))
+})
+
+test("a favicon under public/assets/icons is found (Hey API)", (t) => {
+  // Measured wrong: Hey API's site declares `web/public/assets/icons/favicon.svg` as its icon, and the
+  // scan never entered `public/assets/icons`, so the picker offered the 48px `favicon.ico` alone.
+  const root = project(t, "hey-api", {
+    "web/public/favicon.ico": png(48, 48),
+    "web/public/assets/icons/favicon.svg": svg(1024),
+  })
+  assert.equal(picked(root), join("web", "public", "assets", "icons", "favicon.svg"))
+})
+
+/** Mintlify's starter `favicon.svg` (a green leaf), byte for byte as `mintlify/starter` shipped it 2025-02 to 2026-03. */
+const MINTLIFY_STARTER_FAVICON = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M9.06145 23.1079C5.26816 22.3769 -3.39077 20.6274 1.4173 5.06384C9.6344 6.09939 16.9728 14.0644 9.06145 23.1079Z" fill="url(#paint0_linear_17557_2021)"/>
+<path d="M8.91928 23.0939C5.27642 21.2223 0.78371 4.20891 17.0071 0C20.7569 7.19341 19.6212 16.5452 8.91928 23.0939Z" fill="url(#paint1_linear_17557_2021)"/>
+<path d="M8.91388 23.0788C8.73534 19.8817 10.1585 9.08525 23.5699 13.1107C23.1812 20.1229 18.984 26.4182 8.91388 23.0788Z" fill="url(#paint2_linear_17557_2021)"/>
+<defs>
+<linearGradient id="paint0_linear_17557_2021" x1="3.77557" y1="5.91571" x2="5.23185" y2="21.5589" gradientUnits="userSpaceOnUse">
+<stop stop-color="#18E299"/>
+<stop offset="1" stop-color="#15803D"/>
+</linearGradient>
+<linearGradient id="paint1_linear_17557_2021" x1="12.1711" y1="-0.718425" x2="10.1897" y2="22.9832" gradientUnits="userSpaceOnUse">
+<stop stop-color="#16A34A"/>
+<stop offset="1" stop-color="#4ADE80"/>
+</linearGradient>
+<linearGradient id="paint2_linear_17557_2021" x1="23.1327" y1="15.353" x2="9.33841" y2="18.5196" gradientUnits="userSpaceOnUse">
+<stop stop-color="#4ADE80"/>
+<stop offset="1" stop-color="#0D9373"/>
+</linearGradient>
+</defs>
+</svg>
+`
+
+test("a docs starter's leftover favicon is never the project's icon (opencode)", (t) => {
+  // Measured wrong: opencode's `packages/docs/` still holds Mintlify's leaf as `favicon.svg`, and once a
+  // scalable favicon scored as a logo, the leaf took the rail from `packages/identity/mark.svg`.
+  const root = project(t, "opencode", {
+    "packages/identity/mark.svg": svg(512),
+    "packages/docs/favicon.svg": MINTLIFY_STARTER_FAVICON,
+  })
+  assert.equal(gitBlobHash(Buffer.from(MINTLIFY_STARTER_FAVICON)), "b785c738bf178e7072e15ad6770e13ad1032d54b")
+  assert.deepEqual(projectIconCandidates(root).map((candidate) => relative(root, candidate.path)), [join("packages", "identity", "mark.svg")])
+})
+
+test("the icon a site's page declares is the pick, under a name no rule reads as an icon (opencode)", (t) => {
+  // opencode's app links `/favicon-v3.svg`. The name table reads `favicon-v3` as nothing, so the scan
+  // passed over the mark the site itself names and wore the 192px raster beside it.
+  const root = project(t, "opencode", {
+    "packages/app/index.html": `<head>\n  <link rel="icon" type="image/svg+xml" href="/favicon-v3.svg?v=3" />\n</head>`,
+    "packages/app/public/favicon-v3.svg": svg(64),
+    "packages/app/public/icon-192.png": png(192, 192),
+  })
+  assert.equal(picked(root), join("packages", "app", "public", "favicon-v3.svg"))
+})
+
+test("each docs framework's favicon setting is read from where that framework serves it", (t) => {
+  // Every file is named `k`, which vouches for nothing, and most sit in folders the table never lists:
+  // only the declaration can find them. Hey API's Starlight config is the case that started this.
+  const cases: [string, Record<string, string | Buffer>, string][] = [
+    ["starlight", { "web/astro.config.mjs": `starlight({ favicon: '/brand-assets/k.svg' })`, "web/public/brand-assets/k.svg": svg(64) }, "web/public/brand-assets/k.svg"],
+    ["docusaurus", { "website/docusaurus.config.ts": `export default { favicon: "img/brand/k.svg" }`, "website/static/img/brand/k.svg": svg(64) }, "website/static/img/brand/k.svg"],
+    // knex's VitePress serves from `docs/src/`, so its public directory is `docs/src/public/`.
+    ["vitepress", { "docs/.vitepress/config.mts": `head: [['link', { href: '/k.svg', rel: 'icon' }]]`, "docs/src/public/k.svg": svg(64) }, "docs/src/public/k.svg"],
+    ["mintlify", { "docs/docs.json": JSON.stringify({ favicon: { light: "/k-missing.svg", dark: "/k.svg" } }), "docs/k.svg": svg(64) }, "docs/k.svg"],
+    ["sveltekit", { "src/app.html": `<link rel="icon" href="%sveltekit.assets%/k.png" />`, "static/k.png": png(256, 256) }, "static/k.png"],
+    ["create-react-app", { "public/index.html": `<link rel="apple-touch-icon" href="%PUBLIC_URL%/k.png" />`, "public/k.png": png(192, 192) }, "public/k.png"],
+    // A plain site serves from its own directory: Frizz's `site/index.html` links `/favicon.svg` beside it.
+    ["plain", { "site/index.html": `<link rel="shortcut icon" href="/media/k.svg">`, "site/media/k.svg": svg(64) }, "site/media/k.svg"],
+  ]
+  for (const [name, files, expected] of cases) assert.equal(picked(project(t, name, files)), expected, name)
+})
+
+test("a starter's declared framework mark is never vouched for by its declaration (Vite)", (t) => {
+  // Every app `npm create vite` makes links `/vite.svg` from its `index.html` until someone replaces it.
+  const app = project(t, "app", { "index.html": `<link rel="icon" type="image/svg+xml" href="/vite.svg" />`, "public/vite.svg": svg(64) })
+  assert.deepEqual(projectIconCandidates(app), [])
+  // Vite's own repo is still vouched for, by its name.
+  const vite = project(t, "vite", { "index.html": `<link rel="icon" href="/vite.svg" />`, "public/vite.svg": svg(64) })
+  assert.equal(picked(vite), join("public", "vite.svg"))
+})
+
+test("a declaration never leads out of the project, to a URL or to inline data", (t) => {
+  const root = project(t, "site", {
+    "../outside.svg": svg(64),
+    "index.html": [
+      `<link rel="icon" href="../outside.svg">`,
+      `<link rel="icon" href="https://cdn.example.com/k.svg">`,
+      `<link rel="icon" href="//cdn.example.com/k.svg">`,
+      `<link rel="icon" href="data:image/svg+xml,%3Csvg%3E">`,
+      `<link rel="mask-icon" href="/pin.svg">`,
+    ].join("\n"),
+    "public/pin.svg": svg(64),
+  })
+  assert.deepEqual(projectIconCandidates(root), [])
+})
+
+test("a site's declared SVG favicon beats the README's logo in the project root (scythe)", (t) => {
+  // The favicon is the mark drawn for a small square; scythe's root `logo.svg` is the README's, with the
+  // project's name set under the mark.
+  const root = project(t, "scythe", {
+    "logo.svg": svg(512),
+    "website/index.html": `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
+    "website/public/favicon.svg": svg(64),
+  })
+  assert.equal(picked(root), join("website", "public", "favicon.svg"))
+})
+
 test("a malformed manifest and an unreadable image are skipped, not thrown", (t) => {
   const root = project(t, "app", {
     "public/manifest.json": "{ this is not json",
@@ -528,6 +655,8 @@ test("a FIFO where a manifest or Contents.json should be never hangs the scan", 
   const fifos = [join(root, "ios/App/Assets.xcassets/AppIcon.appiconset/Contents.json"), join(root, "pipe")]
   for (const fifo of fifos) execFileSync("mkfifo", [fifo])
   symlinkSync("../pipe", join(root, "public/manifest.json"))
+  // And where a site declares its icon: a page, a docs config.
+  for (const name of ["index.html", "astro.config.mjs", "docs.json"]) symlinkSync("pipe", join(root, name))
 
   const source = `
     const { parentPort, workerData } = require("node:worker_threads")

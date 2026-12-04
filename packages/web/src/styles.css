@@ -1698,12 +1698,14 @@ a[href] {
 .md-inline del {
   text-decoration: line-through;
 }
-/* An answer chip's hit area is a stretched, empty button laid OVER its text (QuestionBlockCard's Chip
+/* An answer option's hit area is a stretched, empty button laid OVER its text (components/OptionHitRow,
+   which the desktop card and the phone's answer sheet both draw their rows on, marked `data-option-row`
    — the text cannot live inside the button, because a link inside a button is invalid HTML and Gecko
    swallows the click). Positioning the three live things in the text paints them ABOVE that button, so
    a click on a link, a local-file action or a resolved path follows the reference, and a click on any
-   other pixel of the row picks the option. */
-[data-question-option] :is(a, .local-file-action, .local-file-code) {
+   other pixel of the row picks the option. Every rule here about what sits above that button keys on
+   `[data-option-row]`, never on one surface's attribute, so no surface can be left out of one. */
+[data-option-row] :is(a, .local-file-action, .local-file-code) {
   position: relative;
   z-index: 1;
 }
@@ -1711,7 +1713,7 @@ a[href] {
    a picture or a gallery tile opens the lightbox, and the option is picked by the rest of the row (the
    chip's div-level onClick skips the picture, as it skips a link). A gallery's mat, between its tiles,
    still picks the option — that click reaches the chip's handler with no button or picture under it. */
-[data-question-option] :is(img[data-local-path], .md-lightbox) {
+[data-option-row] :is(img[data-local-path], .md-lightbox) {
   position: relative;
   z-index: 1;
 }
@@ -1725,7 +1727,7 @@ a[href] {
    recommended badge — because `cursor` inherits, where a rule on the button alone cannot. A PAST
    question's rows are inert (the stretched button is `disabled`), and they must keep the plain arrow
    the base `button:not(:disabled)` rule already gives them, so the row is selected by the same test. */
-[data-question-option]:not(:has(> button:disabled)) {
+[data-option-row]:not(:has(> button:disabled)) {
   cursor: pointer;
 }
 /* An option's markdown BODY can carry a code block (a diff, the message that would be posted), and
@@ -1733,14 +1735,14 @@ a[href] {
    button, or wheel/drag scrolling targets the button and the overflow is unreachable. Unlike a link,
    a click here must still pick the option: the chip's div-level onClick routes it (QuestionBlockCard's
    Chip), skipping only links and real text selections. */
-[data-question-option] .md-body pre {
+[data-option-row] .md-body pre {
   position: relative;
   z-index: 1;
 }
 /* …and the block's copy button rides one layer above THAT. It overlays the `pre`'s corner as a sibling
    in `.md-code`, which makes no stacking context, so at its base `z-index: auto` the raised `pre` painted
    over it: the glyph still showed on hover, but the click landed on the code and picked the option. */
-[data-question-option] .md-body .md-code-copy {
+[data-option-row] .md-body .md-code-copy {
   z-index: 2;
 }
 /* Block chrome INSIDE an answer chip sits on a bg that changes with the chip's state — the card's own
@@ -2084,12 +2086,12 @@ html[data-code-wrap="off"] {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
-/* Inside an answer chip the summary is raised above the chip's stretched button, as a link is, so a
-   click on it opens the section; the chip's own click handler stands down for it
-   (QuestionBlockCard's Chip). Everything else in the section still picks the option. Today the body's
-   `opacity-90` happens to lift all of it above the button anyway; this rule is what the summary's
-   click rests on if that ever goes (lib/mdBlocks.e2e.test.ts hit-tests it on a body with no opacity). */
-[data-question-option] .md-body details > summary {
+/* Inside an answer option the summary is raised above the row's stretched button, as a link is, so a
+   click on it opens the section; the row's own click handler stands down for it (OptionHitRow).
+   Everything else in the section still picks the option. The phone sheet's body has no opacity to lift
+   it, so there this rule is the whole reason a summary opens (lib/mdBlocks.e2e.test.ts hit-tests it on a
+   body with no opacity). */
+[data-option-row] .md-body details > summary {
   position: relative;
   z-index: 1;
 }

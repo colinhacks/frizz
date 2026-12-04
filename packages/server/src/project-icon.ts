@@ -83,8 +83,12 @@ const ASSET_DIRECTORIES = [
   "public/images", "public/img", "public/icons", "public/assets", "public/static",
   "static/img", "static/images", "static/icons",
   "assets/images", "assets/img", "assets/icons",
+  // `public/assets/` is what Astro and Vite sites put their assets under, and Hey API's favicon is
+  // `web/public/assets/icons/favicon.svg`: the site's `<link rel="icon">` and its build both point there,
+  // and the scan offered only the 48px `favicon.ico` until 2026-12-04.
+  "public/assets/images", "public/assets/img", "public/assets/icons",
   "resources/icons", "src/app", "src/assets",
-  ...["", "public/", "static/", "assets/"].flatMap((parent) => BRAND_KIT_DIRECTORIES.map((kit) => parent + kit)),
+  ...["", "public/", "static/", "assets/", "public/assets/"].flatMap((parent) => BRAND_KIT_DIRECTORIES.map((kit) => parent + kit)),
 ]
 
 /** Places that are not "a host with assets" and so cannot come out of the cross product. */
@@ -140,8 +144,34 @@ interface NativeIcon {
  * the hashes are `ionic-team/capacitor`'s `ios-pods-template`, `ios-spm-template` and
  * `android-template` icons, unchanged since 2018 (read 2026-12-03). Blob hashes rather than content
  * hashes so the next check is one `gh api …/contents/<path>` away, with no download.
+ *
+ * A web starter's favicon is the same trap once a scalable favicon scores as a logo: opencode's
+ * `packages/docs/` still holds Mintlify's leaf as `favicon.svg` beside the `favicon-v3.svg` its
+ * `docs.json` names, and the leaf took the rail from opencode's own mark. The Mintlify hashes are
+ * every `favicon.svg` `mintlify/starter` has shipped (read 2026-12-03).
+ *
+ * A site's DECLARED favicon is vouched for by being declared, and a starter declares its own: Docusaurus
+ * names `img/favicon.ico` in the config it writes, Create React App and SvelteKit link theirs from the
+ * page. Docusaurus's dinosaur `logo.svg` was already the rail's pick for three local sites that never
+ * replaced it (bob, sqlgg, webda.io). These are every blob each template path has held, from
+ * `create-docusaurus`, `cra-template`, `create-svelte`, `sveltejs/cli` and Astro's `basics` example
+ * (read 2026-12-04).
  */
 const STARTER_ICON_BLOBS = new Set([
+  "c01d54bcd39a5f853428f3cd5aa0f383d963c484", // create-docusaurus static/img/favicon.ico
+  "9db6d0d066e3df092350a71e4c4ec5a90190b7c3", // create-docusaurus static/img/logo.svg (the dinosaur)
+  "bcd5dfd67cd0361b78123e95c2dd96031f27f743", // cra-template public/favicon.ico, 2019-12
+  "a11777cc471a4344702741ab1c8a588998b1311a", // cra-template public/favicon.ico, 2020-04
+  "fc44b0a3796c0e0a64c3d858ca038bd4570465d9", // cra-template public/logo192.png
+  "a4e47a6545bc15971f8f63fba70e4013df88a664", // cra-template public/logo512.png
+  "825b9e65af7c104cfb07089bb28659393b4f2097", // create-svelte and sveltejs/cli static/favicon.png
+  "cc5dc66a3a524f4167cc097452cbe3c3883a684c", // sveltejs/cli src/lib/assets/favicon.svg
+  "0f3906297879f1533cd9b05eb7864ead4362506c", // astro examples/basics public/favicon.svg, 2022-08
+  "f157bd1c5e287c70a508a98a13f538491aa4dafc", // astro examples/basics public/favicon.svg, 2023-03
+  "6a3233265c1f787e19c4adaab8554241b5526766", // mintlify/starter favicon.svg, 2023-10
+  "b785c738bf178e7072e15ad6770e13ad1032d54b", // mintlify/starter favicon.svg, 2025-02 (the leaf)
+  "9b64609e5d469fdfb9aa39b4828c7ea3c734d0fb", // mintlify/starter favicon.svg, 2026-03
+  "d50ceedd083237a802fb6501277de1f03e7ad07f", // mintlify/starter favicon.svg, 2026-03
   "adf6ba01dbe256605c5152ac1fd78ae99aaa2a8d", // ios AppIcon-512@2x.png
   "72905b854cb4d39e8717090424302e370239a08e", // mipmap-mdpi ic_launcher.png
   "9502e47a2c575c50c925b987f397bc5244c57b90", // mipmap-mdpi ic_launcher_round.png
@@ -205,6 +235,9 @@ const NATIVE_DECLARED = 12
 /** Web app manifests, whose `icons[]` is a project stating its icons outright. */
 const MANIFEST_NAMES = ["manifest.json", "site.webmanifest", "manifest.webmanifest", "manifest.json5"]
 
+/** What `favicon` is worth as a name, and what a declared icon's name is worth when the table knows it not. */
+const FAVICON_NAME_SCORE = 6
+
 /**
  * Name → how much it looks like an app icon.
  *
@@ -224,8 +257,11 @@ const NAME_SCORES: [RegExp, number, string][] = [
   // level with a bare `logo` handed that site a logo it does not own. Low enough that any unqualified
   // icon in the same directory beats it.
   [/^logo-|^icon-|-logo$|-icon$/u, 6, "a logo file"],
-  [/^favicon$/u, 6, "the favicon"],
+  [/^favicon$/u, FAVICON_NAME_SCORE, "the favicon"],
 ]
+
+/** What a SCALABLE favicon's name is worth: the project logo's, since nothing about it is 16px. */
+const SCALABLE_FAVICON = 18
 
 /**
  * How far a colourless SVG falls.
@@ -609,6 +645,162 @@ function manifestIcons(manifestPath: string): string[] {
 }
 
 /**
+ * What a declared web icon earns on top of its size and format, the same as a manifest's listing.
+ *
+ * Enough to lift a declared icon over the undeclared files around it, and not so much that a site's
+ * 32px favicon beats the 512px icon beside it. A declared SVG favicon a level or two down does now edge
+ * out a root `logo.svg` (84 to 78), and that is the right way round: the favicon is the mark drawn for
+ * a small square, where scythe's and xwatch's root logos are the README's, scythe's with its wordmark.
+ */
+const DECLARED_WEB = 8
+
+/** The largest config or HTML file the declaration reader opens. A page's `<head>` is near the top. */
+const DECLARATION_MAX_BYTES = 256 * 1024
+
+/**
+ * A framework's own mark, by name: what a starter declares until somebody replaces it. Vite's
+ * `index.html` declares `/vite.svg` in every app it creates, and a declaration vouches for a file the
+ * name table never would, so these names are never vouched for by being declared. A project named
+ * after one (Vite's own repo) is still vouched for by its own name.
+ */
+const FRAMEWORK_MARK = /^(vite|vitejs|react|vue|nuxt|svelte|sveltekit|astro|next|nextjs|vercel|docusaurus|vitepress|starlight|mintlify|remix|solid|qwik|angular|tauri|electron)$/u
+
+/** A `<link>`'s rel tokens that name the page's icon. `mask-icon` is Safari's one-colour pin, not one. */
+const ICON_RELS = new Set(["icon", "apple-touch-icon"])
+
+/**
+ * Every `href` a page's `<link rel="icon">` (or `apple-touch-icon`) names, in order. Not a parser: a
+ * `<link>` is a void tag whose attributes are all this needs, and a template's markup inside the
+ * attribute (`%PUBLIC_URL%`, `%sveltekit.assets%`) is stripped by the resolver.
+ */
+function htmlIconHrefs(html: string): string[] {
+  const hrefs: string[] = []
+  for (const [tag] of html.matchAll(/<link\b[^>]*>/giu)) {
+    const rel = /\brel\s*=\s*["']([^"']*)["']/iu.exec(tag)?.[1]
+    const href = /\bhref\s*=\s*["']([^"']*)["']/iu.exec(tag)?.[1]
+    if (rel && href && rel.toLowerCase().split(/\s+/u).some((token) => ICON_RELS.has(token))) hrefs.push(href)
+  }
+  return hrefs
+}
+
+/** Every `favicon: '…'` in a JavaScript config, as Starlight and Docusaurus write it. */
+function configFavicons(source: string): string[] {
+  return [...source.matchAll(/\bfavicon\s*:\s*(["'`])([^"'`\n]+)\1/gu)].map((match) => match[2]!)
+}
+
+/**
+ * VitePress's `head: [['link', { rel: 'icon', href: '/logo.svg' }]]`: each object literal holding an
+ * icon `rel`, whichever order its keys come in.
+ */
+function vitepressIconHrefs(source: string): string[] {
+  const hrefs: string[] = []
+  for (const [object] of source.matchAll(/\{[^{}]*\}/gu)) {
+    const rel = /\brel\s*:\s*(["'`])([^"'`]*)\1/u.exec(object)?.[2]
+    const href = /\bhref\s*:\s*(["'`])([^"'`]*)\1/u.exec(object)?.[2]
+    if (rel && href && rel.toLowerCase().split(/\s+/u).some((token) => ICON_RELS.has(token))) hrefs.push(href)
+  }
+  return hrefs
+}
+
+/** Mintlify's `"favicon"`: a path, or one per colour scheme. */
+function mintlifyFavicons(source: string): string[] {
+  let parsed: { favicon?: unknown }
+  try {
+    parsed = JSON.parse(source) as typeof parsed
+  } catch {
+    return []
+  }
+  const favicon = parsed?.favicon
+  if (typeof favicon === "string") return [favicon]
+  if (favicon && typeof favicon === "object") return Object.values(favicon).filter((value): value is string => typeof value === "string")
+  return []
+}
+
+/**
+ * A declared `href` as a file in the project, or undefined. A root-relative `/favicon.svg` is served
+ * from the site's static directory, which each framework names (`public/` for Vite and Astro, `static/`
+ * for Docusaurus and SvelteKit, the page's own directory for a plain site), so each candidate base is
+ * tried in turn and the first file that exists wins. A relative href is the page's own neighbour.
+ */
+function resolveDeclared(href: string, declaredIn: string, bases: string[]): string | undefined {
+  const cleaned = href
+    .replace(/%PUBLIC_URL%|%sveltekit\.assets%/gu, "")
+    .replace(/[?#].*$/u, "")
+    .trim()
+  if (!cleaned || /^([a-z][a-z0-9+.-]*:|\/\/)/iu.test(cleaned) || cleaned.includes("${") || cleaned.includes("{{")) return undefined
+  if (!MEASURABLE_IMAGE_EXTENSIONS.has(extname(cleaned).toLowerCase())) return undefined
+  const tries = cleaned.startsWith("/")
+    ? bases.map((base) => join(base, cleaned.slice(1)))
+    : [join(declaredIn, cleaned), ...bases.map((base) => join(base, cleaned))]
+  for (const path of tries) {
+    try {
+      if (statSync(path).isFile()) return path
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+/**
+ * The icons a site DECLARES: `<link rel="icon">` in a Vite or plain site's `index.html`, a Create React
+ * App's `public/index.html` or SvelteKit's `src/app.html`, and the favicon setting of Mintlify,
+ * Starlight, Docusaurus and VitePress.
+ *
+ * The folder table finds an icon by where projects USUALLY keep one, and every miss it has had was a
+ * site that keeps it somewhere else: Hey API's under `web/public/assets/icons/`, until a seventh scan
+ * version added the folder. The site already says where its icon is, so reading that ends the misses
+ * the table cannot see coming, and names the table cannot read (opencode's `favicon-v3.svg`).
+ *
+ * The same places as both other scans (the root, each host, each monorepo member), one listing each,
+ * and a file is opened only where its listing shows it: kubb's scan went from 4.7ms to 5.3ms.
+ */
+function declaredWebIcons(root: string): Set<string> {
+  const layout = projectLayout(root)
+  const sites = [root, ...(layout?.hosts ?? []), ...(layout?.members ?? [])]
+  const icons = new Set<string>()
+  const read = (path: string) => readRepoFile(path, DECLARATION_MAX_BYTES)?.toString("utf8")
+  const add = (hrefs: string[], declaredIn: string, bases: string[]) => {
+    for (const href of hrefs) {
+      const path = resolveDeclared(href, declaredIn, bases)
+      if (path) icons.add(path)
+    }
+  }
+  // One listing per site, and a file is opened only where the listing shows it: most monorepo members
+  // declare nothing, and a dozen failed opens each was a measurable share of kubb's scan.
+  const CONFIG = /^(astro|docusaurus)\.config\.(mjs|ts|mts|js|cjs)$/u
+  for (const site of sites) {
+    const { directories, files } = listEntries(site)
+    const publicDir = join(site, "public")
+    const staticDir = join(site, "static")
+    for (const name of files) {
+      const source = name === "index.html" || name === "docs.json" || name === "mint.json" || CONFIG.test(name) ? read(join(site, name)) : undefined
+      if (!source) continue
+      if (name === "index.html") add(htmlIconHrefs(source), site, [publicDir, site])
+      else if (name.startsWith("astro.")) add(configFavicons(source), site, [publicDir])
+      else if (name.startsWith("docusaurus.")) add(configFavicons(source), site, [staticDir])
+      else add(mintlifyFavicons(source), site, [site])
+    }
+    if (directories.includes("public")) {
+      const html = read(join(publicDir, "index.html"))
+      if (html) add(htmlIconHrefs(html), publicDir, [publicDir])
+    }
+    if (directories.includes("src")) {
+      const html = read(join(site, "src", "app.html"))
+      if (html) add(htmlIconHrefs(html), join(site, "src"), [staticDir])
+    }
+    if (directories.includes(".vitepress")) {
+      for (const name of listFiles(join(site, ".vitepress"))) {
+        if (!/^config\.(mjs|ts|mts|js|cjs)$/u.test(name)) continue
+        const source = read(join(site, ".vitepress", name))
+        if (source) add(vitepressIconHrefs(source), site, [publicDir, join(site, "src", "public"), join(site, "docs", "public")])
+      }
+    }
+  }
+  return icons
+}
+
+/**
  * Every icon this project might be represented by, best first.
  *
  * Exported for the test and for the "why did it pick that" affordance; callers who just want the
@@ -644,6 +836,8 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
   // First, so the web scan's cap can never crowd them out: there are a handful per app at most.
   const declaredNative = nativeIcons(root)
   for (const path of declaredNative.keys()) files.push({ path, directory: dirname(path) })
+  const declaredWeb = declaredWebIcons(root)
+  for (const path of declaredWeb) files.push({ path, directory: dirname(path) })
 
   for (const directory of iconDirectories(root)) {
     if (files.length >= MAX_CANDIDATES) break
@@ -659,8 +853,15 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
         continue
       }
       if (!MEASURABLE_IMAGE_EXTENSIONS.has(extension)) continue
-      const stem = name.slice(0, name.length - extension.length)
-      if (normalizeStem(stem).normalized === "favicon") iconHomes.add(directory)
+      const stem = normalizeStem(name.slice(0, name.length - extension.length))
+      if (stem.normalized === "favicon") iconHomes.add(directory)
+      // ONLY A FILE ITS NAME COULD VOUCH FOR SPENDS THE BUDGET. The scoring below drops the rest anyway,
+      // and counting them let 400 photos in a root `public/assets/images` end the scan before it reached
+      // `apps/site/public/favicon.svg` (Pullfrog, on colinhacks/frizz#217). A file only a manifest vouches
+      // for is pushed from the manifest itself.
+      const squareCut = stem.square && BRAND_KIT_DIRECTORIES.includes(basename(directory))
+      if (NEVER_AN_ICON.test(stem.normalized)) continue
+      if (!nameScore(stem.normalized) && !(stem.normalized === projectStem && projectStem.length > 1) && !squareCut) continue
       files.push({ path: join(directory, name), directory })
       if (files.length >= MAX_CANDIDATES) break
     }
@@ -677,19 +878,24 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     const named = nameScore(normalized)
     const isProjectNamed = normalized === projectStem && projectStem.length > 1
     const viaManifest = fromManifest.has(path)
+    // The site's own `<link rel="icon">` or favicon setting names it, unless it is the framework's mark
+    // a starter declares (FRAMEWORK_MARK).
+    const declared = declaredWeb.has(path) && !FRAMEWORK_MARK.test(normalized)
     // In a brand kit the DIRECTORY says the file is a logo, so all its name has left to say is which
     // cut — and `-square` is the cut the tile wants. Both halves are needed: `frog-green-square.png`
     // is unrecognisable by name alone, and outside a kit `-square` is how any image at all gets
     // cropped (`public/team-square.png`).
     const squareCut = square && BRAND_KIT_DIRECTORIES.includes(basename(directory))
     // Something has to vouch for the file: its name, the project's name, a manifest listing it, a
-    // brand kit holding it as the square cut, or a native app declaring it as its icon. Without this,
-    // `public/team-photo.png` is a candidate in every repo that has one.
-    if (!named && !isProjectNamed && !viaManifest && !squareCut && !native) continue
+    // brand kit holding it as the square cut, or a native app or a site declaring it as its icon.
+    // Without this, `public/team-photo.png` is a candidate in every repo that has one.
+    if (!named && !isProjectNamed && !viaManifest && !squareCut && !native && !declared) continue
     // INSIDE THE PROJECT, past any link. A directory listing keeps symlinks beside files and a manifest
     // can name `../`, so `public/logo.png` could lead anywhere on the disk. The icon route refuses to
     // serve such a file, so one picked here drew the monogram, and the picker would have offered it.
     if (!insideProject(path)) continue
+    // A starter icon is never a candidate, wherever it sits (STARTER_ICON_BLOBS).
+    if (isStarterIcon(path)) continue
 
     const dimensions = measure(path)
     if (!dimensions) continue
@@ -701,8 +907,15 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     const home = iconHomes.has(directory)
     const segments = directory === root ? [] : relative(root, directory).split(sep)
     const generated = segments.some((segment) => GENERATED_DIRECTORIES.has(segment))
-    // A declared native icon is an app icon whatever it is called, so its name scores as one.
-    const nameValue = native ? NAME_SCORES[0]![1] : named?.score ?? 0
+    // A declared native icon is an app icon whatever it is called, so its name scores as one. An SVG
+    // favicon scores as the logo it is: `favicon` is low for the 16px raster browsers ask for, and a
+    // scalable one is the mark itself. Frizz's own `favicon.svg` lost to `icon-512.png`, a raster of it.
+    // A declared web icon the name table cannot read (opencode's `favicon-v3.svg`) is the site's favicon,
+    // and scores as one.
+    const faviconLike = named ? normalized === "favicon" : declared
+    const nameValue = native
+      ? NAME_SCORES[0]![1]
+      : faviconLike && dimensions.scalable ? SCALABLE_FAVICON : named?.score ?? (declared ? FAVICON_NAME_SCORE : 0)
     const score =
       sizeScore(dimensions)
       + (FORMAT_SCORES[extension] ?? 0)
@@ -714,6 +927,7 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
       + (!square ? 0 : named || isProjectNamed ? 2 : squareCut ? 20 : 0)
       + (isProjectNamed ? 16 : 0)
       + (viaManifest ? 8 : 0)
+      + (declared ? DECLARED_WEB : 0)
       // The wayfinder payoff: everything sharing a directory with a favicon is lifted, so the big
       // sibling beats the favicon itself while both still beat an icon from some unrelated folder.
       + (home ? 10 : 0)
@@ -735,6 +949,8 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
       : `${Math.round(dimensions.width)}×${Math.round(dimensions.height)}`
     const why = native
       ? native.reason
+      : declared
+      ? "the icon its site declares"
       : isProjectNamed && !named
       ? "named after the project"
       : named?.reason ?? (squareCut ? "the square logo" : "listed in the web manifest")
@@ -758,9 +974,10 @@ export function detectProjectIcon(root: string): ProjectIconCandidate | undefine
 /** How many of the scan's candidates the icon picker offers. */
 export const ICON_CHOICE_LIMIT = 8
 
-/** One of the picker's choices, with the hash of its bytes: the tile's URL carries it as `v`. */
+/** One of the picker's choices, with the hash of its bytes (the tile's URL carries it as `v`) and their count. */
 export interface ProjectIconChoice extends ProjectIconCandidate {
   hash: string
+  bytes: number
 }
 
 /**
@@ -791,17 +1008,18 @@ export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): Pro
   const seen = new Set<string>()
   const choices: ProjectIconChoice[] = []
   for (const candidate of projectIconCandidates(root)) {
-    let hash: string
+    let body: Buffer
     try {
-      hash = iconContentHash(readFileSync(candidate.path))
+      body = readFileSync(candidate.path)
     } catch {
       continue
     }
+    const hash = iconContentHash(body)
     const sized = join(dirname(candidate.path), basename(candidate.path, extname(candidate.path)).toLowerCase().replace(SIZE_SUFFIX, ""))
     if (seen.has(hash) || seen.has(sized)) continue
     seen.add(hash)
     seen.add(sized)
-    choices.push({ ...candidate, hash })
+    choices.push({ ...candidate, hash, bytes: body.length })
     if (choices.length >= limit) break
   }
   offered.set(root, { at: Date.now(), choices })
@@ -818,7 +1036,7 @@ export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): Pro
 export function resolveProjectIconChoiceResponse(
   id: string | undefined,
   choice: string,
-  options: { home?: string } = {},
+  options: { home?: string; size?: number } = {},
 ): ProjectIconResult {
   if (!id) return { status: 400 }
   const home = options.home ?? homedir()
@@ -836,6 +1054,9 @@ export function resolveProjectIconChoiceResponse(
     if (!contentType || !real.startsWith(root + sep) || !statSync(real).isFile()) return { status: 404 }
     const body = readFileSync(real)
     const hash = iconContentHash(body)
+    // A tile's own size, as the square asks for its icon's: a 512px logo drawn in a 36px tile.
+    const rendition = options.size ? projectIconRendition(id, body, hash, options.size, { home, keep: false }) : undefined
+    if (rendition) return { status: 200, contentType: "image/png", body: rendition, hash, etag: `W/"${hash}-${options.size}.v${RENDITION_VERSION}"` }
     return { status: 200, contentType, body, hash, etag: `W/"${hash}"` }
   } catch {
     return { status: 404 }

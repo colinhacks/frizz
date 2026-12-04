@@ -71,6 +71,13 @@ export const ATTACHMENT_PIECE_MAX_BASE64_CHARS = Math.ceil(ATTACHMENT_PIECE_BYTE
 // The most pieces one upload may have: enough for the largest file a single request may carry.
 export const ATTACHMENT_MAX_PIECES = Math.ceil(ATTACHMENT_MAX_BYTES / ATTACHMENT_PIECE_BYTES)
 
+// A file sent as ITSELF: the request body is the file's (or the piece's) bytes, and what the JSON carried beside
+// them rides in the query: `name` for a whole file, `upload` and `part` for a piece. Base64 put a third on top
+// of every file a phone attached, on mobile data (audit 2026-12-04). The JSON form stays accepted, for a page
+// from before this and for a launcher that predates it (the board's supervisor status says which it is).
+// The piece size stays the same in both, so a piece the JSON form fits under the relay's cap fits here too.
+export const ATTACHMENT_BINARY_TYPE = "application/octet-stream"
+
 const ATTACHMENT_EXT_SET: ReadonlySet<string> = new Set(ATTACHMENT_EXTENSIONS)
 // Lowercased extension (no dot) of a filename, or "" when it has none.
 export function attachmentExtension(name: string): string {

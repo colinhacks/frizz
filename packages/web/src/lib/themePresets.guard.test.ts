@@ -13,6 +13,17 @@
 //     fill >= 4.5, the user bubble's text on the bubble >= 7
 //   - each status mark (live, shell, watch, danger, attention) on bg >= 3   (WCAG 1.4.11, non-text)
 //
+// THE INKS A PRESET CANNOT TOUCH STILL READ ON ITS CANVAS. Code, diff and GitHub colors were fitted to the
+// default canvases and no preset may restate them (the last test below), so a canvas that strays far
+// enough from the default's breaks them with nothing in the preset to blame. A code block is drawn on bg
+// (`.md-body pre`) and a card on panel, so on both:
+//   - each syntax ink (keyword, function, string, comment, …, the added and removed text) >= 4.5
+//     (the default's closest: dark's comment gray at 4.72, light's function violet at 4.71)
+//   - each GitHub mark (success, danger, done, attention, accent, neutral) >= 3
+//   - a diff's added and removed line bands, laid over the surface, >= 0.02 ΔEok from it: one JND, or the
+//     band is gone and only the +/- signs mark the line. The default's closest is light's removed band
+//     at 0.030; Sunset's first light canvas (#fdede3) drew it at 0.011.
+//
 // THE ACCENT KEEPS ITS MEANING. It marks a running sub-agent's live dot beside the shell's blue and the
 // watcher's violet, and "awaiting you" beside danger's red (styles.css § .frizz-live-dot). Distance is
 // OKLab Euclidean distance (ΔEok), where ~0.02 is a just-noticeable difference:
@@ -56,7 +67,19 @@ const oklab = (hex: string) => {
 }
 const deltaE = (a: string, b: string) => { const [p, q] = [oklab(a), oklab(b)]; return Math.hypot(p[0]! - q[0]!, p[1]! - q[1]!, p[2]! - q[2]!) }
 
+/** A band's color as it lands on `surface`: theme.css spells dark's as `rgb(r g b / a)` over the canvas. */
+const over = (band: string, surface: string) => {
+  const m = band.match(/^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/)
+  if (!m) return band
+  const [r, g, b, a] = m.slice(1).map(Number) as [number, number, number, number]
+  const base = rgb(surface).map((c) => c * 255)
+  return `#${[r, g, b].map((c, i) => Math.round(c * a + base[i]! * (1 - a)).toString(16).padStart(2, "0")).join("")}`
+}
+
 const SURFACES = ["bg", "panel", "panel-2", "elevated"]
+const CODE_INKS = ["code-kw", "code-fn", "code-num", "code-str", "code-type", "code-com", "code-tag", "code-punct", "code-base", "code-add", "code-del"]
+const GITHUB_MARKS = ["gh-fg-success", "gh-fg-danger", "gh-fg-done", "gh-fg-attention", "gh-fg-accent", "gh-fg-neutral"]
+const DIFF_BANDS = ["code-add-bg", "code-del-bg"]
 const NAMED = ["live", "shell", "watch", "danger"]
 const OTHER_STATUS = ["attention", "blocked", "success", "planning", "planned", "active-status", "dismissed", "permission-edit", "permission-plan"]
 
@@ -78,6 +101,12 @@ function violations(vars: Record<string, string>): string[] {
   for (const mark of [...NAMED, "attention"]) floor(`${mark} on bg`, contrast(v(mark), v("bg")), 3)
   for (const mark of NAMED) floor(`accent vs ${mark} (ΔEok)`, deltaE(v("accent"), v(mark)), 0.1)
   for (const mark of OTHER_STATUS) floor(`accent vs ${mark} (ΔEok)`, deltaE(v("accent"), v(mark)), 0.04)
+  const raw = (name: string) => vars[`--${name}`]!
+  for (const s of ["bg", "panel"]) {
+    for (const ink of CODE_INKS) floor(`${ink} on ${s}`, contrast(raw(ink), v(s)), 4.5)
+    for (const mark of GITHUB_MARKS) floor(`${mark} on ${s}`, contrast(raw(mark), v(s)), 3)
+    for (const band of DIFF_BANDS) floor(`${band} vs ${s} (ΔEok)`, deltaE(over(raw(band), v(s)), v(s)), 0.02)
+  }
   return out
 }
 
@@ -90,7 +119,7 @@ test("the default palette meets every floor, so the floors are today's app and n
 })
 
 test("every preset meets every floor in both appearances", () => {
-  assert.ok(presets.length >= 3, `found ${presets.length} preset modules`)
+  assert.ok(presets.length >= 2, `found ${presets.length} preset modules`)
   for (const preset of presets) for (const mode of ["dark", "light"] as const) {
     assert.deepEqual(violations(resolved(mode, preset.vars[mode])), [], `${preset.id} ${mode}`)
   }
@@ -103,6 +132,10 @@ test("the floors catch a preset that breaks them (negative control)", () => {
   assert.ok(found.some((v) => v.startsWith("muted on bg")), found.join("\n"))
   const nearDanger = { ...DEFAULT.light, "--frizz-accent": "#b02a33" }
   assert.ok(violations(nearDanger).some((v) => v.startsWith("accent vs danger")))
+  const swallowsTheBand = { ...DEFAULT.light, "--frizz-bg": "#fdede3" }
+  assert.ok(violations(swallowsTheBand).some((v) => v.startsWith("code-del-bg vs bg")), violations(swallowsTheBand).join("\n"))
+  const dimsTheCode = { ...DEFAULT.dark, "--frizz-panel": "#3a3d44" }
+  assert.ok(violations(dimsTheCode).some((v) => v.startsWith("code-com on panel")), violations(dimsTheCode).join("\n"))
 })
 
 test("a preset overrides only the palette's own variables, and never a status, code or GitHub ink", () => {

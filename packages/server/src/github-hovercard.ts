@@ -71,23 +71,27 @@ export function isImmutableRef(ref: ParsedRef): boolean {
 }
 
 // ---- the query ----
+//
+// Every avatar is asked for at 64px: the card draws it as an 18px circle (web GithubRefCardBody.tsx), 54
+// device pixels at 3x. Without a size GitHub hands out the full picture, up to 460px and 15-50 KB, on a
+// phone's mobile data for each card opened (audit 2026-12-04).
 
 const ISSUE_FIELDS = `
   ... on Issue {
     __typename number title body state stateReason url createdAt
-    author { login avatarUrl }
+    author { login avatarUrl(size: 64) }
     labels(first: 6) { nodes { name color } }
     comments { totalCount }
   }
   ... on PullRequest {
     __typename number title body state isDraft url createdAt additions deletions changedFiles
-    author { login avatarUrl }
+    author { login avatarUrl(size: 64) }
     labels(first: 6) { nodes { name color } }
     comments { totalCount }
     baseRefName headRefName isCrossRepository headRepositoryOwner { login }
     repository { defaultBranchRef { name } }
     reviewDecision mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt }
-    mergedAt mergedBy { login avatarUrl }
+    mergedAt mergedBy { login avatarUrl(size: 64) }
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) {
       checkRunCountsByState { state count }
       statusContextCountsByState { state count }
@@ -99,7 +103,7 @@ const COMMIT_FIELDS = `
   ... on Commit {
     __typename oid abbreviatedOid url messageHeadline messageBody committedDate
     additions deletions changedFilesIfAvailable
-    author { name avatarUrl user { login avatarUrl } }
+    author { name avatarUrl(size: 64) user { login avatarUrl(size: 64) } }
   }`
 
 export function buildRefQuery(refs: ParsedRef[]): { query: string; variables: Record<string, string | number> } {

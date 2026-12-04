@@ -17,6 +17,7 @@ import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { useLightboxIslands } from "./Lightbox.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
+import { SheetLoader } from "./FrizzLoader.tsx"
 
 // The BUILT-IN MARKDOWN READER: a right side sheet (the same slide/backdrop family as the plan and
 // frizz-document drawers) rendering a `.md` file that lives on disk. Every link to one lands here
@@ -131,7 +132,7 @@ export function MarkdownDrawer({ id, path, title, depth, widthDepth }: { id: num
             {pdf && body.data ? (
               <PdfView path={resolved} revision={body.data.modifiedAt} title={title} />
             ) : body.isLoading ? (
-              <div className="text-[13px] text-muted">Loading…</div>
+              <SheetLoader label="Loading file" />
             ) : body.error ? (
               // The gate's own words — "outside Frizz's trusted roots", "was not found" — say more than
               // a generic failure would, and (on the desktop) the footer still offers the desktop opener.

@@ -13,11 +13,12 @@ import { PageHosts } from "./components/PageHosts.tsx"
 import { applyLocation, isGridAddress, registerNavigate, routerSettled, threadParam } from "./lib/router.ts"
 import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
+import { keepConsoleFeedOn } from "./api/consoleFeed.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
 import { useProjectRailOnPage, useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
-import { useConsoleFeedProjects } from "./lib/consoleProjects.ts"
+import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useIsMobile } from "./lib/mobile.ts"
 import { phoneHome, projectsPageFrom, rememberedPhoneScope } from "./lib/phoneScope.ts"
 import { useProjectsList } from "./lib/projectsQueries.ts"
@@ -224,10 +225,11 @@ function GridRoute() {
     forward: homeView === "console" && !isMobile && search === "",
     phone: isMobile && search === "" && projectsPageFrom(state) === null,
     chose: choseProjects(search),
+    projectsPage: isMobile && projectsPageFrom(state) !== null,
   }))
   if (arrival.forward) return <Navigate to={CONSOLE_PATH} replace />
   if (arrival.phone) return <PhoneHome />
-  return <GridPage chose={arrival.chose} />
+  return <GridPage chose={arrival.chose} keepFeed={arrival.projectsPage} />
 }
 
 /**
@@ -246,14 +248,21 @@ function PhoneHome() {
 /**
  * The grid itself. It shows no project's board, and it does not disturb a PROJECT's feed (above) — but a
  * feed the Console holds is handed back, because the Console's N connections serve nothing here
- * (api/socket.ts `leaveConsole`).
+ * (api/socket.ts `leaveConsole`). The phone's Projects page, opened from a board's ‹ (`keepFeed`), is
+ * the exception: it keeps the Console's too, since its checked row goes Back there (api/consoleFeed.ts
+ * `keepConsoleFeedOn`), and leaving it for a project hands the feed over as any switch does.
  *
  * Reached through PROJECTS_HREF, it records Projects as the kept home — the grid's counterpart of
  * ConsoleRoute's — and takes the marker out of the address, so a reload or a copied URL is plain `/`.
  */
-function GridPage({ chose }: { chose: boolean }) {
+function GridPage({ chose, keepFeed = false }: { chose: boolean; keepFeed?: boolean }) {
   const navigate = useNavigate()
-  useEffect(() => leaveConsole(), [])
+  // Kept, the Console's feed goes on applying what arrives while the page is shown, so Back finds its board
+  // as it was left. A layout effect, so no message lands between the commit and the keep.
+  const [keep] = useState(keepFeed)
+  useLayoutEffect(() => (keep ? keepConsoleFeedOn(location.pathname) : leaveConsole()), [keep])
+  // And while it is kept, it follows the projects: one removed or renamed here drops its connection now.
+  useKeptConsoleFeedProjects(keep)
   // The title a cold load of the grid has (index.html). Reached in place, the tab kept naming the board it
   // came from, which after a delete elsewhere (api/project-address.ts) is a project that no longer exists.
   // App names its board again when it mounts.

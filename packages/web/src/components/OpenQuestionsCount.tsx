@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, CircleHelp } from "lucide-react"
 import type { RegisteredQuestionView } from "@frizz/shared"
 import type { QuestionPlacement } from "../lib/questionShadow.ts"
 import { nextQuestionIndex, orderedOpenQuestions, type OrderedQuestionMessage } from "../lib/openQuestionNav.ts"
+import { answerSteps } from "../lib/answerSheet.ts"
 import { questionIsStaged, RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
 
 // THE OPEN-QUESTIONS JUMP BAR, on the line above the prompt box (QueueOpsSummary), beside pending inline
@@ -86,6 +87,10 @@ export function OpenQuestionsCount(): ReactElement | null {
   const questions = controller?.questions
   const n = questions?.length ?? 0
   if (!controller || !questions || n === 0) return null
+  // THE COUNT IS EVERY QUESTION ON SCREEN, not every registration: a pick that opens a follow-up draws
+  // one more question in the same card, so "1 question" over two visible asks read as a duplicate
+  // (maintainer 2026-12-04). The arrows still step card by card, since a follow-up sits in its root's card.
+  const count = registered ? answerSteps(questions, registered.answersOf).length : n
 
   const step = (dir: 1 | -1) => {
     const unanswered = registered
@@ -95,7 +100,7 @@ export function OpenQuestionsCount(): ReactElement | null {
   }
 
   return (
-    <span data-open-questions={n} className="flex min-w-0 items-baseline text-[11.5px] text-accent">
+    <span data-open-questions={count} className="flex min-w-0 items-baseline text-[11.5px] text-accent">
       <button
         type="button"
         onClick={() => step(1)}
@@ -108,7 +113,7 @@ export function OpenQuestionsCount(): ReactElement | null {
         <span aria-hidden className="relative block h-[1em] w-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]">
           <span className="absolute inset-0 flex items-center justify-center"><CircleHelp className="h-[1em] w-[1em] -translate-y-[0.5px]" strokeWidth={2.2} /></span>
         </span>
-        <span><span className="font-medium tabular-nums">{n}</span> question{n === 1 ? "" : "s"}</span>
+        <span><span className="font-medium tabular-nums">{count}</span> question{count === 1 ? "" : "s"}</span>
       </button>
       <span className="flex shrink-0 items-center self-center text-muted-60">
         <button
