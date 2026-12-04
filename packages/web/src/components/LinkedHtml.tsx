@@ -1,6 +1,7 @@
 import { createElement, useRef } from "react"
 import { useInnerHtml } from "../lib/innerHtml.ts"
 import { useLocalFileCodeLinks } from "../lib/localFileCode.ts"
+import { useMarkdownPictureWidths } from "../lib/pictureWidth.ts"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { useLightboxIslands } from "./Lightbox.tsx"
 
@@ -19,6 +20,8 @@ export function LinkedHtml({ as = "div", className, html }: { as?: "div" | "span
   const inner = useInnerHtml(html)
   const ref = useRef<HTMLElement>(null)
   useLocalFileCodeLinks(ref, html)
+  // A Markdown picture at its frame's width, not the window's (lib/pictureWidth.ts).
+  useMarkdownPictureWidths(ref, html)
   const galleries = useLightboxIslands(ref, html)
   const diagrams = useMermaidIslands(ref, html)
   return (

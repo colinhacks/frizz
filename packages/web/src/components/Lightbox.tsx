@@ -12,7 +12,10 @@ import { HEADER_ICON_SQUARE } from "../lib/headerIcon.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
 import { tildePath } from "../lib/paths.ts"
 import { useHomeDir } from "../hooks.ts"
-import { localImageUrl } from "../lib/markdownTargets.ts"
+import { localImageSrcSet, localImageUrl } from "../lib/markdownTargets.ts"
+import { devicePixels } from "../lib/pictureWidth.ts"
+import { useProjectScope } from "../lib/projectScope.tsx"
+import { LOCAL_IMAGE_WIDTHS } from "@frizz/shared"
 import { knownImageSize, learnLoadedImageSize, type ImageSize } from "../lib/imageSizes.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
@@ -82,8 +85,8 @@ function remember<V>(cache: Map<string, V>, key: string, value: V) {
 }
 
 // Asks for each of `paths` again, off the page, and calls `found` with the shape of any that loads, once it
-// is no longer known as failed.
-function recheckBroken(paths: string[], found: (path: string, ratio: number) => void): () => void {
+// is no longer known as failed. A picture is asked for as its smallest copy: only its shape is wanted.
+function recheckBroken(paths: string[], project: string | undefined, found: (path: string, ratio: number) => void): () => void {
   let live = true
   for (const path of paths) {
     const loaded = (width: number, height: number) => {
@@ -98,11 +101,11 @@ function recheckBroken(paths: string[], found: (path: string, ratio: number) => 
       probe.preload = "metadata"
       probe.muted = true
       probe.onloadedmetadata = () => loaded(probe.videoWidth, probe.videoHeight)
-      probe.src = localImageUrl(path)
+      probe.src = localImageUrl(path, { project })
     } else {
       const probe = new Image()
       probe.onload = () => loaded(probe.naturalWidth, probe.naturalHeight)
-      probe.src = localImageUrl(path)
+      probe.src = localImageUrl(path, { project, width: LOCAL_IMAGE_WIDTHS[0] })
     }
   }
   return () => { live = false }
@@ -150,6 +153,7 @@ interface Tile {
  */
 export function LightboxGallery({ entries, baseDir, framed = true, island = false }: { entries: LightboxEntry[]; baseDir?: string; framed?: boolean; island?: boolean }) {
   const projectBase = useLocalPathBase()
+  const project = useProjectScope()
   const base = useMemo(() => (baseDir ? { ...projectBase, dir: baseDir } : projectBase), [projectBase, baseDir])
   const tiles = useMemo<Tile[]>(
     () => entries.map((entry) => {
@@ -173,8 +177,8 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   const [failedBefore] = useState(() => tiles.flatMap((tile) => (tile.path !== null && knownBroken.has(fileKey(tile.path)) ? [tile.path] : [])))
   useEffect(() => {
     if (failedBefore.length === 0) return
-    return recheckBroken(failedBefore, (path, ratio) => setRatios((prev) => ({ ...prev, [path]: ratio })))
-  }, [failedBefore])
+    return recheckBroken(failedBefore, project, (path, ratio) => setRatios((prev) => ({ ...prev, [path]: ratio })))
+  }, [failedBefore, project])
 
   // Only the pictures that are there take a place in the rows. A line that names nothing the proxy can
   // serve, or a file that failed to load, is listed under them as its plain path — the fallback BlockImage
@@ -184,7 +188,15 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   const missing = tiles.filter((tile) => !shown.includes(tile))
   // A shape the page decoded first, then the size the server read off the file's header and shipped with
   // the message (lib/imageSizes), which is what lays a gallery out right before any picture has arrived.
-  const ratioOf = (tile: Tile) => clamp(ratios[tile.path!] || knownShapes.get(fileKey(tile.path!)) || serverRatio(tile.path!) || DEFAULT_RATIO, MIN_RATIO, MAX_RATIO)
+  const knownRatioOf = (tile: Tile): number | undefined => ratios[tile.path!] || knownShapes.get(fileKey(tile.path!)) || serverRatio(tile.path!)
+  const ratioOf = (tile: Tile) => clamp(knownRatioOf(tile) || DEFAULT_RATIO, MIN_RATIO, MAX_RATIO)
+  // A tile's picture waits until it is scrolled to only when the gallery already knows every shape it
+  // lays out. Until then a tile is drawn at DEFAULT_RATIO and re-justified by its picture's arrival, and
+  // a picture that arrives while the reader scrolls up from a thread's bottom moved the text under them:
+  // measured 2026-12-04 on a phone, lazy pictures made three of seven 300px steps jump (-118, +21, +47px)
+  // where eager ones, all arriving while the thread sat at its bottom, made none. So a gallery the server
+  // could not size loads at once, and one it sized, or one drawn again (a reopened thread, a remount), waits.
+  const lazy = shown.every((tile) => knownRatioOf(tile) !== undefined)
   const rows = justifyRows(shown.map(ratioOf), width, {
     gap: GAP,
     target: targetRowHeight(width),
@@ -195,22 +207,38 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   // the viewer names each one. Once any picture has a caption every tile carries a label line, in one
   // register, so the rows stay level.
   const labelled = tiles.some((tile) => tile.entry.caption)
-  const images: LightboxImage[] = shown.map((tile) => lightboxImage(tile.entry, tile.path!))
+  const images: LightboxImage[] = shown.map((tile) => ({ ...lightboxImage(tile.entry, tile.path!), ...(project ? { project } : {}) }))
   const strip = shown.length > 1 && width < STRIP_WIDTH && rows.some((row) => row.height < STRIP_BELOW)
-  const pictureProps = (tile: Tile, index: number) => ({
-    tile,
-    ratio: ratioOf(tile),
-    labelled,
-    onOpen: () => openLightbox(images, index),
-    onShape: (ratio: number) => {
-      remember(knownShapes, fileKey(tile.path!), ratio)
-      setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))
-    },
-    onBroken: () => {
-      remember(knownBroken, fileKey(tile.path!), true)
-      setBroken((prev) => ({ ...prev, [tile.path!]: true }))
-    },
-  })
+  // `drawnWidth` is the tile's width in CSS px as it is laid out, which sizes the copy it asks for.
+  const pictureProps = (tile: Tile, index: number, drawnWidth: number) => {
+    const drawn = knownRatioOf(tile)
+    return {
+      tile,
+      project,
+      lazy,
+      drawnWidth,
+      ratio: ratioOf(tile),
+      labelled,
+      onOpen: () => openLightbox(images, index),
+      onShape: (ratio: number) => {
+        // A tile's picture reports its shape in whole pixels of what it loaded: a shrunken copy, and
+        // under a `srcset` its size corrected for density, which changes with the tile's width. So
+        // one file loaded twice reads a fraction of a percent apart (a 390×844 shot read 118×255),
+        // and a remounted gallery re-justified by that much (0.87px, lightbox.e2e). The shape learned
+        // first, or read by the server, stands against that rounding. Compared with the shape this gallery
+        // DREW, which is what a re-render would change: one learned by another gallery since then is news
+        // to this one. The FIRST shape is always kept, though near the default it lands: dropped, a 16:10
+        // shot never became known, so its gallery never turned lazy and its tile stayed a pixel off.
+        if (drawn !== undefined && Math.abs(drawn / ratio - 1) < 0.01) return
+        remember(knownShapes, fileKey(tile.path!), ratio)
+        setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))
+      },
+      onBroken: () => {
+        remember(knownBroken, fileKey(tile.path!), true)
+        setBroken((prev) => ({ ...prev, [tile.path!]: true }))
+      },
+    }
+  }
 
   if (shown.length === 0) {
     return (
@@ -223,14 +251,14 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
     <div ref={setRowsEl} data-lightbox-gallery className="flex w-full min-w-0 flex-col gap-1.5">
       {strip ? (
         <GalleryStrip width={width} ratios={shown.map(ratioOf)} labelled={labelled}>
-          {(index, box) => <GalleryPicture key={index} {...pictureProps(shown[index], index)} box={box} />}
+          {(index, box) => <GalleryPicture key={index} {...pictureProps(shown[index], index, box.width)} box={box} />}
         </GalleryStrip>
       ) : rows.map((row) => (
         // A row capped at MAX_ROW_HEIGHT is narrower than the mat, and centers in it the way a lone
         // framed picture does.
         <div key={row.start} data-lightbox-row className="mx-auto flex max-w-full gap-1.5" style={{ width: row.width }}>
           {shown.slice(row.start, row.end).map((tile, offset) => (
-            <GalleryPicture key={row.start + offset} {...pictureProps(tile, row.start + offset)} />
+            <GalleryPicture key={row.start + offset} {...pictureProps(tile, row.start + offset, row.height * ratioOf(tile))} />
           ))}
         </div>
       ))}
@@ -254,8 +282,13 @@ interface StripBox {
   band: number
 }
 
-function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken, box }: {
+function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOpen, onShape, onBroken, box }: {
   tile: Tile
+  project: string | undefined
+  /** Load only when scrolled to: true once the gallery's layout no longer waits on this picture's shape. */
+  lazy: boolean
+  /** The tile's width in CSS px, as the row lays it out; 0 until the gallery has a width. */
+  drawnWidth: number
   ratio: number
   labelled: boolean
   onOpen: () => void
@@ -264,12 +297,18 @@ function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken, box 
   box?: StripBox
 }) {
   const video = isLightboxVideo(tile.path!)
-  // The tile's file is also the size the viewer opens it at (ViewerPicture, ViewerVideo). The server sizes
-  // no video, and no picture it could not place, so what the tile loaded is all the viewer would know.
+  // The copy is chosen for the widest this tile has been drawn, never narrower: before its picture loads a
+  // tile is laid out at a guessed shape, and when the real one made it narrower the browser fetched a
+  // second, smaller copy beside the one it was already showing (measured 2026-12-04: a phone shot in a
+  // 52px tile asked for 640px and then 320px). Holding the width trades that for one copy a step too wide.
+  const [widest, setWidest] = useState(drawnWidth)
+  if (drawnWidth > widest) setWidest(drawnWidth)
+  // The tile's file is also the size the viewer opens it at (ViewerPicture, ViewerVideo): the server sizes
+  // no video, and no picture it could not place. A tile that loaded a shrunken copy knows only its shape.
   const shape = (width: number, height: number, src: string) => {
     if (!(width > 0 && height > 0)) return
     onShape(width / height)
-    if (!isShrunkCopy(src)) learnLoadedImageSize(tile.path!, width, height)
+    learnLoadedImageSize(tile.path!, width, height, src)
   }
   return (
     <button
@@ -290,7 +329,7 @@ function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken, box 
                 paint the frame at all — with only metadata it otherwise draws an empty box. Inert to
                 the pointer, so the click is the tile's. */}
             <video
-              src={`${localImageUrl(tile.path!)}#t=0.001`}
+              src={`${localImageUrl(tile.path!, { project })}#t=0.001`}
               preload="metadata"
               muted
               playsInline
@@ -305,7 +344,14 @@ function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken, box 
           </>
         ) : (
           <img
-            src={localImageUrl(tile.path!)}
+            // A copy at the tile's size (server/local-image-renditions.ts), the browser choosing the one its
+            // density needs, and nothing until the row has a width: a tile laid out at 0 would ask for the
+            // smallest copy and then for the right one. The viewer still opens the original.
+            src={widest > 0 ? localImageUrl(tile.path!, { project, width: devicePixels(widest) }) : undefined}
+            srcSet={widest > 0 ? localImageSrcSet(tile.path!, project) : undefined}
+            sizes={widest > 0 ? `${Math.ceil(widest)}px` : undefined}
+            loading={lazy ? "lazy" : "eager"}
+            decoding="async"
             // Under a caption the picture adds nothing to the button's name: with the label as its alt
             // too, the tile was announced as its caption twice.
             alt={labelled ? "" : tile.label}
@@ -997,7 +1043,7 @@ function LightboxViewer({ images, index, draft }: { images: readonly LightboxIma
 // carries no `data-local-path`, so the delegated link handlers let its click through.
 function download(image: LightboxImage): void {
   const anchor = document.createElement("a")
-  anchor.href = localImageUrl(image.path)
+  anchor.href = localImageUrl(image.path, { project: image.project })
   anchor.download = lightboxFileName(image)
   document.body.append(anchor)
   anchor.click()
@@ -1015,10 +1061,6 @@ function Unavailable({ what, path }: { what: string; path: string }) {
 
 // `reserve` is the caption's height under the picture, which the fitted picture leaves free.
 const fitHeight = (reserve: number) => (reserve ? `calc(100% - ${reserve}px)` : undefined)
-
-// A copy shrunk to a tile's size (`&w=`, server/local-image-renditions.ts) decodes at the copy's size,
-// which says nothing about the file's.
-const isShrunkCopy = (src: string) => /[?&]w=\d/.test(src)
 
 // THE VIEWER OPENS A PICTURE AT ITS SETTLED BOX, BEFORE A BYTE OF THE FILE HAS ARRIVED. An <img> or a
 // <video> has no shape until its file says so: the picture opened 0px tall and grew as the original
@@ -1045,15 +1087,15 @@ function viewerBox(size: ImageSize | undefined, reserve: number): CSSProperties 
 //
 // `refit` changes the open box alone: a video's later resolution is how THAT play went, while the next
 // open starts from the first frame again, so only its first size (`loaded`) is the file's.
-function useViewerSize(path: string): [ImageSize | undefined, (width: number, height: number) => void, (width: number, height: number) => void] {
+function useViewerSize(path: string): [ImageSize | undefined, (width: number, height: number, src: string) => void, (width: number, height: number) => void] {
   const [decoded, setDecoded] = useState<ImageSize>()
   const refit = useCallback((width: number, height: number) => {
     if (width > 0 && height > 0) setDecoded((prev) => (prev && prev[0] === width && prev[1] === height ? prev : [width, height]))
   }, [])
-  const loaded = useCallback((width: number, height: number) => {
+  const loaded = useCallback((width: number, height: number, src: string) => {
     if (!(width > 0 && height > 0)) return
     refit(width, height)
-    learnLoadedImageSize(path, width, height)
+    learnLoadedImageSize(path, width, height, src)
   }, [path, refit])
   return [decoded ?? knownImageSize(path), loaded, refit]
 }
@@ -1066,10 +1108,10 @@ function ViewerPicture({ image, view, reserve, pictureRef }: { image: LightboxIm
   return (
     <img
       ref={pictureRef}
-      src={localImageUrl(image.path)}
+      src={localImageUrl(image.path, { project: image.project })}
       alt={image.label}
       draggable={false}
-      onLoad={(e) => loaded(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+      onLoad={(e) => loaded(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight, e.currentTarget.currentSrc)}
       onError={() => setBroken(true)}
       // At fit the cursor offers the zoom; magnified, it inherits the stage's drag.
       className={`block max-h-full max-w-full select-none object-contain ${scale > 1 ? "" : "cursor-zoom-in"}`}
@@ -1113,13 +1155,13 @@ function ViewerVideo({ image, view, reserve, videoRef }: { image: LightboxImage;
   return (
     <video
       ref={videoRef}
-      src={localImageUrl(image.path)}
+      src={localImageUrl(image.path, { project: image.project })}
       aria-label={image.label}
       controls
       autoPlay
       playsInline
       preload="auto"
-      onLoadedMetadata={(e) => loaded(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
+      onLoadedMetadata={(e) => loaded(e.currentTarget.videoWidth, e.currentTarget.videoHeight, e.currentTarget.currentSrc)}
       onError={() => setBroken(true)}
       className={`block max-h-full max-w-full rounded-md bg-black ${size ? "" : "invisible"}`}
       style={{

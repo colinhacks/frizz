@@ -40,7 +40,8 @@ import {
   type AttachmentRoute,
 } from "./attachment-intake.ts"
 import { projectStateDir } from "./frizz-paths.ts"
-import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream, resolveLocalImage } from "./local-image.ts"
+import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream } from "./local-image.ts"
+import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { etagMatches, RPC_CACHE_CONTROL, rpcEtag } from "./compression.ts"
 import { findProjectBySegment } from "./project-registry.ts"
 import { recoveryPage, refuseOrigin, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
@@ -137,6 +138,8 @@ export interface RestartSupervisorProxyOptions {
   audit?: AuditLog
   /** Test seam for the attachment intake: the home whose registry names the projects. */
   registryHome?: string
+  /** Test seam: where `/local-image`'s shrunken copies are kept (local-image-renditions.ts), instead of the cache root. */
+  pictureRenditionDir?: string
   /** The current disposable child. Undefined means it is starting, stopped, or failed. */
   childPort: () => number | undefined
   /** Must coalesce work itself or return the same in-flight promise for repeat requests. */
@@ -1032,12 +1035,16 @@ export class RestartSupervisorProxy {
     }
   }
 
-  private handleLocalImage(req: IncomingMessage, res: ServerResponse): void {
+  private async handleLocalImage(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (this.refuseUnlessSameOrigin(req, res)) return
 
     const url = new URL(req.url ?? "/", "http://frizz.invalid")
     const requestedPath = url.searchParams.get("path") ?? undefined
-    const result = resolveLocalImage(requestedPath, req.headers.range)
+    // `&w=` asks for a shrunken copy (local-image-renditions.ts), exactly as app.ts answers it.
+    const ifNoneMatch = req.headers["if-none-match"]
+    const result = await resolveLocalImageRequest(requestedPath, req.headers.range, url.searchParams.get("w"), { cacheDir: this.options.pictureRenditionDir, fresh: (etag) => etagMatches(ifNoneMatch, etag) })
+    // The client may have gone while the copy was made.
+    if (res.destroyed || res.headersSent) return
     const origin = typeof req.headers.origin === "string"
       ? allowedLocalCorsOrigin(req.headers.origin, this.options.port, this.policy)
       : undefined
@@ -1059,7 +1066,7 @@ export class RestartSupervisorProxy {
     if (this.callerVia(req) !== "loopback") {
       this.auditSupervisorEvent(req, "localImage", "ok", { path: result.file })
     }
-    if (localImageNotModified(result, req.headers["if-none-match"])) {
+    if (localImageNotModified(result, ifNoneMatch)) {
       res.writeHead(304, { ...sharedHeaders, etag: localImageEtag(result), "cache-control": localImageHeaders(result)["cache-control"] })
       res.end()
       return
@@ -1327,7 +1334,10 @@ export class RestartSupervisorProxy {
     // read-and-answer caller: this answers any image on the disk, and what that caller may read is the
     // child's to judge (remote-reads.ts).
     if (isLocalImageRequest(req) && (this.callerVia(req) === "loopback" || this.remoteAccess(req) === "full")) {
-      this.handleLocalImage(req, res)
+      void this.handleLocalImage(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(500)
+        res.end()
+      })
       return
     }
     // Same reason, and the prompt box's spinner is the one who pays: an upload is one small write that has no
