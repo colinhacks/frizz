@@ -207,7 +207,7 @@ const prepare = (elapsedMs: number) => ({
   steps: [{ key: "typecheck", label: "Type-checking", state: "live", elapsedMs }],
 })
 
-async function updatingPhones(count: number, timeline: Timeline) {
+async function updatingPhones(count: number, timeline: Timeline, post: Promise<unknown> = new Promise((resolve) => setTimeout(resolve, 300))) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless({ protocolTimeout: 30_000 })
   const errors: string[] = []
@@ -225,7 +225,7 @@ async function updatingPhones(count: number, timeline: Timeline) {
         return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready", ...status }) })
       }
       if (path === "/_frizz/control/update-restart" && request.method() === "POST") {
-        await new Promise((resolve) => setTimeout(resolve, 300))
+        await post
         clock.acceptedAt = Date.now()
         return request.respond({ status: 202, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "restarting" }) })
       }
@@ -289,10 +289,16 @@ test("a phone's update reads as under way from the tap until the reload, in ever
   const timeline: Timeline = (since) => since < 1_500 ? { ...before, preparing: true }
     : since < 3_500 ? { ...before, preparing: true, progress: prepare(since - 1_500) }
     : after
-  const { browser, pages: [tapper, watcher], errors, labels } = await updatingPhones(2, timeline)
+  // The update POST is held until the tapping tab's gear turns, so the ring must come from the tap itself,
+  // before the launcher has accepted anything or reported a download.
+  let releasePost!: () => void
+  const post = new Promise<void>((resolve) => { releasePost = resolve })
+  const { browser, pages: [tapper, watcher], errors, labels } = await updatingPhones(2, timeline, post)
   try {
     const reloads = [tapper.waitForNavigation({ timeout: 30_000 }), watcher.waitForNavigation({ timeout: 30_000 })]
     await tapper.click("[data-mobile-update-action]")
+    await tapper.waitForSelector('[data-mobile-board] [data-mobile-settings] [data-mobile-update-ring="indeterminate"]', { timeout: 5_000 })
+      .finally(releasePost)
     await Promise.all(reloads)
     for (const page of [tapper, watcher]) {
       await openPhoneSettings(page)
@@ -306,9 +312,9 @@ test("a phone's update reads as under way from the tap until the reload, in ever
     assert.equal(tapped.last, "current")
     assert.ok(tapped.reloaded, "the up-to-date row is the reloaded page's")
 
-    // The board's gear under the sheet turns from the tap, before the launcher's first download view,
-    // and keeps turning after it until the reload: a sheet closed at any point shows the update under way.
-    // (The gear is plain until the first status answers.)
+    // The board's gear under the sheet turns from the tap (held above), and once it turns it keeps turning
+    // until the reload, in both tabs: a sheet closed at any point shows the update under way. The gear is
+    // plain until the first status answers.
     const gear = async (page: Page) => {
       const seen = (await labels(page, "__gearStates")).old
       return seen.slice(seen.indexOf("dot"))
@@ -317,7 +323,8 @@ test("a phone's update reads as under way from the tap until the reload, in ever
     assert.deepEqual(tappedGear, ["dot", "ring"], JSON.stringify(tappedGear))
     const watchedGear = await gear(watcher)
     assert.equal(watchedGear[0], "dot", JSON.stringify(watchedGear))
-    assert.equal(watchedGear.at(-1), "ring", JSON.stringify(watchedGear))
+    assert.ok(watchedGear.includes("ring"), JSON.stringify(watchedGear))
+    assert.ok(watchedGear.slice(watchedGear.indexOf("ring")).every((state) => state === "ring"), JSON.stringify(watchedGear))
 
     // The tab that tapped nothing polls at its resting pace, so which of the launcher's answers it hears
     // varies; whatever it hears, it says the update is under way while it reloads onto the new build,
