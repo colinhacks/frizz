@@ -125,6 +125,8 @@ export type ProjectSetting = {
   value?: ReactNode
   /** The value in words, where `value` is a picture or is cut short: the row's tooltip and its accessible name. */
   valueText?: string
+  /** The value is a path: cut from its START when it does not fit, so the folder's own name stays in view. */
+  path?: true
 } & (
   | { kind: "page"; page: Exclude<ProjectSettingsPage, "remove"> }
   | { kind: "switch"; checked: boolean; set: (on: boolean) => void }
@@ -517,7 +519,7 @@ function ProjectSettingsDialog({
               // The whole row flips the switch: the label is the switch's, so a click on its words is a click on it.
               <label key={row.key} data-project-setting={row.key} className={`${SETTING_ROW} cursor-pointer`}>
                 <span className="min-w-0 flex-1">{row.label}</span>
-                {row.value === undefined ? null : <span data-project-setting-value={row.key} className={SETTING_VALUE}>{row.value}</span>}
+                {row.value === undefined ? null : <span data-project-setting-value={row.key} className={SETTING_VALUE}>{typeof row.value === "string" ? <SettingValueText text={row.value} path={row.path} /> : row.value}</span>}
                 {/* Centered on the row, as the chevrons are: `align="cap"` wants an `items-baseline` row, and on this
                     `items-center` one it rode 4px high. Centered, it read 0.78px low beside 12.5px sans, as the
                     chevrons did, and takes their lift. Inset 5.25px so its edge is the chevrons' ink edge, which
@@ -530,7 +532,7 @@ function ProjectSettingsDialog({
                 {row.value === undefined ? null : (
                   <span data-project-setting-value={row.key} className={SETTING_VALUE}>
                     {/* A value that is a picture (the icon's square) is lifted as the chevron is; a word sits on the label's baseline already. */}
-                    {typeof row.value === "string" ? row.value : <span className="-translate-y-[0.06em]">{row.value}</span>}
+                    {typeof row.value === "string" ? <SettingValueText text={row.value} path={row.path} /> : <span className="-translate-y-[0.06em]">{row.value}</span>}
                   </span>
                 )}
                 {/* Lifted 0.06em onto the label's cap band: centred in the 34px row, the 14px chevron and the 18px
@@ -545,10 +547,22 @@ function ProjectSettingsDialog({
   )
 }
 
+/**
+ * A setting's value in words, on the desktop's panel and the phone's page alike: cut with an ellipsis when it
+ * does not fit, at its end, or at its start for a path (the header's own path is cut the same way).
+ */
+export function SettingValueText({ text, path }: { text: string; path?: true }) {
+  return path ? (
+    <span className="min-w-0 truncate [direction:rtl]"><bdi>{text}</bdi></span>
+  ) : (
+    <span className="min-w-0 truncate">{text}</span>
+  )
+}
+
 // A setting's row: its name at the left, what it is set to at the right, and the chevron that says the row
 // opens. 34px tall, the dialog's 12.5px type; the value is quiet so the names are what a glance reads down.
 const SETTING_ROW = "flex min-h-[34px] w-full items-center gap-3 rounded-md px-2.5 text-left text-[12.5px] text-fg outline-none transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 phone:min-h-[44px]"
-const SETTING_VALUE = "flex min-w-0 max-w-[60%] shrink items-center justify-end truncate text-muted"
+const SETTING_VALUE = "flex min-w-0 max-w-[60%] shrink items-center justify-end text-muted"
 
 /**
  * The icon's page: the scan's list (ProjectChoices.tsx). A row is worn as it is clicked, and the page stays up

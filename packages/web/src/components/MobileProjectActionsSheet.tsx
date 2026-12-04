@@ -13,6 +13,7 @@ import {
   RENAME_FOLDER_LABEL,
   RenameAddress,
   RenameFolderHint,
+  SettingValueText,
   deleteThreadsHint,
   removeLabel,
   renameLabel,
@@ -319,7 +320,7 @@ function SettingsPage({ project, home, actions, back, openIcon, startRename, sta
           // The whole row flips the switch: the label is the switch's, so a tap on its words is a tap on it.
           <label key={setting.key} data-mobile-project-setting={setting.key} className={`${ROW_CLASS} cursor-pointer`}>
             <span className="min-w-0 flex-1">{setting.label}</span>
-            {setting.value === undefined ? null : <span data-mobile-project-setting-value={setting.key} className={SETTING_VALUE}>{setting.value}</span>}
+            {setting.value === undefined ? null : <span data-mobile-project-setting-value={setting.key} className={SETTING_VALUE}>{typeof setting.value === "string" ? <SettingValueText text={setting.value} path={setting.path} /> : setting.value}</span>}
             {/* Centered on the row, as the chevrons are (`align="cap"` wants an `items-baseline` row). Its right
                 edge is the row's, where the chevrons' ink ends too (their `-mx-1.5`). */}
             <Switch size="md" align="center" checked={setting.checked} onChange={setting.set} label={setting.label} />
@@ -335,7 +336,7 @@ function SettingsPage({ project, home, actions, back, openIcon, startRename, sta
             onClick={setting.kind === "open" ? () => dismiss(setting.run) : setting.page === "icon" ? openIcon : startRename}
           >
             <span className="min-w-0 flex-1 text-left">{setting.label}</span>
-            {setting.value === undefined ? null : <span data-mobile-project-setting-value={setting.key} className={SETTING_VALUE}>{setting.value}</span>}
+            {setting.value === undefined ? null : <span data-mobile-project-setting-value={setting.key} className={SETTING_VALUE}>{typeof setting.value === "string" ? <SettingValueText text={setting.value} path={setting.path} /> : setting.value}</span>}
             {/* The 18px chevron's ink stops 6.75px inside its box: `-mr-1.5` puts it 18.75px from the sheet's edge,
                 where the labels start 18px from theirs, and `-ml-1.5` keeps the value as near it as the gap says. */}
             <ChevronRight size={18} className="-mx-1.5 shrink-0 text-muted" aria-hidden />
@@ -355,7 +356,7 @@ function SettingsPage({ project, home, actions, back, openIcon, startRename, sta
 }
 
 /** A setting's value at its row's end: quiet, and cut from its end when it does not fit. */
-const SETTING_VALUE = "flex min-w-0 max-w-[55%] shrink items-center justify-end truncate text-muted"
+const SETTING_VALUE = "flex min-w-0 max-w-[55%] shrink items-center justify-end text-muted"
 
 /** The rename page: the field, the address it will get, and the folder option where the desktop offers it. */
 function RenamePage({ project, home, rename, fieldRef, back }: {
