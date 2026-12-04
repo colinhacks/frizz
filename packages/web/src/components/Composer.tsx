@@ -18,6 +18,7 @@ import { apiBase, projectApiBase } from "../lib/base-path.ts"
 import { uploadAttachment, type AttachmentUploadResult } from "../lib/attachmentUpload.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { localImageUrl } from "../lib/markdownTargets.ts"
+import { learnLoadedImageSize } from "../lib/imageSizes.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { lightboxImageFor } from "../lib/lightbox.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
@@ -1344,6 +1345,9 @@ function AttachmentChip({
           <img
             src={localImageUrl(attachment.path)}
             alt={base}
+            // The viewer opens the attachment at this size (Lightbox viewerBox): the server never sized a
+            // file just picked or pasted.
+            onLoad={(e) => learnLoadedImageSize(attachment.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
             onError={() => setBroken(true)}
             className={`${tile} rounded-md border border-border object-cover`}
           />

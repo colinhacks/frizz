@@ -1,6 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Play, Trash2, X, ZoomIn, ZoomOut } from "lucide-react"
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { useSnapshot } from "valtio"
 import { closeLightbox, openLightbox, removeLightboxImage, stepLightbox, store } from "../store.ts"
@@ -13,7 +13,7 @@ import { openLocalPath } from "../lib/local-file-links.ts"
 import { tildePath } from "../lib/paths.ts"
 import { useHomeDir } from "../hooks.ts"
 import { localImageUrl } from "../lib/markdownTargets.ts"
-import { knownImageSize } from "../lib/imageSizes.ts"
+import { knownImageSize, learnLoadedImageSize, type ImageSize } from "../lib/imageSizes.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useLocalPathBase } from "../lib/useMarkdown.ts"
@@ -227,8 +227,12 @@ function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken }: {
   onBroken: () => void
 }) {
   const video = isLightboxVideo(tile.path!)
-  const shape = (width: number, height: number) => {
-    if (width > 0 && height > 0) onShape(width / height)
+  // The tile's file is also the size the viewer opens it at (ViewerPicture, ViewerVideo). The server sizes
+  // no video, and no picture it could not place, so what the tile loaded is all the viewer would know.
+  const shape = (width: number, height: number, src: string) => {
+    if (!(width > 0 && height > 0)) return
+    onShape(width / height)
+    if (!isShrunkCopy(src)) learnLoadedImageSize(tile.path!, width, height)
   }
   return (
     <button
@@ -255,7 +259,7 @@ function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken }: {
               disablePictureInPicture
               tabIndex={-1}
               aria-hidden
-              onLoadedMetadata={(e) => shape(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
+              onLoadedMetadata={(e) => shape(e.currentTarget.videoWidth, e.currentTarget.videoHeight, e.currentTarget.currentSrc)}
               onError={onBroken}
               className="pointer-events-none block h-full w-full object-contain transition-[filter] group-hover:brightness-110"
             />
@@ -268,7 +272,7 @@ function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken }: {
             // too, the tile was announced as its caption twice.
             alt={labelled ? "" : tile.label}
             draggable={false}
-            onLoad={(e) => shape(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+            onLoad={(e) => shape(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight, e.currentTarget.currentSrc)}
             onError={onBroken}
             className="block h-full w-full object-contain transition-[filter] group-hover:brightness-110"
           />
@@ -824,7 +828,8 @@ function LightboxViewer({ images, index, draft }: { images: readonly LightboxIma
           </header>
           {/* `overflow-hidden`: a magnified picture is clipped to the stage rather than painted over the
               header, and it may fill the stage's padding too — the padding only frames the picture at fit.
-              A COLUMN, so the caption stacks under the picture and the two centre as one. */}
+              A COLUMN, so the caption stacks under the picture and the two centre as one. A size container, so
+              a picture is laid out at its box before its file arrives (viewerBox). */}
           <div
             ref={attachStage}
             data-lightbox-stage
@@ -835,7 +840,7 @@ function LightboxViewer({ images, index, draft }: { images: readonly LightboxIma
             onPointerCancel={onPointerEnd}
             // Magnified, the whole stage offers the drag — on the STAGE rather than the picture because a
             // drag captures the pointer to the stage, and a captured pointer wears its captor's cursor.
-            className={`relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-3 pb-[max(env(safe-area-inset-bottom),16px)] sm:px-16 ${zoomed ? (shown.panning ? "cursor-grabbing" : "cursor-grab") : ""}`}
+            className={`relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden [container-type:size] px-3 pb-[max(env(safe-area-inset-bottom),16px)] sm:px-16 ${zoomed ? (shown.panning ? "cursor-grabbing" : "cursor-grab") : ""}`}
             style={{ touchAction: "none" }}
           >
             {video
@@ -897,8 +902,45 @@ function Unavailable({ what, path }: { what: string; path: string }) {
 // `reserve` is the caption's height under the picture, which the fitted picture leaves free.
 const fitHeight = (reserve: number) => (reserve ? `calc(100% - ${reserve}px)` : undefined)
 
+// A copy shrunk to a tile's size (`&w=`, server/local-image-renditions.ts) decodes at the copy's size,
+// which says nothing about the file's.
+const isShrunkCopy = (src: string) => /[?&]w=\d/.test(src)
+
+// THE VIEWER OPENS A PICTURE AT ITS SETTLED BOX, BEFORE A BYTE OF THE FILE HAS ARRIVED. An <img> or a
+// <video> has no shape until its file says so: the picture opened 0px tall and grew as the original
+// downloaded, which on a phone through a tunnel takes seconds, and a video opened as the browser's 300×150
+// default box and then jumped to its own shape. So a picture of a known size (lib/imageSizes: the server
+// read it off the file's header, or a tile, a framed picture or this viewer decoded it) is laid out at the
+// box `object-contain` would settle it into: its own pixel width, never wider than the stage nor taller
+// than the stage less the caption, at its own aspect. The stage is a size container, so the browser
+// computes that from the stage's content box (`cqw`/`cqh`) and the box follows a resize or a rotation
+// with nothing measured here. Unknown, the element is laid out by its file, as before.
+function viewerBox(size: ImageSize | undefined, reserve: number): CSSProperties | undefined {
+  if (!size) return undefined
+  const [width, height] = size
+  return {
+    width: `min(${width}px, 100cqw, calc((100cqh - ${reserve}px) * ${width / height}))`,
+    aspectRatio: `${width} / ${height}`,
+  }
+}
+
+// The size the viewer lays the file out at, and the handler that learns the size it decoded: the
+// authority over what the server read, so a size it got wrong costs one correction, not a letterbox.
+function useViewerSize(path: string): [ImageSize | undefined, (width: number, height: number) => void] {
+  const [, settle] = useState(0)
+  const size = knownImageSize(path)
+  const loaded = useCallback((width: number, height: number) => {
+    const known = knownImageSize(path)
+    if (!(width > 0 && height > 0) || (known && known[0] === width && known[1] === height)) return
+    learnLoadedImageSize(path, width, height)
+    settle((n) => n + 1)
+  }, [path])
+  return [size, loaded]
+}
+
 function ViewerPicture({ image, view, reserve, pictureRef }: { image: LightboxImage; view: ViewState; reserve: number; pictureRef: RefObject<HTMLImageElement | null> }) {
   const [broken, setBroken] = useState(false)
+  const [size, loaded] = useViewerSize(image.path)
   if (broken) return <Unavailable what="Image" path={image.path} />
   const { scale, x, y } = view.zoom
   return (
@@ -907,10 +949,12 @@ function ViewerPicture({ image, view, reserve, pictureRef }: { image: LightboxIm
       src={localImageUrl(image.path)}
       alt={image.label}
       draggable={false}
+      onLoad={(e) => loaded(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
       onError={() => setBroken(true)}
       // At fit the cursor offers the zoom; magnified, it inherits the stage's drag.
       className={`block max-h-full max-w-full select-none object-contain ${scale > 1 ? "" : "cursor-zoom-in"}`}
       style={{
+        ...viewerBox(size, reserve),
         maxHeight: fitHeight(reserve),
         transform: `translate(${x + view.pull.x}px, ${y + view.pull.y}px) scale(${scale})`,
         transition: view.animate ? SETTLE : "none",
@@ -929,8 +973,13 @@ function ViewerPicture({ image, view, reserve, pictureRef }: { image: LightboxIm
 // that asked for it — and inline on a phone rather than taking the screen over. It does not zoom, and a
 // swipe only pages from the backdrop around it, so its scrubber is never mistaken for a swipe. It
 // follows a swipe's pull like a picture does, and wears the picture's hairline edge for the same reason.
+//
+// Its size is the tile's (GalleryPicture learns it from the first frame's metadata). A video opened
+// without a tile having loaded it stays invisible until its own metadata arrives, rather than showing
+// the browser's 300×150 default box for a moment and then jumping to its shape.
 function ViewerVideo({ image, view, reserve, videoRef }: { image: LightboxImage; view: ViewState; reserve: number; videoRef: RefObject<HTMLVideoElement | null> }) {
   const [broken, setBroken] = useState(false)
+  const [size, loaded] = useViewerSize(image.path)
   if (broken) return <Unavailable what="Video" path={image.path} />
   return (
     <video
@@ -941,9 +990,11 @@ function ViewerVideo({ image, view, reserve, videoRef }: { image: LightboxImage;
       autoPlay
       playsInline
       preload="auto"
+      onLoadedMetadata={(e) => loaded(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
       onError={() => setBroken(true)}
-      className="block max-h-full max-w-full rounded-md bg-black"
+      className={`block max-h-full max-w-full rounded-md bg-black ${size ? "" : "invisible"}`}
       style={{
+        ...viewerBox(size, reserve),
         maxHeight: fitHeight(reserve),
         transform: `translate(${view.pull.x}px, ${view.pull.y}px)`,
         transition: view.animate ? SETTLE : "none",

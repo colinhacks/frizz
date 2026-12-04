@@ -13,6 +13,8 @@ declare global {
     __sheetPicks?: number[]
     __remountGalleries?: () => void
     __galleryHeightsAtMount?: number[]
+    __learnImageSizes?: typeof import("../lib/imageSizes.ts").learnImageSizes
+    __openLightbox?: typeof import("../store.ts").openLightbox
   }
 }
 
@@ -65,8 +67,12 @@ const TILES = 14
 const VIDEO_TILES = 1
 
 // `served.missing` makes the deliberately missing picture load from then on, as a file the worker writes
-// after the message that names it does.
-async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served = { missing: false }) {
+// after the message that names it does. A path `served.hold` names is answered only once `release()` is
+// called, as a large file on a slow link would be.
+interface Served { missing: boolean; hold?: (path: string) => boolean; held?: (() => void)[] }
+const release = (served: Served) => { for (const answer of served.held?.splice(0) ?? []) answer() }
+
+async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served: Served = { missing: false }) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   const page = await browser.newPage()
@@ -80,6 +86,10 @@ async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served 
     const url = new URL(request.url())
     if (url.pathname !== "/_frizz/local-image") return void request.continue()
     const path = url.searchParams.get("path") ?? ""
+    if (served.hold?.(path)) return void (served.held ??= []).push(() => answer(request, path))
+    answer(request, path)
+  })
+  const answer = (request: { headers(): Record<string, string>; respond(response: { status: number; contentType?: string; headers?: Record<string, string>; body: string | Buffer }): Promise<void> }, path: string) => {
     if (path.endsWith(".webm")) {
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers().range ?? "")
       if (!range) return void request.respond({ status: 200, contentType: "video/webm", headers: { "accept-ranges": "bytes" }, body: CLIP })
@@ -95,7 +105,7 @@ async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served 
     const size = /-(\d+)x(\d+)\.png$/.exec(path)
     if (!size || (path.includes("missing") && !served.missing)) return void request.respond({ status: 404, body: "404" })
     void request.respond({ status: 200, contentType: "image/png", body: png(Number(size[1]), Number(size[2])) })
-  })
+  }
   await page.goto(new URL("/lightbox-fixture.html", baseUrl).href, { waitUntil: "networkidle2" })
   // Every picture settled — decoded, or failed and dropped — every video's shape known, and the rows
   // re-justified on real shapes.
@@ -881,6 +891,72 @@ test("a video is a tile of its first frame with a play mark, and plays in the vi
     )
     await page.keyboard.press("Escape")
     await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// The viewer's element and its box on the frame it is first drawn, before its file has arrived.
+const viewerBox = (page: Page, tag: "img" | "video") => page.evaluate((tag) => new Promise<{ width: number; height: number; visible: boolean; loaded: boolean } | null>((resolve) => {
+  const read = () => {
+    const el = document.querySelector<HTMLImageElement | HTMLVideoElement>(`[data-lightbox] ${tag}`)
+    if (!el) return void requestAnimationFrame(read)
+    const box = el.getBoundingClientRect()
+    resolve({
+      width: box.width,
+      height: box.height,
+      visible: getComputedStyle(el).visibility === "visible",
+      loaded: el instanceof HTMLImageElement ? el.complete && el.naturalWidth > 0 : el.readyState > 0,
+    })
+  }
+  read()
+}), tag)
+
+test("the viewer opens a picture or a video at its settled box before its file arrives", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const served: Served = { missing: false }
+  const { browser, page, errors } = await launch(DESKTOP, served)
+  try {
+    // A picture whose size came with its message, never loaded on the page: the viewer reserves the box
+    // `object-contain` settles it into (1000px window less the stage's 64px sides; 1200×800 fits at 872px
+    // wide), and the file landing changes nothing.
+    const known = "/shots/held-known-1200x800.png"
+    served.hold = (path) => path.startsWith("/shots/held-")
+    await page.evaluate((path) => {
+      window.__learnImageSizes!({ [path]: [1200, 800] })
+      window.__openLightbox!([{ path, label: "held-known-1200x800.png", titled: false }], 0)
+    }, known)
+    const before = (await viewerBox(page, "img"))!
+    assert.equal(before.loaded, false, "the held file arrived early")
+    assert.ok(close(before.width, 872, 0.5) && close(before.height, 872 / 1.5, 0.5), `before the file: ${before.width}×${before.height}`)
+    release(served)
+    await page.waitForFunction(() => document.querySelector<HTMLImageElement>("[data-lightbox] img")?.complete)
+    const after = (await viewerBox(page, "img"))!
+    assert.ok(close(after.width, before.width, 0.5) && close(after.height, before.height, 0.5), `after the file: ${after.width}×${after.height}`)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+
+    // A picture of no known size is laid out by its file, as before: nothing to reserve.
+    await page.evaluate(() => window.__openLightbox!([{ path: "/shots/held-unknown-1200x800.png", label: "held-unknown-1200x800.png", titled: false }], 0))
+    const unknown = (await viewerBox(page, "img"))!
+    assert.deepEqual([unknown.loaded, unknown.height], [false, 0], "an unsized picture reserved a box")
+    release(served)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+
+    // A video opens at the size its tile read off its first frame (320×180, which fits the stage as it
+    // is), never the browser's 300×150 default box.
+    served.hold = (path) => path.endsWith(".webm")
+    await (await page.$("[data-fixture-message='3'] [data-lightbox-video]"))!.click()
+    const video = (await viewerBox(page, "video"))!
+    assert.equal(video.loaded, false, "the held video arrived early")
+    assert.ok(video.visible, "the sized video is hidden")
+    assert.ok(close(video.width, 320) && close(video.height, 180), `before the file: ${video.width}×${video.height}`)
+    release(served)
+    served.hold = undefined
+    await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>("[data-lightbox] video")?.readyState ?? 0) > 0)
+    const played = (await viewerBox(page, "video"))!
+    assert.ok(close(played.width, video.width, 0.5) && close(played.height, video.height, 0.5), `after the file: ${played.width}×${played.height}`)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
