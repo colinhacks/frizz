@@ -114,7 +114,12 @@ const targetRowHeight = (width: number) => clamp(width / 4, 112, 180)
 // a phone — they are kept, because a before and an after side by side is how most hand-offs are meant to
 // be read. The choice is made from the pictures' shapes and the gallery's width, both known before a byte
 // of any picture has arrived (lib/imageSizes), so a gallery never switches as its files come in.
+//
+// Only a NARROW gallery becomes one. A desktop thread aims its rows at 112–180px (targetRowHeight), so a
+// mixed set there can settle on one row a little under the cut (four captures at ~860px: one row 146px
+// tall) that still reads fine at that width, and a strip there only hid pictures the rows had room for.
 const STRIP_BELOW = 150
+const STRIP_WIDTH = 480
 // The strip's pictures are drawn this tall at most (a share of the width, within reason), and each no
 // wider than this share of the gallery, so the next one always shows at the edge.
 const stripHeight = (width: number) => clamp(Math.round(width * 0.6), 160, 320)
@@ -179,7 +184,7 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   // register, so the rows stay level.
   const labelled = tiles.some((tile) => tile.entry.caption)
   const images: LightboxImage[] = shown.map((tile) => lightboxImage(tile.entry, tile.path!))
-  const strip = shown.length > 1 && rows.some((row) => row.height < STRIP_BELOW)
+  const strip = shown.length > 1 && width < STRIP_WIDTH && rows.some((row) => row.height < STRIP_BELOW)
   const pictureProps = (tile: Tile, index: number) => ({
     tile,
     ratio: ratioOf(tile),
@@ -348,7 +353,8 @@ function GalleryStrip({ width, ratios, labelled, children }: {
   const show = (index: number) => {
     const slide = stripEl?.children[index] as HTMLElement | undefined
     if (!stripEl || !slide) return
-    stripEl.scrollTo({ left: slide.offsetLeft - (stripEl.clientWidth - slide.offsetWidth) / 2, behavior: "smooth" })
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    stripEl.scrollTo({ left: slide.offsetLeft - (stripEl.clientWidth - slide.offsetWidth) / 2, behavior: still ? "auto" : "smooth" })
   }
   return (
     <div data-lightbox-strip className="flex min-w-0 flex-col gap-1">
