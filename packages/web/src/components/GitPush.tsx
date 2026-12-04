@@ -54,9 +54,10 @@ const awaiting = new Map<string, { since: number; count: number; destination: st
 
 /**
  * The doors on screen for each checkout, told when a push there lands so they can show it landing (below).
- * A push that lands with no door on screen for its checkout still says so with a toast.
+ * Each answers whether it did: All projects showing another project leaves that project's panel alone. A
+ * push that lands with no door showing its checkout still says so with a toast.
  */
-const landers = new Map<string, Set<() => void>>()
+const landers = new Map<string, Set<(root: string) => boolean>>()
 
 function notePushOutcome(state: GitPushState): GitPushState {
   const pending = awaiting.get(state.root)
@@ -65,9 +66,9 @@ function notePushOutcome(state: GitPushState): GitPushState {
     // Only on the server's word that THIS push landed: a failure whose HEAD has since moved shows no error,
     // and a server restarted meanwhile remembers no push at all, and neither is a success.
     if (state.lastPush?.since === pending.since && state.lastPush.ok) {
-      const doors = landers.get(state.root)
-      if (doors?.size) for (const land of doors) land()
-      else showToast(`Pushed ${plural(pending.count, "commit")} to ${pending.destination}`)
+      let shown = false
+      for (const land of landers.get(state.root) ?? []) shown = land(state.root) || shown
+      if (!shown) showToast(`Pushed ${plural(pending.count, "commit")} to ${pending.destination}`)
     }
   }
   return state
@@ -105,14 +106,17 @@ const PANEL_CLASS = "push-popover w-[22rem] max-w-[calc(100vw-24px)]"
 /**
  * One door's open state, and what it draws while a push lands: the value it had when the push went out,
  * until the chip has shown its check and left. A landed door does not reopen. `roots` are the checkouts the
- * door pushes, so a push that finishes after its request answered lands it too.
+ * door pushes, so a push that finishes after its request answered lands it too, if `shows` says the door is
+ * showing that checkout: a door for several (All projects) lands only the one it has open.
  */
-function useLanding<T>(live: T, roots: readonly string[]) {
+function useLanding<T>(live: T, roots: readonly string[], shows?: (root: string) => boolean) {
   const [open, setOpen] = useState(false)
-  const [landed, setLanded] = useState<{ value: T } | null>(null)
+  const [landed, setLanded] = useState<{ value: T; root: string } | null>(null)
   // The latest value, for a landing the query reports: it runs before the read that emptied the chip renders.
   const latest = useRef(live)
   latest.current = live
+  const showsNow = useRef(shows)
+  showsNow.current = shows
   useEffect(() => {
     if (!landed) return
     const close = setTimeout(() => setOpen(false), PANEL_HOLD_MS)
@@ -125,7 +129,11 @@ function useLanding<T>(live: T, roots: readonly string[]) {
   const key = roots.join("\n")
   useEffect(() => {
     if (!key) return
-    const land = () => setLanded((now) => now ?? { value: latest.current })
+    const land = (root: string) => {
+      if (showsNow.current && !showsNow.current(root)) return false
+      setLanded((now) => now ?? { value: latest.current, root })
+      return true
+    }
     const keys = key.split("\n")
     for (const root of keys) landers.set(root, (landers.get(root) ?? new Set()).add(land))
     return () => {
@@ -139,7 +147,8 @@ function useLanding<T>(live: T, roots: readonly string[]) {
     },
     shown: landed ? landed.value : live,
     landed: landed !== null,
-    land: () => setLanded({ value: live }),
+    landedRoot: landed?.root,
+    land: (root: string) => setLanded({ value: live, root }),
   }
 }
 
@@ -188,7 +197,7 @@ function ProjectPushChip({ size }: { size: ChipSize }) {
           style={exit.style}
         >
           <span className="max-w-[9rem] truncate">{state.branch}</span>
-          {landed ? <PushedMark /> : <AheadBehind state={state} />}
+          {landed ? <PushedMark className={INK.chipCheck[size]} /> : <AheadBehind state={state} />}
         </button>
       </PopoverTrigger>
       <PopoverContent side="bottom" align="end" className={PANEL_CLASS}>
@@ -224,7 +233,10 @@ function useAllPushStates(): { project: ProjectCard; state: GitPushState }[] {
 /** All projects' chip: the one project with something to push, or how many; its panel lists them. */
 function AllProjectsPushChip({ size }: { size: ChipSize }) {
   const live = useAllPushStates()
-  const door = useLanding(live, live.map((p) => p.state.root))
+  // The checkout whose panel is open, read when a push lands: another project's landing must not mark this
+  // one pushed or close it.
+  const showing = useRef<string | undefined>(undefined)
+  const door = useLanding(live, live.map((p) => p.state.root), (root) => showing.current === root)
   const [chosen, setChosen] = useState<string | null>(null)
   // The panel draws what it pushed until it has left. The chip does too when that was the only project, and
   // shows the check and leaves with it; with others still unpushed it goes on counting them, live, rather
@@ -236,6 +248,7 @@ function AllProjectsPushChip({ size }: { size: ChipSize }) {
   const exit = leaving(alone)
   const only = pending.length === 1 ? pending[0] : undefined
   const picked = only ?? pending.find((p) => p.project.slug === chosen)
+  showing.current = door.open ? picked?.state.root : undefined
   const chipOnly = chip.length === 1 ? chip[0] : undefined
   const total = chip.reduce((sum, p) => sum + p.state.ahead, 0)
   const label = chipOnly ? `${chipOnly.project.name}: ${plural(chipOnly.state.ahead, "commit")} not pushed` : `${plural(chip.length, "project")} with unpushed commits`
@@ -246,7 +259,7 @@ function AllProjectsPushChip({ size }: { size: ChipSize }) {
       <PopoverTrigger asChild>
         <button type="button" data-git-push-chip="all" title={label} aria-label={label} className={`${chipClass(size)} ${exit.className ?? ""}`} style={exit.style}>
           <span className="max-w-[9rem] truncate">{chipOnly ? chipOnly.project.name : plural(chip.length, "project")}</span>
-          {alone ? <PushedMark /> : chipOnly ? <AheadBehind state={chipOnly.state} /> : <span className="font-semibold tabular-nums">↑{total}</span>}
+          {alone ? <PushedMark className={INK.chipCheck[size]} /> : chipOnly ? <AheadBehind state={chipOnly.state} /> : <span className="font-semibold tabular-nums">↑{total}</span>}
         </button>
       </PopoverTrigger>
       <PopoverContent side="bottom" align="end" className={PANEL_CLASS}>
@@ -264,7 +277,7 @@ function AllProjectsPushChip({ size }: { size: ChipSize }) {
             )}
             {/* Keyed on the project, so moving between the list and a project's panel fades instead of cutting. */}
             <div key={picked.project.slug} className="animate-[overlay-in_160ms_ease-out]">
-              <PushPanel state={picked.state} project={picked.project} landed={door.landed} onPushed={door.land} onDone={() => door.onOpenChange(false)} />
+              <PushPanel state={picked.state} project={picked.project} landed={door.landedRoot === picked.state.root} onPushed={door.land} onDone={() => door.onOpenChange(false)} />
             </div>
           </ProjectScope>
         ) : (
@@ -299,9 +312,24 @@ function AheadBehind({ state }: { state: GitPushState }) {
   )
 }
 
-/** The chip's reading once its push has landed, in place of `↑N`. */
-function PushedMark() {
-  return <Check size={13} strokeWidth={2.5} aria-hidden="true" className="shrink-0 text-success" />
+/**
+ * WHERE EACH MARK BESIDE TEXT SITS, measured against its label's cap band (ink-align, sans, 2026-12-04).
+ * Icons are sized in `em`, so they scale with their text. Text snaps to whole pixels and an icon under a
+ * transform does not, so each size gets its own nudge, read off that size. Box-centered they read: the
+ * chip's check 0.56px high at 12px, 0.25px high at 13.5px and level at 11.5px; the rail line's, set in the text, 2.56px high;
+ * the button's spinner and check level at 12.5px, and 0.81px and 0.56px high at a phone's 14px.
+ * Re-measure, rather than re-guess, if a size or an icon changes.
+ */
+const INK = {
+  chipCheck: { row: "translate-y-[0.56px]", phone: "translate-y-[0.25px]", compact: "" } satisfies Record<ChipSize, string>,
+  railCheck: "translate-y-[2.56px]",
+  buttonSpinner: "size-[1.04em] pointer-coarse:translate-y-[0.81px]",
+  buttonCheck: "size-[1.12em] pointer-coarse:translate-y-[0.56px]",
+}
+
+/** The chip's reading once its push has landed, in place of `↑N`: 13px beside 12px text, scaling with it. */
+function PushedMark({ className }: { className: string }) {
+  return <Check strokeWidth={2.5} aria-hidden="true" className={`size-[1.08em] shrink-0 text-success ${className}`} />
 }
 
 /** A registered worktree's push line, at the head of its Changes group on the rail. Nothing when nothing to push. */
@@ -313,7 +341,7 @@ export function WorktreePushLine({ root, inset }: { root: string; inset: number 
   return (
     <div data-git-push-line="" className={`flex min-w-0 items-center gap-2 py-0.5 pr-2 text-[12px] leading-5 ${exit.className ?? ""}`} style={{ paddingLeft: inset, ...exit.style }}>
       <span className="min-w-0 flex-1 truncate text-muted" title={landed ? `Pushed to ${state.destination}` : `${plural(state.ahead, "commit")} not on ${state.destination}`}>
-        <span className="text-fg/85">{state.branch}</span> {landed ? <span className="inline-flex translate-y-[0.125em]"><PushedMark /></span> : <AheadBehind state={state} />} → {state.destination}
+        <span className="text-fg/85">{state.branch}</span> {landed ? <span className="inline-flex"><PushedMark className={INK.railCheck} /></span> : <AheadBehind state={state} />} → {state.destination}
       </span>
       <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger asChild>
@@ -348,8 +376,8 @@ export function PushPanel({ state, project: given, landed = false, onPushed, onD
   project?: ProjectCard
   /** The push went out: the button reads "Pushed" while the door holds the state it pushed. */
   landed?: boolean
-  /** Called when a push lands at once; the door then shows it landing and closes on its own. */
-  onPushed: () => void
+  /** Called with the checkout when a push lands at once; the door then shows it landing and closes on its own. */
+  onPushed: (root: string) => void
   onDone: () => void
 }) {
   const api = useRpc()
@@ -378,7 +406,7 @@ export function PushPanel({ state, project: given, landed = false, onPushed, onD
         return
       }
       // No toast: the button says "Pushed" and the chip shows a check before both leave.
-      onPushed()
+      onPushed(state.root)
     },
     onSettled: refresh,
   })
@@ -599,8 +627,8 @@ function PanelButton({ phase, disabled = false, onClick, labels }: {
   const busy = phase !== "idle"
   const faces: [PushPhase, React.ReactNode][] = [
     ["idle", labels.idle],
-    ["pending", <><Loader2 size={13} aria-hidden="true" className="shrink-0 animate-spin" />{labels.pending}</>],
-    ...(labels.done ? [["done", <><Check size={14} strokeWidth={2.5} aria-hidden="true" className="shrink-0" />{labels.done}</>] as [PushPhase, React.ReactNode]] : []),
+    ["pending", <><Loader2 aria-hidden="true" className={`shrink-0 animate-spin ${INK.buttonSpinner}`} />{labels.pending}</>],
+    ...(labels.done ? [["done", <><Check strokeWidth={2.5} aria-hidden="true" className={`shrink-0 ${INK.buttonCheck}`} />{labels.done}</>] as [PushPhase, React.ReactNode]] : []),
   ]
   const at = faces.findIndex(([key]) => key === phase)
   return (
@@ -611,9 +639,10 @@ function PanelButton({ phase, disabled = false, onClick, labels }: {
       aria-busy={phase === "pending" || undefined}
       data-phase={phase}
       onClick={() => { if (!busy) onClick() }}
-      // Centered in its box, the label read 0.94px high at 12.5px and 0.56px low at a phone's 14px (ink-align,
-      // sans, 2026-12-03): `pt-0.5` drops the first, `pb-0.5` lifts the second.
-      className="button-outline grid h-7 shrink-0 items-center overflow-hidden rounded-md bg-fg px-3 pt-0.5 text-[12.5px] font-medium text-bg outline-none transition-[opacity,transform] duration-150 [grid-template-areas:'face'] hover:opacity-90 active:scale-[0.97] disabled:opacity-45 aria-disabled:cursor-default aria-disabled:hover:opacity-100 aria-disabled:active:scale-100 pointer-coarse:h-10 pointer-coarse:px-4 pointer-coarse:pt-0 pointer-coarse:pb-0.5 pointer-coarse:text-[14px]"
+      // Whole-pixel lines (`leading-4`, `leading-5`): the inherited 1.5 put the label on a half pixel, and
+      // the text snapped by up to 0.9px depending on where the button sat. On them, centered, the label reads
+      // 0.06px off at 12.5px, and 0.56px low at a phone's 14px, which `pb-0.5` lifts (ink-align, sans, 2026-12-04).
+      className="button-outline grid h-7 shrink-0 items-center overflow-hidden rounded-md bg-fg px-3 text-[12.5px] leading-4 pointer-coarse:leading-5 font-medium text-bg outline-none transition-[opacity,transform] duration-150 [grid-template-areas:'face'] hover:opacity-90 active:scale-[0.97] disabled:opacity-45 aria-disabled:cursor-default aria-disabled:hover:opacity-100 aria-disabled:active:scale-100 pointer-coarse:h-10 pointer-coarse:px-4 pointer-coarse:pb-0.5 pointer-coarse:text-[14px]"
     >
       {faces.map(([key, face], i) => (
         <span
