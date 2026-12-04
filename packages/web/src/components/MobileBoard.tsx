@@ -57,6 +57,7 @@ import { forgoAuroraEntrance, QueueAurora } from "./QueueAurora.tsx"
 import { PhoneTabBadge } from "./PhoneTabBadge.tsx"
 import { useShownTitle } from "../lib/pendingRename.ts"
 import { CountBadge } from "./CountBadge.tsx"
+import { loadMoreDone, useDoneList, type DoneList } from "../lib/doneHistory.ts"
 
 // THE PHONE'S BOARD — a header, ONE list, a bar at the bottom (Queue · Running · Snoozed · Done), and a +.
 //
@@ -672,6 +673,53 @@ function useBoardArrival(loaded: boolean): boolean {
   return arriving
 }
 
+// How far below the screen the end of the Done tab's rows may be before the next page is read: a screen
+// and more, so a reader scrolling at a reading pace meets rows rather than the line below.
+const DONE_READ_AHEAD_PX = 1200
+
+/**
+ * THE FOOT OF THE DONE TAB while older Done threads are still on the server (lib/doneHistory.ts). It reads
+ * the next page once it comes within DONE_READ_AHEAD_PX of the screen — asked on every scroll and after
+ * every page lands, since a page that leaves it still in reach must read another — and says so while one
+ * is on its way. A read that failed offers to try again rather than trying forever.
+ */
+function DoneMore({ list }: { list: DoneList }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const { loading, failed } = list
+  const rowCount = list.rows.length
+  useEffect(() => {
+    if (loading || failed) return
+    let frame = 0
+    const check = () => {
+      frame = 0
+      const el = ref.current
+      if (el && el.getBoundingClientRect().top < window.innerHeight + DONE_READ_AHEAD_PX) loadMoreDone()
+    }
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(check)
+    }
+    check()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    window.addEventListener("resize", onScroll)
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      window.removeEventListener("scroll", onScroll)
+      window.removeEventListener("resize", onScroll)
+    }
+  }, [loading, failed, rowCount])
+  return (
+    <div ref={ref} data-mobile-done-more className="py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px] text-muted">
+      {failed ? (
+        <button type="button" className="text-muted active:text-fg" onClick={() => loadMoreDone()}>
+          Couldn’t load older threads. Try again
+        </button>
+      ) : (
+        <span aria-live="polite">{loading ? "Loading older threads…" : "\u00a0"}</span>
+      )}
+    </div>
+  )
+}
+
 function EmptyBand({ label }: { label: string }) {
   return (
     <EmptyStage>
@@ -878,7 +926,10 @@ export function MobileBoard() {
   const [pinnedShelfUp, setPinnedShelfUp] = useState(false)
   const onPinnedShownEmpty = useCallback((empty: boolean | null) => setPinnedShelfUp(empty === false), [])
   const shelfShown = onQueueTab && !!board && (lists.pinned.length > 0 || pinnedShelfUp)
-  const rows = statusView ? null : tab === "queue" ? queueRows : lists[tab]
+  // The Done tab draws the Done threads down to the oldest the board is sure of: it holds only the newest
+  // of them, and reads older pages as the tab is scrolled near its end (lib/doneHistory.ts, DoneMore).
+  const doneList = useDoneList(lists.done)
+  const rows = statusView ? null : tab === "queue" ? queueRows : tab === "done" ? doneList.rows : lists[tab]
   // The empty Running list's entrance plays again when its last row leaves while the tab is open
   // (WorkingEmpty).
   const onRunning = tab === "running" && !statusView
@@ -1104,6 +1155,7 @@ export function MobileBoard() {
         ) : (
           <>
             <div><ThreadRows key={rowsKey} rows={rows ?? []} list={tab} rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
+            {tab === "done" && doneList.more ? <DoneMore list={doneList} /> : null}
             {/* The empty Running list is the empty card the Queue's aurora matches (WorkingEmpty); the other
                 two lists say so in a line. */}
             {listShownEmpty ? (

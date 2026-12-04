@@ -1,0 +1,151 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import type { BoardDonePage, BoardSnapshot, ThreadView } from "@frizz/shared"
+import { compareDone, doneCursorOf } from "@frizz/shared"
+import { applyDelta, holdThreads, resetProjectState, setBoard, store } from "../store.ts"
+import { orderDone } from "../groups.ts"
+import { doneHistory, doneRowsShown, loadMoreDone, requestThread, setDoneSource, threadLookupState } from "./doneHistory.ts"
+
+// A PAGE'S BOARD HOLDS ONLY THE NEWEST DONE THREADS (server board-window.ts), and lib/doneHistory.ts reads
+// the rest as they are needed. These pin the client's half of that contract: the Done list never draws a
+// row out of its true order, paging walks the whole band once, a thread named by its slug is read before
+// it is called missing, and nothing read late overwrites, or brings back, what the board's stream has
+// already said.
+
+function done(id: string, minute: number): ThreadView {
+  return {
+    id,
+    title: id,
+    kind: "session",
+    state: "archived",
+    archived: false,
+    runtime: "exited",
+    archivedAt: new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString(),
+    dependsOn: [],
+  } as unknown as ThreadView
+}
+
+const ALL = Array.from({ length: 30 }, (_, i) => done(`t${String(i).padStart(2, "0")}`, i))
+const NEWEST_FIRST = [...ALL].sort((a, b) => compareDone(doneCursorOf(a), doneCursorOf(b)))
+
+/** The server's side, in miniature: the newest `n` as a board, the rest paged after a cursor. */
+function serverBoard(n: number): BoardSnapshot {
+  const window = NEWEST_FIRST.slice(0, n)
+  return {
+    projectDir: "/p",
+    projectName: "p",
+    projectLabel: "p",
+    threads: window,
+    errors: [],
+    warnings: [],
+    doneCount: ALL.length,
+    olderDone: { before: doneCursorOf(window.at(-1)!), count: ALL.length - n },
+  }
+}
+function page(before: { at: number; id: string } | undefined, limit: number): BoardDonePage {
+  const from = before ? NEWEST_FIRST.findIndex((t) => compareDone(doneCursorOf(t), before) > 0) : 0
+  const threads = from < 0 ? [] : NEWEST_FIRST.slice(from, from + limit)
+  const more = from >= 0 && from + limit < NEWEST_FIRST.length
+  return more ? { threads, next: doneCursorOf(threads.at(-1)!) } : { threads }
+}
+
+function source(pages: { calls: number }, limit = 7, slugRead?: (slugs: string[]) => ThreadView[]) {
+  setDoneSource("", {
+    boardDone: async ({ before }) => {
+      pages.calls++
+      return page(before, limit)
+    },
+    boardThreads: async ({ slugs }) => ({ threads: slugRead ? slugRead(slugs) : NEWEST_FIRST.filter((t) => slugs.includes(t.id)) }),
+    hold: (threads) => void holdThreads(threads),
+    key: (slug) => slug,
+  })
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const shownNow = () => doneRowsShown(orderDone([...(store.board?.threads ?? [])] as ThreadView[]), doneHistory.scopes[""]?.boundary ?? null)
+
+test("the Done list is drawn down to the window's edge, and paging walks the rest once, in order", async () => {
+  resetProjectState()
+  const pages = { calls: 0 }
+  source(pages)
+  assert.equal(setBoard(serverBoard(10)), true)
+  assert.deepEqual(shownNow().map((t) => t.id), NEWEST_FIRST.slice(0, 10).map((t) => t.id))
+  for (let guard = 0; doneHistory.scopes[""]!.before && guard < 10; guard++) {
+    loadMoreDone()
+    await settle()
+  }
+  assert.equal(pages.calls, 3, "20 older threads, 7 a page")
+  assert.deepEqual(shownNow().map((t) => t.id), NEWEST_FIRST.map((t) => t.id), "every Done thread, in the band's order")
+  assert.equal(store.board!.threads.length, ALL.length, "each once")
+})
+
+test("a Done thread past the window that reaches the board early waits for the pages to reach it", () => {
+  resetProjectState()
+  source({ calls: 0 })
+  setBoard(serverBoard(10))
+  // An old Done thread a delta carried (something about it changed): it is on the board, so lookups find
+  // it, but drawn now it would sit above rows the list has not read yet.
+  const stray = NEWEST_FIRST[25]!
+  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [stray], removed: [] })
+  assert.ok(store.board!.threads.some((t) => t.id === stray.id))
+  assert.ok(!shownNow().some((t) => t.id === stray.id))
+})
+
+test("a thread named by its slug is pending until the server answers, then found or missing", async () => {
+  resetProjectState()
+  source({ calls: 0 })
+  setBoard(serverBoard(10))
+  const old = NEWEST_FIRST[20]!
+  assert.equal(threadLookupState(old.id), "pending", "not on the board, but the board left threads out")
+  requestThread(old.id)
+  await settle()
+  assert.ok(store.board!.threads.some((t) => t.id === old.id), "read onto the board")
+  requestThread("no-such-thread")
+  await settle()
+  assert.equal(threadLookupState("no-such-thread"), "missing")
+})
+
+test("a board that left nothing out answers a lookup itself: absent is missing", () => {
+  resetProjectState()
+  source({ calls: 0 })
+  const whole = { ...serverBoard(30), olderDone: undefined }
+  setBoard(whole)
+  assert.equal(threadLookupState("no-such-thread"), undefined)
+})
+
+test("a read that raced the stream never overwrites a thread the board holds, nor brings back a removed one", async () => {
+  resetProjectState()
+  const old = NEWEST_FIRST[20]!
+  const removed = NEWEST_FIRST[21]!
+  // The read answers with a stale copy of `old` and with `removed`, which a delta deleted meanwhile.
+  source({ calls: 0 }, 7, () => [{ ...old, title: "stale" }, removed])
+  setBoard(serverBoard(10))
+  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [{ ...old, title: "fresh" }], removed: [removed.id] })
+  requestThread(old.id)
+  requestThread(removed.id)
+  await settle()
+  assert.equal(store.board!.threads.find((t) => t.id === old.id)?.title, "fresh")
+  assert.ok(!store.board!.threads.some((t) => t.id === removed.id))
+  assert.equal(threadLookupState(removed.id), "missing")
+})
+
+test("the Done count is the server's, and a delta moves it", () => {
+  resetProjectState()
+  source({ calls: 0 })
+  setBoard(serverBoard(10))
+  assert.equal(doneHistory.scopes[""]!.doneCount, 30)
+  const { threads: _threads, ...meta } = { ...serverBoard(10), doneCount: 31 }
+  applyDelta({ type: "board-delta", seq: 1, bootId: "b", upserts: [], removed: [], meta: { ...meta, errorItems: [] } })
+  assert.equal(doneHistory.scopes[""]!.doneCount, 31)
+})
+
+test("a new board read starts the window over, and a page read for the old one is dropped", async () => {
+  resetProjectState()
+  source({ calls: 0 })
+  setBoard(serverBoard(10))
+  loadMoreDone()
+  setBoard(serverBoard(10)) // a resync lands while the page is on its way
+  await settle()
+  assert.equal(store.board!.threads.length, 10)
+  assert.deepEqual(doneHistory.scopes[""]!.before, serverBoard(10).olderDone!.before)
+})

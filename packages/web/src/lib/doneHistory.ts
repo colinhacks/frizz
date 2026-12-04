@@ -1,0 +1,285 @@
+import { useEffect, useMemo } from "react"
+import { proxy, useSnapshot } from "valtio"
+import type { BoardDoneInput, BoardDonePage, BoardSnapshot, BoardThreadsInput, BoardThreadsResult, DoneCursor, ThreadView } from "@frizz/shared"
+import { compareDone, doneBandThread, doneCursorOf } from "@frizz/shared"
+import { splitThreadKey } from "./threadKey.ts"
+
+// THE DONE THREADS A BOARD DID NOT SEND, read as they are needed.
+//
+// A page's board holds every thread that can still move and only the newest Done ones (server
+// board-window.ts, since 2026-12-04): at 472 threads the whole board was ~780 KB, nearly all of it Done
+// rows a phone may never scroll to. So the store's board is no longer every thread the project has, and
+// everything that assumed it was asks here instead:
+//
+//   · THE DONE LIST (the rail's band, the phone's tab, the Console's band) draws the Done rows down to
+//     the oldest one it is sure of (`useDoneList`), and reads the next page when it is scrolled near
+//     there (`loadMoreDone`). Rows past that point are drawn only once the pages reach them, so the list
+//     is always the true order's first rows and never a row out of place.
+//   · THE DONE COUNT is the server's (`doneCount`, counted on its whole board), moved by this page's own
+//     optimistic overlays as the rows are (`useDoneTotal`).
+//   · A THREAD NAMED BY ITS SLUG that the board was not sent — a `/thread/<slug>` link, a route, a
+//     search hit — is read by slug (`requestThread`), and a surface showing it waits for that answer
+//     (`threadLookupState`) before it calls the thread missing.
+//
+// What is read lands on the store's board like any other thread, so every lookup by slug finds it, and
+// the board's deltas keep it current: they are the whole board's, Done threads included.
+//
+// A SCOPE is one project's board: "" on a project's page, the project's slug on the Console, which
+// merges every project's board under keys (lib/threadKey.ts). Each says where its window stopped, and
+// the transport that reads it registers how to ask its server and how to put what comes back on the
+// board (`setDoneSource`).
+
+/** How many older Done threads one read asks for: two phone screens and more, one desktop band's worth. */
+export const DONE_PAGE = 100
+
+export interface DoneSource {
+  boardDone(input: BoardDoneInput): Promise<BoardDonePage>
+  boardThreads(input: BoardThreadsInput): Promise<BoardThreadsResult>
+  /** Put these threads, as the server names them, on the board, skipping any it already holds. */
+  hold(threads: ThreadView[]): void
+  /** The id the board holds a thread of this scope under (its key on the Console). */
+  key(slug: string): string
+}
+
+interface Scope {
+  /** Every Done thread up to this one is on the board; the next page starts after it. Null: none left out. */
+  before: DoneCursor | null
+  /** `before` as the board names it (keyed on the Console), which the board's rows are compared with. */
+  boundary: DoneCursor | null
+  /** The Done band's true size, the server's count; undefined from a server too old to send it. */
+  doneCount: number | undefined
+  /** Did this board leave anything out? Only then can a thread it lacks still be the server's. */
+  windowed: boolean
+  loading: boolean
+  failed: boolean
+  generation: number
+}
+
+export const doneHistory = proxy({
+  scopes: {} as Record<string, Scope>,
+  /** A thread asked for by slug: being read, or the server said it has none. Keyed by the board's id. */
+  lookups: {} as Record<string, "pending" | "missing">,
+})
+
+const sources = new Map<string, DoneSource>()
+// Ids a delta removed since the scope's board was read: a page or a lookup read before the removal must
+// not put the thread back.
+const removedSince = new Map<string, Set<string>>()
+let generation = 0
+
+export function setDoneSource(scope: string, source: DoneSource): void {
+  sources.set(scope, source)
+}
+
+/** The scope a board id belongs to: the page's own board, or on the Console the project its key names. */
+function scopeOf(id: string): string {
+  if (doneHistory.scopes[""]) return ""
+  return splitThreadKey(id)?.project ?? ""
+}
+
+/** A board was read: its window replaces whatever this scope had paged in. */
+export function noteBoardKeyframe(scope: string, board: BoardSnapshot): void {
+  const key = sources.get(scope)?.key ?? ((slug: string) => slug)
+  const before = board.olderDone?.before ?? null
+  doneHistory.scopes[scope] = {
+    before,
+    boundary: before ? { at: before.at, id: key(before.id) } : null,
+    doneCount: board.doneCount,
+    windowed: board.olderDone !== undefined,
+    loading: false,
+    failed: false,
+    generation: ++generation,
+  }
+  removedSince.set(scope, new Set())
+  for (const id of Object.keys(doneHistory.lookups)) if (scopeOf(id) === scope) delete doneHistory.lookups[id]
+}
+
+/** A delta applied to the scope's board. `removed` as the board names them. */
+export function noteBoardDelta(scope: string, removed: readonly string[], meta: Partial<Pick<BoardSnapshot, "doneCount">> | undefined): void {
+  const s = doneHistory.scopes[scope]
+  if (!s) return
+  if (removed.length) {
+    const set = removedSince.get(scope) ?? new Set<string>()
+    for (const id of removed) set.add(id)
+    removedSince.set(scope, set)
+  }
+  if (meta && "doneCount" in meta) s.doneCount = meta.doneCount
+}
+
+/** Forget a scope (its project left the Console), or every scope (the page left its project). */
+export function forgetDoneHistory(scope?: string): void {
+  if (scope === undefined) {
+    doneHistory.scopes = {}
+    doneHistory.lookups = {}
+    removedSince.clear()
+    return
+  }
+  delete doneHistory.scopes[scope]
+  removedSince.delete(scope)
+  for (const id of Object.keys(doneHistory.lookups)) if (scopeOf(id) === scope) delete doneHistory.lookups[id]
+}
+
+/** Put a read's threads on the scope's board, less any a delta has removed since; returns those kept. */
+function hold(scope: string, threads: ThreadView[]): ThreadView[] {
+  const source = sources.get(scope)
+  if (!source || threads.length === 0) return []
+  const removed = removedSince.get(scope)
+  const kept = removed?.size ? threads.filter((t) => !removed.has(source.key(t.id))) : threads
+  source.hold(kept)
+  return kept
+}
+
+// ── the Done list ──────────────────────────────────────────────────────────────────────────────────
+
+type Scopes = Readonly<Record<string, Readonly<Scope>>>
+
+/** The newest point any scope's window stopped at: below it the board's Done rows are not all there. */
+function boundaryOf(scopes: Scopes): DoneCursor | null {
+  let out: DoneCursor | null = null
+  for (const s of Object.values(scopes)) if (s.boundary && (!out || compareDone(s.boundary, out) < 0)) out = s.boundary
+  return out
+}
+
+/** `rows`, the Done band in its order (groups.ts orderDone), down to `boundary`. */
+export function doneRowsShown(rows: readonly ThreadView[], boundary: DoneCursor | null): readonly ThreadView[] {
+  if (!boundary) return rows
+  let end = rows.length
+  while (end > 0 && compareDone(doneCursorOf(rows[end - 1]!), boundary) > 0) end--
+  return end === rows.length ? rows : rows.slice(0, end)
+}
+
+export interface DoneList {
+  /** The Done rows to draw: the band down to the oldest row every older one is known behind. */
+  rows: readonly ThreadView[]
+  /** Older Done threads are still on the server. */
+  more: boolean
+  loading: boolean
+  failed: boolean
+}
+
+/** The Done band as a list can draw it (see the header). `rows` is the band in its order. */
+export function useDoneList(rows: readonly ThreadView[]): DoneList {
+  const { scopes } = useSnapshot(doneHistory)
+  const boundary = boundaryOf(scopes)
+  const shown = useMemo(() => doneRowsShown(rows, boundary), [rows, boundary?.at, boundary?.id])
+  const all = Object.values(scopes)
+  return {
+    rows: shown,
+    more: all.some((s) => s.before !== null),
+    loading: all.some((s) => s.loading),
+    failed: all.some((s) => s.failed && s.before !== null),
+  }
+}
+
+/**
+ * The Done band's true size: the server's count, moved by what this page's overlays have moved (a row
+ * just marked done is Done here before the server says so). `bandRows` is the band as drawn, overlays
+ * and all; `held` the board's threads without them. A server that sends no count is counted here.
+ */
+export function useDoneTotal(bandRows: number, held: readonly ThreadView[]): number {
+  const { scopes } = useSnapshot(doneHistory)
+  const heldDone = useMemo(() => held.filter(doneBandThread).length, [held])
+  const all = Object.values(scopes)
+  if (all.length === 0 || all.some((s) => s.doneCount === undefined)) return bandRows
+  const server = all.reduce((sum, s) => sum + (s.doneCount ?? 0), 0)
+  return Math.max(bandRows, server + bandRows - heldDone)
+}
+
+/** Read the next page of older Done threads, from the scope whose window hides the most. */
+export function loadMoreDone(): void {
+  let pick: string | null = null
+  for (const [scope, s] of Object.entries(doneHistory.scopes)) {
+    if (!s.before || !s.boundary || !sources.has(scope)) continue
+    const current = pick === null ? null : doneHistory.scopes[pick]!.boundary!
+    if (!current || compareDone(s.boundary, current) < 0) pick = scope
+  }
+  if (pick === null) return
+  const scope = pick
+  const s = doneHistory.scopes[scope]!
+  if (s.loading) return
+  const gen = s.generation
+  const source = sources.get(scope)!
+  s.loading = true
+  s.failed = false
+  source.boardDone({ before: s.before!, limit: DONE_PAGE }).then(
+    (page) => {
+      const now = doneHistory.scopes[scope]
+      if (!now || now.generation !== gen) return
+      hold(scope, page.threads)
+      now.before = page.next ?? null
+      now.boundary = page.next ? { at: page.next.at, id: source.key(page.next.id) } : null
+      now.loading = false
+    },
+    () => {
+      const now = doneHistory.scopes[scope]
+      if (!now || now.generation !== gen) return
+      now.loading = false
+      now.failed = true
+    },
+  )
+}
+
+/** The command palette's search, past the board's window: the Done threads the server finds for `query`
+ *  land on the board, where the palette's own filter then finds them. */
+export function searchDone(query: string, limit = 50): void {
+  const q = query.trim()
+  if (!q) return
+  for (const [scope, s] of Object.entries(doneHistory.scopes)) {
+    const source = sources.get(scope)
+    if (!s.windowed || !source) continue
+    const gen = s.generation
+    source.boardDone({ query: q.slice(0, 200), limit }).then(
+      (page) => {
+        if (doneHistory.scopes[scope]?.generation === gen) hold(scope, page.threads)
+      },
+      () => {},
+    )
+  }
+}
+
+// ── a thread named by its slug ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Where a lookup of a thread the board does not hold stands: `pending` while the server may still have it
+ * (asked, or about to be: a surface asks with requestThread), `missing` once it said it has not, and
+ * undefined when the board left nothing out, so its absence is already the answer.
+ */
+export function threadLookupState(id: string, lookups: Readonly<Record<string, "pending" | "missing">> = doneHistory.lookups, scopes: Scopes = doneHistory.scopes): "pending" | "missing" | undefined {
+  const asked = lookups[id]
+  if (asked) return asked
+  const scope = scopes[""] ? "" : (splitThreadKey(id)?.project ?? "")
+  return scopes[scope]?.windowed && sources.has(scope) ? "pending" : undefined
+}
+
+/** The lookup state of a thread a surface shows, tracked so it re-renders when the lookup settles; a
+ *  thread the board does not hold is asked for. `held`: the board holds it. */
+export function useThreadLookup(id: string | null | undefined, held: boolean): "pending" | "missing" | undefined {
+  const { lookups, scopes } = useSnapshot(doneHistory)
+  const state = !id || held ? undefined : threadLookupState(id, lookups, scopes)
+  useEffect(() => {
+    if (id && state === "pending") requestThread(id)
+  }, [id, state])
+  return state
+}
+
+/** Ask the server for a thread the board does not hold. Once per id until its board is read again. */
+export function requestThread(id: string): void {
+  if (doneHistory.lookups[id]) return
+  const scope = scopeOf(id)
+  const s = doneHistory.scopes[scope]
+  const source = sources.get(scope)
+  if (!s?.windowed || !source) return
+  const gen = s.generation
+  doneHistory.lookups[id] = "pending"
+  source.boardThreads({ slugs: [scope === "" ? id : (splitThreadKey(id)?.slug ?? id)] }).then(
+    ({ threads }) => {
+      if (doneHistory.scopes[scope]?.generation !== gen) return
+      // Settled either way: on the board now, or the server has none (a delta removed it meanwhile).
+      if (hold(scope, threads).some((t) => source.key(t.id) === id)) delete doneHistory.lookups[id]
+      else doneHistory.lookups[id] = "missing"
+    },
+    () => {
+      if (doneHistory.scopes[scope]?.generation === gen) doneHistory.lookups[id] = "missing"
+    },
+  )
+}

@@ -18,6 +18,7 @@ import { setGithubRepo } from "./lib/githubAutolink.ts"
 import { resetGithubCards } from "./lib/githubHovercards.ts"
 import { setLocalPathBase } from "./lib/localPathBase.ts"
 import { basename } from "./lib/paths.ts"
+import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, threadLookupState } from "./lib/doneHistory.ts"
 import { prefersReducedMotion, SHEET_CLOSE_MS } from "./lib/sheet.ts"
 import type { RestartAttempt } from "./api/restart.ts"
 
@@ -419,7 +420,9 @@ export function resolveRoutedThread(): void {
     navigate(standaloneThreadHref(routed), { replace: true, reason: "a thread link the Console cannot place" })
     return
   }
-  const route = resolveThreadRoute(store.board, slug, threadBySlug)
+  // An older Done thread the board read left out is not missing: the surface it opens on reads it by its
+  // slug, showing its loader meanwhile (lib/doneHistory.ts).
+  const route = resolveThreadRoute(store.board, slug, threadBySlug, threadLookupState(slug))
   // A slug THIS project does not have. Since one server started serving every project that is usually
   // a thread another project has — a link a worker wrote names its slug alone, so it is not a rare
   // typo. Pushing the drawer anyway opened an empty sheet over the board that said nothing and offered
@@ -678,7 +681,25 @@ export function setBoard(board: BoardSnapshot): boolean {
   setLocalPathBase(board.projectDir, board.homeDir)
   plainArray(plainThreads(board.threads))
   store.board = board
+  // The board read holds only its newest Done threads; what it left out is read as it is needed.
+  noteBoardKeyframe("", board)
   return true
+}
+
+/**
+ * Put threads read apart from the board — an older page of Done, a thread read by its slug
+ * (lib/doneHistory.ts) — on the board, skipping any it already holds: what the board holds came from its
+ * own stream, which is at least as new as a read that raced it. Returns how many were added.
+ */
+export function holdThreads(threads: ThreadView[]): number {
+  const board = store.board
+  if (!board || threads.length === 0) return 0
+  const held = new Set(board.threads.map((t) => t.id))
+  const fresh = plainThreads(threads.filter((t) => !held.has(t.id)))
+  if (fresh.length === 0) return 0
+  if (isPlainThreadArray(board.threads)) board.threads = threadsWithDelta(board.threads, fresh, [])
+  else applyBoardDelta(board, { upserts: fresh, removed: [] })
+  return fresh.length
 }
 
 /**
@@ -722,6 +743,7 @@ export function resetProjectState() {
   setLocalPathBase(null)
   resetGithubCards()
   store.board = null
+  forgetDoneHistory()
   store.view = "todos"
   store.connection = "connecting"
   store.drawers = []
@@ -758,6 +780,7 @@ export function applyDelta(delta: BoardDelta): boolean {
   // A delta continues the stream of the board this page holds, so a new slug in its meta is that board's
   // project renamed: the address follows it (followRename), in the same task as the delta lands.
   if (delta.meta) followRename(board, delta.meta)
+  noteBoardDelta("", delta.removed, delta.meta)
   plainThreads(delta.upserts)
   const current = board.threads
   // A board that came through setBoard holds a plain array: the delta is applied to a COPY, which then

@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { ProjectCard, SocketClientMsg, SocketServerMsg } from "@frizz/shared"
-import { store } from "../store.ts"
+import { holdThreads, store } from "../store.ts"
+import { setDoneSource } from "../lib/doneHistory.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
 import { noteServerBootId } from "./boot.ts"
@@ -106,6 +107,15 @@ const resume = new BoardResume({
   send: (bootId, seq) => {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
   },
+})
+
+// The Done threads the page's board read left out are read from the page's own project, and land on its
+// board (lib/doneHistory.ts).
+setDoneSource("", {
+  boardDone: (input) => rpc.boardDone(input),
+  boardThreads: (input) => rpc.boardThreads(input),
+  hold: (threads) => void holdThreads(threads),
+  key: (slug) => slug,
 })
 
 // Server pushes a 10s heartbeat; if we go quiet past this we assume the socket is dead and reconnect.

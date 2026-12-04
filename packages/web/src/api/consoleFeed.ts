@@ -15,6 +15,7 @@ import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, TranscriptTails, WS_PATCH_QUERY } from "./wirePatch.ts"
 import { navigate } from "../lib/navigation.ts"
+import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, setDoneSource } from "../lib/doneHistory.ts"
 
 // THE CONSOLE'S LIVE FEED — every open project's board, as one.
 //
@@ -144,6 +145,14 @@ export function mergeDelta(union: BoardSnapshot, project: string, delta: Extract
   )
 }
 
+/** Put threads read apart from a project's board (an older page of Done, a thread by slug: lib/doneHistory)
+ *  on the merged board under their keys, skipping any it holds already — its own stream is newer. */
+export function holdProjectThreads(union: BoardSnapshot, project: string, threads: ThreadView[]): void {
+  const held = new Set(union.threads.map((t) => t.id))
+  const fresh = threads.filter((t) => !held.has(threadKey(project, t.id))).map((t) => keyThread(project, t))
+  if (fresh.length) union.threads = threadsWithDelta(union.threads, fresh, [])
+}
+
 /** Drop a project's threads from the merged board — it closed, was removed, or left the Console's set. */
 export function dropProject(union: BoardSnapshot, project: string): void {
   const prefix = threadKey(project, "")
@@ -192,6 +201,16 @@ class ProjectFeed {
       send: (bootId, seq) => {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
       },
+    })
+    // The Done threads this project's board left out are read from it, and land on the merged board keyed.
+    setDoneSource(project, {
+      boardDone: (input) => rpcFor(project).boardDone(input),
+      boardThreads: (input) => rpcFor(project).boardThreads(input),
+      hold: (threads) => {
+        const board = store.board ?? staged
+        if (board) holdProjectThreads(board, project, threads)
+      },
+      key: (slug) => threadKey(project, slug),
     })
   }
 
@@ -336,6 +355,7 @@ class ProjectFeed {
     this.budgetTimers.clear()
     const board = store.board ?? staged
     if (board) dropProject(board, this.project)
+    forgetDoneHistory(this.project)
     setProjectGithubRepo(this.project, null)
     for (const slug of this.subs.keys()) delete store.socketTranscriptFallbacks[threadKey(this.project, slug)]
   }
@@ -499,6 +519,7 @@ class ProjectFeed {
               this.resume.resync()
               return true
             }
+            noteBoardDelta(this.project, whole.removed.map((slug) => threadKey(this.project, slug)), whole.meta)
             mergeDelta(board, this.project, whole)
             this.seq = event.seq
             this.resume.progressed()
@@ -546,6 +567,7 @@ class ProjectFeed {
   private adoptKeyframe(board: BoardSnapshot): boolean {
     if (!isConsolePath() || !active) return false
     mergeKeyframe(store.board ?? (staged ??= emptyUnion()), this.project, board)
+    noteBoardKeyframe(this.project, board)
     // The repo this project's `#123` and commit hashes link to. The merged board carries no project's
     // repo, so this board — the project's own — is the one place that knows it (lib/githubAutolink.ts).
     setProjectGithubRepo(this.project, board.githubRepo)
@@ -727,6 +749,7 @@ export function startConsoleFeed(): void {
   active = true
   store.board = null
   staged = null
+  forgetDoneHistory()
   // A restart keeps the projects it already has, so the set is known; a first start learns it from the
   // route (setConsoleProjects).
   projectsKnown = feeds.size > 0

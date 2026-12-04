@@ -21,6 +21,7 @@ import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
+import { searchDone } from "../lib/doneHistory.ts"
 
 // Cmd+K palette: fuzzy-jump to any thread (matching title + slug, displaying title + status mark + age),
 // to any project, plus the common actions. cmdk owns the filtering; we set each item's `value` to the
@@ -29,6 +30,9 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // IT IS THE KEYBOARD'S WAY EVERYWHERE THE BROWSER KEEPS A CHORD (2026-11-30). In a tab ⌘1–⌘9 switch the
 // browser's tabs and ⌘, opens its settings, so Frizz binds neither there (lib/shortcuts.ts); "Settings" and
 // the Projects group here reach the same places from any window, and name the chord where it works.
+/** How long the palette's query must stand before the server is searched for older Done threads. */
+const PALETTE_SEARCH_PAUSE_MS = 200
+
 export function CommandPalette() {
   const snap = useSnapshot(store)
   const board = useBoard()
@@ -58,6 +62,15 @@ export function CommandPalette() {
   }, [snap.showPalette])
 
   const threads = useMemo(() => (snap.showPalette ? sortThreads(boardThreads) : []), [snap.showPalette, boardThreads])
+
+  // THE BOARD HOLDS ONLY THE NEWEST DONE THREADS (lib/doneHistory.ts), so a search also asks the server
+  // for the older ones it matches. They land on the board, where the filter below finds them like any
+  // other row. A pause in typing first, so a word is one read and not one per letter.
+  useEffect(() => {
+    if (!snap.showPalette || !search.trim()) return
+    const timer = setTimeout(() => searchDone(search), PALETTE_SEARCH_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [snap.showPalette, search])
 
   if (!snap.showPalette) return null
 
