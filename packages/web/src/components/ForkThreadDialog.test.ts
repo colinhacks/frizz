@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { ThreadView, TranscriptMessage } from "@frizz/shared"
 import { forkPointOption, forkPoints } from "./ForkThreadDialog.tsx"
+import { asideForkPrompt } from "./AsideDialog.tsx"
 import { forkDividerOf, withForkDividers } from "../lib/forkDividers.ts"
 import type { ChatMessage } from "../hooks.ts"
 
@@ -79,4 +80,9 @@ test("the original draws ONE line under each turn forks were cut after, however 
   const lines = crowded.map(forkDividerOf).filter((d) => d !== undefined)
   assert.equal(lines.length, 1, "a hundred forks of one turn are one line")
   assert.equal(lines[0]!.direction === "into" && lines[0]!.slugs.length, 100)
+})
+
+test("Fork from here asks the fork what the aside was asked, under the passage it was about", () => {
+  assert.equal(asideForkPrompt("Why this value?", "RETRY_MS = 250\nexported"), "About this passage:\n\n> RETRY_MS = 250\n> exported\n\nWhy this value?")
+  assert.equal(asideForkPrompt("  Where are you with this?  "), "Where are you with this?")
 })

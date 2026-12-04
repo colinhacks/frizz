@@ -6237,10 +6237,13 @@ export const AsidesResult = z.object({
   asides: z.array(AsideSummary),
 }).strict()
 export type AsidesResult = z.infer<typeof AsidesResult>
-export const AsideRunInput = z.object({ id: z.string().min(1).max(100) }).strict()
+// The thread is named too, so the Console can route the read to its project (web api/rpc.ts routeCall).
+export const AsideRunInput = z.object({ slug: ThreadSlug, id: z.string().min(1).max(100) }).strict()
 export type AsideRunInput = z.infer<typeof AsideRunInput>
 export const AsideRunView = AsideSummary.extend({
   passage: AsidePassage.optional(),
+  // The rest divider of the turn the aside read up to: where Fork from here starts.
+  forkAt: z.string().optional(),
   // The answer so far: the newest words the aside has written, and its final reply once it is done.
   answer: z.string(),
   // What it read on the way, one short line each ("Read src/app.ts").

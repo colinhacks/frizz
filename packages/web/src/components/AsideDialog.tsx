@@ -26,6 +26,12 @@ import { relativeAge } from "../lib/activityTime.ts"
 import { parseStoredComments, serializeStoredComments } from "../lib/transcriptComments.ts"
 import { openForkDialog } from "./ForkThreadDialog.tsx"
 
+/** What Fork from here puts in the fork's first message: the question, under the passage it was about. */
+export function asideForkPrompt(question: string, quote?: string): string {
+  const passage = quote?.trim()
+  return passage ? `About this passage:\n\n${passage.split("\n").map((l) => `> ${l}`).join("\n")}\n\n${question.trim()}` : question.trim()
+}
+
 /** The question and answer as one block of text, for the prompt box or a comment. */
 export function asideTranscript(question: string, answer: string): string {
   return `Asked aside: ${question.trim()}\n\n${answer.trim()}`
@@ -69,7 +75,7 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
   // The aside on screen, read until it ends.
   const run = useQuery({
     queryKey: ["asideRun", shownId],
-    queryFn: () => rpc.asideRun({ id: shownId! }),
+    queryFn: () => rpc.asideRun({ slug: thread.id, id: shownId! }),
     enabled: shownId !== null,
     refetchInterval: (q) => (q.state.data && !unfinished(q.state.data.status) ? false : POLL_MS),
     retry: false,
@@ -102,7 +108,9 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
   const forkFromHere = () => {
     if (!shown) return
     onClose()
-    openForkDialog(thread.id, shown.question)
+    // The fork starts from the turn the aside read, asked what the aside was: the passage too, quoted, or
+    // "why this value?" reaches the fork meaning nothing.
+    openForkDialog(thread.id, asideForkPrompt(shown.question, shown.passage?.quote), shown.forkAt)
   }
 
   const button = "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium outline-none disabled:opacity-50 phone:min-h-[44px] phone:flex-1 phone:text-[15px]"

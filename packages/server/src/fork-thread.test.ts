@@ -129,7 +129,9 @@ test("an aside reads up to the last FINISHED turn, never into one still being wr
     { type: "assistant", uuid: "a3", timestamp: "2026-12-04T10:02:05.000Z", message: { id: "m3", stop_reason: "tool_use", content: [{ type: "text", text: "working" }] } },
   ])
   try {
-    assert.deepEqual(claudeLastTurnEnd(h.project, h.id), { uuid: "a2", at: "2026-12-04T10:01:05.000Z" })
+    const last = claudeLastTurnEnd(h.project, h.id)
+    assert.deepEqual(last, { uuid: "a2", at: "2026-12-04T10:01:05.000Z", rest: `claude:${h.id}:${h.offsetOf(3)}#rest` })
+    assert.deepEqual(claudeTurnEnd(h.project, h.id, last!.rest), { uuid: "a2", at: "2026-12-04T10:01:05.000Z" }, "the aside's turn is one a fork can be cut at")
     assert.equal(claudeLastTurnEnd(h.project, "no-such-transcript"), undefined)
   } finally { h.cleanup() }
 })
@@ -152,13 +154,13 @@ test("a thread forked many times names each fork apart, and a fork of a fork joi
 
 /** A stand-in for the SDK's query: each call waits until the test answers it. */
 function fakeQuery() {
-  const calls: { prompt: string; answer: (text: string) => void; closed: boolean }[] = []
+  const calls: { prompt: string; options: Record<string, unknown>; answer: (text: string) => void; closed: boolean }[] = []
   let running = 0
   let peak = 0
-  const query = ((args: { prompt: string }) => {
+  const query = ((args: { prompt: string; options: Record<string, unknown> }) => {
     let resolve!: (text: string) => void
     const answered = new Promise<string>((r) => { resolve = r })
-    const call = { prompt: args.prompt, answer: resolve, closed: false }
+    const call = { prompt: args.prompt, options: args.options, answer: resolve, closed: false }
     calls.push(call)
     running++
     peak = Math.max(peak, running)
@@ -167,6 +169,9 @@ function fakeQuery() {
     return {
       async *[Symbol.asyncIterator]() {
         try {
+          // What a thread with a background shell still running hands the copy first: that shell's
+          // notification, answered by an empty turn of its own.
+          if (args.prompt.includes("[shell running]")) yield { type: "result", subtype: "success", result: "" }
           const text = await answered
           yield { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "config.ts" } }, { type: "text", text }] } }
           yield { type: "result", subtype: "success", result: text }
@@ -260,7 +265,7 @@ test("a thread keeps its newest asides, and forgets them with the thread", () =>
       last_read_at: null, unread: 0, exited: 0, archived: 0, rested_at: null, title_auto: 0,
       title: "t", state: "open", meta: null, seen_at: null, transcript_id: null,
     })
-    for (let i = 0; i < 120; i++) storage.addThreadAside({ id: `a${i}`, slug: "t", question: `q${i}`, passage: null, askedAtMs: 1_000 + i }, 50)
+    for (let i = 0; i < 120; i++) storage.addThreadAside({ id: `a${i}`, slug: "t", question: `q${i}`, passage: null, forkAt: null, askedAtMs: 1_000 + i }, 50)
     const listed = storage.listThreadAsides("t", 50)
     assert.equal(listed.length, 50)
     assert.equal(listed[0].id, "a119", "newest first")
@@ -273,4 +278,70 @@ test("a thread keeps its newest asides, and forgets them with the thread", () =>
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("a fork shows none of its original's shells or to-do steps, and keeps its own", async () => {
+  const { applyRecord, crossForkCut, humanStepsOf, newTailState } = await import("./tailer.ts")
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 4, 10, 0, s)).toISOString()
+  const bash = (id: string, t: string) => ({ type: "assistant", timestamp: t, message: { id: `m-${id}`, content: [{ type: "tool_use", id, name: "Bash", input: { command: "sleep 600", run_in_background: true, description: `shell ${id}` } }] } })
+  const steps = "```awaiting\ntitle: Sign in\nsteps:\n  - Approve the sign-in\n---\nWaiting on the approval.\n```"
+  const copy = [
+    { type: "user", timestamp: at(0), message: { role: "user", content: "start" } },
+    bash("toolu_original", at(1)),
+    { type: "assistant", timestamp: at(2), message: { id: "m-rest", stop_reason: "end_turn", content: [{ type: "text", text: steps }] } },
+  ]
+  const own = [
+    { type: "user", timestamp: at(10), message: { role: "user", content: "the fork's first message" } },
+    bash("toolu_fork", at(11)),
+  ]
+  const foldAll = (cut: boolean) => {
+    const state = newTailState("f", "sid-f", "/x")
+    if (cut) state.forkCopyUntilMs = Date.parse(at(2))
+    const fold = (records: object[]) => { for (const r of records) { if (state.forkCopyUntilMs !== undefined) crossForkCut(state, JSON.stringify(r)); applyRecord(state, r as never) } }
+    fold(copy)
+    return { state, fold }
+  }
+  // Without the cut, the fork's first message settles the original's steps onto the fork as owed.
+  const uncut = foldAll(false)
+  uncut.fold(own)
+  assert.deepEqual([...uncut.state.subAgents.keys()], ["toolu_original", "toolu_fork"])
+  assert.deepEqual(humanStepsOf(uncut.state)?.map((s) => s.text), ["Approve the sign-in"])
+
+  const { state, fold } = foldAll(true)
+  assert.deepEqual([...state.subAgents.keys()], ["toolu_original"], "while the copy is read it is the original's state, as Claude sees it")
+  assert.equal(state.lastFence?.kind, "awaiting")
+  fold(own)
+  assert.deepEqual([...state.subAgents.keys()], ["toolu_fork"], "past the cut, only what the fork started")
+  assert.equal(humanStepsOf(state), undefined, "and no steps the original handed out")
+  assert.equal(state.forkCopyUntilMs, undefined)
+})
+
+test("an aside runs under the project's Claude launch prefix, read-only either way", async () => {
+  const fake = fakeQuery()
+  const runner = createAsideRunner({ query: fake.query })
+  const base = { slug: "t", projectId: "p", transcriptId: "t", at: "u", cwd: "/", executable: "claude", question: "q", onChange: () => {} }
+  runner.start({ ...base, id: "plain" })
+  runner.start({ ...base, id: "wrapped", launchPrefix: ["op", "run", "--"] })
+  await flush()
+  assert.equal(fake.calls[0].options.spawnClaudeCodeProcess, undefined, "no prefix, the SDK's own spawn")
+  assert.equal(typeof fake.calls[1].options.spawnClaudeCodeProcess, "function", "a prefix wraps the spawn")
+  for (const call of fake.calls) {
+    assert.deepEqual(call.options.tools, ["Read", "Grep", "Glob"])
+    assert.equal(call.options.persistSession, false)
+    call.answer("done")
+  }
+  for (let i = 0; i < 5; i++) await flush()
+})
+
+test("an aside on a thread whose shell is still running waits past that shell's empty turn for its answer", async () => {
+  const fake = fakeQuery()
+  const runner = createAsideRunner({ query: fake.query })
+  let last: AsideProgress | undefined
+  runner.start({ id: "a", slug: "t", projectId: "p", transcriptId: "t", at: "u", cwd: "/", executable: "claude", question: "What word? [shell running]", onChange: (p) => { last = p } })
+  for (let i = 0; i < 5; i++) await flush()
+  assert.equal(last?.status, "running", "the empty turn is not the answer")
+  fake.calls[0].answer("READY")
+  for (let i = 0; i < 5; i++) await flush()
+  assert.equal(last?.status, "done")
+  assert.equal(last?.answer, "READY")
 })

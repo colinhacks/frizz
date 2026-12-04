@@ -132,6 +132,8 @@ export const store = proxy({
   forkDialogFor: null as string | null,
   // What the Fork dialog's first message starts as: an aside's question, from its "Fork from here".
   forkDialogPrompt: null as string | null,
+  // The turn (its rest divider) the Fork dialog opens on, when something chose one (Ask aside's Fork from here).
+  forkDialogAt: null as string | null,
   // The open Ask aside (components/AsideDialog AsideHost): the thread, and the passage when it was asked
   // from a selection. Null when none is.
   aside: null as { slug: string; passage?: { sourceId: string; start: number; end: number; quote: string } } | null,

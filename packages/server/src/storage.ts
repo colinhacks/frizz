@@ -575,6 +575,8 @@ export interface ThreadAsideRow {
   question: string
   /** The passage it was asked about, as JSON (AsidePassage), or null for the whole thread. */
   passage: string | null
+  /** The rest divider (sourceId) of the turn it read up to. */
+  fork_at: string | null
   status: "waiting" | "running" | "done" | "failed"
   answer: string
   /** JSON array of one-line steps. */
@@ -990,7 +992,7 @@ export interface Storage {
    *  is still how it ended. */
   recordMonitorExit(id: string, run: CommandWatchRunRecord): boolean
   /** Keep a new aside, and drop the thread's oldest past `keep`. */
-  addThreadAside(aside: { id: string; slug: string; question: string; passage: string | null; askedAtMs: number }, keep: number): void
+  addThreadAside(aside: { id: string; slug: string; question: string; passage: string | null; forkAt: string | null; askedAtMs: number }, keep: number): void
   updateThreadAside(id: string, progress: { status: ThreadAsideRow["status"]; answer: string; steps: string; error: string | null }): boolean
   getThreadAside(id: string): ThreadAsideRow | undefined
   /** A thread's asides, newest first, without their answers. */
@@ -1573,7 +1575,9 @@ export const STORAGE_SCHEMA = `
       answer      TEXT NOT NULL DEFAULT '',
       steps       TEXT NOT NULL DEFAULT '[]',
       error       TEXT,
-      asked_at    INTEGER NOT NULL
+      asked_at    INTEGER NOT NULL,
+      -- The rest divider of the turn it read up to, so Fork from here starts at that turn.
+      fork_at     TEXT
     );
     CREATE INDEX IF NOT EXISTS thread_aside_slug
       ON thread_aside(project_id, thread_slug, asked_at);
@@ -1751,6 +1755,12 @@ export function ensureStorageSchema(db: Database): void {
     } catch {
       // duplicate column — the file already has it
     }
+  }
+  // `thread_aside.fork_at` (2026-12-04): a table a build of the same day made without it.
+  try {
+    db.exec("ALTER TABLE thread_aside ADD COLUMN fork_at TEXT")
+  } catch {
+    // duplicate column — the file already has it
   }
   // Same stack, other tables. `pr_watch.kind` (2026-09-14): an issue watcher is a row in the PR
   // watcher's table, and every live file predates the column.
@@ -2464,9 +2474,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
   )
   const dropThreadLinkStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ? AND id = ?")
   const delThreadLinks = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ?")
-  const addThreadAsideStmt = scope.prepare<{ id: string; slug: string; question: string; passage: string | null; askedAtMs: number }>(`
-    INSERT INTO thread_aside (project_id, id, thread_slug, question, passage, status, asked_at)
-    VALUES (@project_id, @id, @slug, @question, @passage, 'waiting', @askedAtMs)
+  const addThreadAsideStmt = scope.prepare<{ id: string; slug: string; question: string; passage: string | null; forkAt: string | null; askedAtMs: number }>(`
+    INSERT INTO thread_aside (project_id, id, thread_slug, question, passage, fork_at, status, asked_at)
+    VALUES (@project_id, @id, @slug, @question, @passage, @forkAt, 'waiting', @askedAtMs)
   `)
   const pruneThreadAsidesStmt = scope.prepare<[string, string, number]>(`
     DELETE FROM thread_aside WHERE project_id = @project_id AND thread_slug = ? AND id IN (

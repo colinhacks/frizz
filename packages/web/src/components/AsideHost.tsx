@@ -6,6 +6,8 @@ import type { AsidePassage } from "@frizz/shared"
 import { store } from "../store.ts"
 import { useThreadSnapshot } from "../hooks.ts"
 import { AsideDialog } from "./lazySurfaces.tsx"
+import { ProjectScope } from "../lib/projectScope.tsx"
+import { keyProject } from "../lib/threadKey.ts"
 
 /** Where an aside was asked from: the whole thread, or a passage of one message. */
 export interface AsideRequest {
@@ -25,5 +27,11 @@ export function AsideHost() {
   const thread = useThreadSnapshot(request?.slug)
   if (!request || !thread) return null
   const key = `${request.slug}:${request.passage?.sourceId ?? ""}:${request.passage?.start ?? ""}`
-  return <AsideDialog key={key} thread={thread} passage={request.passage} onClose={() => { store.aside = null }} />
+  // In the thread's project, which on the Console the page does not name: its drafts and pending comments
+  // are keyed by that project's folder (lib/drafts.ts useProjectDir).
+  return (
+    <ProjectScope project={keyProject(request.slug)}>
+      <AsideDialog key={key} thread={thread} passage={request.passage} onClose={() => { store.aside = null }} />
+    </ProjectScope>
+  )
 }

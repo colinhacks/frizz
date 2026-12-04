@@ -17,7 +17,7 @@
 // only what is unfinished: a restart loses those, and the router reports them as lost.
 import { query as sdkQuery } from "@frizz/claude-agent-sdk-runtime"
 import type { AsideStatus } from "@frizz/shared"
-import { sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
+import { launchPrefixedClaudeSpawn, sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
 import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
 
 /** The tools an aside may use: reading the checkout, never changing it or anything else. */
@@ -69,6 +69,9 @@ export interface StartAsideOptions {
   at: string
   cwd: string
   executable: string
+  /** The project's Claude launch prefix (Settings.launchPrefix.claude, as words): a secret injector or a
+   *  sandbox a thread's worker runs under, which an aside runs under too. */
+  launchPrefix?: readonly string[]
   question: string
   quote?: string
   model?: string
@@ -143,6 +146,7 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
           cwd: options.cwd,
           env: sanitizeProviderChildEnvironment(inheritWorkerEnvironment()),
           pathToClaudeCodeExecutable: options.executable,
+          ...(options.launchPrefix?.length ? { spawnClaudeCodeProcess: launchPrefixedClaudeSpawn(options.launchPrefix, () => {}) } : {}),
           resume: options.transcriptId,
           forkSession: true,
           resumeSessionAt: options.at,
@@ -175,6 +179,10 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
           emit(job, { ...(text ? { answer: text } : {}), steps: [...job.progress.steps, ...steps].slice(-MAX_STEPS) })
         } else if (message.type === "result") {
           const result = message as { subtype?: string; result?: unknown; is_error?: boolean }
+          // A thread with a background shell still running hands the copy that shell's notification first,
+          // and Claude Code answers it with a turn of its own: an empty result before the question's
+          // (measured 2026-12-04). The question's answer is the next one.
+          if (result.subtype === "success" && !result.is_error && !(typeof result.result === "string" && result.result.trim()) && !job.progress.answer) continue
           if (result.subtype === "success" && !result.is_error) {
             emit(job, { status: "done", ...(typeof result.result === "string" && result.result.trim() ? { answer: result.result.trim() } : {}) })
           } else {

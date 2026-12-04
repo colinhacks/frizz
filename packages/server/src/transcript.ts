@@ -1817,7 +1817,7 @@ const LAST_TURN_TAIL_BYTES = 8 * 1024 * 1024
  * The newest finished turn of a Claude thread: where an aside reads up to (aside.ts). A RUNNING turn is
  * left out, since its records are still being written and the aside must not answer from half of it.
  */
-export function claudeLastTurnEnd(project: Project, transcriptId: string): { uuid: string; at: string } | undefined {
+export function claudeLastTurnEnd(project: Project, transcriptId: string): { uuid: string; at: string; rest: string } | undefined {
   let fd: number
   try {
     fd = openSync(resolveTranscriptPath(project, transcriptId), "r")
@@ -1830,6 +1830,13 @@ export function claudeLastTurnEnd(project: Project, transcriptId: string): { uui
     const buf = Buffer.alloc(size - start)
     readSync(fd, buf, 0, buf.length, start)
     const lines = buf.toString("utf8").split("\n")
+    // Where each line starts in the file: the turn's rest divider is named by its record's offset.
+    const offsets: number[] = []
+    let at = start
+    for (const line of lines) {
+      offsets.push(at)
+      at += Buffer.byteLength(line) + 1
+    }
     // A tail that starts mid-file starts mid-record: its first line is a fragment.
     for (let i = lines.length - 1; i >= (start > 0 ? 1 : 0); i--) {
       const line = lines[i]
@@ -1841,7 +1848,7 @@ export function claudeLastTurnEnd(project: Project, transcriptId: string): { uui
         continue
       }
       if (rec?.type === "assistant" && rec?.message?.stop_reason === "end_turn" && typeof rec.uuid === "string" && typeof rec.timestamp === "string") {
-        return { uuid: rec.uuid, at: rec.timestamp }
+        return { uuid: rec.uuid, at: rec.timestamp, rest: `claude:${transcriptId}:${offsets[i]}#rest` }
       }
     }
     return undefined

@@ -22,20 +22,28 @@ import { boxKey, isForcedSendChord } from "../lib/composerKeyboard.ts"
 import { buildMessageWithComments, parseStoredComments, serializeStoredComments, type TranscriptComment } from "../lib/transcriptComments.ts"
 import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
 import { useThreadSnapshot } from "../hooks.ts"
+import { ProjectScope } from "../lib/projectScope.tsx"
+import { keyProject } from "../lib/threadKey.ts"
 import { OPAQUE_PORTAL_SURFACE_ABOVE_DIALOG_Z } from "../lib/overlaySurface.ts"
 
 /** Open the Fork dialog for a thread, from any surface (the header, the phone's actions sheet). */
-export function openForkDialog(slug: string, prompt?: string): void {
+export function openForkDialog(slug: string, prompt?: string, at?: string): void {
   store.forkDialogPrompt = prompt ?? null
+  store.forkDialogAt = at ?? null
   store.forkDialogFor = slug
 }
 
 /** The one Fork dialog, hosted by the page (PageHosts) so a sheet that closes as it opens cannot take it along. */
 export function ForkDialogHost() {
-  const { forkDialogFor: slug, forkDialogPrompt } = useSnapshot(store)
+  const { forkDialogFor: slug, forkDialogPrompt, forkDialogAt } = useSnapshot(store)
   const thread = useThreadSnapshot(slug)
   if (!slug || !thread) return null
-  return <ForkThreadDialog key={slug} thread={thread} initialPrompt={forkDialogPrompt ?? ""} onClose={() => { store.forkDialogFor = null; store.forkDialogPrompt = null }} />
+  // In the thread's project (AsideHost.tsx says why): the comments a fork carries are that project's.
+  return (
+    <ProjectScope project={keyProject(slug)}>
+      <ForkThreadDialog key={slug} thread={thread} initialPrompt={forkDialogPrompt ?? ""} initialAt={forkDialogAt ?? undefined} onClose={() => { store.forkDialogFor = null; store.forkDialogPrompt = null; store.forkDialogAt = null }} />
+    </ProjectScope>
+  )
 }
 
 /** One place the fork can start from: after a finished turn, or before a sent message to rewrite it. */
@@ -95,10 +103,12 @@ function sourceOffset(sourceId: string): number {
 
 const WORKTREE_ASK = "Work in a git worktree of your own under `.frizz/worktrees/`: the original thread is working in this checkout too."
 
-export function ForkThreadDialog({ thread, initialPrompt = "", onClose }: { thread: ThreadView; initialPrompt?: string; onClose: () => void }) {
+export function ForkThreadDialog({ thread, initialPrompt = "", initialAt, onClose }: { thread: ThreadView; initialPrompt?: string; initialAt?: string; onClose: () => void }) {
   const page = useQuery({ queryKey: ["forkPoints", thread.id], queryFn: () => rpc.threadTranscript({ slug: thread.id }) })
   const points = useMemo(() => forkPoints(page.data?.messages ?? []), [page.data])
-  const [choice, setChoice] = useState<string | undefined>(undefined)
+  // A turn chosen before the dialog opened (Fork from here: the turn the aside read up to), when this page
+  // of the transcript has it; the latest turn otherwise.
+  const [choice, setChoice] = useState<string | undefined>(initialAt ? `${initialAt}|` : undefined)
   const point = points.find((p) => `${p.at}|${p.rewrite ?? ""}` === choice) ?? points[0]
   const [prompt, setPrompt] = useState(initialPrompt)
   const [worktree, setWorktree] = useState(true)
@@ -124,11 +134,13 @@ export function ForkThreadDialog({ thread, initialPrompt = "", onClose }: { thre
   }, [point, commentsKey])
 
   const fork = useMutation({
-    mutationFn: (input: { at: string; prompt: string }) => rpc.forkThread({ slug: thread.id, at: input.at, prompt: input.prompt }),
+    // The comments the prompt carries travel with the call: the picker can move while it is in flight,
+    // and only what was sent is cleared.
+    mutationFn: (input: { at: string; prompt: string; carriedIds: string[] }) => rpc.forkThread({ slug: thread.id, at: input.at, prompt: input.prompt }),
     onMutate: () => ({ screen: screenNow() }),
-    onSuccess: (res, _input, context) => {
-      if (carried.length) {
-        const ids = new Set(carried.map((c) => c.id))
+    onSuccess: (res, input, context) => {
+      if (input.carriedIds.length) {
+        const ids = new Set(input.carriedIds)
         draftStore.set(commentsKey, serializeStoredComments(parseStoredComments(draftStore.get(commentsKey)).filter((c) => !ids.has(c.id))))
       }
       onClose()
@@ -142,7 +154,7 @@ export function ForkThreadDialog({ thread, initialPrompt = "", onClose }: { thre
   const submit = () => {
     if (!point || !words || fork.isPending) return
     const body = buildMessageWithComments(worktree ? `${words}\n\n${WORKTREE_ASK}` : words, carried)
-    fork.mutate({ at: point.at, prompt: body })
+    fork.mutate({ at: point.at, prompt: body, carriedIds: carried.map((c) => c.id) })
   }
 
   return (

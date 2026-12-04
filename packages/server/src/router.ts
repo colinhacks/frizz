@@ -231,7 +231,7 @@ import { type AppContext, type ThreadInbox, type ThreadPermission, type ThreadSp
 import { rearmSecretsIn, secretFilePath, serveSecret } from "./secret-files.ts"
 import { monitorEndedLabel, monitorOutputPath, monitorStatusOf } from "./command-watch.ts"
 import { listAcpAgents, resolveAcpAgent } from "./backend/acp-agents.ts"
-import { hasLaunchPrefix } from "./backend/launch-prefix.ts"
+import { hasLaunchPrefix, launchPrefixArgv } from "./backend/launch-prefix.ts"
 import { withDefaultAgentProfile } from "./dispatch-preferences.ts"
 import { isRuntimeDeferred, runtimeDownloads, runtimeDownloadStates } from "./runtime-deferral.ts"
 import { runtimeDownloadChips } from "./boot-view.ts"
@@ -1035,6 +1035,8 @@ export function createRouter(ctx: AppContext) {
   // puts words in front of one records who asked — through this, so each records the same way. This
   // project is the one whose board answered; an add or a remove names the project it acted on instead.
   const thisProject = { id: ctx.project.id, dir: ctx.project.dir }
+  // Fork names chosen but not yet on a row (forkThread).
+  const forkTitlesInFlight = new Set<string>()
   // Every registered project, with each OPEN one's github.com repo (ProjectCard.githubRepo): taken from the
   // project its board was opened with, so the list runs no `git` per project.
   const projectCards = (): ProjectCard[] => {
@@ -3840,22 +3842,28 @@ export function createRouter(ctx: AppContext) {
         // so the fork read exactly like its original for good. Recorded as the thread's agent title, it
         // outranks that inherited ai-title, while the worker's `frizzctl title` and a human rename still
         // replace it.
-        const title = input.title ?? forkTitle(threadTitleOf(source), ctx.storage.allSessions().map(threadTitleOf))
-        const made = await ctx.dispatcher.dispatch(
-          {
-            ...rest,
-            title,
-            ...(input.model ?? source.model ? { model: input.model ?? source.model ?? undefined } : {}),
-            ...(input.effort ?? source.effort ? { effort: (input.effort ?? source.effort ?? undefined) as ForkThreadInput["effort"] } : {}),
-          },
-          {
-            backend: "claude",
-            ...(mode.success ? { permissionMode: mode.data } : {}),
-            fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
-          },
-        )
-        if (ctx.storage.setAgentTitle(made.slug, title)) ctx.board.refresh()
-        return { slug: made.slug, sessionId: made.sessionId }
+        // A name two forks started at once could both pick is held until the first one's row has it.
+        const title = input.title ?? forkTitle(threadTitleOf(source), [...ctx.storage.allSessions().map(threadTitleOf), ...forkTitlesInFlight])
+        forkTitlesInFlight.add(title)
+        try {
+          const made = await ctx.dispatcher.dispatch(
+            {
+              ...rest,
+              title,
+              ...(input.model ?? source.model ? { model: input.model ?? source.model ?? undefined } : {}),
+              ...(input.effort ?? source.effort ? { effort: (input.effort ?? source.effort ?? undefined) as ForkThreadInput["effort"] } : {}),
+            },
+            {
+              backend: "claude",
+              ...(mode.success ? { permissionMode: mode.data } : {}),
+              fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
+            },
+          )
+          if (ctx.storage.setAgentTitle(made.slug, title)) ctx.board.refresh()
+          return { slug: made.slug, sessionId: made.sessionId }
+        } finally {
+          forkTitlesInFlight.delete(title)
+        }
       }, (result: ForkThreadResult) => ({ detail: { forked: result.slug } })),
     }),
 
@@ -3878,8 +3886,16 @@ export function createRouter(ctx: AppContext) {
         if (!end) throw new RpcRefusal("this thread has no finished turn to ask about yet")
         const refused = asides.refusal(ctx.project.id, input.slug)
         if (refused) throw new RpcRefusal(refused)
+        // The project's Claude launch prefix, as a thread's worker gets it (claude-agent-broker-bridge.ts): an
+        // aside a thread could run under its secret injector or sandbox must not run outside them.
+        let launchPrefix: string[]
+        try {
+          launchPrefix = launchPrefixArgv(ctx.getSettings(), "claude", { cwd: ctx.project.dir })
+        } catch (error) {
+          throw new RpcRefusal(error instanceof Error ? error.message : String(error))
+        }
         const id = randomUUID()
-        ctx.storage.addThreadAside({ id, slug: input.slug, question: input.question, passage: input.passage ? JSON.stringify(input.passage) : null, askedAtMs: Date.now() }, ASIDE_KEEP)
+        ctx.storage.addThreadAside({ id, slug: input.slug, question: input.question, passage: input.passage ? JSON.stringify(input.passage) : null, forkAt: end.rest, askedAtMs: Date.now() }, ASIDE_KEEP)
         asides.start({
           id,
           slug: input.slug,
@@ -3888,6 +3904,7 @@ export function createRouter(ctx: AppContext) {
           at: end.uuid,
           cwd: ctx.project.dir,
           executable: resolveClaudeExecutableAbsolute(ctx.claudeBin ?? "claude"),
+          ...(launchPrefix.length ? { launchPrefix } : {}),
           question: input.question,
           ...(input.passage ? { quote: input.passage.quote } : {}),
           ...(row.model ? { model: row.model } : {}),
@@ -3913,7 +3930,7 @@ export function createRouter(ctx: AppContext) {
       output: AsideRunView,
       handler: async ({ input }) => {
         const row = ctx.storage.getThreadAside(input.id)
-        if (!row) throw new RpcRefusal("that aside is gone; ask again")
+        if (!row || row.thread_slug !== input.slug) throw new RpcRefusal("that aside is gone; ask again")
         const lost = unfinishedLost(row.id, row.status)
         const passage = AsidePassage.safeParse(row.passage ? JSON.parse(row.passage) : undefined)
         const steps = (() => {
@@ -3931,6 +3948,7 @@ export function createRouter(ctx: AppContext) {
           at: new Date(row.asked_at).toISOString(),
           status: lost ? "failed" : row.status,
           ...(passage.success ? { passage: passage.data } : {}),
+          ...(row.fork_at ? { forkAt: row.fork_at } : {}),
           answer: row.answer,
           steps,
           ...(lost ? { error: "This aside was lost when Frizz restarted. Ask it again." } : row.error ? { error: row.error } : {}),
