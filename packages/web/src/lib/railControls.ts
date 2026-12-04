@@ -62,3 +62,6 @@ export const SIDEBAR_ROW =
 
 /** The pitch between two project rows, which the drag reorder steps by: the row's 32px and a 2px gap. */
 export const SIDEBAR_STEP_PX = 34
+
+/** The glyph in a labeled row's 20px icon slot (House, Plus, the gear, reload). */
+export const SIDEBAR_ICON = 16

@@ -6057,6 +6057,16 @@ export const Settings = z.object({
    */
   projectRail: z.boolean(),
   /**
+   * How the project rail draws while it is on. `labeled`, the default since 2026-12-04, is a dashboard's
+   * sidebar: each project a row with a small icon and its name, and the Console, the add button, the
+   * updater and Settings rows of the same kind (maintainer: "I almost feel like this should be the
+   * default"). `icons` is the column of 40px squares it was before, Discord's and Slack's rail. Below the
+   * `split` band (1200px) a labeled rail draws as icons, so a narrow window keeps its room for the board.
+   *
+   * Machine-level, like `projectRail`.
+   */
+  projectRailStyle: z.enum(["labeled", "icons"]),
+  /**
    * CHILD THREADS, an experiment (2026-11-04). On, a worker may run `frizzctl spawn-child`: a new thread
    * in this project, on either harness, linked to the thread that spawned it. Its rests that would
    * have queued for the human wake its parent instead, it can own its own PR watchers, and it sits
