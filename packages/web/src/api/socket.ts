@@ -16,6 +16,7 @@ import {
   consoleFeedActive,
   consoleRetryTranscript,
   consoleSubscribeFile,
+  consoleTranscriptPushed,
   consoleSubscribeTranscript,
   consoleUnsubscribeFile,
   consoleUnsubscribeTranscript,
@@ -566,6 +567,17 @@ export function subscribeTranscript(slug: string): void {
   const n = (subs.get(slug) ?? 0) + 1
   subs.set(slug, n)
   if (n === 1 && !store.socketTranscriptFallbacks[slug]) send(transcriptSub(slug))
+}
+
+/**
+ * Does the socket push this transcript? A subscription this page holds on a socket that has proved itself
+ * and is not on the SSE fallback (a drop between reconnects still counts: the next hello resubscribes,
+ * naming the window held). A key belongs to its own project's Console feed, which answers for itself.
+ */
+export function transcriptPushed(slug: string): boolean {
+  if (splitThreadKey(slug)) return consoleTranscriptPushed(slug)
+  if (isConsolePath()) return false
+  return confirmed && !fellBack && subs.has(slug) && !store.socketTranscriptFallbacks[slug]
 }
 
 // Drop one surface's interest. The LAST one sends `unsub` and forgets the slug (no leak); others decrement.

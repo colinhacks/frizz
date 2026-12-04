@@ -627,6 +627,15 @@ class ProjectFeed {
     }
   }
 
+  /**
+   * Does THIS project's socket push `slug`'s transcript? Its own feed's state, never the Console-wide
+   * `store.socketTranscripts`, which any one project's socket sets: a sibling on a live socket says
+   * nothing about a project that fell back to polling `boardDeltas`, which carries no transcript.
+   */
+  pushesTranscript(slug: string): boolean {
+    return this.confirmed && !this.fellBack && !this.closed && this.subs.has(slug) && !store.socketTranscriptFallbacks[threadKey(this.project, slug)]
+  }
+
   retry(slug: string): void {
     const key = threadKey(this.project, slug)
     if (!store.socketTranscriptFallbacks[key]) return
@@ -803,6 +812,12 @@ export function consoleSubscribeTranscript(key: string): void {
 export function consoleUnsubscribeTranscript(key: string): void {
   const hit = feedFor(key)
   hit?.feed.unsubscribe(hit.slug)
+}
+
+/** Is the transcript under `key` pushed by its own project's socket (ProjectFeed.pushesTranscript)? */
+export function consoleTranscriptPushed(key: string): boolean {
+  const hit = feedFor(key)
+  return hit ? hit.feed.pushesTranscript(hit.slug) : false
 }
 
 export function consoleRetryTranscript(key: string): void {

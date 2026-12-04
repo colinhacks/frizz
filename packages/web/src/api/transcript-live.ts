@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { subscribe as subscribeStore } from "valtio/vanilla"
 import type { BoardSnapshot } from "@frizz/shared"
 import { store, threadBySlug } from "../store.ts"
-import { subscribeTranscript, unsubscribeTranscript } from "./socket.ts"
+import { subscribeTranscript, transcriptPushed, unsubscribeTranscript } from "./socket.ts"
 
 // ── Observer-driven transcript liveness ────────────────────────────────────────────────────────────────
 // Freshness used to be each surface's OWN job: ChatView decided when to hold the socket subscription,
@@ -127,14 +127,16 @@ function onBoardChange(): void {
 }
 
 /**
- * Is this transcript kept current by the socket's push right now? A held subscription on a live socket,
- * not refused. The query's window-focus refetch asks, and skips its HTTP read when it is: the push
- * already covers the thread, and a return to the app resubscribes through `transcriptSub`, which sends
+ * Is this transcript kept current by the socket's push right now? A subscription this module holds, on
+ * the socket of the thread's OWN feed (`transcriptPushed`): on the Console each project has its own, and
+ * one may be polling while another pushes, so the Console-wide `store.socketTranscripts` cannot answer.
+ * The query's window-focus refetch asks, and skips its HTTP read when it is: the push already covers the
+ * thread, and a return to the app resubscribes through `transcriptSub`, which sends
  * only what the page lacks. Until 2026-12-04 every return also re-read the window over HTTP, so a phone
  * coming back to an open thread was sent its transcript twice.
  */
 export function transcriptFedBySocket(slug: string): boolean {
-  return tracked.get(slug)?.live === true && store.socketTranscripts && !store.socketTranscriptFallbacks[slug]
+  return tracked.get(slug)?.live === true && transcriptPushed(slug)
 }
 
 // Entry point — called once from main alongside connectSync. Idempotent; inert until a transcript query

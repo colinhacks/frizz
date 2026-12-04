@@ -166,6 +166,20 @@ test("a Console feed whose /ws never opens polls its project's deltas, applies t
     betaProbe!.receive({ t: "event", event: { type: "board-delta", seq: 901, bootId: "boot-test", upserts: [thread("b", "over the socket")], removed: [] } })
     assert.ok(titles()!.includes("beta~b:over the socket"), "and beta's deltas now come down the socket")
 
+    // WHOSE SOCKET PUSHES A TRANSCRIPT is each project's own answer. Beta's socket makes the Console-wide
+    // `store.socketTranscripts` true, and alpha still polls `boardDeltas`, which carries no transcript:
+    // a thread of alpha's open on the Console is not pushed, so its focus read must not be skipped
+    // (transcript-live.ts transcriptFedBySocket asks socket.ts transcriptPushed, which routes here).
+    const { transcriptPushed } = await import("./socket.ts")
+    feed.consoleSubscribeTranscript("alpha~a")
+    feed.consoleSubscribeTranscript("beta~b")
+    assert.equal(store.socketTranscripts, true, "a sibling's socket sets the Console-wide flag")
+    assert.equal(transcriptPushed("alpha~a"), false, "a polling project's transcript is not pushed")
+    assert.equal(transcriptPushed("beta~b"), true, "a live project's subscribed transcript is")
+    assert.equal(transcriptPushed("beta~unsubscribed"), false, "and only one it subscribed")
+    feed.consoleUnsubscribeTranscript("alpha~a")
+    feed.consoleUnsubscribeTranscript("beta~b")
+
     // Leaving the Console stops every poll.
     feed.stopConsoleFeed()
     const before = asked.length
