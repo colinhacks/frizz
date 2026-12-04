@@ -32,6 +32,7 @@ import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 import { ChangelogView } from "./lazySurfaces.tsx"
 import { BackStep, useBackClosesLayer } from "../lib/backDismiss.ts"
+import { coverBottomFloats } from "../lib/queueDockInset.ts"
 import { releaseTitle, useChangelogNav } from "../lib/changelogNav.ts"
 
 export type NotifPerm = "default" | "granted" | "denied" | "unsupported"
@@ -180,6 +181,9 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
   // BACK CLOSES SETTINGS FIRST, as it does every other phone layer (lib/backDismiss): with no history entry
   // of its own, a swipe in from the left edge went Back under the sheet, to the page that opened it or past it.
   useBackClosesLayer(true, closing, onClose)
+  // It covers the board's bar and +, so a toast raised under it stops standing clear of them
+  // (lib/queueDockInset.ts). Released as it starts to close, so a toast settles while the board returns.
+  useEffect(() => (closing ? undefined : coverBottomFloats("phone-settings")), [closing])
   const changelog = useSettingsPage()
   const nav = useChangelogNav()
   // WHICH page slides in: the changelog, or the computer behind the Connected row. One at a time, so they

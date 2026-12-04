@@ -15,10 +15,17 @@
 // The phone never renders a queue card, but its board's bottom bar holds the same edge (MobileBoard,
 // trackBottomFloat below). The floating "New thread" button it replaced (2026-11-29) did too: a toast
 // there covered 59-69% of the button, and an Undo toast's pill took a tap meant for it (2026-11-01).
+//
+// A layer drawn over the whole board COVERS those floats (coverBottomFloats): the phone's Settings sheet hides
+// the bar and the +, and a toast still lifted above them stood a third of the way up the sheet, over nothing
+// (2026-12-04). While one is up the floats count for nothing, and the toast sits at the bottom again.
 const heights = new Map<string, number>()
+const floats = new Set<string>()
+const covers = new Set<string>()
 
 function publish(): void {
-  const inset = heights.size === 0 ? 0 : Math.max(...heights.values())
+  const standing = [...heights].filter(([key]) => covers.size === 0 || !floats.has(key)).map(([, height]) => height)
+  const inset = standing.length === 0 ? 0 : Math.max(...standing)
   if (inset > 0) document.documentElement.style.setProperty("--queue-dock-inset", `${inset}px`)
   else document.documentElement.style.removeProperty("--queue-dock-inset")
 }
@@ -39,6 +46,7 @@ export function trackQueueDock(slug: string, dock: HTMLElement): () => void {
 // A control that FLOATS above the window's bottom edge rather than docking on it: its band runs from its
 // top down to the edge, gap included. It is `fixed`, so only its own size and the window's move it.
 export function trackBottomFloat(key: string, el: HTMLElement): () => void {
+  floats.add(key)
   const measure = () => {
     heights.set(key, Math.max(0, document.documentElement.clientHeight - el.getBoundingClientRect().top))
     publish()
@@ -50,6 +58,17 @@ export function trackBottomFloat(key: string, el: HTMLElement): () => void {
     observer.disconnect()
     window.removeEventListener("resize", measure)
     heights.delete(key)
+    floats.delete(key)
+    publish()
+  }
+}
+
+/** A layer over the whole board, which hides every bottom float while it is up. Returns its removal. */
+export function coverBottomFloats(key: string): () => void {
+  covers.add(key)
+  publish()
+  return () => {
+    covers.delete(key)
     publish()
   }
 }

@@ -27,6 +27,7 @@ export function Toaster() {
   // bottom controls whenever a drawer is open so it does not cover them in the first place. With no
   // drawer, the queue's docked prompt boxes hold that corner instead — send, paperclip and Goal — so the
   // toast rides above the band they cover (`--queue-dock-inset`, lib/queueDockInset.ts; 0 off the queue).
+  // With nothing docked it stands clear of a phone's home indicator instead (the safe area; 0 on a desktop).
   const drawerOpen = snap.drawers.some((drawer) => !drawer.closing)
 
   useEffect(() => {
@@ -42,7 +43,7 @@ export function Toaster() {
     // Drawn outside the page (ui/TopLayer), so a toast raised under the phone's Settings sheet, which
     // scales `#root`, is not held beneath it. Its type is its own, so it reads the same out there.
     <TopLayer>
-      <div className={`pointer-events-none fixed right-4 ${Z_TOAST} flex justify-end ${drawerOpen ? "bottom-20" : "bottom-[calc(var(--queue-dock-inset,0px)+1rem)]"}`}>
+      <div className={`pointer-events-none fixed right-4 ${Z_TOAST} flex justify-end ${drawerOpen ? "bottom-20" : "bottom-[calc(max(var(--queue-dock-inset,0px),env(safe-area-inset-bottom))+1rem)]"}`}>
         <div
           data-toast
           role="status"
