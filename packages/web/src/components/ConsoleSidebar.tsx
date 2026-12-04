@@ -1,8 +1,9 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, type ButtonHTMLAttributes, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ButtonHTMLAttributes, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
 import { useBoardThreads } from "../hooks.ts"
+import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
 import { isPinned } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
@@ -30,7 +31,7 @@ import {
 } from "../lib/consoleBoard.ts"
 import { bareSlug, keyProject, threadKey } from "../lib/threadKey.ts"
 import { rpcFor } from "../api/rpc.ts"
-import { unlandedDispatches, useConsolePendingDispatches, type PendingDispatchEntry } from "../lib/pendingDispatch.ts"
+import { dispatchMatchIds, unlandedDispatches, useConsolePendingDispatches, type PendingDispatchEntry } from "../lib/pendingDispatch.ts"
 import { ProjectScope } from "../lib/projectScope.tsx"
 import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRailAnchor.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
@@ -85,7 +86,8 @@ function RowSquare({ project }: { project: ProjectCard | undefined }) {
 
 export function ConsoleSidebar() {
   // Untracked, like the project rail's (hooks.ts useBoardThreads): this board is EVERY project's.
-  const all = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useBoardThreads())))
+  const boardThreads = useBoardThreads()
+  const all = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))
   const direction = useSnapshot(prefs).queueOrder
   const group = useConsoleGroup()
   // Pinned and Running folds, remembered for All projects like a project's own (lib/sidebarBands.ts).
@@ -106,7 +108,7 @@ export function ConsoleSidebar() {
   // thread's own row landed under the card in between (recorded 2026-10-13, three runs per grouping).
   // The board's ids are only gathered while one is pending.
   const pending = useConsolePendingDispatches()
-  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, new Set(all.map((t) => t.id)))), [pending, all])
+  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, dispatchMatchIds(all))), [pending, all])
   const runningCount = runningRows.length + starting.length
   const nothingOpen = pinned.length === 0 && queueRows.length === 0 && runningCount === 0
   const blocks = useMemo(
@@ -115,7 +117,11 @@ export function ConsoleSidebar() {
   )
   // "By status" only. Done is asked once per settled list, not once per delta (consoleBoard.ts consoleDone).
   const snoozed = useMemo(() => (group === "status" ? consoleSnoozed(all) : []), [group, all])
-  const done = useMemo(() => (group === "status" ? consoleDone(all) : []), [group, all])
+  const doneBand = useMemo(() => (group === "status" ? consoleDone(all) : []), [group, all])
+  // Each project's board holds only its newest Done threads (lib/doneHistory.ts): the band draws the
+  // merged list down to where every project's rows are known, and its count is the servers'.
+  const done = useDoneList(doneBand, boardThreads)
+  const doneTotal = useDoneTotal(doneBand.length, boardThreads)
   const { railRef, activeId } = usePaneMarker()
   // By status and by project are two different lists, so a switch opens the new one at its top
   // (scrollViews.guard.test.ts). Its chip is the list's first item, so this is seldom far.
@@ -230,7 +236,7 @@ export function ConsoleSidebar() {
                     draws its own rule when a band stands above it, as on a project's board; neither has
                     queue cards, so neither row is ever the scroll marker. */}
                 <FoldedBand band="snoozed" label="Snoozed" rule={!nothingOpen} threads={snoozed} render={(t) => row(t, { square: true, waiting: false, dated: true })} />
-                <FoldedBand band="done" label="Done" rule={!nothingOpen || snoozed.length > 0} threads={done} render={(t) => row(t, { square: true, waiting: false })} />
+                <FoldedBand band="done" label="Done" rule={!nothingOpen || snoozed.length > 0} threads={done.rows} total={group === "status" ? doneTotal : 0} more={done.more} paging={done} render={(t) => row(t, { square: true, waiting: false })} />
               </>
             ) : (
               blocks.map((block, i) => (
@@ -377,16 +383,31 @@ function ShowMoreButton({ less = false, leading, ...rest }: { less?: boolean; le
  * BAND_PAGE rows at a time, each "Show more" adding the next page (lib/consoleBoard.ts). Collapsing it
  * again starts it over at one page.
  */
-function FoldedBand({ band, label, rule, threads, render }: { band: ConsoleFoldedBand; label: string; rule: boolean; threads: readonly ThreadView[]; render: (t: ThreadView) => ReactNode }) {
+//
+// DONE IS NOT ALL ON THE BOARD: each project's board holds its newest Done threads (lib/doneHistory.ts).
+// `total` is the band's true size and `more` says older rows are still on the servers, so "Show more"
+// stays while they are, and reads the next page when the rows drawn reach the rows read.
+function FoldedBand({ band, label, rule, threads, total, more = false, paging, render }: { band: ConsoleFoldedBand; label: string; rule: boolean; threads: readonly ThreadView[]; total?: number; more?: boolean; paging?: Pick<DoneList, "loading" | "failed">; render: (t: ThreadView) => ReactNode }) {
   const shown = useBandShown(band)
-  if (threads.length === 0) return null
+  const count = total ?? threads.length
+  const loading = paging?.loading ?? false
+  const failed = paging?.failed ?? false
+  // Rows drawn past the rows read: read more, and keep reading until the page is full or nothing is left.
+  // Re-asked as each page lands, not only when the rows grow: a page can hold nothing but children of a
+  // thread on an older page, which draws no row here (Pullfrog on #224, 4d552cf: one archived parent
+  // under 350 newer children stopped at "Show more" with the band's one row unread). A failed page is
+  // not re-asked on its own; "Show more" asks again.
+  useEffect(() => {
+    if (more && !loading && !failed && shown > threads.length) loadMoreDone()
+  }, [more, loading, failed, shown, threads.length])
+  if (count === 0) return null
   return (
     <section aria-label={label} data-console-band={band}>
       {rule && <hr className="my-3 border-border/50" />}
-      <SectionHeader label={label} count={threads.length} collapsed={shown === 0} onToggle={() => toggleBand(band)} />
+      <SectionHeader label={label} count={count} collapsed={shown === 0} onToggle={() => toggleBand(band)} />
       {shown > 0 ? threads.slice(0, shown).map(render) : null}
-      {shown > 0 && threads.length > shown ? (
-        <ShowMoreButton leading={<RowSquare project={undefined} />} data-console-band-more={band} onClick={() => showMoreOfBand(band)} />
+      {shown > 0 && (threads.length > shown || more) ? (
+        <ShowMoreButton leading={<RowSquare project={undefined} />} data-console-band-more={band} onClick={() => { showMoreOfBand(band); if (failed) loadMoreDone() }} />
       ) : null}
     </section>
   )

@@ -48,6 +48,7 @@ import { rpc } from "../api/rpc.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { SHELL_WATCHED_NOTE } from "../lib/threadOps.ts"
 import { RestSnoozeInBarContext } from "../lib/threadContexts.ts"
+import { useRecommendedAction } from "../lib/sendScope.tsx"
 import { restingCardWins, type RungThread } from "./runtimeStatusRung.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
@@ -1344,6 +1345,8 @@ function AwaitingSnooze({ thread, onSnooze, onSnoozeFailed }: {
         setPending(false)
       })
   }
+  // The rest's recommendation: Enter in the empty prompt box presses it (lib/sendScope).
+  useRecommendedAction(snooze, !pending)
   return (
     // Button FIRST, explainer immediately to its right and centered against it (maintainer 2026-07-29):
     // the pair reads as one control with its caption. The explainer is not decoration — a snooze whose

@@ -4,7 +4,7 @@ import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ThreadView } from "@frizz/shared"
-import { PaletteThreadBody } from "./CommandPalette.tsx"
+import { nearListEnd, PaletteThreadBody } from "./CommandPalette.tsx"
 
 const source = readFileSync(new URL("./CommandPalette.tsx", import.meta.url), "utf8")
 
@@ -39,4 +39,14 @@ test("spinning threads omit the rest age in the command palette", () => {
   const html = renderToStaticMarkup(createElement(PaletteThreadBody, { t, now: NOW }))
   assert.ok(html.includes(t.title!))
   assert.ok(!html.includes("15m"), "running threads omit the age span")
+})
+
+// The palette reads the next page of older Done matches as its list nears the end (lib/doneHistory.ts
+// searchDone), so a broad query reads only what is scrolled to and every match stays reachable.
+test("the palette's list asks for more within eight rows of its end, or when it is too short to scroll", () => {
+  assert.equal(nearListEnd({ scrollTop: 0, clientHeight: 400, scrollHeight: 3200 }), false, "at the top of a long list")
+  assert.equal(nearListEnd({ scrollTop: 2400, clientHeight: 400, scrollHeight: 3200 }), false, "nine rows from the end")
+  assert.equal(nearListEnd({ scrollTop: 2600, clientHeight: 400, scrollHeight: 3200 }), true, "within eight rows")
+  assert.equal(nearListEnd({ scrollTop: 0, clientHeight: 400, scrollHeight: 300 }), true, "a list that does not fill its box")
+  assert.match(source, /<Command\.List ref=\{listRef\} onScroll=\{readMoreAtEnd\}/, "the list's own scroll asks")
 })
