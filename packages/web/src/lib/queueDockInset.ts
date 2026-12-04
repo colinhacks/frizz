@@ -24,7 +24,7 @@ import { createListeners } from "./listeners.ts"
 // same holds for a thread drawer's prompt box under it, which the toaster clears on its own (bottomCovered).
 // Every ui/ModalSurface takes one while it is open, so a full-screen surface needs nothing of its own. A sheet
 // whose own buttons sit on the bottom edge takes none, and a toast keeps the lift that clears them: the
-// phone's answer sheet over a drawer (`holdsBottomEdge`), and every MobileBottomSheet.
+// phone's answer sheet over a drawer and the GitHub picker's page (`holdsBottomEdge`), and every MobileBottomSheet.
 const heights = new Map<string, number>()
 const coverListeners = createListeners()
 const floats = new Set<string>()

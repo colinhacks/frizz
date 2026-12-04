@@ -218,7 +218,9 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Overlay onClose={onClose}>
+    // On a phone it is a page whose Start sits on the bottom edge, and starting a batch raises a toast while
+    // it is open: it holds that edge, so the toast keeps the lift that clears it (lib/queueDockInset.ts).
+    <Overlay onClose={onClose} holdsBottomEdge>
       <div
         // Focus lands on the panel (ui/ModalSurface's `data-autofocus`), so Escape reaches the handler
         // below whatever the picker was opened from.
