@@ -8545,6 +8545,8 @@ export const GitPushState = z.object({
   branch: z.string().nullable(),
   head: z.string().nullable(),
   destination: z.string().nullable(),
+  /** Names the remote's URL (a digest), so a push is refused if it changed since this was shown. */
+  remoteKey: z.string().optional(),
   githubRepo: z.string().nullable(),
   reason: z.string().optional(),
   /** The remote does not have this branch yet: the push publishes it. */
@@ -8559,15 +8561,18 @@ export const GitPushState = z.object({
   pushingSince: z.number().optional(),
   /** The last push of this HEAD failed, with this message (its lead line, then git's output). */
   pushError: z.string().optional(),
+  /** How the last push from Frizz ended, named by when it started: what a device that answered "running" waits for. */
+  lastPush: z.object({ since: z.number(), ok: z.boolean() }).strict().optional(),
 }).strict()
 export type GitPushState = z.infer<typeof GitPushState>
 
 export const GitPushInput = z.object({
   /** Absent: the project's own checkout. Otherwise a checkout a thread of this project registered. */
   root: z.string().min(1).optional(),
-  /** The HEAD and destination the human saw. The push is refused if either moved since. */
+  /** The HEAD, destination and remote address the human saw. The push is refused if any moved since. */
   head: z.string().min(1),
   destination: z.string().min(1),
+  remoteKey: z.string().min(1),
 }).strict()
 export type GitPushInput = z.infer<typeof GitPushInput>
 
@@ -8577,6 +8582,8 @@ export const GitPushResult = z.object({
   output: z.string(),
   /** Still going when the request answered (an SSH agent waiting on a fingerprint): the state read follows it. */
   running: z.boolean().optional(),
+  /** The running push, as the state read's `pushingSince` and then `lastPush.since` name it. */
+  since: z.number().optional(),
 }).strict()
 export type GitPushResult = z.infer<typeof GitPushResult>
 

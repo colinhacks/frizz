@@ -6,20 +6,26 @@ import { execFileOffThread, type OffThreadExecResult } from "./off-thread-exec.t
 // live here so every read takes them all:
 //
 // - `core.fsmonitor=false`: a checkout's config can name an fsmonitor hook, which git would run.
+// - `log.showSignature=false`: with it on, `git log` runs `gpg.program` on every signed commit it lists.
 // - `GIT_OPTIONAL_LOCKS=0`: a read must not refresh the index, which takes `index.lock` out from under the
 //   worker's own git commands in that checkout.
 // - `GIT_TERMINAL_PROMPT=0`: nothing here may wait on a prompt nobody can answer.
+// - `GIT_NO_LAZY_FETCH=1`: in a partial clone, a read that needs a missing tree would fetch it from the
+//   remote, over ssh, from a poll: network traffic, and an SSH agent that asks for a fingerprint.
 // - `LC_ALL=C`: output is parsed, so it must not be translated.
+// - READ_TIMEOUT_MS: a read that hangs (a stale NFS mount, a lock) gives up rather than holding its poll.
 //
 // A diff that reads file contents adds `--no-ext-diff` / `--no-textconv` itself (worktree-changes.ts).
 
-const SAFE_CONFIG = ["-c", "core.fsmonitor=false"]
+const SAFE_CONFIG = ["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"]
+const READ_TIMEOUT_MS = 60_000
 
 export function checkoutGit(args: readonly string[], cwd: string): Promise<OffThreadExecResult> {
   return execFileOffThread("git", [...SAFE_CONFIG, ...args], {
     cwd,
-    env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+    env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" },
     maxBuffer: 16 << 20,
+    timeout: READ_TIMEOUT_MS,
   })
 }
 

@@ -50,13 +50,15 @@ const RUNNING_POLL_MS = 2_000
  * Pushes whose request answered "still running", by checkout, so the read that sees one end can say so once,
  * whichever surface made it: the panel that started it closes with its chip when the push lands.
  */
-const awaiting = new Map<string, { count: number; destination: string }>()
+const awaiting = new Map<string, { since: number; count: number; destination: string }>()
 
 function notePushOutcome(state: GitPushState): GitPushState {
   const pending = awaiting.get(state.root)
   if (pending && !state.pushingSince) {
     awaiting.delete(state.root)
-    if (!state.pushError) showToast(`Pushed ${plural(pending.count, "commit")} to ${pending.destination}`)
+    // Only on the server's word that THIS push landed: a failure whose HEAD has since moved shows no error,
+    // and a server restarted meanwhile remembers no push at all, and neither is a success.
+    if (state.lastPush?.since === pending.since && state.lastPush.ok) showToast(`Pushed ${plural(pending.count, "commit")} to ${pending.destination}`)
   }
   return state
 }
@@ -268,14 +270,14 @@ export function PushPanel({ state, project: given, onDone }: { state: GitPushSta
   const [error, setError] = useState<string | null>(null)
   const failed = (e: unknown) => setError(e instanceof Error ? e.message : String(e))
   const push = useMutation({
-    mutationFn: () => api.gitPush({ root: state.root, head: state.head ?? "", destination }),
+    mutationFn: () => api.gitPush({ root: state.root, head: state.head ?? "", destination, remoteKey: state.remoteKey ?? "" }),
     onMutate: () => setError(null),
     onError: failed,
     onSuccess: (result) => {
       // Still going (an SSH agent waiting on a fingerprint): the panel stays, and the read that sees it end
       // says how it went.
       if (result.running) {
-        awaiting.set(state.root, { count: state.ahead, destination })
+        if (result.since !== undefined) awaiting.set(state.root, { since: result.since, count: state.ahead, destination })
         return
       }
       onDone()

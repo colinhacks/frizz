@@ -4,13 +4,16 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { pushCheckout, pushFailure, readPushState, remoteRefFor, runsAsCode } from "./git-push.ts"
+import { pushCheckout, pushFailure, readPushState, remoteKeyOf, remoteRefFor, runsAsCode } from "./git-push.ts"
 
 // Real repositories and a real bare remote: the module's whole contract is "push where git would, only as a
 // fast-forward", which only git itself can answer.
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
 }
+
+/** What the panel sends back with a push: the HEAD, destination and remote address it showed. */
+const seen = (repo: string, head: string, destination = "origin/main") => ({ head, destination, remoteKey: remoteKeyOf(git(repo, "remote", "get-url", "origin")) })
 
 function commit(repo: string, file: string, subject: string): string {
   mkdirSync(join(repo, file, ".."), { recursive: true })
@@ -52,10 +55,12 @@ test("lists what main has not pushed, and pushes exactly that as a fast-forward"
     assert.equal(state.uncommitted, 1)
     assert.equal(state.publish, undefined)
 
-    const result = await pushCheckout(repo, { head, destination: "origin/main" })
+    const result = await pushCheckout(repo, seen(repo, head))
     assert.deepEqual([result.pushed, result.destination], [2, "origin/main"])
     assert.equal(git(remote, "rev-parse", "refs/heads/main"), head)
-    assert.equal((await readPushState(repo)).ahead, 0)
+    const after = await readPushState(repo)
+    assert.equal(after.ahead, 0)
+    assert.equal(after.lastPush?.ok, true)
   } finally {
     done()
   }
@@ -66,7 +71,7 @@ test("refuses a push when the branch moved after it was shown", async () => {
   try {
     const shown = commit(repo, "b.txt", "second")
     commit(repo, "c.txt", "landed after the panel opened")
-    await assert.rejects(pushCheckout(repo, { head: shown, destination: "origin/main" }), /branch changed/)
+    await assert.rejects(pushCheckout(repo, seen(repo, shown)), /branch changed/)
     assert.notEqual(git(remote, "rev-parse", "refs/heads/main"), shown)
   } finally {
     done()
@@ -83,7 +88,7 @@ test("a branch behind its destination is never pushed, and incoming code-running
     const state = await readPushState(repo)
     assert.deepEqual([state.ahead, state.behind], [1, 1])
     assert.deepEqual(state.incoming.map((c) => [c.subject, c.sensitive]), [["ci change", [".github/workflows/ci.yml"]]])
-    await assert.rejects(pushCheckout(repo, { head, destination: "origin/main" }), /Merge them first/)
+    await assert.rejects(pushCheckout(repo, seen(repo, head)), /Merge them first/)
   } finally {
     done()
   }
@@ -98,7 +103,7 @@ test("no button where a plain git push would refuse: a branch tracking a differe
     assert.equal(state.branch, "local")
     assert.equal(state.destination, null)
     assert.match(state.reason ?? "", /tracks origin\/main/)
-    await assert.rejects(pushCheckout(repo, { head, destination: "origin/main" }), /refuses it/)
+    await assert.rejects(pushCheckout(repo, seen(repo, head)), /refuses it/)
   } finally {
     done()
   }
@@ -114,7 +119,7 @@ test("publishes a branch the remote does not have yet when git would push it the
     assert.equal(state.destination, "origin/feat/x")
     assert.equal(state.publish, true)
     assert.equal(state.ahead, 1)
-    await pushCheckout(repo, { head, destination: "origin/feat/x" })
+    await pushCheckout(repo, seen(repo, head, "origin/feat/x"))
     assert.equal(git(remote, "rev-parse", "refs/heads/feat/x"), head)
     const after = await readPushState(repo)
     assert.deepEqual([after.publish, after.ahead], [undefined, 0])
@@ -130,7 +135,7 @@ test("a push the remote refuses comes back in git's own words", async () => {
     writeFileSync(hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n")
     chmodSync(hook, 0o755)
     const head = commit(repo, "b.txt", "second")
-    await assert.rejects(pushCheckout(repo, { head, destination: "origin/main" }), (err: Error) => {
+    await assert.rejects(pushCheckout(repo, seen(repo, head)), (err: Error) => {
       assert.match(err.message, /^Remote refused the push\./)
       assert.match(err.message, /pre-receive hook declined/)
       return true
@@ -166,7 +171,7 @@ test("a fetch mapping that renames the tracking refs still pushes to the branch 
     const head = commit(repo, "b.txt", "second")
     const state = await readPushState(repo)
     assert.deepEqual([state.destination, state.ahead], ["origin/main", 1])
-    await pushCheckout(repo, { head, destination: "origin/main" })
+    await pushCheckout(repo, seen(repo, head))
     assert.equal(git(remote, "rev-parse", "refs/heads/main"), head)
     assert.equal(git(remote, "for-each-ref", "refs/heads/cached"), "")
   } finally {
@@ -196,8 +201,6 @@ test("where git decides the remote branch, per push.default", () => {
   assert.equal(remoteRefFor("upstream", "local", f), "refs/heads/main")
   assert.equal(remoteRefFor("current", "local", f), "refs/heads/local")
   assert.equal(remoteRefFor("nothing", "main", f), null)
-  // Pushing somewhere other than the upstream's remote (a fork): simple pushes the same name.
-  assert.equal(remoteRefFor("simple", "feat", { ...f, upstreamRemote: "upstream" }), "refs/heads/feat")
   assert.equal(remoteRefFor("upstream", "feat", { ...f, upstreamRemote: "upstream" }), null)
   assert.equal(remoteRefFor("matching", "feat", { ...f, publish: true }), null)
 })
@@ -208,7 +211,7 @@ test("push.followTags does not send a tag the panel never showed", async () => {
     git(repo, "config", "push.followTags", "true")
     const head = commit(repo, "b.txt", "release")
     git(repo, "-c", "tag.gpgSign=false", "tag", "-a", "v1.0.0", "-m", "v1.0.0")
-    await pushCheckout(repo, { head, destination: "origin/main" })
+    await pushCheckout(repo, seen(repo, head))
     assert.equal(git(remote, "rev-parse", "refs/heads/main"), head)
     assert.equal(git(remote, "tag", "--list"), "")
   } finally {
@@ -224,7 +227,7 @@ test("a remote that moved after the last fetch is fetched on rejection, so the p
     const head = commit(repo, "b.txt", "local work")
     const before = await readPushState(repo)
     assert.deepEqual([before.ahead, before.behind], [1, 0])
-    await assert.rejects(pushCheckout(repo, { head, destination: "origin/main" }), (err: Error) => /^origin\/main has new commits\. They're fetched now/.test(err.message))
+    await assert.rejects(pushCheckout(repo, seen(repo, head)), (err: Error) => /^origin\/main has new commits\. They're fetched now/.test(err.message))
     const after = await readPushState(repo)
     assert.deepEqual([after.ahead, after.behind], [1, 1])
     assert.deepEqual(after.incoming.map((c) => c.subject), ["landed elsewhere"])
@@ -251,12 +254,12 @@ test("a push stuck on its ssh answers that it is running, refuses a second, and 
     const head = commit(repo, "b.txt", "second")
 
     const started = Date.now()
-    const first = await pushCheckout(repo, { head, destination: "origin/main" }, { answerWithinMs: 300, timeoutMs: 2_000 })
+    const first = await pushCheckout(repo, seen(repo, head), { answerWithinMs: 300, timeoutMs: 2_000 })
     assert.equal(first.running, true)
     assert.ok(Date.now() - started < 1_500, "the request answered without waiting out the push")
     const running = await readPushState(repo)
     assert.ok(running.pushingSince, "the state read says a push is running")
-    await assert.rejects(pushCheckout(repo, { head, destination: "origin/main" }), /already running/)
+    await assert.rejects(pushCheckout(repo, seen(repo, head)), /already running/)
 
     const sshPid = Number(readFileSync(pidFile, "utf8").trim())
     let ended = await readPushState(repo)
@@ -265,8 +268,15 @@ test("a push stuck on its ssh answers that it is running, refuses a second, and 
       ended = await readPushState(repo)
     }
     assert.match(ended.pushError ?? "", /^Push timed out after 2s\./)
+    assert.deepEqual(ended.lastPush, { since: first.since, ok: false })
     await new Promise((resolve) => setTimeout(resolve, 300))
     assert.throws(() => process.kill(sshPid, 0), "the stuck ssh was stopped with git")
+    // A commit made meanwhile hides the failure from the panel, but the device that was told "running" still
+    // learns the push failed, rather than reading the missing error as a success.
+    commit(repo, "c.txt", "made while it ran")
+    const moved = await readPushState(repo)
+    assert.equal(moved.pushError, undefined)
+    assert.deepEqual(moved.lastPush, { since: first.since, ok: false })
   } finally {
     done()
   }
@@ -312,7 +322,7 @@ test("a branch with several upstreams is refused, as git refuses it", async () =
     const state = await readPushState(repo)
     assert.equal(state.destination, null)
     assert.match(state.reason ?? "", /2 upstream branches/)
-    await assert.rejects(pushCheckout(repo, { head, destination: "origin/main" }), /2 upstream branches/)
+    await assert.rejects(pushCheckout(repo, seen(repo, head)), /2 upstream branches/)
   } finally {
     done()
   }
@@ -326,8 +336,95 @@ test("several upstreams do not matter where git ignores the upstream: push.defau
     const head = commit(repo, "b.txt", "second")
     const state = await readPushState(repo)
     assert.equal(state.destination, "origin/main")
-    await pushCheckout(repo, { head, destination: "origin/main" })
+    await pushCheckout(repo, seen(repo, head))
     assert.equal(git(remote, "rev-parse", "refs/heads/main"), head)
+  } finally {
+    done()
+  }
+})
+
+test("a push is refused when the remote's address changed after the panel showed it", async () => {
+  const { dir, remote, repo, done } = setup()
+  try {
+    const head = commit(repo, "b.txt", "second")
+    const shown = seen(repo, head)
+    const elsewhere = join(dir, "elsewhere.git")
+    git(dir, "clone", "-q", "--bare", remote, elsewhere)
+    git(repo, "remote", "set-url", "origin", elsewhere)
+    // Still `origin/main`, still this HEAD: only the address says it is another repository.
+    assert.equal((await readPushState(repo)).destination, "origin/main")
+    await assert.rejects(pushCheckout(repo, shown), /origin points somewhere else now/)
+    assert.notEqual(git(elsewhere, "rev-parse", "refs/heads/main"), head)
+  } finally {
+    done()
+  }
+})
+
+test("where git names no push target, the reason says why in that case", async () => {
+  const { dir, remote, repo, done } = setup()
+  try {
+    commit(repo, "b.txt", "second")
+    // A tag named like the branch must not hide the branch (`symbolic-ref --short` reads heads/main).
+    git(repo, "tag", "main")
+    assert.equal((await readPushState(repo)).destination, "origin/main")
+    git(repo, "tag", "-d", "main")
+
+    git(repo, "config", "push.default", "nothing")
+    assert.match((await readPushState(repo)).reason ?? "", /^push\.default is nothing/)
+    git(repo, "config", "push.default", "simple")
+
+    // A fork workflow: git would push to the fork, but reports no push target, so there is no button.
+    const fork = join(dir, "fork.git")
+    git(dir, "clone", "-q", "--bare", remote, fork)
+    git(repo, "remote", "add", "fork", fork)
+    git(repo, "config", "remote.pushDefault", "fork")
+    assert.match((await readPushState(repo)).reason ?? "", /^main pulls from origin and pushes to fork/)
+    git(repo, "config", "--unset", "remote.pushDefault")
+
+    git(repo, "checkout", "-q", "-b", "topic", "--track", "main")
+    commit(repo, "t.txt", "topic work")
+    assert.match((await readPushState(repo)).reason ?? "", /^topic tracks the local branch main/)
+    git(repo, "checkout", "-q", "main")
+
+    git(repo, "config", "remote.origin.mirror", "true")
+    assert.match((await readPushState(repo)).reason ?? "", /^origin is a mirror/)
+  } finally {
+    done()
+  }
+})
+
+test("a state read runs no signature program and fetches nothing, even in a partial clone", async () => {
+  const { dir, remote, other, done } = setup()
+  try {
+    git(remote, "config", "uploadpack.allowFilter", "true")
+    const partial = join(dir, "partial")
+    git(dir, "clone", "-q", "--filter=tree:0", `file://${remote}`, partial)
+    for (const [k, v] of [["user.email", "t@example.com"], ["user.name", "t"], ["commit.gpgsign", "false"]]) git(partial, "config", k, v)
+    // Incoming commits fetched without their trees: listing their paths would need the remote.
+    commit(other, "x.txt", "landed elsewhere")
+    git(other, "push", "-q", "origin", "main")
+    git(partial, "fetch", "-q", "origin")
+    // Off the commit: `rev-parse origin/main^{tree}` would fetch the tree to check it exists.
+    const missingTree = git(partial, "log", "-1", "--format=%T", "origin/main")
+    commit(partial, "b.txt", "local work")
+    // A gpg that leaves a mark, which `log.showSignature` would run on a signed commit.
+    const mark = join(dir, "gpg-ran")
+    const fakeGpg = join(dir, "fake-gpg.sh")
+    writeFileSync(fakeGpg, `#!/bin/sh\ntouch ${mark}\nexit 1\n`)
+    chmodSync(fakeGpg, 0o755)
+    const raw = git(partial, "cat-file", "commit", "HEAD")
+    const signed = raw.replace(/\n\n/, "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\n")
+    const sha = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: partial, input: `${signed}\n`, encoding: "utf8" }).trim()
+    git(partial, "update-ref", "refs/heads/main", sha)
+    git(partial, "config", "log.showSignature", "true")
+    git(partial, "config", "gpg.program", fakeGpg)
+
+    const state = await readPushState(partial)
+    assert.deepEqual([state.ahead, state.behind], [1, 1])
+    assert.equal(existsSync(mark), false, "no signature program ran")
+    // Asked without fetching: a plain `cat-file -e` would itself fetch the tree it looks for.
+    const local = { cwd: partial, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }, stdio: "ignore" as const }
+    assert.throws(() => execFileSync("git", ["cat-file", "-e", missingTree], local), "the missing tree was not fetched")
   } finally {
     done()
   }
