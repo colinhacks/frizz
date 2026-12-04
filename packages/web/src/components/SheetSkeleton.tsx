@@ -25,7 +25,8 @@ function Line({ width, inset, className = "" }: { width: string; inset?: string;
   )
 }
 
-type DocumentBlock = { tag: "h1" | "h2" | "p"; lines: readonly string[] }
+/** A block of a document: its element, and the width of each of its lines (of a list, each of its items). */
+type DocumentBlock = { tag: "h1" | "h2" | "h3" | "p" | "ul"; lines: readonly string[] }
 
 /** A Markdown document's first blocks, each a line's width at a time: a title, then sections of prose. */
 const DOCUMENT_BLOCKS: readonly DocumentBlock[] = [
@@ -37,14 +38,28 @@ const DOCUMENT_BLOCKS: readonly DocumentBlock[] = [
   { tag: "p", lines: ["92%", "71%"] },
 ]
 
-/** Real headings and paragraphs, so `.md-body` sets every margin, line and the h2's rule as it will for the
- *  document. Hidden whole: a screen reader would otherwise find a heading with nothing in it. */
-function DocumentBones() {
+/** A release's notes, which open on their summary and run on in sections of bullets (Added, Fixed, Faster),
+ *  each section an h3 once the page sets the notes as a document under its own title (ChangelogDrawer.tsx). */
+const RELEASE_BLOCKS: readonly DocumentBlock[] = [
+  { tag: "p", lines: ["96%", "54%"] },
+  { tag: "h3", lines: ["12%"] },
+  { tag: "ul", lines: ["88%", "72%", "81%"] },
+  { tag: "h3", lines: ["14%"] },
+  { tag: "ul", lines: ["77%", "63%"] },
+]
+
+/** Real headings, paragraphs and lists, so `.md-body` sets every margin, line, indent and the h2's rule as it
+ *  will for the document. A list keeps its indent and draws no bullets: the bones stand for the items. Hidden
+ *  whole: a screen reader would otherwise find a heading with nothing in it. */
+function DocumentBones({ blocks = DOCUMENT_BLOCKS }: { blocks?: readonly DocumentBlock[] }) {
   return (
     <div aria-hidden className="md-body">
-      {DOCUMENT_BLOCKS.map(({ tag: Tag, lines }, i) => (
-        <Tag key={i}>{lines.map((width, j) => <Line key={j} width={width} />)}</Tag>
-      ))}
+      {blocks.map(({ tag, lines }, i) => {
+        // Inline, because `.md-body ul` is unlayered CSS and outranks any utility.
+        if (tag === "ul") return <ul key={i} style={{ listStyle: "none" }}>{lines.map((width, j) => <li key={j}><Line width={width} /></li>)}</ul>
+        const Tag = tag
+        return <Tag key={i}>{lines.map((width, j) => <Line key={j} width={width} />)}</Tag>
+      })}
     </div>
   )
 }
@@ -165,7 +180,7 @@ export function ReleasePageSkeleton() {
         <Line width="11ch" />
         <Line width="12ch" className="ml-auto" />
       </div>
-      <DocumentBones />
+      <DocumentBones blocks={RELEASE_BLOCKS} />
     </div>
   )
 }

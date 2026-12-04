@@ -28,14 +28,17 @@ test("each sheet's placeholder is one status named by its wait, drawn in bones r
 })
 
 test("a document's placeholder is real headings and paragraphs under .md-body, so the document's own rules set it", () => {
-  for (const element of [createElement(DocumentSkeleton, { label: "Loading document" }), createElement(ReleasePageSkeleton)]) {
-    const html = renderToStaticMarkup(element)
-    // Hidden whole: a heading with nothing in it would be read out as one.
-    const body = html.slice(html.indexOf('<div aria-hidden="true" class="md-body">'))
-    assert.match(body, /^<div aria-hidden="true" class="md-body"><h1>/, "it opens on a title, inside .md-body")
-    assert.match(body, /<h2>/)
-    assert.match(body, /<p>/)
-  }
+  // Hidden whole: a heading with nothing in it would be read out as one.
+  const bodyOf = (html: string) => html.slice(html.indexOf('<div aria-hidden="true" class="md-body">'))
+  const document = bodyOf(renderToStaticMarkup(createElement(DocumentSkeleton, { label: "Loading document" })))
+  assert.match(document, /^<div aria-hidden="true" class="md-body"><h1>/, "a document opens on its title, inside .md-body")
+  assert.match(document, /<h2>/)
+  assert.match(document, /<p>/)
+  // A release's notes open on their summary and run on in h3 sections of bullets, as the page sets them.
+  const release = bodyOf(renderToStaticMarkup(createElement(ReleasePageSkeleton)))
+  assert.match(release, /^<div aria-hidden="true" class="md-body"><p>/, "a release opens on its summary, inside .md-body")
+  assert.match(release, /<h3>/)
+  assert.match(release, /<ul style="list-style:none"><li>/, "its lists keep their indent and draw no bullets")
 })
 
 test("the changelog's fallback draws the real package switch over the list's placeholder, or a release's page", () => {
