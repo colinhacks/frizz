@@ -4,7 +4,7 @@ import { GITHUB_CARD_WIDTH_PX, GithubRefCardBody } from "./GithubRefCardBody.tsx
 import {
   githubCardEntry,
   isGithubCardStale,
-  noteGithubRefs,
+  askGithubRefs,
   revalidateGithubRef,
   subscribeGithubCards,
 } from "../lib/githubHovercards.ts"
@@ -103,8 +103,10 @@ export function GithubHovercards() {
       clearTimeout(openTimer.current)
       // Ask for it NOW as well as at render time. Normally the batch has already answered and this is
       // a no-op; it is the safety net for an anchor that arrived by some path the render hook did not
-      // see (a drawer opening mid-flight), so a hover is never simply blank.
-      noteGithubRefs([ref])
+      // see (a drawer opening mid-flight), so a hover is never simply blank. On a device whose screen has
+      // no hover, nothing was asked at render time (lib/githubHovercards.ts canHover), and a mouse that
+      // turns up anyway (an iPad's trackpad) asks here.
+      askGithubRefs([ref])
       openTimer.current = setTimeout(() => {
         const rect = rectOf(el)
         setTarget({ ref, rect, side: sideFor(el, rect), anchor: el })
