@@ -66,8 +66,11 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
 }
 
 /**
- * The next thread that needs you after `fromSlug`: the first row of the phone queue holding a queue card
- * (an ask, or a rested handoff waiting to be read), other than the one being filed: an ask alone while
+ * The next thread that needs you after `fromSlug`: the next row BELOW it in the phone queue holding a queue
+ * card (an ask, or a rested handoff waiting to be read), wrapping to the top past the last row, as the
+ * desktop pane's `nextQueuedAfter` does. Taking the queue's first row instead meant that working down from
+ * the third row brought the first one back after every Done, rows the operator had passed over on purpose
+ * (2026-12-04). Only rows holding a card take a turn: an ask alone while
  * Settings › Queue › Show lists the asks alone, so the loop never opens a row the Queue tab hid. A running
  * row is in the Running tab, so the loop never lands on one, and neither is a pinned thread's plain report a turn in
  * it: it waits on the row, on the phone as on the desktop. A thread the operator marked done a
@@ -84,9 +87,17 @@ export function nextThreadNeedingYou(
   archivingAt: Readonly<Record<string, number>> = archivingAtNow(),
   show = prefs.phoneQueueShow,
 ): ThreadView | undefined {
-  const overlaid = threads.map((t) => optimisticallyArchived(t, archivingAt[t.id]))
-  const fromPinned = threads.some((t) => t.id === fromSlug && isPinned(t))
-  return rowsDoneMayOpen(phoneQueue(overlaid, direction), fromPinned, isPinned)
+  const from = threads.find((t) => t.id === fromSlug)
+  const fromPinned = from !== undefined && isPinned(from)
+  // The filed thread keeps its place in the list it is read from: it is spared its own optimistic Done, and
+  // one the board has already moved out of the Queue (a snooze the server confirmed before this ran) goes
+  // back where the Queue's time key puts it.
+  const overlaid = threads.map((t) => (t.id === fromSlug ? t : optimisticallyArchived(t, archivingAt[t.id])))
+  const { pinned, queue } = phoneBands(sectionThreads(overlaid, direction), direction)
+  const listed = [...pinned, ...queue].some((t) => t.id === fromSlug)
+  const rows = rowsDoneMayOpen([...pinned, ...(from && !fromPinned && !listed ? orderQueue([...queue, from], direction) : queue)], fromPinned, isPinned)
+  const at = rows.findIndex((t) => t.id === fromSlug)
+  return [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0))]
     .find((t) => t.id !== fromSlug && boardQueuedThread(t) && (show === "all" || needsAction(t)))
 }
 
