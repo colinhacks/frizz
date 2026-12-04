@@ -259,6 +259,25 @@ function PhaseTrack({ phases, ready }: { phases: BootPhase[]; ready: boolean }) 
 }
 
 /**
+ * The running step's second line. A download's reads "212 of 348 MB · 480 KB/s · about 5m left", which a
+ * phone's slot cannot hold whole (289px needed, 251px there at 375px), so where the slot is narrow its
+ * middle readings drop and the first and last stay: what has arrived and how long is left.
+ */
+function NowLine({ line }: { line?: string }) {
+  const parts = line ? line.split(" · ") : []
+  return (
+    <>
+      {parts.map((part, i) => (
+        <span key={i} className={i > 0 && i < parts.length - 1 ? "@max-[18rem]:hidden" : undefined}>
+          {i > 0 ? " · " : ""}
+          {part}
+        </span>
+      ))}
+    </>
+  )
+}
+
+/**
  * The restart overlay's card: the title with a live dot and the elapsed clock, the phase track, the running
  * step, and a footer with the versions or "Open Frizz now" when a download is slow or stalled.
  */
@@ -338,8 +357,8 @@ export function BootProgressCard({
           </span>
           {now.note ? <span className="ml-auto whitespace-nowrap font-mono text-[11px] tabular-nums text-muted pointer-coarse:text-[12.5px]">{now.note}</span> : null}
         </div>
-        <div className={`col-start-2 h-[1.5em] truncate font-mono text-[11px] tabular-nums pointer-coarse:text-[12px] ${now.state === "stalled" ? "text-[color-mix(in_srgb,var(--color-accent)_80%,var(--color-muted))]" : "text-muted"}`}>
-          {now.line ?? ""}
+        <div className={`@container col-start-2 h-[1.5em] truncate font-mono text-[11px] tabular-nums pointer-coarse:text-[12px] ${now.state === "stalled" ? "text-[color-mix(in_srgb,var(--color-accent)_80%,var(--color-muted))]" : "text-muted"}`}>
+          <NowLine line={now.line} />
         </div>
       </div>
       {/* Only the supervisor's changing status line is a live region, so a screen reader is not read the
