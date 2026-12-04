@@ -107,7 +107,8 @@ export function StatusListView({ status }: { status: string }) {
               </div>
             ) : (
               Array.from({ length: 3 }, (_, i) => (
-                <div key={i} data-done-placeholder className="flex h-9 items-center px-4">
+                // The row's padding and its title's line (above), so the placeholders keep the rows' pitch.
+                <div key={i} data-done-placeholder className="px-4 py-2 leading-snug">
                   <DonePlaceholderBar />
                 </div>
               ))

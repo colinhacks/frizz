@@ -719,8 +719,11 @@ function DoneMore({ list }: { list: DoneList }) {
         </div>
       ) : (
         Array.from({ length: DONE_PLACEHOLDER_ROWS }, (_, i) => (
-          <div key={i} data-done-placeholder className="flex h-[65px] items-center pl-[46px] pr-4">
-            <DonePlaceholderBar />
+          // A row's shape (MobileThreadRow): its title's line and its summary's, at their sizes and
+          // padding, and the rule a real row draws under it, so the placeholders keep the rows' pitch.
+          <div key={i} data-done-placeholder className="flex h-[65px] flex-col gap-px pb-[11px] pl-[46px] pr-4 pt-[11px]">
+            <span className="text-[15.5px] leading-[21px]"><DonePlaceholderBar /></span>
+            <span className="text-[13.5px] leading-[19px]"><DonePlaceholderBar width="40%" height={7} /></span>
           </div>
         ))
       )}
