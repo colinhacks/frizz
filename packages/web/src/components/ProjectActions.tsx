@@ -518,7 +518,11 @@ function ProjectSettingsDialog({
               <label key={row.key} data-project-setting={row.key} className={`${SETTING_ROW} cursor-pointer`}>
                 <span className="min-w-0 flex-1">{row.label}</span>
                 {row.value === undefined ? null : <span data-project-setting-value={row.key} className={SETTING_VALUE}>{row.value}</span>}
-                <Switch size="sm" checked={row.checked} onChange={row.set} label={row.label} />
+                {/* Centered on the row, as the chevrons are: `align="cap"` wants an `items-baseline` row, and on this
+                    `items-center` one it rode 4px high. Centered, it read 0.78px low beside 12.5px sans, as the
+                    chevrons did, and takes their lift. Inset 5.25px so its edge is the chevrons' ink edge, which
+                    ends inside their 14px box (lucide's path stops at x=15 of 24, plus its stroke). */}
+                <span className="mr-[5.25px] flex shrink-0 -translate-y-[0.06em]"><Switch size="sm" align="center" checked={row.checked} onChange={row.set} label={row.label} /></span>
               </label>
             ) : (
               <button key={row.key} type="button" data-project-setting={row.key} onClick={row.act} title={row.valueText} className={SETTING_ROW}>

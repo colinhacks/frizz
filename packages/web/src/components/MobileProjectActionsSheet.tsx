@@ -320,7 +320,9 @@ function SettingsPage({ project, home, actions, back, openIcon, startRename, sta
           <label key={setting.key} data-mobile-project-setting={setting.key} className={`${ROW_CLASS} cursor-pointer`}>
             <span className="min-w-0 flex-1">{setting.label}</span>
             {setting.value === undefined ? null : <span data-mobile-project-setting-value={setting.key} className={SETTING_VALUE}>{setting.value}</span>}
-            <Switch size="md" checked={setting.checked} onChange={setting.set} label={setting.label} />
+            {/* Centered on the row, as the chevrons are (`align="cap"` wants an `items-baseline` row). Its right
+                edge is the row's, where the chevrons' ink ends too (their `-mx-1.5`). */}
+            <Switch size="md" align="center" checked={setting.checked} onChange={setting.set} label={setting.label} />
           </label>
         ) : (
           <button
