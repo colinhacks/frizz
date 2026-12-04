@@ -5758,6 +5758,19 @@ export const DiskUsage = z.object({
 })
 export type DiskUsage = z.infer<typeof DiskUsage>
 
+// The machine's battery. `plugged` is on power and not charging (macOS often holds the charge at 80% while
+// plugged in), `charged` is on power and full.
+export const BatteryState = z.enum(["charging", "discharging", "plugged", "charged"])
+export type BatteryState = z.infer<typeof BatteryState>
+export const Battery = z.object({
+  /** 0 to 1. */
+  share: z.number(),
+  state: BatteryState,
+  /** Minutes to full while charging, to empty while discharging; absent while the system has no estimate. */
+  minutesLeft: z.number().optional(),
+})
+export type Battery = z.infer<typeof Battery>
+
 // The machine running Frizz, for Settings' computer page and its Storage row. Read on demand, only while
 // Settings is open: a statfs call and the kernel's own counters, no process and nothing kept between reads.
 export const MachineStatus = z.object({
@@ -5768,6 +5781,8 @@ export const MachineStatus = z.object({
   /** How busy the processor is, 0 to 1, from its cores' idle time; absent where the platform reports none. */
   cpuBusy: z.number().optional(),
   cpus: z.number(),
+  /** Absent on a machine with no battery, and where the platform gives no reading. */
+  battery: Battery.optional(),
 })
 export type MachineStatus = z.infer<typeof MachineStatus>
 
