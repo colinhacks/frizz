@@ -121,7 +121,10 @@ const targetRowHeight = (width: number) => clamp(width / 4, 112, 180)
 const STRIP_BELOW = 150
 const STRIP_WIDTH = 480
 // The strip's pictures are drawn this tall at most (a share of the width, within reason), and each no
-// wider than this share of the gallery, so the next one always shows at the edge.
+// wider than this share of the gallery, so the next one always shows at the edge. Each snaps to the
+// strip's START, the transcript's left rule, and a spacer after the last lets every picture reach it: a
+// strip that snapped to center ran out of scroll before a narrow picture near its end could center, so
+// two of its dots scrolled to the same place and both named the last picture.
 const stripHeight = (width: number) => clamp(Math.round(width * 0.6), 160, 320)
 const STRIP_SLIDE_SHARE = 0.86
 
@@ -262,7 +265,7 @@ function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken, box 
       data-lightbox-video={video || undefined}
       onClick={onOpen}
       aria-label={`${video ? "Play" : "View"} ${tile.label}`}
-      className={`group flex min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel-2 ${video ? "cursor-pointer" : "cursor-zoom-in"} ${box ? "shrink-0 snap-center" : ""}`}
+      className={`group flex min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel-2 ${video ? "cursor-pointer" : "cursor-zoom-in"} ${box ? "shrink-0 snap-start" : ""}`}
       style={box ? { width: box.width } : tileStyle(ratio)}
     >
       <PictureBand band={box?.band}>
@@ -336,25 +339,24 @@ function GalleryStrip({ width, ratios, labelled, children }: {
     return { width: Math.round(boxWidth), height: Math.round(boxWidth / ratio) }
   })
   const band = Math.max(...boxes.map((b) => b.height))
+  // What follows the last picture, so it can scroll to the start like every other (STRIP_SLIDE_SHARE).
+  const tail = Math.max(0, width - boxes[boxes.length - 1].width - GAP)
+  const slides = () => (stripEl ? [...stripEl.querySelectorAll<HTMLElement>(":scope > [data-lightbox-tile]")] : [])
+  // The current picture is the one whose start is nearest the strip's, which every picture can reach.
   const onScroll = () => {
     if (!stripEl) return
-    const middle = stripEl.scrollLeft + stripEl.clientWidth / 2
-    const slides = [...stripEl.children] as HTMLElement[]
+    const all = slides()
     let nearest = 0
-    slides.forEach((slide, i) => {
-      const off = (el: HTMLElement) => Math.abs(el.offsetLeft + el.offsetWidth / 2 - middle)
-      if (off(slide) < off(slides[nearest])) nearest = i
+    all.forEach((slide, i) => {
+      if (Math.abs(slide.offsetLeft - stripEl.scrollLeft) < Math.abs(all[nearest].offsetLeft - stripEl.scrollLeft)) nearest = i
     })
-    // At either end a slide can never reach the middle; the end it rests against is the one in view.
-    if (stripEl.scrollLeft <= 1) nearest = 0
-    else if (stripEl.scrollLeft + stripEl.clientWidth >= stripEl.scrollWidth - 1) nearest = slides.length - 1
     setCurrent(nearest)
   }
   const show = (index: number) => {
-    const slide = stripEl?.children[index] as HTMLElement | undefined
+    const slide = slides()[index]
     if (!stripEl || !slide) return
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    stripEl.scrollTo({ left: slide.offsetLeft - (stripEl.clientWidth - slide.offsetWidth) / 2, behavior: still ? "auto" : "smooth" })
+    stripEl.scrollTo({ left: slide.offsetLeft, behavior: still ? "auto" : "smooth" })
   }
   return (
     <div data-lightbox-strip className="flex min-w-0 flex-col gap-1">
@@ -365,6 +367,7 @@ function GalleryStrip({ width, ratios, labelled, children }: {
         className="relative flex snap-x snap-mandatory gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {boxes.map((box, index) => children(index, { ...box, band }))}
+        <span aria-hidden className="shrink-0" style={{ width: tail }} />
       </div>
       <div className={`flex items-center justify-between px-0.5 font-sans text-[11px] leading-4 text-muted ${labelled ? "" : "pt-0.5"}`}>
         <span data-lightbox-strip-count className="tabular-nums">{current + 1} / {ratios.length}</span>

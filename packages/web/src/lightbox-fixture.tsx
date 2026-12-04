@@ -68,6 +68,8 @@ const messages = [
   ["One file was cleaned up:", "", "```lightbox", shot("first-1440x900.png"), shot("missing-1440x900.png"), shot("last-1440x900.png"), "```"],
   ["The flow, recorded:", "", "```lightbox", `${shot("flow-start-1440x900.png")}  Start`, `${shot("flow-320x180.webm")}  The whole flow`, "```"],
   ["A tall one, captioned at length:", "", "```lightbox", `${shot("settings-phone-390x844.png")}  The settings page on a phone after the fix, every toggle in one column and the save bar pinned to the bottom`, "```"],
+  // On a phone, a strip whose narrow pictures come last: each of its dots has to reach its own picture.
+  ["A wide one, then two phones:", "", "```lightbox", shot("board-1600x900.png"), shot("left-390x844.png"), shot("right-390x844.png"), "```"],
 ].map((lines) => lines.join("\n"))
 
 const DONE_BODY = ["Shipped the new settings page.", "", "```lightbox", `${shot("card-before-1440x900.png")}  Before`, `${shot("card-after-1440x900.png")}  After`, "```"].join("\n")

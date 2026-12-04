@@ -59,9 +59,9 @@ function png(width: number, height: number): Buffer {
 
 const DESKTOP = { width: 1000, height: 900, deviceScaleFactor: 1 }
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true }
-// Every gallery tile on the fixture page: 2 + 3 + 2 + 2 + 1 in the transcript's galleries (the missing
+// Every gallery tile on the fixture page: 2 + 3 + 2 + 2 + 1 + 3 in the transcript's galleries (the missing
 // file is listed, not tiled), 2 in the done card and 2 in the question option. One of them is a video.
-const TILES = 14
+const TILES = 17
 const VIDEO_TILES = 1
 
 // `served.missing` makes the deliberately missing picture load from then on, as a file the worker writes
@@ -185,7 +185,7 @@ test("a lightbox fence lays its pictures out in justified rows at their real sha
         missing: [...gallery.querySelectorAll("[data-lightbox-missing]")].map((el) => el.textContent),
       }
     }))
-    assert.equal(galleries.length, 5)
+    assert.equal(galleries.length, 6)
     // The three widths of one page share ONE row, at one height, each at its own shape, edge to edge.
     const [widths] = galleries[1].rows
     assert.equal(galleries[1].rows.length, 1)
@@ -260,6 +260,19 @@ test("on a phone, a gallery whose rows would be thumbnails is a strip that scrol
     await page.waitForFunction(() => document.querySelector("[data-fixture-message] [data-lightbox-strip-count]")?.textContent === "2 / 2", { timeout: 5000 })
     const after = await read()
     assert.equal(after.height, first.height)
+    // A strip whose narrow pictures come last: every dot reaches its own picture, at its own place.
+    const strips = await page.$$("[data-fixture-message] [data-lightbox-strip]")
+    const last = strips[strips.length - 1]
+    await last.evaluate((el) => el.scrollIntoView({ block: "center" }))
+    const stops: { count: string | null | undefined; left: number }[] = []
+    for (const n of [3, 2, 1]) {
+      await last.evaluate((el, n) => el.querySelector<HTMLElement>(`button[aria-label='Show picture ${n} of 3']`)!.click(), n)
+      // Settled: a smooth scroll names its picture before it stops moving.
+      await new Promise((r) => setTimeout(r, 800))
+      stops.push(await last.evaluate((el) => ({ count: el.querySelector("[data-lightbox-strip-count]")?.textContent, left: Math.round(el.querySelector<HTMLElement>(":scope > div")!.scrollLeft) })))
+    }
+    assert.deepEqual(stops.map((stop) => stop.count), ["3 / 3", "2 / 3", "1 / 3"])
+    assert.equal(new Set(stops.map((stop) => stop.left)).size, 3, `two dots scrolled to one place: ${JSON.stringify(stops)}`)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -277,7 +290,7 @@ test("a gallery that unmounts and mounts again is its settled height from its fi
     try {
       const heights = () => page.$$eval("[data-fixture-message] [data-lightbox-gallery]", (els) => els.map((el) => el.getBoundingClientRect().height))
       const settled = await heights()
-      assert.equal(settled.length, 5)
+      assert.equal(settled.length, 6)
       await page.evaluate(() => window.__remountGalleries!())
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
       const atMount = await page.evaluate(() => window.__galleryHeightsAtMount!)
@@ -758,6 +771,10 @@ test("on a phone's answer sheet, a picture in an option opens the viewer without
     assert.deepEqual(await page.evaluate(() => window.__sheetPicks), [], "looking at the gallery picked its option")
     await (await page.$("[data-lightbox] button[aria-label='Close']"))!.tap()
     await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+    // The sheet's gallery is a strip at this width, and its dots page through it without picking.
+    await (await page.$("[data-answer-sheet] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']"))!.tap()
+    await page.waitForFunction(() => document.querySelector("[data-answer-sheet] [data-lightbox-strip-count]")?.textContent === "2 / 2")
+    assert.deepEqual(await page.evaluate(() => window.__sheetPicks), [], "paging the gallery picked its option")
     await (await page.$("[data-answer-sheet] [data-answer-option] img[data-local-path]"))!.tap()
     await page.waitForSelector("[data-lightbox]")
     assert.deepEqual(await viewer(page), { counter: null, title: "sheet-one-col-1440x900.png", caption: "One column", picture: "/fixture/lightbox/sheet-one-col-1440x900.png" })
