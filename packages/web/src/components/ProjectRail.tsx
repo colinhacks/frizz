@@ -37,7 +37,7 @@ import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./Pro
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
-import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
 import { useProjectRailLabeled, useProjectRailShowing, type ProjectRailStyle } from "../lib/projectRail.ts"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
@@ -413,7 +413,7 @@ function RailAllProjects({ projects, counts, current, labeled }: {
         aria-current={current ? "page" : undefined}
         data-rail-console=""
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
-        className={labeled ? `${SIDEBAR_ROW} ${current ? "bg-elevated text-fg" : "text-muted-80"}` : `group relative flex h-10 w-full shrink-0 items-center justify-center outline-none ${RAIL_HIT_SQUARE}`}
+        className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} ${current ? "bg-elevated text-fg" : "text-muted-80"}` : `group relative flex h-10 w-full shrink-0 items-center justify-center outline-none ${RAIL_HIT_SQUARE}`}
       >
         {labeled ? (
           <>
@@ -521,7 +521,7 @@ export function RailLink({
         // Native image-drag would fight the pointer drag.
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
         className={labeled
-          ? `${SIDEBAR_ROW} ${current ? "bg-elevated text-fg" : "text-muted-80"} ${held ? "z-10 cursor-grabbing bg-elevated shadow-lg shadow-shadow-ink/50" : ""} ${project.stale ? "opacity-50" : ""}`
+          ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} ${current ? "bg-elevated text-fg" : "text-muted-80"} ${held ? "z-10 cursor-grabbing bg-elevated shadow-lg shadow-shadow-ink/50" : ""} ${project.stale ? "opacity-50" : ""}`
           : `group relative flex h-10 w-full items-center justify-center outline-none ${RAIL_HIT_SQUARE} ${held ? "z-10 cursor-grabbing" : ""}`}
         style={{
           transform: offset ? `translateY(${offset}px)` : undefined,
@@ -948,7 +948,7 @@ export function ProjectRail() {
           aria-label="Projects"
           aria-current={onGrid ? "page" : undefined}
           data-rail-home
-          className={labeled ? `${SIDEBAR_ROW} ${onGrid ? "bg-elevated text-fg" : "text-muted-80"}` : `${RAIL_ACTION} ${RAIL_HIT_HEAD}`}
+          className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_HEAD} ${onGrid ? "bg-elevated text-fg" : "text-muted-80"}` : `${RAIL_ACTION} ${RAIL_HIT_HEAD}`}
         >
           {labeled ? (
             <>
@@ -960,7 +960,7 @@ export function ProjectRail() {
           )}
         </Link>
       </Tooltip>
-      <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "my-2 w-full" : "mt-2.5 w-6"}`} />
+      <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "mt-2 w-full" : "mt-2.5 w-6"}`} />
 
       {/* The scrolling band. `min-h-0` is what lets it actually scroll inside a flex column, and the
           hidden scrollbar keeps a 57px column from spending 8px of itself on a track (the bottom fade
@@ -979,7 +979,7 @@ export function ProjectRail() {
         // that seats the first square under the rule at rest is the band's own `pt-2.5`, which scrolls.
         // Labeled, the rows sit 2px apart (SIDEBAR_STEP_PX) with no badge hanging below the last one, and the
         // add button is the list's last row rather than a slot under it.
-        className={`frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col overflow-y-auto ${labeled ? "gap-0.5 pb-1.5" : "items-center gap-2 pt-2.5 pb-1.5"}`}
+        className={`frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col overflow-y-auto ${labeled ? "gap-0.5 pt-2 pb-1.5" : "items-center gap-2 pt-2.5 pb-1.5"}`}
       >
         {allCounts ? <RailAllProjects projects={projects} counts={allCounts} current={isConsolePath(here.pathname)} labeled={labeled} /> : null}
         {pinned.map((project, index) => (
@@ -1020,7 +1020,7 @@ export function ProjectRail() {
             onPointerEnter={addProject.warm}
             onFocus={addProject.warm}
             onClick={addProject.start}
-            className={`${SIDEBAR_ROW} mt-0.5 text-muted-70 disabled:opacity-50`}
+            className={`${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} mt-0.5 text-muted-70 disabled:opacity-50`}
           >
             <span className={SIDEBAR_ICON_SLOT}><Plus size={SIDEBAR_ICON} /></span>
             Add project
@@ -1135,7 +1135,7 @@ function RailFoot({ labeled }: { labeled: boolean }) {
             aria-label="Settings"
             data-rail-settings
             onClick={() => (store.showSettings = true)}
-            className={labeled ? `${SIDEBAR_ROW} text-muted-80` : `${RAIL_ACTION} ${RAIL_HIT_GEAR}`}
+            className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_GEAR} text-muted-80` : `${RAIL_ACTION} ${RAIL_HIT_GEAR}`}
           >
             {labeled ? (
               <>

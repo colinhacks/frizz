@@ -77,3 +77,17 @@ export const SIDEBAR_ICON_SLOT = "flex w-5 shrink-0 justify-center translate-y-[
 
 /** lucide's House paints its ink 0.31px above its box's center at 16px (measured as above): its extra drop. */
 export const SIDEBAR_HOUSE_NUDGE = "translate-y-[0.3px]"
+
+/**
+ * The labeled rows' hit areas, which tile the column edge to edge as the RAIL_HIT_* set does for the squares
+ * (2026-11-30): a click in the nav's 8px side padding, the 2px between two rows, the window's top or bottom
+ * 12px, or across a hairline lands on the nearest row instead of on nothing. Each `before:` reaches exactly
+ * to its neighbour's: the head over the window's top 12px and down through the 8px and the rule under it;
+ * a band row 1px each way into the 2px gaps, the first up into the band's `pt-2` and the last down into its
+ * `pb-1.5`; the updater's wrapper up through the foot's rule and the 8px either side of it; Settings down to
+ * the window's bottom edge. The band clips at its own box, so a scrolled row's reach never covers the head.
+ */
+export const SIDEBAR_HIT_HEAD = "z-[1] before:absolute before:-inset-x-2 before:-top-3 before:-bottom-[9px]"
+export const SIDEBAR_HIT_BAND = "before:absolute before:-inset-x-2 before:-inset-y-px first:before:-top-2 last:before:-bottom-1.5"
+export const SIDEBAR_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-top-[17px] before:-bottom-px"
+export const SIDEBAR_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-px before:-bottom-3"

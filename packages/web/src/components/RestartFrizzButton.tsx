@@ -27,7 +27,7 @@ import { rpc } from "../api/rpc.ts"
 import { changelogQueryKey, pendingSummaries } from "../lib/changelog.ts"
 import { PACKAGE_LABEL } from "../lib/changelogNav.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON, SIDEBAR_HIT_RELOAD, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction, useTickingSteps } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
@@ -963,7 +963,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
     // On the rail the wrapper takes the button's hit area too (lib/railControls.ts RAIL_HIT_RELOAD): when
     // there is nothing to install the button takes no pointer, and the popover saying so opens on the
     // wrapper's hover, which would otherwise stop at the square.
-    <div className={placement === "sidebar" ? "relative w-full" : placement === "rail" ? `relative ${RAIL_HIT_RELOAD}` : control.preparing ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <div className={placement === "sidebar" ? `relative w-full ${SIDEBAR_HIT_RELOAD}` : placement === "rail" ? `relative ${RAIL_HIT_RELOAD}` : control.preparing ? "mx-1" : undefined} data-restart-frizz={placement} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <RestartActionButton
         update={control.update}
         busy={control.busy}
