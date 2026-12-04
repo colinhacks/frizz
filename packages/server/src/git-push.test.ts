@@ -145,3 +145,82 @@ test("a sign-in git cannot ask for reads as one", () => {
   assert.match(pushFailure("git@github.com: Permission denied (publickey)."), /^Git needs a sign-in/)
   assert.match(pushFailure(""), /^git push failed/)
 })
+
+test("a fetch mapping with its own namespace still pushes to the branch's own name on the remote", async () => {
+  const { remote, repo, done } = setup()
+  try {
+    git(repo, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/cached/*")
+    git(repo, "fetch", "-q")
+    git(repo, "branch", "-q", "--set-upstream-to=origin/cached/main")
+    git(repo, "config", "branch.main.merge", "refs/heads/main")
+    const head = commit(repo, "b.txt", "second")
+    const state = await readPushState(repo)
+    assert.equal(state.destination, "origin/main")
+    assert.equal(state.ahead, 1)
+    await pushCheckout(repo, { head, destination: "origin/main" })
+    assert.equal(git(remote, "rev-parse", "refs/heads/main"), head)
+    assert.throws(() => git(remote, "rev-parse", "--verify", "refs/heads/cached/main"))
+  } finally {
+    done()
+  }
+})
+
+test("push.default=matching offers nothing for a branch the remote doesn't have", async () => {
+  const { repo, done } = setup()
+  try {
+    git(repo, "config", "push.default", "matching")
+    git(repo, "checkout", "-q", "-b", "feat/x")
+    commit(repo, "b.txt", "feature")
+    const state = await readPushState(repo)
+    assert.equal(state.destination, null)
+    assert.match(state.reason ?? "", /matching/)
+  } finally {
+    done()
+  }
+})
+
+test("a push never carries tags along, even with push.followTags", async () => {
+  const { remote, repo, done } = setup()
+  try {
+    git(repo, "config", "push.followTags", "true")
+    const head = commit(repo, "b.txt", "second")
+    git(repo, "tag", "-a", "v1.0.0", "-m", "release")
+    await pushCheckout(repo, { head, destination: "origin/main" })
+    assert.equal(git(remote, "rev-parse", "refs/heads/main"), head)
+    assert.equal(git(remote, "tag", "--list"), "")
+  } finally {
+    done()
+  }
+})
+
+test("a remote that moved after the last fetch is fetched on rejection, so the panel shows what's arriving", async () => {
+  const { repo, other, done } = setup()
+  try {
+    commit(other, "c.txt", "landed elsewhere")
+    git(other, "push", "-q", "origin", "main")
+    const head = commit(repo, "b.txt", "local work")
+    const before = await readPushState(repo)
+    assert.deepEqual([before.ahead, before.behind], [1, 0])
+    await assert.rejects(pushCheckout(repo, { head, destination: "origin/main" }), /didn't know about\. Nothing went out/)
+    const after = await readPushState(repo)
+    assert.deepEqual([after.ahead, after.behind], [1, 1])
+    assert.deepEqual(after.incoming.map((c) => c.subject), ["landed elsewhere"])
+  } finally {
+    done()
+  }
+})
+
+test("no button when the remote pushes somewhere other than it fetches from", async () => {
+  const { dir, repo, done } = setup()
+  try {
+    const elsewhere = join(dir, "elsewhere.git")
+    git(dir, "init", "-q", "--bare", "-b", "main", elsewhere)
+    git(repo, "remote", "set-url", "--push", "origin", elsewhere)
+    commit(repo, "b.txt", "second")
+    const state = await readPushState(repo)
+    assert.equal(state.destination, null)
+    assert.match(state.reason ?? "", /somewhere other than it fetches from/)
+  } finally {
+    done()
+  }
+})

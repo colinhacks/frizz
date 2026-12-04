@@ -1,14 +1,17 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUp, ChevronLeft } from "lucide-react"
 import { useState } from "react"
-import type { GitPushCommit, GitPushState, ProjectCard } from "@frizz/shared"
+import type { DispatchInput, GitPushCommit, GitPushState, ProjectCard } from "@frizz/shared"
 import { rpcFor } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { ProjectScope, scopedKey, useProjectScope, useRpc } from "../lib/projectScope.tsx"
-import { openThread, showToast } from "../store.ts"
+import { showToast } from "../store.ts"
+import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
+import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
+import { dispatchedThreadId } from "../lib/pendingDispatch.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 
@@ -232,21 +235,12 @@ export function PushPanel({ state, project: card, onPushed }: { state: GitPushSt
     // carried it would match nothing, and All projects' chip reads this project too.
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["gitPushState"] }),
   })
-  const merge = useMutation({
-    mutationFn: () => api.dispatch({
-      title: `Merge ${destination} into ${state.branch} and push`,
-      prompt: mergePrompt(state),
-    }),
-    onSuccess: (result) => {
-      onPushed()
-      openThread(result.slug)
-    },
-  })
   const diverged = state.behind > 0
   const action = diverged ? `${state.branch} and ${destination} have both moved` : `${state.publish ? "Publish" : "Push"} ${state.branch}`
   // On All projects the panel names whose branch it is: several projects push a `main`.
   const title = card ? `${card.name}: ${action}` : action
-  const error = push.error instanceof Error ? push.error.message : merge.error instanceof Error ? merge.error.message : null
+  const [mergeError, setMergeError] = useState<string | null>(null)
+  const error = push.error instanceof Error ? push.error.message : mergeError
   const [lead, ...detail] = (error ?? "").split("\n\n")
 
   return (
@@ -312,7 +306,7 @@ export function PushPanel({ state, project: card, onPushed }: { state: GitPushSt
           {readOnlyHost ? `Pushing can only be done on ${readOnlyHost}.` : diverged ? null : state.publish ? "Creates the branch there. Never forces." : "Fast-forward only. Never forces."}
         </span>
         {!readOnlyHost && (diverged ? (
-          <PanelButton busy={merge.isPending} onClick={() => merge.mutate()}>Ask a thread to merge and push</PanelButton>
+          <MergeButton state={state} onStarted={onPushed} onError={setMergeError} />
         ) : (
           <PanelButton busy={push.isPending} onClick={() => push.mutate()}>
             {push.isPending ? "Pushing…" : `${state.publish ? "Publish" : "Push"} ${plural(state.ahead, "commit")}`}
@@ -320,6 +314,41 @@ export function PushPanel({ state, project: card, onPushed }: { state: GitPushSt
         ))}
       </div>
     </div>
+  )
+}
+
+/**
+ * Starts a thread to merge and push, with the new-thread profile the prompt box would use (backend, model
+ * and effort, hooks/useDispatchProfile.ts), in the panel's own project, and opens it the way a dispatch
+ * from the prompt box does: by the board's id for it, so All projects opens it in the right project.
+ */
+function MergeButton({ state, onStarted, onError }: { state: GitPushState; onStarted: () => void; onError: (message: string | null) => void }) {
+  const api = useRpc()
+  const project = useProjectScope()
+  const { resolved } = useDispatchProfile()
+  const merge = useMutation({
+    mutationFn: (profile: NonNullable<typeof resolved>) => api.dispatch({
+      title: `Merge ${state.destination} into ${state.branch} and push`,
+      prompt: mergePrompt(state),
+      model: profile.model,
+      backend: profile.backend,
+      effort: (profile.effort || undefined) as DispatchInput["effort"],
+    }),
+    onMutate: () => {
+      onError(null)
+      return { screen: screenNow() }
+    },
+    onSuccess: (result, _profile, context) => {
+      onStarted()
+      const id = dispatchedThreadId(project, result.slug)
+      if (!context || !openStartedThread(id, context.screen)) showToast("Thread started", { link: { label: "Open thread", slug: id } })
+    },
+    onError: (e) => onError(e instanceof Error ? e.message : String(e)),
+  })
+  return (
+    <PanelButton busy={merge.isPending || !resolved} onClick={() => resolved && merge.mutate(resolved)}>
+      Ask a thread to merge and push
+    </PanelButton>
   )
 }
 

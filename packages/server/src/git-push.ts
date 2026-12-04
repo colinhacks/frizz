@@ -17,8 +17,9 @@ import { execFileOffThread, type OffThreadExecError } from "./off-thread-exec.ts
 //
 // NEVER A FORCE, A MERGE, A REBASE OR A PULL. A branch that is behind its destination cannot be pushed, and
 // the web offers to hand it to a thread instead, which can read what is arriving and use judgment. The
-// push names the exact commit the human was shown (`<sha>:refs/heads/<branch>`), so a commit that lands
-// between the click and the push does not ride along.
+// push names the exact commit the human was shown (`<sha>:<remote ref>`), so a commit that lands between
+// the click and the push does not ride along, and it carries no tags (`push.followTags` would publish any
+// annotated tag on those commits, which can start a release) and no submodule pushes.
 //
 // IT USES THE PERSON'S OWN GIT SIGN-IN (SSH agent, credential helper), never Frizz's GitHub credential,
 // which stays read-only (github-credential.ts). It runs with no terminal, so a prompt for a password or a
@@ -84,12 +85,7 @@ export async function readPushState(root: string): Promise<GitPushState> {
   if (!branch) return emptyState(root, { head, uncommitted, reason: "HEAD is detached, so there is no branch to push" })
 
   const target = await pushTarget(root, branch)
-  if (!target.destination || !target.remote || !target.trackingRef) {
-    const reason = target.upstream
-      ? `\`${branch}\` tracks \`${target.upstream}\`, but a plain \`git push\` refuses it because the branch names differ`
-      : `\`${branch}\` has no upstream, so a plain \`git push\` wouldn't know where to send it`
-    return emptyState(root, { branch, head, uncommitted, reason })
-  }
+  if ("reason" in target) return emptyState(root, { branch, head, uncommitted, reason: target.reason })
   const { destination, remote, trackingRef } = target
   const githubRepo = githubRemoteNameWithOwner((await gitOut(["remote", "get-url", "--push", remote], root)) ?? "")
   const tracking = (await gitOut(["rev-parse", "--verify", "--quiet", `${trackingRef}^{commit}`], root))?.trim()
@@ -125,14 +121,24 @@ export async function readPushState(root: string): Promise<GitPushState> {
   }
 }
 
+type PushTarget =
+  | { destination: string; remote: string; remoteRef: string; trackingRef: string }
+  | { reason: string }
+
 /**
- * Where `git push` sends `branch`: `%(push)` is the remote-tracking ref it would update
- * (`refs/remotes/origin/main`), named even when that ref does not exist yet, and empty when git refuses to
- * choose. `rev-parse @{push}` is not used: it fails for a branch the remote does not have yet.
+ * Where a plain `git push` sends `branch`, worked out the way git does, or why it would not push it.
+ *
+ * `%(push)` is the remote-tracking ref git would update (`refs/remotes/origin/main`), named even when that
+ * ref does not exist yet and empty when git refuses to choose; it is what the commits are COMPARED with.
+ * The ref the REMOTE is sent is not in it: a fetch mapping like `refs/heads/*:refs/remotes/origin/cached/*`
+ * puts a namespace there that is no part of the branch's name on the remote. So the remote ref is read
+ * off `push.default` and the branch's upstream, as `git push` reads them. A remote with push refspecs of
+ * its own, or a push URL that differs from its fetch URL (where the tracking refs describe some other
+ * repository), is declined: the panel could not say truthfully what the push would send.
  */
-async function pushTarget(root: string, branch: string) {
-  const out = (await gitOut(["for-each-ref", "--format=%(push:short)%00%(push:remotename)%00%(push)%00%(upstream:short)", `refs/heads/${branch}`], root))?.trim() ?? ""
-  const [destination = "", named = "", trackingRef = "", upstream = ""] = out.split("\0")
+async function pushTarget(root: string, branch: string): Promise<PushTarget> {
+  const out = (await gitOut(["for-each-ref", "--format=%(push:remotename)%00%(push)%00%(upstream:short)", `refs/heads/${branch}`], root))?.trim() ?? ""
+  const [named = "", trackingRef = "", upstream = ""] = out.split("\0")
   // `%(push:remotename)` is empty for a branch with no upstream even where `git push` would fall back to
   // `origin`, while `%(push)` still names the ref. So the remote is the configured one that ref sits under.
   let remote = named
@@ -140,14 +146,62 @@ async function pushTarget(root: string, branch: string) {
     const remotes = ((await gitOut(["remote"], root)) ?? "").split("\n").map((r) => r.trim()).filter(Boolean)
     remote = remotes.filter((r) => trackingRef.startsWith(`refs/remotes/${r}/`)).sort((a, b) => b.length - a.length)[0] ?? ""
   }
-  const prefix = `refs/remotes/${remote}/`
-  return {
-    destination: destination || null,
-    remote: remote || null,
-    trackingRef: trackingRef.startsWith(prefix) ? trackingRef : null,
-    remoteBranch: trackingRef.startsWith(prefix) ? trackingRef.slice(prefix.length) : null,
-    upstream: upstream || null,
+  if (!remote || !trackingRef.startsWith(`refs/remotes/${remote}/`)) {
+    return {
+      reason: upstream
+        ? `\`${branch}\` tracks \`${upstream}\`, but a plain \`git push\` refuses it because the branch names differ`
+        : `\`${branch}\` has no upstream, so a plain \`git push\` wouldn't know where to send it`,
+    }
   }
+  const config = (key: string) => gitOut(["config", "--get", key], root).then((v) => v?.trim() ?? "")
+  const [mode, upstreamRemote, upstreamRef, pushSpecs, url, pushUrl] = await Promise.all([
+    config("push.default"),
+    config(`branch.${branch}.remote`),
+    config(`branch.${branch}.merge`),
+    gitOut(["config", "--get-all", `remote.${remote}.push`], root).then((v) => v?.trim() ?? ""),
+    gitOut(["remote", "get-url", remote], root).then((v) => v?.trim() ?? ""),
+    gitOut(["remote", "get-url", "--push", remote], root).then((v) => v?.trim() ?? ""),
+  ])
+  if (pushSpecs) return { reason: `\`${remote}\` has push refspecs of its own, so Frizz can't say what a push would send` }
+  if (url !== pushUrl) return { reason: `\`${remote}\` pushes somewhere other than it fetches from, so Frizz can't tell what's already there` }
+  const own = `refs/heads/${branch}`
+  const tracked = (await gitOut(["rev-parse", "--verify", "--quiet", `${trackingRef}^{commit}`], root)) !== undefined
+  let remoteRef: string | null
+  switch (mode || "simple") {
+    case "current":
+      remoteRef = own
+      break
+    case "upstream":
+    case "tracking":
+      remoteRef = remote === upstreamRemote && upstreamRef ? upstreamRef : null
+      break
+    case "matching":
+      // Matching pushes only branches the remote already has.
+      if (!tracked) return { reason: `\`push.default\` is \`matching\`, which skips a branch \`${remote}\` doesn't have yet` }
+      remoteRef = own
+      break
+    case "simple":
+      // To its upstream only when the names agree; to another remote (a triangular setup), as `current`.
+      remoteRef = remote === upstreamRemote ? (upstreamRef === own ? own : null) : own
+      break
+    default:
+      remoteRef = null
+  }
+  if (!remoteRef?.startsWith("refs/heads/")) {
+    return { reason: `A plain \`git push\` doesn't push \`${branch}\` anywhere (\`push.default\` is \`${mode || "simple"}\`)` }
+  }
+  return { destination: `${remote}/${remoteRef.slice("refs/heads/".length)}`, remote, remoteRef, trackingRef }
+}
+
+/** The environment a command that talks to a remote runs in: no prompt it could hang on. */
+async function remoteEnv(root: string): Promise<Record<string, string>> {
+  const env: Record<string, string> = { LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" }
+  // ssh asks for a passphrase on the controlling terminal when there is one, which hangs the request. Keep
+  // the person's own ssh command when they set one; otherwise forbid the prompt.
+  if (!process.env.GIT_SSH_COMMAND && !process.env.GIT_SSH && !(await gitOut(["config", "core.sshCommand"], root))?.trim()) {
+    env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes"
+  }
+  return env
 }
 
 /** Why a failed push failed, in words a person can act on, with git's own output under it. */
@@ -177,20 +231,26 @@ export async function pushCheckout(root: string, expect: { head: string; destina
       throw new RpcRefusal(`\`${state.destination}\` has ${state.behind} commit${state.behind === 1 ? "" : "s"} this checkout doesn't. Merge them first.`)
     }
     if (state.ahead === 0) throw new RpcRefusal("Nothing to push.")
-    const { remote, remoteBranch } = await pushTarget(root, state.branch)
-    if (!remote || !remoteBranch) throw new RpcRefusal("This branch has nowhere to push.")
-    const env: Record<string, string> = { LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" }
-    // ssh asks for a passphrase on the controlling terminal when there is one, which hangs the request. Keep
-    // the person's own ssh command when they set one; otherwise forbid the prompt.
-    if (!process.env.GIT_SSH_COMMAND && !process.env.GIT_SSH && !(await gitOut(["config", "core.sshCommand"], root))?.trim()) {
-      env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes"
-    }
+    const target = await pushTarget(root, state.branch)
+    if ("reason" in target) throw new RpcRefusal(target.reason)
+    const env = await remoteEnv(root)
     try {
-      const { stdout, stderr } = await git(["push", remote, `${state.head}:refs/heads/${remoteBranch}`], root, env, 180_000)
+      // The branch alone, as shown: no tags `push.followTags` would carry along, no submodule pushes.
+      const { stdout, stderr } = await git(
+        ["push", "--no-follow-tags", "--recurse-submodules=no", target.remote, `${state.head}:${target.remoteRef}`],
+        root, env, 180_000,
+      )
       return { pushed: state.ahead, destination: state.destination, output: `${stderr}${stdout}`.trim() }
     } catch (err) {
       const e = err as OffThreadExecError
-      throw new RpcRefusal(pushFailure(e.killed ? "The push took longer than 3m and was stopped." : `${e.stderr ?? ""}${e.stdout ?? ""}` || e.message))
+      const said = e.killed ? "The push took longer than 3m and was stopped." : `${e.stderr ?? ""}${e.stdout ?? ""}` || e.message
+      // The remote moved since this checkout last fetched, so the panel's "nothing to merge" was stale and
+      // would offer the same push forever. Fetch that one branch, so the next read shows what is arriving.
+      if (/\((fetch first|non-fast-forward)\)/.test(said)) {
+        const fetched = await git(["fetch", "--no-tags", "--no-recurse-submodules", target.remote, target.remoteRef], root, env, 120_000).then(() => true, () => false)
+        if (fetched) throw new RpcRefusal(`\`${state.destination}\` has commits this checkout didn't know about. Nothing went out. They're fetched now, so the panel shows them.\n\n${said.trim()}`)
+      }
+      throw new RpcRefusal(pushFailure(said))
     }
   } finally {
     pushing.delete(root)
