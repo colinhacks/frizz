@@ -1,5 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { forwardRef, useCallback, useEffect, useRef, useState, type ComponentPropsWithoutRef } from "react"
+import { forwardRef, useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef } from "react"
+import { coverBottomFloats } from "../../lib/queueDockInset.ts"
 import { focusToRestore, openerChain, rememberChain } from "../../lib/restoreFocus.ts"
 import { releaseFocusFrom } from "../../lib/sheetMotion.tsx"
 
@@ -48,8 +49,10 @@ export const ModalSurface = forwardRef<
     returnsFocus?: () => boolean
     /** Still drawn while it animates away, but closed: no focus trap, no block on taps (lib/sheetMotion). */
     leaving?: boolean
+    /** Its own buttons sit on the window's bottom edge, so a toast keeps whatever lift clears that edge. */
+    holdsBottomEdge?: boolean
   } & Omit<ComponentPropsWithoutRef<typeof RadixDialog.Content>, "asChild" | "forceMount">
->(function ModalSurface({ label, ownTitle, returnsFocus, leaving = false, children, className = "", ...props }, ref) {
+>(function ModalSurface({ label, ownTitle, returnsFocus, leaving = false, holdsBottomEdge = false, children, className = "", ...props }, ref) {
   // Read on the FIRST render, which is the surface opening: by its first effect Radix has already
   // moved the focus inside.
   const [openers] = useState(openerChain)
@@ -70,6 +73,13 @@ export const ModalSurface = forwardRef<
     },
     [openers, ref],
   )
+  // IT HIDES THE PHONE BOARD'S BAR AND + (lib/queueDockInset.ts), so a toast raised over it stops standing
+  // clear of them. Here rather than in each surface, so a new one cannot forget: until 2026-12-04 only the
+  // board knew, and a toast over the phone's Settings sheet stood 138px up, on its Theme row. Nothing is
+  // tracked as a float on a desktop, so there it changes nothing. Over a phone's thread drawer it drops the
+  // toast's lift above the drawer's prompt box the same way (Toaster), unless the surface holds that edge itself.
+  const cover = useId()
+  useEffect(() => (leaving || holdsBottomEdge ? undefined : coverBottomFloats(cover)), [leaving, holdsBottomEdge, cover])
   return (
     <RadixDialog.Root open={!leaving}>
       <RadixDialog.Portal forceMount>

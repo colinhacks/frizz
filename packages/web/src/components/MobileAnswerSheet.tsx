@@ -78,8 +78,10 @@ export function MobileAnswerSheet({
   // It is ui/ModalSurface's portal, not a bare one: the thread drawer this opens from is a MODAL Radix
   // layer on the phone, which makes everything outside its stack click-through and pulls focus back
   // into itself, so a sheet outside the stack drew over the drawer and took neither a tap nor a keystroke.
+  // It HOLDS THE BOTTOM EDGE: its Send button spans 30-80px up, which a toast over a drawer clears at its 80px
+  // lift, so unlike the other full-screen surfaces it does not drop that lift (lib/queueDockInset.ts).
   return (
-    <ModalSurface data-mobile-answer-sheet label="Answer questions" leaving={phase === "leaving"} className={`fixed inset-0 ${Z_MODAL} flex flex-col justify-end`}>
+    <ModalSurface data-mobile-answer-sheet label="Answer questions" leaving={phase === "leaving"} holdsBottomEdge className={`fixed inset-0 ${Z_MODAL} flex flex-col justify-end`}>
       <button
         ref={setScrim}
         aria-label="Close"
