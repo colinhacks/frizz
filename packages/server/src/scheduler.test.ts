@@ -4162,6 +4162,34 @@ test("restart resume: a send that keeps failing never restarts a turn past its d
   h.storage.close()
 })
 
+test("restart resume: a retry never revives a thread that has since moved on", async () => {
+  for (const moved of ["a message to the worker", "a finished turn"] as const) {
+    const h = harness()
+    const bootedAt = h.clock.ms - 60_000
+    const cutAt = iso(bootedAt - 60_000)
+    upsertBroker(h, brokerRow("t"))
+    h.tele.set("t", cutOffTele(cutAt))
+    let failing = true
+    const s = h.make({
+      machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", deliveryLeaseMs: 1_000, retryBaseMs: 100, retryMaxMs: 100,
+      resume: (slug, message, deliveryId) => {
+        h.resumes.push({ slug, message, deliveryId })
+        if (failing) throw new Error("the daemon exited before it became ready")
+      },
+    })
+    await s.tick()
+    assert.equal(h.resumes.length, 1)
+    // The operator typed to it (or it finished a turn) between the failed send and the retry.
+    h.tele.set("t", moved === "a message to the worker"
+      ? cutOffTele(iso(h.clock.ms), { lastUserAt: iso(h.clock.ms) })
+      : cutOffTele(iso(h.clock.ms), { turn: "idle" }))
+    failing = false
+    for (let i = 0; i < 3; i++) { h.clock.ms += 1_100; await s.tick() }
+    assert.equal(h.resumes.length, 1, `${moved}: the old resume is not sent again`)
+    h.storage.close()
+  }
+})
+
 test("restart resume: a snooze holds the resume, and it goes once the snooze ends; a stop cancels it", async () => {
   const h = harness()
   const bootedAt = h.clock.ms - 60_000

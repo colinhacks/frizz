@@ -1821,9 +1821,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const runtime = deps.wakeRuntimeState?.(row.slug, row.session_id)
       if (item.sentAt !== null) return runtime === "dead" ? "current-idle" : "current-busy"
       if (snoozedNow(row, now())) return "superseded"
-      // Newer records supersede it only before Frizz has tried it: after an attempt, they may be that
-      // attempt's own cold start, written before the daemon died again.
-      if (item.attempts === 0 && tele.lastActivityAt !== cutOffFenceAt(item.fenceId)) return "superseded"
+      // Any newer record supersedes it before Frizz has tried it. After an attempt, a newer record may be
+      // that attempt's own cold start, written before the daemon died again, so only what a cold start never
+      // writes supersedes it: a message to the worker that is not this wake (its token would have confirmed
+      // it, above), or a finished turn. Either means the thread has moved on, and the resume is stale.
+      const at = cutOffFenceAt(item.fenceId)
+      if (item.attempts === 0 && tele.lastActivityAt !== at) return "superseded"
+      if (tele.turn !== "in-flight" || Date.parse(tele.lastUserAt ?? "") > Date.parse(at)) return "superseded"
       return runtime === "dead" ? "current-idle" : "superseded"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
