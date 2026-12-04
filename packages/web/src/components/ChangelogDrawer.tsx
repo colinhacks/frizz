@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ChevronRight } from "lucide-react"
+import { ArrowUpRight, ChevronRight } from "lucide-react"
 import { CHANGELOG_REPO, type ChangelogEntry } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
@@ -13,6 +13,7 @@ import { PACKAGE_LABEL, releaseTitle, useChangelogNav, type ChangelogNav, type P
 import { mdToHtml } from "../lib/markdown.ts"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
+import { FrizzLoader } from "./FrizzLoader.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 
 /**
@@ -112,13 +113,13 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
           and Newer move within the step: Back from any of them is the list. */}
       {nav.release ? <BackStep enabled={phone} onBack={nav.back} /> : null}
       {changelog.isLoading ? (
-        <Notice>Loading…</Notice>
+        <Loading />
       ) : changelog.error ? (
         <Notice danger>Couldn’t load the changelog: {(changelog.error as Error).message}</Notice>
       ) : entries.length === 0 ? (
         <Notice>{changelog.data?.error ?? "No releases yet."}</Notice>
       ) : nav.release ? (
-        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <Notice>Loading…</Notice>
+        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <Loading />
       ) : (
         <div className="px-5 pb-5 pt-3 phone:px-4">
           {unpublished ? <p data-changelog-unpublished className="mb-3 text-[13px] text-muted">{`The notes for ${releaseTitle(unpublished)} aren’t published yet.`}</p> : null}
@@ -131,6 +132,16 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
           {note ? <p className="mt-3 text-center text-[12px] text-muted-60 phone:text-[13px]">{note}</p> : null}
         </div>
       )}
+    </div>
+  )
+}
+
+// The house loader, at a sheet's size, centered on the sheet as a thread's is (ThreadSheet.tsx). It fades in
+// only once the wait has lasted 250ms, so the list the server already holds opens with no flash of it.
+function Loading() {
+  return (
+    <div data-changelog-loading className="flex h-full items-center justify-center">
+      <FrizzLoader label="Loading changelog" size={40} />
     </div>
   )
 }
@@ -188,6 +199,11 @@ function ReleaseRow({ entry, standing, onOpen }: { entry: ChangelogEntry; standi
   )
 }
 
+// The "opens elsewhere" arrow, as GithubPickerModal's repository link draws it: 1em, its ink (the middle 10 of
+// 24 units) centered on the label's capitals by the cap-band correction, and its 7-unit empty sides pulled in so
+// the gap-1 is the ink distance from the label and nothing pads the column's right edge.
+const EXTERNAL_MARK = "-mx-[0.29em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]"
+
 function ReleasePage({ entry, entries, standing, onOpen }: { entry: ChangelogEntry; entries: readonly ChangelogEntry[]; standing: ReleaseStanding; onOpen: (key: string) => void }) {
   // mdToHtml, not useMarkdownHtml: that hook prefetches a hover card for every PR and commit the HTML
   // links, and one release's notes link dozens. `githubRepo` only resolves a bare `#123` to the right
@@ -200,8 +216,15 @@ function ReleasePage({ entry, entries, standing, onOpen }: { entry: ChangelogEnt
       <div className="mb-3 flex items-baseline gap-2 text-[12px] text-muted phone:text-[13.5px]">
         <Standing standing={standing} />
         <ReleaseTime iso={entry.publishedAt} full className="tabular-nums" />
-        <a href={entry.url} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-muted underline-offset-2 hover:text-fg hover:underline">
-          View on GitHub
+        <a
+          href={entry.url}
+          target="_blank"
+          rel="noreferrer noopener"
+          data-release-github
+          className="group relative ml-auto inline-flex shrink-0 items-baseline gap-1 text-muted outline-none hover:text-fg focus-visible:text-fg after:absolute after:-inset-x-2 after:-inset-y-2.5 after:content-[''] phone:active:text-fg"
+        >
+          <span className="underline-offset-2 group-hover:underline group-focus-visible:underline">View on GitHub</span>
+          <ArrowUpRight aria-hidden="true" className={EXTERNAL_MARK} />
         </a>
       </div>
       {entry.body ? <div className="md-body" dangerouslySetInnerHTML={inner} /> : null}
