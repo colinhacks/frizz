@@ -17,9 +17,10 @@ import { SPLIT_QUERY } from "../lib/breakpoints.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
+import { useThreadLookup } from "../lib/doneHistory.ts"
 import {
   advanceFrom, nextQueuedAfter, openFirstQueued, PANE_SIDEBAR_MAX_PX, PANE_THREAD_PX, paneAfterSend, paneProto, paneRailWanted, PaneSidebarContext, publishPaneQueue, reinstate,
-  setPaneFolded, setPaneRailShown, stepPane, takeComposerFocus, usePaneSplit, usePaneWide,
+  setPaneFolded, setPaneRailShown, stepPane, takeComposerFocus, focusPaneComposer, usePaneSplit, usePaneWide,
 } from "../lib/threadPane.ts"
 import { store } from "../store.ts"
 import { ErrorBoundary } from "./ErrorBoundary.tsx"
@@ -230,7 +231,9 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
   const thread = useThreadSnapshot(slug)
   // The row the snapshot already read, not a walk of the tracked board, which would make every board
   // delta pay to wrap the threads array (trackedThreadLookup.guard.test.ts); as ThreadSheet does.
-  const resolved = resolveThreadRoute(board, slug, () => thread)
+  // A thread the board read left out (an older Done one) is read by its slug before it is called missing.
+  const lookup = useThreadLookup(slug, thread !== undefined)
+  const resolved = resolveThreadRoute(board, slug, () => thread, lookup)
   // A slug still parked is not the pane's to call missing: store.resolveRoutedThread decides that, and keeps a
   // Console key parked until its project's first keyframe (a merged board can be published on its deadline
   // before then). Until it settles the column keeps its loader, and MissingThread, which starts relocating
@@ -281,8 +284,7 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
 
   useEffect(() => {
     if (!takeComposerFocus()) return
-    const frame = requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-thread-chat-footer] textarea")?.focus({ preventScroll: true }))
-    return () => cancelAnimationFrame(frame)
+    return focusPaneComposer()
   }, [])
 
   // While the rail has room beside the thread a file opens beside it too, as it does on /full. Narrowing

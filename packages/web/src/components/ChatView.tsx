@@ -1,10 +1,10 @@
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, forwardRef } from "react"
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent, forwardRef } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -55,7 +55,7 @@ import { PhoneApprovalBar, PhoneApprovalSheet } from "./PhoneApprovals.tsx"
 import { PhoneApprovalsContext, phoneApprovalForBar, phoneApprovalRecords, type PhoneApprovals } from "../lib/phoneApprovals.ts"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
-import { limitResumeWhen, limitWindowName } from "../lib/stopReason.ts"
+import { limitResumeWhen, limitWindowName, networkBlockLabel, networkResumeWhen } from "../lib/stopReason.ts"
 import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
@@ -116,7 +116,7 @@ import { ThreadLinks } from "./ThreadLinks.tsx"
 import { TRANSCRIPT_META_LABEL_CLASS, transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
 import { InteractionStack } from "./InteractionCards.tsx"
 import { flashQuestionCard } from "../lib/questionFlash.ts"
-import { answeredRow, ClosedQuestionCard, InvalidQuestionFence, RefusedQuestionCard, RefusedQuestionReference, RegisteredQuestionCard, RegisteredQuestionStack, SettledQuestionCard, SettledQuestionStack, UnregisteredQuestionCard, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
+import { answeredRow, RegisteredAnsweringContext, ClosedQuestionCard, InvalidQuestionFence, RefusedQuestionCard, RefusedQuestionReference, RegisteredQuestionCard, RegisteredQuestionStack, SettledQuestionCard, SettledQuestionStack, UnregisteredQuestionCard, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
 // The shared card chrome and THE question card both live in their own modules now, so every
 // surface can render them without importing the thread view. QuestionBlockCard in particular is
 // shared with the native-AskUserQuestion path, which reaches it through InteractionCards.tsx —
@@ -127,6 +127,7 @@ import { settledAskView } from "../lib/interactionQuestion.ts"
 // ONE frame for every image the chat renders — border, inset mat, centered picture. See its module
 // header for why it spans the message width rather than shrink-wrapping each picture.
 import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
+import { framedImageBox, knownImageSize, learnLoadedImageSize } from "../lib/imageSizes.ts"
 // The resting card (see its module header for the actions each surface hands it).
 import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
 import { SnoozeCard } from "./SnoozeCard.tsx"
@@ -151,6 +152,7 @@ import { TRANSCRIPT_TOP_EVENT } from "../lib/transcriptTop.ts"
 import { isIOSWebKit } from "../lib/iosWebKit.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, tailHold, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
+import { answerSteps } from "../lib/answerSheet.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
@@ -310,6 +312,10 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
     () => (readAndAnswerHost ? openQuestions.filter((q) => !questionNeedsMachine(q.spec)) : openQuestions),
     [readAndAnswerHost, openQuestions],
   )
+  // The bar's "Answer N questions" counts what the sheet steps through: each root, plus every follow-up
+  // a staged pick has opened (lib/answerSheet), so picking an option that asks more raises it.
+  const answering = useContext(RegisteredAnsweringContext)
+  const sheetQuestionCount = answering ? answerSteps(sheetQuestions, answering.answersOf).length : sheetQuestions.length
   // ON A PHONE the registered cards are read-only and answering is a sheet (PhoneQuestionCards,
   // RegisteredAnswerSheet), opened from the bottom bar's "Answer" or by a tap on a card it can answer. Null
   // off the phone page. A card is numbered by its place among the questions the sheet steps through, which
@@ -604,7 +610,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           phoneBarOverride={phone && barApproval
             ? (api) => <PhoneApprovalBar key={barApproval.id} record={barApproval} siblings={pendingInteractions ?? []} position={phoneApprovals?.positionOf(barApproval.id)} onMore={() => setApprovalSheetId(barApproval.id)} onReply={api.editReply} />
             : phone && sheetQuestions.length > 0
-            ? (api) => <PhoneAnswerBar count={sheetQuestions.length} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
+            ? (api) => <PhoneAnswerBar count={sheetQuestionCount} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
             : undefined}
           // The box matches the header above it: the phone bar under the phone's chrome, the desktop box
           // (and its rail's Goal) under the desktop header — which /full keeps at every width.
@@ -932,6 +938,8 @@ export function RuntimeStatusLadder({
       return <ThreadProviderErrorCard error={thread!.providerError!} />
     case "limit-pause":
       return <LimitPauseCard slug={slug} sessionId={thread!.sessionId} pause={thread!.limitPause!} />
+    case "network-block":
+      return <NetworkBlockCard slug={slug} block={thread!.networkBlock!} />
     case "pending-ask":
       return <PendingAskCard ask={frozenPendingAsk(thread)!} />
     case "working":
@@ -1521,6 +1529,18 @@ function VirtualizedThreadTranscript({
       const content = contentRef.current
       if (adjustments !== undefined && content && content.offsetHeight < instance.getTotalSize()) content.style.height = `${instance.getTotalSize()}px`
       element.scrollTo({ top: adjustments === undefined ? offset : element.scrollTop + adjustments, behavior })
+      // AND A CORRECTION IS SPENT THE MOMENT IT IS WRITTEN. virtual-core zeroes its pending adjustment after
+      // a correction it applies at once, and otherwise only on the next scroll event. On iOS it HOLDS a
+      // correction back while it thinks a scroll is moving, which our own writes during the opening hold
+      // look like, and then hands the whole held sum over here without zeroing it. A write that moved
+      // nothing (the hold puts the reader back, or the bottom clamps it) fires no scroll event, so the sum
+      // stayed pending and rode along with the next row the premeasure sized: the reader's row slid 56px
+      // just after the hold let go. So zero it here and give the library the offset that was actually
+      // reached, which is also what a correction cut short by the clamp should leave it believing.
+      if (adjustments !== undefined) {
+        ;(instance as unknown as { scrollAdjustments: number }).scrollAdjustments = 0
+        instance.scrollOffset = element.scrollTop
+      }
     },
   })
   const [atEnd, setAtEnd] = useState(true)
@@ -1890,6 +1910,19 @@ function VirtualizedThreadTranscript({
     }
   }, [readerTouchScrolling, transcriptRef])
 
+  // Where the reader is actually looking: the first row whose box reaches the pane top, and the offset
+  // it sits at.
+  const captureReaderAnchor = useCallback((): { rowKey: string; viewportTop: number } | null => {
+    const scroller = transcriptRef.current
+    if (!scroller) return null
+    const scrollerTop = scroller.getBoundingClientRect().top
+    const first = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]"))
+      .find((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
+    const rowKey = first?.dataset.transcriptRowKey
+    if (!first || !rowKey) return null
+    return { rowKey, viewportTop: first.getBoundingClientRect().top - scrollerTop }
+  }, [transcriptRef])
+
   useLayoutEffect(() => {
     if (!transcriptKey || rows.length === 0 || initialTranscriptKeyRef.current === transcriptKey) return
     initialTranscriptKeyRef.current = transcriptKey
@@ -1948,14 +1981,37 @@ function VirtualizedThreadTranscript({
         const row = scroller.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(key)}"]`)
         return row ? row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop : null
       }
-      const land = (scroller: HTMLElement) => {
+      // A LANDING THAT CLAMPS AGAINST THE BOTTOM HOLDS WHAT IT PAINTED. Its target is below the last
+      // screenful (the steer and a short sign-off are the end of the thread), so the reader is shown the
+      // tail, and that is where they start reading. Kept aiming at the target, the rest of the hold slid
+      // the pane toward it as soon as anything measured or arrived underneath — the turn that had just
+      // ended, a card, a row's real height — 274px on a phone 300ms after the thread drew (2026-12-04,
+      // recorded frame by frame in the reader's browser). So once the clamp has SETTLED, the hold turns into
+      // one on the row at the top of the pane, at the height it was painted. Settled means read on a frame,
+      // the same scroll height two frames running, and every mounted row measured AND drawn at the offset
+      // its measurement gives it: in the commit that mounts them the rows still sit at their estimated
+      // offsets, and the measured ones can wait a while to be drawn. A row taken from that layout held the
+      // pane 304px above the bottom once the measurements landed (Pullfrog on colinhacks/frizz#227).
+      // Measured means the drawn height is the size the virtualizer holds, rounded as the measuring pass
+      // rounds it, not that its size cache has the row: the library caches only a size that differs from
+      // the estimate, so a sign-off that measured exactly its 125px estimate never counted, and the clamp
+      // never settled (Pullfrog again).
+      const drawnAsMeasured = (scroller: HTMLElement) => virtualizer.getVirtualItems().every((item) => {
+        const row = scroller.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(String(item.key))}"]`)
+        return row !== null && Math.round(row.getBoundingClientRect().height) === item.size && row.style.transform === `translateY(${item.start}px)`
+      })
+      let painted: RowPlace | null = null
+      // The scroll height the last frame clamped at, while it has not yet settled.
+      let clampedAt: number | null = null
+      const land = (scroller: HTMLElement, frame = false) => {
         let top: number | undefined
         // A row the place is measured from that the virtualizer has not mounted.
         let reach: string | undefined
-        if (placed) {
-          const at = topOf(scroller, placed.rowKey)
-          if (at == null) reach = placed.rowKey
-          else top = at - placed.viewportTop
+        const held = painted ?? placed
+        if (held) {
+          const at = topOf(scroller, held.rowKey)
+          if (at == null) reach = held.rowKey
+          else top = at - held.viewportTop
         } else if (landing) {
           const next = landingOffset({
             // The list's own first message opens at the list's top, "Load earlier" in view over it.
@@ -1973,9 +2029,17 @@ function VirtualizedThreadTranscript({
           // library would keep re-aiming at that index for as long as this hold aims anywhere else.
           const index = rowsRef.current.findIndex((row) => row.key === reach)
           const offset = index >= 0 ? virtualizer.getOffsetForIndex(index, "start")?.[0] : undefined
-          top = offset === undefined ? undefined : offset - (placed?.viewportTop ?? 0)
+          top = offset === undefined ? undefined : offset - ((painted ?? placed)?.viewportTop ?? 0)
         }
+        const max = scroller.scrollHeight - scroller.clientHeight
+        const clamped = frame && !painted && !placed && reach === undefined && top !== undefined && top > max + 0.5
+        // Clamped to where the scroller can go: a landing past the bottom (its sign-off is the last thing in
+        // the thread) is the bottom. Unclamped, every frame of the hold wrote a scrollTop the browser threw
+        // away, about 50 writes per open (measured 2026-12-04).
+        if (top !== undefined) top = Math.max(0, Math.min(top, max))
         if (top !== undefined && Math.abs(scroller.scrollTop - top) >= 0.5) scroller.scrollTop = top
+        if (clamped && clampedAt === scroller.scrollHeight && drawnAsMeasured(scroller)) painted = captureReaderAnchor()
+        else if (frame) clampedAt = clamped ? scroller.scrollHeight : null
         // "Jump to latest" says where the reader IS, from the first frame: a thread that fits its pane
         // lands on its tail. Until 2026-11-18 a landing called itself off the tail for the whole hold and
         // took that back when it ended, so every such thread opened with the button over it for 900ms.
@@ -2011,13 +2075,15 @@ function VirtualizedThreadTranscript({
           setAtEnd(true)
         }
       }
+      // The first call runs in this effect, before any frame; every later one is a frame of the hold.
+      let frames = 0
       const hold = () => {
         if (performance.now() >= until || performance.now() < readerScrollUntilRef.current || staticGrowthActive()) return letGo()
         // No scroller yet on the commit that mounts it along with this transcript (a thread whose
         // transcript was already loaded): its ref is set after this effect has run, so the hold waits for
         // it rather than ending. Ending there handed such a thread to tail-follow.
         const scroller = transcriptRef.current
-        if (scroller) land(scroller)
+        if (scroller) land(scroller, frames++ > 0)
         claim.frame(hold)
       }
       hold()
@@ -2074,7 +2140,7 @@ function VirtualizedThreadTranscript({
       }
       hold()
     })
-  }, [alignToScreenTop, claimScroller, releaseClaim, rows.length, slug, transcriptKey, virtualizer])
+  }, [alignToScreenTop, captureReaderAnchor, claimScroller, releaseClaim, rows.length, slug, transcriptKey, virtualizer])
 
   // A MOVE TO THE TAIL OUTRANKS A HOLD KEEPING THE READER ELSEWHERE: the opening landing, the full-screen
   // hand-off, a fold opening, or an earlier page still landing, whose restore would otherwise put them back on
@@ -2107,19 +2173,6 @@ function VirtualizedThreadTranscript({
     releaseHoldsForTail()
     scroller.scrollTop = scroller.scrollHeight
   }, [releaseHoldsForTail, sentAt, transcriptRef])
-
-  // Where the reader is actually looking: the first row whose box reaches the pane top, and the offset
-  // it sits at.
-  const captureReaderAnchor = useCallback((): { rowKey: string; viewportTop: number } | null => {
-    const scroller = transcriptRef.current
-    if (!scroller) return null
-    const scrollerTop = scroller.getBoundingClientRect().top
-    const first = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]"))
-      .find((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
-    const rowKey = first?.dataset.transcriptRowKey
-    if (!first || !rowKey) return null
-    return { rowKey, viewportTop: first.getBoundingClientRect().top - scrollerTop }
-  }, [transcriptRef])
 
   // Put a remembered anchor back under the reader's eye. ABSOLUTE, not a delta: it scrolls to wherever
   // that row now is, so running it after some other corrector already got it right is a no-op rather
@@ -3898,6 +3951,7 @@ function ToolCard({ name, detail, count, status, backgroundState, liveBackground
 function ToolImageCard({ name, detail, outputImage, output, status, durationMs }: { name: string; detail?: string; outputImage: string; output?: string; status?: ToolStatus; durationMs?: number }) {
   const [open, setOpen] = useState(false)
   const [broken, setBroken] = useState(false)
+  const onLoad = useLoadedImageSize(outputImage)
   const bodyId = useId()
   const label = prettyToolName(name)
   const short = detail ? shortenTarget(detail) : undefined
@@ -3929,6 +3983,8 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
                   alt={short ? `${label}: ${short}` : label}
                   data-local-path={outputImage}
                   data-local-image="true"
+                  style={framedImageBox(outputImage)}
+                  onLoad={onLoad}
                   onError={() => setBroken(true)}
                   className={`cursor-zoom-in ${FRAMED_IMAGE}`}
                 />
@@ -5438,6 +5494,7 @@ function ProseHtml({ md, wrap }: { md: string; wrap?: boolean }) {
 // the file already); `altText` overrides the a11y alt (else the basename).
 export function BlockImage({ path, hideCaption, altText }: { path: string; hideCaption?: boolean; altText?: string }) {
   const [broken, setBroken] = useState(false)
+  const onLoad = useLoadedImageSize(path)
   if (broken) return <div className="font-mono-keep text-[12px] text-muted-70 break-all">{path}</div>
   const base = basename(path)
   return (
@@ -5449,11 +5506,27 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
         alt={altText ?? base}
         data-local-path={path}
         data-local-image="true"
+        style={framedImageBox(path)}
+        onLoad={onLoad}
         onError={() => setBroken(true)}
         className={`cursor-zoom-in ${FRAMED_IMAGE}`}
       />
     </ImageFrame>
   )
+}
+
+// A framed picture's box is set from the size the server read (lib/imageSizes framedImageBox), before it
+// loads. Once it has, the decoded size is the authority: when it disagrees, a re-render sets the box from
+// it, so a size the server got wrong costs one late correction instead of a letterboxed picture.
+function useLoadedImageSize(path: string): (e: SyntheticEvent<HTMLImageElement>) => void {
+  const [, settle] = useState(0)
+  return useCallback((e: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth, naturalHeight } = e.currentTarget
+    const known = knownImageSize(path)
+    if (known && known[0] === naturalWidth && known[1] === naturalHeight) return
+    learnLoadedImageSize(path, naturalWidth, naturalHeight)
+    if (known) settle((n) => n + 1)
+  }, [path])
 }
 
 // A standalone local NON-image attachment path (pdf/text/code/…): an openable file chip showing the
@@ -5687,6 +5760,7 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
           onArchived={queueDismiss?.dismiss}
           onDismissCancel={queueDismiss?.cancel}
           onSnoozed={queueDismiss?.dismiss}
+          recommended
         />
       </CardActions>
     ) : null
@@ -5819,6 +5893,24 @@ export function ProviderFaultCard({
   )
 }
 
+// ANTHROPIC REFUSED THE NETWORK, OR THERE WAS NONE (`cause: "offline"`). Rendered ONLY from the server's TYPED networkBlock, the limit card's trust
+// rule. The provider's own line sits directly above it and already says what happened, why, and to check
+// the VPN or network, so this says only what that line cannot: that Frizz takes it from there (its probe
+// continues every blocked thread once the API answers). It never suggests turning a VPN ON, which would
+// be advice to get around Anthropic's supported regions. "Continue now" is for a route the probe cannot
+// see (a proxy only `claude` uses).
+export function NetworkBlockCard({ slug, block }: { slug: string; block: NonNullable<ThreadViewData["networkBlock"]> }) {
+  const when = networkResumeWhen(block)
+  return (
+    <TranscriptCard data-network-block tone="caution" icon={block.cause === "offline" ? WifiOff : Globe} label={networkBlockLabel(block)}>
+      <span className={CARD_BODY}>
+        {when ? "Continuing automatically once Anthropic's API is reachable." : "Continue once Anthropic's API is reachable again."}
+      </span>
+      <ContinueNowButton slug={slug} />
+    </TranscriptCard>
+  )
+}
+
 // The usage-limit pause card. Rendered ONLY from the server's TYPED limitPause — the same trust rule
 // as ProviderFaultCard, so an agent quoting a limit message into its own transcript can never
 // fabricate a "paused, resuming later" affordance.
@@ -5834,12 +5926,27 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
   // The window and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
   const which = limitWindowName(pause.window)
   const when = limitResumeWhen(pause)
+  return (
+    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={`Paused by the ${label} ${which}`}>
+      {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
+          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
+          card says only what THAT line cannot: what frizz is going to do about it. */}
+      <span className={CARD_BODY}>
+        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
+      </span>
+      <ContinueNowButton slug={slug} />
+    </TranscriptCard>
+  )
+}
+
+// "Continue now" on a fault Frizz would otherwise resume by itself (LimitPauseCard, NetworkBlockCard): a
+// manual override of the auto-resume — a turn-starting action exactly like a steer, so it takes the same
+// eager path: the row leaves the queue for the Active band and its bubble appears the instant it's
+// clicked, rather than after the injection round-trip. `continuing` disables only this button. One
+// component, so the cards cannot drift in what the button sends.
+function ContinueNowButton({ slug }: { slug: string }) {
   const [continuing, setContinuing] = useState(false)
   const queryClient = useQueryClient()
-  // "Continue now" is a manual override of the auto-resume — a turn-starting action exactly like a
-  // steer, so it takes the same eager path: the row leaves the queue for the Active band and its bubble
-  // appears the instant it's clicked, rather than after the injection round-trip. `continuing` disables
-  // only this button.
   const continueNow = () => {
     setContinuing(true)
     // The message is a non-empty constant, so `started` is always true here; the reset-on-false is a
@@ -5852,24 +5959,16 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
     if (!started) setContinuing(false)
   }
   return (
-    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={`Paused by the ${label} ${which}`}>
-      {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
-          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
-          card says only what THAT line cannot: what frizz is going to do about it. */}
-      <span className={CARD_BODY}>
-        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
-      </span>
-      <CardActions>
-        <button
-          onClick={continueNow}
-          disabled={continuing}
-          onMouseDown={(e) => e.preventDefault()}
-          className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
-        >
-          Continue now
-        </button>
-      </CardActions>
-    </TranscriptCard>
+    <CardActions>
+      <button
+        onClick={continueNow}
+        disabled={continuing}
+        onMouseDown={(e) => e.preventDefault()}
+        className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
+      >
+        Continue now
+      </button>
+    </CardActions>
   )
 }
 

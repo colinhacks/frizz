@@ -9,6 +9,7 @@ import { registerDrawerFocus } from "../lib/overlays.ts"
 import { useHoldsScrollLock, useIsTopDrawer, useNarrowDrawer, useSheetLayer } from "./ui/Sheet.tsx"
 import { SHEET_PANEL_CLASS, SHEET_SCRIM_CLASS, sheetWidth } from "../lib/sheet.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
+import { useThreadLookup } from "../lib/doneHistory.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { DrawerInitialScrollCoordinator } from "../lib/drawerInitialScroll.ts"
 import { opensAtRest } from "../lib/openLanding.ts"
@@ -68,7 +69,9 @@ export function ThreadSheet({ id, slug, depth, widthDepth, initiallyOpen }: { id
   // useThreadSnapshot), which on a board with 5,000 Done threads was ~0.5ms of every delta while a drawer
   // was open. `board` is read only for whether it has arrived and its one field below.
   const thread = useThreadSnapshot(slug)
-  const route = resolveThreadRoute(board, slug, () => thread)
+  // A thread the board read left out (an older Done one) is read by its slug before it is called missing.
+  const lookup = useThreadLookup(slug, thread !== undefined)
+  const route = resolveThreadRoute(board, slug, () => thread, lookup)
   const t = route.kind === "found" ? route.thread : undefined
   const projectDir = board?.projectDir
   const atRestNow = t ? t.runtime === "turn-idle" || t.runtime === "exited" || t.runtime === "none" : false

@@ -1,13 +1,16 @@
+import { randomUUID } from "node:crypto"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
+import { networkResumeSteer, restartResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
+import { NETWORK_BLOCK_MAX_BOUNCES } from "./backend/network-block.ts"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
-import { ANSWER_REOFFER_BACKOFF_MS, createScheduler, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
+import { ANSWER_REOFFER_BACKOFF_MS, createRestartPacer, createScheduler, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
 import { createGithubReviewFetcher, type GithubReviewFetchResult } from "./github-review.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS } from "./wake-store.ts"
+import { workerRouteUnverifiable } from "./backend/network-block.ts"
 import { applyRecord, newTailState, type Tailer, type SessionTelemetry, type FenceView, type TurnState, type BgShellView } from "./tailer.ts"
 import { GITHUB_RUN_STATUS_SETTING, readGithubRunStatusBook } from "./awaiting.ts"
 import { createAccountHelper } from "./account-helper.ts"
@@ -4042,4 +4045,701 @@ test("run-watch: a poll that did not read the holds or the attempt does not re-a
   await pollRun(h, s, runSnap({ status: "WAITING", attempt: undefined, deployments: [npmHold] }))
   await pollRun(h, s, runSnap({ status: "WAITING", attempt: 2, deployments: [npmHold] }))
   assert.equal(h.resumes.length, 1, "a reading with no attempt is not a re-run")
+})
+
+// ---- THE RESTART RESUME ----------------------------------------------------------------------------
+// The machine went down mid-turn: the broker daemon is dead and the turn's newest record predates the boot.
+function brokerRow(slug: string, over: Partial<SessionRow> = {}): SessionRow {
+  return row(slug, { backend: "claude", ...over })
+}
+// The runtime is written by its own setter, as dispatch writes it, not by the upsert.
+function upsertBroker(h: Harness, r: SessionRow): void {
+  h.storage.upsertSession(r)
+  h.storage.setClaudeRuntime(r.slug, "broker")
+}
+function cutOffTele(at: string, over: Partial<SessionTelemetry> = {}): SessionTelemetry {
+  return { turn: "in-flight", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, lastActivityAt: at, ...over }
+}
+
+test("restart resume: every turn the machine's shutdown cut off continues once, and nothing else does", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 5 * 60_000
+  const beforeBoot = iso(bootedAt - 60_000)
+  upsertBroker(h, brokerRow("cut"))
+  h.tele.set("cut", cutOffTele(beforeBoot))
+  upsertBroker(h, brokerRow("also-cut"))
+  h.tele.set("also-cut", cutOffTele(iso(bootedAt - 3 * 3_600_000)))
+  // Died while this machine stayed up: a crash, and Retry stays the human's.
+  upsertBroker(h, brokerRow("crashed"))
+  h.tele.set("crashed", cutOffTele(iso(bootedAt + 60_000)))
+  // Its process outlived the boot record somehow, or someone already brought it back.
+  upsertBroker(h, brokerRow("alive"))
+  h.tele.set("alive", cutOffTele(beforeBoot))
+  // At rest when the machine went down: nothing was cut off.
+  upsertBroker(h, brokerRow("rested"))
+  h.tele.set("rested", cutOffTele(beforeBoot, { turn: "idle" }))
+  upsertBroker(h, brokerRow("stale"))
+  h.tele.set("stale", cutOffTele(iso(h.clock.ms - 25 * 3_600_000)))
+  upsertBroker(h, brokerRow("snoozed", { snoozed_until: iso(h.clock.ms + 3_600_000) }))
+  h.tele.set("snoozed", cutOffTele(beforeBoot))
+  upsertBroker(h, brokerRow("asking"))
+  h.tele.set("asking", cutOffTele(beforeBoot, { pendingAsk: { questions: [] } as unknown as SessionTelemetry["pendingAsk"] }))
+  upsertBroker(h, brokerRow("filed", { state: "archived", archived: 1 }))
+  h.tele.set("filed", cutOffTele(beforeBoot))
+  // The operator stopped it before the machine went down: a stop is never undone by a restart.
+  upsertBroker(h, brokerRow("stopped", { exited: 1 }))
+  h.tele.set("stopped", cutOffTele(beforeBoot))
+  const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: (slug) => (slug === "alive" ? "alive" : "dead") })
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "one cold start per tick, not every cut-off thread at once")
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["also-cut", "cut"])
+  assert.ok(h.resumes.every((r) => r.message.includes(restartResumeSteer())))
+  await s.tick()
+  assert.equal(h.resumes.length, 2, "one continue per cut-off")
+  h.storage.close()
+})
+
+test("restart resume: the resume reaching the worker settles it, and a newer cut-off gets its own", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  const cutAt = iso(bootedAt - 60_000)
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(cutAt))
+  let alive = false
+  const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => (alive ? "alive" : "dead"), confirmGraceMs: 1_000 })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  // The cold resume brought the daemon back and the worker read the wake.
+  alive = true
+  h.tele.set("t", cutOffTele(iso(h.clock.ms), { lastUserText: `${h.resumes[0].message}\n\n${wakeDeliveryToken(h.resumes[0].deliveryId!)}` }))
+  h.clock.ms += 2_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "delivered, and the new turn is after the boot")
+  h.storage.close()
+})
+
+test("restart resume: a cold start's own records and live daemon confirm the wake, and a daemon that dies first is sent it again", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+  let runtime: "alive" | "dead" = "dead"
+  const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => runtime, confirmGraceMs: 5_000, retryBaseMs: 100, retryMaxMs: 100 })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  // The cold start writes its placeholder before the wake's own record, and its daemon is up.
+  runtime = "alive"
+  h.tele.set("t", cutOffTele(iso(h.clock.ms)))
+  h.clock.ms += 1_000
+  await s.tick()
+  // …and dies before the worker ever reads the wake, inside the confirmation window.
+  runtime = "dead"
+  for (let i = 0; i < 9; i++) { h.clock.ms += 1_000; await s.tick() }
+  assert.equal(h.resumes.length, 2, "the sent wake stays on the sent-wake path: lost, so sent again")
+  h.storage.close()
+})
+
+test("restart resume: a send that keeps failing never restarts a turn past its day", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+  let failing = true
+  const s = h.make({
+    machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", deliveryLeaseMs: 1_000, retryBaseMs: 100, retryMaxMs: 100,
+    resume: (slug, message, deliveryId) => {
+      h.resumes.push({ slug, message, deliveryId })
+      if (failing) throw new Error("the daemon exited before it became ready")
+    },
+  })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  failing = false
+  h.clock.ms += 25 * 3_600_000
+  for (let i = 0; i < 3; i++) { await s.tick(); h.clock.ms += 1_100 }
+  assert.equal(h.resumes.length, 1, "a day later the cut-off is the human's")
+  h.storage.close()
+})
+
+test("restart resume: every project's scheduler shares one allowance, so a reboot never forks them all at once", async () => {
+  const pacer = createRestartPacer()
+  const projects = [harness(), harness()]
+  const schedulers = projects.map((h) => {
+    const bootedAt = h.clock.ms - 60_000
+    upsertBroker(h, brokerRow("t"))
+    h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+    return h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", restartPacer: pacer })
+  })
+  for (const s of schedulers) await s.tick()
+  assert.deepEqual(projects.map((h) => h.resumes.length), [1, 0], "the second project waits for the next spacing")
+  for (const h of projects) h.clock.ms += 10_000
+  for (const s of schedulers) await s.tick()
+  assert.deepEqual(projects.map((h) => h.resumes.length), [1, 1])
+  for (const h of projects) h.storage.close()
+})
+
+test("restart resume: the allowance is taken at the send, so a retry waits out another project's resume", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+  const pacer = createRestartPacer()
+  let failing = true
+  const s = h.make({
+    machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", restartPacer: pacer, deliveryLeaseMs: 1_000, retryBaseMs: 100, retryMaxMs: 100,
+    resume: (slug, message, deliveryId) => {
+      h.resumes.push({ slug, message, deliveryId })
+      if (failing) throw new Error("the daemon exited before it became ready")
+    },
+  })
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "the first send, which fails")
+  failing = false
+  // Another project's resume goes out just before this one's retry falls due.
+  h.clock.ms += 9_500
+  assert.equal(pacer.take(h.clock.ms), true)
+  h.clock.ms += 1_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "the retry is held for the next spacing")
+  h.clock.ms += 9_000
+  await s.tick()
+  assert.equal(h.resumes.length, 2)
+  h.storage.close()
+})
+
+test("restart resume: a retry never revives a thread that has since moved on", async () => {
+  for (const moved of ["a message to the worker", "a steer handed over mid-turn", "a finished turn"] as const) {
+    const h = harness()
+    const bootedAt = h.clock.ms - 60_000
+    const cutAt = iso(bootedAt - 60_000)
+    upsertBroker(h, brokerRow("t"))
+    h.tele.set("t", cutOffTele(cutAt))
+    let failing = true
+    const s = h.make({
+      machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", deliveryLeaseMs: 1_000, retryBaseMs: 100, retryMaxMs: 100,
+      resume: (slug, message, deliveryId) => {
+        h.resumes.push({ slug, message, deliveryId })
+        if (failing) throw new Error("the daemon exited before it became ready")
+      },
+    })
+    await s.tick()
+    assert.equal(h.resumes.length, 1)
+    // The operator typed to it (or it finished a turn) between the failed send and the retry.
+    h.tele.set("t", moved === "a message to the worker"
+      ? cutOffTele(iso(h.clock.ms), { lastUserAt: iso(h.clock.ms) })
+      : moved === "a steer handed over mid-turn"
+        ? cutOffTele(iso(h.clock.ms), { lastMidTurnDeliveryAt: iso(h.clock.ms) })
+        : cutOffTele(iso(h.clock.ms), { turn: "idle" }))
+    failing = false
+    for (let i = 0; i < 3; i++) { h.clock.ms += 1_100; await s.tick() }
+    assert.equal(h.resumes.length, 1, `${moved}: the old resume is not sent again`)
+    h.storage.close()
+  }
+})
+
+test("restart resume: a steer handed over just before the shutdown is part of the cut-off turn", async () => {
+  for (const steeredAfterBoot of [false, true]) {
+    const h = harness()
+    const bootedAt = h.clock.ms - 60_000
+    upsertBroker(h, brokerRow("t"))
+    // The steer arrived as a queued_command: it moves the mid-turn delivery, not the newest record.
+    h.tele.set("t", cutOffTele(iso(bootedAt - 120_000), { lastMidTurnDeliveryAt: iso(steeredAfterBoot ? bootedAt + 10_000 : bootedAt - 60_000) }))
+    const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead" })
+    for (let i = 0; i < 3; i++) { h.clock.ms += 10_000; await s.tick() }
+    assert.equal(h.resumes.length, steeredAfterBoot ? 0 : 1, steeredAfterBoot ? "a steer after the boot means it died since: a crash" : "resumed once, not superseded on every tick")
+    h.storage.close()
+  }
+})
+
+test("restart resume: a lost resume carried in another wake's frame is checked like one sent alone", async () => {
+  for (const moved of [false, true]) {
+    const h = harness()
+    const bootedAt = h.clock.ms - 60_000
+    upsertBroker(h, brokerRow("t"))
+    h.tele.set("t", cutOffTele(iso(bootedAt - 120_000)))
+    const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", confirmGraceMs: 2_000, retryBaseMs: 600_000, retryMaxMs: 600_000 })
+    const outbox = createWakeDeliveryStore(h.storage.scope, { quietWindowMs: 0 })
+    await s.tick()
+    assert.equal(h.resumes.length, 1)
+    // The send went out and the daemon died before the worker read it: lost, and back in the queue to wait
+    // out its retry, still carrying the time it was sent.
+    for (let i = 0; i < 4; i++) { h.clock.ms += 1_000; await s.tick() }
+    const lost = outbox.list().find((d) => d.id === h.resumes[0].deliveryId)!
+    assert.equal(lost.state, "pending")
+    // The fold catches up on a later stretch of the same turn, so a newer resume goes out and the old one
+    // is a candidate to ride in its frame. When a message reached the worker in between, it must not.
+    const at = iso(bootedAt - 60_000)
+    h.tele.set("t", cutOffTele(at, moved ? { lastUserAt: at } : {}))
+    h.clock.ms += 1_000
+    await s.tick()
+    assert.equal(h.resumes.length, 2)
+    const after = outbox.list().find((d) => d.id === lost.id)!
+    if (moved) assert.equal(after.state, "superseded", "a message to the worker after its cut-off retires it")
+    else assert.notEqual(after.state, "superseded", "with nothing in between it is still owed")
+    h.storage.close()
+  }
+})
+
+test("restart resume: a snooze holds a lost resume, the same wake, rather than cancelling it", async () => {
+  const cases = {
+    "the snooze ended before the retry was due": { snoozeMs: 10_000, clearAfterMs: undefined },
+    "the retry fell due inside the snooze": { snoozeMs: 60_000, clearAfterMs: undefined },
+    "the retry fell due inside a long snooze the operator then woke early": { snoozeMs: 2 * 3_600_000, clearAfterMs: 60_000 },
+  }
+  for (const [label, { snoozeMs, clearAfterMs }] of Object.entries(cases)) {
+    const h = harness()
+    const bootedAt = h.clock.ms - 60_000
+    upsertBroker(h, brokerRow("t"))
+    h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+    const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", confirmGraceMs: 2_000, retryBaseMs: 20_000, retryMaxMs: 20_000 })
+    await s.tick()
+    assert.equal(h.resumes.length, 1)
+    // The cold start wrote its placeholder, after the boot, and its daemon died before the worker read the
+    // wake: lost, waiting out its retry, and past the point where selection could offer the cut-off again.
+    h.tele.set("t", cutOffTele(iso(h.clock.ms)))
+    for (let i = 0; i < 4; i++) { h.clock.ms += 1_000; await s.tick() }
+    const holdEnds = h.clock.ms + (clearAfterMs ?? snoozeMs)
+    h.storage.upsertSession({ ...h.storage.getSession("t")!, snoozed_until: iso(h.clock.ms + snoozeMs) })
+    while (h.clock.ms + 1_000 < holdEnds) { h.clock.ms += 1_000; await s.tick() }
+    assert.equal(h.resumes.length, 1, `${label}: nothing goes while the snooze holds`)
+    if (clearAfterMs) h.storage.upsertSession({ ...h.storage.getSession("t")!, snoozed_until: null })
+    for (let i = 0; i < 40; i++) { h.clock.ms += 1_000; await s.tick() }
+    assert.ok(h.resumes.length > 1, `${label}: the retry goes once the snooze ends`)
+    assert.equal(h.resumes[1].deliveryId, h.resumes[0].deliveryId, `${label}: the same wake, not a replacement`)
+    const row = createWakeDeliveryStore(h.storage.scope, { quietWindowMs: 0 }).get(h.resumes[0].deliveryId!)!
+    assert.equal(row.attempts, h.resumes.length, `${label}: only a send spends an attempt, never the wait`)
+    h.storage.close()
+  }
+})
+
+test("restart resume: a snooze holds the resume, and it goes once the snooze ends; a stop cancels it", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  upsertBroker(h, brokerRow("t"))
+  upsertBroker(h, brokerRow("u"))
+  h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+  h.tele.set("u", cutOffTele(iso(bootedAt - 60_000)))
+  // Each send is deferred (a quiet window that is not exempt would do it); a failing send here.
+  let failing = true
+  const s = h.make({
+    machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", deliveryLeaseMs: 1_000, retryBaseMs: 100, retryMaxMs: 100,
+    resume: (slug, message, deliveryId) => {
+      h.resumes.push({ slug, message, deliveryId })
+      if (failing) throw new Error("the daemon exited before it became ready")
+    },
+  })
+  // One cold start per tick: the second thread's resume goes on the next.
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 2)
+  // The operator snoozes one thread for an hour and stops the other while their retries are pending.
+  h.storage.upsertSession(brokerRow("t", { snoozed_until: iso(h.clock.ms + 3_600_000) }))
+  h.storage.setClaudeRuntime("t", "broker")
+  h.storage.upsertSession(brokerRow("u", { exited: 1 }))
+  h.storage.setClaudeRuntime("u", "broker")
+  failing = false
+  for (let i = 0; i < 3; i++) { h.clock.ms += 1_100; await s.tick() }
+  assert.equal(h.resumes.length, 2, "nothing goes while snoozed or stopped")
+  h.storage.upsertSession(brokerRow("t", { snoozed_until: null }))
+  h.storage.setClaudeRuntime("t", "broker")
+  h.clock.ms += 1_100
+  await s.tick()
+  assert.deepEqual(h.resumes.slice(2).map((r) => r.slug), ["t"], "the snoozed one goes once its snooze ends; the stopped one never")
+  h.storage.close()
+})
+
+test("restart resume: without the boot clock, a cut-off turn waits for the human's Retry", async () => {
+  const h = harness()
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(iso(h.clock.ms - 3_600_000)))
+  const s = h.make({ wakeRuntimeState: () => "dead" })
+  await s.tick()
+  assert.deepEqual(h.resumes, [])
+  h.storage.close()
+})
+
+// ---- THE NETWORK-BLOCK RESUME ----------------------------------------------------------------------
+const BLOCK_AT = "2026-07-09T11:59:30.000Z"
+function blockedTele(at = BLOCK_AT, turn: TurnState = "idle", outage: { since?: string; bounces?: number } = {}): SessionTelemetry {
+  return { turn, permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, apiFault: true, networkBlock: { cause: "blocked", at, since: outage.since ?? at, bounces: outage.bounces ?? 0 } }
+}
+
+test("network block: every blocked thread continues once the probe reaches the API, once each", async () => {
+  const h = harness()
+  for (const slug of ["a", "b"]) {
+    h.storage.upsertSession(row(slug))
+    h.tele.set(slug, blockedTele())
+  }
+  h.storage.upsertSession(row("busy"))
+  h.tele.set("busy", blockedTele(BLOCK_AT, "in-flight"))
+  h.storage.upsertSession(row("gone", { state: "archived", archived: 1 }))
+  h.tele.set("gone", blockedTele())
+  let reachable: boolean | undefined = false
+  const asked: number[] = []
+  const s = h.make({ probeNetwork: async (fresh) => { asked.push(fresh); return reachable } })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "still blocked")
+  assert.equal(asked[0], Date.parse(BLOCK_AT), "the probe must postdate the block")
+  reachable = undefined
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "could not tell: wait")
+  reachable = true
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["a", "b"])
+  assert.ok(h.resumes.every((r) => r.message.includes(networkResumeSteer())))
+  await s.tick()
+  assert.equal(h.resumes.length, 2, "one continue per block")
+  h.storage.close()
+})
+
+test("network block: nothing is probed while nothing is blocked, and an aged outage is left to the human", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("calm"))
+  h.tele.set("calm", { turn: "idle", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false })
+  h.storage.upsertSession(row("old"))
+  // Its newest block is a minute old, but the outage began 25h ago: a renewed `at` does not renew the age.
+  h.tele.set("old", blockedTele(iso(h.clock.ms - 60_000), "idle", { since: iso(h.clock.ms - 25 * 3_600_000), bounces: 1 }))
+  let probes = 0
+  let routeReads = 0
+  const s = h.make({ probeNetwork: async () => { probes++; return true }, networkRouteUnverifiable: () => { routeReads++; return false } })
+  await s.tick()
+  assert.equal(probes, 0)
+  assert.equal(routeReads, 0, "no settings files are read for a scheduler tick with nothing to continue")
+  assert.deepEqual(h.resumes, [])
+  h.storage.close()
+})
+
+test("network block: a continue refused again waits, doubling, and Frizz stops after the last bounce", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  const since = iso(h.clock.ms)
+  h.tele.set("a", blockedTele(since))
+  const s = h.make({ probeNetwork: async () => true })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  // `claude` is refused again although the probe got through (a proxy only one of them uses): the fold
+  // reads the new block as the outage's first bounce.
+  for (const [bounces, waitMs] of [[1, 60_000], [2, 120_000], [3, 240_000]] as const) {
+    h.clock.ms += 5_000
+    h.tele.set("a", blockedTele(iso(h.clock.ms), "idle", { since, bounces }))
+    await s.tick()
+    assert.equal(h.resumes.length, bounces, `bounce ${bounces}: the next continue waits`)
+    h.clock.ms += waitMs
+    await s.tick()
+    assert.equal(h.resumes.length, bounces + 1, `bounce ${bounces}: it goes after ${waitMs / 60_000}m`)
+  }
+  h.clock.ms += 5_000
+  h.tele.set("a", blockedTele(iso(h.clock.ms), "idle", { since, bounces: NETWORK_BLOCK_MAX_BOUNCES }))
+  h.clock.ms += 60 * 60_000
+  await s.tick()
+  assert.equal(h.resumes.length, NETWORK_BLOCK_MAX_BOUNCES, "past the last bounce it is the human's")
+  h.storage.close()
+})
+
+test("network block: a restart keeps the backoff, because the outage rides the transcript", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  const at = iso(h.clock.ms - 10_000)
+  h.tele.set("a", blockedTele(at, "idle", { since: iso(h.clock.ms - 30 * 60_000), bounces: 2 }))
+  // A fresh scheduler, as after a restart: nothing in memory, the fold's outage only.
+  const s = h.make({ probeNetwork: async () => true })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the second bounce's 2m has not run out")
+  h.clock.ms += 2 * 60_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  h.storage.close()
+})
+
+test("network block: a continue queued before a day-long server outage is not sent past the cutoff", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele(iso(h.clock.ms)))
+  // Queued, then the server goes down before it delivers.
+  const down = h.make({ probeNetwork: async () => true, resume: () => { throw new Error("server going down") } })
+  await down.tick()
+  assert.equal(h.resumes.length, 0)
+  h.clock.ms += 25 * 3_600_000
+  const back = h.make({ probeNetwork: async () => true })
+  await back.tick()
+  await back.tick()
+  assert.equal(h.resumes.length, 0, "the queued continue is past the outage's cutoff")
+  h.storage.close()
+})
+
+test("network block: the operator's snooze holds, and an ordinary blocked thread beside it still continues", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("parked", { snoozed_until: iso(h.clock.ms + 3_600_000) }))
+  h.tele.set("parked", blockedTele())
+  h.storage.upsertSession(row("open"))
+  h.tele.set("open", blockedTele())
+  const s = h.make({ probeNetwork: async () => true })
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["open"])
+  h.storage.close()
+})
+
+test("network block: a continue still queued when the operator snoozes the thread is never sent", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  const s = h.make({
+    probeNetwork: async () => true,
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the first send failed, so the continue is still queued")
+  fail = false
+  h.storage.upsertSession(row("a", { snoozed_until: iso(h.clock.ms + 3_600_000) }))
+  for (let i = 0; i < 3; i++) {
+    h.clock.ms += 120_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})
+
+test("network block: a continue a prompt-less snooze cancelled is offered again once the snooze ends, once", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  const s = h.make({
+    probeNetwork: async () => true,
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  fail = false
+  h.storage.upsertSession(row("a", { snoozed_until: iso(h.clock.ms + 600_000) }))
+  h.clock.ms += 120_000
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the snooze holds")
+  h.clock.ms += 600_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "the block is offered again after the snooze")
+  h.clock.ms += 120_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "and only once")
+  h.storage.close()
+})
+
+test("network block: a route that turns proxied stops a queued continue, and none is queued while it stays proxied", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  let proxied = false
+  let probes = 0
+  const s = h.make({
+    probeNetwork: async () => { probes++; return true },
+    networkRouteUnverifiable: () => proxied,
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  fail = false
+  proxied = true
+  const before = probes
+  for (let i = 0; i < 3; i++) {
+    h.clock.ms += 120_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0)
+  assert.equal(probes, before, "no probe while the probe cannot answer for the worker")
+  h.storage.close()
+})
+
+test("network block: a proxy set while the probe is out stops the send, read fresh at delivery", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let proxiedNow = false
+  const s = h.make({
+    probeNetwork: async () => { proxiedNow = true; return true },
+    networkRouteUnverifiable: (fresh) => fresh ? proxiedNow : false,
+  })
+  await s.tick()
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})
+
+test("network block: a fresh route read at delivery is what the next selection sees", async () => {
+  // The REAL per-project cache (workerRouteUnverifiable), with only the settings read injected: the proxy
+  // appears while the probe is out, delivery reads it fresh and cancels, and the next selection must see
+  // that verdict rather than the direct route it cached, so no second continue is queued.
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  const dir = `/route-cache-test/${randomUUID()}`
+  let proxied = false
+  const s = h.make({
+    probeNetwork: async () => { proxied = true; return true },
+    networkRouteUnverifiable: (fresh) => workerRouteUnverifiable(dir, h.clock.ms, fresh === true, () => proxied),
+  })
+  await s.tick()
+  const store = createWakeDeliveryStore(h.storage.scope)
+  assert.equal(store.list().length, 1)
+  h.clock.ms += 10_000
+  await s.tick()
+  assert.equal(store.list().length, 1, "the next selection saw the fresh verdict and queued nothing")
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})
+
+test("network block: a thread the operator stopped is never continued", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("stopped", { exited: 1 }))
+  h.tele.set("stopped", blockedTele())
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  const s = h.make({ probeNetwork: async () => true })
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["a"])
+  h.storage.close()
+})
+
+test("network block: a reading measured long ago, or overtaken by a newer blocked one, sends nothing", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let next = (): { reachable: boolean | undefined; atMs: number } => ({ reachable: true, atMs: h.clock.ms - 60_000 })
+  const s = h.make({ probeNetwork: async () => next() })
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "a cached reachable answer from a minute ago is not a reading of now")
+  next = () => ({ reachable: false, atMs: h.clock.ms })
+  await s.tick()
+  next = () => ({ reachable: true, atMs: h.clock.ms - 5_000 })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "a reachable answer measured before the newest blocked one")
+  h.clock.ms += 10_000
+  next = () => ({ reachable: true, atMs: h.clock.ms })
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "a reachable reading newer than every other")
+  h.storage.close()
+})
+
+test("network block: another project's newer blocked reading holds this one's continue", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let shared: { reachable: boolean | undefined; atMs: number } | undefined
+  const s = h.make({
+    probeNetwork: async () => {
+      const mine = { reachable: true, atMs: h.clock.ms - 2_000 }
+      shared = { reachable: false, atMs: h.clock.ms - 1_000 }
+      return mine
+    },
+    latestNetworkProbe: () => shared,
+  })
+  await s.tick()
+  h.clock.ms += 10_000
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the newest shared reading says blocked")
+  h.storage.close()
+})
+
+test("network block: a continue held through a long outage spends none of its attempts", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let next = (): { reachable: boolean | undefined; atMs: number } => ({ reachable: true, atMs: h.clock.ms - 60_000 })
+  const s = h.make({ probeNetwork: async () => next() })
+  await s.tick()
+  next = () => ({ reachable: false, atMs: h.clock.ms })
+  for (let i = 0; i < 30; i++) {
+    h.clock.ms += 60_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0)
+  h.clock.ms += 10_000
+  next = () => ({ reachable: true, atMs: h.clock.ms })
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "half an hour of holds, and it still goes")
+  h.storage.close()
+})
+
+test("network block: a continue already sent keeps its confirmation when the reading ages", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let reachable = true
+  const s = h.make({ probeNetwork: async () => reachable, wakeRuntimeState: () => "alive", confirmGraceMs: 120_000 })
+  const store = createWakeDeliveryStore(h.storage.scope)
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.ok(store.list()[0]?.sentAt != null, "sent")
+  reachable = false
+  h.clock.ms += 60_000
+  await s.tick()
+  assert.equal(store.list()[0]?.state, "leased", "a stale reading does not cancel a continue on the wire")
+  h.clock.ms += 120_000
+  await s.tick()
+  assert.equal(store.list()[0]?.state, "delivered")
+  assert.equal(h.resumes.length, 1)
+  h.storage.close()
+})
+
+test("network block: a stop after the continue was queued cancels it", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  const s = h.make({
+    probeNetwork: async () => true,
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  fail = false
+  h.storage.setExited("a", true)
+  for (let i = 0; i < 3; i++) {
+    h.clock.ms += 120_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})
+
+test("network block: a continue held past its probe goes out only on a fresh reading", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  let reachable = true
+  let probes = 0
+  const s = h.make({
+    probeNetwork: async () => { probes++; return reachable },
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  fail = false
+  reachable = false
+  h.clock.ms += 10 * 60_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the network dropped again: the old reading does not send it")
+  assert.ok(probes > 1, "it was asked again")
+  reachable = true
+  h.clock.ms += 60_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "a fresh reachable reading sends it")
+  h.storage.close()
 })

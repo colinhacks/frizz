@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { useSnapshot } from "valtio"
 import { Loader2 } from "lucide-react"
 import { store, pushDrawer, toastLifeMs } from "../store.ts"
 import { Z_TOAST } from "../lib/layers.ts"
+import { bottomCovered, subscribeBottomCovered } from "../lib/queueDockInset.ts"
 import { TopLayer } from "./ui/TopLayer.tsx"
 
 // Minimal toast (no dep): rises in at the BOTTOM RIGHT, holds, then sinks back down and fades.
@@ -27,7 +28,11 @@ export function Toaster() {
   // bottom controls whenever a drawer is open so it does not cover them in the first place. With no
   // drawer, the queue's docked prompt boxes hold that corner instead — send, paperclip and Goal — so the
   // toast rides above the band they cover (`--queue-dock-inset`, lib/queueDockInset.ts; 0 off the queue).
-  const drawerOpen = snap.drawers.some((drawer) => !drawer.closing)
+  // With nothing docked it stands clear of a phone's home indicator instead (the safe area; 0 on a desktop).
+  // The phone's Settings sheet covers a drawer's prompt box as it covers the board's bar, so over a drawer it
+  // drops the lift too (lib/queueDockInset.ts `coverBottomFloats`).
+  const covered = useSyncExternalStore(subscribeBottomCovered, bottomCovered)
+  const drawerOpen = !covered && snap.drawers.some((drawer) => !drawer.closing)
 
   useEffect(() => {
     if (!toast) return
@@ -42,7 +47,7 @@ export function Toaster() {
     // Drawn outside the page (ui/TopLayer), so a toast raised under the phone's Settings sheet, which
     // scales `#root`, is not held beneath it. Its type is its own, so it reads the same out there.
     <TopLayer>
-      <div className={`pointer-events-none fixed right-4 ${Z_TOAST} flex justify-end ${drawerOpen ? "bottom-20" : "bottom-[calc(var(--queue-dock-inset,0px)+1rem)]"}`}>
+      <div className={`pointer-events-none fixed right-4 ${Z_TOAST} flex justify-end ${drawerOpen ? "bottom-20" : "bottom-[calc(max(var(--queue-dock-inset,0px),env(safe-area-inset-bottom))+1rem)]"}`}>
         <div
           data-toast
           role="status"

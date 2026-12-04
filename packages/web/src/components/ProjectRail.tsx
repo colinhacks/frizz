@@ -25,7 +25,7 @@ import {
   touchProjectIcon,
   useProjectIconCopy,
 } from "../lib/projectIconSeen.ts"
-import { useProjectCounts, useProjectsList, useProjectsReorder } from "../lib/projectsQueries.ts"
+import { useProjectCounts, useProjectsList, useProjectsReorder, useRefreshCountsOn } from "../lib/projectsQueries.ts"
 import { iconCornerAlphas, iconFillsTile } from "../lib/projectIconFit.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
@@ -693,8 +693,9 @@ function justDragged(): boolean {
  * that, with the same two predicates, and can never lag the rail it sits beside. Every OTHER project is
  * a poll of the server's cached snapshots (`projectsRailCounts`, machine-wide, see
  * lib/queryKeyScope.ts), because the live feed is one socket per project and a rail that opened a
- * socket per square would be forty boards' worth of push for a number. Five seconds: a badge for a
- * project you are not looking at is a "go there" cue, not a live readout. A project with no board on the
+ * socket per square would be forty boards' worth of push for a number. Five seconds on the machine's own tab,
+ * thirty elsewhere (railCountsPollMs): a badge for a project you are not looking at is a "go there" cue, not a
+ * live readout. A project with no board on the
  * server has no count — it draws no badge, which is honest, rather than a zero, which is not. That is
  * now a transient state: the server opens every registered project within about a second of boot
  * (server/tenant-prime.ts), which is what ended having to click into each square before its badge
@@ -713,6 +714,7 @@ function useRailCounts(currentSlug: string | undefined, projects: readonly Proje
   const overlaid = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(all)))
   const threads = currentSlug !== undefined && board ? overlaid : undefined
   const live = threads && { queued: threads.filter(boardQueuedThread).length, running: threads.filter(activeBandThread).length, asks: threads.filter(boardAskThread).length }
+  useRefreshCountsOn(live)
   const currentId = currentSlug === undefined ? undefined : projects.find((project) => project.slug === currentSlug)?.id
   return (project) => (project.id === currentId && live ? live : polled.data?.[project.id])
 }
@@ -1032,9 +1034,8 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
 /**
  * THE RAIL'S FOOT: reload, then Settings, pinned under the scrolling band as the house is pinned over it.
  *
- * The gear is LAST, in the window's bottom-left corner, so it is the one mark whose place depends on
- * nothing: reload renders only once a supervisor has answered (RestartFrizzButton), and it comes and goes
- * ABOVE the gear rather than pushing it. A hairline sets the two apart from the list, as the one under the
+ * The gear is LAST, in the window's bottom-left corner. Reload sits above it and is always drawn
+ * (RestartFrizzButton), greyed while there is nothing to install. A hairline sets the two apart from the list, as the one under the
  * house does at the top, so the column reads house │ projects │ controls.
  *
  * Rendered only while the rail actually shows. The rail stays MOUNTED below 800px and on a phone (hidden

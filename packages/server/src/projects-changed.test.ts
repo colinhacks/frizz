@@ -118,31 +118,33 @@ test("stopped, it announces nothing — including a write already waiting to be 
   }
 })
 
-test("a project that opens with a GitHub repo is announced, since its card now names it; one without is not", async () => {
+test("every project that opens is announced: it joins the rail's counts and the Console, and its card may name a repo", async () => {
   const { home, ids, cleanup } = sandbox()
   const { buses, heard } = tabs(2)
   const opened = new Emitter<{ githubRepo?: string }>()
   const stop = announceProjectListChanges({ registryPath: registryPath(home), buses: () => buses, opened })
   try {
+    // A plain folder with no repo: nothing on its card changed, but it is open now, so it has counts, and a
+    // Console reads its members off them (web lib/consoleProjects.ts).
     opened.emit({})
-    await settle()
-    assert.deepEqual(heard, [[], []], "nothing on a card changed")
-
-    opened.emit({ githubRepo: "acme/widgets" })
     assert.deepEqual(heard, [[], []], "nothing is published inside the open itself")
     await settle()
     assert.deepEqual(heard.map((events) => events.length), [1, 1])
+
+    opened.emit({ githubRepo: "acme/widgets" })
+    await settle()
+    assert.deepEqual(heard.map((events) => events.length), [2, 2])
 
     // An open and a registry write in one tick are one re-read.
     opened.emit({ githubRepo: "acme/other" })
     reorderProjects([ids[1]!, ids[0]!], home)
     await settle()
-    assert.deepEqual(heard.map((events) => events.length), [2, 2])
+    assert.deepEqual(heard.map((events) => events.length), [3, 3])
 
     stop()
     opened.emit({ githubRepo: "acme/late" })
     await settle()
-    assert.deepEqual(heard.map((events) => events.length), [2, 2], "stopped, an open announces nothing")
+    assert.deepEqual(heard.map((events) => events.length), [3, 3], "stopped, an open announces nothing")
   } finally {
     stop()
     cleanup()

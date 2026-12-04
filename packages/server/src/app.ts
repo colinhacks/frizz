@@ -2,18 +2,19 @@ import { Hono, type Context } from "hono"
 import { cors } from "hono/cors"
 import { streamSSE } from "hono/streaming"
 import { createReadStream } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { Readable } from "node:stream"
 import { mountRouter } from "@frizz/rpc/server"
 import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER, type ServerEvent, frizzRoute } from "@frizz/shared"
 import { createRouter } from "./router.ts"
-import { ATTACHMENT_INVALID_JSON, attachmentAnswer, intakeAttachment } from "./attachment-intake.ts"
+import { attachmentAnswer, attachmentRequestBody, intakeAttachment } from "./attachment-intake.ts"
 import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
 import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, missingOriginAllowed, VOUCHED_HEADER } from "./local-origin.ts"
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
-import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
+import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { restoreToolImage } from "./transcript.ts"
-import { localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
+import { LOCAL_FILE_COMPRESS_MAX_BYTES, localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
 import { resolveProjectIconChoiceResponse, resolveProjectIconResponse } from "./project-icon.ts"
 import { resolveLocalVisualization } from "./local-visualization.ts"
 import { CALLER_HEADER, requestOriginFrom, withRequestOrigin } from "./audit.ts"
@@ -25,6 +26,7 @@ import { REMOTE_SETUP_PATH } from "./remote-setup-protocol.ts"
 import { createRemoteSetupRoute, type RemoteSetupRouteOptions } from "./remote-setup/route.ts"
 import { openableFileRoots, resolveProject } from "./project.ts"
 import { registeredWorktreeRoots } from "./worktree-changes.ts"
+import { windowBoard } from "./board-window.ts"
 import { ProjectServedElsewhereError, projectServedElsewhere } from "./project-serving.ts"
 
 export { resolveLocalImage } from "./local-image.ts"
@@ -260,6 +262,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     const r = resolveLocalImage(effectivePath ?? undefined, c.req.header("range"), restoreToolImage)
     if (r.status === 416) return c.body(null, 416, { "content-range": `bytes */${r.size}`, "accept-ranges": "bytes" })
     if (r.status === 400 || r.status === 404) return c.text(String(r.status), r.status)
+    if (localImageNotModified(r, c.req.header("if-none-match"))) return c.body(null, 304, { etag: localImageEtag(r), "cache-control": localImageHeaders(r)["cache-control"] })
     // Hono answers a HEAD by running this handler and dropping the body, so open no file for one.
     const stream = c.req.method === "HEAD" ? null : localImageStream(r)
     if (!stream) return c.body(null, r.status, localImageHeaders(r))
@@ -270,7 +273,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // its own, anything else as a download for a phone — behind the readers' own openable roots (local-file.ts resolveServedLocalFile). One 404 for
   // every refusal, so the route says nothing about what exists outside the gate. No byte ranges: the
   // PDF viewer reads the whole document off the navigation, and a download wants the whole file.
-  app.get(frizzRoute("/local-file"), (c) => {
+  app.get(frizzRoute("/local-file"), async (c) => {
     let file
     try {
       const rawPath = c.req.query("path") ?? ""
@@ -282,9 +285,25 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     } catch {
       return c.text("404", 404)
     }
-    const headers = localFileHeaders(file)
+    // An HTML page is text, often a worker's mockup with its pictures inline as data URIs, and the board's
+    // answers carry `no-transform`, so no proxy on the way compresses it either: brotli here, as the icon
+    // route does an SVG. Read whole to do it, so only up to a size a read can hold. Every answer for such a
+    // page says it varies with Accept-Encoding, the 304 and the uncompressed one too, so a cache keeps the
+    // encodings apart (RFC 9110 §12.5.5).
+    const compressible = file.html && file.size >= MIN_COMPRESS_BYTES && file.size <= LOCAL_FILE_COMPRESS_MAX_BYTES
+    const headers: Record<string, string> = { ...localFileHeaders(file), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
+    if (etagMatches(c.req.header("if-none-match"), file.etag)) {
+      const { "content-length": _length, ...unchanged } = headers
+      return c.body(null, 304, unchanged)
+    }
     // A HEAD runs this handler too, and an empty file has no span for createReadStream to express.
     if (c.req.method === "HEAD" || file.size === 0) return c.body(null, 200, headers)
+    const encoding = compressible ? negotiateEncoding(c.req.header("accept-encoding")) : null
+    if (encoding) {
+      const { "content-length": _length, ...rest } = headers
+      const body = compress(await readFile(file.path), encoding)
+      return c.body(body, 200, { ...rest, "content-encoding": encoding })
+    }
     // Bounded at the size the headers promised, so a file still being written cannot overrun its length.
     const stream = createReadStream(file.path, { start: 0, end: file.size - 1 })
     return c.body(Readable.toWeb(stream) as ReadableStream<Uint8Array>, 200, headers)
@@ -309,7 +328,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     // `choice` is one of the icon picker's tiles (project-icon.ts projectIconChoices), by its path in the
     // project. Its `v` is that file's hash, so it caches as the icon's own URL does.
     const choice = c.req.query("choice")
-    const r = choice !== undefined ? resolveProjectIconChoiceResponse(c.req.query("id"), choice) : resolveProjectIconResponse(c.req.query("id"), { size })
+    const r = choice !== undefined ? resolveProjectIconChoiceResponse(c.req.query("id"), choice, { size }) : resolveProjectIconResponse(c.req.query("id"), { size })
     // No icon: nothing to cache either, since one committed later must be found on the next load.
     if (r.status === 204) return c.body(null, 204, { "cache-control": "private, no-cache" })
     if (r.status !== 200) return c.text(String(r.status), r.status)
@@ -322,8 +341,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       "x-content-type-options": "nosniff",
     }
-    const known = (c.req.header("if-none-match") ?? "").split(",").map((tag) => tag.trim().replace(/^W\//u, ""))
-    if (known.includes(r.etag.replace(/^W\//u, "")) || known.includes("*")) return c.body(null, 304, headers)
+    if (etagMatches(c.req.header("if-none-match"), r.etag)) return c.body(null, 304, headers)
     // An SVG is text and has no rendition, so compression is its size win: the logos on the maintainer's
     // machine shrink 3–6x as brotli (keyward's 2.8 KB to 0.5 KB). A PNG is compressed already. The
     // ETag is weak, so one tag serves either encoding.
@@ -352,13 +370,9 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // upload through a launcher older than that split.
   for (const [path, route] of [["/attach", "whole"], ["/attach/piece", "piece"], ["/attach/commit", "commit"]] as const) {
     app.post(frizzRoute(path), async (c) => {
-      let body: unknown
-      try {
-        body = await c.req.json()
-      } catch {
-        return c.json({ error: ATTACHMENT_INVALID_JSON }, 400)
-      }
-      const result = await intakeAttachment(ctx.project.stateDir, route, body)
+      const parsed = attachmentRequestBody(c.req.header("content-type"), new URL(c.req.url).searchParams, Buffer.from(await c.req.arrayBuffer()))
+      if ("error" in parsed) return c.json({ error: parsed.error }, 400)
+      const result = await intakeAttachment(ctx.project.stateDir, route, parsed.body)
       return c.json(attachmentAnswer(result), result.status)
     })
   }
@@ -391,7 +405,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
         // label the board with a seq one delta off, and the client's dup-guard would then drop a delta
         // it needed or apply one it already had.
         const { board, seq } = await ctx.board.snapshotState()
-        await send({ type: "board", board, seq, bootId: ctx.bootId })
+        await send({ type: "board", board: windowBoard(board), seq, bootId: ctx.bootId })
       } catch {
         // board not ready — a buffered/live bus publish will deliver the first delta instead
       }

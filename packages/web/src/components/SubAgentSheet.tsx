@@ -14,10 +14,10 @@ import { BackgroundOpsStrip, ChildDrillSlugContext, Message, VSpace, WorkingIndi
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
 import { Composer } from "./Composer.tsx"
 import { ContextReading } from "./ContextMeter.tsx"
-import { DrawerStopCheck } from "./DrawerStopCheck.tsx"
 import { HeaderFacts } from "./ThreadHeaderFacts.tsx"
 import { LifecycleReadout } from "./ThreadLifecycle.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
+import { SheetLoader } from "./FrizzLoader.tsx"
 import { PHONE_SHEET_BAR, PHONE_SHEET_TITLE, SheetClose } from "./ui/SheetHeader.tsx"
 
 // One SUB-AGENT layer of the side-drawer stack: a right sheet (same slide/backdrop family as the
@@ -46,10 +46,9 @@ import { PHONE_SHEET_BAR, PHONE_SHEET_TITLE, SheetClose } from "./ui/SheetHeader
 //    where it is absent the drawer states the reason instead of offering an input that cannot
 //    deliver. The mid-turn refusal is the transient one: the box returns by itself when the thread
 //    rests, because this transcript query re-runs on every board push.
-//  · STOPPING (where the provider has a control API). Claude's SDK exposes `stopTask(taskId)`, and its
-//    task registry is session-wide, so the drawer can stop direct children and descendants for a
-//    broker thread. This is deliberately separate from the × on a child row: × retires stale tracking;
-//    Stop sub-agent terminates real work and waits for the daemon/provider to confirm the request.
+//  · NO STOP (2026-12-04). The header carried a check that stopped the child from 2026-10-14, and a
+//    footer button before that. The maintainer took it out: "most first-party harnesses don't have a stop
+//    button", and the reader tells the worker to stop it instead. See AGENTS.md § Prompt first.
 //
 // THE HEADER IS A THREAD HEADER (2026-10-14). It was a bare title — "runtime/profile details live on
 // the dispatch row that opens this drawer" — with the stop as a labelled button in a footer of its own,
@@ -58,9 +57,15 @@ import { PHONE_SHEET_BAR, PHONE_SHEET_TITLE, SheetClose } from "./ui/SheetHeader
 // icon in the upper right, as with the other agent panels? Why not include things like the context and
 // the last active stuff in the header"). So it takes the thread header's layout and its split of the
 // two edges (ThreadLifecycle.tsx): the TOP manages the agent — its name, "Last active · ◔ context" read
-// off the child's own transcript, and at the far right the check that ends it, in the slot and glyph of
-// the thread's Mark as done, which ends a live thread's run the same way; once it has ended the slot
-// states how (Finished / Stopped / Failed), as a done thread's says Done. The BOTTOM steers the run.
+// off the child's own transcript, and at the far right, once the run has ended abnormally, how it ended
+// (Stopped / Failed). The BOTTOM steers the run.
+//
+// A CLEAN FINISH SAYS NOTHING THERE (colinhacks/frizz#212). It said Finished, as a done thread's says Done,
+// until 2026-12-04 — but a clean finish is what every settled child does, the transcript's own last
+// message says so, and the word took about a third of the phone title's width for a readout nobody could
+// click. A stop or a failure is the exception the transcript does not announce, so those stay. A running
+// child is still told apart below the header: it has the working tail and the steer box, a finished one
+// neither.
 //
 // INSTANT OPEN: the frame + header + spinner mount and paint IMMEDIATELY; the heavy transcript body is
 // deferred one frame (bodyReady) so the click→sheet-visible latency isn't gated on parsing/rendering a
@@ -87,8 +92,6 @@ export function SubAgentSheet({
   // Deferred heavy body — mount the shell first, render the transcript one frame later (see header).
   const [bodyReady, setBodyReady] = useState(false)
   const scrollerRef = useRef<HTMLDivElement>(null)
-  const [stopping, setStopping] = useState(false)
-  const qc = useQueryClient()
 
   const q = useSubAgentTranscript(slug, subId)
   const projectDir = useProjectDir()
@@ -175,29 +178,10 @@ export function SubAgentSheet({
     }
   }, [column])
 
-  function stop() {
-    if (stopping) return
-    setStopping(true)
-    rpc.subAgentStop({ slug, id: subId })
-      .then(({ descendantsStopped, note: subtree }) => {
-        // The subtree is the part the drawer cannot show: this sheet renders ONE child's transcript,
-        // so its own fan-out ending is only ever visible here. A descendant frizz could not stop is
-        // live work and gets the longer toast.
-        if (subtree) showToast(`Sub-agent stopped. ${subtree}`, { duration: 7000 })
-        else showToast(descendantsStopped > 0 ? `Sub-agent and ${descendantsStopped} descendant${descendantsStopped === 1 ? "" : "s"} stopped` : "Sub-agent stopped")
-        void qc.invalidateQueries({ queryKey: ["subAgentTranscript", slug, subId] })
-      })
-      .catch((error: unknown) => {
-        showToast(error instanceof Error ? error.message : "Could not stop this sub-agent")
-      })
-      .finally(() => setStopping(false))
-  }
-
-  const lifecycle = q.data?.stoppable
-    ? <DrawerStopCheck data-stop-subagent="" label="Stop sub-agent and everything it started" stopping={stopping} onStop={stop} />
-    : q.data?.outcome
-      ? <SubAgentOutcome outcome={q.data.outcome} startedAt={q.data.startedAt ?? startedAt} finishedAt={q.data.finishedAt} />
-      : null
+  // How the run ended, once it has; a running child's slot is empty, since the drawer does not stop it.
+  const lifecycle = q.data?.outcome && q.data.outcome !== "completed"
+    ? <SubAgentOutcome outcome={q.data.outcome} startedAt={q.data.startedAt ?? startedAt} finishedAt={q.data.finishedAt} />
+    : null
 
   return (
     <Sheet id={id} depth={depth} widthDepth={widthDepth}>
@@ -236,9 +220,7 @@ export function SubAgentSheet({
                 Transcript unavailable (agent completed or cleaned up).
               </div>
             ) : !bodyReady || q.isLoading || messages.length === 0 ? (
-              <div className="flex h-full items-center justify-center">
-                <span className="block h-5 w-5 rounded-full border-2 border-muted/50 border-t-transparent animate-spin" />
-              </div>
+              <SheetLoader label="Loading transcript" />
             ) : (
               // A child that dispatched children of its OWN renders Agent cards and completion
               // dividers in here. Without a slug those titles were dead text — the maintainer's "some
@@ -275,9 +257,6 @@ export function SubAgentSheet({
             observedModel={q.data?.model}
             steerable={q.data?.steerable === true}
             note={q.data?.steerNote ?? null}
-            stoppable={q.data?.stoppable === true}
-            stopNote={q.data?.stopNote ?? null}
-            stopping={stopping}
             // The ops strip, scoped to THIS child's own subtree, as rows under its box — the thread's
             // drawer counts its ops on one line instead (QueueOpsSummary), but a scoped reading has no
             // counts of its own, and a child's subtree is short. Without it a sub-agent that fanned out read as idle in its own drawer while its
@@ -295,8 +274,7 @@ export function SubAgentSheet({
 // The drawer's bottom edge follows the full-thread composition exactly: transcript | prompt panel, the
 // boundary a DIRECT full-width strip so its rule does not stop at the prompt panel's inset. The child
 // profile belongs in the prompt box's normal footer slot, but it is a readout rather than a selector:
-// changing the parent thread profile cannot mutate an already-running child's model. The stop is the
-// header's (DrawerStopCheck); it had a lifecycle footer of its own under this panel until 2026-10-14.
+// changing the parent thread profile cannot mutate an already-running child's model.
 function SubAgentSteerFooter({
   slug,
   subId,
@@ -304,9 +282,6 @@ function SubAgentSteerFooter({
   observedModel,
   steerable,
   note,
-  stoppable,
-  stopNote,
-  stopping,
   ops,
 }: {
   slug: string
@@ -316,18 +291,13 @@ function SubAgentSteerFooter({
   observedModel?: string
   steerable: boolean
   note: string | null
-  stoppable: boolean
-  stopNote: string | null
-  // The header's stop is in flight: the box holds what it has rather than sending into a child that
-  // is being ended.
-  stopping: boolean
   // Rows for the work running UNDER this sub-agent. A RENDER PROP rather than a node, because this
   // footer has two shapes and the strip needs different chrome in each: inside the prompt panel it is
   // just padding under the box (the same composition ThreadComposerBox uses), and where there is no
   // panel at all it has to draw the panel's own top rule and background itself.
   //
   // The second shape is not an edge case — it is the reading that matters most. A child whose own run
-  // has ENDED is neither steerable nor stoppable and carries no note, so it renders no footer; that is
+  // has ENDED is not steerable and carries no note, so it renders no footer; that is
   // exactly the `rested` state the board emits only when live grandchildren are still hanging off it.
   // Folding the strip into the panel alone would have hidden the fan-out in precisely the drawer that
   // exists to show it.
@@ -361,9 +331,7 @@ function SubAgentSteerFooter({
   }
 
   if (!steerable) {
-    // A child the header can stop needs no word about stopping; one it cannot gets the reason here,
-    // under the steer note when there is one.
-    const unavailableNote = note ?? (stoppable ? null : stopNote)
+    const unavailableNote = note
     // Nothing to steer and nothing to explain — the strip is the whole footer, so it carries the
     // panel's chrome. It still renders NOTHING when no work hangs off this child, so a settled drawer
     // keeps its bare bottom edge rather than gaining an empty bordered band.
@@ -390,12 +358,9 @@ function SubAgentSteerFooter({
         onSubmit={send}
         surface="subAgentComposer"
         placeholder="Steer this sub-agent…"
-        busy={busy || stopping}
+        busy={busy}
         footer={<SubAgentProfileReadout subagentType={subagentType} observedModel={observedModel} />}
       />
-      {!stoppable && stopNote && (
-        <div className="mt-2 px-1 text-[11.5px] text-muted-70">{stopNote}</div>
-      )}
       {/* Same optical bottom inset ThreadComposerBox gives the thread-level prompt box (styles.css).
           No `empty:hidden` wrapper needed — the strip itself renders nothing when it has no rows, so
           the class comes and goes with them. */}
@@ -436,16 +401,16 @@ function SubAgentProfileReadout({ subagentType, observedModel }: { subagentType?
   )
 }
 
-// A settled child states how its run ended where the check stood, in the words every other surface
-// reports a finished child with (AGENT_OUTCOME_VERB), with the thread's Done check on a clean finish
-// only — a stop or a failure is not a success to tick. How long it ran is one hover away.
-function SubAgentOutcome({ outcome, startedAt, finishedAt }: { outcome: "completed" | "failed" | "killed"; startedAt?: string; finishedAt?: string }) {
+// A child that was stopped or failed states it at the header's far right, in the words every other
+// surface reports a finished child with (AGENT_OUTCOME_VERB), and with no check — neither is a success
+// to tick. A clean finish draws nothing (see the header). How long it ran is one hover away.
+function SubAgentOutcome({ outcome, startedAt, finishedAt }: { outcome: "failed" | "killed"; startedAt?: string; finishedAt?: string }) {
   const verb = AGENT_OUTCOME_VERB[outcome]
   const word = `${verb[0].toUpperCase()}${verb.slice(1)}`
   const ranMs = startedAt && finishedAt ? Date.parse(finishedAt) - Date.parse(startedAt) : Number.NaN
   const tooltip = Number.isFinite(ranMs) && ranMs >= 0 ? `${word} after ${formatFixedDuration(ranMs)}` : word
   return (
-    <LifecycleReadout data-subagent-outcome={outcome} check={outcome === "completed"} tooltip={tooltip}>
+    <LifecycleReadout data-subagent-outcome={outcome} tooltip={tooltip}>
       {word}
     </LifecycleReadout>
   )

@@ -1,6 +1,8 @@
 import { openThread, store, topThreadSlug } from "../store.ts"
 import { innerPath, isConsolePath, projectSlug } from "./base-path.ts"
 import { keyProject, threadKey } from "./threadKey.ts"
+import { requestThread, threadLookupState } from "./doneHistory.ts"
+import { navigate } from "./navigation.ts"
 
 // A worker can emit a markdown link to another frizz thread — `[label](/thread/<slug>)` — e.g. after
 // spawning one via the frizzctl spawn-thread command. `/thread/<slug>` is a RESERVED SPA route
@@ -24,6 +26,58 @@ import { keyProject, threadKey } from "./threadKey.ts"
 // opens the thread alone; the in-place click opens the drawer, which is the board's `?thread=<slug>`.
 const THREAD_HREF = /^\/thread\/((?:[^/~]+~)?[a-z0-9][a-z0-9-]*)\/?$/
 
+// Where a key's thread is, as far as the Console knows: on its merged board (`held`); possibly an older
+// Done thread its project's board left out (`ask`, lib/doneHistory.ts); or not this project's at all
+// (`elsewhere`), which the server has said, or which the Console has no board to ask.
+//
+// An `ask` is asked BEFORE anything opens. Asked of the board alone, a link to an older Done thread left
+// the Console for that project's page; opened in a drawer at once, a link a worker wrote to a thread that
+// lives in ANOTHER project dead-ended at the drawer's "Thread unavailable" when the answer came back
+// empty, and the link's own recovery (its project's full page, whose MissingThread asks which project has
+// the slug) never ran (Pullfrog on #224, both). So the click waits on the answer: a hit opens in place,
+// and a miss follows the link as the browser would have.
+function placeOnConsole(key: string): "held" | "ask" | "elsewhere" {
+  if (store.board?.threads.some((t) => t.id === key)) return "held"
+  return threadLookupState(key) === "pending" ? "ask" : "elsewhere"
+}
+
+// The answer is the CURRENT board's. A keyframe while the read is out outdates it, and requestThread drops
+// what an outdated read says, even a hit, so the place is asked again of the board now on screen until it is
+// settled. Following the link the moment the old read resolved left the Console while the current read was
+// still out (Pullfrog on #224). Each round is a new board read, so this ends; the cap only stops a source
+// whose keys disagree with its board from asking forever.
+async function settle(key: string): Promise<"held" | "elsewhere"> {
+  for (let round = 0; round < 5; round++) {
+    const place = placeOnConsole(key)
+    if (place !== "ask") return place
+    await requestThread(key)
+  }
+  return placeOnConsole(key) === "held" ? "held" : "elsewhere"
+}
+
+// The latest click this listener took. A delayed open or redirect is the click's only while nothing has
+// moved since: not another link, not another layer opened or closed some other way (a row, the palette,
+// a queued thread's document), not the page itself. Otherwise an empty answer to a link tapped and then
+// abandoned navigated away from what was opened after it (Pullfrog on #224). The open layers are read
+// whole, every kind: a thread that has never run opens as a DOCUMENT drawer, which left the top thread and
+// the URL as they were, so a guard on those two alone let the late miss close it (Pullfrog on #224 again).
+let latestClick = 0
+
+function openLayers(): string {
+  const drawers = store.drawers.filter((d) => !d.closing).map((d) => `${d.kind}:${d.id}`)
+  return `${drawers.join(",")}|${store.paneSlug ?? ""}|${location.href}`
+}
+
+function openOrFollow(key: string, href: string): void {
+  const click = latestClick
+  const layers = openLayers()
+  void settle(key).then((place) => {
+    if (click !== latestClick || openLayers() !== layers) return
+    if (place === "held") openThread(key)
+    else navigate(href, { reason: "a thread link the Console's boards do not have" })
+  })
+}
+
 export function installThreadLinkInterceptor(): () => void {
   const handler = (event: MouseEvent) => {
     if (event.button !== 0 || event.defaultPrevented) return
@@ -41,20 +95,23 @@ export function installThreadLinkInterceptor(): () => void {
     let target = match[1]
     const keyed = keyProject(target) !== undefined
     if (keyed && !onConsole) return // a key is the Console's name; no project page has it
+    let place: ReturnType<typeof placeOnConsole> = "held"
     if (keyed) {
-      if (!store.board?.threads.some((t) => t.id === target)) return // not on the Console — let the browser go
+      place = placeOnConsole(target)
     } else if (onConsole) {
       // A worker's `/thread/<slug>` names a thread of ITS project: the thread the link is drawn in.
       const from = linked ?? keyProject(anchor.closest("[data-thread-surface]")?.getAttribute("data-thread-surface") ?? topThreadSlug() ?? "")
       if (from) {
-        const key = threadKey(from, target)
-        if (!store.board?.threads.some((t) => t.id === key)) return // not on the Console — let the browser go
-        target = key
+        target = threadKey(from, target)
+        place = placeOnConsole(target)
       }
     }
+    if (place === "elsewhere") return // not on the Console — let the browser go
     event.preventDefault()
     event.stopPropagation()
-    openThread(target)
+    latestClick++
+    if (place === "ask") openOrFollow(target, href)
+    else openThread(target)
   }
   document.addEventListener("click", handler)
   return () => document.removeEventListener("click", handler)

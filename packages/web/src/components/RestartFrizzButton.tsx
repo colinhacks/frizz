@@ -761,7 +761,8 @@ export function useUpdateRestart() {
   }
 
   return {
-    /** Nothing to show until a supervisor has affirmatively answered — an unreachable one and a poll that has not landed yet read the same. */
+    /** A supervisor has affirmatively answered — an unreachable one and a poll that has not landed yet read the same.
+     *  The phone's update row waits on it and shows its fallback until then; the desktop icon draws regardless. */
     visible: canRestart(status),
     // Still an update while one is in flight: the new build's "ready" says there is nothing newer, and
     // the row would read "Restarting…" until the reload landed. A tab that did not click is in flight
@@ -931,7 +932,11 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
   const control = useUpdateRestart()
   const check = useUpdateCheck()
   const news = usePendingNews(control)
-  if (!control.visible) return null
+  // ALWAYS DRAWN, whether or not there is anything to install (maintainer 2026-12-04: "The updater icon
+  // should always be visible, even if there's no update required"). Before a supervisor has answered, and
+  // where none ever does, it sits greyed as when up to date: `current` holds with no status, so it takes
+  // no click and its popover says there is nothing to install. It used to wait for that answer, so it
+  // popped into the row a beat after the page and never appeared on a board no launcher serves.
 
   return (
     // React routes enter/leave through the component tree, so the portaled panels still count as inside

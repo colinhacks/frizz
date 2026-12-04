@@ -15,6 +15,7 @@ import { rpcFor } from "./rpc.ts"
 import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, TranscriptTails, WS_PATCH_QUERY } from "./wirePatch.ts"
 import { navigate } from "../lib/navigation.ts"
+import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
 
 // THE CONSOLE'S LIVE FEED — every open project's board, as one.
 //
@@ -85,6 +86,29 @@ let publishDeadline: ReturnType<typeof setTimeout> | null = null
 const PUBLISH_DEADLINE_MS = 2_500
 // Has the route said which projects this start covers? Until it has, every project is still to come.
 let projectsKnown = false
+// A page other than the Console's that keeps its feed live while it is shown (keepConsoleFeedOn), by path.
+let keptOn: string | null = null
+
+/**
+ * KEEP THE FEED LIVE ON A PAGE THE CONSOLE COMES BACK TO: the phone's Projects page, opened from the
+ * Console's ‹ (routes.tsx GridRoute). Its checked row goes Back to the Console as it was left, the way a
+ * project's row goes back to a board whose feed the page never touched. The page handed the feed back
+ * until 2026-12-03, so Back started it over: no board, every project read again, the rows' badges gone
+ * and their arrival replayed (Lubos: "It seems to reload the page"). Kept, its messages keep landing here
+ * too, heartbeats included, so the watchdog has nothing to reopen and the board is current on the way
+ * back. Returns the release, for the page's unmount.
+ */
+export function keepConsoleFeedOn(path: string): () => void {
+  keptOn = path
+  return () => {
+    if (keptOn === path) keptOn = null
+  }
+}
+
+/** Is the Console's board what this page shows, or holds for its return? Every write to it asks. */
+function consoleShown(): boolean {
+  return isConsolePath() || (active && keptOn !== null && location.pathname === keptOn)
+}
 
 /**
  * The merged board's own fields. It belongs to no project, so it carries no project's identity. Its name is
@@ -146,6 +170,14 @@ export function mergeDelta(union: BoardSnapshot, project: string, delta: Extract
   )
 }
 
+/** Put threads read apart from a project's board (an older page of Done, a thread by slug: lib/doneHistory)
+ *  on the merged board under their keys, skipping any it holds already — its own stream is newer. */
+export function holdProjectThreads(union: BoardSnapshot, project: string, threads: ThreadView[]): void {
+  const held = new Set(union.threads.map((t) => t.id))
+  const fresh = threads.filter((t) => !held.has(threadKey(project, t.id))).map((t) => keyThread(project, t))
+  if (fresh.length) union.threads = threadsWithDelta(union.threads, fresh, [])
+}
+
 /** Drop a project's threads from the merged board — it closed, was removed, or left the Console's set. */
 export function dropProject(union: BoardSnapshot, project: string): void {
   const prefix = threadKey(project, "")
@@ -200,6 +232,16 @@ class ProjectFeed {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: "board", bootId, seq } satisfies SocketClientMsg))
       },
     })
+    // The Done threads this project's board left out are read from it, and land on the merged board keyed.
+    setDoneSource(project, {
+      boardDone: (input) => rpcFor(project).boardDone(input),
+      boardThreads: (input) => rpcFor(project).boardThreads(input),
+      hold: (threads) => {
+        const board = store.board ?? staged
+        if (board) holdProjectThreads(board, project, threads)
+      },
+      key: (slug) => threadKey(project, slug),
+    })
   }
 
   /** Read the board and open the socket together: the read is the long pole, so it does not wait for hello. */
@@ -232,7 +274,7 @@ class ProjectFeed {
       }
     }
     sock.onmessage = (e) => {
-      if (this.ws !== sock || this.closed || !isConsolePath()) return
+      if (this.ws !== sock || this.closed || !consoleShown()) return
       this.lastMsg = Date.now()
       try {
         if (this.handle(JSON.parse(e.data) as SocketServerMsg)) this.failures = 0
@@ -365,6 +407,7 @@ class ProjectFeed {
     this.budgetTimers.clear()
     const board = store.board ?? staged
     if (board) dropProject(board, this.project)
+    forgetDoneHistory(this.project)
     setProjectGithubRepo(this.project, null)
     for (const slug of this.subs.keys()) delete store.socketTranscriptFallbacks[threadKey(this.project, slug)]
   }
@@ -418,7 +461,7 @@ class ProjectFeed {
     try {
       const out = await rpcFor(this.project).boardDeltas(held)
       // A socket that opened meanwhile resumes from the board held when it said hello; this answer is its.
-      if (this.closed || !isConsolePath() || !this.fellBack) return
+      if (this.closed || !consoleShown() || !this.fellBack) return
       noteServerBootId(out.bootId)
       this.failures = 0
       if (this.state !== "open") this.setState("open")
@@ -530,7 +573,9 @@ class ProjectFeed {
               this.resume.resync()
               return true
             }
+            noteBoardDelta(this.project, whole.removed.map((slug) => threadKey(this.project, slug)), whole.meta)
             mergeDelta(board, this.project, whole)
+            readParentsOf(this.project, whole.upserts, (key) => board.threads.some((t) => t.id === key))
             this.seq = event.seq
             this.resume.progressed()
             return true
@@ -575,8 +620,9 @@ class ProjectFeed {
   }
 
   private adoptKeyframe(board: BoardSnapshot): boolean {
-    if (!isConsolePath() || !active) return false
+    if (!consoleShown() || !active) return false
     mergeKeyframe(store.board ?? (staged ??= emptyUnion()), this.project, board)
+    noteBoardKeyframe(this.project, board)
     // The repo this project's `#123` and commit hashes link to. The merged board carries no project's
     // repo, so this board — the project's own — is the one place that knows it (lib/githubAutolink.ts).
     setProjectGithubRepo(this.project, board.githubRepo)
@@ -680,7 +726,7 @@ class ProjectFeed {
  * on — or once the deadline says to stop waiting for the stragglers (`force`).
  */
 function maybePublish(force = false): void {
-  if (!active || store.board || !isConsolePath()) return
+  if (!active || store.board || !consoleShown()) return
   if (!force && [...feeds.values()].some((feed) => !feed.keyframed && feed.state !== "closed")) return
   store.board = staged ?? emptyUnion()
   staged = null
@@ -690,7 +736,7 @@ function maybePublish(force = false): void {
 
 /** The status bar's one reading of N connections: live once every project's is, closed if any is. */
 function reportConnection(): void {
-  if (!isConsolePath()) return
+  if (!consoleShown()) return
   const states = [...feeds.values()].map((feed) => feed.state)
   store.connection = states.length === 0 || states.every((state) => state === "open") ? "open" : states.includes("closed") ? "closed" : "connecting"
 }
@@ -774,6 +820,7 @@ export function startConsoleFeed(): void {
   active = true
   store.board = null
   staged = null
+  forgetDoneHistory()
   // A restart keeps the projects it already has, so the set is known; a first start learns it from the
   // route (setConsoleProjects).
   projectsKnown = feeds.size > 0

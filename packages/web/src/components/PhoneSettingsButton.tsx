@@ -1,8 +1,8 @@
 import { Settings as SettingsIcon } from "lucide-react"
 import { store } from "../store.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
-import { canUpdateRestart, isPreparingUpdate } from "../api/restart.ts"
-import { updateNews } from "./RestartFrizzButton.tsx"
+import { canUpdateRestart } from "../api/restart.ts"
+import { updateNews, useUpdateRestart } from "./RestartFrizzButton.tsx"
 import { bootViewFraction } from "./BootProgress.tsx"
 
 // THE PHONE HEADER'S GEAR, ONE COPY FOR EVERY PHONE PAGE THAT DRAWS IT: the board (MobileBoard) and the
@@ -66,19 +66,23 @@ export function PhoneSettingsButton() {
   // gear opens: the gear is the phone's only sign of an update (updateNews has the rule and its history).
   const supervisor = useSupervisorStatus().data ?? null
   const updateBadge = updateNews({ update: canUpdateRestart(supervisor), version: supervisor?.version, updateVersion: supervisor?.updateVersion }) !== "none"
-  // An update downloading ahead of its restart, from this tab or another: the gear wears its ring.
-  const preparing = isPreparingUpdate(supervisor) ? supervisor?.progress : undefined
+  // AN UPDATE UNDER WAY WEARS THE RING FROM THE TAP TO THE RELOAD (2026-12-04), from this tab or another,
+  // read off the same state as the Settings row's "Updating…" (RestartFrizzButton.tsx updateInFlight). It
+  // read the launcher's download view alone until then, which arrives a poll or more after the tap and
+  // is gone again while the new build starts, so a sheet closed in either gap showed the still dot.
+  // Without a download to measure, the ring turns.
+  const { preparing, busy } = useUpdateRestart()
   return (
     <button
       type="button"
-      aria-label={preparing ? `Settings, ${preparing.title}` : updateBadge ? "Settings, update available" : "Settings"}
+      aria-label={preparing ? `Settings, ${preparing.title}` : busy ? "Settings, updating" : updateBadge ? "Settings, update available" : "Settings"}
       data-mobile-settings
       onClick={() => (store.showSettings = true)}
       className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-0 before:right-[-2px]`}
     >
       <SettingsIcon size={21} strokeWidth={1.9} />
-      {preparing ? (
-        <GearPrepareRing fraction={bootViewFraction(preparing)} />
+      {preparing || busy ? (
+        <GearPrepareRing fraction={preparing ? bootViewFraction(preparing) : undefined} />
       ) : updateBadge ? (
         <span data-mobile-update-notification aria-hidden className={GEAR_DOT} />
       ) : null}

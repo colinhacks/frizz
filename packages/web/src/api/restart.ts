@@ -41,6 +41,8 @@ export interface FrizzSupervisorStatus {
   version?: string
   /** The stable launcher package version, displayed as a diagnostic only when the launcher sends it. */
   launcherVersion?: string
+  /** The launcher's upload routes take a file's own bytes, not only base64 JSON (lib/attachmentUpload.ts takesBinaryUploads). */
+  attachBinary?: boolean
   /**
    * The target application-server version behind `updateAvailable`, once the launcher has actually
    * observed one. Absent while the registry has not answered, so the popover only ever names a version
@@ -345,10 +347,13 @@ export function isDevFrizzBuild(status: FrizzSupervisorStatus | null): boolean {
 
 export async function getFrizzSupervisorStatus(fetcher: typeof fetch = fetch, timeoutMs = BOOT_STATUS_TIMEOUT_MS): Promise<FrizzSupervisorStatus | null> {
   try {
+    // No `no-store`: the launcher answers `no-cache` with a validator, so the browser asks every time and an
+    // unchanged status comes back as a bodiless 304 (server restart-supervisor.ts). A launcher from before
+    // still says `no-store`, which the browser obeys without being asked.
     // Bounded: a read left pending by a launcher that stopped answering is an answer of nothing, so the
     // restart hold and the card count the silence (BOOT_STATUS_TIMEOUT_MS).
     const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined
-    const response = await fetcher("/_frizz/control/status", { headers: { "cache-control": "no-store" }, ...(signal ? { signal } : {}) })
+    const response = await fetcher("/_frizz/control/status", signal ? { signal } : undefined)
     if (response.status === 401) {
       evictExpiredRemoteSession()
       return null

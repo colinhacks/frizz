@@ -1,7 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
-import { markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, store } from "../store.ts"
+import { holdThreads, markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, store } from "../store.ts"
+import { forgetDoneHistory, noteBoardKeyframe, setDoneSource } from "./doneHistory.ts"
 import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, openInPlace, primeRoute, queueDestination, routerSettled, startRouter, threadParam, withThreadParam } from "./router.ts"
 import { paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 
@@ -254,6 +255,51 @@ test("a routed slug this board does not have hands off to the full-screen page's
     assert.equal(store.drawers[0].slug, "present")
   } finally {
     globals.location = previous
+  }
+})
+
+// THE SAME LINK ON A BOARD THAT HOLDS ONLY ITS NEWEST DONE THREADS (lib/doneHistory.ts). The slug may be
+// an older Done thread the server still has, so it stays parked while the server is asked: an older
+// thread of this project then opens in place, and a slug the server has not either goes to the same
+// relocation as above. Settled at once, it opened a drawer that ended on its own "not found in this
+// project", never asking which project has the thread (Pullfrog on #224).
+test("on a windowed board a routed slug waits for the server: an older thread opens here, a miss relocates", async () => {
+  resetStore()
+  const globals = globalThis as typeof globalThis & { location?: Location }
+  const previous = globals.location
+  const replaced: string[] = []
+  globals.location = { pathname: "/", search: "", replace: (url: string) => replaced.push(url) } as unknown as Location
+  const older = { id: "older-done", kind: "session", state: "archived", runtime: "exited", needsYou: false, dependsOn: [] } as unknown as ThreadView
+  setDoneSource("", {
+    boardDone: async () => ({ threads: [] }),
+    boardThreads: async ({ slugs }) => ({ threads: slugs.includes(older.id) ? [older] : [] }),
+    hold: (threads) => void holdThreads(threads),
+    key: (slug) => slug,
+  })
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  try {
+    boardWith([{ id: "present" }])
+    noteBoardKeyframe("", { ...store.board!, olderDone: { before: { at: 1, id: "x" }, count: 5 } })
+
+    primeRoute("/", "?thread=lives-elsewhere")
+    resolveRoutedThread()
+    assert.equal(store.routeThreadSlug, "lives-elsewhere", "parked while the server is asked")
+    assert.equal(store.drawers.length, 0, "no drawer on a loader that might end in a dead end")
+    await settle()
+    assert.deepEqual(replaced, ["/thread/lives-elsewhere"], "the server has none: <MissingThread> + threadLocate relocate")
+    assert.equal(store.drawers.length, 0)
+
+    replaced.length = 0
+    primeRoute("/", "?thread=older-done")
+    resolveRoutedThread()
+    await settle()
+    assert.deepEqual(replaced, [], "an older thread of this project is not relocated")
+    assert.equal(store.drawers.length, 1)
+    assert.equal(store.drawers[0].slug, "older-done")
+    assert.equal(store.routeThreadSlug, null)
+  } finally {
+    globals.location = previous
+    forgetDoneHistory()
   }
 })
 

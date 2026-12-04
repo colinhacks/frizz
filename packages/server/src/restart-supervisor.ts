@@ -33,14 +33,15 @@ import {
 } from "./local-origin.ts"
 import {
   ATTACHMENT_BAD_PAYLOAD,
-  ATTACHMENT_INVALID_JSON,
   ATTACHMENT_MAX_BODY_BYTES,
   attachmentAnswer,
+  attachmentRequestBody,
   intakeAttachment,
   type AttachmentRoute,
 } from "./attachment-intake.ts"
 import { projectStateDir } from "./frizz-paths.ts"
-import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
+import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream, resolveLocalImage } from "./local-image.ts"
+import { etagMatches, RPC_CACHE_CONTROL, rpcEtag } from "./compression.ts"
 import { findProjectBySegment } from "./project-registry.ts"
 import { recoveryPage, refuseOrigin, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
 import type { BootView } from "./boot-view.ts"
@@ -679,7 +680,7 @@ export class RestartSupervisorProxy {
     await Promise.all(closed)
   }
 
-  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; launcherGlobalInstall?: boolean; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean } {
+  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; launcherGlobalInstall?: boolean; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean; attachBinary: true } {
     const delegated = this.options.status?.()
     const updateVersion = this.options.updateVersion?.()
     const rejectedUpdate = this.options.rejectedUpdate?.()
@@ -729,6 +730,9 @@ export class RestartSupervisorProxy {
       // and an older client is unaffected. Absent therefore means "not a development build".
       ...(this.options.dev ? { dev: true } : {}),
       ...(this.options.prepareProgress ? { prepareProgress: true } : {}),
+      // The uploads this launcher answers (handleAttach) take a file's own bytes as well as base64 JSON. The
+      // page reads it before sending one that way: a launcher from before says nothing, and is sent JSON.
+      attachBinary: true,
     }
   }
 
@@ -888,7 +892,7 @@ export class RestartSupervisorProxy {
       return
     }
     if (pathname === SUPERVISOR_STATUS_PATH && req.method === "GET") {
-      responseJson(res, 200, {
+      const body = JSON.stringify({
         protocol: SUPERVISOR_CONTROL_PROTOCOL,
         ...this.status(),
         // Sent ONLY when true, so a loopback tab's payload is byte-identical to what it was. The web
@@ -896,6 +900,20 @@ export class RestartSupervisorProxy {
         // whichever way it was reached. It is a fact about THIS request, never about the board.
         ...(this.carriesRemoteSession(req) ? { remoteSession: true, remoteHost: remoteHostLabel(), remoteAccess: this.remoteAccess(req) } : {}),
       })
+      // Every open page asks this every 8s at rest, and at rest the answer does not change. It was `no-store`
+      // on both ends, so each ask was a full answer: about 10 KB a minute through the relay on a phone (audit
+      // 2026-12-04). Now it carries a validator, as an /rpc read does (app.ts), and an unchanged answer is a
+      // bodiless 304. `no-cache` still asks every time, so a restart's answers are never served from cache:
+      // a changed state is a changed body, and a changed tag.
+      const etag = rpcEtag(Buffer.from(body))
+      const headers = { "cache-control": RPC_CACHE_CONTROL, etag }
+      if (etagMatches(req.headers["if-none-match"], etag)) {
+        res.writeHead(304, headers)
+        res.end()
+        return
+      }
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", ...headers })
+      res.end(body)
       return
     }
     if (pathname === SUPERVISOR_CHECK_UPDATE_PATH) {
@@ -999,13 +1017,9 @@ export class RestartSupervisorProxy {
     try {
       const raw = await readCappedBody(req, ATTACHMENT_MAX_BODY_BYTES)
       if (!raw) return responseJson(res, 400, { error: ATTACHMENT_BAD_PAYLOAD })
-      let body: unknown
-      try {
-        body = JSON.parse(raw.toString("utf8"))
-      } catch {
-        return responseJson(res, 400, { error: ATTACHMENT_INVALID_JSON })
-      }
-      const result = await intakeAttachment(stateDir, route, body)
+      const parsed = attachmentRequestBody(req.headers["content-type"], new URL(req.url ?? "/", "http://frizz.invalid").searchParams, raw)
+      if ("error" in parsed) return responseJson(res, 400, { error: parsed.error })
+      const result = await intakeAttachment(stateDir, route, parsed.body)
       // A file is written down once, when it lands: a piece is not a file yet.
       if (result.status === 200 && "path" in result && this.callerVia(req) !== "loopback") {
         this.auditSupervisorEvent(req, "attach", "ok", { path: result.path })
@@ -1044,6 +1058,11 @@ export class RestartSupervisorProxy {
     }
     if (this.callerVia(req) !== "loopback") {
       this.auditSupervisorEvent(req, "localImage", "ok", { path: result.file })
+    }
+    if (localImageNotModified(result, req.headers["if-none-match"])) {
+      res.writeHead(304, { ...sharedHeaders, etag: localImageEtag(result), "cache-control": localImageHeaders(result)["cache-control"] })
+      res.end()
+      return
     }
     res.writeHead(result.status, { ...sharedHeaders, ...localImageHeaders(result) })
     const stream = req.method === "HEAD" ? null : localImageStream(result)

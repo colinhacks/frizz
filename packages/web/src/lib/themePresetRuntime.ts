@@ -17,8 +17,7 @@ import type { CompiledThemePreset } from "./themePresets/define.ts"
 const load = (module: Promise<{ default: CompiledThemePreset }>) => module.then((m) => m.default)
 // One `import()` per preset, spelled out, so each is its own chunk.
 const LOADERS: Record<Exclude<ThemePresetId, "default">, () => Promise<CompiledThemePreset>> = {
-  slate: lazyModule(() => load(import("./themePresets/slate.ts"))),
-  sand: lazyModule(() => load(import("./themePresets/sand.ts"))),
+  sunset: lazyModule(() => load(import("./themePresets/sunset.ts"))),
   contrast: lazyModule(() => load(import("./themePresets/contrast.ts"))),
 }
 

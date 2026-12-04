@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { getThemePresetSnapshot, initThemePreset, setThemePreset, subscribeThemePreset, THEME_PRESET_CACHE_KEY, THEME_PRESET_STORAGE_KEY } from "./themePreset.ts"
 import { initTheme } from "./theme.ts"
-import slate from "./themePresets/slate.ts"
-import sand from "./themePresets/sand.ts"
+import sunset from "./themePresets/sunset.ts"
+import contrast from "./themePresets/contrast.ts"
 
 // A document with just enough DOM for the preset runtime: a head that holds <style> elements, the
 // theme-color meta, and the root the theme runtime writes to.
@@ -59,23 +59,23 @@ test("a preset is painted, cached, synced across tabs and cleared back to the de
     assert.deepEqual(getThemePresetSnapshot(), { selected: "default", applied: "default" })
     assert.equal(page.meta.content, "#0d0e10")
 
-    setThemePreset("slate")
-    assert.equal(getThemePresetSnapshot().selected, "slate", "the control answers the click at once")
+    setThemePreset("sunset")
+    assert.equal(getThemePresetSnapshot().selected, "sunset", "the control answers the click at once")
     await settle()
-    assert.deepEqual(getThemePresetSnapshot(), { selected: "slate", applied: "slate" })
+    assert.deepEqual(getThemePresetSnapshot(), { selected: "sunset", applied: "sunset" })
     assert.equal(page.styles.length, 1)
-    assert.equal(page.styles[0]!.textContent, slate.css)
-    assert.equal(page.meta.content, slate.canvas.dark, "theme-color follows the preset's canvas")
-    assert.equal(store.get(THEME_PRESET_STORAGE_KEY), "slate")
-    assert.deepEqual(JSON.parse(store.get(THEME_PRESET_CACHE_KEY)!), { id: "slate", css: slate.css, canvas: slate.canvas })
+    assert.equal(page.styles[0]!.textContent, sunset.css)
+    assert.equal(page.meta.content, sunset.canvas.dark, "theme-color follows the preset's canvas")
+    assert.equal(store.get(THEME_PRESET_STORAGE_KEY), "sunset")
+    assert.deepEqual(JSON.parse(store.get(THEME_PRESET_CACHE_KEY)!), { id: "sunset", css: sunset.css, canvas: sunset.canvas })
 
-    // Another tab chose sand: it wrote the storage, this tab only follows.
-    store.set(THEME_PRESET_STORAGE_KEY, "sand")
-    page.events.get("storage")!({ key: THEME_PRESET_STORAGE_KEY, newValue: "sand", storageArea: page.storage })
+    // Another tab chose high contrast: it wrote the storage, this tab only follows.
+    store.set(THEME_PRESET_STORAGE_KEY, "contrast")
+    page.events.get("storage")!({ key: THEME_PRESET_STORAGE_KEY, newValue: "contrast", storageArea: page.storage })
     await settle()
-    assert.deepEqual(getThemePresetSnapshot(), { selected: "sand", applied: "sand" })
+    assert.deepEqual(getThemePresetSnapshot(), { selected: "contrast", applied: "contrast" })
     assert.equal(page.styles.length, 1)
-    assert.equal(page.styles[0]!.textContent, sand.css)
+    assert.equal(page.styles[0]!.textContent, contrast.css)
 
     setThemePreset("default")
     await settle()

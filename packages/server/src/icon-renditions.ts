@@ -70,12 +70,18 @@ export function projectIconRendition(
   bytes: Uint8Array,
   hash: string,
   size: number,
-  options: { home?: string } = {},
+  options: { home?: string; keep?: boolean } = {},
 ): Buffer | undefined {
   if (!Number.isInteger(size) || size < 1 || size > MAX_RENDITION_PX) return undefined
   // Read from the header alone, so an SVG or an already-small PNG is answered without a decode.
   const dimensions = rasterDimensions(bytes)
   if (!dimensions || Math.max(dimensions.width, dimensions.height) <= size) return undefined
+  // `keep: false` is an image that is not the project's icon, a tile in the icon picker: shrunk in memory and
+  // never written, because the project's folder keeps one icon's copies and deletes every other hash's.
+  if (options.keep === false) {
+    const master = masterFor(hash, bytes)
+    return master ? encodePng(resizeToFit(master, size)) : undefined
+  }
   const dir = iconRenditionDir(id, options.home)
   const file = join(dir, renditionName(hash, size))
   try {

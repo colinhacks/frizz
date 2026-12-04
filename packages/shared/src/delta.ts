@@ -182,6 +182,17 @@ export class BoardDiffer {
   }
 }
 
+// THE CATCH-UP A RESUME SENDS, as the event a client applies (server board.ts deltasSince, for a socket's
+// resume and the `boardDeltas` poll alike): one delta standing for every one published after `from`, or []
+// when `from` is current. null when no catch-up can be made (BoardDiffer.since), and the client reads the
+// board whole.
+export function catchUpDeltas(differ: BoardDiffer, from: number, bootId: string): BoardDelta[] | null {
+  const d = differ.since(from)
+  if (!d) return null
+  if (d.upserts.length === 0 && d.removed.length === 0 && !d.meta) return []
+  return [{ type: "board-delta", seq: d.seq, from, bootId, upserts: d.upserts, removed: d.removed, ...(d.meta ? { meta: d.meta } : {}) }]
+}
+
 // Apply a delta to a board IN PLACE — the client side. Mutates `board.threads` (upsert / splice) and
 // the board-level fields directly, which works identically on a plain BoardSnapshot (tests) and on a
 // valtio proxy (the store): the in-place ops trigger valtio's fine-grained reactivity, which is the
