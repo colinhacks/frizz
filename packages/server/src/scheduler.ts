@@ -6096,19 +6096,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         )
         continue
       }
-      // A restart resume forks a `claude`, and the server's allowance (createRestartPacer) is taken here, at
-      // the handoff, so no two reach their workers together whichever project queued them and however late
-      // its tick ran. One the allowance refuses goes back unsent and uncounted, for a later tick.
-      if (isCutOffFenceId(item.fenceId) && deps.restartPacer && !deps.restartPacer.take(claimedAt)) {
-        const releasedAt = now()
-        outbox.release(item.id, deliveryOwner, releasedAt, releasedAt + 1_000, RESTART_ALLOWANCE_TAKEN)
-        continue
-      }
-
       // The frame: the carrier plus everything else waiting for this thread that may go out now, in
       // creation order. One `resume`, one turn; see adoptCompanions.
       const companions = adoptCompanions(item, claimedAt)
       const frame = [...companions, item].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      // A restart resume forks a `claude`, and the server's allowance (createRestartPacer) is taken here, at
+      // the handoff, so no two reach their workers together whichever project queued them and however late
+      // its tick ran. It is taken for the whole FRAME: a restart riding with a timer forks the same
+      // `claude`, and splitting them would send the timer without the note that the machine went down. A
+      // frame the allowance refuses goes back unsent and uncounted, every wake in it, for a later tick.
+      if (deps.restartPacer && frame.some((d) => isCutOffFenceId(d.fenceId)) && !deps.restartPacer.take(claimedAt)) {
+        const releasedAt = now()
+        for (const d of frame) outbox.release(d.id, deliveryOwner, releasedAt, releasedAt + 1_000, RESTART_ALLOWANCE_TAKEN)
+        continue
+      }
       const message = companions.length === 0
         ? restampedWakeMessage(item.message, deps.tailer.get(item.slug)?.lastAssistantAt)
         : mergedWakeMessage(frame, now(), deps.tailer.get(item.slug)?.lastAssistantAt)
