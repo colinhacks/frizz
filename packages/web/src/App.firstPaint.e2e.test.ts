@@ -119,7 +119,7 @@ test("a reload paints the font, the project rail and the pane's columns in their
 // WHILE THE BOARD LOADS, THE SIDEBAR'S PLACEHOLDER STANDS WHERE THE SIDEBAR WILL (BoardSkeleton.tsx). A reload of
 // a project whose sidebar drew last time is laid out as the pane lays it out, with the placeholder as tall
 // as the rail was, so the prompt box's frame is drawn on the pixels the real one lands on. The Frizz mark
-// stood centred on the page here until 2026-12-04. The board is withheld (its HTTP read never answered and
+// stood centered on the page here until 2026-12-04. The board is withheld (its HTTP read never answered and
 // no socket opened), so the placeholder stays up long enough to measure against the box the first load drew.
 test("while the board loads, the sidebar's placeholder draws the prompt box where it lands", {
   skip: !baseUrl,

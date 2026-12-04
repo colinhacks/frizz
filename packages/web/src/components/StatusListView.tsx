@@ -6,6 +6,7 @@ import { useBoard, useBoardThreads, asThreads } from "../hooks.ts"
 import { sortThreads, displayTitle, orderDone } from "../groups.ts"
 import { loadMoreDone, useDoneList, useDoneTotal } from "../lib/doneHistory.ts"
 import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
+import { Bone, PROJECT_LOADER_LABEL, useSkeletonReveal } from "./Skeleton.tsx"
 
 const STATUS_LABEL: Record<string, string> = {
   planning: "Being designed",
@@ -35,6 +36,10 @@ const STATUS_LABEL: Record<string, string> = {
 export function frontmatterStatusRows(threads: readonly ThreadView[], status: string): ThreadView[] {
   return sortThreads(asThreads(threads)).filter((t) => t.status === (status as FrizzStatus) && !(t.kind === "session" && t.state === "archived"))
 }
+
+/** The list's header bar and each row's box, shared with its placeholder (StatusListSkeleton). */
+const HEADER_CLASS = "shrink-0 flex items-center gap-2 px-4 h-10 border-b border-border"
+const ROW_CLASS = "w-full text-left px-4 py-2"
 
 export function StatusListView({ status }: { status: string }) {
   const board = useBoard()
@@ -81,7 +86,7 @@ export function StatusListView({ status }: { status: string }) {
 
   return (
     <>
-      <header className="shrink-0 flex items-center gap-2 px-4 h-10 border-b border-border">
+      <header className={HEADER_CLASS}>
         <span className="font-medium">{STATUS_LABEL[status] ?? status}</span>
         <span className="text-[11px] text-muted tabular-nums">{count}</span>
       </header>
@@ -92,7 +97,7 @@ export function StatusListView({ status }: { status: string }) {
           <button
             key={t.id}
             data-status-list-row={t.id}
-            className="w-full text-left px-4 py-2 hover:bg-panel-2/60"
+            className={`${ROW_CLASS} hover:bg-panel-2/60`}
             onClick={() => pushDrawer("thread", t.id)}
           >
             <div className="leading-snug">{displayTitle(t)}</div>
@@ -115,6 +120,34 @@ export function StatusListView({ status }: { status: string }) {
             )}
           </div>
         ) : null}
+      </div>
+    </>
+  )
+}
+
+/** The placeholder rows' title widths. */
+const SKELETON_TITLES = ["58%", "44%", "63%", "51%", "47%", "60%", "39%", "55%"]
+
+/**
+ * A status list before the board (App.tsx), for a link straight to one: the header with the list's name,
+ * which the address already gives, and the rows' titles as placeholders on the rows' own padding and line,
+ * fading out down the panel. The count waits for the board.
+ */
+export function StatusListSkeleton({ status }: { status: string }) {
+  const reveal = useSkeletonReveal(PROJECT_LOADER_LABEL)
+  return (
+    <>
+      <header className={HEADER_CLASS}>
+        <span className="font-medium">{STATUS_LABEL[status] ?? status}</span>
+        <span className="skeleton-reveal flex h-[1lh] items-center text-[11px]" style={reveal}><Bone className="h-2 w-3.5 rounded-full" /></span>
+      </header>
+      {/* overflow-y-auto for the list's reserved scrollbar gutter (styles.css), so the rows are as wide as its. */}
+      <div role="status" aria-label={PROJECT_LOADER_LABEL} data-status-list-skeleton className="skeleton-reveal overflow-y-auto py-1.5 [mask-image:linear-gradient(to_bottom,black_55%,transparent)]" style={reveal}>
+        {SKELETON_TITLES.map((width, i) => (
+          <div key={i} className={ROW_CLASS}>
+            <div className="flex h-[1lh] items-center leading-snug"><Bone className="h-2.5 rounded-full" style={{ width }} /></div>
+          </div>
+        ))}
       </div>
     </>
   )

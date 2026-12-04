@@ -157,7 +157,7 @@ export function Sidebar() {
   // THE PANE: the marked row is the thread on screen.
   const { railRef, activeId } = usePaneMarker()
   // The rail's height, for the placeholder the next load draws before the board (BoardSkeleton.tsx
-  // SidebarSkeleton), so the column it centres is as tall as this one. Stored only when it changed.
+  // SidebarSkeleton), so the column it centers is as tall as this one. Stored only when it changed.
   useEffect(() => {
     if (railRef.current) writeRailHeight(projectSlug(), railRef.current.scrollHeight)
   })

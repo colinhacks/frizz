@@ -67,7 +67,7 @@ export function writeSidebarMirror(slug: string | undefined, seen: boolean): voi
 /**
  * The rail's height under the prompt box the last time this project's sidebar drew, so the placeholder a
  * reload draws before the board (BoardSkeleton.tsx SidebarSkeleton) is as tall as the sidebar that replaces
- * it. The pane centres the sidebar in the window (ThreadPane.tsx CENTRED_SIDEBAR), so a placeholder of any
+ * it. The pane centers the sidebar in the window (ThreadPane.tsx CENTRED_SIDEBAR), so a placeholder of any
  * other height would put the prompt box somewhere else and move it by half the difference when the board
  * lands. Keyed like the mirror above; null for a project this browser has not drawn a sidebar for.
  */

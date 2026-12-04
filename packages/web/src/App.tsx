@@ -27,7 +27,7 @@ import { GithubPickerModal } from "./components/GithubPickerModal.tsx"
 import { useGithubStatus } from "./components/GithubTrigger.tsx"
 import { SettingsDrawer } from "./components/SettingsDrawer.tsx"
 import { CommandPalette } from "./components/CommandPalette.tsx"
-import { StatusListView } from "./components/StatusListView.tsx"
+import { StatusListSkeleton, StatusListView } from "./components/StatusListView.tsx"
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx"
 import { PageFrame } from "./components/PageFrame.tsx"
 import { FirstTaskSkeleton, SidebarSkeleton } from "./components/BoardSkeleton.tsx"
@@ -269,7 +269,7 @@ export function App() {
   }, [projectLabel, appWindow])
 
   // Before the first board, a board that had a sidebar last time is laid out as the pane will lay it out,
-  // with the sidebar's placeholder where the sidebar will stand (BoardSkeleton.tsx): the pane centres the
+  // with the sidebar's placeholder where the sidebar will stand (BoardSkeleton.tsx): the pane centers the
   // column, and the board's own layout put it 10px further left and at the top until 2026-12-04.
   const showPane = (board && snap.view === "todos" && hasBeenVisible) || threadLanding || (board === null && snap.view === "todos" && reserveSidebar)
   // The sidebar's placeholder, as tall as this board's rail was last time (the Console's included).
@@ -370,8 +370,10 @@ export function App() {
         >
           {/* Only board !== null renders real views: before it, a placeholder — NEVER a view's empty state,
               which would flash "Nothing pending" on every hard reload. A project with no sidebar last time
-              (a brand-new one, or one this browser has not opened) draws the first-task screen's. */}
+              (a brand-new one, or one this browser has not opened) draws the first-task screen's; a link to
+              a status list draws the list's. */}
           {!board && snap.view === "todos" && <FirstTaskSkeleton />}
+          {!board && snap.view.startsWith("status:") && <StatusListSkeleton status={snap.view.slice(7)} />}
           {board && (
             <ErrorBoundary label="the workpane" resetKeys={[snap.view]}>
               {snap.view.startsWith("status:") && <StatusListView status={snap.view.slice(7)} />}

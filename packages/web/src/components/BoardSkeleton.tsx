@@ -8,7 +8,7 @@ import { SIDEBAR_COLUMN_CLASS } from "./Sidebar.tsx"
 // (ThreadSkeleton.tsx). Until the first snapshot the desktop drew the Frizz mark at 96px in the middle of the
 // page and the phone at 64px between its bars: a picture standing where no part of the board would be. Each
 // now draws the board's parts as placeholders where they will land: the desktop's sidebar (its status row,
-// the prompt box and the rail's rows), a brand-new project's centred prompt box, the phone's list of rows.
+// the prompt box and the rail's rows), a brand-new project's centered prompt box, the phone's list of rows.
 // The parts are sized from the real ones, measured on a stack (2026-12-04, sans, 1280×800 and 390×844).
 
 /** Kept in step with Sidebar.tsx: the rail's 20px top padding, the order chip and its 12px, a band's 24px
@@ -27,15 +27,21 @@ const RAIL_TITLES = ["64%", "52%", "58%", "45%", "61%", "49%", "56%", "42%"]
  * The desktop sidebar before the board: the StatusRow, the prompt box's frame and the rail's rows, in the
  * column the sidebar draws in (the pane's, or the page's beside a status list). `railHeight` is the rail's
  * height the last time this project's sidebar drew (lib/sidebarPresence.ts readRailHeight): the pane
- * centres the column, so a placeholder as tall as the sidebar puts the prompt box where it will stand.
+ * centers the column, so a placeholder as tall as the sidebar puts the prompt box where it will stand.
  */
 export function SidebarSkeleton({ railHeight }: { railHeight: number | null }) {
   const inPane = useInPaneSidebar()
   const reveal = useSkeletonReveal(PROJECT_LOADER_LABEL)
   const rail = railHeight ?? RAIL_DEFAULT_PX
-  const rows = Math.max(1, Math.floor((rail - RAIL_TOP_PX - RAIL_CHIP_PX - RAIL_LABEL_PX) / RAIL_ROW_PX))
+  // The rail's whole height sizes the column, but only a window's worth of rows can show in it: an open Done
+  // archive leaves a rail tens of thousands of pixels tall (Sidebar.tsx's virtualized band), and drawing a
+  // bone for every row of it mounted thousands of them.
+  const rows = Math.max(1, Math.min(
+    Math.floor((rail - RAIL_TOP_PX - RAIL_CHIP_PX - RAIL_LABEL_PX) / RAIL_ROW_PX),
+    Math.ceil(window.innerHeight / RAIL_ROW_PX),
+  ))
   return (
-    // Sidebar.tsx's own aside and column, so the pane's centring and the page's sticky column place it alike.
+    // Sidebar.tsx's own aside and column, so the pane's centering and the page's sticky column place it alike.
     <aside role="status" aria-label={PROJECT_LOADER_LABEL} data-sidebar-skeleton className={inPane ? "flex h-full w-full flex-col py-3" : SIDEBAR_COLUMN_CLASS}>
       <div className={inPane ? "flex min-h-0 min-w-0 w-full flex-col" : "flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-columns:max-h-none"}>
         <div className="mb-5 shrink-0 px-0.5">
@@ -70,7 +76,7 @@ export function SidebarSkeleton({ railHeight }: { railHeight: number | null }) {
 }
 
 /**
- * A brand-new project's screen before the board: FirstTaskView's centred heading, status row and prompt
+ * A brand-new project's screen before the board: FirstTaskView's centered heading, status row and prompt
  * box. Drawn where the board has never shown this browser a sidebar, which is also a project's first
  * visit: a project that turns out to have threads moves to the sidebar's layout when the board lands.
  */
@@ -100,15 +106,15 @@ function StatusRowSkeleton({ reveal }: { reveal: CSSProperties }) {
 }
 
 /** DispatchForm's box, drawn as Composer draws its frame: the placeholder's line where its text stands, the
- *  profile chip's outline at the footer's left and the send button's square at its right, 8px in. */
+ *  profile chip's outline at the footer's left and the send button's square at its right, 8px in. The frame
+ *  fades in with its bones: a first visit's centered box is not where a project with threads puts it, so a
+ *  board that lands inside the delay must find nothing drawn there. */
 function PromptBoxSkeleton({ reveal }: { reveal: CSSProperties }) {
   return (
-    <div data-prompt-box-skeleton className={`relative h-[129px] ${PROMPT_BOX_CORNER} border border-border bg-bg`}>
-      <div className="skeleton-reveal" style={reveal}>
-        <Bone className="absolute left-3.5 top-[15px] h-2.5 w-32 rounded-full" />
-        <div className="absolute bottom-2 left-2 flex h-[22px] w-32 items-center rounded-[6px] border border-border/50 px-2"><Bone className="h-2 w-[88px] rounded-full" /></div>
-        <Bone className="absolute bottom-2 right-2 size-6 rounded-md" />
-      </div>
+    <div data-prompt-box-skeleton className={`skeleton-reveal relative h-[129px] ${PROMPT_BOX_CORNER} border border-border bg-bg`} style={reveal}>
+      <Bone className="absolute left-3.5 top-[15px] h-2.5 w-32 rounded-full" />
+      <div className="absolute bottom-2 left-2 flex h-[22px] w-32 items-center rounded-[6px] border border-border/50 px-2"><Bone className="h-2 w-[88px] rounded-full" /></div>
+      <Bone className="absolute bottom-2 right-2 size-6 rounded-md" />
     </div>
   )
 }
