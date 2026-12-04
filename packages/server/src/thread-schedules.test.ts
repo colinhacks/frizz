@@ -16,7 +16,7 @@ import { createRouter } from "./router.ts"
 import Database from "./sqlite.ts"
 import { createStorage, type Storage } from "./storage.ts"
 import type { Tailer } from "./tailer.ts"
-import { createScheduleRunner, scheduledThreadFooter } from "./thread-schedules.ts"
+import { createScheduleRunner, SCHEDULE_SKIPPED_WORKING, scheduledThreadFooter } from "./thread-schedules.ts"
 
 const HOUR = 3_600_000
 const quiet = { info: () => {}, warn: () => {} }
@@ -141,36 +141,33 @@ test("a paused schedule never runs, and runNow opens a thread without moving the
   } finally { t.close() }
 })
 
-test("the runner wakes on its own when the nearest run comes due", async () => {
+test("a run that comes due while the last run's thread is still working is skipped, and the next one runs", async () => {
   const t = tempStorage()
   try {
-    const id = seed(t.storage, { nextRunAtMs: Date.now() + 150 })
-    let resolve!: (slug: string) => void
-    const opened = new Promise<string>((r) => (resolve = r))
+    let now = Date.parse("2026-12-05T12:00:30Z")
+    const id = seed(t.storage, { cron: "0 * * * *", nextRunAtMs: Date.parse("2026-12-05T12:00:00Z") })
+    t.storage.recordScheduleOutcome(id, { threadSlug: "slow-run" })
+    const working = new Set(["slow-run"])
+    const opened: string[] = []
     const runner = createScheduleRunner({
-      storage: t.storage, log: quiet, startDelayMs: 0, sweepMs: 60_000,
-      dispatch: async () => { resolve("woke"); return { slug: "woke" } },
+      storage: t.storage, now: () => now, log: quiet,
+      stillWorking: (slug) => working.has(slug),
+      dispatch: async () => { opened.push("new"); return { slug: `run-${opened.length}` } },
     })
-    runner.start()
-    const result = await Promise.race([opened, new Promise((r) => setTimeout(() => r("timed out"), 3_000))])
-    assert.equal(result, "woke")
-    runner.stop()
-    await new Promise((r) => setTimeout(r, 10))
-    assert.equal(t.storage.getSchedule(id)!.last_thread_slug, "woke")
-  } finally { t.close() }
-})
-
-test("a runner that was never started (FRIZZ_WAKERS_OFF) answers a kick with nothing; runNow still runs", async () => {
-  const t = tempStorage()
-  try {
-    const id = seed(t.storage, { nextRunAtMs: Date.now() - 1_000 })
-    let opened = 0
-    const runner = createScheduleRunner({ storage: t.storage, log: quiet, dispatch: async () => ({ slug: `t-${++opened}` }) })
-    runner.kick()
-    await new Promise((r) => setTimeout(r, 50))
-    assert.equal(opened, 0)
-    await runner.runNow(id)
-    assert.equal(opened, 1)
+    await runner.tick()
+    let row = t.storage.getSchedule(id)!
+    assert.deepEqual(opened, [], "no second thread while the first is working")
+    assert.equal(row.last_error, SCHEDULE_SKIPPED_WORKING)
+    assert.equal(row.next_run_at, Date.parse("2026-12-05T13:00:00Z"), "the skipped run is spent")
+    // Run now is the human's own act: never skipped.
+    assert.deepEqual(await runner.runNow(id), { slug: "run-1" })
+    working.clear()
+    now = Date.parse("2026-12-05T13:00:05Z")
+    await runner.tick()
+    row = t.storage.getSchedule(id)!
+    assert.deepEqual(opened, ["new", "new"])
+    assert.equal(row.last_thread_slug, "run-2")
+    assert.equal(row.last_error, null)
     runner.stop()
   } finally { t.close() }
 })

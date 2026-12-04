@@ -1,4 +1,4 @@
-import { describeCron, nextCronRun, parseCron, runAt, type ScheduleView } from "@frizz/shared"
+import { describeCron, nextCronRun, parseCron, type ScheduleView } from "@frizz/shared"
 import type { Storage, ThreadScheduleRow } from "./storage.ts"
 
 // SCHEDULED THREADS (2026-12-05): the runner. A schedule is a prompt and a cron cadence (storage.ts
@@ -10,10 +10,12 @@ import type { Storage, ThreadScheduleRow } from "./storage.ts"
 // context.ts because a run IS a dispatch: the router owns the audit trail a dispatch writes and the
 // project's new-thread profile an unprofiled schedule runs on, and a second copy of either would drift.
 //
-// WHEN IT LOOKS. It sleeps until the nearest `next_run_at` through `runAt` (run-at.ts: a bare timer can
-// wake before the clock reads its instant), re-arms after every pass, and is kicked whenever a schedule
-// is written. A slow sweep backs that up, because a timer is measured on a clock that stops while the
-// machine sleeps: a laptop that wakes past a run hears about it within a minute, not a sleep's length late.
+// ITS CLOCK IS THE WAKE SCHEDULER'S (scheduler.ts, `scheduledThreads`). The runner keeps no timer of its
+// own: each tick of the project's wake scheduler asks it for a pass, so the one switch that holds the
+// server's timed work (FRIZZ_WAKERS_OFF, which leaves the scheduler unstarted) holds this too, and a
+// laptop waking from sleep is caught up by the same 10s tick that catches up its timers and Goals. A run
+// fires within a tick of its minute. (It shipped with its own timer, sweep and start delay; one clock is
+// one thing to gate and to reason about across sleep and restart.)
 //
 // AT MOST ONCE. A due run is CLAIMED first: one compare-and-set moves `next_run_at` to the next run after
 // NOW and stamps `last_run_at` (storage claimScheduleRun), and only the caller whose claim landed
@@ -25,35 +27,29 @@ import type { Storage, ThreadScheduleRow } from "./storage.ts"
 // the next run after now: the claim always moves to the next run after now, never to the next one after
 // the run it missed. Nobody wants five triage threads at once because the laptop was shut over a weekend.
 //
+// ONE RUN AT A TIME. A run that comes due while the thread the last run opened is still working (in the
+// board's Active band) is skipped, and says so: a slow run on a short cadence would otherwise stack a new
+// thread every 15m on top of one still doing the same job. A thread that has rested, even one waiting on
+// the human, does not hold the next run back. Run now is the human's own act and is never skipped.
+//
 // A FAILED DISPATCH (signed out, a runtime missing) is recorded as `last_error` and logged, and the
 // schedule stays enabled: the next run tries again, and the human sees why this one did not happen.
 
-/** How often the runner looks even when no timer is due — see WHEN IT LOOKS. */
-export const SCHEDULE_SWEEP_MS = 60_000
-
-/** How long after the project opens the first pass (the catch-up) waits. A project is opened while the
- *  server boots, and a run dispatched in the same breath as the runtimes coming up is a run that can fail
- *  for no reason a minute later would have. */
-export const SCHEDULE_START_DELAY_MS = 5_000
-
 export interface ScheduleRunnerDeps {
-  storage: Pick<Storage, "getSchedule" | "dueSchedules" | "nextScheduleRunAt" | "claimScheduleRun" | "recordScheduleOutcome">
+  storage: Pick<Storage, "getSchedule" | "dueSchedules" | "claimScheduleRun" | "recordScheduleOutcome">
   /** Open the thread for one run, or throw why it could not. */
   dispatch: (schedule: ThreadScheduleRow) => Promise<{ slug: string }>
+  /** Whether this thread, the one a schedule's last run opened, is still working (ONE RUN AT A TIME). */
+  stillWorking?: (slug: string) => boolean | Promise<boolean>
   /** After a run's outcome is recorded, so the page can show it. */
   onRun?: (schedule: ThreadScheduleRow, outcome: { threadSlug: string } | { error: string }) => void
   log?: { info(message: string): void; warn(message: string): void }
   now?: () => number
-  sweepMs?: number
-  startDelayMs?: number
 }
 
 export interface ScheduleRunner {
-  /** Begin: one pass shortly (the catch-up), then the timer and the sweep. */
-  start(): void
-  /** Look again soon: a schedule was written, or a timer fired. Nothing until `start`. */
-  kick(): void
-  /** One pass, resolved when every due run it claimed has been dispatched and recorded. */
+  /** One pass, resolved when every due run it claimed has been dispatched and recorded. The wake
+   *  scheduler's tick calls it; nothing else runs a schedule by the clock. */
   tick(): Promise<void>
   /** Open a thread from this schedule now, leaving its next run where it is. Records the outcome as a run
    *  would, and throws what the dispatch threw. */
@@ -63,13 +59,13 @@ export interface ScheduleRunner {
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)).trim() || "the dispatch failed with no message"
 
+/** What a skipped run records as its outcome (ONE RUN AT A TIME). */
+export const SCHEDULE_SKIPPED_WORKING = "Skipped: the last run's thread was still working."
+
 export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
   const now = deps.now ?? Date.now
   let stopped = false
-  let cancelTimer: (() => void) | undefined
-  let sweep: ReturnType<typeof setInterval> | undefined
-  let first: ReturnType<typeof setTimeout> | undefined
-  // One pass at a time. A kick while one is running asks for another after it, so a schedule written
+  // One pass at a time. A tick while one is running asks for another after it, so a schedule written
   // mid-pass is never missed, and two passes never interleave their reads and claims.
   let running: Promise<void> | undefined
   let again = false
@@ -104,19 +100,18 @@ export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
         deps.storage.recordScheduleOutcome(row.id, { error: `The schedule's cadence no longer reads: ${parsed.error}` })
         continue
       }
+      // The run is claimed, so a skip spends it: the next one is already armed.
+      if (row.last_thread_slug && deps.stillWorking && await Promise.resolve(deps.stillWorking(row.last_thread_slug)).catch(() => false)) {
+        deps.storage.recordScheduleOutcome(row.id, { error: SCHEDULE_SKIPPED_WORKING })
+        deps.log?.info(`schedule ${row.id} ("${row.title}") skipped a run: ${row.last_thread_slug} is still working`)
+        continue
+      }
       await dispatchRun(row).catch(() => {})
     }
   }
 
-  function arm(): void {
-    cancelTimer?.()
-    cancelTimer = undefined
-    if (stopped) return
-    const at = deps.storage.nextScheduleRunAt()
-    if (at !== undefined) cancelTimer = runAt(at, kick, now)
-  }
-
   function tick(): Promise<void> {
+    if (stopped) return Promise.resolve()
     if (running) {
       again = true
       return running
@@ -131,29 +126,12 @@ export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
         deps.log?.warn(`schedule pass failed: ${errorText(err)}`)
       } finally {
         running = undefined
-        arm()
       }
     })()
     return running
   }
 
-  // Only a STARTED runner looks on its own. One that was never started (FRIZZ_WAKERS_OFF) answers a
-  // write's kick with nothing, so a schedule written there never runs by the clock; `runNow` still does.
-  let started = false
-  function kick(): void {
-    if (started && !stopped) void tick()
-  }
-
   return {
-    start() {
-      if (stopped || started) return
-      started = true
-      sweep = setInterval(kick, deps.sweepMs ?? SCHEDULE_SWEEP_MS)
-      sweep.unref?.()
-      first = setTimeout(kick, deps.startDelayMs ?? SCHEDULE_START_DELAY_MS)
-      first.unref?.()
-    },
-    kick,
     tick,
     async runNow(id) {
       const row = deps.storage.getSchedule(id)
@@ -162,12 +140,6 @@ export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
     },
     stop() {
       stopped = true
-      cancelTimer?.()
-      cancelTimer = undefined
-      if (sweep) clearInterval(sweep)
-      if (first) clearTimeout(first)
-      sweep = undefined
-      first = undefined
     },
   }
 }

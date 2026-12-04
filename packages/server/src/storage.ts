@@ -950,8 +950,6 @@ export interface Storage {
   deleteSchedule(id: string): boolean
   /** The enabled schedules whose `next_run_at` has come, earliest first: the runner's one read per tick. */
   dueSchedules(nowMs: number): ThreadScheduleRow[]
-  /** The earliest `next_run_at` of any enabled schedule, for the runner's timer. */
-  nextScheduleRunAt(): number | undefined
   /**
    * THE CLAIM. Move an enabled schedule's `next_run_at` from `expectedNextRunAt` to `newNextRunAt` and
    * stamp `last_run_at`, in one compare-and-set. True for exactly one caller per run: a second runner, or
@@ -2351,9 +2349,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const dueSchedulesStmt = scope.prepare<[number], ThreadScheduleRow>(
     "SELECT * FROM thread_schedule WHERE project_id = @project_id AND enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at, id",
   )
-  const nextScheduleRunStmt = scope.prepare<[], { at: number | null }>(
-    "SELECT MIN(next_run_at) AS at FROM thread_schedule WHERE project_id = @project_id AND enabled = 1 AND next_run_at IS NOT NULL",
-  )
   const claimScheduleStmt = scope.prepare(`
     UPDATE thread_schedule SET next_run_at = @newNextRunAt, last_run_at = @nowMs
     WHERE project_id = @project_id AND id = @id AND enabled = 1 AND next_run_at = @expectedNextRunAt
@@ -3554,7 +3549,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
     updateSchedule: (id, write, updatedAtMs) => updateScheduleStmt.run({ ...scheduleWrite(write), id, updatedAtMs }).changes > 0,
     deleteSchedule: (id) => deleteScheduleStmt.run(id).changes > 0,
     dueSchedules: (nowMs) => dueSchedulesStmt.all(nowMs),
-    nextScheduleRunAt: () => nextScheduleRunStmt.get()?.at ?? undefined,
     claimScheduleRun: (id, expectedNextRunAt, newNextRunAt, nowMs) =>
       claimScheduleStmt.run({ id, expectedNextRunAt, newNextRunAt, nowMs }).changes > 0,
     recordScheduleOutcome: (id, outcome, ranAtMs) => {

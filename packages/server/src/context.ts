@@ -281,6 +281,12 @@ export interface AppContext {
    */
   threadSpawner?: ThreadSpawner
   /**
+   * One pass of this project's scheduled threads (thread-schedules.ts): the wake scheduler calls it on
+   * every tick, so a schedule runs on the scheduler's clock and is held by whatever holds it
+   * (FRIZZ_WAKERS_OFF). Bound by createRouter, which owns the runner because a run is a dispatch.
+   */
+  scheduledThreads?: () => Promise<void>
+  /**
    * Open a registered project this process has not opened yet, the way a request addressed to it would
    * (index.ts `routeToTenant`); resolves whether it is open now. For `frizzctl spawn-thread --project`,
    * whose whole point is to start work on that board: a project the post-boot prime (tenant-prime.ts)
@@ -1299,6 +1305,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // and the steer path that carries them to its parent.
     boardThreads: async () => (await board.snapshot()).threads,
     lastAssistantText: (slug) => readLastAssistantText(project, storage, slug, backendFor),
+    // SCHEDULED THREADS: each tick hands the project's schedules a pass, through the runner the router
+    // binds (thread-schedules.ts), absent until the router is built.
+    scheduledThreads: () => builtContext.current?.scheduledThreads?.(),
     deliverToThread: async (sent) => {
       const inbox = builtContext.current?.threadInbox
       if (!inbox) throw new Error("the router has not bound this project's thread inbox yet")

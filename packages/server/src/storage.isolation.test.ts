@@ -122,7 +122,6 @@ test("two projects in one database never see each other's rows", () => {
   assert.deepEqual(a.listSchedules().map((r) => r.id), ["project-a-sch"])
   assert.equal(a.getSchedule("project-b-sch"), undefined)
   assert.deepEqual(a.dueSchedules(10).map((r) => r.id), ["project-a-sch"])
-  assert.equal(a.nextScheduleRunAt(), 5)
   assert.equal(a.getAdoptionClaim("gamma-thread")!.session_id, "adopt-project-a")
   assert.equal(a.allAdoptionClaims().length, 1)
   assert.deepEqual([...a.retiredOps("alpha-thread", "sess-alpha-thread")], ["op-1"])

@@ -1383,13 +1383,19 @@ export function createRouter(ctx: AppContext) {
     ? createScheduleRunner({
       storage: ctx.storage,
       dispatch: dispatchScheduled,
+      // ONE RUN AT A TIME (thread-schedules.ts): the last run's thread is still in the board's Active band.
+      stillWorking: async (slug) => {
+        const thread = (await ctx.board.snapshot()).threads.find((t) => t.id === slug)
+        return thread !== undefined && activeBandThread(thread)
+      },
       log: { info: (m) => frizzLog.info("schedule", m), warn: (m) => frizzLog.warn("schedule", m) },
     })
     : undefined
-  // Its CLOCK is a waker, and FRIZZ_WAKERS_OFF holds it as it holds the wake scheduler (context.ts): a
-  // disposable stack, above all one on the real HOME, must not start threads on a project's schedules.
-  // A run asked for by hand (`scheduleRunNow`) still runs.
-  if (process.env.FRIZZ_WAKERS_OFF !== "1") scheduleRunner?.start()
+  // Its CLOCK is the wake scheduler's: each of that scheduler's ticks asks for a pass (context.ts
+  // `scheduledThreads`), so FRIZZ_WAKERS_OFF, which leaves the scheduler unstarted, holds it as it holds
+  // every other timed wake. A disposable stack, above all one on the real HOME, never starts threads on a
+  // project's schedules. A run asked for by hand (`scheduleRunNow`) still runs.
+  if (scheduleRunner) ctx.scheduledThreads = () => scheduleRunner.tick()
   ctx.endWithContext?.(() => scheduleRunner?.stop())
 
   /** The cadence a schedule may have, or the refusal saying why not, in the parser's own sentence. */
@@ -3715,8 +3721,9 @@ export function createRouter(ctx: AppContext) {
 
     // ---- SCHEDULED THREADS (2026-12-05) ---------------------------------------------------------
     // The Schedules dialog and `frizzctl schedule`. Every write is audited, because a schedule starts
-    // workers later with nobody watching, and every write kicks the runner so a new or moved run is
-    // armed at once. A cadence is refused in the parser's own sentence, and so is one under 15 minutes.
+    // workers later with nobody watching. The wake scheduler's next tick (10s) finds a new or moved run,
+    // so a write arms nothing itself. A cadence is refused in the parser's own sentence, and so is one
+    // under 15 minutes.
     schedulesList: query({
       output: SchedulesListResult,
       handler: async () => ({ schedules: ctx.storage.listSchedules().map(scheduleView) }),
@@ -3749,7 +3756,6 @@ export function createRouter(ctx: AppContext) {
             nextRunAtMs: enabled ? nextScheduledRun(cron, nowMs) : null,
             createdBy: input.from ?? null, createdAtMs: nowMs,
           })
-          scheduleRunner?.kick()
           return scheduleView(ctx.storage.getSchedule(id)!)
         },
         (view) => ({ detail: { schedule: view.id } }),
@@ -3787,7 +3793,6 @@ export function createRouter(ctx: AppContext) {
           ctx.storage.updateSchedule(row.id, {
             title: input.title ?? row.title, prompt: input.prompt ?? row.prompt, cron, ...profile, enabled, nextRunAtMs,
           }, nowMs)
-          scheduleRunner?.kick()
           return scheduleView(ctx.storage.getSchedule(row.id)!)
         },
       ),
@@ -3799,7 +3804,6 @@ export function createRouter(ctx: AppContext) {
       output: ScheduleDeleteResult,
       handler: ({ input }) => audit("scheduleDelete", { project: thisProject, detail: { schedule: input.id } }, async () => {
         const deleted = ctx.storage.deleteSchedule(input.id)
-        scheduleRunner?.kick()
         return { deleted }
       }),
     }),

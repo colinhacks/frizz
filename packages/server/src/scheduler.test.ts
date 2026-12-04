@@ -4043,3 +4043,21 @@ test("run-watch: a poll that did not read the holds or the attempt does not re-a
   await pollRun(h, s, runSnap({ status: "WAITING", attempt: 2, deployments: [npmHold] }))
   assert.equal(h.resumes.length, 1, "a reading with no attempt is not a re-run")
 })
+
+// SCHEDULED THREADS ride the wake scheduler's clock (thread-schedules.ts): every tick asks for a pass,
+// and a scheduler that was never started (FRIZZ_WAKERS_OFF) asks for none, even when kicked.
+test("each tick asks for a scheduled-thread pass, and an unstarted scheduler's kick asks for none", async () => {
+  const h = harness()
+  let passes = 0
+  const s = h.make({ scheduledThreads: async () => { passes++ } })
+  s.kick()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(passes, 0)
+  await s.tick()
+  await new Promise((r) => setTimeout(r, 0))
+  assert.equal(passes, 1)
+  await s.tick()
+  await new Promise((r) => setTimeout(r, 0))
+  assert.equal(passes, 2)
+  await s.stop()
+})

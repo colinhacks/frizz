@@ -1502,6 +1502,12 @@ export interface SchedulerDeps {
   // CHILD THREADS (evalChildHandoffs). The board's current thread views — the cached snapshot, which is
   // where a child's verdict (ThreadView.handoffToParent) is derived by the same rule that builds the
   // queue. Absent ⇒ no child handoff is ever delivered, which is what a test not about them wants.
+  // SCHEDULED THREADS (thread-schedules.ts). A pass over this project's schedules, which opens a NEW
+  // thread for each run that has come due. Asked on every tick and not awaited: a run is a dispatch,
+  // which can take seconds, and the wakes behind it must not wait on one. The runner keeps one pass in
+  // flight at a time itself. This is the schedules' only clock, so an unstarted scheduler
+  // (FRIZZ_WAKERS_OFF) runs none of them. Absent ⇒ no schedules, which is what a test not about them wants.
+  scheduledThreads?: () => Promise<void> | undefined
   boardThreads?: () => Promise<readonly ThreadView[]>
   // The FULL text of a thread's last assistant message, read from its transcript (the tailer keeps only
   // a 200-character preview). What a parent is handed when its child rests without a registered done.
@@ -6072,6 +6078,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (err instanceof InjectedSchedulerCrash) throw err
       log(`waker: one-off timer pass failed: ${err instanceof Error ? err.message : String(err)}`)
     }
+    // SCHEDULED THREADS: started, not awaited (see `scheduledThreads` in SchedulerDeps).
+    void Promise.resolve()
+      .then(() => deps.scheduledThreads?.())
+      .catch((err) => log(`waker: scheduled-thread pass failed: ${err instanceof Error ? err.message : String(err)}`))
     try {
       repairDroppedReports(now())
     } catch (err) {
