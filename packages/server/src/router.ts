@@ -2,11 +2,16 @@ import { readFileSync, realpathSync, statSync, type Stats } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
+import { doneAfter, doneMatching, threadsBySlug, windowBoard } from "./board-window.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
 import {
   BoardSnapshot,
   BoardState,
   BoardDeltasInput,
+  BoardDoneInput,
+  BoardDonePage,
+  BoardThreadsInput,
+  BoardThreadsResult,
   BoardDeltasResult,
   AdoptThreadInput,
   AdoptThreadResult,
@@ -84,6 +89,7 @@ import {
   Settings,
   TranscriptMessage,
   TranscriptPage,
+  ThreadFiles,
   TranscriptEarlierInput,
   ClaudeModel,
   ChangelogResult,
@@ -242,6 +248,7 @@ import { noteSubAgentsEndedByInterrupt, runningSubAgentsOf } from "./interrupt-e
 import {
   readEarlierThreadTranscriptPage,
   readLatestThreadTranscriptPageWithFiles,
+  readLatestThreadFiles,
   readClaudeTranscriptOpening,
   transcriptFoldCaughtUp,
   readTranscriptFile,
@@ -3091,11 +3098,33 @@ export function createRouter(ctx: AppContext) {
       output: BoardState,
       handler: async () => {
         const { board, seq } = await ctx.board.snapshotState()
-        return { board, seq, bootId: ctx.bootId }
+        // Less its Done threads past the newest DONE_WINDOW (board-window.ts): the page reads the rest
+        // with `boardDone` and `boardThreads` below.
+        return { board: windowBoard(board), seq, bootId: ctx.bootId }
       },
     }),
 
-    // The deltas after a board the client holds, from the ring a socket's resume replays — what the
+    // The Done threads a page's board left out (BoardSnapshot.olderDone): the next page of them as the
+    // Done list is scrolled, or the ones the command palette's search names. Read off the whole board,
+    // so a thread archived since the page's read is simply in its place.
+    boardDone: query({
+      input: BoardDoneInput,
+      output: BoardDonePage,
+      handler: async ({ input }) => {
+        const board = await ctx.board.snapshot()
+        return input.query !== undefined ? doneMatching(board, input.query, input.limit, input.before) : doneAfter(board, input.before, input.limit)
+      },
+    }),
+
+    // Threads by slug whatever the page's board holds: a route, a link or a lookup naming a Done thread
+    // it was not sent. Each comes with the threads it is a child of.
+    boardThreads: query({
+      input: BoardThreadsInput,
+      output: BoardThreadsResult,
+      handler: async ({ input }) => ({ threads: threadsBySlug(await ctx.board.snapshot(), input.slugs) }),
+    }),
+
+    // What changed after a board the client holds, as the catch-up a socket's resume sends — what the
     // Console polls for a project whose /ws never opened (@frizz/shared BoardDeltasResult has the why).
     boardDeltas: query({
       input: BoardDeltasInput,
@@ -3132,6 +3161,17 @@ export function createRouter(ctx: AppContext) {
         await transcriptFoldCaughtUp(ctx.project, ctx.storage, input.slug, ctx.backendFor)
         const page = await readLatestThreadTranscriptPageWithFiles(ctx.project, ctx.storage, input.slug, ctx.backendFor)
         return retireOpsInPage(input.slug, projectTranscriptPageAgentLifecycles(page, (id) => ctx.tailer.subAgent(input.slug, id), (taskId) => ctx.tailer.subAgentByTaskId?.(input.slug, taskId), ctx.sessionPeerThread))
+      },
+    }),
+
+    // The latest page's file groups alone (@frizz/shared ThreadFiles): the Focus Rail's refresh on a return
+    // to a thread the socket keeps current, a few KB where the page read is the whole window again.
+    threadFiles: query({
+      input: SlugInput,
+      output: ThreadFiles,
+      handler: async ({ input }) => {
+        await transcriptFoldCaughtUp(ctx.project, ctx.storage, input.slug, ctx.backendFor)
+        return readLatestThreadFiles(ctx.project, ctx.storage, input.slug, ctx.backendFor)
       },
     }),
 
@@ -6323,6 +6363,7 @@ export function createRouter(ctx: AppContext) {
           path: relative(entry.path, choice.path),
           reason: choice.reason,
           version: choice.hash,
+          bytes: choice.bytes,
         }))
         const current = icon && choices.find((choice) => join(entry.path, choice.path) === icon)
         return { choices, current: current ? current.path : null }

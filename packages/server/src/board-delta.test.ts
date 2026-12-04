@@ -161,6 +161,9 @@ test("round-trip: a change to ANY board-level field reaches a page through a del
     errors: [[], ["boom"]],
     warnings: [[], ["careful"]],
     errorItems: [[], [{ file: "x.md", kind: "other", message: "bad" }]],
+    doneCount: [3, 4],
+    // Never on the server's own board (board-window.ts sets it on a page's copy), but a field all the same.
+    olderDone: [{ before: { at: 1, id: "x" }, count: 2 }, { before: { at: 2, id: "y" }, count: 3 }],
   }
   const boardLevel = Object.keys(BoardSnapshotSchema.shape).filter((key) => key !== "threads").sort()
   assert.deepEqual(Object.keys(changes).sort(), boardLevel, "every board-level field of BoardSnapshot is in the table")
@@ -211,6 +214,86 @@ test("round-trip: applying deltas reproduces server state across a sequence of c
     assertBoardEquiv(client, next)
     server = next
   }
+})
+
+// ---- BoardDiffer.since: the catch-up a resume sends ----
+// A client that held the board at ANY earlier seq of this boot, applying the one catch-up, must hold the
+// board as it is now. Checked from every seq of a run that changes, adds, removes and brings back threads
+// and moves the meta, and against a client a few seqs AHEAD of the catch-up's `from` (a read that landed
+// after the resume was named), since deltaAction applies a catch-up to either.
+test("since: a catch-up from every earlier seq reproduces the board, and from a board a little newer too", () => {
+  const d = new BoardDiffer()
+  const states: BoardSnapshot[] = [
+    board([thread("a"), thread("b"), thread("c")]),
+    board([thread("a", { statusText: "working" }), thread("b"), thread("c")]),
+    board([thread("a", { statusText: "working" }), thread("b"), thread("c"), thread("d")]),
+    board([thread("a", { statusText: "working" }), thread("c"), thread("d")]), // b removed
+    board([thread("a", { statusText: "still" }), thread("c"), thread("d")], { warnings: ["heads up"] }),
+    board([thread("a", { statusText: "still" }), thread("b", { title: "back" }), thread("d")]), // b back, c gone
+    board([thread("a", { statusText: "done" }), thread("b", { title: "back" }), thread("d")]),
+  ]
+  const held: BoardSnapshot[] = [] // held[seq] = the board a client reading at that seq holds
+  for (const next of states) {
+    assert.ok(d.diff(next))
+    held[d.currentSeq()] = structuredClone(next)
+  }
+  const now = states.at(-1)!
+  for (let from = 1; from <= d.currentSeq(); from++) {
+    const out = d.since(from)
+    assert.ok(out, `a catch-up from ${from}`)
+    assert.equal(out!.from, from)
+    assert.equal(out!.seq, d.currentSeq())
+    for (let at = from; at <= d.currentSeq(); at++) {
+      assert.equal(deltaAction(at, out!.seq, out!.from), at === d.currentSeq() ? "ignore" : "apply")
+      const client = structuredClone(held[at]!)
+      applyBoardDelta(client, out!)
+      assertBoardEquiv(client, now)
+    }
+  }
+  // Each thread once, as it stands now, and only the ones that moved.
+  const fromFour = d.since(4)!
+  assert.deepEqual(fromFour.upserts.map((t) => t.id).sort(), ["a", "b"])
+  assert.deepEqual(fromFour.removed, ["c"])
+  assert.equal(fromFour.meta?.warnings.length, 0, "the meta moved back after seq 5, so it comes as it is now")
+  assert.deepEqual(d.since(d.currentSeq())!.upserts, [])
+  assert.equal(d.since(d.currentSeq() + 1), null, "a seq never published")
+  assert.equal(d.since(-1), null)
+})
+
+test("since: tombstones are bounded by count and age, and a catch-up from before one forgotten is refused", () => {
+  let now = 1_000_000
+  const d = new BoardDiffer(() => now, 60_000, 2)
+  const ids = ["a", "b", "c", "d"]
+  d.diff(board(ids.map((id) => thread(id)))) // 1
+  d.diff(board(ids.slice(1).map((id) => thread(id)))) // 2: a removed
+  d.diff(board(ids.slice(2).map((id) => thread(id)))) // 3: b removed
+  assert.equal(d.tombstoneCount, 2)
+  assert.deepEqual(d.since(1)!.removed, ["a", "b"])
+  d.diff(board(ids.slice(3).map((id) => thread(id)))) // 4: c removed, a's tombstone goes over the count
+  assert.equal(d.tombstoneCount, 2)
+  assert.equal(d.since(1), null, "a board held at 1 still holds a, and nothing remembers it went")
+  assert.deepEqual(d.since(2)!.removed, ["b", "c"])
+  now += 60_001
+  d.prune()
+  assert.equal(d.tombstoneCount, 0, "and by age, from the reconcile, with nothing else happening")
+  assert.equal(d.since(3), null)
+  assert.ok(d.since(4), "the current seq still resumes")
+  // A thread that comes back loses its tombstone: a catch-up across both edges upserts it, never removes it.
+  d.diff(board([thread("d"), thread("e")])) // 5
+  d.diff(board([thread("e")])) // 6: d removed
+  d.diff(board([thread("d", { title: "back" }), thread("e")])) // 7: d back
+  const out = d.since(5)!
+  assert.deepEqual(out.removed, [])
+  assert.deepEqual(out.upserts.map((t) => t.id), ["d"])
+})
+
+test("since: control — a clock that does not move and a count not reached keep every tombstone", () => {
+  const d = new BoardDiffer(() => 0)
+  d.diff(board([thread("a"), thread("b")]))
+  d.diff(board([]))
+  d.prune()
+  assert.equal(d.tombstoneCount, 2)
+  assert.deepEqual(d.since(1)!.removed.sort(), ["a", "b"])
 })
 
 test("applyBoardDelta: re-applying the same delta is idempotent (buffered-duplicate safety)", () => {
@@ -275,6 +358,12 @@ test("deltaAction: ignore ≤ current, apply exactly next, resync on gap or no-k
   assert.equal(deltaAction(5, 6), "apply") // the exact next delta
   assert.equal(deltaAction(5, 7), "resync") // one dropped
   assert.equal(deltaAction(5, 99), "resync") // many dropped
+  // A catch-up (`from`): applies to a board held anywhere from its `from` up, never to an older one.
+  assert.equal(deltaAction(5, 99, 5), "apply")
+  assert.equal(deltaAction(5, 99, 2), "apply") // a read newer than the seq the resume named
+  assert.equal(deltaAction(5, 99, 6), "resync") // made for a board this one has not reached
+  assert.equal(deltaAction(5, 5, 2), "ignore") // the held board already includes it
+  assert.equal(deltaAction(-1, 99, 0), "resync")
 })
 
 // ---- bootReloadDecision (client restart detection) ----

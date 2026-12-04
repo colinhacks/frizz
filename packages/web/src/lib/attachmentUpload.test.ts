@@ -1,33 +1,48 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { ATTACHMENT_PIECE_BYTES, RELAY_MAX_VISITOR_BODY } from "@frizz/shared"
-import { UPLOAD_TOO_LARGE, UPLOAD_UNREACHABLE, uploadAttachment, uploadStatusReason, type AttachmentFetch } from "./attachmentUpload.ts"
+import { takesBinaryUploads, UPLOAD_TOO_LARGE, UPLOAD_UNREACHABLE, uploadAttachment, uploadStatusReason, type AttachmentFetch } from "./attachmentUpload.ts"
 
 // The frizz.sh relay's cap on a request body, the value the relay itself enforces, and its answer.
 const RELAY_CAP = RELAY_MAX_VISITOR_BODY
 const tooLarge = () => new Response("That request is larger than a Frizz board accepts.", { status: 413 })
 
+/** What a request carried: JSON's fields, or a binary body's bytes with the fields from its query (attachment-intake.ts). */
+async function bodyOf(url: string, init: { headers: Record<string, string>; body: string | Blob }) {
+  if (typeof init.body === "string") {
+    const body = JSON.parse(init.body) as { name?: string; data?: string; upload?: string; part?: number; parts?: number }
+    return { ...body, bytes: body.data === undefined ? undefined : Buffer.from(body.data, "base64"), size: Buffer.byteLength(init.body) }
+  }
+  assert.equal(init.headers["content-type"], "application/octet-stream")
+  const query = new URL(url).searchParams
+  const bytes = Buffer.from(await init.body.arrayBuffer())
+  const part = query.get("part")
+  return { name: query.get("name") ?? undefined, upload: query.get("upload") ?? undefined, part: part === null ? undefined : Number(part), parts: undefined, bytes, size: bytes.length }
+}
+
 /** A board behind the relay: keeps what each route is sent, and joins pieces the way attachment-intake.ts does. */
 function relayedBoard() {
   const routes: string[] = []
   const largest = { body: 0 }
+  const sent = { bytes: 0 }
   const pieces = new Map<string, Map<number, Buffer>>()
   let inFlight = 0
   let mostInFlight = 0
   const send: AttachmentFetch = async (url, init) => {
-    const route = url.slice("https://ada.frizz.sh/_frizz/p".length)
+    const route = new URL(url).pathname.slice("/_frizz/p".length)
     routes.push(route)
-    largest.body = Math.max(largest.body, Buffer.byteLength(init.body))
-    if (Buffer.byteLength(init.body) > RELAY_CAP) return tooLarge()
+    const body = await bodyOf(url, init)
+    sent.bytes += body.size
+    largest.body = Math.max(largest.body, body.size)
+    if (body.size > RELAY_CAP) return tooLarge()
     inFlight++
     mostInFlight = Math.max(mostInFlight, inFlight)
     await new Promise((resolve) => setTimeout(resolve, 5))
     inFlight--
-    const body = JSON.parse(init.body) as { name?: string; data?: string; upload?: string; part?: number; parts?: number }
-    if (route === "/attach") return Response.json({ path: `/state/attachments/1/${body.name}`, bytes: Buffer.from(body.data!, "base64").length })
+    if (route === "/attach") return Response.json({ path: `/state/attachments/1/${body.name}`, bytes: body.bytes!.length })
     if (route === "/attach/piece") {
       const held = pieces.get(body.upload!) ?? new Map<number, Buffer>()
-      held.set(body.part!, Buffer.from(body.data!, "base64"))
+      held.set(body.part!, body.bytes!)
       pieces.set(body.upload!, held)
       return Response.json({ piece: body.part })
     }
@@ -37,7 +52,7 @@ function relayedBoard() {
     return Response.json({ path: `/state/attachments/2/${body.name}` })
   }
   let joined: Buffer | undefined
-  return { send, routes, largest, joined: () => joined, mostInFlight: () => mostInFlight }
+  return { send, routes, largest, sent, joined: () => joined, mostInFlight: () => mostInFlight }
 }
 
 const screenshot = (bytes: number) => {
@@ -85,7 +100,7 @@ test("a server with no piece route takes the file whole, as it did before pieces
     const route = url.slice(BASE.length)
     routes.push(route)
     if (route !== "/attach") return new Response("404 Not Found", { status: 404 })
-    const body = JSON.parse(init.body) as { name: string; data: string }
+    const body = JSON.parse(init.body as string) as { name: string; data: string }
     stored = Buffer.from(body.data, "base64")
     return Response.json({ path: `/state/attachments/1/${body.name}` })
   }
@@ -99,7 +114,7 @@ test("a piece that gets no answer is sent once more, and a second silence fails 
   const board = relayedBoard()
   const dropped = new Map<number, number>()
   const flaky = (drops: number): AttachmentFetch => async (url, init) => {
-    const { part } = JSON.parse(init.body) as { part?: number }
+    const { part } = await bodyOf(url, init)
     if (part === 1 && (dropped.get(part) ?? 0) < drops) {
       dropped.set(part, (dropped.get(part) ?? 0) + 1)
       throw new TypeError("Load failed")
@@ -123,4 +138,57 @@ test("a piece the board refuses stops the upload, with no commit sent", async ()
   assert.deepEqual(result, { error: "bad payload" })
   assert.ok(!routes.includes("/attach/commit"))
   assert.ok(routes.length <= 3, `${routes.length} pieces went up after the first refusal`)
+})
+
+test("a board that takes bytes is sent the file as itself: a third less on the wire than base64, joined byte for byte", async () => {
+  const bytes = screenshot(2_400_000)
+  const asJson = relayedBoard()
+  await uploadAttachment(new Blob([bytes]), "IMG_7630.PNG", BASE, asJson.send)
+  const board = relayedBoard()
+  assert.deepEqual(await uploadAttachment(new Blob([bytes]), "IMG_7630.PNG", BASE, board.send, true), { path: "/state/attachments/2/IMG_7630.PNG" })
+  const parts = Math.ceil(bytes.length / ATTACHMENT_PIECE_BYTES)
+  assert.deepEqual(board.routes, [...Array(parts).fill("/attach/piece"), "/attach/commit"])
+  assert.ok(board.joined()!.equals(Buffer.from(bytes)))
+  assert.ok(board.largest.body <= ATTACHMENT_PIECE_BYTES)
+  // The commit is the only JSON left: a few dozen bytes past the file itself.
+  assert.ok(board.sent.bytes < bytes.length + 200, `${board.sent.bytes} bytes sent for a ${bytes.length}-byte file`)
+  assert.ok(asJson.sent.bytes > bytes.length * 1.33, `${asJson.sent.bytes} bytes as base64`)
+
+  const small = relayedBoard()
+  assert.deepEqual(await uploadAttachment(new Blob([screenshot(1000)]), "My shot #1.png", BASE, small.send, true), { path: "/state/attachments/1/My shot #1.png" })
+  assert.deepEqual(small.routes, ["/attach"])
+  assert.equal(small.sent.bytes, 1000)
+})
+
+test("a board that refuses bytes as unreadable JSON is sent the file again as JSON", async () => {
+  // A launcher from before binary bodies parses every upload as JSON (server attachment-intake.ts).
+  const board = relayedBoard()
+  const olderLauncher: AttachmentFetch = async (url, init) =>
+    typeof init.body === "string" ? board.send(url, init) : Response.json({ error: "invalid json" }, { status: 400 })
+  const bytes = screenshot(ATTACHMENT_PIECE_BYTES * 2 + 5)
+  assert.deepEqual(await uploadAttachment(new Blob([bytes]), "IMG_7633.PNG", BASE, olderLauncher, true), { path: "/state/attachments/2/IMG_7633.PNG" })
+  assert.ok(board.joined()!.equals(Buffer.from(bytes)))
+  assert.deepEqual(await uploadAttachment(new Blob([screenshot(10)]), "a.png", BASE, olderLauncher, true), { path: "/state/attachments/1/a.png" })
+})
+
+test("a small file whose bytes are JSON, read as an envelope by a board from before bytes, is sent again as JSON", async () => {
+  // The older board parses `{"theme":"dark"}`, finds no name in it, and refuses the TYPE.
+  const sent: string[] = []
+  const olderBoard: AttachmentFetch = async (url, init) => {
+    const body = typeof init.body === "string" ? init.body : await init.body.text()
+    sent.push(typeof init.body === "string" ? "json" : "bytes")
+    const { name, data } = JSON.parse(body) as { name?: string; data?: string }
+    if (!name || data === undefined) return Response.json({ error: "unsupported file type" }, { status: 400 })
+    return Response.json({ path: `/state/attachments/1/${name}`, text: Buffer.from(data, "base64").toString() })
+  }
+  const settings = new Blob(['{"theme":"dark"}'])
+  assert.deepEqual(await uploadAttachment(settings, "settings.json", BASE, olderBoard, true), { path: "/state/attachments/1/settings.json" })
+  assert.deepEqual(sent, ["bytes", "json"])
+})
+
+test("bytes go only to a launcher that says it takes them, or to a board with no launcher in front", () => {
+  assert.equal(takesBinaryUploads({ attachBinary: true }), true)
+  assert.equal(takesBinaryUploads(null), true, "no launcher: the page's own board answers")
+  assert.equal(takesBinaryUploads({}), false, "a launcher from before")
+  assert.equal(takesBinaryUploads(undefined), false, "no answer yet")
 })

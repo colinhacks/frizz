@@ -25,6 +25,19 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 1
+      # The agent runs this repo's tests, so it gets ci.yml's toolchain at ci.yml's pins. pnpm's
+      # version is package.json's `packageManager`; action-setup fails the job if `version` disagrees.
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26.x"
+      - name: Install lsof and nub
+        run: |
+          command -v lsof > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lsof; }
+          npm install -g @nubjs/nub@0.10.0
+          nub --version
       - name: Run agent
         uses: pullfrog/pullfrog@v0
         with:

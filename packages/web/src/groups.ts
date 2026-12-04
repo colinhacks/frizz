@@ -17,12 +17,14 @@ import {
   type SectionKey,
   type ThreadView,
   githubReadingStale,
+  doneAt,
+  lastActiveAt,
 } from "@frizz/shared"
 
 // The band predicates live in @frizz/shared so the server counts the rail's running badge with the
 // same rule the sidebar bands on. Re-exported here, where every web caller already imports them.
 // `needsAction` (the queue's ask definition) moved there too, so the server can count a project's asks.
-export { futureSnoozedUntil, isActivelyRunning, isSnoozed, needsAction, sectionOf, type SectionKey }
+export { doneAt, futureSnoozedUntil, isActivelyRunning, isSnoozed, needsAction, sectionOf, type SectionKey }
 import { canRetry } from "./lib/status.ts"
 import { partitionBoard, settledThread } from "./lib/boardPartition.ts"
 
@@ -33,37 +35,15 @@ import { partitionBoard, settledThread } from "./lib/boardPartition.ts"
 // (`frizzctl threads`). Re-exported here, where every web caller already imports it.
 export { displayTitle, readableMachineTitle, SPINNING_UP_TITLE, titleIsProvisional, UNTITLED_THREAD_TITLE } from "@frizz/shared"
 
-// USER-INTERACTION key (ms): the newest REAL USER INTERACTION on the thread — an answer, a steer, or
-// the dispatch itself — falling back to spawn time when there's been no later interaction (a dispatch
-// IS an interaction). `lastUserAt` is server-derived to EXCLUDE tool_results, so it never moves from
-// AGENT motion. This is the stable base folded into `lastActiveAt` below (and the churn-free fallback
-// a still-running row uses). Neither timestamp present → 0 (sinks to the bottom, id-tiebroken).
-function interactionAt(t: ThreadView): number {
-  const u = Date.parse(t.lastUserAt ?? "")
-  const s = Date.parse(t.spawnedAt ?? "")
-  const max = Math.max(Number.isFinite(u) ? u : -Infinity, Number.isFinite(s) ? s : -Infinity)
-  return Number.isFinite(max) ? max : 0
-}
-
-// THE at-rest listing sort key: "last active" = when the thread's OWN agent last came to REST — its
-// `lastAssistantAt` (last assistant output). NOT `lastActivityAt`: that is bumped by a background
-// sub-agent's completion notification (a promptSource:system record) and by tool_results, so keying on
-// it let a CHILD finishing reshuffle the parent (maintainer 2026-07-16: "it should just be based on
-// when the agent rested … user turns don't actually factor in"). User turns don't factor in either:
-// a steer flips the thread to running, and only its next REST re-times it. A TURN IN FLIGHT keeps
-// `interactionAt` (max lastUserAt/spawnedAt), because its `lastAssistantAt` moves with every message it
-// writes and would churn the row. Missing rest time (never produced output yet) → `interactionAt`.
-//
-// A THREAD RESTING WITH LIVE WORK IS AT REST, so this asks `turnInFlight` and not `isActivelyRunning`,
-// which also answers true for it. Such a thread can sit in the queue — its handoff still stands, or its
-// live work is a shell — and it sorted from its last user message while its row printed its rest time
-// (2026-11-05: Reylo's Kyber thread read 35m and sorted from 15 hours earlier, ahead of threads that
-// had really been waiting for hours).
-function lastActiveAt(t: ThreadView): number {
-  if (turnInFlight(t)) return interactionAt(t)
-  const rest = Date.parse(t.lastAssistantAt ?? "")
-  return Number.isFinite(rest) ? rest : interactionAt(t)
-}
+// THE AT-REST LISTING KEY, `lastActiveAt`: when the thread's OWN agent last came to REST (its
+// `lastAssistantAt`), or for a turn in flight its newest real user interaction (`lastUserAt`, which the
+// server derives to EXCLUDE tool_results, else spawn time). Not `lastActivityAt`: a background sub-agent's
+// completion notice and tool_results bump that, and keying on it let a CHILD finishing reshuffle the
+// parent (maintainer 2026-07-16: "it should just be based on when the agent rested … user turns don't
+// actually factor in"). A thread RESTING with live work is at rest, so the in-flight test is the turn's,
+// not `isActivelyRunning` (2026-11-05: Reylo's Kyber thread read 35m and sorted from 15 hours earlier).
+// It lives in @frizz/shared since 2026-12-04, with `doneAt`, so the server's Done window (a board's
+// newest Done threads, BoardSnapshot.olderDone) sorts by exactly the key the Done band does.
 
 function turnInFlight(t: Pick<ThreadView, "runtime">): boolean {
   return t.runtime === "running" || t.runtime === "spawning"
@@ -137,11 +117,8 @@ function runningAt(t: ThreadView): number {
 // archived before that stamp existed falls back to its rest time, which a later archive always passes:
 // a thread is marked done after it last rested. Reads only the thread itself, never the clock — the
 // Done band's order memo (orderDone) depends on that. The phone's Done column reads this same instant
-// (lib/phoneLists.ts), so the time on each row and the order of the rows cannot disagree.
-export function doneAt(t: ThreadView): number {
-  const at = Date.parse(t.archivedAt ?? "")
-  return Number.isFinite(at) ? at : lastActiveAt(t)
-}
+// (lib/phoneLists.ts), so the time on each row and the order of the rows cannot disagree. It is
+// @frizz/shared's (re-exported above): the server pages the Done band by the same key.
 
 // Sort by `key` with each thread's key read ONCE. The comparator used to derive it — a runtime check
 // and a Date.parse per side — on every comparison, which for the Done band of a long-lived board is ten

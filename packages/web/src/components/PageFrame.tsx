@@ -28,7 +28,7 @@ import {
   startRestartRecord,
   UPDATED_NOTICE,
   updatedNoticeText,
-  updatedNoticeVersion,
+  updatedNoticeChangelogVersion,
   type PrepareSighting,
   type RestartRecord,
 } from "../lib/restartCardView.ts"
@@ -136,7 +136,7 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
       const left = record.current
       if (left?.kind !== "update" || !status?.version || status.version === left.from) return
       try {
-        sessionStorage.setItem(UPDATED_NOTICE, JSON.stringify({ from: left.from, to: status.version }))
+        sessionStorage.setItem(UPDATED_NOTICE, JSON.stringify({ from: left.from, to: status.version, ...(status.dev ? { dev: true } : {}) }))
       } catch { /* storage blocked: the reload is still right, only the toast is lost */ }
     }
     if (status && isPreparingUpdate(status)) prepare.current = sightPrepare(prepare.current, status.progress!, Date.now())
@@ -248,8 +248,9 @@ function useUpdatedNotice(): void {
       sessionStorage.removeItem(UPDATED_NOTICE)
     } catch { return }
     const text = updatedNoticeText(raw)
-    const to = updatedNoticeVersion(raw)
-    // And offers what the update brought: the changelog, at the release it landed on.
+    const to = updatedNoticeChangelogVersion(raw)
+    // And offers what the update brought: the changelog, at the release it landed on. A development
+    // build's update has no release there, so its toast says it worked and offers nothing.
     if (text) showToast(text, to ? { action: { label: "What’s new", run: () => pushChangelogDrawer({ package: "server", version: to }) } } : undefined)
   }, [])
 }

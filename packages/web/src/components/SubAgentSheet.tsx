@@ -18,6 +18,7 @@ import { DrawerStopCheck } from "./DrawerStopCheck.tsx"
 import { HeaderFacts } from "./ThreadHeaderFacts.tsx"
 import { LifecycleReadout } from "./ThreadLifecycle.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
+import { SheetLoader } from "./FrizzLoader.tsx"
 import { PHONE_SHEET_BAR, PHONE_SHEET_TITLE, SheetClose } from "./ui/SheetHeader.tsx"
 
 // One SUB-AGENT layer of the side-drawer stack: a right sheet (same slide/backdrop family as the
@@ -59,8 +60,13 @@ import { PHONE_SHEET_BAR, PHONE_SHEET_TITLE, SheetClose } from "./ui/SheetHeader
 // the last active stuff in the header"). So it takes the thread header's layout and its split of the
 // two edges (ThreadLifecycle.tsx): the TOP manages the agent — its name, "Last active · ◔ context" read
 // off the child's own transcript, and at the far right the check that ends it, in the slot and glyph of
-// the thread's Mark as done, which ends a live thread's run the same way; once it has ended the slot
-// states how (Finished / Stopped / Failed), as a done thread's says Done. The BOTTOM steers the run.
+// the thread's Mark as done, which ends a live thread's run the same way. The BOTTOM steers the run.
+//
+// ONCE IT HAS ENDED, THE SLOT SPEAKS ONLY FOR AN ABNORMAL END. It said Finished / Stopped / Failed, as
+// a done thread's says Done, until 2026-12-04 — but a clean finish is what every settled child does,
+// the transcript's own last message says so, and the word took about a third of the phone title's
+// width for a readout nobody could click. A stop or a failure is the exception the transcript does not
+// announce, so those stay.
 //
 // INSTANT OPEN: the frame + header + spinner mount and paint IMMEDIATELY; the heavy transcript body is
 // deferred one frame (bodyReady) so the click→sheet-visible latency isn't gated on parsing/rendering a
@@ -195,7 +201,7 @@ export function SubAgentSheet({
 
   const lifecycle = q.data?.stoppable
     ? <DrawerStopCheck data-stop-subagent="" label="Stop sub-agent and everything it started" stopping={stopping} onStop={stop} />
-    : q.data?.outcome
+    : q.data?.outcome && q.data.outcome !== "completed"
       ? <SubAgentOutcome outcome={q.data.outcome} startedAt={q.data.startedAt ?? startedAt} finishedAt={q.data.finishedAt} />
       : null
 
@@ -236,9 +242,7 @@ export function SubAgentSheet({
                 Transcript unavailable (agent completed or cleaned up).
               </div>
             ) : !bodyReady || q.isLoading || messages.length === 0 ? (
-              <div className="flex h-full items-center justify-center">
-                <span className="block h-5 w-5 rounded-full border-2 border-muted/50 border-t-transparent animate-spin" />
-              </div>
+              <SheetLoader label="Loading transcript" />
             ) : (
               // A child that dispatched children of its OWN renders Agent cards and completion
               // dividers in here. Without a slug those titles were dead text — the maintainer's "some
@@ -436,16 +440,16 @@ function SubAgentProfileReadout({ subagentType, observedModel }: { subagentType?
   )
 }
 
-// A settled child states how its run ended where the check stood, in the words every other surface
-// reports a finished child with (AGENT_OUTCOME_VERB), with the thread's Done check on a clean finish
-// only — a stop or a failure is not a success to tick. How long it ran is one hover away.
-function SubAgentOutcome({ outcome, startedAt, finishedAt }: { outcome: "completed" | "failed" | "killed"; startedAt?: string; finishedAt?: string }) {
+// A child that was stopped or failed states it where the check stood, in the words every other surface
+// reports a finished child with (AGENT_OUTCOME_VERB), and with no check — neither is a success to tick.
+// A clean finish draws nothing (see the header). How long it ran is one hover away.
+function SubAgentOutcome({ outcome, startedAt, finishedAt }: { outcome: "failed" | "killed"; startedAt?: string; finishedAt?: string }) {
   const verb = AGENT_OUTCOME_VERB[outcome]
   const word = `${verb[0].toUpperCase()}${verb.slice(1)}`
   const ranMs = startedAt && finishedAt ? Date.parse(finishedAt) - Date.parse(startedAt) : Number.NaN
   const tooltip = Number.isFinite(ranMs) && ranMs >= 0 ? `${word} after ${formatFixedDuration(ranMs)}` : word
   return (
-    <LifecycleReadout data-subagent-outcome={outcome} check={outcome === "completed"} tooltip={tooltip}>
+    <LifecycleReadout data-subagent-outcome={outcome} tooltip={tooltip}>
       {word}
     </LifecycleReadout>
   )
