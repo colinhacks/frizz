@@ -9,6 +9,8 @@
 // machine the server reads, and the same picture drawn in a message, a done card and the drawer is one
 // entry. Bounded, because a board stays open for days over thousands of screenshots.
 
+import { isShrunkCopy } from "./markdownTargets.ts"
+
 export type ImageSize = readonly [width: number, height: number]
 
 const sizes = new Map<string, ImageSize>()
@@ -31,9 +33,30 @@ export function learnImageSizes(known: Readonly<Record<string, readonly [number,
   }
 }
 
-/** A picture's size as the browser decoded it — the authority, over anything the server said. */
-export function learnLoadedImageSize(path: string, width: number, height: number): void {
-  if (width > 0 && height > 0) remember(path, [width, height])
+/**
+ * A picture's size as the browser decoded it from `src`: the authority, over anything the server said.
+ * True when what is known changed.
+ *
+ * A shrunken copy (`&w=`, server/local-image-renditions.ts) decodes at the copy's size, not the file's, so
+ * only its SHAPE can correct what is known: within what rounding can move its shape, the known size stands,
+ * and past it the known width is kept at the copy's shape. A copy is rounded to whole pixels, and under a
+ * `srcset` the browser reports its size corrected for density with the fraction dropped: up to a pixel and a
+ * half each way, which is past 1% for a picture drawn under 150px tall. Taken as the file's, a copy's
+ * size capped a framed picture at the copy's width (framedImageBox) on a surface wider than the one that
+ * asked for it, and opened the viewer at it.
+ */
+export function learnLoadedImageSize(path: string, width: number, height: number, src: string): boolean {
+  if (!(width > 0 && height > 0)) return false
+  const known = sizes.get(path)
+  if (isShrunkCopy(src)) {
+    const slack = Math.max(0.01, 1.5 / width + 1.5 / height)
+    if (!known || Math.abs(known[0] / known[1] / (width / height) - 1) <= slack) return false
+    remember(path, [known[0], Math.round((known[0] * height) / width)])
+    return true
+  }
+  if (known && known[0] === width && known[1] === height) return false
+  remember(path, [width, height])
+  return true
 }
 
 export function knownImageSize(path: string | null | undefined): ImageSize | undefined {

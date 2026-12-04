@@ -20,9 +20,10 @@ import { takesBinaryUploads, uploadAttachment, type AttachmentUploadResult } fro
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
 import type { FrizzSupervisorStatus } from "../api/restart.ts"
-import { localImageUrl } from "../lib/markdownTargets.ts"
+import { localImageSrcSet, localImageUrl } from "../lib/markdownTargets.ts"
+import { devicePixels } from "../lib/pictureWidth.ts"
 import { learnLoadedImageSize } from "../lib/imageSizes.ts"
-import { rememberUploadedFile, useUploadedFileUrl } from "../lib/uploadedFiles.ts"
+import { rememberUploadedFile, uploadedFile, useUploadedFileUrl } from "../lib/uploadedFiles.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { lightboxImageFor } from "../lib/lightbox.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
@@ -943,7 +944,7 @@ export function Composer({
             attachment={a}
             disabled={busy}
             large={page}
-            onOpen={() => previewAttachment(attachments, i, removeAttachment)}
+            onOpen={() => previewAttachment(attachments, i, removeAttachment, project)}
             onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
           />
         ))}
@@ -1191,7 +1192,7 @@ export function Composer({
               key={`${a.path}-${i}`}
               attachment={a}
               disabled={busy}
-              onOpen={() => previewAttachment(attachments, i, removeAttachment)}
+              onOpen={() => previewAttachment(attachments, i, removeAttachment, project)}
               onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
             />
           ))}
@@ -1350,11 +1351,13 @@ function AttachmentChip({
   onRemove: () => void
 }) {
   const [broken, setBroken] = useState(false)
+  const project = useProjectScope()
   const base = basename(attachment.path)
   const ext = (base.includes(".") ? base.split(".").pop()! : "").toUpperCase()
   const asImage = attachment.kind === "image" && !broken
   // A picture this tab just sent is drawn from the file still in hand, not downloaded back (lib/uploadedFiles.ts).
-  const src = useUploadedFileUrl(attachment.path, localImageUrl(attachment.path))
+  const sent = uploadedFile(attachment.path) !== undefined
+  const src = useUploadedFileUrl(attachment.path, localImageUrl(attachment.path, { project, width: devicePixels(large ? 64 : 44) }))
   const tile = large ? "h-16 w-16" : "h-11 w-11"
   return (
     // The tile drags out as its file (lib/localFileDrag.ts): the attachment is a real file on this
@@ -1368,11 +1371,17 @@ function AttachmentChip({
       >
         {asImage ? (
           <img
+            // A picture this tab sent is its own file (`src`, an object URL). Any other is the smallest copy that
+            // fills the chip at this density (server/local-image-renditions.ts): a phone photo drawn at 44px was
+            // downloaded whole. A `srcset` would outrank the object URL, so a sent file takes none.
             src={src ?? undefined}
+            srcSet={sent ? undefined : localImageSrcSet(attachment.path, project)}
+            sizes={sent ? undefined : large ? "64px" : "44px"}
+            decoding="async"
             alt={base}
             // The viewer opens the attachment at this size (Lightbox viewerBox): the server never sized a
             // file just picked or pasted.
-            onLoad={(e) => learnLoadedImageSize(attachment.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+            onLoad={(e) => learnLoadedImageSize(attachment.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight, e.currentTarget.currentSrc)}
             onError={() => setBroken(true)}
             className={`${tile} rounded-md border border-border object-cover`}
           />
@@ -1407,12 +1416,12 @@ function AttachmentChip({
 // beside it, so a draft of three screenshots pages through all three, and the viewer's one action is to
 // remove the picture on screen from the draft; anything else opens the way a path in a message does
 // (lib/local-file-links.ts).
-function previewAttachment(attachments: readonly { path: string; kind: "image" | "file" }[], index: number, remove: (path: string) => void) {
+function previewAttachment(attachments: readonly { path: string; kind: "image" | "file" }[], index: number, remove: (path: string) => void, project?: string) {
   const picked = attachments[index]
   if (!picked) return
   if (picked.kind !== "image") return openLocalPath(picked.path)
   const pictures = attachments.filter((a) => a.kind === "image")
-  openLightbox(pictures.map((a) => lightboxImageFor(a.path, null)), pictures.indexOf(picked), remove)
+  openLightbox(pictures.map((a) => ({ ...lightboxImageFor(a.path, null), ...(project ? { project } : {}) })), pictures.indexOf(picked), remove)
 }
 
 // The phone page's anchor for the `/` menu: a strip over the line the token sits on. The mirror is the

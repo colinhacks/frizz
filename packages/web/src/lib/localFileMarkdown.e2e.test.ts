@@ -84,10 +84,11 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
         "D:\\fixture\\.frizz\\threads\\8e51437e\\build-gap.md",
       ],
       anchors: [["/_frizz/local-file?path=%2Ffixture%2Foptions.html", "_blank", "/fixture/options.html"]],
-      imageSrc: "/_frizz/local-image?path=%2Ffixture%2Fshot.png",
+      // A shrunken copy no wider than the window (lib/pictureWidth.ts): puppeteer's default page is 800px at 1x.
+      imageSrc: "/_frizz/local-image?path=%2Ffixture%2Fshot.png&w=800",
       imagePath: "/fixture/shot.png",
       imageAlt: "descriptive alt",
-      winImageSrc: "/_frizz/local-image?path=D%3A%2Ffixture%2Fwin-shot.png",
+      winImageSrc: "/_frizz/local-image?path=D%3A%2Ffixture%2Fwin-shot.png&w=800",
       framedIn: "SPAN",
       frameInsideParagraph: true,
       winProse: "It also lives at D:\\fixture\\.frizz\\threads\\8e51437e\\build-gap.md in prose.",
