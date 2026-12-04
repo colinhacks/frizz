@@ -1,7 +1,7 @@
 import { statSync, openSync, readSync, closeSync, readdirSync, realpathSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs"
 import { execFile } from "node:child_process"
 import { isTaskOutputPath } from "./background-shell-output.ts"
-import { isNetworkBlockRecord } from "./backend/network-block.ts"
+import { networkFaultCause } from "./backend/network-block.ts"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { closeHumanSteps, foldHumanSteps, type HumanStep } from "./human-todos.ts"
 import { execFileOffThread } from "./off-thread-exec.ts"
@@ -3177,17 +3177,18 @@ export function applyRecord(state: TailState, rec: Record): void {
     } else if (raw !== undefined) {
       state.limitFault = undefined
     }
-    // Anthropic refused the NETWORK (backend/network-block.ts): the same synthetic channel, its own 403.
-    // Same lifecycle as limitFault: a real answer clears it, and so does any user record below, which is
-    // what makes the scheduler's continue one-shot.
+    // Anthropic refused the NETWORK, or the machine had none (backend/network-block.ts): the same synthetic
+    // channel, a 403 or a connection failure. Same lifecycle as limitFault: a real answer clears it, and so
+    // does any user record below, which is what makes the scheduler's continue one-shot.
     if (rec.isApiErrorMessage === true) {
-      if (typeof rec.timestamp === "string" && isNetworkBlockRecord(rec, raw)) {
+      const cause = typeof rec.timestamp === "string" ? networkFaultCause(rec, raw) : undefined
+      if (cause && typeof rec.timestamp === "string") {
         // One outage, however many blocks (backend/network-block.ts): a block that answers Frizz's own
         // continue is a bounce, and the outage keeps the instant it began.
         const outage = state.networkOutage ?? { since: rec.timestamp, bounces: 0, afterContinue: false }
         const bounces = outage.bounces + (outage.afterContinue ? 1 : 0)
         state.networkOutage = { since: outage.since, bounces, afterContinue: false }
-        state.networkBlock = { at: rec.timestamp, since: outage.since, bounces }
+        state.networkBlock = { cause, at: rec.timestamp, since: outage.since, bounces }
       }
     } else if (raw !== undefined) {
       state.networkBlock = undefined

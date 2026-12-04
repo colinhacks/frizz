@@ -36,6 +36,33 @@ export function isNetworkBlockRecord(rec: NetworkBlockRecordLike, text: string |
   return text !== undefined && BLOCKED_TEXT.test(text)
 }
 
+// ---- THE MACHINE WENT OFFLINE: the same fault, another cause ----------------------------------------
+// When the request never gets an answer at all (the Wi-Fi dropped, DNS fails, the laptop left the café),
+// Claude Code retries for a while and then writes the same kind of synthetic record, with no HTTP status.
+// Verified shapes (real transcripts on this Mac, claude-code 2.1.317–2.1.334):
+//
+//   apiError "connection_failed":   "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
+//                                   "API Error: Connection lost mid-response. The response above may be incomplete."
+//   apiError "stream_idle_timeout": "API Error: The response stopped arriving. The response above may be incomplete."
+//
+// Every one of them carries `error: "server_error"` and `apiErrorStatus` unset. The CLI's own code decides;
+// the wording is the fallback for a record without one, and only with no status at all, because a 5xx
+// rides `server_error` too and is no connection fault. The recovery is the network block's: a plain
+// continue once the probe below reaches the API, so both causes are one fault with one waker.
+const OFFLINE_CODES = new Set(["connection_failed", "stream_idle_timeout"])
+const OFFLINE_TEXT = /Can'?t reach the API server|Connection lost mid-response|The response stopped arriving/i
+
+export type NetworkFaultCause = "blocked" | "offline"
+
+/** Which network fault this synthetic record reports: Anthropic refusing the network, or no network at all. */
+export function networkFaultCause(rec: NetworkBlockRecordLike, text: string | undefined): NetworkFaultCause | undefined {
+  if (isNetworkBlockRecord(rec, text)) return "blocked"
+  if (rec.isApiErrorMessage !== true) return undefined
+  if (typeof rec.apiError === "string") return OFFLINE_CODES.has(rec.apiError) ? "offline" : undefined
+  if (rec.apiErrorStatus !== undefined && rec.apiErrorStatus !== null) return undefined
+  return text !== undefined && OFFLINE_TEXT.test(text) ? "offline" : undefined
+}
+
 // ---- One outage, however many records it writes ----------------------------------------------------
 // Every refused turn writes its own block, and the continue that answers one clears it, so a thread the
 // probe and `claude` disagree about (a proxy only one of them uses) would write a fresh block, with a
@@ -44,6 +71,7 @@ export function isNetworkBlockRecord(rec: NetworkBlockRecordLike, text: string |
 // Frizz's own continues (a human's retry is theirs to spend), and only a real answer from the model ends
 // it. Both come from the transcript, so they hold across a restart.
 export interface NetworkBlockFault {
+  cause: NetworkFaultCause // what the newest record reported: refused, or never reached
   at: string // ISO8601 of the newest blocked record
   since: string // ISO8601 of the outage's first one
   bounces: number // Frizz's continues the network refused again

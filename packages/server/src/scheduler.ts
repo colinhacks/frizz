@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
+import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, restartResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
@@ -535,6 +535,28 @@ function isNetworkFenceFor(fenceId: string, at: string): boolean {
 }
 function isNetworkFenceId(fenceId: string): boolean {
   return fenceId.startsWith(NETWORK_FENCE_PREFIX)
+}
+
+// ---- THE RESTART RESUME -----------------------------------------------------------------------------
+// The machine shut down (or lost power, or restarted) in the middle of a turn. A Claude worker is a
+// detached broker daemon, so a Frizz restart leaves it running, but a machine going down does not: the
+// thread comes back as a dead process with its turn unfinished, the board's Stalled row, and until this
+// pass it waited for the human to click Retry on each one. Its recovery is that same Retry, so it is
+// sent here, once per cut-off, as soon as the server is back.
+//
+// What makes it a SHUTDOWN and not a crash is the clock: the turn's newest record is older than this
+// machine's boot, so no process from that turn can have outlived it. A worker that died while this
+// machine stayed up is a crash, and Retry stays the human's: resuming a crash on its own could loop.
+const CUTOFF_FENCE_PREFIX = "cutoff:"
+// A turn cut off more than a day ago is not restarted unannounced: whatever it was doing may no longer be
+// wanted. The Stalled row still offers Retry. The network block's cutoff, for the same reason.
+const CUTOFF_RESUME_MAX_AGE_MS = 24 * 60 * 60_000
+// Keyed on the turn's newest record, which is what the resume moves past: one continue per cut-off.
+function cutOffFenceId(lastActivityAt: string): string {
+  return `${CUTOFF_FENCE_PREFIX}${lastActivityAt}`
+}
+function isCutOffFenceId(fenceId: string): boolean {
+  return fenceId.startsWith(CUTOFF_FENCE_PREFIX)
 }
 
 // The message the resumed worker actually receives now lives in @frizz/shared (imported above), beside
@@ -1526,6 +1548,10 @@ export interface SchedulerDeps {
   // scheduler hold the wake as sent and confirm or re-send it later; "unknown" (or no hook at all) keeps
   // the old behaviour, delivered on return. See deliverDue and reconcileOutbox.
   wakeRuntimeState?: (slug: string, sessionId: string) => "alive" | "dead" | "unknown"
+  // When this machine last booted (epoch ms). A turn whose newest record is older was cut off by the
+  // machine going down, which the restart resume continues by itself (evalCutOffs). Absent in tests that
+  // do not exercise it, where a cut-off turn waits for the human's Retry.
+  machineBootedAtMs?: () => number
   // How long a sent wake waits for its transcript token before the runtime's survival alone confirms it.
   confirmGraceMs?: number
   // The per-thread quiet window (wake-store.ts WAKE_QUIET_WINDOW_MS): how long after a wake is handed
@@ -1766,6 +1792,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // Only an explicit stop sets the flag, and resuming the thread clears it.
       if (row.exited === 1) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
+    }
+    // A restart resume is bound to the cut-off it answers: the turn's newest record. Anything newer (the
+    // human's Retry, the resume itself reaching the worker) supersedes it, and so does a live process,
+    // which means someone already brought the thread back. Only a dead worker is addressable, and a dead
+    // worker is idle by definition: the in-flight turn is the cut-off, not work in progress.
+    if (isCutOffFenceId(item.fenceId)) {
+      if (!tele.lastActivityAt || cutOffFenceId(tele.lastActivityAt) !== item.fenceId) return "superseded"
+      if (snoozedNow(row, now())) return "superseded"
+      return deps.wakeRuntimeState?.(row.slug, row.session_id) === "dead" ? "current-idle" : "superseded"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
     // a re-snooze (a different fence id) and an ordinary follow-up (clears the row too — see
@@ -2292,6 +2327,39 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         reason: `Anthropic's API is reachable again (blocked ${b.at})`,
       }, now()).delivery
       log(`waker: queued ${b.slug} — ${item.reason}`)
+      checkpoint("after-enqueue", item)
+    }
+  }
+
+  function evalCutOffs(nowMs: number): void {
+    if (!deps.machineBootedAtMs || !deps.wakeRuntimeState) return
+    const bootedAtMs = deps.machineBootedAtMs()
+    for (const row of deps.storage.allSessions()) {
+      if (row.state === "archived" || row.archived === 1) continue
+      if (row.backend !== "claude" || row.claude_runtime !== "broker") continue
+      const tele = deps.tailer.get(row.slug)
+      if (!tele || tele.turn !== "in-flight" || !tele.lastActivityAt) continue
+      // A frozen AskUserQuestion was waiting on the human, and a continue would answer it for them.
+      if (tele.pendingAsk) continue
+      const atMs = Date.parse(tele.lastActivityAt)
+      // Died after this boot: a crash, not a shutdown (see CUTOFF_FENCE_PREFIX).
+      if (!Number.isFinite(atMs) || atMs >= bootedAtMs || nowMs - atMs > CUTOFF_RESUME_MAX_AGE_MS) continue
+      // The operator snoozed it: their park holds.
+      if (snoozedNow(row, nowMs)) continue
+      if (deps.wakeRuntimeState(row.slug, row.session_id) !== "dead") continue
+      const fenceId = cutOffFenceId(tele.lastActivityAt)
+      const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+      if (outbox.get(deliveryId)) continue
+      const item = outbox.enqueue({
+        id: deliveryId,
+        slug: row.slug,
+        sessionId: row.session_id,
+        fenceId,
+        hintKey: CUTOFF_FENCE_PREFIX,
+        message: restartResumeSteer(),
+        reason: `the machine went down mid-turn (last record ${tele.lastActivityAt})`,
+      }, now()).delivery
+      log(`waker: queued ${row.slug} — ${item.reason}`)
       checkpoint("after-enqueue", item)
     }
   }
@@ -6133,6 +6201,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     } catch (err) {
       if (err instanceof InjectedSchedulerCrash) throw err
       log(`waker: network-block resume pass failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      evalCutOffs(now())
+    } catch (err) {
+      if (err instanceof InjectedSchedulerCrash) throw err
+      log(`waker: restart resume pass failed: ${err instanceof Error ? err.message : String(err)}`)
     }
     try {
       evalSnoozes(now())

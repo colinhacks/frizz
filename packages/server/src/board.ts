@@ -1935,7 +1935,7 @@ function faultStopped(limitPause: ThreadView["limitPause"], tele: Pick<SessionTe
 export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock"> | undefined, nowMs: number, routeUnverifiable = false, stopped = false): ThreadView["networkBlock"] {
   const block = tele?.networkBlock
   if (!block) return undefined
-  return { backend: "claude", at: block.at, autoResume: !routeUnverifiable && !stopped && networkBlockAutoResumes(block, nowMs) }
+  return { backend: "claude", cause: block.cause, at: block.at, autoResume: !routeUnverifiable && !stopped && networkBlockAutoResumes(block, nowMs) }
 }
 
 // Project a fold-observed limit fault onto the wire view: which window blew, when, when it comes back,

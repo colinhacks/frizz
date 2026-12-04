@@ -2673,6 +2673,19 @@ export function carriesNetworkResumeWake(text: string): boolean {
   return parseMergedWake(text)?.some((part) => isNetworkResumeWake(part.body)) ?? false
 }
 
+/** The message a worker receives when the MACHINE shut down or restarted in the middle of its turn
+ *  (scheduler evalCutOffs): its process died with the turn unfinished, and this is the server bringing it
+ *  back once it is running again. It is the Retry a human would have clicked, plus the two things the
+ *  worker cannot see for itself — that the process went away, and what went with it. */
+export function restartResumeSteer(): string {
+  return "⏻ This machine shut down while you were mid-turn, so your process ended along with its sub-agents and background shells. Continue exactly where you left off. A command that was running when it shut down may have stopped partway, so check what it left before relying on it."
+}
+
+/** True when this is a restart-resume wake. The chat draws it as one hairline. */
+export function isRestartResumeWake(text: string): boolean {
+  return text.trim() === restartResumeSteer()
+}
+
 // ---- THE PARK-INTEGRITY WAKES (scheduler SOURCE 12) ------------------------------------------------
 // THE RULE THIS FILE ALREADY STATES, applied to the three formatters that never made it here: a wake
 // frizz composes ITSELF is a hairline, because it is one line of news about something outside the turn,
@@ -4588,6 +4601,10 @@ export type LimitPause = z.infer<typeof LimitPause>
 // answers (scheduler evalNetworkBlocks). Typed data only, like LimitPause.
 export const NetworkBlock = z.object({
   backend: z.literal("claude"),
+  // What the newest record reported: Anthropic refusing the network ("blocked"), or no connection to it at
+  // all ("offline": DNS, a dropped Wi-Fi, a stream that stopped arriving). One recovery for both. Absent
+  // from a server older than the offline cause, where it was always a block.
+  cause: z.enum(["blocked", "offline"]).optional(),
   at: z.string(), // ISO8601 of the blocked record
   // Whether Frizz will continue the thread itself once the API answers. False for an outage over a day
   // old, or one that kept refusing Frizz's continues (server backend/network-block.ts).

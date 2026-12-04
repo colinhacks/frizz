@@ -103,7 +103,7 @@ import {
 import { log as frizzLog } from "./logging.ts"
 import { createQuestionFaultBook, createQuestionRegistrar, type QuestionFaultBook } from "./question-fences.ts"
 import { projectScopedEnvironment } from "./project-launch.ts"
-import { homedir } from "node:os"
+import { homedir, uptime } from "node:os"
 
 export const CONTEXT_STARTUP_CLEANUP_TIMEOUT_MS = 4_000
 
@@ -1332,6 +1332,10 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // lives and is unlinked when it dies (liveBrokerRecords checks the pid), so "did the process that
     // took this wake survive" is one directory read. Codex and any row whose session moved on answer
     // "unknown", which keeps their wakes on the delivered-on-return path they always had.
+    // The restart resume (scheduler evalCutOffs): a turn whose newest record predates this boot was cut
+    // off by the machine going down. `uptime` counts from boot through sleep, so a laptop that only slept
+    // never reads as restarted.
+    machineBootedAtMs: () => Date.now() - uptime() * 1000,
     wakeRuntimeState: (slug, sessionId) => {
       const row = storage.getSession(slug)
       if (!row || row.session_id !== sessionId || row.backend !== "claude" || row.claude_runtime !== "broker" || !claudeBroker) return "unknown"

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -55,7 +55,7 @@ import { PhoneApprovalBar, PhoneApprovalSheet } from "./PhoneApprovals.tsx"
 import { PhoneApprovalsContext, phoneApprovalForBar, phoneApprovalRecords, type PhoneApprovals } from "../lib/phoneApprovals.ts"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
-import { limitResumeWhen, limitWindowName, NETWORK_BLOCK_LABEL, networkResumeWhen } from "../lib/stopReason.ts"
+import { limitResumeWhen, limitWindowName, networkBlockLabel, networkResumeWhen } from "../lib/stopReason.ts"
 import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
@@ -5821,7 +5821,7 @@ export function ProviderFaultCard({
   )
 }
 
-// ANTHROPIC REFUSED THE NETWORK. Rendered ONLY from the server's TYPED networkBlock, the limit card's trust
+// ANTHROPIC REFUSED THE NETWORK, OR THERE WAS NONE (`cause: "offline"`). Rendered ONLY from the server's TYPED networkBlock, the limit card's trust
 // rule. The provider's own line sits directly above it and already says what happened, why, and to check
 // the VPN or network, so this says only what that line cannot: that Frizz takes it from there (its probe
 // continues every blocked thread once the API answers). It never suggests turning a VPN ON, which would
@@ -5830,7 +5830,7 @@ export function ProviderFaultCard({
 export function NetworkBlockCard({ slug, block }: { slug: string; block: NonNullable<ThreadViewData["networkBlock"]> }) {
   const when = networkResumeWhen(block)
   return (
-    <TranscriptCard data-network-block tone="caution" icon={Globe} label={NETWORK_BLOCK_LABEL}>
+    <TranscriptCard data-network-block tone="caution" icon={block.cause === "offline" ? WifiOff : Globe} label={networkBlockLabel(block)}>
       <span className={CARD_BODY}>
         {when ? "Continuing automatically once Anthropic's API is reachable." : "Continue once Anthropic's API is reachable again."}
       </span>

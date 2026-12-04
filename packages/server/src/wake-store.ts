@@ -65,7 +65,7 @@ export const WAKE_QUIET_WINDOW_MS = 5 * 60_000
  *  TIMERS STAY HELD, and need to: a timer row stays `armed` until its wake is delivered (scheduler
  *  settleTimer), so a park on one keeps holding through the window and the card keeps its row. */
 export const WAKE_QUIET_EXEMPT_HINT_PREFIXES = [
-  "answers:", "limit:", "network:", "interrupt-ended:",
+  "answers:", "limit:", "network:", "cutoff:", "interrupt-ended:",
   "signoff:", "park:retired:", "park:nameless:", "park:dead:", "park:needs-input:",
   "park:question-fence:", "park:done-open-question:",
   "cmdwatch:", "cmdwatch-expired:", "cmdwatch-cancelled:",

@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { networkResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
+import { networkResumeSteer, restartResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
 import { NETWORK_BLOCK_MAX_BOUNCES } from "./backend/network-block.ts"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
 import { ANSWER_REOFFER_BACKOFF_MS, createScheduler, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
@@ -4047,10 +4047,87 @@ test("run-watch: a poll that did not read the holds or the attempt does not re-a
   assert.equal(h.resumes.length, 1, "a reading with no attempt is not a re-run")
 })
 
+// ---- THE RESTART RESUME ----------------------------------------------------------------------------
+// The machine went down mid-turn: the broker daemon is dead and the turn's newest record predates the boot.
+function brokerRow(slug: string, over: Partial<SessionRow> = {}): SessionRow {
+  return row(slug, { backend: "claude", ...over })
+}
+// The runtime is written by its own setter, as dispatch writes it, not by the upsert.
+function upsertBroker(h: Harness, r: SessionRow): void {
+  h.storage.upsertSession(r)
+  h.storage.setClaudeRuntime(r.slug, "broker")
+}
+function cutOffTele(at: string, over: Partial<SessionTelemetry> = {}): SessionTelemetry {
+  return { turn: "in-flight", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, lastActivityAt: at, ...over }
+}
+
+test("restart resume: every turn the machine's shutdown cut off continues once, and nothing else does", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 5 * 60_000
+  const beforeBoot = iso(bootedAt - 60_000)
+  upsertBroker(h, brokerRow("cut"))
+  h.tele.set("cut", cutOffTele(beforeBoot))
+  upsertBroker(h, brokerRow("also-cut"))
+  h.tele.set("also-cut", cutOffTele(iso(bootedAt - 3 * 3_600_000)))
+  // Died while this machine stayed up: a crash, and Retry stays the human's.
+  upsertBroker(h, brokerRow("crashed"))
+  h.tele.set("crashed", cutOffTele(iso(bootedAt + 60_000)))
+  // Its process outlived the boot record somehow, or someone already brought it back.
+  upsertBroker(h, brokerRow("alive"))
+  h.tele.set("alive", cutOffTele(beforeBoot))
+  // At rest when the machine went down: nothing was cut off.
+  upsertBroker(h, brokerRow("rested"))
+  h.tele.set("rested", cutOffTele(beforeBoot, { turn: "idle" }))
+  upsertBroker(h, brokerRow("stale"))
+  h.tele.set("stale", cutOffTele(iso(h.clock.ms - 25 * 3_600_000)))
+  upsertBroker(h, brokerRow("snoozed", { snoozed_until: iso(h.clock.ms + 3_600_000) }))
+  h.tele.set("snoozed", cutOffTele(beforeBoot))
+  upsertBroker(h, brokerRow("asking"))
+  h.tele.set("asking", cutOffTele(beforeBoot, { pendingAsk: { questions: [] } as unknown as SessionTelemetry["pendingAsk"] }))
+  upsertBroker(h, brokerRow("filed", { state: "archived", archived: 1 }))
+  h.tele.set("filed", cutOffTele(beforeBoot))
+  const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: (slug) => (slug === "alive" ? "alive" : "dead") })
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["also-cut", "cut"])
+  assert.ok(h.resumes.every((r) => r.message.includes(restartResumeSteer())))
+  await s.tick()
+  assert.equal(h.resumes.length, 2, "one continue per cut-off")
+  h.storage.close()
+})
+
+test("restart resume: the resume reaching the worker settles it, and a newer cut-off gets its own", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  const cutAt = iso(bootedAt - 60_000)
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(cutAt))
+  let alive = false
+  const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => (alive ? "alive" : "dead"), confirmGraceMs: 1_000 })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  // The cold resume brought the daemon back and the worker read the wake.
+  alive = true
+  h.tele.set("t", cutOffTele(iso(h.clock.ms), { lastUserText: `${h.resumes[0].message}\n\n${wakeDeliveryToken(h.resumes[0].deliveryId!)}` }))
+  h.clock.ms += 2_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "delivered, and the new turn is after the boot")
+  h.storage.close()
+})
+
+test("restart resume: without the boot clock, a cut-off turn waits for the human's Retry", async () => {
+  const h = harness()
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(iso(h.clock.ms - 3_600_000)))
+  const s = h.make({ wakeRuntimeState: () => "dead" })
+  await s.tick()
+  assert.deepEqual(h.resumes, [])
+  h.storage.close()
+})
+
 // ---- THE NETWORK-BLOCK RESUME ----------------------------------------------------------------------
 const BLOCK_AT = "2026-07-09T11:59:30.000Z"
 function blockedTele(at = BLOCK_AT, turn: TurnState = "idle", outage: { since?: string; bounces?: number } = {}): SessionTelemetry {
-  return { turn, permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, apiFault: true, networkBlock: { at, since: outage.since ?? at, bounces: outage.bounces ?? 0 } }
+  return { turn, permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, apiFault: true, networkBlock: { cause: "blocked", at, since: outage.since ?? at, bounces: outage.bounces ?? 0 } }
 }
 
 test("network block: every blocked thread continues once the probe reaches the API, once each", async () => {

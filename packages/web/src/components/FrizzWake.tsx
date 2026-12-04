@@ -30,8 +30,8 @@
 // shell has a body; and three marks on one row that all looked clickable (an underlined title, an
 // accent ref, the corner glyph) with no hierarchy between them.
 import { Fragment, useId, useRef, useState, type ReactNode } from "react"
-import { AlarmClock, Bell, Bot, Github, Globe, Hourglass, MessageCircleOff, Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
+import { AlarmClock, Bell, Bot, Github, Globe, Hourglass, MessageCircleOff, Power, Radio, RefreshCw, TerminalSquare } from "lucide-react"
+import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, isRestartResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
@@ -94,6 +94,7 @@ export function FrizzWake({ steer: served, text, sourceId, at }: { steer?: Githu
   const limit = parseLimitResumeWake(text)
   if (limit) return <LimitResumeDivider window={limit.window} sourceId={sourceId} at={at} />
   if (isNetworkResumeWake(text)) return <NetworkResumeDivider sourceId={sourceId} at={at} />
+  if (isRestartResumeWake(text)) return <RestartResumeDivider sourceId={sourceId} at={at} />
   const switched = parseLimitModelSwitchWake(text)
   if (switched) return <LimitModelSwitchDivider capped={switched.capped} to={switched.to} sourceId={sourceId} at={at} />
   const accountSwitch = parseLimitAccountSwitchWake(text)
@@ -625,6 +626,19 @@ function NetworkResumeDivider({ sourceId, at }: { sourceId?: string; at?: string
     <WakeDivider icon={Globe} sourceId={sourceId} marker="network-resume" ariaLabel="Anthropic reachable again — resuming" at={at}>
       <span className="min-w-0 truncate">
         Anthropic reachable<span className={WAKE_DIVIDER_WIDE_ONLY}> again — resuming</span>
+      </span>
+    </WakeDivider>
+  )
+}
+
+// The machine went down mid-turn and Frizz brought the thread back once it was up (scheduler evalCutOffs).
+// No card above it: the Stalled row was the only sign, so this line says both halves. Narrow:
+// `Machine restarted`, as the network's line drops its "— resuming".
+function RestartResumeDivider({ sourceId, at }: { sourceId?: string; at?: string }) {
+  return (
+    <WakeDivider icon={Power} sourceId={sourceId} marker="restart-resume" ariaLabel="Machine restarted mid-turn — resuming" at={at}>
+      <span className="min-w-0 truncate">
+        Machine restarted<span className={WAKE_DIVIDER_WIDE_ONLY}> mid-turn — resuming</span>
       </span>
     </WakeDivider>
   )
