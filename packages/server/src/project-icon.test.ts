@@ -216,6 +216,14 @@ test("an SVG favicon is the mark itself and beats a raster cut of it (Frizz)", (
   assert.equal(picked(root), join("packages", "web", "public", "favicon.svg"))
 })
 
+test("a folder of ordinary images does not spend the scan's budget (Pullfrog, on #217)", (t) => {
+  // 400 photos in a root `public/assets/images` used to fill the 400-file cap before the scan reached
+  // the monorepo member holding the real favicon, and the picker offered nothing at all.
+  const photos = Object.fromEntries(Array.from({ length: 420 }, (_, i) => [`public/assets/images/photo-${i}.svg`, svg(64)]))
+  const root = project(t, "mono", { ...photos, "apps/site/public/favicon.svg": svg(64) })
+  assert.equal(picked(root), join("apps", "site", "public", "favicon.svg"))
+})
+
 test("a favicon under public/assets/icons is found (Hey API)", (t) => {
   // Measured wrong: Hey API's site declares `web/public/assets/icons/favicon.svg` as its icon, and the
   // scan never entered `public/assets/icons`, so the picker offered the 48px `favicon.ico` alone.

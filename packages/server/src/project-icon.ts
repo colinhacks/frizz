@@ -666,8 +666,15 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
         continue
       }
       if (!MEASURABLE_IMAGE_EXTENSIONS.has(extension)) continue
-      const stem = name.slice(0, name.length - extension.length)
-      if (normalizeStem(stem).normalized === "favicon") iconHomes.add(directory)
+      const stem = normalizeStem(name.slice(0, name.length - extension.length))
+      if (stem.normalized === "favicon") iconHomes.add(directory)
+      // ONLY A FILE ITS NAME COULD VOUCH FOR SPENDS THE BUDGET. The scoring below drops the rest anyway,
+      // and counting them let 400 photos in a root `public/assets/images` end the scan before it reached
+      // `apps/site/public/favicon.svg` (Pullfrog, on colinhacks/frizz#217). A file only a manifest vouches
+      // for is pushed from the manifest itself.
+      const squareCut = stem.square && BRAND_KIT_DIRECTORIES.includes(basename(directory))
+      if (NEVER_AN_ICON.test(stem.normalized)) continue
+      if (!nameScore(stem.normalized) && !(stem.normalized === projectStem && projectStem.length > 1) && !squareCut) continue
       files.push({ path: join(directory, name), directory })
       if (files.length >= MAX_CANDIDATES) break
     }
