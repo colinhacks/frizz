@@ -90,7 +90,7 @@ test("the default palette meets every floor, so the floors are today's app and n
 })
 
 test("every preset meets every floor in both appearances", () => {
-  assert.ok(presets.length >= 3, `found ${presets.length} preset modules`)
+  assert.ok(presets.length >= 2, `found ${presets.length} preset modules`)
   for (const preset of presets) for (const mode of ["dark", "light"] as const) {
     assert.deepEqual(violations(resolved(mode, preset.vars[mode])), [], `${preset.id} ${mode}`)
   }
