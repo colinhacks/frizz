@@ -72,7 +72,9 @@ test("Done moves on to the row below the one filed, and reaches the rows above i
   assert.equal(next("four", rows, { three: Date.now() }), "five", "past a row filed a moment ago")
   assert.equal(next("five", rows, { three: Date.now(), four: Date.now() }), "one", "then wraps to the top")
   assert.equal(next("three", rows, { three: Date.now() }), "four", "the filed row's own optimistic Done keeps its place")
-  assert.equal(next("three", rows.filter((t) => t.id !== "three").concat({ ...rows[2]!, state: "archived" } as ThreadView)), "four", "a row the board already moved out goes back by its time")
+  const movedOut = rows.filter((t) => t.id !== "three").concat({ ...rows[2]!, state: "archived" } as ThreadView)
+  assert.equal(nextThreadNeedingYou(movedOut, "three", "fifo", {}, "all", true)?.id, "four", "a Queue row the board already moved out goes back by its time")
+  assert.equal(nextThreadNeedingYou(movedOut, "three", "fifo", {}, "all", false)?.id, "one", "one opened from Snoozed or Running had no place: the top row")
   assert.equal(nextThreadNeedingYou(rows, "three", "lifo", {})?.id, "two", "Newest first walks the other way")
 })
 
