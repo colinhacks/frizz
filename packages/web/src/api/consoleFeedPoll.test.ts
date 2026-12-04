@@ -122,17 +122,18 @@ test("a Console feed whose /ws never opens polls its project's deltas, applies t
     assert.deepEqual(polls.map((p) => [p.project, p.input]).sort(), [["alpha", { bootId: "boot-test", seq: 4 }], ["beta", { bootId: "boot-test", seq: 9 }]], "each project is asked for the deltas after the board it holds")
     assert.equal(store.connection, "open", "a polled board is a live one")
 
-    // A delta for alpha: a rename and a dispatch, applied under alpha's keys and nowhere else.
+    // A catch-up for alpha (what changed after seq 4, however many deltas that was): a rename and a
+    // dispatch, applied under alpha's keys and nowhere else.
     deltaAnswer = (project, input) =>
       project === "alpha" && input.seq === 4
-        ? { bootId: "boot-test", deltas: [{ type: "board-delta", seq: 5, bootId: "boot-test", upserts: [thread("a", "renamed"), thread("new")], removed: [] }] }
+        ? { bootId: "boot-test", deltas: [{ type: "board-delta", seq: 12, from: 4, bootId: "boot-test", upserts: [thread("a", "renamed"), thread("new")], removed: [] }] }
         : { bootId: "boot-test", deltas: [] }
     await runTimers()
     assert.deepEqual(titles(), ["alpha~a:renamed", "alpha~new:new", "beta~b:b"])
     await runTimers()
-    assert.deepEqual(asked.filter((a) => a.proc === "boardDeltas" && a.project === "alpha").at(-1)?.input, { bootId: "boot-test", seq: 5 }, "the next poll carries on from the delta applied")
+    assert.deepEqual(asked.filter((a) => a.proc === "boardDeltas" && a.project === "alpha").at(-1)?.input, { bootId: "boot-test", seq: 12 }, "the next poll carries on from the catch-up applied")
 
-    // The ring cannot answer (the poll fell too far behind): the project's board is read again, and only its.
+    // No catch-up can be made (another boot, a removal forgotten): the project's board is read again, and only its.
     boards.set("beta", { threads: [thread("b", "read again"), thread("c")], seq: 900 })
     deltaAnswer = (project) => (project === "beta" ? { bootId: "boot-test", resync: "expired" } : { bootId: "boot-test", deltas: [] })
     const reads = asked.filter((a) => a.proc === "boardState").length
@@ -164,6 +165,20 @@ test("a Console feed whose /ws never opens polls its project's deltas, applies t
     assert.equal(polled("alpha"), alphaPolls + 2, "alpha, still refused, polls on")
     betaProbe!.receive({ t: "event", event: { type: "board-delta", seq: 901, bootId: "boot-test", upserts: [thread("b", "over the socket")], removed: [] } })
     assert.ok(titles()!.includes("beta~b:over the socket"), "and beta's deltas now come down the socket")
+
+    // WHOSE SOCKET PUSHES A TRANSCRIPT is each project's own answer. Beta's socket makes the Console-wide
+    // `store.socketTranscripts` true, and alpha still polls `boardDeltas`, which carries no transcript:
+    // a thread of alpha's open on the Console is not pushed, so its focus read must not be skipped
+    // (transcript-live.ts transcriptFedBySocket asks socket.ts transcriptPushed, which routes here).
+    const { transcriptPushed } = await import("./socket.ts")
+    feed.consoleSubscribeTranscript("alpha~a")
+    feed.consoleSubscribeTranscript("beta~b")
+    assert.equal(store.socketTranscripts, true, "a sibling's socket sets the Console-wide flag")
+    assert.equal(transcriptPushed("alpha~a"), false, "a polling project's transcript is not pushed")
+    assert.equal(transcriptPushed("beta~b"), true, "a live project's subscribed transcript is")
+    assert.equal(transcriptPushed("beta~unsubscribed"), false, "and only one it subscribed")
+    feed.consoleUnsubscribeTranscript("alpha~a")
+    feed.consoleUnsubscribeTranscript("beta~b")
 
     // Leaving the Console stops every poll.
     feed.stopConsoleFeed()

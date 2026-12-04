@@ -4,11 +4,10 @@ import { createServer, type Server } from "node:http"
 import { once } from "node:events"
 import type { AddressInfo } from "node:net"
 import { WebSocket, type ClientOptions } from "ws"
-import type { BoardDelta, JsonPatchOp, SocketServerMsg, ThreadView, TranscriptMessage } from "@frizz/shared"
-import { applyJsonPatch } from "@frizz/shared"
+import type { BoardDelta, BoardSnapshot, JsonPatchOp, SocketServerMsg, ThreadView, TranscriptMessage } from "@frizz/shared"
+import { applyJsonPatch, BoardDiffer, transcriptMessageDigest } from "@frizz/shared"
 import { encodeCallerStamp } from "./audit.ts"
 import { Bus, Emitter } from "./bus.ts"
-import { DeltaRing } from "./board.ts"
 import {
   APP_SOCKET_MAX_MESSAGE_BYTES,
   createAppSocketServer,
@@ -76,31 +75,45 @@ interface Harness {
   transcriptChange: Emitter<string[]>
   transcripts: Map<string, TranscriptMessage[]>
   appSocket: ReturnType<typeof createAppSocketServer>
-  // The board's delta stream as board.ts runs it: publish one, and it is remembered by the real ring
-  // (DeltaRing) and put on the bus. `seq()` is the last one published; it starts at 7.
+  // The board's delta stream as board.ts runs it: a real BoardDiffer over a board of the threads
+  // published so far, its delta put on the bus, and a resume answered by the differ's catch-up. `seq()`
+  // is the last one published; it starts at 7.
   publishDelta: (upserts?: ThreadView[], removed?: string[]) => BoardDelta
   seq: () => number
   close: () => Promise<void>
 }
 
-async function startHarness(overrides: Partial<AppSocketDeps> = {}, ringSize = 512): Promise<Harness> {
+async function startHarness(overrides: Partial<AppSocketDeps> = {}, tombstoneMax?: number): Promise<Harness> {
   const bus = new Bus()
   const transcriptChange = new Emitter<string[]>()
   const transcripts = new Map<string, TranscriptMessage[]>()
-  let seq = 7
-  const ring = new DeltaRing(() => seq, ringSize)
+  const differ = new BoardDiffer(Date.now, undefined, tombstoneMax)
+  const threads = new Map<string, ThreadView>()
+  const board = (name: string): BoardSnapshot => ({ projectDir: "/p", projectName: name, projectLabel: "p", threads: [...threads.values()], errors: [], warnings: [] }) as BoardSnapshot
+  // Seven board-level changes, so the stream starts at seq 7 with no thread on it.
+  for (let i = 1; i <= 7; i++) differ.diff(board(`p${i}`))
+  const seq = () => differ.currentSeq()
   const publishDelta = (upserts: ThreadView[] = [], removed: string[] = []): BoardDelta => {
-    const event: BoardDelta = { type: "board-delta", seq: ++seq, bootId: "boot-1", upserts, removed }
-    ring.remember(event)
+    for (const t of upserts) threads.set(t.id, t)
+    for (const id of removed) threads.delete(id)
+    const d = differ.diff(board("p7"))
+    if (!d) return assert.fail("publishDelta changed nothing")
+    const event: BoardDelta = { type: "board-delta", seq: d.seq, bootId: "boot-1", upserts: d.upserts, removed: d.removed }
     bus.publish(event)
     return event
+  }
+  const catchUp = (since: number): BoardDelta[] | null => {
+    const d = differ.since(since)
+    if (!d) return null
+    if (!d.upserts.length && !d.removed.length) return []
+    return [{ type: "board-delta", seq: d.seq, from: since, bootId: "boot-1", upserts: d.upserts, removed: d.removed }]
   }
   const appSocket = createAppSocketServer({
     bus,
     bootId: "boot-1",
     transcriptChange,
-    currentSeq: () => seq,
-    boardDeltasSince: (since) => ring.since(since),
+    currentSeq: seq,
+    boardDeltasSince: catchUp,
     readTranscript: (slug) => ({ messages: transcripts.get(slug) ?? [] }),
     ...overrides,
   })
@@ -118,7 +131,7 @@ async function startHarness(overrides: Partial<AppSocketDeps> = {}, ringSize = 5
     transcripts,
     appSocket,
     publishDelta,
-    seq: () => seq,
+    seq,
     close: () =>
       new Promise<void>((r) => {
         void appSocket.close().finally(() => server.close(() => r()))
@@ -204,16 +217,20 @@ const deltaSeq = (m: SocketServerMsg): number => {
 }
 
 // THE BOARD CHANNEL CARRIES DELTAS, NEVER A BOARD. A page reads the board over HTTP (`boardState`,
-// which names its seq), then tells the socket which (boot, seq) it holds; the socket replays every
-// delta after that seq from the board's ring and then streams live ones. When the ring cannot cover
-// the gap it sends a small `board-resync` and the page reads the board over HTTP again. These pin the
-// promise that matters: a client is never handed a board that misses a delta.
+// which names its seq), then tells the socket which (boot, seq) it holds; the socket sends what changed
+// after that seq as ONE catch-up delta (`from`, BoardDiffer.since) and then streams live ones. When no
+// catch-up can be made it sends a small `board-resync` and the page reads the board over HTTP again.
+// These pin the promise that matters: a client is never handed a board that misses a change.
+const catchUpOf = (m: SocketServerMsg): BoardDelta => {
+  if (m.t !== "event" || m.event.type !== "board-delta") return assert.fail(`not a board delta: ${JSON.stringify(m)}`)
+  return m.event
+}
 
 test("board: connect says hello with the boot and seq, and sends no board", async () => {
   const h = await startHarness()
   try {
     const c = await connectClient(h.port)
-    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: 7 })
+    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: 7, transcriptHeld: true, ping: true })
     await c.expectNone(50)
     c.ws.close()
   } finally {
@@ -237,17 +254,24 @@ test("board: no delta reaches a client before it names its seq", async () => {
   }
 })
 
-test("board: resuming replays exactly the missed deltas, in order, then streams live ones", async () => {
+test("board: resuming sends what changed as one catch-up, each thread as it stands now, then streams live ones", async () => {
   const h = await startHarness()
   try {
     const c = await connectClient(h.port)
     await c.next() // hello
-    // The page read the board at seq 7; three deltas landed before it resumed.
+    // The page read the board at seq 7; four deltas landed before it resumed, two of them on one thread.
     for (const id of ["a", "b", "c"]) h.publishDelta([view(id)])
+    const latest = view("a", { title: "a, moved again" })
+    h.publishDelta([latest])
     resume(c.ws, 7)
-    assert.deepEqual([deltaSeq(await c.next()), deltaSeq(await c.next()), deltaSeq(await c.next())], [8, 9, 10])
+    const caught = catchUpOf(await c.next())
+    assert.equal(caught.seq, 11)
+    assert.equal(caught.from, 7, "a catch-up names the seq it applies to")
+    assert.deepEqual(caught.upserts.map((t) => t.id).sort(), ["a", "b", "c"], "each thread once")
+    assert.deepEqual(caught.upserts.find((t) => t.id === "a"), latest, "as it stands now")
+    await c.expectNone(30)
     h.publishDelta([view("d")])
-    assert.equal(deltaSeq(await c.next()), 11)
+    assert.equal(deltaSeq(await c.next()), 12)
     await c.expectNone(50)
     c.ws.close()
   } finally {
@@ -259,11 +283,11 @@ test("board: a delta published between the HTTP read and the socket connecting i
   const h = await startHarness()
   try {
     // The page's HTTP read saw seq 7. Before its socket even opened, a delta landed: it was on the bus
-    // with nobody to receive it, so only the ring can deliver it.
+    // with nobody to receive it, so only the catch-up can deliver it.
     const read = h.seq()
     const missed = h.publishDelta([view("landed-in-the-gap", { title: "new" })])
     const c = await connectClient(h.port)
-    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: missed.seq })
+    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: missed.seq, transcriptHeld: true, ping: true })
     resume(c.ws, read)
     const got = await c.next()
     assert.equal(deltaSeq(got), missed.seq)
@@ -284,8 +308,8 @@ test("board: a client already current gets nothing until the next delta, and nev
     await c.expectNone(50)
     h.publishDelta([view("a")])
     assert.equal(deltaSeq(await c.next()), 8)
-    // A second resume from an older seq (a client that re-read the board) replays from there, and the
-    // live stream picks up after it without repeating what the replay carried.
+    // A second resume from an older seq (a client that re-read the board) is caught up from there, and
+    // the live stream picks up after it without repeating what the catch-up carried.
     h.publishDelta([view("b")])
     assert.equal(deltaSeq(await c.next()), 9)
     resume(c.ws, 8)
@@ -332,39 +356,61 @@ test("board: a seq the server has not reached yet is answered with a resync", as
   }
 })
 
-test("board: a reconnect after the ring has rolled over is answered with a resync, and the re-read seq resumes", async () => {
-  const h = await startHarness({}, 4)
+test("board: a reconnect after any gap is caught up with the threads that changed and the ones removed", async () => {
+  const h = await startHarness()
   try {
     const first = await connectClient(h.port)
     await first.next() // hello
     resume(first.ws, 7)
-    h.publishDelta([view("a")])
+    h.publishDelta([view("a"), view("gone")])
     assert.equal(deltaSeq(await first.next()), 8)
     const closed = once(first.ws, "close")
     first.ws.close()
     await closed
 
-    // Offline long enough for the ring (4 deltas here) to move past seq 8.
-    for (let i = 0; i < 6; i++) h.publishDelta([view(`b${i}`)])
+    // Away for 600 deltas: one thread churning, one removed, one added. The ring this replaced kept two
+    // minutes of deltas, so this resume used to read the whole board.
+    for (let i = 0; i < 600; i++) h.publishDelta([view("a", { title: `step ${i}` })])
+    h.publishDelta([view("new")], ["gone"])
     const again = await connectClient(h.port)
-    assert.deepEqual(await again.next(), { t: "hello", bootId: "boot-1", seq: 14 })
+    assert.deepEqual(await again.next(), { t: "hello", bootId: "boot-1", seq: 609, transcriptHeld: true, ping: true })
     resume(again.ws, 8)
-    assert.deepEqual(await again.next(), { t: "board-resync", reason: "expired" })
+    const caught = catchUpOf(await again.next())
+    assert.equal(caught.from, 8)
+    assert.equal(caught.seq, 609)
+    assert.deepEqual(caught.upserts.map((t) => [t.id, t.title]).sort(), [["a", "step 599"], ["new", "new"]])
+    assert.deepEqual(caught.removed, ["gone"])
     await again.expectNone(30)
-    // The client read the board again (at 14); the ring still covers that.
     h.publishDelta([view("c")])
-    resume(again.ws, 14)
-    assert.equal(deltaSeq(await again.next()), 15)
-    // And one seq inside the ring replays from there.
-    resume(again.ws, 12)
-    assert.deepEqual([deltaSeq(await again.next()), deltaSeq(await again.next()), deltaSeq(await again.next())], [13, 14, 15])
+    assert.equal(deltaSeq(await again.next()), 610)
     again.ws.close()
   } finally {
     await h.close()
   }
 })
 
-test("board: a gap too big to replay in one burst is answered with a resync, not a partial replay", async () => {
+test("board: a resume from before the oldest removal still remembered is answered with a resync", async () => {
+  const h = await startHarness({}, 2)
+  try {
+    const c = await connectClient(h.port)
+    await c.next() // hello
+    for (const id of ["a", "b", "c"]) h.publishDelta([view(id)]) // 8, 9, 10
+    for (const id of ["a", "b", "c"]) h.publishDelta([], [id]) // 11, 12, 13: the first tombstone is pruned
+    // A board held at 10 never heard that "a" went, and the board no longer remembers it did.
+    resume(c.ws, 10)
+    assert.deepEqual(await c.next(), { t: "board-resync", reason: "expired" })
+    // One held after that removal is caught up as usual.
+    resume(c.ws, 11)
+    const caught = catchUpOf(await c.next())
+    assert.deepEqual(caught.removed, ["b", "c"])
+    assert.deepEqual(caught.upserts, [])
+    c.ws.close()
+  } finally {
+    await h.close()
+  }
+})
+
+test("board: a catch-up too big to send in one burst is answered with a resync, not a partial one", async () => {
   const h = await startHarness({ maxReplayBytes: 1_000 })
   try {
     const c = await connectClient(h.port)
@@ -373,9 +419,11 @@ test("board: a gap too big to replay in one burst is answered with a resync, not
     resume(c.ws, 7)
     assert.deepEqual(await c.next(), { t: "board-resync", reason: "expired" })
     await c.expectNone(30)
-    // A gap that fits replays as usual.
+    // A gap that fits is caught up as usual.
     resume(c.ws, 13)
-    assert.deepEqual([deltaSeq(await c.next()), deltaSeq(await c.next())], [14, 15])
+    const caught = catchUpOf(await c.next())
+    assert.equal(caught.seq, 15)
+    assert.deepEqual(caught.upserts.map((t) => t.id), ["t6", "t7"])
     c.ws.close()
   } finally {
     await h.close()
@@ -729,7 +777,7 @@ test("protocol: bus board-delta + notify are forwarded as {t:'event'}", async ()
     await c.next() // hello
     resume(c.ws, 7)
 
-    h.publishDelta()
+    h.publishDelta([view("a")])
     const delta = await c.next()
     assert.equal(delta.t, "event")
     if (delta.t === "event") assert.equal(delta.event.type, "board-delta")
@@ -1674,6 +1722,108 @@ test("patches: a window that shares nothing with the last one goes whole", async
   }
 })
 
+// A SUBSCRIPTION THAT NAMES THE WINDOW HELD (`sub` with `held`): the window an HTTP read delivered as
+// the thread opened, or the one a dropped socket left behind. It is answered with only what the client
+// lacks, against exactly what it named, and never trusted past a message that differs.
+test("held: a sub naming the window held is answered with the tail it lacks, or an empty tail when it lacks nothing", async () => {
+  const page = { beforeCursor: "c-1", hasEarlier: true, reachedTurnBoundary: true, transcriptKey: "k-1" }
+  const window = (from: number, to: number, last = "") =>
+    Array.from({ length: to - from }, (_, i) => msg(`message ${from + i}${i === to - from - 1 ? last : ""}`))
+  let current = window(0, 40)
+  const h = await startHarness({ readTranscript: () => ({ messages: current, page }) })
+  const digests = (messages: TranscriptMessage[]) => messages.map((m) => transcriptMessageDigest(JSON.stringify(m)))
+  const rebuild = (held: TranscriptMessage[], m: SocketServerMsg) => {
+    if (m.t !== "transcript-tail") return assert.fail(`not a tail: ${JSON.stringify(m).slice(0, 120)}`)
+    assert.equal(m.from, held.length)
+    return held.slice(m.drop, m.drop + m.keep).concat(m.messages)
+  }
+  try {
+    const c = await connectClient(h.port, "/_frizz/ws?patch=1")
+    await c.next() // hello
+
+    // Holding the window as it is: an empty tail with the page, a few hundred bytes for a 40-message window.
+    const held = window(0, 40)
+    c.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: digests(held) }))
+    const same = await c.next()
+    assert.equal(same.t, "transcript-tail")
+    if (same.t === "transcript-tail") {
+      assert.deepEqual(same.messages, [])
+      assert.deepEqual(same.page, page, "the page rides it, so the client's envelope is current too")
+    }
+    assert.deepEqual(rebuild(held, same), current)
+
+    // Away while the thread moved on: the window slid by three and its last message changed in place.
+    // The resumed subscription is sent those messages and nothing else, and the live stream patches on.
+    c.ws.send(JSON.stringify({ t: "unsub", topic: "transcript", slug: "t" }))
+    current = window(3, 43, " (edited)")
+    c.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: digests(held) }))
+    const tail = await c.next()
+    let now = rebuild(held, tail)
+    assert.deepEqual(now, current)
+    if (tail.t === "transcript-tail") assert.equal(tail.messages.length, 3)
+    current = window(3, 44)
+    h.transcriptChange.emit(["t"])
+    now = rebuild(now, await c.next())
+    assert.deepEqual(now, current, "a live tail follows the resumed one, against the window it rebuilt")
+
+    // A window that shares nothing with what the client named (another session) goes whole.
+    c.ws.send(JSON.stringify({ t: "unsub", topic: "transcript", slug: "t" }))
+    c.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: digests([msg("something else")]) }))
+    const whole = await c.next()
+    assert.equal(whole.t, "transcript")
+    c.ws.close()
+  } finally {
+    await h.close()
+  }
+})
+
+test("held: a message the client holds in another shape ends the kept run; a plain connection ignores the claim", async () => {
+  const current = [msg("a"), msg("b"), msg("c"), msg("d")]
+  const h = await startHarness({ readTranscript: () => ({ messages: current }) })
+  try {
+    const patched = await connectClient(h.port, "/_frizz/ws?patch=1")
+    await patched.next()
+    // The client's "b" differs (a field it holds that the server's does not): kept only up to it.
+    const held = [msg("a"), { ...msg("b"), extra: true } as TranscriptMessage, msg("c"), msg("d")]
+    patched.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: held.map((m) => transcriptMessageDigest(JSON.stringify(m))) }))
+    const tail = await patched.next()
+    // A tail of the three messages after it (still smaller than the window), and the client ends exact.
+    assert.equal(tail.t, "transcript-tail")
+    if (tail.t !== "transcript-tail") throw new Error("expected a tail")
+    assert.equal(tail.keep, 1)
+    assert.deepEqual(held.slice(tail.drop, tail.drop + tail.keep).concat(tail.messages), current)
+
+    // A connection that did not ask for patches cannot take a tail at all: whole, as before.
+    const plain = await connectClient(h.port)
+    await plain.next()
+    plain.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: current.map((m) => transcriptMessageDigest(JSON.stringify(m))) }))
+    const whole = await plain.next()
+    assert.equal(whole.t, "transcript")
+    patched.ws.close()
+    plain.ws.close()
+  } finally {
+    await h.close()
+  }
+})
+
+test("ping: answered at once with a heartbeat, and a remote caller may send it", async () => {
+  const h = await startHarness()
+  try {
+    // A phone through the relay is a remote caller, and the one that sends it most.
+    const remote = { headers: { "x-frizz-caller": encodeCallerStamp({ via: "public", remote: "127.0.0.1", session: "Ab3dE9xY", access: "read-and-answer" }) } }
+    const c = await connectClient(h.port, "/_frizz/ws?patch=1", remote)
+    await c.next() // hello
+    c.ws.send(JSON.stringify({ t: "ping" }))
+    assert.deepEqual(await c.next(200), { t: "hb" })
+    assert.equal(c.ws.readyState, WebSocket.OPEN)
+    c.ws.send(JSON.stringify({ t: "ping", extra: 1 }))
+    const closed = once(c.ws, "close") as Promise<[number, Buffer]>
+    assert.equal((await closed)[0], 1008, "a malformed ping is rejected like any other message")
+  } finally {
+    await h.close()
+  }
+})
+
 test("patches: a live board delta reaches a patch client as edits to the view it holds, a replay and a plain client whole", async () => {
   const h = await startHarness()
   const big = (n: number) => Array.from({ length: 20 }, (_, i) => ({ label: `agent ${i}`, state: "running", lastActivityAt: `t${i === 3 ? n : 0}` }))
@@ -1682,14 +1832,14 @@ test("patches: a live board delta reaches a patch client as edits to the view it
     const plain = await connectClient(h.port)
     await patched.next()
     await plain.next()
-    // Published before either resumes: replayed whole, and it is what the patches below are made against.
+    // Published before either resumes: caught up whole, and it is what the patches below are made against.
     const v1 = view("a", { title: "first", subAgents: big(1) } as Partial<ThreadView>)
     h.publishDelta([v1])
     for (const c of [patched, plain]) resume(c.ws, 7)
     const replayed = await patched.next()
     assert.ok(replayed.t === "event" && replayed.event.type === "board-delta")
     if (replayed.t !== "event" || replayed.event.type !== "board-delta") return
-    assert.equal(replayed.event.patches, undefined, "a replay is never patched")
+    assert.equal(replayed.event.patches, undefined, "a catch-up is never patched")
     assert.deepEqual(replayed.event.upserts, [v1])
     await plain.next()
 
