@@ -37,20 +37,23 @@ export function isNetworkBlockRecord(rec: NetworkBlockRecordLike, text: string |
 }
 
 // ---- THE MACHINE WENT OFFLINE: the same fault, another cause ----------------------------------------
-// When the request never gets an answer at all (the Wi-Fi dropped, DNS fails, the laptop left the café),
-// Claude Code retries for a while and then writes the same kind of synthetic record, with no HTTP status.
-// Verified shapes (real transcripts on this Mac, claude-code 2.1.317–2.1.334):
+// When the request never gets an answer at all (the Wi-Fi dropped, DNS fails, the laptop slept or left the
+// café), Claude Code retries for a while and then writes the same kind of synthetic record, with no HTTP
+// status. Verified shapes (real transcripts on this Mac, claude-code 2.1.317–2.1.334; the code checked in
+// the pinned 2.1.336):
 //
 //   apiError "connection_failed":   "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
 //                                   "API Error: Connection lost mid-response. The response above may be incomplete."
 //   apiError "stream_idle_timeout": "API Error: The response stopped arriving. The response above may be incomplete."
+//   apiError "computer_slept":      "API Error: Your computer went to sleep mid-response. The response above may be incomplete."
 //
-// Every one of them carries `error: "server_error"` and `apiErrorStatus` unset. The CLI's own code decides;
-// the wording is the fallback for a record without one, and only with no status at all, because a 5xx
-// rides `server_error` too and is no connection fault. The recovery is the network block's: a plain
-// continue once the probe below reaches the API, so both causes are one fault with one waker.
-const OFFLINE_CODES = new Set(["connection_failed", "stream_idle_timeout"])
-const OFFLINE_TEXT = /Can'?t reach the API server|Connection lost mid-response|The response stopped arriving/i
+// Every one of them carries `error: "server_error"` and `apiErrorStatus` unset. The CLI's code alone
+// decides, with no fallback to the wording: 2.1.336 writes the same "Connection lost mid-response" with NO
+// code for a stream it aborted itself (an interrupt) or one cut for a reason it could not name, and a 5xx
+// rides `server_error` too. A CLI that renames the codes degrades to today's plain rest, never to a
+// continue nobody asked for. The recovery is the network block's: a plain continue once the probe below
+// reaches the API, so both causes are one fault with one waker.
+const OFFLINE_CODES = new Set(["connection_failed", "stream_idle_timeout", "computer_slept"])
 
 export type NetworkFaultCause = "blocked" | "offline"
 
@@ -58,9 +61,7 @@ export type NetworkFaultCause = "blocked" | "offline"
 export function networkFaultCause(rec: NetworkBlockRecordLike, text: string | undefined): NetworkFaultCause | undefined {
   if (isNetworkBlockRecord(rec, text)) return "blocked"
   if (rec.isApiErrorMessage !== true) return undefined
-  if (typeof rec.apiError === "string") return OFFLINE_CODES.has(rec.apiError) ? "offline" : undefined
-  if (rec.apiErrorStatus !== undefined && rec.apiErrorStatus !== null) return undefined
-  return text !== undefined && OFFLINE_TEXT.test(text) ? "offline" : undefined
+  return typeof rec.apiError === "string" && OFFLINE_CODES.has(rec.apiError) ? "offline" : undefined
 }
 
 // ---- One outage, however many records it writes ----------------------------------------------------

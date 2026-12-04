@@ -4091,6 +4091,8 @@ test("restart resume: every turn the machine's shutdown cut off continues once, 
   h.tele.set("stopped", cutOffTele(beforeBoot))
   const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: (slug) => (slug === "alive" ? "alive" : "dead") })
   await s.tick()
+  assert.equal(h.resumes.length, 1, "one cold start per tick, not every cut-off thread at once")
+  await s.tick()
   assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["also-cut", "cut"])
   assert.ok(h.resumes.every((r) => r.message.includes(restartResumeSteer())))
   await s.tick()
@@ -4176,6 +4178,8 @@ test("restart resume: a snooze holds the resume, and it goes once the snooze end
       if (failing) throw new Error("the daemon exited before it became ready")
     },
   })
+  // One cold start per tick: the second thread's resume goes on the next.
+  await s.tick()
   await s.tick()
   assert.equal(h.resumes.length, 2)
   // The operator snoozes one thread for an hour and stops the other while their retries are pending.

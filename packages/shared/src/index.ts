@@ -2678,7 +2678,7 @@ export function carriesNetworkResumeWake(text: string): boolean {
  *  back once it is running again. It is the Retry a human would have clicked, plus the two things the
  *  worker cannot see for itself — that the process went away, and what went with it. */
 export function restartResumeSteer(): string {
-  return "⏻ This machine shut down while you were mid-turn, so your process ended along with its sub-agents and background shells. Continue exactly where you left off. A command that was running when it shut down may have stopped partway, so check what it left before relying on it."
+  return "⏻ This machine shut down while you were mid-turn, so your process ended along with its sub-agents and background shells. Continue exactly where you left off. A command that was running when it shut down may have stopped partway, or finished without you seeing its result: check what it left before relying on it, and before running anything with an outside effect again (a push, a merge, a publish, a migration), check whether it already happened."
 }
 
 /** True when this is a restart-resume wake. The chat draws it as one hairline. */

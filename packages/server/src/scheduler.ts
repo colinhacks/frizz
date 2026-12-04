@@ -551,6 +551,10 @@ const CUTOFF_FENCE_PREFIX = "cutoff:"
 // A turn cut off more than a day ago is not restarted unannounced: whatever it was doing may no longer be
 // wanted. The Stalled row still offers Retry. The network block's cutoff, for the same reason.
 const CUTOFF_RESUME_MAX_AGE_MS = 24 * 60 * 60_000
+// A reboot cuts off every thread that was mid-turn at once, and each resume forks a fresh `claude`. One is
+// queued per tick (10s), so a machine that is still booting is not handed a dozen cold starts in the same
+// second; the rest follow on the next ticks.
+const CUTOFF_RESUMES_PER_TICK = 1
 // Keyed on the turn's newest record, which is what the resume moves past: one continue per cut-off. A
 // continue the operator's snooze cancelled before it went out has not answered its cut-off, so the cut-off
 // is offered again once the snooze ends, as a new generation (`cutoff:<at>#2`), the way networkFenceId does.
@@ -2354,6 +2358,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   function evalCutOffs(nowMs: number): void {
     if (!deps.machineBootedAtMs || !deps.wakeRuntimeState) return
     const bootedAtMs = deps.machineBootedAtMs()
+    let queued = 0
     for (const row of deps.storage.allSessions()) {
       if (row.state === "archived" || row.archived === 1) continue
       if (row.backend !== "claude" || row.claude_runtime !== "broker") continue
@@ -2393,6 +2398,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }, now()).delivery
       log(`waker: queued ${row.slug} — ${item.reason}`)
       checkpoint("after-enqueue", item)
+      if (++queued >= CUTOFF_RESUMES_PER_TICK) return
     }
   }
 

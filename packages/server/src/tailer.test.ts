@@ -6141,7 +6141,7 @@ test("networkBlock: a connection failure raises it as offline, and joins the out
     ["connection_failed", "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"],
     ["connection_failed", "API Error: Connection lost mid-response. The response above may be incomplete."],
     ["stream_idle_timeout", "API Error: The response stopped arriving. The response above may be incomplete."],
-    [undefined, "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"],
+    ["computer_slept", "API Error: Your computer went to sleep mid-response. The response above may be incomplete."],
   ]
   for (const [code, text] of cases) {
     const s = newTailState("t", "sid", "/x")
@@ -6161,6 +6161,9 @@ test("networkBlock: other server errors are not offline", () => {
   assert.equal(s.networkBlock, undefined, "an overload is Anthropic's, and a continue on a probe would only meet it again")
   applyRecord(s, offline("2026-12-04T09:00:01.000Z", "rate_limited", "API Error: Can't reach the API server"))
   assert.equal(s.networkBlock, undefined, "a code the CLI names decides, whatever the wording")
+  // The pinned CLI writes these words with no code for a stream it aborted itself, an interrupt included.
+  applyRecord(s, offline("2026-12-04T09:00:02.000Z", undefined, "API Error: Connection lost mid-response. The response above may be incomplete."))
+  assert.equal(s.networkBlock, undefined, "no code, no continue: the wording alone also covers an aborted stream")
 })
 
 test("networkBlock: an ordinary 400 never raises it", () => {

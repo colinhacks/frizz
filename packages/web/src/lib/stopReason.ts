@@ -43,7 +43,7 @@ export function networkBlockLabel(b: Pick<NetworkBlock, "cause"> | undefined): s
 
 /** The phone row's shorter words for the same stop. */
 export function networkBlockShortLabel(b: Pick<NetworkBlock, "cause"> | undefined): string {
-  return b?.cause === "offline" ? "Offline" : "Network blocked"
+  return b?.cause === "offline" ? "Connection lost" : "Network blocked"
 }
 
 /** When Frizz continues a network-blocked thread: once its probe reaches the API again, and null when it
