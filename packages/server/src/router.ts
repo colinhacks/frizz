@@ -3858,9 +3858,11 @@ export function createRouter(ctx: AppContext) {
               ? nextScheduledRun(cron, nowMs)
               : row.next_run_at
           // A worker's write to what a run does caps it at that worker (scheduleCaps); a pause, a resume,
-          // a new title or cadence changes nothing a run is allowed to do.
+          // a new title or cadence changes nothing a run is allowed to do. The caps merge into the row AS IT
+          // IS NOW, read after the profile check's await and written in the same synchronous step, so an edit
+          // that overlapped this one cannot have its cap overwritten by a map read before it landed.
           const writesRun = input.prompt !== undefined || profileTouched
-          const caps = scheduleCaps(row, writer && writesRun ? threadPermissionOf(writer) : undefined)
+          const caps = scheduleCaps(scheduleNamed(row.id), writer && writesRun ? threadPermissionOf(writer) : undefined)
           ctx.storage.updateSchedule(row.id, {
             title: input.title ?? row.title, prompt: input.prompt ?? row.prompt, cron, ...profile, enabled, nextRunAtMs, ...caps,
           }, nowMs)

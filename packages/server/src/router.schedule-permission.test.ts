@@ -57,11 +57,16 @@ function sandbox(t: { after: (fn: () => void) => void }) {
     getSettings: () => ({ permissionMode: "bypassPermissions" }),
   } as unknown as AppContext
   const router = createRouter(ctx)
-  const worker = (slug: string, permission_mode: string, backend = "claude") => storage.upsertSession({
-    slug, session_id: `sid-${slug}`, thread_name: `frizz-${slug}`, spawned_at: "2026-12-04T00:00:00.000Z",
-    last_read_at: null, unread: 0, exited: 1, archived: 0, rested_at: null, title_auto: 0, title: slug,
-    state: "open", meta: null, seen_at: null, transcript_id: null, permission_mode, backend,
-  } as SessionRow)
+  const worker = (slug: string, permission_mode: string, backend = "claude") => {
+    storage.upsertSession({
+      slug, session_id: `sid-${slug}`, thread_name: `frizz-${slug}`, spawned_at: "2026-12-04T00:00:00.000Z",
+      last_read_at: null, unread: 0, exited: 1, archived: 0, rested_at: null, title_auto: 0, title: slug,
+      state: "open", meta: null, seen_at: null, transcript_id: null, permission_mode,
+    } as SessionRow)
+    // An upsert never writes the backend column; a thread's harness is stamped on its own.
+    storage.setBackend(slug, backend)
+    assert.equal(storage.getSession(slug)?.backend, backend)
+  }
   const runNow = async (id: string) => {
     await router.scheduleRunNow.handler({ input: { id } })
     return dispatched.at(-1)!.permissionMode
@@ -122,4 +127,17 @@ test("a worker on another backend cannot loosen a cap by editing the profile", a
   await router.scheduleUpdate.handler({ input: { id: made.id, model: "sonnet", from: "elsewhere" } })
   assert.equal(await runNow(made.id), "acceptEdits")
   assert.equal(await runByClock(made.id), "acceptEdits")
+})
+
+test("two worker edits that overlap both keep their caps", async (t) => {
+  const { router, worker, runNow } = sandbox(t)
+  worker("careful", "acceptEdits")
+  worker("elsewhere", "bypassPermissions", "opencode")
+  const made = await router.scheduleCreate.handler({ input: { ...schedule, title: "Triage" } })
+  // Each reads the row, then awaits its profile check, before it writes: both touch the profile.
+  await Promise.all([
+    router.scheduleUpdate.handler({ input: { id: made.id, prompt: "Triage, carefully.", effort: "high", from: "careful" } }),
+    router.scheduleUpdate.handler({ input: { id: made.id, model: "sonnet", from: "elsewhere" } }),
+  ])
+  assert.equal(await runNow(made.id), "acceptEdits")
 })
