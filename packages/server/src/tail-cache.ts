@@ -115,11 +115,13 @@ let foldSchemaMemo: string | null = null
  * (2026-11-11): the shared signal-fence rule, a done retiring the steps it found owed, and a cold
  * resume's placeholder record skipped, without which a cached tail keeps a rest read as bare and old
  * steps owed again the moment the human types. v5 (2026-12-05): FoldState.networkBlock, without
- * which a tail cached past a blocked record never offers its thread the network continue.
+ * which a tail cached past a blocked record never offers its thread the network continue. v6 (2026-12-05):
+ * the network block's `offline` cause, without which a tail cached past a connection failure never offers
+ * its thread the continue either.
  */
 export function foldSchemaDigest(dir = import.meta.dirname): string {
   if (foldSchemaMemo) return foldSchemaMemo
-  const hash = createHash("sha256").update("frizz-tail-state-v5\0")
+  const hash = createHash("sha256").update("frizz-tail-state-v6\0")
   let read = 0
   for (const name of FOLD_SOURCES) {
     try {
@@ -130,7 +132,7 @@ export function foldSchemaDigest(dir = import.meta.dirname): string {
       hash.update(name).update("\0missing\0")
     }
   }
-  foldSchemaMemo = read === 0 ? "frizz-tail-state-v5-unreadable" : hash.digest("hex").slice(0, 32)
+  foldSchemaMemo = read === 0 ? "frizz-tail-state-v6-unreadable" : hash.digest("hex").slice(0, 32)
   return foldSchemaMemo
 }
 
