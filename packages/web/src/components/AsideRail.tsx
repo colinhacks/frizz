@@ -10,8 +10,9 @@ import { Loader2, MessageCircleQuestion } from "lucide-react"
 import type { AsideRunView, ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { store } from "../store.ts"
-import { useProjectDir } from "../hooks.ts"
-import { draftKey, mergeIntoDraft } from "../lib/drafts.ts"
+// The project scope's directory (lib/drafts), as the prompt box keys its draft, not the board's: on the
+// Console the board is every project's, and Add to prompt wrote under a key no box read.
+import { draftKey, mergeIntoDraft, useProjectDir } from "../lib/drafts.ts"
 import { asideHeading, asideStatusLine, asideTranscript, asideUnfinished } from "../lib/aside.ts"
 import { compactAge } from "../lib/activityTime.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
@@ -29,6 +30,8 @@ export function useAsideRailRows(thread: ThreadView, now: number): ReactNode[] {
     queryKey: ["threadAsides", thread.id],
     queryFn: () => rpc.threadAsides({ slug: thread.id }),
     refetchInterval: (q) => (asked && !asked.id) || q.state.data?.asides.some((a) => asideUnfinished(a.status)) ? POLL_MS : false,
+    // An idle list polls nothing, so one asked from another tab or device turns up when this page is looked at again.
+    refetchOnWindowFocus: true,
   })
   const { refetch } = list
   // The one just asked opens; any other opens and closes on a click.

@@ -343,6 +343,11 @@ function LocalThreadComposerBox({
     surfaceExit?.sent?.()
   }
 
+  // A send from OUTSIDE the box waits for an upload, as Enter and ↑ inside it do (Composer `canSend`): sent
+  // mid-upload, the words would leave without the path, and the file would land in an emptied box.
+  const uploadingRef = useRef(false)
+  const onUploadingChange = (uploading: boolean) => { uploadingRef.current = uploading }
+
   // FORK and ASK ASIDE (2026-12-04, colinhacks/frizz#216): words sent once somewhere other than this thread's
   // turn, by `/fork` and `/btw` (lib/threadCommands): to a new thread that starts as a copy of this
   // conversation up to its latest finished turn (server router.ts forkThread), or as a read-only question
@@ -398,6 +403,8 @@ function LocalThreadComposerBox({
   forkRef.current = {
     empty: () => forkEmpty,
     fork: () => {
+      // Mid-upload the words would leave without the file's path, as a send from outside the box would.
+      if (!forkEmpty && uploadingRef.current) return showToast("An attachment is still uploading — fork once it lands")
       if (!forkEmpty) return sendAsFork(forkWords)
       focusInTap(() => boxRef.current?.querySelector("textarea"), { commit: () => { if (!typedFork) setMessage("/fork ") }, caretAtEnd: true })
     },
@@ -428,10 +435,6 @@ function LocalThreadComposerBox({
   // closes over the current draft and staged answers, and is a new function every render.
   const sendRef = useRef(send)
   sendRef.current = send
-  // A send from OUTSIDE the box waits for an upload, as Enter and ↑ inside it do (Composer `canSend`): sent
-  // mid-upload, the words would leave without the path, and the file would land in an emptied box.
-  const uploadingRef = useRef(false)
-  const onUploadingChange = (uploading: boolean) => { uploadingRef.current = uploading }
   const composerHandle = phoneBar ? undefined : scope?.composer
   const replyHandle = scope?.reply
   useEffect(() => {

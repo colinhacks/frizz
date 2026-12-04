@@ -730,7 +730,12 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   // they are on, asked as a side question the thread never sees (lib/aside.ts) instead of left for the
   // next send. A Claude thread's only (offersFork).
   const askAsideOn = asideable && draft
-    ? (text: string) => askAside(controller.slug, buildMessageWithComments("", [{ quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }]))
+    ? (text: string) => askAside(
+        controller.slug,
+        buildMessageWithComments("", [{ quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }]),
+        // Refused (no finished turn yet, the thread's limit): the question stays, as a comment on its passage.
+        () => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }),
+      )
     : undefined
   // A TOUCH SCREEN WRITES IN A SHEET, not a card hung off the passage: a card under the passage went
   // behind the keyboard the moment its box took focus, its 13px box made iOS zoom the page, and its
