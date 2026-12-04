@@ -129,13 +129,13 @@ test("each message carries the sizes of the pictures it shows, and nothing else 
   writeFileSync(join(root, "before.png"), png(1440, 900))
   writeFileSync(join(root, "after.png"), png(390, 844))
   writeFileSync(join(root, "sent.png"), png(100, 50))
-  const message = (text: string, extra: Partial<TranscriptMessage> = {}): TranscriptMessage => ({ role: "assistant", text, tools: [], ...extra })
+  const message = (text: string, tools: TranscriptMessage["tools"] = []) => ({ role: "assistant", text, tools }) as TranscriptMessage
   const plain = message("No pictures here.")
   const messages = [
     plain,
     message(`Fixed.\n\n\`\`\`lightbox\n${root}/before.png  Before: the old one\nafter.png  After\n${root}/gone.png\n\`\`\``),
     message(`![shot](${root}/before.png) and a link to (${root}/after.png).`),
-    message("", { tools: [{ name: "SendUserFile", sentImages: [join(root, "sent.png")] }] }),
+    message("", [{ name: "SendUserFile", sentImages: [join(root, "sent.png")] }]),
   ]
   const out = projectTranscriptImageSizes(messages, { dir: root, home: "/nowhere" })
   assert.equal(out[0], plain)
