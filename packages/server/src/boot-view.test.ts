@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { BootProgress, BootRuntime } from "./boot-progress.ts"
+import { bootNow, bootPhases } from "@frizz/shared/boot-view"
 import { bootView, THREADS_LOADED_PHASES, formatElapsed, formatOf, formatRemaining, formatSpeed, formatStepDuration, runtimeDownloadChips } from "./boot-view.ts"
 
 // The checklist the recovery page, the restart overlay and the update button all draw. Every word and
@@ -242,4 +243,52 @@ test("every startup phase after the tailer reads as threads loaded, and none bef
   assert.ok(tailer > 0, "the union lists the tailer phase")
   assert.deepEqual(phases.slice(tailer + 1).filter((phase) => !THREADS_LOADED_PHASES.has(phase)), [])
   assert.deepEqual(phases.slice(0, tailer).filter((phase) => THREADS_LOADED_PHASES.has(phase)), [])
+})
+
+// THE CARD'S PROMISE, OVER WHOLE RUNS (2026-12-05). The restart card and the recovery page draw the phases
+// and the running step bootPhases and bootNow read from each view the launcher sends; the card changed
+// height because that reading changed shape mid-run. So play every kind of run the launcher reports, frame
+// by frame as this module builds them, and hold the reading to what the card relies on: one track all the
+// way through, one phase running at a time with every phase before it full, and a step always named.
+test("through a whole restart or update, the card's track keeps its phases and fills in order", () => {
+  const stopped = { version: "0.15.55", ms: 900 }
+  const codex = (state: BootRuntime["state"], received = 0, extra: Partial<BootRuntime> = {}): BootRuntime => ({ label: "0.169.0", state, received, total: 348 * MB, bytesPerSecond: 480_000, ...extra })
+  const claudeReady: BootRuntime = { label: "2.1.325", state: "ready" }
+  const runs = (["restart", "update"] as const).map((kind) => {
+    const at = (stop: NonNullable<Parameters<typeof bootView>[0]["stopped"]>, p: BootProgress | null, openNowRequested = false) =>
+      bootView({ kind, ...(kind === "update" ? { version: "0.15.56" } : {}), startedAt: NOW - 5_000, now: NOW, stopped: stop, progress: p, openNowRequested, platform: "darwin" })
+    return [
+      at("stopping", null),
+      at(stopped, null),
+      at(stopped, progress({}, "launch ownership")),
+      at(stopped, progress({ claude: { label: "2.1.325", state: "checking" } })),
+      at(stopped, progress({ claude: claudeReady, codex: { label: "0.169.0", state: "resolving" } })),
+      at(stopped, progress({ claude: claudeReady, codex: codex("downloading", 12 * MB) })),
+      at(stopped, progress({ claude: claudeReady, codex: codex("downloading", 212 * MB) })),
+      at(stopped, progress({ claude: claudeReady, codex: codex("stalled", 212 * MB, { bytesPerSecond: 0, stalledForMs: 42_000 }) })),
+      at(stopped, progress({ claude: claudeReady, codex: codex("downloading", 300 * MB) }), true),
+      at(stopped, progress({ claude: claudeReady, codex: codex("unpacking", 348 * MB) })),
+      at(stopped, progress({ claude: claudeReady, codex: { label: "0.169.0", state: "ready", fetched: true } })),
+      at(stopped, progress({ claude: claudeReady, codex: { label: "0.169.0", state: "ready", fetched: true } }, "tailer producer 10/40", { threads: { done: 10, total: 40 } })),
+      at(stopped, progress({ claude: claudeReady, codex: { label: "0.169.0", state: "ready", fetched: true } }, "tailer producer 40/40", { threads: { done: 40, total: 40 } })),
+    ]
+  })
+  for (const frames of runs) {
+    const track = bootPhases(frames[0]!).map((phase) => phase.key).join()
+    assert.equal(track, "stop,start,threads")
+    let reached = 0
+    frames.forEach((view, i) => {
+      const phases = bootPhases(view)
+      assert.equal(phases.map((phase) => phase.key).join(), track, `frame ${i} keeps the track`)
+      const running = phases.flatMap((phase, at) => (phase.state === "live" || phase.state === "stalled" ? [at] : []))
+      assert.ok(running.length <= 1, `frame ${i} runs one phase at a time`)
+      const at = running[0] ?? phases.findIndex((phase) => phase.state !== "done")
+      assert.ok(at >= reached, `frame ${i} never runs an earlier phase again`)
+      reached = Math.max(reached, at)
+      assert.ok(phases.slice(0, at).every((phase) => phase.state === "done"), `frame ${i}: every phase before the running one is full`)
+      assert.ok(bootNow(view).label, `frame ${i} names a step`)
+      if (view.steps.some((step) => step.state === "stalled")) assert.equal(bootNow(view).state, "stalled", `frame ${i}: a stalled download reads as stalled`)
+    })
+    assert.ok(bootPhases(frames.at(-1)!, true).every((phase) => phase.state === "done" && phase.exact === 1))
+  }
 })
