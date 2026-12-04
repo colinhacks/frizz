@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { BoardDelta, JsonPatchOp, SocketServerMsg, ThreadView, TranscriptMessage } from "@frizz/shared"
-import { applyJsonPatch, applyWindowSplice, SOCKET_HELD_MAX_MESSAGES, transcriptMessageDigest } from "@frizz/shared"
+import { applyJsonPatch, applyWindowSplice, SOCKET_HELD_CLAIM_MESSAGES, transcriptMessageDigest } from "@frizz/shared"
 import { sameContent } from "../lib/transcript-sync.ts"
 
 // THE CLIENT HALF OF THE SOCKET'S PATCHES (server: app-socket.ts, shared: wire-patch.ts).
@@ -47,14 +47,15 @@ export class TranscriptTails {
    * What a `sub` names as held: the digests of the window the query cache holds for the thread (from an
    * HTTP read, or what an earlier socket left there), and that window is what the server's answer — a
    * tail against it — is spliced onto. Undefined when the cache holds nothing to name, and the server
-   * then sends the window whole. The client's own rows are left out (an optimistic bubble, a message
-   * pinned from earlier history): the server never sent them, so naming them only ends the kept run.
+   * then sends the window whole. An optimistic bubble is left out: it is the page's own row, which the
+   * server never sent, so naming it would only end the kept run. Everything else is named as the server
+   * sent it, the window's prepended instructions and its pinned background cards included.
    */
   claim(slug: string, cached: readonly TranscriptMessage[] | undefined): string[] | undefined {
     if (!cached?.length) return undefined
     const window = cached
-      .filter((message) => !(message as { queued?: boolean }).queued && !message.pinnedFromSourceId)
-      .slice(-SOCKET_HELD_MAX_MESSAGES)
+      .filter((message) => !(message as { queued?: boolean }).queued)
+      .slice(-SOCKET_HELD_CLAIM_MESSAGES)
     if (!window.length) return undefined
     this.held.set(slug, window)
     return window.map(digestOf)

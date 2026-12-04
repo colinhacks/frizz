@@ -50,9 +50,13 @@ export function applyWindowSplice<T>(prev: readonly T[], splice: WindowSplice, t
 
 // ── a window the client already holds, named by digest (a resumed subscription) ─────────────────────
 
-// The most messages a `sub` may name as held. The server's window is at most 300 messages
-// (server transcript.ts MAX_MESSAGES); the client names the last ones it holds, never more than this.
-export const SOCKET_HELD_MAX_MESSAGES = 300
+// The most messages a `sub` may name as held: past the longest window the server sends, which is 300
+// messages (server transcript.ts MAX_MESSAGES), reaching back up to 100 more to keep the human's ask
+// (LATEST_WINDOW_ASK_REACH_ITEMS), with any earlier instructions before it and pinned background cards
+// after. A claim that misses the window's head reuses nothing, so the client names the last 500 it holds;
+// the schema takes up to twice that. Each is ~14 bytes up, once per subscription.
+export const SOCKET_HELD_CLAIM_MESSAGES = 500
+export const SOCKET_HELD_MAX_MESSAGES = 1_000
 
 /**
  * A short digest of one message's JSON — what a client names a window it already holds by when it
