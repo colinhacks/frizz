@@ -35,7 +35,7 @@ import { awaitingProse, awaitingWaitClause } from "../lib/awaitingPresentation.t
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { setPinned, useOptimisticallyPinned } from "../lib/optimisticPin.ts"
-import { unlandedDispatches, usePendingDispatches, type PendingDispatchEntry } from "../lib/pendingDispatch.ts"
+import { dispatchMatchIds, unlandedDispatches, usePendingDispatches, type PendingDispatchEntry } from "../lib/pendingDispatch.ts"
 import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRailAnchor.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
@@ -157,7 +157,7 @@ export function Sidebar() {
   // A dispatch from the prompt box above, drawn as the Running row it is about to become — see StartingRow.
   // The board's ids are only gathered while one is pending.
   const pending = usePendingDispatches(useProjectScope())
-  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, new Set(all.map((t) => t.id)))), [pending, all])
+  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, dispatchMatchIds(all))), [pending, all])
   const runningCount = running.length + starting.length
   const openCount = activeThreads.length + starting.length
   // A rule separates a band from the one above it, so the first band drawn has none: under the prompt

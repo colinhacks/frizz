@@ -31,7 +31,7 @@ import {
 } from "../lib/consoleBoard.ts"
 import { bareSlug, keyProject, threadKey } from "../lib/threadKey.ts"
 import { rpcFor } from "../api/rpc.ts"
-import { unlandedDispatches, useConsolePendingDispatches, type PendingDispatchEntry } from "../lib/pendingDispatch.ts"
+import { dispatchMatchIds, unlandedDispatches, useConsolePendingDispatches, type PendingDispatchEntry } from "../lib/pendingDispatch.ts"
 import { ProjectScope } from "../lib/projectScope.tsx"
 import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRailAnchor.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
@@ -108,7 +108,7 @@ export function ConsoleSidebar() {
   // thread's own row landed under the card in between (recorded 2026-10-13, three runs per grouping).
   // The board's ids are only gathered while one is pending.
   const pending = useConsolePendingDispatches()
-  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, new Set(all.map((t) => t.id)))), [pending, all])
+  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, dispatchMatchIds(all))), [pending, all])
   const runningCount = runningRows.length + starting.length
   const nothingOpen = pinned.length === 0 && queueRows.length === 0 && runningCount === 0
   const blocks = useMemo(
