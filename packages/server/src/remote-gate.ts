@@ -60,6 +60,7 @@ export const REMOTE_ACCESS = {
   boardThreads: "allow",
   threadBody: "allow",
   threadTranscript: "allow",
+  threadFiles: "allow",
   threadTranscriptEarlier: "allow",
   threadSettledQuestions: "allow",
   threadRegisteredDone: "allow",
@@ -299,7 +300,7 @@ function refusalOfNode(node: AskedQuestion, said: QuestionAnswer, rootId: string
  * fails typecheck until someone says which side it is on. A local file subscription is also confined to
  * what remote-reads.ts allows.
  */
-export const REMOTE_SOCKET_MESSAGES = { board: true, sub: true, unsub: true } satisfies Record<SocketClientMsg["t"], boolean>
+export const REMOTE_SOCKET_MESSAGES = { board: true, sub: true, unsub: true, ping: true } satisfies Record<SocketClientMsg["t"], boolean>
 
 /**
  * What the caller of a request may do, from the proxy's stamp. See accessOf. Read through

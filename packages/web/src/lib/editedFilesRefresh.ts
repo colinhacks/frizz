@@ -11,7 +11,7 @@ import { FILE_WRITING_TOOL_NAMES, normalizedToolName } from "./toolActivity.ts"
 // The rail re-reads on two edges instead of on every push. A NEW WRITE: the newest tool call in the
 // loaded window that could have created, changed or removed a file — a file tool, a Bash redirect or
 // in-place edit (the same parser the server uses), or a Bash `rm`/`mv`/git-restore that can delete one.
-// That test is deliberately generous: a false positive costs one page read, a false negative costs a
+// That test is deliberately generous: a false positive costs one read of the groups (`threadFiles`), a false negative costs a
 // stale row until the second edge. THE TURN ENDING: whatever the first edge missed (a script that
 // deleted files, a write another process made) is settled once per turn.
 
