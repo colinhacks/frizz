@@ -15,6 +15,7 @@ import {
   readEarlierThreadTranscriptPage,
   readLatestThreadTranscriptPage,
   readLatestThreadTranscriptPageWithFiles,
+  readLatestThreadFiles,
   projectClaudeTranscript,
   readClaudeTranscriptOpening,
   readLastAssistantText,
@@ -420,6 +421,14 @@ test("a checkout the thread registered gets git's changes, and its files leave t
     assert.equal(page.worktreeChanges![0].root, worktree)
     assert.equal(page.worktreeChanges![0].base, "main")
     assert.deepEqual(page.worktreeChanges![0].files.map((f) => [f.path, f.status]).sort(), [[inWorktree, "modified"], [generated, "added"]].sort())
+
+    // The groups alone (`threadFiles`, what the rail reads on a return while the socket pushes the
+    // messages) are the page's own groups, and see a file changed with no transcript activity at all.
+    assert.deepEqual(await readLatestThreadFiles(project, h.store, "t"), { editedFiles: page.editedFiles, worktreeChanges: page.worktreeChanges })
+    const fromTerminal = join(worktree, "terminal.ts")
+    writeFileSync(fromTerminal, "edited in a terminal\n")
+    const files = await readLatestThreadFiles(project, h.store, "t")
+    assert.ok(files.worktreeChanges![0].files.some((f) => f.path === fromTerminal && f.status === "added"))
   } finally {
     __clearTranscriptCacheForTests()
     rmSync(dir, { recursive: true, force: true })
@@ -457,6 +466,7 @@ test("the thread's scratch directory is a group of its own, listing files no too
     assert.deepEqual(page.editedFiles?.map((f) => f.path), [kept], "the scratch write is in its own group")
     assert.equal(page.scratch?.root, scratch)
     assert.deepEqual(page.scratch?.files.map((f) => f.path).sort(), [note, shot].sort())
+    assert.deepEqual(await readLatestThreadFiles(project, h.store, "t"), { editedFiles: page.editedFiles, scratch: page.scratch })
   } finally {
     __clearTranscriptCacheForTests()
     rmSync(dir, { recursive: true, force: true })

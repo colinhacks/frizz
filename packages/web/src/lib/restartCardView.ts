@@ -167,21 +167,36 @@ export function readyCardView(last: BootView, version: string | undefined): Boot
 export const READY_BEAT_MS = 500
 
 // What a reloading tab leaves for the page it reloads into, so that page can say the update worked. Per
-// tab (sessionStorage), read once.
+// tab (sessionStorage), read once. `dev` marks a development build's update (the launcher's `dev`), whose
+// version is a commit the changelog has no entry for.
 export const UPDATED_NOTICE = "frizz:updated-notice"
 
-export function updatedNoticeText(raw: string | null): string | null {
-  const to = updatedNoticeVersion(raw)
-  return to ? `Updated Frizz to ${to}` : null
+interface UpdatedNotice {
+  to: string
+  dev: boolean
 }
 
-/** The version the update landed on, which the toast's "What's new" opens the changelog at. */
-export function updatedNoticeVersion(raw: string | null): string | null {
+function readUpdatedNotice(raw: string | null): UpdatedNotice | null {
   if (!raw) return null
   try {
-    const notice = JSON.parse(raw) as { to?: unknown }
-    return typeof notice.to === "string" && notice.to ? notice.to : null
+    const notice = JSON.parse(raw) as { to?: unknown; dev?: unknown }
+    return typeof notice.to === "string" && notice.to ? { to: notice.to, dev: notice.dev === true } : null
   } catch {
     return null
   }
+}
+
+export function updatedNoticeText(raw: string | null): string | null {
+  const notice = readUpdatedNotice(raw)
+  return notice ? `Updated Frizz to ${notice.to}` : null
+}
+
+/**
+ * The release the toast's "What's new" opens the changelog at. None after a development build's update:
+ * the changelog lists published releases, so "What's new" there opened the newest one, which was not
+ * what had just been installed.
+ */
+export function updatedNoticeChangelogVersion(raw: string | null): string | null {
+  const notice = readUpdatedNotice(raw)
+  return notice && !notice.dev ? notice.to : null
 }
