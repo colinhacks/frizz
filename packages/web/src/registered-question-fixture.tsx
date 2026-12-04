@@ -201,9 +201,10 @@ const FENCED: RegisteredQuestionView = {
         recommended: true,
         followUps: [{ handle: "sqlite-path", question: "Where should the database file live?", kind: "question", options: [{ label: "Beside the sessions database" }, { label: "In the project's `.frizz/`" }] }],
       },
-      // A link in a one-line description (SQLite's) and in a multi-line body (this one's): the phone
-      // sheet's row must follow each without picking the option (phoneAnswerRows.e2e.test.ts).
-      { label: "JSON file", description: "No dependency, hand-editable.\n\n- Format: [the spec](https://example.com/json-format)" },
+      // A link in a one-line description (SQLite's) and in a multi-line body (this one's), and a disclosure
+      // in the body: the phone sheet's row must follow or open each without picking the option
+      // (phoneAnswerRows.e2e.test.ts).
+      { label: "JSON file", description: "No dependency, hand-editable.\n\n- Format: [the spec](https://example.com/json-format)\n\n<details>\n<summary>Sample file</summary>\n\n`{ \"theme\": \"dark\" }`\n\n</details>" },
     ],
     context: [
       "Settings are read on every request and written by the server and by every worker's `frizzctl` calls.",

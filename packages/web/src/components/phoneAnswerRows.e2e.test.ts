@@ -82,6 +82,19 @@ test("a link in an option on the phone's answer sheet opens without picking the 
       assert.equal(await question(), asked, `the tap on ${href} moved the sheet on`)
       assert.equal(await page.$$eval("[data-answer-option][data-on]", (rows) => rows.length), 0, `the tap on ${href} picked an option`)
     }
+    // A disclosure's summary in the body is live the same way: the tap opens the section and picks nothing.
+    const summary = (await page.$("[data-answer-option] details > summary"))!
+    const sbox = (await summary.boundingBox())!
+    await page.touchscreen.tap(sbox.x + 24, sbox.y + sbox.height / 2)
+    assert.equal(await question(), asked, "the tap on the summary moved the sheet on")
+    assert.equal(await page.$eval("[data-answer-option] details", (d) => (d as HTMLDetailsElement).open), true, "the tap on the summary left the section closed")
+    assert.equal(await page.$$eval("[data-answer-option][data-on]", (rows) => rows.length), 0, "the tap on the summary picked an option")
+    // The button no longer wraps the text, so the text has to reach it as its description: the trade-off
+    // line and the body, as the old button read them out within its name.
+    const described = await page.$$eval("[data-answer-option] > button", (buttons) => buttons.map((b) =>
+      (b.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean).map((id) => document.getElementById(id)?.textContent?.trim() ?? "").join(" | ")))
+    assert.equal(described[0], "transactional, and one store to back up (why)")
+    assert.match(described[1], /^No dependency, hand-editable\.[^]*Format: the spec/)
     // The control: the JSON row's label, off the link, picks it, and the pick moves the sheet to the review.
     const row = (await page.$$("[data-answer-option]"))[1]
     const box = (await row.boundingBox())!

@@ -2051,8 +2051,11 @@ html[data-code-wrap="off"] {
    click on it opens the section; the chip's own click handler stands down for it
    (QuestionBlockCard's Chip). Everything else in the section still picks the option. Today the body's
    `opacity-90` happens to lift all of it above the button anyway; this rule is what the summary's
-   click rests on if that ever goes (lib/mdBlocks.e2e.test.ts hit-tests it on a body with no opacity). */
-[data-question-option] .md-body details > summary {
+   click rests on if that ever goes (lib/mdBlocks.e2e.test.ts hit-tests it on a body with no opacity).
+   The phone sheet's option row (`[data-answer-option]`) has no such opacity, so there the rule is all
+   that lets a tap on the summary open the section instead of picking the option and moving on. */
+[data-question-option] .md-body details > summary,
+[data-answer-option] .md-body details > summary {
   position: relative;
   z-index: 1;
 }

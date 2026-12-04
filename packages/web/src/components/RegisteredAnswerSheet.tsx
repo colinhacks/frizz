@@ -189,6 +189,8 @@ function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi:
   // it decides the choice, so it renders in full under the label, as the desktop card does.
   const body = [line ? undefined : option.description?.trim(), option.preview?.trim()].filter(Boolean).join("\n\n")
   const labelId = useId()
+  const lineId = useId()
+  const bodyId = useId()
   // The row-level tap is for the body's RAISED content that is not itself live: a code block sits above
   // the button so it can scroll sideways, and a gallery's mat between its tiles. The guards keep it from
   // double-firing on a tap the button caught (it bubbles here), from taking a link's or a picture's own tap
@@ -206,6 +208,9 @@ function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi:
         role={multi ? "checkbox" : "radio"}
         aria-checked={on}
         aria-labelledby={labelId}
+        // What the old wrapping button read out as part of its name: the trade-off line and the body, the
+        // context a screen-reader user needs to choose, as the desktop row describes its own trade-off.
+        aria-describedby={[line && lineId, body && bodyId].filter(Boolean).join(" ") || undefined}
         onClick={onClick}
         className="absolute inset-0 outline-none"
       />
@@ -218,17 +223,17 @@ function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi:
         </span>
         {/* Inline markdown, as the desktop card's trade-off line is: printed as text it showed a code span's
             backticks and left an `owner/repo#123` or a URL dead (2026-12-04). */}
-        {line && <span className="mt-px block text-[13px] leading-[18px] text-muted"><InlineLabel md={line} /></span>}
-        {body && <OptionBody md={body} />}
+        {line && <span id={lineId} className="mt-px block text-[13px] leading-[18px] text-muted"><InlineLabel md={line} /></span>}
+        {body && <OptionBody id={bodyId} md={body} />}
       </span>
     </div>
   )
 }
 
-function OptionBody({ md }: { md: string }) {
+function OptionBody({ id, md }: { id: string; md: string }) {
   const html = useMarkdownHtml(md)
   // `card-md` puts md-body on the card's 13px scale with an inherited colour, so the body reads muted.
-  return <div className="card-md mt-1 text-muted"><LinkedHtml className="md-body" html={html} /></div>
+  return <div id={id} className="card-md mt-1 text-muted"><LinkedHtml className="md-body" html={html} /></div>
 }
 
 /** The radio (single) or checkbox (multi) at the head of a row. A dashed ring is the free-text row.
