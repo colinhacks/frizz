@@ -201,10 +201,10 @@ test("the board draws its placeholders while it loads", () => {
 
 // A SHEET'S LOADING STATE draws what the sheet will show (SheetSkeleton.tsx): a document's first blocks, a
 // source file's first lines, the changelog's rows or a release's page. The sheets were the last waits to draw
-// the Frizz mark, until 2026-12-04.
+// the Frizz mark, until 2026-12-04, and its loader went with them: nothing is left to draw it.
 test("every sheet draws its own placeholders while it reads, and nothing draws the Frizz mark", () => {
-  const mark = /<(?:Frizz|Sheet)Loader\b/
-  assert.deepEqual(production.filter((file) => file !== "components/FrizzLoader.tsx" && mark.test(sources.get(file)!)), [], "nothing outside its own module draws the mark")
+  const mark = /\b(?:Frizz|Sheet)Loader\b/
+  assert.deepEqual(production.filter((file) => mark.test(sources.get(file)!)), [], "no file names the mark's loader")
   const sheets: [file: string, placeholders: string[]][] = [
     ["components/ThreadDrawer.tsx", ["DocumentSkeleton"]],
     ["components/MarkdownDrawer.tsx", ["DocumentSkeleton", "SourceSkeleton"]],
