@@ -101,8 +101,9 @@ test("the gear stands in one spot at the rail's foot on every surface, and the r
             assert.ok(seen.railReload && seen.railReload.y === height - 100, `${where}: reload stands over the gear`)
             assert.equal(seen.rowGear, null, `${where}: the row draws no gear`)
             assert.equal(seen.rowReload, null, `${where}: the row draws no reload`)
-            assert.equal(seen.rowHouse, false, `${where}: the rail's house is the one`)
-            assert.equal(seen.rowCrumb, false, `${where}: the rail is the switcher`)
+            // The breadcrumb stays beside the rail (maintainer 2026-12-04): only the gear and reload move.
+            assert.ok(seen.rowHouse, `${where}: the row keeps the house`)
+            if (name !== "Console") assert.ok(seen.rowCrumb, `${where}: the row keeps the project switcher`)
             await page.click("[data-rail-settings]")
           } else if (name === "full screen") {
             // Full screen under 800px the sidebar, and the row with it, is put away off the left edge;

@@ -159,9 +159,8 @@ test("the row's gap is 12px of INK: one flex gap, and every icon square trimmed 
   // STATUS_ROW_ACTION, so a new row action inherits the rhythm instead of re-deriving it. Measured
   // 2026-10-26: reload → settings 12px. Re-measured 2026-11-30 on status-row-fixture.html (`scripts/ink-gaps.mjs
   // --dsf=4 --pad=0`, sans): with the rail hidden, house → slash 10.00, slash → crumb 9.91, reload → GitHub
-  // 11.50, GitHub → settings 12.75, all as before; with the rail showing (`?rail=on`), the name → its arrow
-  // 4.16 (RailCrumb's 4px of ink) and a download chip → GitHub 11.72. The arrow's ink center sits on the
-  // name's cap band at a 0.00px residual.
+  // 11.50, GitHub → settings 12.75, all as before; with the rail showing (`?rail=on`), a download chip →
+  // GitHub 11.72.
   assert.equal(html.match(/class="-mx-1\.5 inline-flex h-6 w-6/g)?.length, 2, "home and settings")
   // The home square takes STATUS_ROW_ACTION's trim and NOTHING more. An extra `-ml-px` once REPLACED the
   // trim (`margin-left` outranks `margin-inline`) and left the house 5px inside the composer's border.
@@ -221,47 +220,22 @@ test("the house goes to the grid even while the Console is the kept home", () =>
   }
 })
 
-// WHILE THE RAIL SHOWS, it holds Settings and reload at its foot (ProjectRail.tsx RailFoot), and the row
-// says where you are (2026-11-30). The tests above render the row without the rail (turned off, under
-// 800px, a phone); these pin the other half, and that the two never both draw the controls.
-test("while the rail shows, the row has no gear, no reload and no house: the rail's foot and head hold them", () => {
+// WHILE THE RAIL SHOWS, it holds Settings and reload at its foot (ProjectRail.tsx RailFoot), and the row keeps
+// its breadcrumb (maintainer 2026-12-04, after four days of the project's plain name there instead). The tests
+// above render the row without the rail (turned off, under 800px, a phone); this pins the other half, and that
+// the two never both draw the controls.
+test("while the rail shows, the row keeps its breadcrumb and drops the gear and reload to the rail's foot", () => {
   for (const onConsole of [false, true]) {
     const html = render("colinhacks/frizz", { projectName: "frizz", onConsole, rail: true })
     assert.match(html, /data-rail-shown="true"/)
     assert.doesNotMatch(html, /aria-label="Settings"/, "the gear is at the rail's foot")
     assert.doesNotMatch(html, /data-restart-frizz/, "reload is at the rail's foot")
-    assert.doesNotMatch(html, /aria-label="Projects"/, "the rail's own house stands at the top of the same column")
-    assert.doesNotMatch(html, /aria-label="Breadcrumb"|text-muted-45">\/</, "no breadcrumb and no slash")
-    assert.doesNotMatch(html, /data-project-crumb[=\s>]/, "the name is not a switcher: the rail is")
-    // The row keeps its icons' height with nothing but text at its left end, so turning the rail on does
-    // not move the prompt box below it.
+    assert.match(houseOf(html), /href="\/\?home=projects"/, "the house leads, as without the rail")
     assert.match(html, /class="mb-2\.5 flex h-6 min-w-0/)
+    if (onConsole) assert.doesNotMatch(html, /aria-label="Breadcrumb"/, "the Console's row is the house alone")
+    else {
+      assert.match(html, /aria-label="Breadcrumb"/)
+      assert.match(html, /data-project-crumb/, "the project is the crumb's switcher")
+    }
   }
-})
-
-test("while the rail shows, a github.com project's name is the link to its repo", () => {
-  const html = render("colinhacks/frizz", { projectName: "frizz", rail: true })
-  const link = html.match(/<a [^>]*data-rail-crumb-github[^>]*>/)?.[0]
-  assert.ok(link, "the name is a link")
-  assert.match(link, /href="https:\/\/github\.com\/colinhacks\/frizz"/)
-  assert.match(link, /target="_blank"/)
-  assert.match(link, /title="Open colinhacks\/frizz on GitHub"/)
-  assert.match(html, /<span class="min-w-0 truncate [^"]*">frizz<\/span><svg[^>]*lucide-arrow-up-right/, "the name, then the arrow that says where it goes")
-})
-
-test("while the rail shows, a project with no github.com origin is named in plain text", () => {
-  // A GitLab owner/repo: a label, but no `githubRepo`, so nowhere honest to link.
-  const gitlab = render("colinhacks/frizz", { projectName: "frizz", githubRepo: null, rail: true })
-  assert.doesNotMatch(gitlab, /<a [^>]*github\.com/)
-  assert.match(gitlab, /<span class="min-w-0 truncate font-semibold text-fg\/90">frizz<\/span>/)
-  // A remote-less directory names itself.
-  assert.match(render("scratch-pad", { rail: true }), />scratch-pad<\/span>/)
-  // Before a board: the placeholder, as the crumb draws it.
-  assert.match(render(null, { rail: true }), /identity-placeholder/)
-})
-
-test("while the rail shows, the Console's row names the page", () => {
-  const html = render("colinhacks/frizz", { onConsole: true, rail: true })
-  assert.match(html, /<span data-rail-crumb="" class="[^"]*">All projects<\/span>/)
-  assert.doesNotMatch(html, /github\.com/)
 })

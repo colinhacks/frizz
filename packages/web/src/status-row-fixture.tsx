@@ -37,8 +37,8 @@ import "./styles.css"
 //   ?download=live|stalled|connecting — a runtime the board opened without ("Open Frizz now"), still
 //                                    downloading: the chip before the update button.
 //   ?update=preparing|installing   — an update downloading ahead of its restart: the button's ring.
-//   ?rail=on                       — the row while the project rail shows: the project's name (a link to
-//                                    the repo on a github.com origin), no house, no reload, no gear.
+//   ?rail=on                       — the row while the project rail shows: the breadcrumb, no reload, no
+//                                    gear (both at the rail's foot).
 //   ?font=mono                     — the stylesheet still keys its sans rules on html[data-font]; the
 //                                    product pins sans, so mono is only for the day that attribute goes.
 
