@@ -286,6 +286,7 @@ import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-t
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
+import { projectTranscriptImageSizes } from "./image-size.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
@@ -2814,8 +2815,10 @@ export function createRouter(ctx: AppContext) {
     // long-gone worker as well as a dead broker daemon. Asking the broker bridge directly, as this first
     // did, was both a second implementation of the same question and blind to every non-broker row.
     const gone = ctx.tailer.ownerGone?.(slug) ?? false
-    if (retired.size === 0 && !gone) return page
-    return { ...page, messages: projectRetiredBackgroundOps(page.messages, retired, gone) }
+    // Every page leaves through here, so it is where each picture's size rides out (image-size.ts).
+    const sized = { ...page, messages: projectTranscriptImageSizes(page.messages, { dir: ctx.project.dir, home: homedir() }) }
+    if (retired.size === 0 && !gone) return sized
+    return { ...sized, messages: projectRetiredBackgroundOps(sized.messages, retired, gone) }
   }
 
   function subAgentStoppable(slug: string, id: string): { sessionId: string; taskId: string; shell: boolean } | { sessionId: null; note: string | null } {

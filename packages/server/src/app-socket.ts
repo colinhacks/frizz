@@ -12,6 +12,8 @@ import type { Storage } from "./storage.ts"
 import type { AgentBackend } from "./backend/types.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor, projectTranscriptAgentLifecycles, projectTranscriptPeerNames, readLatestThreadTranscriptPageRead, type AgentLifecycleProjection } from "./transcript.ts"
 import { MessageJsonMemo } from "./message-json-memo.ts"
+import { projectTranscriptImageSizes } from "./image-size.ts"
+import { homedir } from "node:os"
 import { isTrustedLocalWebSocketRequest, rejectWebSocketUpgrade } from "./local-origin.ts"
 import { CALLER_HEADER } from "./audit.ts"
 import { callerAccess, REMOTE_SOCKET_MESSAGES } from "./remote-gate.ts"
@@ -255,7 +257,9 @@ export function makeTranscriptReader(
     // renders from the /ws push, so projecting only the RPC left the killed shell's card reading
     // "RUNNING · 1 MIN 34 SEC" on screen while the RPC returned "cancelled". A dead OWNER retires the
     // same cards for a stronger reason and reaches the same two producers.
-    const messages = projectRetiredBackgroundOps(projected, retiredOpsFor(storage, slug), ownerGone?.(slug) ?? false)
+    const retired = projectRetiredBackgroundOps(projected, retiredOpsFor(storage, slug), ownerGone?.(slug) ?? false)
+    // The same picture sizes the paged RPC ships, or a gallery the push delivers would tile at a guess.
+    const messages = projectTranscriptImageSizes(retired, { dir: project.dir, home: homedir() })
     return {
       messages,
       page: {

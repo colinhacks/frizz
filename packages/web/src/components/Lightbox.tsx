@@ -13,6 +13,7 @@ import { openLocalPath } from "../lib/local-file-links.ts"
 import { tildePath } from "../lib/paths.ts"
 import { useHomeDir } from "../hooks.ts"
 import { localImageUrl } from "../lib/markdownTargets.ts"
+import { knownImageSize } from "../lib/imageSizes.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useLocalPathBase } from "../lib/useMarkdown.ts"
@@ -35,7 +36,8 @@ import { Z_DIALOG } from "../lib/layers.ts"
 const GAP = 6
 // FRAMED_IMAGE's `max-h-[420px]`: one picture alone is exactly as tall as the same picture framed bare.
 const MAX_ROW_HEIGHT = 420
-// Until a picture loads its shape is unknown; a screenshot is the likeliest thing it is.
+// A picture whose shape neither the page nor the server knows (a video, a path the server could not
+// place): a screenshot is the likeliest thing it is.
 const DEFAULT_RATIO = 16 / 10
 // The layout's range of shapes. A full-page capture (1440×9000) would otherwise be a sliver one row of
 // its neighbours could not see; past these bounds the picture is contained inside its tile instead.
@@ -43,6 +45,11 @@ const MIN_RATIO = 0.4
 const MAX_RATIO = 3
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
+
+function serverRatio(path: string): number | undefined {
+  const size = knownImageSize(path)
+  return size ? size[0] / size[1] : undefined
+}
 
 // A GALLERY THAT REMOUNTS IS DRAWN AT ITS SETTLED HEIGHT ON ITS FIRST FRAME. The transcript is virtualized,
 // so a message scrolled far enough away unmounts and mounts again on the way back, and a gallery that kept
@@ -152,7 +159,9 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   // picture beside it.
   const shown = tiles.filter((tile) => tile.path !== null && !broken[tile.path] && !knownBroken.has(fileKey(tile.path)))
   const missing = tiles.filter((tile) => !shown.includes(tile))
-  const ratioOf = (tile: Tile) => clamp(ratios[tile.path!] || knownShapes.get(fileKey(tile.path!)) || DEFAULT_RATIO, MIN_RATIO, MAX_RATIO)
+  // A shape the page decoded first, then the size the server read off the file's header and shipped with
+  // the message (lib/imageSizes), which is what lays a gallery out right before any picture has arrived.
+  const ratioOf = (tile: Tile) => clamp(ratios[tile.path!] || knownShapes.get(fileKey(tile.path!)) || serverRatio(tile.path!) || DEFAULT_RATIO, MIN_RATIO, MAX_RATIO)
   const rows = justifyRows(shown.map(ratioOf), width, {
     gap: GAP,
     target: targetRowHeight(width),
