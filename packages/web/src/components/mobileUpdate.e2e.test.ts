@@ -234,17 +234,22 @@ async function updatingPhones(count: number, timeline: Timeline) {
       }
       return request.continue()
     })
-    // Each document records the row's every state into this tab's sessionStorage, which the reload keeps.
+    // Each document records the row's every state, and the board gear's under the sheet ("ring", "dot" or
+    // "plain"), into this tab's sessionStorage, which the reload keeps.
     await page.evaluateOnNewDocument(() => {
       const doc = String(performance.timeOrigin)
-      let last: string | null = null
-      const record = () => {
-        const label = document.querySelector("[data-mobile-update-state]")?.getAttribute("data-mobile-update-state") ?? null
-        if (label === last) return
-        last = label
-        const log = JSON.parse(sessionStorage.getItem("__updateRowLabels") ?? "[]") as [string, string | null][]
+      const last: Record<string, string | null> = {}
+      const push = (key: string, label: string | null) => {
+        if (key in last && last[key] === label) return
+        last[key] = label
+        const log = JSON.parse(sessionStorage.getItem(key) ?? "[]") as [string, string | null][]
         log.push([doc, label])
-        sessionStorage.setItem("__updateRowLabels", JSON.stringify(log))
+        sessionStorage.setItem(key, JSON.stringify(log))
+      }
+      const record = () => {
+        push("__updateRowLabels", document.querySelector("[data-mobile-update-state]")?.getAttribute("data-mobile-update-state") ?? null)
+        const gear = document.querySelector("[data-mobile-board] [data-mobile-settings]")
+        push("__gearStates", !gear ? null : gear.querySelector("[data-mobile-update-ring]") ? "ring" : gear.querySelector("[data-mobile-update-notification]") ? "dot" : "plain")
       }
       new MutationObserver(record).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
     })
@@ -255,9 +260,9 @@ async function updatingPhones(count: number, timeline: Timeline) {
     loaded = true
     pages.push(page)
   }
-  const labels = async (page: Page) => {
-    const log = JSON.parse(await page.evaluate(() => sessionStorage.getItem("__updateRowLabels") ?? "[]")) as [string, string | null][]
-    const first = log[0][0]
+  const labels = async (page: Page, key = "__updateRowLabels") => {
+    const log = JSON.parse(await page.evaluate((k) => sessionStorage.getItem(k) ?? "[]", key)) as [string, string | null][]
+    const first = log.find(([, label]) => label !== null)![0]
     return {
       /** Every state the first document showed, in order. */
       old: log.filter(([doc, label]) => doc === first && label !== null).map(([, label]) => label),
@@ -300,6 +305,19 @@ test("a phone's update reads as under way from the tap until the reload, in ever
     assert.deepEqual(tapped.old.slice(tap + 1), ["updating", "preparing", "updating"], JSON.stringify(tapped.old))
     assert.equal(tapped.last, "current")
     assert.ok(tapped.reloaded, "the up-to-date row is the reloaded page's")
+
+    // The board's gear under the sheet turns from the tap, before the launcher's first download view,
+    // and keeps turning after it until the reload: a sheet closed at any point shows the update under way.
+    // (The gear is plain until the first status answers.)
+    const gear = async (page: Page) => {
+      const seen = (await labels(page, "__gearStates")).old
+      return seen.slice(seen.indexOf("dot"))
+    }
+    const tappedGear = await gear(tapper)
+    assert.deepEqual(tappedGear, ["dot", "ring"], JSON.stringify(tappedGear))
+    const watchedGear = await gear(watcher)
+    assert.equal(watchedGear[0], "dot", JSON.stringify(watchedGear))
+    assert.equal(watchedGear.at(-1), "ring", JSON.stringify(watchedGear))
 
     // The tab that tapped nothing polls at its resting pace, so which of the launcher's answers it hears
     // varies; whatever it hears, it says the update is under way while it reloads onto the new build,
