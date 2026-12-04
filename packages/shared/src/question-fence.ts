@@ -54,7 +54,7 @@ export type QuestionFenceKind = (typeof QUESTION_FENCE_KINDS)[number]
  *  `header` is READ but not taught: `AskedQuestion.header` came from the `ask` tool, where it was
  *  described as the card's chip, and no surface has ever drawn it — so a worker that writes one is not
  *  faulted for it, and none is told to. */
-export const QUESTION_FENCE_KEYS = ["id", "kind", "question", "options", "danger", "header", "when"] as const
+export const QUESTION_FENCE_KEYS = ["id", "kind", "question", "options", "prefill", "danger", "header", "when"] as const
 export const QUESTION_FENCE_OPTION_KEYS = ["label", "description", "recommended", "detail"] as const
 
 /** A worker's id: a lowercase slug, unique within its thread for the thread's life. `qst_` is reserved for
@@ -489,6 +489,12 @@ function readFence(body: string, fence: "`" | "~"): { read: QuestionFenceRead; d
   const headerValue = fm.keys.get("header")
   const header = headerValue ? lineOf(headerValue) : undefined
   if (header && header.length > HEADER_MAX) faults.push(`\`header: ${header}\` is ${header.length} characters; a header is a chip of ${HEADER_MAX} at most`)
+  // THE ANSWER BOX'S STARTING TEXT, a `text` question's alone: one line, or an indented block (`prefill: |`)
+  // for a template of several fields.
+  const prefillValue = fm.keys.get("prefill")
+  const prefill = prefillValue ? markdownOf(prefillValue) : undefined
+  if (prefillValue && kind && kind !== "text") faults.push(`\`prefill:\` is the starting text of a \`text\` question's answer box — a \`${kind}\` question has no such box`)
+  if (prefill && prefill.length > CONTEXT_MAX) faults.push(`\`prefill:\` is ${prefill.length} characters; the limit is ${CONTEXT_MAX}`)
   const dangerValue = fm.keys.get("danger")
   const danger = dangerValue ? booleanOf(dangerValue, "danger", faults) : undefined
 
@@ -550,6 +556,7 @@ function readFence(body: string, fence: "`" | "~"): { read: QuestionFenceRead; d
     question,
     ...(context ? { context } : {}),
     ...(header ? { header } : {}),
+    ...(prefill && kind === "text" ? { prefill } : {}),
     // A draft of an unknown kind (`kind: question`) still draws its options, as the choice it reads like.
     kind: (kind ?? kindRaw) === "multi" ? "multi" : "question",
     ...(danger ? { danger: true } : {}),

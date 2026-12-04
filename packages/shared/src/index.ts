@@ -3891,6 +3891,10 @@ export interface AskedQuestion {
   /** A very short chip label for the card's heading (<= 12 chars), as the fence's own convention. */
   header?: string
   kind: AskQuestionKind
+  /** A free-text question's STARTING TEXT: the answer box opens holding it, for the human to edit in place
+   *  — a template of the fields the worker wants back (maintainer 2026-12-04, over a placeholder, which
+   *  vanishes on the first keystroke and takes the fields with it). Left as it was, it is no answer. */
+  prefill?: string
   /** The destructive gate — force-merge, deletion, history rewrite, prod rollback. It changes TWO
    *  things: the card wears the `risk` tone, and the human's × cannot reach it. A generic close icon is
    *  not consent for something irreversible; declining is an OPTION inside the question. */
@@ -3940,6 +3944,7 @@ export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.obje
   context: z.string().trim().max(20000).optional(),
   header: z.string().trim().max(24).optional(),
   kind: AskQuestionKind,
+  prefill: z.string().max(20000).optional(),
   danger: z.boolean().optional(),
   secret: z.boolean().optional(),
   // UNBOUNDED, deliberately. This carried `.max(8)` from launch until 2026-09-03, when the maintainer
@@ -3973,6 +3978,9 @@ export function askedQuestionFaults(q: AskedQuestion): string[] {
     // A MULTI-SELECT WITH NO OPTIONS IS A FREE-TEXT BOX WEARING THE WRONG LABEL, and it renders as one —
     // silently, so the worker never learns its `multi` did nothing.
     if (node.kind === "multi" && options.length === 0) faults.push(`${path}: \`kind: "multi"\` needs options — a question with none is free text`)
+    // A STARTING TEXT BELONGS TO A FREE-TEXT BOX. Beside options it would stand in a box the human opens
+    // only to write a different answer; in a secret's masked box it would be read by nobody.
+    if (node.prefill !== undefined && (options.length > 0 || node.secret)) faults.push(`${path}: a starting text (\`prefill\`) is for a free-text question — ${node.secret ? "a secret's box is masked" : "this one has options"}`)
     // A `multi` is exempt: its recommendation is a SET — every option the worker would tick.
     if (node.kind !== "multi" && options.filter((o) => o.recommended).length > 1) faults.push(`${path}: only ONE option may be \`recommended\` on a pick-one question — a recommendation on two of three choices says nothing (a \`multi\` may mark every option worth ticking)`)
     // FOLLOW-UPS HANG OFF AN OPTION, so a free-text question cannot carry one: there is no answer to

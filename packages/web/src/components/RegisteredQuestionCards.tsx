@@ -120,7 +120,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
   // subscription.
   const textKeys = useMemo(
     () => (slug ? questions.flatMap((q) => (q.spec.secret ? [] : allPaths(q).flatMap((path) => [
-      draftKey.question(projectDir, slug, q.id, path), draftKey.questionPick(projectDir, slug, q.id, path),
+      draftKey.question(projectDir, slug, q.id, path), draftKey.questionPick(projectDir, slug, q.id, path), draftKey.questionEdited(projectDir, slug, q.id, path),
     ]))) : []),
     [projectDir, slug, questions],
   )
@@ -129,10 +129,13 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     if (q.spec.secret) return { chosen: null, chosenSet: [], text: secrets.get(q.id) ?? "" }
     const spec = questionSpecAt(q.spec, path)
     const pick = spec ? decodeQuestionPick(spec, slug ? persistedText.get(draftKey.questionPick(projectDir, slug, q.id, path)) ?? "" : "") : undefined
+    const typed = (slug ? persistedText.get(draftKey.question(projectDir, slug, q.id, path)) : undefined) ?? ""
+    // A box that opens on the question's starting text holds it until the human first types there.
+    const edited = Boolean(slug && persistedText.get(draftKey.questionEdited(projectDir, slug, q.id, path)))
     return {
       chosen: pick?.chosen ?? null,
       chosenSet: pick?.chosenSet ?? [],
-      text: (slug ? persistedText.get(draftKey.question(projectDir, slug, q.id, path)) : undefined) ?? "",
+      text: spec?.prefill !== undefined && !edited ? spec.prefill : typed,
     }
   }
   const answersOf = (q: RegisteredQuestionView): ReadonlyMap<string, BlockAnswer> =>
@@ -213,7 +216,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
   }
   const draftKeysOf = (owner: string, pairs: typeof stagedPairs) =>
     pairs.map(({ q }) => ({ id: q.id, keys: q.spec.secret ? [] : allPaths(q).flatMap((path) => [
-      draftKey.question(projectDir, owner, q.id, path), draftKey.questionPick(projectDir, owner, q.id, path),
+      draftKey.question(projectDir, owner, q.id, path), draftKey.questionPick(projectDir, owner, q.id, path), draftKey.questionEdited(projectDir, owner, q.id, path),
     ]) }))
 
   const sendAlone = () => {
@@ -293,6 +296,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
         return
       }
       draftStore.set(draftKey.question(projectDir, slug, q.id, path), text)
+      if (questionSpecAt(q.spec, path)?.prefill !== undefined) draftStore.set(draftKey.questionEdited(projectDir, slug, q.id, path), "1")
       // SINGLE: the free-text box taking over — a keystroke OR just focusing it — drops the chosen chip,
       // as the fence producer does. The card's onFocus calls this with the text unchanged for exactly
       // that reason, so writing the draft alone left the chip lit beside a focused box (2026-08-28).
@@ -692,6 +696,7 @@ function LiveSection({ q, a }: { q: RegisteredQuestionView; a: RegisteredAnsweri
         onText: (text) => a.onText(q, node.path, node.spec.kind === "multi", text),
         onSubmit: a.submit,
         ...(a.readAndAnswerHost ? { optionsOnly: true } : {}),
+        ...(node.spec.prefill !== undefined ? { prefill: node.spec.prefill } : {}),
       }}
     />
   )
