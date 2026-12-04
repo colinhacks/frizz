@@ -20,8 +20,11 @@ import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react"
 // The row's own click exists for the body's RAISED content that is not itself live: a code block sits above
 // the button so it can scroll sideways, and a gallery's mat between its tiles. Its guards keep it from
 // double-firing on a click the button caught (it bubbles here), from taking a link's, a picture's or a
-// `<summary>`'s own click, and from turning a text selection into a pick.
-const LIVE = "a, button, summary, img[data-local-path], .local-file-action, .local-file-code"
+// `<summary>`'s own click, and from turning a text selection into a pick. A gallery drawn as a sideways strip
+// (Lightbox GalleryStrip, a narrow gallery) is live in all of it, mat included: it is a pager, its dots are
+// small, and a tap that just misses one picked the option, which on the phone's sheet moves on to the next
+// step.
+const LIVE = "a, button, summary, img[data-local-path], [data-lightbox-strip], .local-file-action, .local-file-code"
 
 export function OptionHitRow({ button, disabled = false, onPick, className = "", children, ...row }: Omit<HTMLAttributes<HTMLDivElement>, "onClick"> & {
   /** The stretched button's own attributes: its role or `aria-pressed`, its name, its focus style. */

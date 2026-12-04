@@ -803,6 +803,18 @@ test("on a phone's answer sheet, a picture in an option opens the viewer without
     await (await page.$("[data-answer-sheet] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']"))!.tap()
     await page.waitForFunction(() => document.querySelector("[data-answer-sheet] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']")?.getAttribute("aria-current") === "true")
     assert.deepEqual(await page.evaluate(() => window.__sheetPicks), [], "paging the gallery picked its option")
+    // A tap that misses the dots, beside them on their own line, is a miss too: the strip is a pager.
+    const beside = await page.evaluate(() => {
+      const dot = document.querySelector("[data-answer-sheet] [data-lightbox-strip] button[aria-label='Show picture 1 of 2']")!.getBoundingClientRect()
+      const x = dot.left - 12
+      const y = dot.top + dot.height / 2
+      const hit = document.elementFromPoint(x, y)
+      return { x, y, inStrip: !!hit?.closest("[data-lightbox-strip]"), onButton: !!hit?.closest("button") }
+    })
+    assert.ok(beside.inStrip && !beside.onButton, `the point beside the dots is not the strip's own: ${JSON.stringify(beside)}`)
+    await page.touchscreen.tap(beside.x, beside.y)
+    await new Promise((r) => setTimeout(r, 200))
+    assert.deepEqual(await page.evaluate(() => window.__sheetPicks), [], "a tap beside the dots picked its option")
     await (await page.$("[data-answer-sheet] [data-answer-option] img[data-local-path]"))!.tap()
     await page.waitForSelector("[data-lightbox]")
     assert.deepEqual(await viewer(page), { counter: null, title: "sheet-one-col-1440x900.png", caption: "One column", picture: "/fixture/lightbox/sheet-one-col-1440x900.png" })

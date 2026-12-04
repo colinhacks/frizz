@@ -289,3 +289,10 @@ test("a registered option carries its own label, so the row splits its trade-off
   const dashed: AskedQuestion = { question: "Ship?", kind: "question", options: [{ label: "Ship — then tag", description: "the gates are green" }, { label: "Hold" }] }
   assert.deepEqual(toParsedQuestion(dashed).question.optionNames, ["Ship — then tag", "Hold"])
 })
+
+test("a question's starting text is no answer until it is edited, and an edit is the whole reply", () => {
+  const form: AskedQuestion = { question: "Which contact?", kind: "question", prefill: "Name:\nEmail:" }
+  assert.equal(nodeAnswered(form, typed("Name:\nEmail:")), false)
+  assert.equal(registeredAnswer({ id: "qst_4", spec: form }, new Map([[ROOT_PATH, typed("  Name:\nEmail:\n")]])), undefined)
+  assert.deepEqual(registeredAnswer({ id: "qst_4", spec: form }, new Map([[ROOT_PATH, typed("Name: Ada\nEmail:")]])), { questionId: "qst_4", question: "Which contact?", chosen: [], text: "Name: Ada\nEmail:" })
+})
