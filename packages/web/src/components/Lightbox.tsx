@@ -928,14 +928,20 @@ function viewerBox(size: ImageSize | undefined, reserve: number): CSSProperties 
 // authority over what the server read, so a size it got wrong costs one correction, not a letterbox. The
 // decoded size is held HERE as well as in the shared cache, because a message re-rendered with the server's
 // older reading writes that back into the cache (ThreadSurface), and the open picture must not take it.
-function useViewerSize(path: string): [ImageSize | undefined, (width: number, height: number) => void] {
+//
+// `refit` changes the open box alone: a video's later resolution is how THAT play went, while the next
+// open starts from the first frame again, so only its first size (`loaded`) is the file's.
+function useViewerSize(path: string): [ImageSize | undefined, (width: number, height: number) => void, (width: number, height: number) => void] {
   const [decoded, setDecoded] = useState<ImageSize>()
+  const refit = useCallback((width: number, height: number) => {
+    if (width > 0 && height > 0) setDecoded((prev) => (prev && prev[0] === width && prev[1] === height ? prev : [width, height]))
+  }, [])
   const loaded = useCallback((width: number, height: number) => {
     if (!(width > 0 && height > 0)) return
-    setDecoded((prev) => (prev && prev[0] === width && prev[1] === height ? prev : [width, height]))
+    refit(width, height)
     learnLoadedImageSize(path, width, height)
-  }, [path])
-  return [decoded ?? knownImageSize(path), loaded]
+  }, [path, refit])
+  return [decoded ?? knownImageSize(path), loaded, refit]
 }
 
 function ViewerPicture({ image, view, reserve, pictureRef }: { image: LightboxImage; view: ViewState; reserve: number; pictureRef: RefObject<HTMLImageElement | null> }) {
@@ -979,16 +985,16 @@ function ViewerPicture({ image, view, reserve, pictureRef }: { image: LightboxIm
 // the browser's 300×150 default box for a moment and then jumping to its shape.
 function ViewerVideo({ image, view, reserve, videoRef }: { image: LightboxImage; view: ViewState; reserve: number; videoRef: RefObject<HTMLVideoElement | null> }) {
   const [broken, setBroken] = useState(false)
-  const [size, loaded] = useViewerSize(image.path)
+  const [size, loaded, refit] = useViewerSize(image.path)
   // A stream can change its resolution mid-play (a recording of a window that was resized), and the
   // element fires `resize` when it does, which React has no prop for. The box follows it.
   useEffect(() => {
     const el = videoRef.current
     if (!el) return
-    const resize = () => loaded(el.videoWidth, el.videoHeight)
+    const resize = () => refit(el.videoWidth, el.videoHeight)
     el.addEventListener("resize", resize)
     return () => el.removeEventListener("resize", resize)
-  }, [videoRef, loaded, broken])
+  }, [videoRef, refit, broken])
   if (broken) return <Unavailable what="Video" path={image.path} />
   return (
     <video

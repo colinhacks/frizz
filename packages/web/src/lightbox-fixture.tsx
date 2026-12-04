@@ -9,7 +9,7 @@ import type { BlockAnswer, ParsedQuestion } from "./lib/questionBlocks.ts"
 import type { RegisteredQuestionView } from "@frizz/shared"
 import { BlockImage, FenceCard } from "./components/ChatView.tsx"
 import { LightboxGallery, LightboxHost } from "./components/Lightbox.tsx"
-import { learnImageSizes } from "./lib/imageSizes.ts"
+import { knownImageSize, learnImageSizes } from "./lib/imageSizes.ts"
 import { openLightbox } from "./store.ts"
 import { QuestionBlockCard } from "./components/QuestionBlockCard.tsx"
 import { RegisteredAnswerSheet } from "./components/RegisteredAnswerSheet.tsx"
@@ -43,6 +43,7 @@ declare global {
     __galleryHeightsAtMount?: number[]
     __learnImageSizes?: typeof learnImageSizes
     __openLightbox?: typeof openLightbox
+    __knownImageSize?: typeof knownImageSize
   }
 }
 window.__pageKeys = []
@@ -50,6 +51,7 @@ window.__pageKeys = []
 // loaded, for the test that holds a file back to see what the viewer draws before it arrives.
 window.__learnImageSizes = learnImageSizes
 window.__openLightbox = openLightbox
+window.__knownImageSize = knownImageSize
 window.__chips = []
 window.__sheetPicks = []
 window.addEventListener("keydown", (e) => { window.__pageKeys!.push(e.key) })

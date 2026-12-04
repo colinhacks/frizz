@@ -15,6 +15,7 @@ declare global {
     __galleryHeightsAtMount?: number[]
     __learnImageSizes?: typeof import("../lib/imageSizes.ts").learnImageSizes
     __openLightbox?: typeof import("../store.ts").openLightbox
+    __knownImageSize?: typeof import("../lib/imageSizes.ts").knownImageSize
   }
 }
 
@@ -73,7 +74,11 @@ const VIDEO_TILES = 1
 // after the message that names it does. A path `served.hold` names is answered only once `release()` is
 // called, as a large file on a slow link would be.
 interface Served { missing: boolean; hold?: (path: string) => boolean; held?: (() => void)[] }
-const release = (served: Served) => { for (const answer of served.held?.splice(0) ?? []) answer() }
+// Answers what is held, once something is: the page may not have asked for the file yet.
+async function release(served: Served) {
+  for (let waited = 0; !served.held?.length && waited < 5000; waited += 20) await new Promise((r) => setTimeout(r, 20))
+  for (const answer of served.held?.splice(0) ?? []) answer()
+}
 
 async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served: Served = { missing: false }) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
@@ -933,7 +938,7 @@ test("the viewer opens a picture or a video at its settled box before its file a
     const before = (await viewerBox(page, "img"))!
     assert.equal(before.loaded, false, "the held file arrived early")
     assert.ok(close(before.width, 872, 0.5) && close(before.height, 872 / 1.5, 0.5), `before the file: ${before.width}×${before.height}`)
-    release(served)
+    await release(served)
     await page.waitForFunction(() => document.querySelector<HTMLImageElement>("[data-lightbox] img")?.complete)
     const after = (await viewerBox(page, "img"))!
     assert.ok(close(after.width, before.width, 0.5) && close(after.height, before.height, 0.5), `after the file: ${after.width}×${after.height}`)
@@ -948,7 +953,7 @@ test("the viewer opens a picture or a video at its settled box before its file a
       window.__learnImageSizes!({ [path]: [640, 320] })
       window.__openLightbox!([{ path, label: "held-stale-240x480.png", titled: false }], 0)
     }, stale)
-    release(served)
+    await release(served)
     await page.waitForFunction(() => document.querySelector<HTMLImageElement>("[data-lightbox] img")?.complete)
     await page.evaluate((path) => window.__learnImageSizes!({ [path]: [640, 320] }), stale)
     await page.keyboard.press("+")
@@ -961,7 +966,7 @@ test("the viewer opens a picture or a video at its settled box before its file a
     await page.evaluate(() => window.__openLightbox!([{ path: "/shots/held-unknown-1200x800.png", label: "held-unknown-1200x800.png", titled: false }], 0))
     const unknown = (await viewerBox(page, "img"))!
     assert.deepEqual([unknown.loaded, unknown.height], [false, 0], "an unsized picture reserved a box")
-    release(served)
+    await release(served)
     await page.keyboard.press("Escape")
     await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
 
@@ -973,7 +978,7 @@ test("the viewer opens a picture or a video at its settled box before its file a
     assert.equal(video.loaded, false, "the held video arrived early")
     assert.ok(video.visible, "the sized video is hidden")
     assert.ok(close(video.width, 320) && close(video.height, 180), `before the file: ${video.width}×${video.height}`)
-    release(served)
+    await release(served)
     served.hold = undefined
     await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>("[data-lightbox] video")?.readyState ?? 0) > 0)
     const played = (await viewerBox(page, "video"))!
@@ -987,6 +992,8 @@ test("the viewer opens a picture or a video at its settled box before its file a
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
     const turned = (await viewerBox(page, "video"))!
     assert.ok(close(turned.width, 160) && close(turned.height, 320), `after the resolution change: ${turned.width}×${turned.height}`)
+    // That was how this play went. The size the next open starts from is the file's first frame.
+    assert.deepEqual(await page.evaluate(() => window.__knownImageSize!("/shots/turn-resize.webm")), [320, 180], "a later resolution became the file's size")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
