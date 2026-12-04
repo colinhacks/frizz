@@ -7,6 +7,7 @@ import { boardThreadsNow, store, threadBySlug, threadSnapshotBySlug } from "./st
 import { queued } from "./groups.ts"
 import { partitionBoard } from "./lib/boardPartition.ts"
 import { childThreadsOf } from "./lib/childThreads.ts"
+import { forksFromKey, forksKey, type ForkRef } from "./lib/forkDividers.ts"
 import { restingCardCarriesSteps } from "./lib/awaitingPresentation.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
@@ -174,6 +175,13 @@ export function useBoardLoaded(): boolean {
 /** Whether the board holds no thread at all (or has not arrived). A boolean, so only the edge re-renders. */
 export function useBoardIsEmpty(): boolean {
   return useSyncExternalStore(onStoreChange, () => allThreadsNow().length === 0)
+}
+
+/** The threads forked from one (lib/forkDividers), oldest first. Read as one string, so a thread's surface
+ *  re-renders when a fork of it comes or goes, not on every change to some other thread on the board. */
+export function useForksOf(slug: string | null | undefined): readonly ForkRef[] {
+  const key = useSyncExternalStore(onStoreChange, () => forksKey(slug, allThreadsNow()))
+  return useMemo(() => forksFromKey(key), [key])
 }
 
 /** One thread, as a plain snapshot. Re-renders when THAT thread changes, and only then. */

@@ -23,7 +23,7 @@ function ForkLink({ lead, slug, sourceId }: { lead: string; slug: string; source
   const title = useShownTitle(other)
   // An original that has since been deleted leaves the fold with nowhere to go: the line still says
   // where this thread's history came from, without a link. A fork that is gone takes its line with it.
-  const label = other ? `${lead} «${title}»` : "Forked from a thread that no longer exists"
+  const label = other ? `${lead} «${title}»` : "Forked from a deleted thread"
   const text = <span className="min-w-0 truncate">{label}</span>
   // The clickable form names no single message (WakeDivider), so only the link-less line carries one.
   return other

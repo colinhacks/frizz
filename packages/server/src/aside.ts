@@ -46,6 +46,16 @@ export interface AsideProgress {
   error?: string
 }
 
+/** Frizz's own fences, which the copy picks up from the thread it was copied from (a Haiku aside closed
+ *  its answer with a ```question reference to the thread's open question, 2026-12-03). An aside asks
+ *  nothing and signs nothing off, and its answer can be added to a prompt, where a fence would be read. */
+const FRIZZ_FENCE = /^(`{3,})(?:question|awaiting|done)\b[^\n]*\n[\s\S]*?^\1[ \t]*$\n?/gm
+
+/** An answer as the dialog shows it: without Frizz's fences. */
+export function asideAnswer(text: string): string {
+  return text.replace(FRIZZ_FENCE, "").trim()
+}
+
 /** What a tool call read, in one short line. */
 function stepLine(name: string, input: Record<string, unknown> | undefined): string {
   const arg = input?.file_path ?? input?.pattern ?? input?.path
@@ -103,7 +113,7 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
   let running = 0
 
   const emit = (job: Job, next: Partial<AsideProgress>) => {
-    job.progress = { ...job.progress, ...next }
+    job.progress = { ...job.progress, ...next, ...(next.answer !== undefined ? { answer: asideAnswer(next.answer) } : {}) }
     if (job.progress.answer.length > MAX_ANSWER_CHARS) job.progress.answer = `${job.progress.answer.slice(0, MAX_ANSWER_CHARS)}…`
     try {
       job.options.onChange(job.progress)
@@ -132,7 +142,7 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
     let timer: ReturnType<typeof setTimeout> | undefined
     const timedOut = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
-        if (job.progress.status === "running") emit(job, { status: "failed", error: "The aside took longer than 5 minutes and was stopped." })
+        if (job.progress.status === "running") emit(job, { status: "failed", error: "Timed out after 5m." })
         q?.close()
         resolve()
       }, timeoutMs)
@@ -169,8 +179,10 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
           const content = (message.message as { content?: unknown }).content
           if (!Array.isArray(content)) continue
           const text = content.filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n\n").trim()
+          // Only the tools an aside has: a call to any other (the copied conversation is full of Bash and
+          // Edit) is refused by the CLI, and listing it would read as if it had run.
           const steps = content
-            .filter((b) => b?.type === "tool_use" && !seenCalls.has(String(b.id)))
+            .filter((b) => b?.type === "tool_use" && (ASIDE_TOOLS as readonly string[]).includes(String(b.name)) && !seenCalls.has(String(b.id)))
             .map((b) => {
               seenCalls.add(String(b.id))
               return stepLine(String(b.name), b.input as Record<string, unknown> | undefined)
@@ -186,16 +198,16 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
           if (result.subtype === "success" && !result.is_error) {
             emit(job, { status: "done", ...(typeof result.result === "string" && result.result.trim() ? { answer: result.result.trim() } : {}) })
           } else {
-            emit(job, { status: "failed", error: result.subtype === "error_max_turns" ? "The aside read too much without answering. Ask something narrower." : "The aside could not answer." })
+            emit(job, { status: "failed", error: result.subtype === "error_max_turns" ? "Read too much without answering. Try a narrower question." : "Couldn't answer." })
           }
           break
         }
       } })()])
       if (job.progress.status === "running") {
-        emit(job, job.progress.answer ? { status: "done" } : { status: "failed", error: "The aside ended without an answer." })
+        emit(job, job.progress.answer ? { status: "done" } : { status: "failed", error: "Ended without an answer." })
       }
     } catch (err) {
-      if (job.progress.status === "running") emit(job, { status: "failed", error: `The aside failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}` })
+      if (job.progress.status === "running") emit(job, { status: "failed", error: `Failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}` })
     } finally {
       clearTimeout(timer)
       q?.close()
@@ -205,8 +217,8 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
   return {
     refusal(projectId, slug) {
       const mine = [...live.values()].filter((j) => j.options.projectId === projectId && j.options.slug === slug).length
-      if (mine >= limits.maxPerThread) return `this thread already has ${mine} asides answering; wait for one to finish`
-      if (running >= limits.maxRunning && waiting.length >= limits.maxWaiting) return `Frizz is already answering ${running + waiting.length} asides; try again in a minute`
+      if (mine >= limits.maxPerThread) return `${mine} asides are already running on this thread`
+      if (running >= limits.maxRunning && waiting.length >= limits.maxWaiting) return `Frizz is at its ${limits.maxRunning + limits.maxWaiting}-aside limit — try again in a minute`
       return undefined
     },
     start(options) {

@@ -83,7 +83,7 @@ export function HeaderActions({
       {/* ASK ASIDE (2026-12-04): a read-only question about the thread that never reaches it (AsideDialog).
           The same threads as Fork, since it is a conversation fork too. */}
       {offersFork(thread) && <IconBtn label="Ask aside" icon={MessageCircleQuestion} size={14} onClick={() => openAside({ slug: thread.id })} />}
-      {offersFork(thread) && <IconBtn label="Fork this thread" icon={GitFork} size={14} onClick={() => openForkDialog(thread.id)} />}
+      {offersFork(thread) && <IconBtn label="Fork thread" icon={GitFork} size={14} onClick={() => openForkDialog(thread.id)} />}
       {/* THE FULLSCREEN DOOR, one slot, both directions — a real anchor that navigates IN PLACE on a
           plain click and leaves ⌘/middle/right-click to the browser. It replaced the ↗ "Open in new
           tab" arrow on 2026-08-28; the queue card and the drawer both mount the expand half here.
@@ -114,8 +114,6 @@ export function HeaderActions({
     </div>
   )
 }
-
-export { offersFork } from "../lib/forkDividers.ts"
 
 // Retry uses the same authoritative recovery path as any other follow-up (see lib/retrySession).
 function RetryButton({ slug }: { slug: string }) {

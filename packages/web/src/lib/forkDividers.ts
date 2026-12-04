@@ -42,11 +42,30 @@ function divider(direction: "from" | "into", slugs: string, at: string | undefin
   return { sourceId: `${FORK_DIVIDER_PREFIX}${direction}:${slugs}`, role: "assistant", kind: "event", text: "", tools: [], parts: [], ...(at ? { at } : {}) }
 }
 
+/** What the original's lines need to know of a fork: which thread it is, where it was cut, and its age. */
+export type ForkRef = Pick<ThreadView, "id" | "spawnedAt" | "forkedFrom">
+
+/**
+ * The forks cut from `slug`, as one string: what hooks.ts useForksOf compares, so a thread's surface
+ * re-renders when a fork of it comes or goes rather than on every change to any thread on the board.
+ */
+export function forksKey(slug: string | null | undefined, threads: readonly ForkRef[]): string {
+  if (!slug) return ""
+  const forks = threads.filter((t) => t.forkedFrom?.slug === slug).map((t) => [t.id, t.forkedFrom!.at, t.spawnedAt ?? ""])
+  return forks.length ? JSON.stringify(forks) : ""
+}
+
+/** The forks `forksKey` names. */
+export function forksFromKey(key: string): ForkRef[] {
+  if (!key) return []
+  return (JSON.parse(key) as [string, string, string][]).map(([id, at, spawnedAt]) => ({ id, spawnedAt, forkedFrom: { at, cutAt: "" } }))
+}
+
 /**
  * The transcript as a thread surface draws it: a fork's copied messages folded into one "from" line, and
- * an original's "into" line after each turn forks were cut at. `threads` is the board's, for the forks.
+ * an original's "into" line after each turn forks were cut at. `forks` are the threads forked from this one.
  */
-export function withForkDividers(messages: ChatMessage[], thread: ThreadView | undefined, threads: readonly ThreadView[]): ChatMessage[] {
+export function withForkDividers(messages: ChatMessage[], thread: ThreadView | undefined, forks: readonly ForkRef[]): ChatMessage[] {
   if (!thread) return messages
   let out = messages
   const from = thread.forkedFrom
@@ -57,9 +76,8 @@ export function withForkDividers(messages: ChatMessage[], thread: ThreadView | u
     // page brings the copy, and this line with it, when the reader scrolls back.
     if (kept.length < out.length) out = [divider("from", from.slug ?? "", from.cutAt), ...kept]
   }
-  const forks = threads.filter((t) => t.forkedFrom?.slug === thread.id)
   if (forks.length) {
-    const byRest = new Map<string, ThreadView[]>()
+    const byRest = new Map<string, ForkRef[]>()
     for (const f of forks) byRest.set(f.forkedFrom!.at, [...(byRest.get(f.forkedFrom!.at) ?? []), f])
     out = out.flatMap((m) => {
       const into = m.sourceId ? byRest.get(m.sourceId) : undefined

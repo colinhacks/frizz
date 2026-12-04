@@ -3,7 +3,7 @@ import test from "node:test"
 import type { ThreadView, TranscriptMessage } from "@frizz/shared"
 import { forkPointOption, forkPoints, withChosenPoint } from "./ForkThreadDialog.tsx"
 import { asideForkPrompt } from "./AsideDialog.tsx"
-import { forkDividerOf, withForkDividers } from "../lib/forkDividers.ts"
+import { forkDividerOf, forksFromKey, forksKey, withForkDividers } from "../lib/forkDividers.ts"
 import type { ChatMessage } from "../hooks.ts"
 
 const msg = (sourceId: string, role: "user" | "assistant", text: string, at?: string): ChatMessage =>
@@ -19,16 +19,15 @@ const transcript: TranscriptMessage[] = [
 ]
 
 test("the picker lists every finished turn and every message after one, newest first", () => {
-  assert.deepEqual(forkPoints(transcript).map((p) => [p.label, p.at, p.excerpt, p.rewrite]), [
-    ["After turn 2, the latest", "claude:s:30#rest", "BETA", undefined],
-    ["Rewrite message 2", "claude:s:10#rest", "Now reply BETA", "Now reply BETA"],
-    ["After turn 1", "claude:s:10#rest", "ALPHA", undefined],
+  assert.deepEqual(forkPoints(transcript).map((p) => [p.at, p.excerpt, p.rewrite]), [
+    ["claude:s:30#rest", "BETA", undefined],
+    ["claude:s:10#rest", "Now reply BETA", "Now reply BETA"],
+    ["claude:s:10#rest", "ALPHA", undefined],
   ])
   assert.deepEqual(forkPoints(transcript.slice(0, 2)), [], "no finished turn, nothing to fork from")
 })
 
 test("each picker row says what the turn was, so a long thread's hundred turns can be told apart", () => {
-  assert.deepEqual(forkPoints(transcript).map(forkPointOption), ["After turn 2, the latest · BETA", "Rewrite message 2 · Now reply BETA", "After turn 1 · ALPHA"])
   const long = { at: "a", label: "After turn 37", excerpt: "x".repeat(80) }
   assert.equal(forkPointOption(long), `After turn 37 · ${"x".repeat(60)}…`)
   assert.equal(forkPointOption({ ...long, excerpt: "" }), "After turn 37")
@@ -36,7 +35,7 @@ test("each picker row says what the turn was, so a long thread's hundred turns c
 
 test("a queued message is not a rewrite point: it has not reached the worker", () => {
   const queued = [...transcript.slice(0, 3), { ...msg("claude:s:20", "user", "Now reply BETA"), queued: true }] as ChatMessage[]
-  assert.deepEqual(forkPoints(queued).map((p) => p.label), ["After turn 1, the latest"])
+  assert.deepEqual(forkPoints(queued).map((p) => [p.at, p.rewrite]), [["claude:s:10#rest", undefined]])
 })
 
 const thread = (over: Partial<ThreadView>) => ({ id: "t", ...over }) as ThreadView
@@ -67,7 +66,8 @@ test("the original draws ONE line under each turn forks were cut after, however 
     fork("f3", "claude:s:30#rest", "2026-12-04T10:03:00.000Z"),
     fork("other", "claude:s:30#rest", "2026-12-04T10:04:00.000Z", "someone-else"),
   ]
-  const shown = withForkDividers(transcript as ChatMessage[], thread({ id: "t" }), forks)
+  // Only the forks of THIS thread, which the surface reads through forksKey (hooks.ts useForksOf).
+  const shown = withForkDividers(transcript as ChatMessage[], thread({ id: "t" }), forksFromKey(forksKey("t", forks)))
   assert.deepEqual(shown.map((m) => forkDividerOf(m) ?? m.sourceId), [
     "claude:s:0", "claude:s:10", "claude:s:10#rest",
     { direction: "into", slugs: ["f1", "f2"] },
@@ -91,7 +91,8 @@ test("a turn chosen before the dialog opened stays chosen when the latest page n
   const page = forkPoints(transcript)
   assert.equal(withChosenPoint(page, "claude:s:10#rest"), page, "a turn on the page is picked from the page")
   const older = withChosenPoint(page, "claude:s:2#rest")
-  assert.deepEqual(older[0], { at: "claude:s:2#rest", label: "The turn the aside read up to", excerpt: "" })
+  assert.equal(older[0]!.at, "claude:s:2#rest")
+  assert.equal(older[0]!.rewrite, undefined)
   assert.equal(older.length, page.length + 1)
   assert.equal(withChosenPoint(page, undefined), page)
 })

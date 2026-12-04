@@ -51,7 +51,8 @@ function ForkedFrom({ slug }: { slug: string }) {
       title={`Forked from ${title}`}
       className="flex min-w-0 max-w-[45%] shrink items-center gap-1 rounded-sm outline-none hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
     >
-      <GitFork aria-hidden size={11} className="shrink-0" />
+      {/* Centered on the box, the glyph's ink sat 0.44px above the 11px sans cap band (measured 2026-12-03). */}
+      <GitFork aria-hidden size={11} className="shrink-0 translate-y-[0.04em]" />
       <span className="min-w-0 truncate">from {title}</span>
     </button>
   )

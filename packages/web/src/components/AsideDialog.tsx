@@ -95,7 +95,7 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
     if (!shown?.answer) return
     mergeIntoDraft(draftKey.followUp(projectDir, thread.id, sessionId), asideTranscript(shown.question, shown.answer))
     onClose()
-    showToast("Added to the prompt box")
+    showToast("Added to prompt")
   }
   const keepAsComment = () => {
     if (!shown?.answer || !shown.passage) return
@@ -103,7 +103,7 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
     const id = `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     draftStore.set(key, serializeStoredComments([...parseStoredComments(draftStore.get(key)), { id, ...shown.passage, text: asideTranscript(shown.question, shown.answer) }]))
     onClose()
-    showToast("Kept as a comment")
+    showToast("Added as comment")
   }
   const forkFromHere = () => {
     if (!shown) return
@@ -125,8 +125,8 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
     <>
       <button type="button" onClick={forkFromHere} className={secondary}>Fork from here</button>
       {shown.passage
-        ? <button type="button" data-dialog-default onClick={keepAsComment} className={primary}>Keep as comment</button>
-        : <button type="button" data-dialog-default onClick={sendToThread} className={primary}>Send to thread</button>}
+        ? <button type="button" data-dialog-default onClick={keepAsComment} className={primary}>Add as comment</button>
+        : <button type="button" data-dialog-default onClick={sendToThread} className={primary}>Add to prompt</button>}
     </>
   ) : null
 
@@ -136,7 +136,8 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
       open
       onOpenChange={(open) => { if (!open) onClose() }}
       title="Ask aside"
-      className="w-[560px] max-w-[92vw] max-h-[82vh]"
+      // An answer streams in, and a dialog sized to it re-centered on every line; one on screen holds its height.
+      className={shownId ? "w-[560px] max-w-[92vw] h-[min(560px,82vh)]" : "w-[560px] max-w-[92vw] max-h-[82vh]"}
       onOpenAutoFocus={(event) => { event.preventDefault(); field.current?.focus() }}
       footer={footer}
     >
@@ -146,11 +147,7 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
             <ChevronLeft size={14} aria-hidden />
             Ask something else
           </button>
-        ) : (
-          <p className="m-0 leading-relaxed text-muted">
-            Answered from this conversation up to its last finished turn. It can read the checkout but not change it, and nothing is added to the thread.
-          </p>
-        )}
+        ) : null}
         {quote ? <p className="m-0 line-clamp-4 border-l-2 border-border-strong pl-2 text-[12px] leading-snug text-muted phone:text-[13px]">{quote}</p> : null}
         {!shownId ? (
           <>
@@ -162,12 +159,12 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
               onKeyDown={(e) => { if (isForcedSendChord(boxKey(e))) { e.preventDefault(); submit() } }}
               rows={3}
               aria-label="Your question"
-              placeholder={passage ? "What do you want to know about this?" : "What do you want to know about this thread?"}
+              placeholder={passage ? "Ask about this…" : "Ask about this thread…"}
               className="w-full resize-y rounded-md border border-border-strong bg-bg px-2.5 py-2 text-fg outline-none placeholder:text-muted-60 focus:border-focus-ink-60 phone:text-[16px]"
             />
             {history.length ? (
               <div className="flex flex-col gap-1" data-aside-history="">
-                <span className="text-[11px] font-medium text-muted-75">Earlier asides</span>
+                <span className="text-[11px] font-medium text-muted-75">Earlier</span>
                 {(showAll ? history : history.slice(0, LIST_SHOWN)).map((a) => (
                   <button
                     key={a.id}
@@ -189,8 +186,8 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
           </>
         ) : !shown ? (
           run.isError
-            ? <p className="m-0 text-danger" data-aside-error="">{(run.error as Error).message || "That aside is gone. Ask it again."}</p>
-            : <span className="flex items-center gap-1.5 text-muted"><Loader2 size={12} className="animate-spin" /> Opening…</span>
+            ? <p className="m-0 text-danger" data-aside-error="">{(run.error as Error).message || "This aside is no longer available. Ask again."}</p>
+            : <span className="flex items-center gap-1.5 text-muted"><Loader2 size={12} className="animate-spin" /> Starting…</span>
         ) : (
           <>
             <p className="m-0 font-medium text-fg" data-aside-question="">{shown.question}</p>
@@ -201,12 +198,12 @@ export function AsideDialog({ thread, passage, onClose }: { thread: ThreadView; 
             ) : null}
             {shown.answer ? <LinkedHtml className="md-body" html={answerHtml} /> : null}
             {shown.status === "waiting" ? (
-              <span className="flex items-center gap-1.5 text-muted" data-aside-waiting=""><Loader2 size={12} className="animate-spin" /> {shown.ahead ? `Waiting for ${shown.ahead} ${shown.ahead === 1 ? "aside" : "asides"} ahead of it…` : "Waiting to start…"}</span>
+              <span className="flex items-center gap-1.5 text-muted" data-aside-waiting=""><Loader2 size={12} className="animate-spin" /> {shown.ahead ? `${shown.ahead} ahead in queue…` : "Queued…"}</span>
             ) : null}
             {shown.status === "running" ? (
-              <span className="flex items-center gap-1.5 text-muted"><Loader2 size={12} className="animate-spin" /> {shown.answer ? "Still going…" : "Reading the conversation…"}</span>
+              <span className="flex items-center gap-1.5 text-muted"><Loader2 size={12} className="animate-spin" /> {shown.answer ? "Answering…" : "Reading thread…"}</span>
             ) : null}
-            {shown.status === "failed" ? <p className="m-0 text-danger" data-aside-error="">{shown.error ?? "The aside could not answer."}</p> : null}
+            {shown.status === "failed" ? <p className="m-0 text-danger" data-aside-error="">{shown.error ?? "Couldn't answer."}</p> : null}
           </>
         )}
       </div>

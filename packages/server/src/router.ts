@@ -3880,10 +3880,10 @@ export function createRouter(ctx: AppContext) {
       }, async (): Promise<AskAsideResult> => {
         const row = ctx.storage.getSession(input.slug)
         if (!row) throw new RpcRefusal(`no thread ${input.slug} in this project`)
-        if ((row.backend ?? "claude") !== "claude") throw new RpcRefusal("only a Claude thread can be asked aside for now")
+        if ((row.backend ?? "claude") !== "claude") throw new RpcRefusal("Ask aside is only available on Claude threads")
         const transcriptId = row.transcript_id ?? row.session_id
         const end = claudeLastTurnEnd(ctx.project, transcriptId)
-        if (!end) throw new RpcRefusal("this thread has no finished turn to ask about yet")
+        if (!end) throw new RpcRefusal("no finished turns yet")
         const refused = asides.refusal(ctx.project.id, input.slug)
         if (refused) throw new RpcRefusal(refused)
         // The project's Claude launch prefix, as a thread's worker gets it (claude-agent-broker-bridge.ts): an
@@ -3930,7 +3930,7 @@ export function createRouter(ctx: AppContext) {
       output: AsideRunView,
       handler: async ({ input }) => {
         const row = ctx.storage.getThreadAside(input.id)
-        if (!row || row.thread_slug !== input.slug) throw new RpcRefusal("that aside is gone; ask again")
+        if (!row || row.thread_slug !== input.slug) throw new RpcRefusal("This aside is no longer available. Ask again.")
         const lost = unfinishedLost(row.id, row.status)
         const passage = AsidePassage.safeParse(row.passage ? JSON.parse(row.passage) : undefined)
         const steps = (() => {
@@ -3951,7 +3951,7 @@ export function createRouter(ctx: AppContext) {
           ...(row.fork_at ? { forkAt: row.fork_at } : {}),
           answer: row.answer,
           steps,
-          ...(lost ? { error: "This aside was lost when Frizz restarted. Ask it again." } : row.error ? { error: row.error } : {}),
+          ...(lost ? { error: "Lost when Frizz restarted. Ask again." } : row.error ? { error: row.error } : {}),
           ...(ahead !== undefined ? { ahead } : {}),
         }
       },

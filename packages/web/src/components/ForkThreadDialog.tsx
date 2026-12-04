@@ -5,7 +5,7 @@
 // What it asks: where to cut (every finished turn on the page, newest first, plus "rewrite" points that
 // cut before a sent message and put its words in the box), the fork's first message, and whether to ask
 // the fork for a worktree of its own. Both threads share the checkout, and Frizz makes no worktree itself:
-// the checkbox only adds that request to the message. Pending comments on the kept part of the
+// the switch only adds that request to the message. Pending comments on the kept part of the
 // conversation ride in the first message, like a send carries them, and leave this thread.
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
@@ -90,7 +90,7 @@ export function forkPoints(messages: readonly TranscriptMessage[]): ForkPoint[] 
   }
   if (out.length) {
     const latest = out.filter((p) => !p.rewrite).at(-1)
-    if (latest) latest.label += ", the latest"
+    if (latest) latest.label += " (latest)"
   }
   return out.reverse()
 }
@@ -111,7 +111,9 @@ function sourceOffset(sourceId: string): number {
   return Number(bare.slice(bare.lastIndexOf(":") + 1))
 }
 
-const WORKTREE_ASK = "Work in a git worktree of your own under `.frizz/worktrees/`: the original thread is working in this checkout too."
+// Where the worktree goes is the worker contract's and the project's to say (a project that names its own
+// location keeps it), so the ask names none.
+const WORKTREE_ASK = "Work in a git worktree of your own: the original thread is working in this checkout too."
 
 export function ForkThreadDialog({ thread, initialPrompt = "", initialAt, onClose }: { thread: ThreadView; initialPrompt?: string; initialAt?: string; onClose: () => void }) {
   const page = useQuery({ queryKey: ["forkPoints", thread.id], queryFn: () => rpc.threadTranscript({ slug: thread.id }) })
@@ -171,7 +173,7 @@ export function ForkThreadDialog({ thread, initialPrompt = "", initialAt, onClos
     <Dialog
       open
       onOpenChange={(open) => { if (!open && !fork.isPending) onClose() }}
-      title="Fork this thread"
+      title="Fork thread"
       className="w-[520px] max-w-[92vw] max-h-[82vh]"
       onOpenAutoFocus={(event) => { event.preventDefault(); field.current?.focus() }}
       footer={
@@ -188,13 +190,10 @@ export function ForkThreadDialog({ thread, initialPrompt = "", initialAt, onClos
       }
     >
       <div className="flex flex-col gap-4 p-4 text-[12.5px] phone:text-[14px]">
-        <p className="m-0 leading-relaxed text-muted">
-          A new thread that starts from this conversation. This one keeps going, untouched, and keeps its watches, questions and shells.
-        </p>
         <div className="flex flex-col gap-1.5">
           <span className="text-[11px] font-medium text-muted-75">Start from</span>
           {page.isPending ? (
-            <span className="flex items-center gap-1.5 text-muted"><Loader2 size={12} className="animate-spin" /> Reading the conversation…</span>
+            <span className="flex items-center gap-1.5 text-muted"><Loader2 size={12} className="animate-spin" /> Loading turns…</span>
           ) : point ? (
             <>
               <Select
@@ -208,11 +207,11 @@ export function ForkThreadDialog({ thread, initialPrompt = "", initialAt, onClos
               {point.excerpt ? <p className="m-0 line-clamp-2 border-l-2 border-border-strong pl-2 text-[12px] leading-snug text-muted">{point.excerpt}</p> : null}
             </>
           ) : (
-            <span className="text-muted">This thread has no finished turn to fork from yet.</span>
+            <span className="text-muted">No finished turns yet.</span>
           )}
         </div>
         <label className="flex flex-col gap-1.5">
-          <span className="text-[11px] font-medium text-muted-75">First message to the fork</span>
+          <span className="text-[11px] font-medium text-muted-75">First message</span>
           <textarea
             data-1p-ignore
             ref={field}
@@ -225,10 +224,10 @@ export function ForkThreadDialog({ thread, initialPrompt = "", initialAt, onClos
           />
         </label>
         <div className="flex items-start gap-2.5">
-          <Switch checked={worktree} onChange={setWorktree} label="Ask the fork to work in its own git worktree" />
+          <Switch checked={worktree} onChange={setWorktree} label="Ask fork to use its own worktree" />
           <div className="leading-snug">
-            <div className="text-fg">Ask the fork to work in its own git worktree</div>
-            <div className="text-[11.5px] text-muted phone:text-[13px]">Both threads start in the same checkout. Frizz makes no worktree itself.</div>
+            <div className="text-fg">Ask fork to use its own worktree</div>
+            <div className="text-[11.5px] text-muted phone:text-[13px]">Otherwise both threads share this checkout.</div>
           </div>
         </div>
         {carried.length ? (
