@@ -12,12 +12,14 @@ import type { BoardState } from "@frizz/shared"
 //
 // So the socket carries only DELTAS. The page reads the board over HTTP (`boardState`, which names the
 // boot and the seq it reflects), and when its socket says hello it names the (boot, seq) it holds with a
-// {t:"board"} message. The server replays every delta after that seq from a ring of recent ones, then
-// streams live ones (server app-socket.ts, board.ts DeltaRing). When the ring cannot cover the gap —
-// another boot, a seq it has rolled past, a seq it has never reached — it answers `board-resync`, and
-// this reads the board over HTTP again and names the new seq. A delta that skips a seq (deltaAction)
-// does the same. A dropped socket keeps the board and its seq, so a reconnect replays the gap rather
-// than reading the board again.
+// {t:"board"} message. The server answers with ONE catch-up delta — every thread that changed after that
+// seq, as it stands now, and every one removed (shared delta.ts BoardDiffer.since) — then streams live
+// ones (server app-socket.ts). It reaches back to any seq of the same server boot, so a phone back after
+// an hour is sent the threads that moved, not the board. When no catch-up can be made — another boot, a
+// seq from before the oldest removal the server still remembers, a seq it has never reached — it answers
+// `board-resync`, and this reads the board over HTTP again and names the new seq. A delta that skips a
+// seq (deltaAction) does the same. A dropped socket keeps the board and its seq, so a reconnect is
+// caught up rather than reading the board again.
 //
 // This class is the part of that both live feeds share: a project page's socket (socket.ts) and each
 // of the Console's per-project sockets (consoleFeed.ts). It decides WHEN to read and WHAT to name; the

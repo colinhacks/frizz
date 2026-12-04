@@ -12,7 +12,8 @@ import { navigate } from "../lib/navigation.ts"
 // transports drive it identically: SSE (sse.ts, the fallback) and the /ws multiplex (socket.ts).
 // The board arrives whole one of two ways: read over HTTP (`adopt`, what the socket path does — see
 // board-resume.ts) or as SSE's connect keyframe (a "board" event). "board-delta" frames carry only the
-// threads that changed and must arrive in order (deltaAction). A seq gap can't be trusted, so the owner
+// threads that changed and must arrive in order, or be a catch-up for a board no newer than the one held
+// (deltaAction). A seq gap can't be trusted, so the owner
 // resyncs — the socket by reading the board over HTTP again, SSE by reconnecting for a new keyframe.
 // `resync` is injected so this module stays ignorant of the transport.
 export class BoardStream {
@@ -87,7 +88,7 @@ export class BoardStream {
           this.resync()
           break
         }
-        switch (deltaAction(this.currentSeq, event.seq)) {
+        switch (deltaAction(this.currentSeq, event.seq, event.from)) {
           case "apply": {
             // A socket that takes patches sends changed threads as edits to the view held (wirePatch.ts);
             // they are made whole against this board here, and only for a delta that applies to it.
