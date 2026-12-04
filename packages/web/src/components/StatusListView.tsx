@@ -19,6 +19,12 @@ const STATUS_LABEL: Record<string, string> = {
   archived: "Done",
 }
 
+/** A list's name, from the address. An own key only: `/status/__proto__` must read as its own text, not
+ *  hand React the object every record inherits. */
+function statusLabel(status: string): string {
+  return Object.hasOwn(STATUS_LABEL, status) ? STATUS_LABEL[status]! : status
+}
+
 // Workpane view for a status-count nav row: the full thread list in that frizz status ("archived"
 // is the UI-level pseudo-status: the Done band, the threads marked done).
 //
@@ -87,7 +93,7 @@ export function StatusListView({ status }: { status: string }) {
   return (
     <>
       <header className={HEADER_CLASS}>
-        <span className="font-medium">{STATUS_LABEL[status] ?? status}</span>
+        <span className="font-medium">{statusLabel(status)}</span>
         <span className="text-[11px] text-muted tabular-nums">{count}</span>
       </header>
       {/* Keyed on the status: Back and Forward move between status lists without remounting this view. */}
@@ -138,7 +144,7 @@ export function StatusListSkeleton({ status }: { status: string }) {
   return (
     <>
       <header className={HEADER_CLASS}>
-        <span className="font-medium">{STATUS_LABEL[status] ?? status}</span>
+        <span className="font-medium">{statusLabel(status)}</span>
         <span className="skeleton-reveal flex h-[1lh] items-center text-[11px]" style={reveal}><Bone className="h-2 w-3.5 rounded-full" /></span>
       </header>
       {/* overflow-y-auto for the list's reserved scrollbar gutter (styles.css), so the rows are as wide as its. */}
