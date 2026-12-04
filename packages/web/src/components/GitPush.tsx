@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUp, ChevronLeft } from "lucide-react"
-import { useState } from "react"
+import { ArrowUp, Check, ChevronLeft, Loader2 } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
 import type { DispatchInput, GitPushCommit, GitPushState, ProjectCard } from "@frizz/shared"
 import { rpc, rpcFor } from "../api/rpc.ts"
@@ -52,13 +52,23 @@ const RUNNING_POLL_MS = 2_000
  */
 const awaiting = new Map<string, { since: number; count: number; destination: string }>()
 
+/**
+ * The doors on screen for each checkout, told when a push there lands so they can show it landing (below).
+ * A push that lands with no door on screen for its checkout still says so with a toast.
+ */
+const landers = new Map<string, Set<() => void>>()
+
 function notePushOutcome(state: GitPushState): GitPushState {
   const pending = awaiting.get(state.root)
   if (pending && !state.pushingSince) {
     awaiting.delete(state.root)
     // Only on the server's word that THIS push landed: a failure whose HEAD has since moved shows no error,
     // and a server restarted meanwhile remembers no push at all, and neither is a success.
-    if (state.lastPush?.since === pending.since && state.lastPush.ok) showToast(`Pushed ${plural(pending.count, "commit")} to ${pending.destination}`)
+    if (state.lastPush?.since === pending.since && state.lastPush.ok) {
+      const doors = landers.get(state.root)
+      if (doors?.size) for (const land of doors) land()
+      else showToast(`Pushed ${plural(pending.count, "commit")} to ${pending.destination}`)
+    }
   }
   return state
 }
@@ -80,6 +90,61 @@ export function usePushState(root?: string) {
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
+
+// AFTER A PUSH (2026-12-04, reported as "the popover layout shifts when I press the button", with a wish for
+// enter and exit transitions). The panel holds its "Pushed" button for a beat and then leaves on its own
+// exit (styles.css .push-popover); the chip shows a check for a moment more and fades out. Until then every
+// door draws the state it pushed, not the read that already says nothing is ahead, which would unmount the
+// chip and its open panel in one frame. A push that answered "still running" lands the same way, when the
+// read that sees it end tells the door (`landers`).
+const PANEL_HOLD_MS = 900
+const CHIP_HOLD_MS = 1300
+const CHIP_FADE_MS = 220
+const PANEL_CLASS = "push-popover w-[22rem] max-w-[calc(100vw-24px)]"
+
+/**
+ * One door's open state, and what it draws while a push lands: the value it had when the push went out,
+ * until the chip has shown its check and left. A landed door does not reopen. `roots` are the checkouts the
+ * door pushes, so a push that finishes after its request answered lands it too.
+ */
+function useLanding<T>(live: T, roots: readonly string[]) {
+  const [open, setOpen] = useState(false)
+  const [landed, setLanded] = useState<{ value: T } | null>(null)
+  // The latest value, for a landing the query reports: it runs before the read that emptied the chip renders.
+  const latest = useRef(live)
+  latest.current = live
+  useEffect(() => {
+    if (!landed) return
+    const close = setTimeout(() => setOpen(false), PANEL_HOLD_MS)
+    const clear = setTimeout(() => setLanded(null), PANEL_HOLD_MS + CHIP_HOLD_MS)
+    return () => {
+      clearTimeout(close)
+      clearTimeout(clear)
+    }
+  }, [landed])
+  const key = roots.join("\n")
+  useEffect(() => {
+    if (!key) return
+    const land = () => setLanded((now) => now ?? { value: latest.current })
+    const keys = key.split("\n")
+    for (const root of keys) landers.set(root, (landers.get(root) ?? new Set()).add(land))
+    return () => {
+      for (const root of keys) landers.get(root)?.delete(land)
+    }
+  }, [key])
+  return {
+    open,
+    onOpenChange: (next: boolean) => {
+      if (!(next && landed)) setOpen(next)
+    },
+    shown: landed ? landed.value : live,
+    landed: landed !== null,
+    land: () => setLanded({ value: live }),
+  }
+}
+
+/** The chip's own exit, timed to start once the panel has gone. */
+const leaving = (landed: boolean) => (landed ? { className: "push-chip-leaving", style: { "--push-chip-delay": `${PANEL_HOLD_MS + CHIP_HOLD_MS - CHIP_FADE_MS}ms` } as React.CSSProperties } : {})
 
 type ChipSize = "row" | "phone" | "compact"
 
@@ -106,25 +171,28 @@ export function GitPushChip({ size = "row" }: { size?: ChipSize } = {}) {
 
 /** One project's chip: its branch and what it has not pushed. Nothing when nothing is. */
 function ProjectPushChip({ size }: { size: ChipSize }) {
-  const { data: state } = usePushState()
-  const [open, setOpen] = useState(false)
+  const { data } = usePushState()
+  const { open, onOpenChange, shown: state, landed, land } = useLanding(data, data?.root ? [data.root] : [])
   if (!state?.destination || state.ahead === 0) return null
+  const exit = leaving(landed)
+  const label = landed ? `${state.branch}: pushed to ${state.destination}` : `${state.branch}: ${plural(state.ahead, "commit")} not pushed to ${state.destination}`
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <button
           type="button"
           data-git-push-chip=""
-          title={`${state.branch}: ${plural(state.ahead, "commit")} not pushed to ${state.destination}`}
-          aria-label={`${state.branch}: ${plural(state.ahead, "commit")} not pushed to ${state.destination}`}
-          className={chipClass(size)}
+          title={label}
+          aria-label={label}
+          className={`${chipClass(size)} ${exit.className ?? ""}`}
+          style={exit.style}
         >
           <span className="max-w-[9rem] truncate">{state.branch}</span>
-          <AheadBehind state={state} />
+          {landed ? <PushedMark /> : <AheadBehind state={state} />}
         </button>
       </PopoverTrigger>
-      <PopoverContent side="bottom" align="end" className="w-[22rem] max-w-[calc(100vw-24px)]">
-        <PushPanel state={state} onDone={() => setOpen(false)} />
+      <PopoverContent side="bottom" align="end" className={PANEL_CLASS}>
+        <PushPanel state={state} landed={landed} onPushed={land} onDone={() => onOpenChange(false)} />
       </PopoverContent>
     </Popover>
   )
@@ -155,23 +223,33 @@ function useAllPushStates(): { project: ProjectCard; state: GitPushState }[] {
 
 /** All projects' chip: the one project with something to push, or how many; its panel lists them. */
 function AllProjectsPushChip({ size }: { size: ChipSize }) {
-  const pending = useAllPushStates()
-  const [open, setOpen] = useState(false)
+  const live = useAllPushStates()
+  const door = useLanding(live, live.map((p) => p.state.root))
   const [chosen, setChosen] = useState<string | null>(null)
-  if (pending.length === 0) return null
+  // The panel draws what it pushed until it has left. The chip does too when that was the only project, and
+  // shows the check and leaves with it; with others still unpushed it goes on counting them, live, rather
+  // than fading out and coming back.
+  const pending = door.shown
+  const alone = door.landed && pending.length === 1
+  const chip = door.landed && !alone && live.length > 0 ? live : pending
+  if (chip.length === 0) return null
+  const exit = leaving(alone)
   const only = pending.length === 1 ? pending[0] : undefined
   const picked = only ?? pending.find((p) => p.project.slug === chosen)
-  const total = pending.reduce((sum, p) => sum + p.state.ahead, 0)
-  const label = only ? `${only.project.name}: ${plural(only.state.ahead, "commit")} not pushed` : `${plural(pending.length, "project")} with unpushed commits`
+  const chipOnly = chip.length === 1 ? chip[0] : undefined
+  const total = chip.reduce((sum, p) => sum + p.state.ahead, 0)
+  const label = chipOnly ? `${chipOnly.project.name}: ${plural(chipOnly.state.ahead, "commit")} not pushed` : `${plural(chip.length, "project")} with unpushed commits`
   return (
-    <Popover open={open} onOpenChange={(next) => { setOpen(next); if (!next) setChosen(null) }}>
+    // The pick is cleared as the panel OPENS, not as it closes: cleared on close, the leaving panel would
+    // swap back to the project list for its last 120ms.
+    <Popover open={door.open} onOpenChange={(next) => { if (next) setChosen(null); door.onOpenChange(next) }}>
       <PopoverTrigger asChild>
-        <button type="button" data-git-push-chip="all" title={label} aria-label={label} className={chipClass(size)}>
-          <span className="max-w-[9rem] truncate">{only ? only.project.name : plural(pending.length, "project")}</span>
-          {only ? <AheadBehind state={only.state} /> : <span className="font-semibold tabular-nums">↑{total}</span>}
+        <button type="button" data-git-push-chip="all" title={label} aria-label={label} className={`${chipClass(size)} ${exit.className ?? ""}`} style={exit.style}>
+          <span className="max-w-[9rem] truncate">{chipOnly ? chipOnly.project.name : plural(chip.length, "project")}</span>
+          {alone ? <PushedMark /> : chipOnly ? <AheadBehind state={chipOnly.state} /> : <span className="font-semibold tabular-nums">↑{total}</span>}
         </button>
       </PopoverTrigger>
-      <PopoverContent side="bottom" align="end" className="w-[22rem] max-w-[calc(100vw-24px)]">
+      <PopoverContent side="bottom" align="end" className={PANEL_CLASS}>
         {picked ? (
           <ProjectScope project={picked.project.slug}>
             {!only && (
@@ -184,10 +262,13 @@ function AllProjectsPushChip({ size }: { size: ChipSize }) {
                 All projects
               </button>
             )}
-            <PushPanel state={picked.state} project={picked.project} onDone={() => setOpen(false)} />
+            {/* Keyed on the project, so moving between the list and a project's panel fades instead of cutting. */}
+            <div key={picked.project.slug} className="animate-[overlay-in_160ms_ease-out]">
+              <PushPanel state={picked.state} project={picked.project} landed={door.landed} onPushed={door.land} onDone={() => door.onOpenChange(false)} />
+            </div>
           </ProjectScope>
         ) : (
-          <div data-git-push-projects="" className="flex flex-col py-1 text-[13px]">
+          <div data-git-push-projects="" className="flex animate-[overlay-in_160ms_ease-out] flex-col py-1 text-[13px]">
             <div className="px-3.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">Unpushed</div>
             {pending.map(({ project, state }) => (
               <button
@@ -218,17 +299,23 @@ function AheadBehind({ state }: { state: GitPushState }) {
   )
 }
 
+/** The chip's reading once its push has landed, in place of `↑N`. */
+function PushedMark() {
+  return <Check size={13} strokeWidth={2.5} aria-hidden="true" className="shrink-0 text-success" />
+}
+
 /** A registered worktree's push line, at the head of its Changes group on the rail. Nothing when nothing to push. */
 export function WorktreePushLine({ root, inset }: { root: string; inset: number }) {
-  const { data: state } = usePushState(root)
-  const [open, setOpen] = useState(false)
+  const { data } = usePushState(root)
+  const { open, onOpenChange, shown: state, landed, land } = useLanding(data, [root])
   if (!state?.branch || !state.destination || state.ahead === 0) return null
+  const exit = leaving(landed)
   return (
-    <div data-git-push-line="" className="flex min-w-0 items-center gap-2 py-0.5 pr-2 text-[12px] leading-5" style={{ paddingLeft: inset }}>
-      <span className="min-w-0 flex-1 truncate text-muted" title={`${plural(state.ahead, "commit")} not on ${state.destination}`}>
-        <span className="text-fg/85">{state.branch}</span> <AheadBehind state={state} /> → {state.destination}
+    <div data-git-push-line="" className={`flex min-w-0 items-center gap-2 py-0.5 pr-2 text-[12px] leading-5 ${exit.className ?? ""}`} style={{ paddingLeft: inset, ...exit.style }}>
+      <span className="min-w-0 flex-1 truncate text-muted" title={landed ? `Pushed to ${state.destination}` : `${plural(state.ahead, "commit")} not on ${state.destination}`}>
+        <span className="text-fg/85">{state.branch}</span> {landed ? <span className="inline-flex translate-y-[0.125em]"><PushedMark /></span> : <AheadBehind state={state} />} → {state.destination}
       </span>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -237,8 +324,8 @@ export function WorktreePushLine({ root, inset }: { root: string; inset: number 
             {state.publish ? "Publish…" : "Push…"}
           </button>
         </PopoverTrigger>
-        <PopoverContent side="bottom" align="end" className="w-[22rem] max-w-[calc(100vw-24px)]">
-          <PushPanel state={state} onDone={() => setOpen(false)} />
+        <PopoverContent side="bottom" align="end" className={PANEL_CLASS}>
+          <PushPanel state={state} landed={landed} onPushed={land} onDone={() => onOpenChange(false)} />
         </PopoverContent>
       </Popover>
     </div>
@@ -256,7 +343,15 @@ function usePanelProject(given: ProjectCard | undefined, root: string): ProjectC
 }
 
 /** What a push would send, and the button that sends it. Shared by every door. */
-export function PushPanel({ state, project: given, onDone }: { state: GitPushState; project?: ProjectCard; onDone: () => void }) {
+export function PushPanel({ state, project: given, landed = false, onPushed, onDone }: {
+  state: GitPushState
+  project?: ProjectCard
+  /** The push went out: the button reads "Pushed" while the door holds the state it pushed. */
+  landed?: boolean
+  /** Called when a push lands at once; the door then shows it landing and closes on its own. */
+  onPushed: () => void
+  onDone: () => void
+}) {
   const api = useRpc()
   const queryClient = useQueryClient()
   const readOnlyHost = useReadAndAnswerHost()
@@ -266,22 +361,24 @@ export function PushPanel({ state, project: given, onDone }: { state: GitPushSta
   // carried it would match nothing, and All projects' chip reads this project too.
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ["gitPushState"] })
   // The failure of whichever action ran last, push, merge or hide: a refused push can turn the panel into a
-  // merge offer, and a merge that then fails must not be hidden behind the push's older error.
+  // merge offer, and a merge that then fails must not be hidden behind the push's older error. A retry keeps
+  // the old error on screen, dimmed, until its own answer replaces it: cleared on press, the panel would
+  // collapse under the pointer and grow back if the retry failed too.
   const [error, setError] = useState<string | null>(null)
   const failed = (e: unknown) => setError(e instanceof Error ? e.message : String(e))
   const push = useMutation({
     mutationFn: () => api.gitPush({ root: state.root, head: state.head ?? "", destination, remoteKey: state.remoteKey ?? "" }),
-    onMutate: () => setError(null),
     onError: failed,
     onSuccess: (result) => {
+      setError(null)
       // Still going (an SSH agent waiting on a fingerprint): the panel stays, and the read that sees it end
-      // says how it went.
+      // lands the door (`landers`), or says how it went.
       if (result.running) {
         if (result.since !== undefined) awaiting.set(state.root, { since: result.since, count: state.ahead, destination })
         return
       }
-      onDone()
-      showToast(`Pushed ${plural(result.pushed, "commit")} to ${result.destination}`)
+      // No toast: the button says "Pushed" and the chip shows a check before both leave.
+      onPushed()
     },
     onSettled: refresh,
   })
@@ -296,14 +393,19 @@ export function PushPanel({ state, project: given, onDone }: { state: GitPushSta
     },
   })
   const diverged = state.behind > 0
-  const pushing = push.isPending || state.pushingSince !== undefined
+  // `awaiting` covers the moment between a request answering "still running" and the read that says so: the
+  // button fell back to "Push N commits" for that one read.
+  const pushing = !landed && (push.isPending || state.pushingSince !== undefined || awaiting.has(state.root))
+  const phase: PushPhase = landed ? "done" : pushing ? "pending" : "idle"
+  const verb = state.publish ? "Publish" : "Push"
   // Past a few seconds a push is usually waiting on a prompt where Frizz runs: a fingerprint, an approval.
   const waiting = push.data?.running === true || (state.pushingSince !== undefined && Date.now() - state.pushingSince > 5_000)
   const action = diverged ? `${state.branch} and ${destination} diverged` : `${state.publish ? "Publish" : "Push"} ${state.branch}`
   // On All projects the panel names whose branch it is: several projects push a `main`.
   const title = given ? `${given.name}: ${action}` : action
-  // A push that ran on after its request answered reports its failure through the state read.
-  const shown = error ?? (pushing ? null : (state.pushError ?? null))
+  // A push that ran on after its request answered reports its failure through the state read. While another
+  // runs, the last failure stays, dimmed, rather than leaving the panel to grow back if this one fails too.
+  const shown = landed ? null : (error ?? state.pushError ?? null)
   const [lead, ...detail] = (shown ?? "").split("\n\n")
 
   return (
@@ -344,13 +446,15 @@ export function PushPanel({ state, project: given, onDone }: { state: GitPushSta
             <Callout>{plural(state.uncommitted, "uncommitted file")} won't be pushed.</Callout>
           </Section>
         )}
-        {waiting && pushing && (
-          <Section>
+        {/* Kept, dimmed, while a landed push holds the panel: dropped then, it shrank the panel a frame before
+            the panel left. */}
+        {waiting && (pushing || landed) && (
+          <Reveal dim={landed}>
             <Callout tone="attention">Waiting on a prompt? Approve it on the computer running Frizz.</Callout>
-          </Section>
+          </Reveal>
         )}
         {shown && (
-          <Section>
+          <Reveal dim={pushing}>
             <Callout tone="danger">
               {lead}
               {detail.length > 0 && (
@@ -360,7 +464,7 @@ export function PushPanel({ state, project: given, onDone }: { state: GitPushSta
                 </details>
               )}
             </Callout>
-          </Section>
+          </Reveal>
         )}
       </div>
 
@@ -375,9 +479,11 @@ export function PushPanel({ state, project: given, onDone }: { state: GitPushSta
         {!readOnlyHost && (diverged ? (
           <MergeButton state={state} onStarted={onDone} onError={setError} />
         ) : (
-          <PanelButton busy={pushing} onClick={() => push.mutate()}>
-            {pushing ? "Pushing…" : `${state.publish ? "Publish" : "Push"} ${plural(state.ahead, "commit")}`}
-          </PanelButton>
+          <PanelButton
+            phase={phase}
+            onClick={() => push.mutate()}
+            labels={{ idle: `${verb} ${plural(state.ahead, "commit")}`, pending: state.publish ? "Publishing…" : "Pushing…", done: state.publish ? "Published" : "Pushed" }}
+          />
         ))}
       </div>
     </div>
@@ -413,9 +519,12 @@ function MergeButton({ state, onStarted, onError }: { state: GitPushState; onSta
     onError: (e) => onError(e instanceof Error ? e.message : String(e)),
   })
   return (
-    <PanelButton busy={merge.isPending || !resolved} onClick={() => resolved && merge.mutate(resolved)}>
-      Merge and push in a thread
-    </PanelButton>
+    <PanelButton
+      phase={merge.isPending ? "pending" : "idle"}
+      disabled={!resolved}
+      onClick={() => resolved && merge.mutate(resolved)}
+      labels={{ idle: "Merge and push in a thread", pending: "Starting a thread…" }}
+    />
   )
 }
 
@@ -434,6 +543,17 @@ function Section({ label, children }: { label?: string; children: React.ReactNod
     <div className="border-b border-border px-3.5 py-2.5 last:border-b-0">
       {label && <div className="mb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{label}</div>}
       {children}
+    </div>
+  )
+}
+
+/** A section that arrives in the open panel: it opens its height (styles.css .push-reveal), never jumps. */
+function Reveal({ dim = false, children }: { dim?: boolean; children: React.ReactNode }) {
+  return (
+    <div className={`push-reveal transition-opacity duration-150 ${dim ? "opacity-50" : ""}`}>
+      <div className="min-h-0 overflow-hidden">
+        <Section>{children}</Section>
+      </div>
     </div>
   )
 }
@@ -462,17 +582,48 @@ function CommitList({ commits, total }: { commits: readonly GitPushCommit[]; tot
   )
 }
 
-function PanelButton({ busy, onClick, children }: { busy: boolean; onClick: () => void; children: React.ReactNode }) {
+type PushPhase = "idle" | "pending" | "done"
+
+/**
+ * The panel's one action. Every label it can show sits in the same grid cell, the widest sizing it, so the
+ * button keeps its width through "Pushing…" and "Pushed" and the footer never reflows under the pointer (it
+ * shrank from 120px to 83px on press until 2026-12-04). A face the button has moved past leaves upward and
+ * the next rises from below, so two labels never sit on top of each other mid-change.
+ */
+function PanelButton({ phase, disabled = false, onClick, labels }: {
+  phase: PushPhase
+  disabled?: boolean
+  onClick: () => void
+  labels: { idle: string; pending: string; done?: string }
+}) {
+  const busy = phase !== "idle"
+  const faces: [PushPhase, React.ReactNode][] = [
+    ["idle", labels.idle],
+    ["pending", <><Loader2 size={13} aria-hidden="true" className="shrink-0 animate-spin" />{labels.pending}</>],
+    ...(labels.done ? [["done", <><Check size={14} strokeWidth={2.5} aria-hidden="true" className="shrink-0" />{labels.done}</>] as [PushPhase, React.ReactNode]] : []),
+  ]
+  const at = faces.findIndex(([key]) => key === phase)
   return (
     <button
       type="button"
-      disabled={busy}
-      onClick={onClick}
+      disabled={disabled}
+      aria-disabled={busy || undefined}
+      aria-busy={phase === "pending" || undefined}
+      data-phase={phase}
+      onClick={() => { if (!busy) onClick() }}
       // Centered in its box, the label read 0.94px high at 12.5px and 0.56px low at a phone's 14px (ink-align,
       // sans, 2026-12-03): `pt-0.5` drops the first, `pb-0.5` lifts the second.
-      className="button-outline inline-flex h-7 shrink-0 items-center rounded-md bg-fg px-3 pt-0.5 text-[12.5px] font-medium text-bg outline-none transition-all hover:opacity-90 active:scale-95 disabled:opacity-45 pointer-coarse:h-10 pointer-coarse:px-4 pointer-coarse:pt-0 pointer-coarse:pb-0.5 pointer-coarse:text-[14px]"
+      className="button-outline grid h-7 shrink-0 items-center overflow-hidden rounded-md bg-fg px-3 pt-0.5 text-[12.5px] font-medium text-bg outline-none transition-[opacity,transform] duration-150 [grid-template-areas:'face'] hover:opacity-90 active:scale-[0.97] disabled:opacity-45 aria-disabled:cursor-default aria-disabled:hover:opacity-100 aria-disabled:active:scale-100 pointer-coarse:h-10 pointer-coarse:px-4 pointer-coarse:pt-0 pointer-coarse:pb-0.5 pointer-coarse:text-[14px]"
     >
-      {children}
+      {faces.map(([key, face], i) => (
+        <span
+          key={key}
+          aria-hidden={i !== at || undefined}
+          className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] [grid-area:face] motion-reduce:translate-y-0 ${i === at ? "translate-y-0 opacity-100" : i < at ? "-translate-y-[110%] opacity-0" : "translate-y-[110%] opacity-0"}`}
+        >
+          {face}
+        </span>
+      ))}
     </button>
   )
 }

@@ -1044,6 +1044,51 @@ a[href] {
   animation: overlay-in 0.12s ease-out;
 }
 
+/* THE PUSH PANEL, IN AND OUT (GitPush.tsx). It grows out of the chip it opens from (Radix names that point
+   as the transform origin) and settles a few pixels toward it, and it leaves in about two thirds the time.
+   Popovers are motion-free by default (lib/overlaySurface.ts): this is opt-in per panel. The exit is its own
+   keyframes, never the entrance left applied, or Radix waits on an animationend that already fired (see
+   pop-in above). Reduced motion: a plain fade both ways. */
+.push-popover[data-state="open"] {
+  transform-origin: var(--radix-popover-content-transform-origin);
+  animation: push-popover-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.push-popover[data-state="closed"] {
+  transform-origin: var(--radix-popover-content-transform-origin);
+  animation: push-popover-out 120ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.push-popover[data-side="bottom"] { --push-popover-rise: -4px; }
+.push-popover[data-side="top"] { --push-popover-rise: 4px; }
+@keyframes push-popover-in {
+  from { opacity: 0; transform: translateY(var(--push-popover-rise, 0)) scale(0.96); }
+}
+@keyframes push-popover-out {
+  to { opacity: 0; transform: translateY(var(--push-popover-rise, 0)) scale(0.97); }
+}
+/* A section that arrives inside the open panel (a push's error) opens its own height instead of jumping. */
+.push-reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: push-reveal 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes push-reveal {
+  from { grid-template-rows: 0fr; opacity: 0; }
+}
+/* The chip after a push: it shows its check, then fades and shrinks out before it unmounts. */
+.push-chip-leaving {
+  animation: push-chip-out 220ms cubic-bezier(0.4, 0, 1, 1) var(--push-chip-delay, 0ms) forwards;
+}
+@keyframes push-chip-out {
+  to { opacity: 0; transform: scale(0.92); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .push-popover[data-state="open"] { animation-name: overlay-in; }
+  .push-popover[data-state="closed"] { animation-name: push-fade-out; }
+  .push-reveal { animation: none; }
+  .push-chip-leaving { animation-name: push-fade-out; }
+}
+@keyframes push-fade-out { to { opacity: 0; } }
+
 /* THE PHONE SHEETS AND THE NEW-THREAD PAGE, IN AND OUT (lib/sheetMotion.tsx). `data-sheet-phase` is
    "entering" for one frame, then "open", then "leaving" until the panel's transition ends and the owner
    lets it go. The panel slides on one curve, the one iOS sheets settle on, and its scrim fades beside it.
