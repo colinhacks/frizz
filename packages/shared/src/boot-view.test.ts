@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { BOOT_PHASE_LABELS, BOOT_PREPARED_LABELS, BOOT_READY_LABEL, BOOT_RUNTIME_BACKGROUND_NOTE, BOOT_STEP_LABELS, bootNow, bootPhases, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "./boot-view.ts"
+import { BOOT_PHASE_LABELS, BOOT_PREPARED_LABELS, BOOT_READY_LABEL, BOOT_RUNTIME_BACKGROUND_NOTE, BOOT_SILENT_LEAD, BOOT_STEP_LABELS, bootNow, bootPhases, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "./boot-view.ts"
 
 // The board reads what an update gets ready back out of the launcher's prepare title, so the reading has
 // to invert the spelling for every title the launcher can write, whatever the words are.
@@ -71,10 +71,22 @@ test("a runtime the boot stopped waiting on reads as finishing, never as ready",
 })
 
 test("a stalled step with no reading holds its fill, and the slot names it stalled", () => {
-  const silent = view("restart", [stopped, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "stalled", meta: "Nothing has answered for 12s" }])
+  const silent = view("restart", [stopped, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "stalled", meta: `${BOOT_SILENT_LEAD} 12s` }])
   const start = bootPhases(silent)[1]!
   assert.equal(start.state, "stalled")
   assert.equal(start.exact, undefined)
   assert.equal(start.creep, undefined)
-  assert.deepEqual(bootNow(silent), { state: "stalled", label: BOOT_STEP_LABELS.start.live, line: "Nothing has answered for 12s" })
+  assert.deepEqual(bootNow(silent), { state: "stalled", label: BOOT_STEP_LABELS.start.live, line: `${BOOT_SILENT_LEAD} 12s` })
+})
+
+// Start's steps share it by the work they stand for: a runtime found on disk was an instant's check, and
+// the server's own start is held a share from the first frame, so a download fills Start by itself and a
+// finished one leaves room for the start after it.
+test("a runtime download fills Start by its own progress, not by the checks beside it", () => {
+  const onDisk: BootViewStep = { key: "claude", label: "Claude Code", state: "done", note: "on this Mac" }
+  const downloading: BootViewStep = { key: "codex", label: "Downloading Codex", state: "live", fraction: 0.12, meta: "44 of 348 MB" }
+  const start = (steps: BootViewStep[]) => bootPhases(view("update", [stopped, ...steps]))[1]!
+  assert.equal(start([onDisk, downloading]).exact, 0.06)
+  const fetched: BootViewStep = { key: "codex", label: "Codex", state: "done", note: "downloaded" }
+  assert.deepEqual(start([onDisk, fetched, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }]).creep, [0.5, 0.875])
 })

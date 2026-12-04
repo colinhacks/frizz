@@ -272,7 +272,7 @@ function PhaseTrack({ phases, ready }: { phases: BootPhase[]; ready: boolean }) 
           <i key={phase.key} data-phase={phase.key} data-state={phase.state} className="relative block h-1 overflow-hidden rounded-full bg-fg/[0.09]">
             <b
               ref={(el) => { fills.current[i] = el }}
-              className={`absolute inset-y-0 left-0 rounded-full transition-colors duration-300 ${ready ? "bg-success" : phase.state === "stalled" ? "bg-[color-mix(in_srgb,var(--color-accent)_45%,var(--color-muted))]" : "bg-accent"} ${phase.state === "live" ? "boot-phase-sheen" : ""}`}
+              className={`absolute inset-y-0 left-0 overflow-hidden rounded-full transition-colors duration-300 ${ready ? "bg-success" : phase.state === "stalled" ? "bg-[color-mix(in_srgb,var(--color-accent)_45%,var(--color-muted))]" : "bg-accent"} ${phase.state === "live" ? "boot-phase-sheen" : ""}`}
               style={{ width: `${((states.current[i]?.v ?? 0) * 100).toFixed(2)}%` }}
             />
           </i>
@@ -291,6 +291,19 @@ function PhaseTrack({ phases, ready }: { phases: BootPhase[]; ready: boolean }) 
       </div>
     </div>
   )
+}
+
+/**
+ * The running step's mark, set against the slot's label rather than a checklist row's. StepMark's rings carry
+ * the checklist's 0.06em lift, which here put them 0.75-1px above the label's cap band (1.17px on a touch
+ * screen), and the check sat 0.5px high (0.67px on touch); the warning glyph read 0 (sans, ink-align,
+ * 2026-12-04, at 2x and 3x).
+ */
+const SLOT_MARK_NUDGE: Record<BootViewStep["state"], string> = {
+  live: "translate-y-[0.06em]",
+  todo: "translate-y-[0.06em]",
+  done: "translate-y-[0.04em]",
+  stalled: "",
 }
 
 /**
@@ -387,7 +400,7 @@ export function BootProgressCard({
       {/* Two lines whatever they hold: the step and its reading, then the bytes, the runtimes or the step
           before it. A blank second line keeps its height. */}
       <div data-boot-now className="mt-3.5 grid h-14 grid-cols-[14px_minmax(0,1fr)] content-center gap-x-2.5 rounded-[10px] border border-border bg-panel px-3 pointer-coarse:h-[70px]">
-        <span className="flex h-[1.55em] items-center justify-center"><StepMark state={now.state} /></span>
+        <span className="flex h-[1.55em] items-center justify-center"><span className={`block ${SLOT_MARK_NUDGE[now.state]}`}><StepMark state={now.state} /></span></span>
         <div className="flex min-w-0 items-baseline gap-2.5">
           <span key={now.label} className="boot-step-in min-w-0 truncate">
             {now.label}
@@ -415,7 +428,7 @@ export function BootProgressCard({
         ) : from ? (
           <span className="min-w-0 truncate font-mono">
             {from}
-            {to ? <> <span aria-hidden="true">→</span><span className="sr-only">to</span> <span className="text-fg">{to}</span></> : null}
+            {to ? <> <span aria-hidden="true" className="inline-block -translate-y-[0.08em]">→</span><span className="sr-only">to</span> <span className="text-fg">{to}</span></> : null}
           </span>
         ) : null}
         {offered ? (
@@ -424,7 +437,7 @@ export function BootProgressCard({
             data-open-now
             disabled={opening}
             onClick={onOpenNow}
-            className="button-outline ml-auto inline-flex shrink-0 items-center justify-center rounded-md bg-accent-fill px-2.5 py-[5px] text-[11.5px] font-semibold leading-[1.4] text-on-accent outline-none transition-[filter,opacity] hover:brightness-110 disabled:opacity-60 pointer-coarse:ml-0 pointer-coarse:h-[42px] pointer-coarse:flex-1 pointer-coarse:rounded-[9px] pointer-coarse:px-4 pointer-coarse:py-0 pointer-coarse:text-[15px]"
+            className="button-outline ml-auto inline-flex shrink-0 items-center justify-center rounded-md bg-accent-fill px-2.5 py-[5px] text-[11.5px] font-semibold leading-[1.4] text-on-accent outline-none transition-[filter,opacity] hover:brightness-110 disabled:opacity-60 pointer-coarse:ml-0 pointer-coarse:h-[42px] pointer-coarse:flex-1 pointer-coarse:rounded-[9px] pointer-coarse:px-4 pointer-coarse:py-0 pointer-coarse:pb-px pointer-coarse:text-[15px]"
           >
             {opening ? "Opening" : "Open Frizz now"}
           </button>

@@ -196,7 +196,7 @@ const RECOVERY_STYLE = `
 .track{margin-top:16px;display:grid;gap:4px;container-type:inline-size}
 .bars,.names{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px}
 .bars i{position:relative;display:block;height:4px;border-radius:99px;background:color-mix(in srgb,var(--fg) 9%,transparent);overflow:hidden}
-.bars b{position:absolute;top:0;bottom:0;left:0;width:0;border-radius:99px;background:var(--accent)}
+.bars b{position:absolute;top:0;bottom:0;left:0;width:0;border-radius:99px;background:var(--accent);overflow:hidden}
 .bars i.stalled b{background:color-mix(in srgb,var(--accent) 45%,var(--muted))}
 .bars i.live b::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgb(255 255 255/.35),transparent);animation:frizz-phase-sheen 1.4s ease-in-out infinite}
 .track.held .bars i.live b::after{animation:none;opacity:0}
@@ -245,6 +245,8 @@ const RECOVERY_STYLE = `
   .callout p{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .callout{min-height:42px}
   .callout .actions,.callout .btn{flex:1;justify-content:center}
+  /* The full-row button's label read 0.67px low on a touch screen (ink-align, 2026-12-04). */
+  .callout .btn{padding-bottom:1px}
   .actions{gap:10px}
   .btn{min-height:42px;padding:0 16px;border-radius:9px;font-size:15px}
 }

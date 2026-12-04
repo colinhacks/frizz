@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootPhases, bootViewTitle, type BootView } from "@frizz/shared"
+import { BOOT_RUNTIME_NAMES, BOOT_SILENT_LEAD, BOOT_STEP_LABELS, bootPhases, bootViewTitle, type BootView } from "@frizz/shared"
 import {
   doneLabel,
   PREPARE_SIGHTING_MS,
@@ -159,7 +159,7 @@ test("a launcher gone silent stalls the running step, with the silence as its re
   }
   const silent = silentCardView(offered, "12s")
   assert.deepEqual(steps(silent), ["stop:done", "codex:stalled", "threads:todo"])
-  assert.equal(silent.steps[1]!.meta, "Nothing has answered for 12s")
+  assert.equal(silent.steps[1]!.meta, `${BOOT_SILENT_LEAD} 12s`)
   assert.equal(silent.openNow, false)
   assert.equal(silent.callout, undefined)
   // Between two steps, nothing running: the next one is the one waiting on the silence.

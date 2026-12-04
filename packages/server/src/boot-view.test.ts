@@ -277,6 +277,7 @@ test("through a whole restart or update, the card's track keeps its phases and f
     const track = bootPhases(frames[0]!).map((phase) => phase.key).join()
     assert.equal(track, "stop,start,threads")
     let reached = 0
+    let floor = 0
     frames.forEach((view, i) => {
       const phases = bootPhases(view)
       assert.equal(phases.map((phase) => phase.key).join(), track, `frame ${i} keeps the track`)
@@ -284,6 +285,11 @@ test("through a whole restart or update, the card's track keeps its phases and f
       assert.ok(running.length <= 1, `frame ${i} runs one phase at a time`)
       const at = running[0] ?? phases.findIndex((phase) => phase.state !== "done")
       assert.ok(at >= reached, `frame ${i} never runs an earlier phase again`)
+      // Where the running phase's fill starts from never drops within it, so a bar never waits for a reading
+      // to catch up with where an earlier frame already took it.
+      const lowest = phases[at]?.exact ?? phases[at]?.creep?.[0] ?? 0
+      if (at === reached) assert.ok(lowest >= floor - 1e-9, `frame ${i}: the running phase starts at ${lowest}, below ${floor}`)
+      floor = at === reached ? Math.max(floor, lowest) : lowest
       reached = Math.max(reached, at)
       assert.ok(phases.slice(0, at).every((phase) => phase.state === "done"), `frame ${i}: every phase before the running one is full`)
       assert.ok(bootNow(view).label, `frame ${i} names a step`)

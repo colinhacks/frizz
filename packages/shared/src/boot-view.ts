@@ -69,6 +69,8 @@ export const BOOT_RUNTIME_NAMES = { claude: "Claude Code", codex: "Codex" } as c
  * download is not, so a card that sums up the runtimes must not call it ready.
  */
 export const BOOT_RUNTIME_BACKGROUND_NOTE = "finishing in the background"
+/** A runtime's reading once this boot fetched it, as against one already on disk. */
+export const BOOT_RUNTIME_DOWNLOADED_NOTE = "downloaded"
 
 /** The server's own steps, by their keys, in each state the checklist draws them. */
 export const BOOT_STEP_LABELS = {
@@ -162,10 +164,10 @@ export const BOOT_FILL_CREEP_SETTLED_MS = 6 * BOOT_FILL_CREEP_MS
  * not, so a launcher that stops answering is gone (killed, crashed) or out of reach. The card used to go on
  * as if the step were running until a page gave up minutes later, and the track's creeping fill made that
  * read as further along than a spinner had. After this long the running step is stalled, its reading the
- * silence: `${BOOT_SILENT_LEAD} 12s`. Both renderers (web PageFrame.tsx and the recovery page) take both.
+ * silence (`No answer for 12s`, short enough to keep its number in a 320px phone's slot). Both renderers (web PageFrame.tsx and the recovery page) take both.
  */
 export const BOOT_SILENT_MS = 10_000
-export const BOOT_SILENT_LEAD = "Nothing has answered for"
+export const BOOT_SILENT_LEAD = "No answer for"
 
 /**
  * A status read still pending after this long counts as no answer. A launcher that accepts the connection
@@ -227,14 +229,30 @@ export function bootPhases(view: BootView, ready = false): BootPhase[] {
     const base = { key, label: names.label, short: names.short }
     if (ready || (own.length === 0 && i < reached)) return { ...base, state: "done", exact: 1 }
     const live = own.find((step) => step === next)
-    const done = own.filter((step) => step.state === "done").length
-    if (!live) return done > 0 && done === own.length ? { ...base, state: "done", exact: 1 } : { ...base, state: "todo", exact: own.length ? done / own.length : 0 }
+    const done = own.filter((step) => step.state === "done")
+    if (!live) return done.length > 0 && done.length === own.length ? { ...base, state: "done", exact: 1 } : { ...base, state: "todo", exact: share(key, view, own, done) }
     const state = live.state === "stalled" ? "stalled" : "live"
-    if (typeof live.fraction === "number") return { ...base, state, exact: (done + Math.max(0, Math.min(1, live.fraction))) / own.length }
+    if (typeof live.fraction === "number") return { ...base, state, exact: share(key, view, own, done, Math.max(0, Math.min(1, live.fraction))) }
     // A stalled step with no reading holds its fill where it is: creeping on would read as progress.
     if (state === "stalled") return { ...base, state }
-    return { ...base, state, creep: [done / own.length, (done + 0.75) / own.length] }
+    return { ...base, state, creep: [share(key, view, own, done), share(key, view, own, done, 0.75)] }
   })
+}
+
+/**
+ * How much of a phase its finished steps, and `running` of its running step, fill. Steps share the phase by
+ * the work they stand for, which is not one each: a runtime that was on disk was a check of an instant,
+ * and counted as a step it filled half of Start while Codex had 12% of an 11-minute download to go. And
+ * Start always ends with the server starting, which the launcher lists only once the runtimes are past, so
+ * that share is held for it from the start: a finished download fills Start halfway, not to the end.
+ */
+function share(key: BootPhaseKey, view: BootView, own: BootViewStep[], done: BootViewStep[], running?: number): number {
+  const weight = (step: BootViewStep) => (step.key in BOOT_RUNTIME_NAMES && step.state === "done" && step.note !== BOOT_RUNTIME_DOWNLOADED_NOTE && step.note !== BOOT_RUNTIME_BACKGROUND_NOTE ? 0 : 1)
+  const held = key === "start" && view.kind !== "prepare" && !own.some((step) => step.key === "start") ? 1 : 0
+  const total = own.reduce((sum, step) => sum + weight(step), held)
+  if (total === 0) return 0
+  const filled = done.reduce((sum, step) => sum + weight(step), 0) + (running ?? 0)
+  return Math.min(1, filled / total)
 }
 
 /**

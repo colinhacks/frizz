@@ -16,7 +16,7 @@
 import type { BootProgress, BootRuntime } from "./boot-progress.ts"
 
 import type { BootView, BootViewKind, BootViewStep, RuntimeDownloadChip } from "@frizz/shared/boot-view"
-import { BOOT_RUNTIME_BACKGROUND_NOTE, BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootNow, bootPhases, bootViewTitle } from "@frizz/shared/boot-view"
+import { BOOT_RUNTIME_BACKGROUND_NOTE, BOOT_RUNTIME_DOWNLOADED_NOTE, BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootNow, bootPhases, bootViewTitle } from "@frizz/shared/boot-view"
 import type { RuntimeDownload } from "./runtimes.ts"
 
 export type { BootView, BootViewKind, BootViewStep, RuntimeDownloadChip }
@@ -144,7 +144,7 @@ function runtimeStep(backend: "claude" | "codex", runtime: BootRuntime, platform
     case "unpacking":
       return { ...base, label: `Unpacking ${base.label}`, state: "live", note: "unpacking", fraction: 1 }
     case "ready":
-      return { ...base, state: "done", note: runtime.fetched ? "downloaded" : platform === "darwin" ? "on this Mac" : "on this machine" }
+      return { ...base, state: "done", note: runtime.fetched ? BOOT_RUNTIME_DOWNLOADED_NOTE : platform === "darwin" ? "on this Mac" : "on this machine" }
     case "background":
       return { ...base, state: "done", note: BOOT_RUNTIME_BACKGROUND_NOTE }
     case "path":

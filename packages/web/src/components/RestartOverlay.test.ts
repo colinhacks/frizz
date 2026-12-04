@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { RestartOverlay, STALLED_HEADING, stalledRestartCopy, swallowsInteractionKey } from "./RestartOverlay.tsx"
 import { SHORTCUTS } from "../lib/shortcuts.ts"
-import { BOOT_READY_LABEL, bootViewTitle, type BootView } from "@frizz/shared"
+import { BOOT_READY_LABEL, BOOT_SILENT_LEAD, bootViewTitle, type BootView } from "@frizz/shared"
 import { BootProgressCard } from "./BootProgress.tsx"
 import { silentCardView } from "../lib/restartCardView.ts"
 
@@ -172,7 +172,7 @@ test("the card draws the phase track, the running step and the versions", () => 
   assert.match(now, /Downloading Codex/)
   assert.match(now, /212 of 348 MB/)
   const plain = renderToStaticMarkup(createElement(RestartOverlay, { open: true, progress: { ...slowUpdate, openNow: false, callout: undefined, hint: undefined }, versions: { from: "0.15.55", to: "0.15.56" } }))
-  assert.match(plain, /0\.15\.55 <span aria-hidden="true">→<\/span><span class="sr-only">to<\/span> <span class="text-fg">0\.15\.56<\/span>/)
+  assert.match(plain, /0\.15\.55 <span aria-hidden="true"[^>]*>→<\/span><span class="sr-only">to<\/span> <span class="text-fg">0\.15\.56<\/span>/)
   const ready = renderToStaticMarkup(createElement(RestartOverlay, { open: true, ready: true, progress: { ...slowUpdate, openNow: false, callout: undefined } }))
   assert.ok([...ready.matchAll(/data-phase="[^"]+" data-state="([^"]+)"/g)].every((m) => m[1] === "done"))
   assert.match(ready, /bg-success/)
@@ -185,5 +185,5 @@ test("a sent Open Frizz now reads as Opening only while the launcher still offer
   assert.match(card(slowUpdate), /data-open-now="true"[^>]*>Opening</)
   const silent = silentCardView(slowUpdate, "12s")
   assert.doesNotMatch(card(silent), /data-open-now/)
-  assert.match(card(silent), /Nothing has answered for 12s/)
+  assert.ok(card(silent).includes(`${BOOT_SILENT_LEAD} 12s`))
 })
