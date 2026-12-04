@@ -354,9 +354,11 @@ export interface FoldState {
   // erases the very fault that selected the thread.
   networkBlock?: NetworkBlockFault
   // The OUTAGE the newest block belongs to (backend/network-block.ts, "One outage"): outlives the user
-  // records that clear `networkBlock`, and ends only with a real answer from the model. `afterContinue`
+  // records that clear `networkBlock`, and ends only with a COMPLETED answer from the model: real model
+  // output (`answered`) and then a user record with no fault between them. Output a fault follows was cut
+  // off mid-response (a stream that stopped arriving), so it keeps the outage and its bounces. `afterContinue`
   // says the newest user record was Frizz's own network continue, so the block that answers it counts.
-  networkOutage?: { since: string; bounces: number; afterContinue: boolean }
+  networkOutage?: { since: string; bounces: number; afterContinue: boolean; answered?: boolean }
   // ---- context occupancy (the header's fullness readout) ----
   // How many tokens the model's LAST request actually carried — i.e. how full its context is right
   // now. Both providers measure this themselves and both write it to their transcript, so this is

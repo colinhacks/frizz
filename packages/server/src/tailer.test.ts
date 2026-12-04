@@ -6155,6 +6155,27 @@ test("networkBlock: a connection failure raises it as offline, and joins the out
   assert.deepEqual(s.networkBlock, { cause: "offline", at: "2026-12-04T09:05:01.000Z", since: "2026-12-04T09:00:00.000Z", bounces: 1 }, "the newest record names the cause; the outage keeps its start and its bounces")
 })
 
+test("networkBlock: a response cut off mid-stream keeps the outage and its bounces; a completed one ends it", () => {
+  const resumed = `${networkResumeSteer()}\n\n${wakeDeliveryToken("abc")}`
+  const stopped = "API Error: The response stopped arriving. The response above may be incomplete."
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, networkBlocked("2026-12-04T09:00:00.000Z"))
+  applyRecord(s, userSays("2026-12-04T09:05:00.000Z", resumed))
+  applyRecord(s, modelSays("2026-12-04T09:05:02.000Z", "Picking up where"))
+  applyRecord(s, offline("2026-12-04T09:05:40.000Z", "stream_idle_timeout", stopped))
+  assert.deepEqual(s.networkBlock, { cause: "offline", at: "2026-12-04T09:05:40.000Z", since: "2026-12-04T09:00:00.000Z", bounces: 1 }, "partial output before the stream stopped is not an answer")
+  applyRecord(s, userSays("2026-12-04T09:07:00.000Z", resumed))
+  applyRecord(s, modelSays("2026-12-04T09:07:02.000Z", "Picking up"))
+  applyRecord(s, offline("2026-12-04T09:07:40.000Z", "stream_idle_timeout", stopped))
+  assert.equal(s.networkBlock?.bounces, 2)
+  // A completed response: the model's output, then the next user record (here a tool result) with no fault between.
+  applyRecord(s, userSays("2026-12-04T09:09:00.000Z", resumed))
+  applyRecord(s, modelSays("2026-12-04T09:09:02.000Z", "Reading the file."))
+  applyRecord(s, { type: "user", timestamp: "2026-12-04T09:09:03.000Z", message: { content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } })
+  applyRecord(s, offline("2026-12-04T09:10:00.000Z", "stream_idle_timeout", stopped))
+  assert.deepEqual(s.networkBlock, { cause: "offline", at: "2026-12-04T09:10:00.000Z", since: "2026-12-04T09:10:00.000Z", bounces: 0 }, "a completed response ended the outage, so this is a new one")
+})
+
 test("networkBlock: other server errors are not offline", () => {
   const s = newTailState("t", "sid", "/x")
   applyRecord(s, { ...offline("2026-12-04T09:00:00.000Z", undefined, "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment."), apiErrorStatus: 529 })

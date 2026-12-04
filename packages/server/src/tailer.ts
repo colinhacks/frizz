@@ -3193,8 +3193,10 @@ export function applyRecord(state: TailState, rec: Record): void {
     } else if (raw !== undefined) {
       state.networkBlock = undefined
     }
-    // Only the model answering ends the OUTAGE: that request got through. A user record does not.
-    if (rec.isApiErrorMessage !== true && observedModel && observedModel !== "<synthetic>") state.networkOutage = undefined
+    // Only the model answering ends the OUTAGE, and only once its response is known to be whole: output
+    // marks it answered, a fault record after that output (the fold above) unmarks it, and the next user
+    // record ends the outage (below). A response cut off mid-stream keeps the outage and its bounce count.
+    if (rec.isApiErrorMessage !== true && observedModel && observedModel !== "<synthetic>" && state.networkOutage) state.networkOutage = { ...state.networkOutage, answered: true }
     if (raw !== undefined) {
       setAssistantPreview(state, raw)
       // Track whether THIS (now the latest) assistant text carries an unanswered question fence.
@@ -3268,7 +3270,8 @@ export function applyRecord(state: TailState, rec: Record): void {
     // (with a NEW, later reset instant), so a re-fire can never tighten into a loop.
     state.limitFault = undefined
     state.networkBlock = undefined
-    if (state.networkOutage) state.networkOutage = { ...state.networkOutage, afterContinue: carriesNetworkResumeWake(userText) }
+    if (state.networkOutage?.answered) state.networkOutage = undefined
+    else if (state.networkOutage) state.networkOutage = { ...state.networkOutage, afterContinue: carriesNetworkResumeWake(userText) }
     // `lastUserAt` is the ROW-ORDER key — bump it only for a turn the chat draws. A tool_result is agent
     // activity; a system record (peer/notification), an injected pulse and the runtime's own interrupt
     // receipt are machine motion the human didn't cause — none of them may jump the row to the top (the

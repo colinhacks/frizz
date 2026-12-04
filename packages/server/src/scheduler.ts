@@ -585,6 +585,15 @@ function cutOffFenceId(lastActivityAt: string, generation = 1): string {
 function cutOffFenceAt(fenceId: string): string {
   return fenceId.slice(CUTOFF_FENCE_PREFIX.length).replace(/#\d+$/, "")
 }
+// The instant the turn was cut off: its newest record, or a steer handed over mid-turn after it (a
+// `queued_command` moves lastMidTurnDeliveryAt and not lastActivityAt), whichever is later. A steer that
+// reached the worker just before the machine went down is part of the turn the resume picks up.
+function cutOffAt(tele: Pick<SessionTelemetry, "lastActivityAt" | "lastMidTurnDeliveryAt">): string | undefined {
+  const a = tele.lastActivityAt
+  const m = tele.lastMidTurnDeliveryAt
+  if (!a || !m) return a ?? m
+  return Date.parse(m) > Date.parse(a) ? m : a
+}
 function cutOffIsStale(lastActivityAt: string, nowMs: number): boolean {
   const atMs = Date.parse(lastActivityAt)
   return !Number.isFinite(atMs) || nowMs - atMs > CUTOFF_RESUME_MAX_AGE_MS
@@ -1844,7 +1853,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (isCutOffFenceId(item.fenceId)) {
       if (row.exited === 1 || cutOffIsStale(cutOffFenceAt(item.fenceId), now())) return "superseded"
       const runtime = deps.wakeRuntimeState?.(row.slug, row.session_id)
-      if (item.sentAt !== null) return runtime === "dead" ? "current-idle" : "current-busy"
+      // Sent and awaiting its confirmation. A lost wake handed back to the queue keeps its `sentAt`, but it
+      // is not in flight any more, so it takes every check below before it goes again, alone or carried.
+      if (item.sentAt !== null && item.state === "leased") return runtime === "dead" ? "current-idle" : "current-busy"
       if (snoozedNow(row, now())) return "superseded"
       // Any newer record supersedes it before Frizz has tried it. After an attempt, a newer record may be
       // that attempt's own cold start, written before the daemon died again, so only what a cold start never
@@ -1852,7 +1863,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // it, above), whether a turn of its own or one handed over mid-turn (a `queued_command`), or a finished
       // turn. Any of them means the thread has moved on, and the resume is stale.
       const at = cutOffFenceAt(item.fenceId)
-      if (item.attempts === 0 && tele.lastActivityAt !== at) return "superseded"
+      if (item.attempts === 0 && cutOffAt(tele) !== at) return "superseded"
       const atMs = Date.parse(at)
       if (tele.turn !== "in-flight" || Date.parse(tele.lastUserAt ?? "") > atMs || Date.parse(tele.lastMidTurnDeliveryAt ?? "") > atMs) return "superseded"
       return runtime === "dead" ? "current-idle" : "superseded"
@@ -2396,24 +2407,25 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // The operator stopped it: a stop is never undone by a restart.
       if (row.exited === 1) continue
       const tele = deps.tailer.get(row.slug)
-      if (!tele || tele.turn !== "in-flight" || !tele.lastActivityAt) continue
+      const cutAt = tele && cutOffAt(tele)
+      if (!tele || tele.turn !== "in-flight" || !cutAt) continue
       // A frozen AskUserQuestion was waiting on the human, and a continue would answer it for them.
       if (tele.pendingAsk) continue
-      const atMs = Date.parse(tele.lastActivityAt)
+      const atMs = Date.parse(cutAt)
       // Died after this boot: a crash, not a shutdown (see CUTOFF_FENCE_PREFIX).
-      if (!Number.isFinite(atMs) || atMs >= bootedAtMs || cutOffIsStale(tele.lastActivityAt, nowMs)) continue
+      if (!Number.isFinite(atMs) || atMs >= bootedAtMs || cutOffIsStale(cutAt, nowMs)) continue
       // The operator snoozed it: their park holds.
       if (snoozedNow(row, nowMs)) continue
       if (deps.wakeRuntimeState(row.slug, row.session_id) !== "dead") continue
       // One live continue per cut-off; a generation superseded before it went out (a snooze) leaves the
       // cut-off standing, so the next may go.
       let generation = 1
-      let fenceId = cutOffFenceId(tele.lastActivityAt)
+      let fenceId = cutOffFenceId(cutAt)
       let deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
       let prior = outbox.get(deliveryId)
       while (prior?.state === "superseded" && prior.sentAt === null) {
         generation++
-        fenceId = cutOffFenceId(tele.lastActivityAt, generation)
+        fenceId = cutOffFenceId(cutAt, generation)
         deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
         prior = outbox.get(deliveryId)
       }
@@ -2425,7 +2437,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         fenceId,
         hintKey: CUTOFF_FENCE_PREFIX,
         message: restartResumeSteer(),
-        reason: `the machine went down mid-turn (last record ${tele.lastActivityAt})`,
+        reason: `the machine went down mid-turn (last record ${cutAt})`,
       }, now()).delivery
       log(`waker: queued ${row.slug} — ${item.reason}`)
       checkpoint("after-enqueue", item)

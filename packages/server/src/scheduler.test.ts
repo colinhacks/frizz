@@ -4238,6 +4238,49 @@ test("restart resume: a retry never revives a thread that has since moved on", a
   }
 })
 
+test("restart resume: a steer handed over just before the shutdown is part of the cut-off turn", async () => {
+  for (const steeredAfterBoot of [false, true]) {
+    const h = harness()
+    const bootedAt = h.clock.ms - 60_000
+    upsertBroker(h, brokerRow("t"))
+    // The steer arrived as a queued_command: it moves the mid-turn delivery, not the newest record.
+    h.tele.set("t", cutOffTele(iso(bootedAt - 120_000), { lastMidTurnDeliveryAt: iso(steeredAfterBoot ? bootedAt + 10_000 : bootedAt - 60_000) }))
+    const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead" })
+    for (let i = 0; i < 3; i++) { h.clock.ms += 10_000; await s.tick() }
+    assert.equal(h.resumes.length, steeredAfterBoot ? 0 : 1, steeredAfterBoot ? "a steer after the boot means it died since: a crash" : "resumed once, not superseded on every tick")
+    h.storage.close()
+  }
+})
+
+test("restart resume: a lost resume carried in another wake's frame is checked like one sent alone", async () => {
+  for (const moved of [false, true]) {
+    const h = harness()
+    const bootedAt = h.clock.ms - 60_000
+    upsertBroker(h, brokerRow("t"))
+    h.tele.set("t", cutOffTele(iso(bootedAt - 120_000)))
+    const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", confirmGraceMs: 2_000, retryBaseMs: 600_000, retryMaxMs: 600_000 })
+    const outbox = createWakeDeliveryStore(h.storage.scope, { quietWindowMs: 0 })
+    await s.tick()
+    assert.equal(h.resumes.length, 1)
+    // The send went out and the daemon died before the worker read it: lost, and back in the queue to wait
+    // out its retry, still carrying the time it was sent.
+    for (let i = 0; i < 4; i++) { h.clock.ms += 1_000; await s.tick() }
+    const lost = outbox.list().find((d) => d.id === h.resumes[0].deliveryId)!
+    assert.equal(lost.state, "pending")
+    // The fold catches up on a later stretch of the same turn, so a newer resume goes out and the old one
+    // is a candidate to ride in its frame. When a message reached the worker in between, it must not.
+    const at = iso(bootedAt - 60_000)
+    h.tele.set("t", cutOffTele(at, moved ? { lastUserAt: at } : {}))
+    h.clock.ms += 1_000
+    await s.tick()
+    assert.equal(h.resumes.length, 2)
+    const after = outbox.list().find((d) => d.id === lost.id)!
+    if (moved) assert.equal(after.state, "superseded", "a message to the worker after its cut-off retires it")
+    else assert.notEqual(after.state, "superseded", "with nothing in between it is still owed")
+    h.storage.close()
+  }
+})
+
 test("restart resume: a snooze holds the resume, and it goes once the snooze ends; a stop cancels it", async () => {
   const h = harness()
   const bootedAt = h.clock.ms - 60_000
