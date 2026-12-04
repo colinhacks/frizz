@@ -854,6 +854,7 @@ function projectCard(entry: RegistryEntry, stale: boolean, home = homedir(), git
     iconIsCustom: entry.iconSource === "custom" ? true : undefined,
     ...(builtin ? { builtin } : {}),
     ...(githubRepo ? { githubRepo } : {}),
+    ...(entry.pushHidden ? { pushHidden: true } : {}),
   }
 }
 
@@ -6659,7 +6660,14 @@ export function createRouter(ctx: AppContext) {
     gitPushState: query({
       input: z.object({ root: z.string().min(1).optional() }).strict(),
       output: GitPushState,
-      handler: async ({ input }) => readPushState(pushRoot(input.root)),
+      handler: async ({ input }) => {
+        const root = pushRoot(input.root)
+        // Switched off for this project (projectPushHide): its checkout is not read at all.
+        if (findById(ctx.project.id)?.pushHidden) {
+          return { root, branch: null, head: null, destination: null, githubRepo: null, ahead: 0, behind: 0, outgoing: [], incoming: [], uncommitted: 0, reason: "The push button is off for this project" }
+        }
+        return readPushState(root)
+      },
     }),
     gitPush: mutation({
       input: GitPushInput,
@@ -6672,6 +6680,19 @@ export function createRouter(ctx: AppContext) {
           () => pushCheckout(root, input),
           (result) => ({ detail: { root, destination: result.destination, pushed: result.pushed } }),
         )
+      },
+    }),
+
+    // The push button's per-project switch (GitPush.tsx): a project whose branch is meant to stay ahead of
+    // its remote, such as one that lands on a local `main` and pushes only at release, would otherwise wear
+    // a `main ↑N` chip all day. Kept in the registry beside the name, so every device agrees.
+    projectPushHide: mutation({
+      input: z.object({ id: z.string().min(1), hidden: z.boolean() }).strict(),
+      output: ProjectCard,
+      handler: async ({ input }) => {
+        const updated = renameProject(input.id, { pushHidden: input.hidden })
+        if (!updated) throw new Error("No such project.")
+        return projectCard(updated, !existsSync(updated.path))
       },
     }),
 

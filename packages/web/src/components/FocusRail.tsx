@@ -2,10 +2,10 @@ import { ExternalLink, File, FileDiff, FileMinus, FilePlus, FileText, Folder } f
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { WorktreePushFoot } from "./GitPush.tsx"
 import { isDirectSubAgent, type EditedFile, type ScratchFiles, type ThreadLinkView, type ThreadView, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
 import { useChildThreads, useHomeDir, useProjectDir, useTranscript } from "../hooks.ts"
 import { shellWatched, threadOps } from "../lib/threadOps.ts"
+import { WorktreePushLine } from "./GitPush.tsx"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { editedFileTree, flattenEditedFileTree } from "../lib/editedFileTree.ts"
 import { newestFileChangeKey } from "../lib/editedFilesRefresh.ts"
@@ -104,7 +104,7 @@ function ChangesTree({ changes }: { changes: WorktreeChanges }) {
   const note = changes.error ?? (changes.files.length === 0 ? `No changes${changes.base ? ` from ${changes.base}` : ""} yet` : undefined)
   return (
     <div data-worktree-changes={changes.root} className="flex flex-col gap-y-px">
-      <WorktreePushFoot root={changes.root} inset={ROW_INSET} />
+      <WorktreePushLine root={changes.root} inset={ROW_INSET} />
       {note && <div data-worktree-note className="pr-2 text-[12px] leading-5 text-muted-50" style={{ paddingLeft: ROW_INSET }}>{note}</div>}
       {rows.map((node) =>
         node.kind === "dir"

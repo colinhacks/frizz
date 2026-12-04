@@ -8525,11 +8525,12 @@ export const WorktreeChanges = z.object({
 export type WorktreeChanges = z.infer<typeof WorktreeChanges>
 
 // WHAT A CHECKOUT HAS NOT PUSHED (server git-push.ts): the project's own checkout, or one a thread
-// registered. `destination` is git's own `@{push}` for the checked-out branch ("origin/main"), and null
-// when a plain `git push` would not know where to go — then `reason` says why and nothing can be pushed.
-// `publish` marks a branch the remote does not have yet. `ahead`/`behind` are against the last fetch. `outgoing` and `incoming` are the newest commits of each,
-// capped; `incoming[].sensitive` names the paths in it that run as code once checked out (`.github/`,
-// `.claude/`, hooks), which a human should read before a thread merges them.
+// registered. `destination` is where a plain `git push` would send the checked-out branch ("origin/main"),
+// and null when it would push nothing; then `reason` says why. `publish` marks a branch the remote does not
+// have yet. `ahead`/`behind` are against the last fetch. Only while `ahead` is above zero is the rest read:
+// `outgoing` and `incoming` are the newest commits of each, capped; `incoming[].sensitive` names the paths in
+// one that run as code once checked out (`.github/`, `.claude/`, hooks), and `incomingSensitive` every such
+// path the destination changed, which a human should read before a thread merges them.
 export const GitPushCommit = z.object({
   sha: z.string().min(1),
   subject: z.string(),
@@ -8552,7 +8553,12 @@ export const GitPushState = z.object({
   behind: z.number().int().nonnegative(),
   outgoing: z.array(GitPushCommit),
   incoming: z.array(GitPushCommit),
+  incomingSensitive: z.array(z.string()).optional(),
   uncommitted: z.number().int().nonnegative(),
+  /** A push from Frizz is running in this checkout, since this time (ms). */
+  pushingSince: z.number().optional(),
+  /** The last push of this HEAD failed, with this message (its lead line, then git's output). */
+  pushError: z.string().optional(),
 }).strict()
 export type GitPushState = z.infer<typeof GitPushState>
 
@@ -8569,6 +8575,8 @@ export const GitPushResult = z.object({
   pushed: z.number().int().nonnegative(),
   destination: z.string(),
   output: z.string(),
+  /** Still going when the request answered (an SSH agent waiting on a fingerprint): the state read follows it. */
+  running: z.boolean().optional(),
 }).strict()
 export type GitPushResult = z.infer<typeof GitPushResult>
 
@@ -8772,6 +8780,8 @@ export const ProjectCard = z.object({
    * Opening one with a repo announces `projects-changed`, so a tab holding the list re-reads it.
    */
   githubRepo: z.string().optional(),
+  /** The push button is switched off for this project (GitPush.tsx): no chip, and its checkout is not read. */
+  pushHidden: z.boolean().optional(),
 })
 export type ProjectCard = z.infer<typeof ProjectCard>
 

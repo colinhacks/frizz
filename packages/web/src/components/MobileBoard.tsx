@@ -1,7 +1,7 @@
-import { GitPushChip } from "./GitPush.tsx"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { PhoneNewThreadSheet } from "./PhoneNewThreadSheet.tsx"
+import { GitPushChip } from "./GitPush.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { useSnapshot } from "valtio"
 import { Link, useLocation, useParams } from "react-router"

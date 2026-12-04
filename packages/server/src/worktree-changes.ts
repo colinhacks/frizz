@@ -1,7 +1,7 @@
 import { closeSync, existsSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs"
 import path from "node:path"
 import type { WorktreeChangedFile, WorktreeChanges } from "@frizz/shared"
-import { execFileOffThread } from "./off-thread-exec.ts"
+import { checkoutGitOut } from "./checkout-git.ts"
 import type { Storage } from "./storage.ts"
 
 // A CHECKOUT A THREAD REGISTERED AS ITS OWN, AND WHAT GIT SAYS CHANGED IN IT (maintainer 2026-11-14: "a
@@ -32,23 +32,7 @@ const COUNT_LIMIT = 1 << 20
 /** What `git diff` compares against when HEAD has no commit yet: the empty tree. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-const SAFE_CONFIG = ["-c", "core.fsmonitor=false"]
-
-function git(args: string[], cwd: string) {
-  return execFileOffThread("git", [...SAFE_CONFIG, ...args], {
-    cwd,
-    env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
-    maxBuffer: 16 << 20,
-  })
-}
-
-async function gitOut(args: string[], cwd: string): Promise<string | undefined> {
-  try {
-    return (await git(args, cwd)).stdout
-  } catch {
-    return undefined
-  }
-}
+const gitOut = checkoutGitOut
 
 /**
  * The canonical top folder of the git checkout at `raw`, or a thrown Error whose message says what is wrong

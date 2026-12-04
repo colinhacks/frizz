@@ -40,6 +40,8 @@ export interface RegistryEntry {
   lastOpenedAt: string
   /** Hidden from the grid without forgetting it — throwaway repos should not be permanent fixtures. */
   archived?: boolean
+  /** The push button is switched off for this project (git-push.ts, colinhacks/frizz#218). */
+  pushHidden?: boolean
   /**
    * Absolute path to this project's icon — inside the project when detected, inside its state dir
    * when the operator uploaded one. Cached here so drawing a rail of forty squares is one file read;
@@ -838,7 +840,7 @@ export function resolveProjectIcon(
 export function renameProject(
   id: string,
   /** `name: null` clears the display override, so the card follows the directory's basename again. */
-  update: { slug?: string; name?: string | null; archived?: boolean },
+  update: { slug?: string; name?: string | null; archived?: boolean; pushHidden?: boolean },
   home = homedir(),
 ): RegistryEntry | undefined {
   const registry = readRegistry(home)
@@ -855,6 +857,8 @@ export function renameProject(
   if (update.name === null) delete entry.name
   else if (update.name !== undefined) entry.name = update.name
   if (update.archived !== undefined) entry.archived = update.archived
+  if (update.pushHidden === false) delete entry.pushHidden
+  else if (update.pushHidden) entry.pushHidden = true
   writeRegistry(registry, home)
   return entry
 }

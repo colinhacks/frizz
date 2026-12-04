@@ -160,6 +160,7 @@ export const REMOTE_ACCESS = {
   // pushes, so it is `full` like `dispatch`: only a read-and-answer session is refused it.
   gitPushState: "allow",
   gitPush: "full",
+  projectPushHide: "full",
   githubAccount: "full",
   githubSignInStart: "full",
   githubSignInCancel: "full",

@@ -20,7 +20,7 @@
 // home (`/`), rather than leaving the page on an address that no longer answers.
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Fragment, useRef, useState, type ReactNode } from "react"
-import { CircleMinus, ImagePlus, Loader2, Pencil, type LucideIcon } from "lucide-react"
+import { ArrowUp, CircleMinus, ImagePlus, Loader2, Pencil, type LucideIcon } from "lucide-react"
 import { useLocation, useNavigate } from "react-router"
 import { slugify, type ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -42,7 +42,7 @@ import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
  * where the dropdown's and the phone's did.
  */
 export interface ProjectAction {
-  key: "icon" | "rename" | "remove"
+  key: "icon" | "rename" | "push" | "remove"
   /** As a desktop menu reads it. The phone's sheet drops the trailing "…" (MobileProjectActionsSheet). */
   label: string
   icon: LucideIcon
@@ -112,6 +112,13 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   const afterRemove = () => {
     if (inView) leave({ pathname: "/" })
   }
+  const queryClient = useQueryClient()
+  const showPushButton = () =>
+    void rpc.projectPushHide({ id: project.id, hidden: false }).then((updated) => {
+      queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.map((p) => (p.id === updated.id ? updated : p)))
+      void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+      void queryClient.invalidateQueries({ queryKey: ["gitPushState"] })
+    }, (err: unknown) => showToast(err instanceof Error ? err.message : String(err)))
 
   if (!mayChange) return null
   const items: ProjectAction[] = [
@@ -120,6 +127,9 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     // "Choose an icon…" and "Use the detected icon", and the second never said what it had detected.
     { key: "icon", label: "Change icon…", icon: ImagePlus, run: () => setChoosingIcon(true) },
     { key: "rename", label: "Rename…", icon: Pencil, run: () => setRenaming(true) },
+    // The push button's switch (GitPush.tsx), offered only while it is off: switching it off is the panel's
+    // "Hide for this project", beside the chip that prompted it, so every other project's menu stays as it was.
+    ...(project.pushHidden ? [{ key: "push" as const, label: "Show push button", icon: ArrowUp, run: showPushButton }] : []),
     // REMOVE, NOT DELETE: what it does by default is take the project off Frizz's list, and its folder and
     // its threads stay where they are, so adding the folder again brings it all back. "Delete" beside a
     // path read as "delete that directory". Deleting is the dialog's opt-in, for the threads alone. A minus,

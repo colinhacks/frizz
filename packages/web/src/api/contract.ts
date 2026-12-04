@@ -519,6 +519,7 @@ export interface Api {
   githubStatus(): Promise<GithubStatus>
   gitPushState(input: { root?: string }): Promise<GitPushState>
   gitPush(input: GitPushInput): Promise<GitPushResult>
+  projectPushHide(input: { id: string; hidden: boolean }): Promise<ProjectCard>
   // Frizz's OWN GitHub sign-in (Settings → GitHub): read-only, machine-wide, never the operator's `gh`.
   githubAccount(): Promise<GithubAccount>
   githubSignInStart(input: Record<never, never>): Promise<GithubAccount>
@@ -679,6 +680,7 @@ export const PROCEDURES = {
   githubStatus: "query",
   gitPushState: "query",
   gitPush: "mutation",
+  projectPushHide: "mutation",
   githubAccount: "query",
   githubSignInStart: "mutation",
   githubSignInCancel: "mutation",
