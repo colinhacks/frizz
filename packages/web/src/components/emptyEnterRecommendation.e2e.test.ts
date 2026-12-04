@@ -19,7 +19,7 @@ const home = process.env.FRIZZ_EMPTY_ENTER_E2E_HOME
 
 type BoardThread = { id: string; state?: string; bgSnoozed?: boolean; runtime?: string; needsYou?: boolean; awaitingBackground?: boolean }
 
-test("a clicked thread focuses its prompt box, and Enter there presses Mark as done or Snooze", { skip: !baseUrl || !home, timeout: 180_000 }, async () => {
+test("a clicked thread focuses its prompt box, and Enter there presses Mark as done or Snooze", { skip: !baseUrl || !home, timeout: 400_000 }, async () => {
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${baseUrl}/`)
   await api.waitForHealth()

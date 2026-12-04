@@ -40,8 +40,8 @@ import {
   type AttachmentRoute,
 } from "./attachment-intake.ts"
 import { projectStateDir } from "./frizz-paths.ts"
+import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { etagMatches, RPC_CACHE_CONTROL, rpcEtag } from "./compression.ts"
-import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { findProjectBySegment } from "./project-registry.ts"
 import { recoveryPage, refuseOrigin, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
 import type { BootView } from "./boot-view.ts"
@@ -1058,6 +1058,11 @@ export class RestartSupervisorProxy {
     }
     if (this.callerVia(req) !== "loopback") {
       this.auditSupervisorEvent(req, "localImage", "ok", { path: result.file })
+    }
+    if (localImageNotModified(result, req.headers["if-none-match"])) {
+      res.writeHead(304, { ...sharedHeaders, etag: localImageEtag(result), "cache-control": localImageHeaders(result)["cache-control"] })
+      res.end()
+      return
     }
     res.writeHead(result.status, { ...sharedHeaders, ...localImageHeaders(result) })
     const stream = req.method === "HEAD" ? null : localImageStream(result)

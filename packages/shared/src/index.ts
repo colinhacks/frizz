@@ -6,6 +6,7 @@ import { ThreadSlug } from "./thread-slug.ts"
 import { SOCKET_HELD_MAX_MESSAGES } from "./wire-patch.ts"
 
 export * from "./attachments.ts"
+export * from "./lightbox-lines.ts"
 
 // ---- Frizz board vocabulary (mirrors board/config.mjs) ----
 
@@ -2656,6 +2657,39 @@ export function parseLimitResumeWake(text: string): { window: LimitWindow } | nu
   return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
 }
 
+/** The message a worker receives when the network Anthropic refused (NetworkBlock) is allowed again: the
+ *  server's probe reached the API, so the turn that was cut off can simply be taken again. A plain
+ *  continue for the reason `limitResumeSteer` is one. */
+export function networkResumeSteer(): string {
+  return "🌐 Anthropic's API is reachable from this network again. Continue exactly where you left off."
+}
+
+/** True when this is a network-resume wake. The chat draws it as one hairline. */
+export function isNetworkResumeWake(text: string): boolean {
+  return text.trim() === networkResumeSteer()
+}
+
+/** Did this delivered user turn carry a network-resume wake, alone or as one part of a bundled delivery
+ *  (mergedWakeMessage)? The fold counts a block that answers one as a refused continue, and a continue
+ *  bundled with a timer is still Frizz's continue. The token and the clock may still be on the text. */
+export function carriesNetworkResumeWake(text: string): boolean {
+  if (isNetworkResumeWake(stripWakeTimeHeader(stripWakeDeliveryToken(text).trimEnd()))) return true
+  return parseMergedWake(text)?.some((part) => isNetworkResumeWake(part.body)) ?? false
+}
+
+/** The message a worker receives when the MACHINE shut down or restarted in the middle of its turn
+ *  (scheduler evalCutOffs): its process died with the turn unfinished, and this is the server bringing it
+ *  back once it is running again. It is the Retry a human would have clicked, plus the two things the
+ *  worker cannot see for itself — that the process went away, and what went with it. */
+export function restartResumeSteer(): string {
+  return "⏻ This machine shut down while you were mid-turn, so your process ended along with its sub-agents and background shells. Continue exactly where you left off. A command that was running when it shut down may have stopped partway, or finished without you seeing its result: check what it left before relying on it, and before running anything with an outside effect again (a push, a merge, a publish, a migration), check whether it already happened."
+}
+
+/** True when this is a restart-resume wake. The chat draws it as one hairline. */
+export function isRestartResumeWake(text: string): boolean {
+  return text.trim() === restartResumeSteer()
+}
+
 // ---- THE PARK-INTEGRITY WAKES (scheduler SOURCE 12) ------------------------------------------------
 // THE RULE THIS FILE ALREADY STATES, applied to the three formatters that never made it here: a wake
 // frizz composes ITSELF is a hairline, because it is one line of news about something outside the turn,
@@ -3890,6 +3924,10 @@ export interface AskedQuestion {
   /** A very short chip label for the card's heading (<= 12 chars), as the fence's own convention. */
   header?: string
   kind: AskQuestionKind
+  /** A free-text question's STARTING TEXT: the answer box opens holding it, for the human to edit in place
+   *  — a template of the fields the worker wants back (maintainer 2026-12-04, over a placeholder, which
+   *  vanishes on the first keystroke and takes the fields with it). Left as it was, it is no answer. */
+  prefill?: string
   /** The destructive gate — force-merge, deletion, history rewrite, prod rollback. It changes TWO
    *  things: the card wears the `risk` tone, and the human's × cannot reach it. A generic close icon is
    *  not consent for something irreversible; declining is an OPTION inside the question. */
@@ -3939,6 +3977,7 @@ export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.obje
   context: z.string().trim().max(20000).optional(),
   header: z.string().trim().max(24).optional(),
   kind: AskQuestionKind,
+  prefill: z.string().max(20000).optional(),
   danger: z.boolean().optional(),
   secret: z.boolean().optional(),
   // UNBOUNDED, deliberately. This carried `.max(8)` from launch until 2026-09-03, when the maintainer
@@ -3972,6 +4011,9 @@ export function askedQuestionFaults(q: AskedQuestion): string[] {
     // A MULTI-SELECT WITH NO OPTIONS IS A FREE-TEXT BOX WEARING THE WRONG LABEL, and it renders as one —
     // silently, so the worker never learns its `multi` did nothing.
     if (node.kind === "multi" && options.length === 0) faults.push(`${path}: \`kind: "multi"\` needs options — a question with none is free text`)
+    // A STARTING TEXT BELONGS TO A FREE-TEXT BOX. Beside options it would stand in a box the human opens
+    // only to write a different answer; in a secret's masked box it would be read by nobody.
+    if (node.prefill !== undefined && (options.length > 0 || node.secret)) faults.push(`${path}: a starting text (\`prefill\`) is for a free-text question — ${node.secret ? "a secret's box is masked" : "this one has options"}`)
     // A `multi` is exempt: its recommendation is a SET — every option the worker would tick.
     if (node.kind !== "multi" && options.filter((o) => o.recommended).length > 1) faults.push(`${path}: only ONE option may be \`recommended\` on a pick-one question — a recommendation on two of three choices says nothing (a \`multi\` may mark every option worth ticking)`)
     // FOLLOW-UPS HANG OFF AN OPTION, so a free-text question cannot carry one: there is no answer to
@@ -4564,6 +4606,24 @@ export const LimitPause = z.object({
 })
 export type LimitPause = z.infer<typeof LimitPause>
 
+// The provider refused the NETWORK the request came from, before it reached the model: Claude's synthetic
+// 403 "Request blocked before it reached Anthropic's API … usually an unsupported region, or a VPN, proxy
+// or hosting network". Neither the credential nor the quota is at fault, so the recovery is the network
+// changing: the server probes the API while one stands and continues every blocked thread when it
+// answers (scheduler evalNetworkBlocks). Typed data only, like LimitPause.
+export const NetworkBlock = z.object({
+  backend: z.literal("claude"),
+  // What the newest record reported: Anthropic refusing the network ("blocked"), or no connection to it at
+  // all ("offline": DNS, a dropped Wi-Fi, a stream that stopped arriving). One recovery for both. Absent
+  // from a server older than the offline cause, where it was always a block.
+  cause: z.enum(["blocked", "offline"]).optional(),
+  at: z.string(), // ISO8601 of the blocked record
+  // Whether Frizz will continue the thread itself once the API answers. False for an outage over a day
+  // old, or one that kept refusing Frizz's continues (server backend/network-block.ts).
+  autoResume: z.boolean(),
+})
+export type NetworkBlock = z.infer<typeof NetworkBlock>
+
 // Provider-authored failure data, never inferred from assistant prose. Unknown codes are retained so
 // a new provider error cannot silently turn into an ordinary rest. Render the message as plain text.
 export const ProviderError = z.object({
@@ -4814,6 +4874,9 @@ export const ThreadView = z.object({
   // is to WAIT and continue — not to sign in. Same discipline as providerFault: only typed data
   // travels, never the provider's own error text. Optional so old snapshots/servers parse.
   limitPause: LimitPause.optional(),
+  // Anthropic refused the network this thread's last request came from (NetworkBlock). Optional so old
+  // snapshots/servers parse.
+  networkBlock: NetworkBlock.optional(),
   providerError: ProviderError.optional(),
 
   // ---- Session-first fields (ALL optional: absent ⇒ a legacy .frizz-file row / pre-restart server;
@@ -6653,6 +6716,8 @@ export const ThreadListing = z.object({
   watches: z.array(z.string()),
   /** Killed by a usage limit, waiting for the window to reset. */
   limited: z.literal(true).optional(),
+  /** Its last request was refused before reaching Anthropic (NetworkBlock), waiting for the network. */
+  networkBlocked: z.literal(true).optional(),
   /** Its process is gone with the turn unfinished. */
   crashed: z.literal(true).optional(),
   spawnedAt: z.string().optional(),
@@ -8434,6 +8499,11 @@ export const TranscriptMessage = z.object({
   // search, and transcript logic; shared chat surfaces use this compact form for generated prompts
   // whose machine-facing tail would otherwise dominate the first user bubble.
   displayText: z.string().optional(),
+  // The drawn [width, height] of each picture this message shows, keyed by the absolute path the board
+  // resolves its text to (server image-size.ts), so a gallery or a lone picture is laid out at its own
+  // shape before its file has downloaded. Added on the way out, never stored; a path with no entry is
+  // laid out once it loads, as it always was.
+  imageSizes: z.record(z.string(), z.tuple([z.number(), z.number()])).optional(),
   providerError: ProviderError.optional(),
   tools: z.array(TranscriptToolCall),
   at: z.string().optional(), // ISO8601

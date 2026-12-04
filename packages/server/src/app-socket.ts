@@ -13,6 +13,8 @@ import type { Storage } from "./storage.ts"
 import type { AgentBackend } from "./backend/types.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor, projectTranscriptAgentLifecycles, projectTranscriptPeerNames, readLatestThreadTranscriptPageRead, type AgentLifecycleProjection } from "./transcript.ts"
 import { MessageJsonMemo } from "./message-json-memo.ts"
+import { confineImageSizesJson, projectTranscriptImageSizes, type ReadPolicy } from "./image-size.ts"
+import { homedir } from "node:os"
 import { isTrustedLocalWebSocketRequest, rejectWebSocketUpgrade } from "./local-origin.ts"
 import { CALLER_HEADER } from "./audit.ts"
 import { callerAccess, REMOTE_SOCKET_MESSAGES } from "./remote-gate.ts"
@@ -181,6 +183,12 @@ export interface AppSocketDeps {
   watchFile?: (path: string, onChange: () => void) => () => void
   /** Whether a read-and-answer session may read this path (remote-reads.ts). Absent means no. */
   mayReadRemotely?: (path: string) => boolean
+  /**
+   * The same check for a batch of paths, its project roots looked up once: a confined snapshot asks it of
+   * every picture in the window, and the registry read behind each single check cost 161ms for 300 pictures
+   * across 25 projects. It answers with the canonical file a reader may open, or null. Absent means no.
+   */
+  remoteReadPolicy?: () => ReadPolicy
   /** Write down what a remote socket was refused. */
   refusedRemotely?: (request: { stamp: string | undefined; userAgent: string | undefined }, detail: Record<string, unknown>) => void
   /** Narrow test/operational seams; production uses the conservative exported defaults below. */
@@ -256,7 +264,9 @@ export function makeTranscriptReader(
     // renders from the /ws push, so projecting only the RPC left the killed shell's card reading
     // "RUNNING · 1 MIN 34 SEC" on screen while the RPC returned "cancelled". A dead OWNER retires the
     // same cards for a stronger reason and reaches the same two producers.
-    const messages = projectRetiredBackgroundOps(projected, retiredOpsFor(storage, slug), ownerGone?.(slug) ?? false)
+    const retired = projectRetiredBackgroundOps(projected, retiredOpsFor(storage, slug), ownerGone?.(slug) ?? false)
+    // The same picture sizes the paged RPC ships, or a gallery the push delivers would tile at a guess.
+    const messages = projectTranscriptImageSizes(retired, { dir: project.dir, home: homedir() })
     return {
       messages,
       page: {
@@ -886,8 +896,43 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     forgetClaim(ws, slug)
   }
 
+  // A READ-AND-ANSWER socket is sent the window with each picture's size cut to the files it may open
+  // (image-size.ts), as /local-image serves them; a size says the file exists. The window is encoded once
+  // for every reader, so the confined copy is derived from it, once per snapshot, re-encoding only the
+  // messages that carry sizes. Its parts are new arrays, so it never shares a tail with the full window;
+  // a tail is taken from the confined parts this socket last held, which compare by value.
+  const confinedSnapshots = new WeakMap<TranscriptSnapshot, TranscriptSnapshot>()
+  function confinedSnapshot(slug: string, snapshot: TranscriptSnapshot): TranscriptSnapshot {
+    const known = confinedSnapshots.get(snapshot)
+    if (known) return known
+    // Bound at the first picture, so a window with none never reads the project registry.
+    let policy: ReadPolicy | undefined
+    const mayRead: ReadPolicy = (path) => (policy ??= deps.remoteReadPolicy?.() ?? (() => null))(path)
+    const parts = snapshot.parts.map((part) => confineImageSizesJson(part, mayRead))
+    let confined = snapshot
+    if (parts.some((part, i) => part !== snapshot.parts[i])) {
+      const head = `{"t":"transcript","slug":${JSON.stringify(slug)},"messages":[`
+      const end = snapshot.pageJson === undefined ? "]}" : `],"page":${snapshot.pageJson}}`
+      let bytes = Buffer.byteLength(head) + Buffer.byteLength(end) + Math.max(0, parts.length - 1)
+      let units = head.length + end.length + Math.max(0, parts.length - 1)
+      for (const part of parts) {
+        bytes += Buffer.byteLength(part)
+        units += part.length
+      }
+      confined = {
+        frame: { get text() { return head + parts.join(",") + end }, bytes },
+        parts,
+        pageJson: snapshot.pageJson,
+        weight: Math.max(bytes, units * 2),
+      }
+    }
+    confinedSnapshots.set(snapshot, confined)
+    return confined
+  }
+
   // Send one snapshot of a slug to one subscriber, whole or as a tail. Nothing to send counts as sent.
-  function sendTranscript(ws: WebSocket, slug: string, snapshot: TranscriptSnapshot): SendResult {
+  function sendTranscript(ws: WebSocket, slug: string, shared: TranscriptSnapshot): SendResult {
+    const snapshot = remoteSockets.get(ws)?.access === "read-and-answer" ? confinedSnapshot(slug, shared) : shared
     const frame = transcriptFrameFor(ws, slug, snapshot)
     if (!frame) return ws.readyState === ws.OPEN ? { kind: "sent" } : { kind: "unavailable" }
     const result = sendEncoded(ws, frame, true, "skip")

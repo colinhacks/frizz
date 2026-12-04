@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { pathToFileURL } from "node:url"
-import { byteRange, localImageHeaders, localImageStream, resolveLocalImage, type LocalImageFile } from "./local-image.ts"
+import { byteRange, localImageEtag, localImageHeaders, localImageStream, resolveLocalImage, type LocalImageFile } from "./local-image.ts"
 
 test("a Windows image URL pathname reads the same file as either drive separator", { skip: process.platform !== "win32" }, (t) => {
   const root = mkdtempSync(join(tmpdir(), "frizz-local-image-win-"))
@@ -59,17 +59,19 @@ test("a video resolves like a picture, and answers a range with exactly those by
   const bytes = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251))
   writeFileSync(file, bytes)
   const real = realpathSync(file)
+  const { mtimeMs } = statSync(real)
 
   const whole = resolveLocalImage(file)
-  assert.deepEqual(whole, { status: 200, contentType: "video/webm", file: real, size: 1000, start: 0, end: 999 })
+  assert.deepEqual(whole, { status: 200, contentType: "video/webm", file: real, size: 1000, mtimeMs, start: 0, end: 999 })
   if (whole.status === 200) assert.deepEqual(await bytesOf(whole), bytes)
 
   const part = resolveLocalImage(file, "bytes=100-199")
-  assert.deepEqual(part, { status: 206, contentType: "video/webm", file: real, size: 1000, start: 100, end: 199 })
+  assert.deepEqual(part, { status: 206, contentType: "video/webm", file: real, size: 1000, mtimeMs, start: 100, end: 199 })
   if (part.status === 206) {
     assert.deepEqual(await bytesOf(part), bytes.subarray(100, 200))
     assert.deepEqual(localImageHeaders(part), {
       "content-type": "video/webm",
+      etag: localImageEtag(part),
       "content-length": "100",
       "accept-ranges": "bytes",
       "x-content-type-options": "nosniff",
