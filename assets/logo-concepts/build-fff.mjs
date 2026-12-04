@@ -148,7 +148,14 @@ const mcx = box.x + box.w / 2
 const mcy = box.y + box.h / 2
 const iconRow = row.map(([x, y]) => [256 + (x - mcx) * k, 256 + (y - mcy) * k])
 const iconStroke = stroke * k
-const iconPath = catmullPath(iconRow.filter((_, i) => i % 10 === 0))
+// The icon's knots: one every ICON_SPACING samples of the row, at evenly rounded indices so the set is its
+// own half turn (index i and its mirror are both kept), to one decimal. Every 10th sample to two decimals made
+// a 58 KB path whose segments were half a unit long; this draws within 0.35 units of it (stroke 21.5, a tile of
+// 512) at a quarter of the size, and renders the same at 16, 32 and 64 px (2026-12-04).
+const ICON_SPACING = Number(process.env.ICON_SPACING ?? 40)
+const knots = Math.ceil((iconRow.length - 1) / ICON_SPACING)
+const iconKnots = Array.from({ length: knots + 1 }, (_, k) => iconRow[Math.round((k * (iconRow.length - 1)) / knots)])
+const iconPath = catmullPath(iconKnots, Number(process.env.ICON_DIGITS ?? 1))
 console.log(`icon: ink radius ${(markR * k + iconStroke / 2).toFixed(1)}, stroke ${iconStroke.toFixed(2)} (maskable needs ${((markR * k + iconStroke / 2) * 0.78).toFixed(1)} <= 204.8)`)
 
 const favicon = `<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">

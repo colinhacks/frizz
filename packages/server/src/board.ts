@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, activeBandThreadAt, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, BoardDiffer, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -2817,92 +2817,6 @@ function parsedSetting<T>(parse: (raw: unknown) => T): { read(raw: unknown): T }
   }
 }
 
-// THE RECENT DELTAS, so a socket can resume a client from the seq of the board it read over HTTP
-// instead of streaming it the whole board (app-socket.ts, the board channel). The ring has to cover two
-// gaps: the one between a page's HTTP read and its socket's resume (a few hundred ms, so a handful of
-// deltas even with workers streaming), and a short reconnect. A streaming worker publishes about 2.3
-// deltas a second (15 over a 6.5s scripted turn, 2026-10-14), so 512 deltas is a minute or more of
-// several workers at once; past that, or across a boot, the client reads the board over HTTP again,
-// which is always correct and only slower. Bounded by count and by the thread views the entries hold
-// (each upsert is a whole ThreadView, ~3KB): a delta that touched every thread — the first build after
-// boot — is kept alone at most, and evicted by the next one.
-export const RECENT_DELTAS = 512
-export const RECENT_DELTA_THREADS = 2048
-// AND BY AGE. Both gaps the ring covers are seconds long, but the count bounds alone kept every ring
-// FULL forever: a project's last 512 deltas stayed in memory hours after its workers went quiet, each
-// holding superseded ThreadViews no client could still ask for. On a copy of the maintainer's 19 boards
-// with a dozen workers busy, the rings held 15.8 MB after 35 minutes (heap snapshot, 2026-11-09), on a
-// server whose clients resume within a second of their HTTP read. Two minutes is still far past any
-// resume that replaying could serve better than a fresh read; anything older is read over HTTP, which
-// is always correct. The board prunes on its 15s reconcile (`prune`), so an idle project's ring empties.
-export const RECENT_DELTA_MAX_AGE_MS = 120_000
-
-export class DeltaRing {
-  private recent: BoardDelta[] = []
-  // When each entry of `recent` was remembered, index for index.
-  private at: number[] = []
-  private threads = 0
-  constructor(
-    // The seq of the last delta published, which the ring's newest entry must carry.
-    private readonly currentSeq: () => number,
-    private readonly maxDeltas = RECENT_DELTAS,
-    private readonly maxThreads = RECENT_DELTA_THREADS,
-    private readonly maxAgeMs = RECENT_DELTA_MAX_AGE_MS,
-    private readonly now: () => number = Date.now,
-  ) {}
-
-  // Every delta, in publish order. A seq that does not follow the newest one (it never happens: the
-  // differ counts by one) empties the ring first, so what it holds is always one contiguous run.
-  remember(event: BoardDelta): void {
-    const last = this.recent.at(-1)
-    if (last && event.seq !== last.seq + 1) {
-      this.recent = []
-      this.at = []
-      this.threads = 0
-    }
-    this.recent.push(event)
-    this.at.push(this.now())
-    this.threads += event.upserts.length
-    while (this.recent.length > this.maxDeltas || (this.threads > this.maxThreads && this.recent.length > 1)) {
-      this.dropOldest()
-    }
-    this.prune()
-  }
-
-  // Drop every delta older than the age bound. Dropping from the OLD end keeps the run contiguous up to
-  // the newest seq, which is all `since` needs; an emptied ring answers null below `currentSeq`.
-  prune(): void {
-    const cutoff = this.now() - this.maxAgeMs
-    let drop = 0
-    while (drop < this.at.length && this.at[drop]! < cutoff) drop++
-    if (drop === 0) return
-    for (let i = 0; i < drop; i++) this.threads -= this.recent[i]!.upserts.length
-    this.recent = this.recent.slice(drop)
-    this.at = this.at.slice(drop)
-  }
-
-  private dropOldest(): void {
-    this.threads -= this.recent.shift()!.upserts.length
-    this.at.shift()
-  }
-
-  // The deltas after `seq`, oldest first; [] when `seq` is current. null when they cannot all be
-  // produced: `seq` is older than the ring, or newer than anything published.
-  since(seq: number): BoardDelta[] | null {
-    const current = this.currentSeq()
-    if (!Number.isInteger(seq) || seq < 0 || seq > current) return null
-    if (seq === current) return []
-    const first = this.recent[0]
-    const last = this.recent.at(-1)
-    if (!first || !last || last.seq !== current || first.seq > seq + 1) return null
-    return this.recent.slice(seq + 1 - first.seq)
-  }
-
-  get size(): number {
-    return this.recent.length
-  }
-}
-
 export interface BoardManager {
   snapshot(): Promise<BoardSnapshot>
   // The seq the current snapshot corresponds to — the value a connect keyframe must advertise so the
@@ -2913,9 +2827,10 @@ export interface BoardManager {
   // refresh that lands in a microtask between two reads can never hand a client a board one delta
   // older or newer than the seq it then resumes from. What the `boardState` query serves.
   snapshotState(): Promise<{ board: BoardSnapshot; seq: number }>
-  // The deltas published after `seq`, oldest first, from the bounded ring of recent ones; [] when `seq`
-  // is current. null when they cannot all be produced — `seq` is older than the ring, or newer than
-  // anything published — and the caller must then read the board whole.
+  // What changed after `seq`, as ONE catch-up delta (its `from` is `seq`; shared delta.ts
+  // BoardDiffer.since), or [] when `seq` is current. null when no catch-up can be made — `seq` is from
+  // before the oldest removal the board still remembers, or newer than anything published — and the
+  // caller must then read the board whole.
   deltasSince(seq: number): BoardDelta[] | null
   // Full: revalidates registered-file migration state.
   rebuild(): Promise<BoardSnapshot>
@@ -3297,12 +3212,16 @@ export function createBoard(
     const shipped = new Map<string, ThreadView>()
     for (const t of threads) shipped.set(t.id, t)
     shippedViews = shipped
+    // The Done band's true size: a page's board holds only its newest Done threads (board-window.ts).
+    let doneCount = 0
+    for (const t of threads) if (doneBandThread(t)) doneCount++
     return {
       ...base,
       threads,
       errors: [],
       warnings: [],
       errorItems: [],
+      doneCount,
     }
   }
 
@@ -3365,14 +3284,17 @@ export function createBoard(
     const d = differ.diff(snapshot)
     if (!d) return
     const event: BoardDelta = { type: "board-delta", seq: d.seq, bootId, upserts: d.upserts, removed: d.removed, ...(d.meta ? { meta: d.meta } : {}) }
-    remember(event)
     bus.publish(event)
   }
 
-  // The recent deltas, so a socket can resume a client from the board it read over HTTP (DeltaRing).
-  const recent = new DeltaRing(() => differ.currentSeq())
-  const remember = (event: BoardDelta) => recent.remember(event)
-  const deltasSince = (seq: number) => recent.since(seq)
+  // A RESUME FROM ANY SEQ OF THIS BOOT, as one squashed delta (BoardDiffer.since). Until 2026-12-04 this
+  // was a ring of the deltas themselves, bounded to two minutes because each entry held superseded
+  // ThreadViews (15.8 MB across 19 boards after 35 minutes, heap snapshot 2026-11-09), so a phone back
+  // after more than two minutes was told to read the whole board again: ~150 KB of brotli per return on
+  // a 470-thread board, per project. The differ already holds every thread's current view; all a resume
+  // adds is a seq per thread and a tombstone per removal, so it reaches back the whole boot at the cost
+  // of the threads that changed, and holds no superseded view at all.
+  const deltasSince = (seq: number): BoardDelta[] | null => catchUpDeltas(differ, seq, bootId)
 
   // FULL rebuild: recompute registered-file migration metadata, then assemble.
   async function rebuildOnce(): Promise<BoardSnapshot> {
@@ -3531,7 +3453,7 @@ export function createBoard(
       // edge (watcher event, SSE push, mutation hook) is missed or fails — the UI can lag one period,
       // never forever. Edge-triggered paths above make it feel instant; this makes it CORRECT.
       reconcileTimer = setInterval(() => {
-        recent.prune()
+        differ.prune()
         void rebuild().catch(() => {})
       }, RECONCILE_MS)
       if (isHomeDirectory(project.dir)) {

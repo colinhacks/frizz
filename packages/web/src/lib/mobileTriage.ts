@@ -3,7 +3,7 @@ import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
 import { appPushedCurrentEntry, boardThreadHref, openInPlace, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
-import { displayTitle, isPinned, needsAction, orderQueue, partitionActive, rowsDoneMayOpen, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { displayTitle, isPinned, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
@@ -66,16 +66,18 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
 }
 
 /**
- * The next thread that needs you after `fromSlug`: the first row of the phone queue holding a queue card
- * (an ask, or a rested handoff waiting to be read), other than the one being filed: an ask alone while
- * Settings › Queue › Show lists the asks alone, so the loop never opens a row the Queue tab hid. A running
- * row is in the Running tab, so the loop never lands on one, and neither is a pinned thread's plain report a turn in
- * it: it waits on the row, on the phone as on the desktop. A thread the operator marked done a
- * moment ago whose archive the board has not echoed yet is folded through the same optimistic overlay
- * the board uses, so the loop cannot bounce back onto it.
+ * The next thread that needs you after `fromSlug`, in the phone queue's order. WHICH row (the one below,
+ * wrapping; the pin rule) is groups `nextAfterDone`, the pick the desktop pane's Done reads too. This says
+ * which rows take a turn: only one holding a queue card (an ask, or a rested handoff waiting to be read),
+ * and an ask alone while Settings › Queue › Show lists the asks alone, so the loop never opens a row the
+ * Queue tab hid. A running row is in the Running tab, so the loop never lands on one, and neither is a
+ * pinned thread's plain report a turn in it: it waits on the row, on the phone as on the desktop. A thread
+ * the operator marked done a moment ago whose archive the board has not echoed yet is folded through the
+ * same optimistic overlay the board uses, so the loop cannot bounce back onto it.
  *
- * The loop stays off the Pinned shelf unless it is leaving a pinned thread: groups `rowsDoneMayOpen`, the
- * rule the desktop pane's Done reads too.
+ * `wasListed` says the filed thread was a row of the Queue tab when the action began (`listedInPhoneQueue`,
+ * read by the caller before its round trip). A thread opened from Snoozed or Running was not, and has no
+ * place in the Queue to walk on from, so the loop starts at the top.
  */
 export function nextThreadNeedingYou(
   threads: readonly ThreadView[],
@@ -83,11 +85,24 @@ export function nextThreadNeedingYou(
   direction = prefs.queueOrder,
   archivingAt: Readonly<Record<string, number>> = archivingAtNow(),
   show = prefs.phoneQueueShow,
+  wasListed = false,
 ): ThreadView | undefined {
-  const overlaid = threads.map((t) => optimisticallyArchived(t, archivingAt[t.id]))
-  const fromPinned = threads.some((t) => t.id === fromSlug && isPinned(t))
-  return rowsDoneMayOpen(phoneQueue(overlaid, direction), fromPinned, isPinned)
-    .find((t) => t.id !== fromSlug && boardQueuedThread(t) && (show === "all" || needsAction(t)))
+  const from = threads.find((t) => t.id === fromSlug)
+  const fromPinned = from !== undefined && isPinned(from)
+  // The filed thread keeps its place in the list it is read from: it is spared its own optimistic Done, and
+  // a Queue row the board has already moved out (a snooze the server confirmed before this ran) goes back
+  // where the Queue's time key puts it.
+  const overlaid = threads.map((t) => (t.id === fromSlug ? t : optimisticallyArchived(t, archivingAt[t.id])))
+  const { pinned, queue } = phoneBands(sectionThreads(overlaid, direction), direction)
+  const listed = [...pinned, ...queue].some((t) => t.id === fromSlug)
+  const putBack = from !== undefined && !fromPinned && !listed && wasListed
+  const rows = [...pinned, ...(putBack ? orderQueue([...queue, from], direction) : queue)]
+  return nextAfterDone(rows, (t) => t.id === fromSlug, fromPinned, isPinned, (t) => boardQueuedThread(t) && (show === "all" || needsAction(t)))
+}
+
+/** Whether `slug` is a row of the phone's Queue tab (the Pinned shelf or the Queue) on the board right now. */
+export function listedInPhoneQueue(slug: string): boolean {
+  return phoneQueue((store.board?.threads ?? []) as ThreadView[]).some((t) => t.id === slug)
 }
 
 // Leave the thread just filed: open the next one that needs you, or close back to the board.
@@ -106,9 +121,11 @@ export function nextThreadNeedingYou(
 // exactly as the header's ← does. Closing the drawer directly instead makes the router replace the
 // thread's entry with the board, leaving two board entries, so the next Back does nothing visible. A cold
 // deep link (nothing of ours to pop) closes directly.
-export function leaveFiledThread(slug: string): void {
+//
+// `wasListed` is `listedInPhoneQueue(slug)` read before the action's round trip (see nextThreadNeedingYou).
+export function leaveFiledThread(slug: string, wasListed: boolean): void {
   const threads = (store.board?.threads ?? []) as ThreadView[]
-  const next = nextThreadNeedingYou(threads, slug)
+  const next = nextThreadNeedingYou(threads, slug, undefined, undefined, undefined, wasListed)
   if (appPushedCurrentEntry() && !next) {
     history.back()
     return
@@ -157,9 +174,10 @@ export async function markDoneAndAdvance(thread: ThreadView, opts: { terminateLi
   const terminateLive = opts.terminateLive === true
   const optimistic = terminateLive || completionArchivesImmediately(thread)
   const title = displayTitle(thread)
+  const wasListed = listedInPhoneQueue(slug)
   const filed = () => {
     markArchived(slug)
-    leaveFiledThread(slug)
+    leaveFiledThread(slug, wasListed)
     // No "Unpin" here, unlike every other completion toast (lib/completionPins.ts): a toast holds one
     // action, and on the triage loop's Done that slot is Undo, the loop's only way back to a thread it
     // has already moved past. Nothing is lost: Done keeps the pin, and lifting it is the thread's ⋯ sheet's
@@ -259,13 +277,14 @@ export async function undoMarkDone(slug: string): Promise<void> {
 export async function snoozeUntilActivityAndAdvance(thread: ThreadView): Promise<boolean> {
   const slug = thread.id
   const sessionId = thread.sessionId ?? ""
+  const wasListed = listedInPhoneQueue(slug)
   try {
     await rpc.snoozeAwaitingBackground({ slug, sessionId })
   } catch (error) {
     showToast(`Couldn’t snooze: ${(error instanceof Error ? error.message : String(error)).slice(0, 80)}`)
     return false
   }
-  leaveFiledThread(slug)
+  leaveFiledThread(slug, wasListed)
   showToast("Snoozed until activity", { action: { label: "Undo", run: () => void undoSnooze(slug, sessionId) } })
   return true
 }
