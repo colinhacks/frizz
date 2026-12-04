@@ -1,5 +1,5 @@
 import type { BoardDonePage, BoardSnapshot, DoneCursor, ThreadView } from "@frizz/shared"
-import { compareDone, displayTitle, doneCursorOf, windowableDone } from "@frizz/shared"
+import { compareDone, displayTitle, doneBandThread, doneCursorOf, windowableDone } from "@frizz/shared"
 
 // THE BOARD A PAGE READS: every thread that can still move, and only the newest Done ones.
 //
@@ -45,9 +45,19 @@ function doneOrder(threads: readonly ThreadView[]): ThreadView[] {
  *  saying where it stopped. The same board when nothing is left out. */
 export function windowBoard(board: BoardSnapshot, n: number = DONE_WINDOW): BoardSnapshot {
   const order = doneOrder(board.threads)
-  if (order.length <= n) return board
+  // The window is `n` ROWS of the Done band: a finished child is windowable but drawn nowhere (shared
+  // windowableDone), so it is kept where it falls and not counted, or a project with many children would
+  // open on a Done list shorter than its first screen.
+  let cut = -1
+  for (let i = 0, rows = 0; i < order.length; i++) {
+    if (doneBandThread(order[i]!) && ++rows === n) {
+      cut = i + 1
+      break
+    }
+  }
+  if (cut < 0 || cut >= order.length) return board
   const omit = new Set<string>()
-  for (let i = n; i < order.length; i++) omit.add(order[i]!.id)
+  for (let i = cut; i < order.length; i++) omit.add(order[i]!.id)
   // A KEPT CHILD KEEPS ITS PARENT: an open child is drawn under the thread that started it, Done or not
   // (shared drawnUnderParent), and a parent left out would leave it drawn nowhere. Up the chain, since a
   // parent kept this way may be a child itself.
@@ -64,7 +74,7 @@ export function windowBoard(board: BoardSnapshot, n: number = DONE_WINDOW): Boar
   return {
     ...board,
     threads: board.threads.filter((t) => !omit.has(t.id)),
-    olderDone: { before: doneCursorOf(order[n - 1]!), count: omit.size },
+    olderDone: { before: doneCursorOf(order[cut - 1]!), count: omit.size },
   }
 }
 

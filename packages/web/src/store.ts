@@ -18,7 +18,7 @@ import { setGithubRepo } from "./lib/githubAutolink.ts"
 import { resetGithubCards } from "./lib/githubHovercards.ts"
 import { setLocalPathBase } from "./lib/localPathBase.ts"
 import { basename } from "./lib/paths.ts"
-import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, requestThread, threadLookupState } from "./lib/doneHistory.ts"
+import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, requestThread, threadLookupState } from "./lib/doneHistory.ts"
 import { prefersReducedMotion, SHEET_CLOSE_MS } from "./lib/sheet.ts"
 import type { RestartAttempt } from "./api/restart.ts"
 
@@ -800,9 +800,11 @@ export function applyDelta(delta: BoardDelta): boolean {
   if (isPlainThreadArray(current) && (delta.upserts.length > 0 || delta.removed.length > 0)) {
     board.threads = threadsWithDelta(current, delta.upserts, delta.removed)
     if (delta.meta) applyBoardDelta(board, { upserts: [], removed: [], meta: delta.meta })
-    return true
+  } else {
+    applyBoardDelta(board, delta, positionsFor(current))
   }
-  applyBoardDelta(board, delta, positionsFor(current))
+  // An open child whose Done parent the board read left out has its parent read (lib/doneHistory.ts).
+  readParentsOf("", delta.upserts, (id) => threadBySlug(board, id) !== undefined)
   return true
 }
 

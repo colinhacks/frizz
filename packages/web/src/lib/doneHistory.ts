@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from "react"
 import { proxy, subscribe, useSnapshot } from "valtio"
 import type { BoardDoneInput, BoardDonePage, BoardSnapshot, BoardThreadsInput, BoardThreadsResult, DoneCursor, ThreadView } from "@frizz/shared"
-import { compareDone, doneBandThread, doneCursorOf } from "@frizz/shared"
+import { compareDone, doneBandThread, doneCursorOf, isChildThread } from "@frizz/shared"
+import { listedChildThread } from "./childThreads.ts"
 import { splitThreadKey } from "./threadKey.ts"
 
 // THE DONE THREADS A BOARD DID NOT SEND, read as they are needed.
@@ -109,12 +110,30 @@ export function noteBoardDelta(scope: string, removed: readonly string[], meta: 
   if (meta && "doneCount" in meta) s.doneCount = meta.doneCount
 }
 
+/**
+ * Threads a delta just put on the scope's board. An open child is drawn under its parent, and a parent
+ * that is an older Done thread may be one the board read left out: the window keeps a parent only for the
+ * children open when the board was read (server board-window.ts), and a child reopened or caught up since
+ * arrives alone. Drawn under a parent the board lacks, it would be drawn nowhere, so the parent is read by
+ * its slug. `holds` asks the scope's board, by the board's ids.
+ */
+export function readParentsOf(scope: string, threads: readonly ThreadView[], holds: (id: string) => boolean): void {
+  const source = sources.get(scope)
+  if (!source || !doneHistory.scopes[scope]?.windowed) return
+  for (const t of threads) {
+    if (!t.parentSlug || !isChildThread(t) || !listedChildThread(t)) continue
+    const key = source.key(t.parentSlug)
+    if (!holds(key)) void requestThread(key)
+  }
+}
+
 /** Forget a scope (its project left the Console), or every scope (the page left its project). */
 export function forgetDoneHistory(scope?: string): void {
   if (scope === undefined) {
     doneHistory.scopes = {}
     doneHistory.lookups = {}
     removedSince.clear()
+    lookupRetries.clear()
     return
   }
   delete doneHistory.scopes[scope]
@@ -308,8 +327,8 @@ export function searchDone(query: string, onChange?: () => void): DoneSearch {
  */
 export function threadLookupState(id: string, lookups: Readonly<Record<string, "pending" | "missing" | "failed">> = doneHistory.lookups, scopes: Scopes = doneHistory.scopes): "pending" | "missing" | undefined {
   const asked = lookups[id]
-  // A read that failed shows as missing until a surface asks again (useThreadLookup).
-  if (asked) return asked === "failed" ? "missing" : asked
+  // A read that failed is no answer: it reads as pending while it is asked again (requestThread).
+  if (asked) return asked === "failed" ? "pending" : asked
   const scope = scopes[""] ? "" : (splitThreadKey(id)?.project ?? "")
   return scopes[scope]?.windowed && sources.has(scope) ? "pending" : undefined
 }
@@ -321,19 +340,20 @@ export function useThreadLookup(id: string | null | undefined, held: boolean): "
   const state = !id || held ? undefined : threadLookupState(id, lookups, scopes)
   // The scope's board read is a dependency too: a new read forgets the lookups it outdated, and the same
   // id still pending under a new read has to be asked of it again.
-  const generation = id ? scopes[scopes[""] ? "" : (splitThreadKey(id)?.project ?? "")]?.generation : undefined
+  const generation = id ? scopes[scopeOf(id)]?.generation : undefined
   useEffect(() => {
     if (id && state === "pending") void requestThread(id)
   }, [id, state, generation])
-  // A read that failed is asked again once per surface that opens the thread — not on every render,
-  // which would retry a server that is down as fast as it refuses.
-  const failed = !!id && !held && lookups[id] === "failed"
-  useEffect(() => {
-    if (id && failed) void requestThread(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- on opening, deliberately
-  }, [id])
   return state
 }
+
+// How long a lookup that failed in transit waits before it asks again, doubling up to the cap. A failed
+// read says nothing about whether the thread exists (the network dropped, the server was restarting), so
+// it reads as pending, the surface keeps its loader, and it is never an answer of "missing": that sends
+// the surface off to find the thread in another project (MissingThread) when it is right here.
+const LOOKUP_RETRY_MS = 2_000
+const LOOKUP_RETRY_MAX_MS = 30_000
+const lookupRetries = new Map<string, number>()
 
 /** Ask the server for a thread the board does not hold. Once per id until its board is read again, or
  *  until a read that failed is asked again. Resolves when the answer has landed, whatever it was. */
@@ -351,14 +371,20 @@ export function requestThread(id: string): Promise<void> {
   const read = source.boardThreads({ slugs: [scope === "" ? id : (splitThreadKey(id)?.slug ?? id)] }).then(
     ({ threads }) => {
       if (doneHistory.scopes[scope]?.generation !== gen) return
+      lookupRetries.delete(id)
       // Settled either way: on the board now, or the server has none (a delta removed it meanwhile).
       if (hold(scope, threads).some((t) => source.key(t.id) === id)) delete doneHistory.lookups[id]
       else doneHistory.lookups[id] = "missing"
     },
     () => {
-      // Not an answer: the thread may well exist. Shown as missing for now, and asked again by the next
-      // surface that opens it (useThreadLookup), never cached as the server's word.
-      if (doneHistory.scopes[scope]?.generation === gen) doneHistory.lookups[id] = "failed"
+      if (doneHistory.scopes[scope]?.generation !== gen) return
+      // Not an answer: the thread may well exist. It reads as pending, and is asked again after a wait.
+      doneHistory.lookups[id] = "failed"
+      const wait = lookupRetries.get(id) ?? LOOKUP_RETRY_MS
+      lookupRetries.set(id, Math.min(wait * 2, LOOKUP_RETRY_MAX_MS))
+      setTimeout(() => {
+        if (doneHistory.scopes[scope]?.generation === gen && doneHistory.lookups[id] === "failed") void requestThread(id)
+      }, wait)
     },
   ).finally(() => {
     // Only its own entry: a read of a newer board may have taken the slot meanwhile.

@@ -161,3 +161,23 @@ test("the Done count counts the band the sidebar draws: not a pin, not a child, 
   ].filter(doneBandThread)
   assert.deepEqual(ids(counted), ["a"])
 })
+
+test("a search from the page's edge finds the matches the page lacks, even when its newest matches are all held", () => {
+  // 60 Done threads match; the window keeps the newest 50 of them. A search from the newest would answer
+  // with matches the page holds and stop at its limit; from the window's edge it reaches the other ten.
+  const threads = Array.from({ length: 60 }, (_, i) => done(`deploy-${String(i).padStart(2, "0")}`, i, { title: `Deployment ${i}` }))
+  const b = board(threads)
+  const w = windowBoard(b, 50)
+  const held = new Set(ids(w.threads))
+  const found = doneMatching(b, "deployment", 50, w.olderDone!.before).threads
+  assert.equal(found.length, 10)
+  assert.ok(found.every((t) => !held.has(t.id)), "every match is one the page lacks")
+  assert.equal(doneMatching(b, "deployment", 50).threads.filter((t) => !held.has(t.id)).length, 0, "the newest 50 matches are all held")
+})
+
+test("the window counts rows of the Done band: a finished child is kept where it falls, not counted", () => {
+  const b = board([done("new", 50), done("kid-a", 49, { parentSlug: "new" }), done("kid-b", 48, { parentSlug: "new" }), done("mid", 40), done("old", 1)])
+  const w = windowBoard(b, 2)
+  assert.deepEqual(ids(w.threads).sort(), ["kid-a", "kid-b", "mid", "new"], "two band rows, and the children between them")
+  assert.deepEqual(w.olderDone, { before: doneCursorOf(b.threads[3]!), count: 1 })
+})

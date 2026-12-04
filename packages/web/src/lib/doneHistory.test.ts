@@ -150,25 +150,24 @@ test("a new board read starts the window over, and a page read for the old one i
   assert.deepEqual(doneHistory.scopes[""]!.before, serverBoard(10).olderDone!.before)
 })
 
-test("a lookup that failed in transport is not the server's word: it reads missing, and the next ask reads it", async () => {
+test("a lookup that fails in transit is not an answer: it stays pending and asks again", async (t) => {
   resetProjectState()
   let fail = true
   const old = NEWEST_FIRST[20]!
-  setDoneSource("", {
-    boardDone: async () => ({ threads: [] }),
-    boardThreads: async () => {
-      if (fail) throw new Error("offline")
-      return { threads: [old] }
-    },
-    hold: (threads) => void holdThreads(threads),
-    key: (slug) => slug,
+  source({ calls: 0 }, 7, (slugs) => {
+    if (fail) throw new Error("network")
+    return NEWEST_FIRST.filter((x) => slugs.includes(x.id))
   })
   setBoard(serverBoard(10))
+  t.mock.timers.enable({ apis: ["setTimeout"] })
   await requestThread(old.id)
-  assert.equal(threadLookupState(old.id), "missing")
+  assert.equal(threadLookupState(old.id), "pending", "a dropped read never says missing")
   fail = false
-  await requestThread(old.id)
-  assert.ok(store.board!.threads.some((t) => t.id === old.id), "asked again, and found")
+  t.mock.timers.tick(2_000)
+  for (let i = 0; i < 6; i++) await Promise.resolve()
+  t.mock.timers.reset()
+  assert.ok(store.board!.threads.some((x) => x.id === old.id), "the second ask found it")
+  assert.equal(doneHistory.lookups[old.id], undefined, "settled")
 })
 
 test("a new board read drops a lookup in flight, and the same id is asked of the new read", async () => {
