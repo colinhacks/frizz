@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono"
 import { cors } from "hono/cors"
 import { streamSSE } from "hono/streaming"
 import { createReadStream } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { Readable } from "node:stream"
 import { mountRouter } from "@frizz/rpc/server"
 import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER, type ServerEvent, frizzRoute } from "@frizz/shared"
@@ -13,7 +14,7 @@ import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, missingOriginAllowed
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
 import { localImageHeaders, localImageStream, resolveLocalImage } from "./local-image.ts"
 import { restoreToolImage } from "./transcript.ts"
-import { localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
+import { LOCAL_FILE_COMPRESS_MAX_BYTES, localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
 import { resolveProjectIconChoiceResponse, resolveProjectIconResponse } from "./project-icon.ts"
 import { resolveLocalVisualization } from "./local-visualization.ts"
 import { CALLER_HEADER, requestOriginFrom, withRequestOrigin } from "./audit.ts"
@@ -270,7 +271,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // its own, anything else as a download for a phone — behind the readers' own openable roots (local-file.ts resolveServedLocalFile). One 404 for
   // every refusal, so the route says nothing about what exists outside the gate. No byte ranges: the
   // PDF viewer reads the whole document off the navigation, and a download wants the whole file.
-  app.get(frizzRoute("/local-file"), (c) => {
+  app.get(frizzRoute("/local-file"), async (c) => {
     let file
     try {
       const rawPath = c.req.query("path") ?? ""
@@ -283,8 +284,21 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
       return c.text("404", 404)
     }
     const headers = localFileHeaders(file)
+    if (etagMatches(c.req.header("if-none-match"), file.etag)) {
+      const { "content-length": _length, ...unchanged } = headers
+      return c.body(null, 304, unchanged)
+    }
     // A HEAD runs this handler too, and an empty file has no span for createReadStream to express.
     if (c.req.method === "HEAD" || file.size === 0) return c.body(null, 200, headers)
+    // An HTML page is text, often a worker's mockup with its pictures inline as data URIs, and the board's
+    // answers carry `no-transform`, so no proxy on the way compresses it either: brotli here, as the icon
+    // route does an SVG. Read whole to do it, so only up to a size a read can hold.
+    const encoding = file.html && file.size >= MIN_COMPRESS_BYTES && file.size <= LOCAL_FILE_COMPRESS_MAX_BYTES ? negotiateEncoding(c.req.header("accept-encoding")) : null
+    if (encoding) {
+      const { "content-length": _length, ...rest } = headers
+      const body = compress(await readFile(file.path), encoding)
+      return c.body(body, 200, { ...rest, "content-encoding": encoding, vary: "Accept-Encoding" })
+    }
     // Bounded at the size the headers promised, so a file still being written cannot overrun its length.
     const stream = createReadStream(file.path, { start: 0, end: file.size - 1 })
     return c.body(Readable.toWeb(stream) as ReadableStream<Uint8Array>, 200, headers)

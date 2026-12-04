@@ -2,6 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { brotliDecompressSync } from "node:zlib"
 import { basename, dirname, join } from "node:path"
 import { createApp, resolveLocalImage, type AppOptions } from "./app.ts"
 import type { AppContext } from "./context.ts"
@@ -570,6 +571,53 @@ test("/_frizz/local-file serves a PDF inline, an HTML page as a sandboxed docume
   }
   // And the origin gate in front of it, like every route: a cross-site page cannot pull a file.
   assert.equal((await get(join(dir, "report (final).pdf"), { headers: { host: `127.0.0.1:${port}`, origin: "https://evil.example" } })).status, 403)
+})
+
+test("/_frizz/local-file revalidates: an unchanged file is a bodiless 304, a rewritten one is new, and a page goes out compressed", async () => {
+  const port = 49_238
+  const app = originTestApp(port, undefined, {}, undefined, { storage: { registeredCheckoutPaths: () => [] } as unknown as AppContext["storage"] })
+  const dir = mkdtempSync(join(tmpdir(), "frizz-local-file-etag-"))
+  const headers = { host: `127.0.0.1:${port}`, "sec-fetch-site": "same-origin" }
+  const get = (path: string, extra: Record<string, string> = {}) =>
+    app.request(`http://127.0.0.1:${port}/_frizz/local-file?path=${encodeURIComponent(path)}`, { headers: { ...headers, ...extra } })
+  // A worker's mockup: markup repeated, as a page of cards is.
+  const markup = `<!doctype html><title>Options</title>${"<section class=card><h2>Option</h2><p>A card a worker drew.</p></section>".repeat(400)}`
+  const page = join(dir, "options.html")
+  writeFileSync(page, markup)
+
+  const first = await get(page, { "accept-encoding": "gzip, deflate, br" })
+  assert.equal(first.status, 200)
+  assert.equal(first.headers.get("cache-control"), "private, no-cache")
+  assert.equal(first.headers.get("content-encoding"), "br")
+  assert.equal(first.headers.get("content-length"), null, "the file's length is not the compressed body's")
+  const compressed = Buffer.from(await first.arrayBuffer())
+  assert.ok(compressed.length < markup.length / 10, `${compressed.length} bytes for a ${markup.length}-byte page`)
+  assert.equal(brotliDecompressSync(compressed).toString(), markup)
+  // The sandbox and the rest of the page's headers ride along unchanged.
+  assert.match(first.headers.get("content-security-policy") ?? "", /^sandbox allow-scripts /u)
+  const etag = first.headers.get("etag") ?? ""
+  assert.match(etag, /^W\/"/u)
+
+  const again = await get(page, { "if-none-match": etag, "accept-encoding": "br" })
+  assert.equal(again.status, 304)
+  assert.equal((await again.arrayBuffer()).byteLength, 0)
+  assert.equal(again.headers.get("etag"), etag)
+
+  // Rewritten in place, even to the same length: a new tag, and the new bytes.
+  writeFileSync(page, markup.replace("Options", "Choices"))
+  const rewritten = await get(page, { "if-none-match": etag })
+  assert.equal(rewritten.status, 200)
+  assert.notEqual(rewritten.headers.get("etag"), etag)
+  assert.equal(rewritten.headers.get("content-encoding"), null, "no accept-encoding, no compression")
+  assert.match(await rewritten.text(), /<title>Choices<\/title>/u)
+
+  // A PDF is compressed inside already: whole, as before, but revalidated the same way.
+  const pdf = join(dir, "report.pdf")
+  writeFileSync(pdf, Buffer.from("%PDF-1.7\n" + "x".repeat(4000)))
+  const report = await get(pdf, { "accept-encoding": "br" })
+  assert.equal(report.headers.get("content-encoding"), null)
+  assert.equal(report.headers.get("content-length"), "4009")
+  assert.equal((await get(pdf, { "if-none-match": report.headers.get("etag") ?? "" })).status, 304)
 })
 
 test("/_frizz/local-visualization binds a directive basename to the owning thread session", async () => {
