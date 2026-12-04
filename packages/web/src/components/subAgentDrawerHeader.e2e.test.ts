@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // THE SUB-AGENT DRAWER'S HEADER reads like a thread header: "Last active · ◔ context" under the name,
-// and at the far right how the run ended, once it has. It carries no stop (2026-12-04): the reader tells
-// the worker. Driven off subagent-steer-fixture.html, whose mocked RPC
+// and at the far right how the run ended when it was stopped or failed; a clean finish leaves it empty.
+// It carries no stop (2026-12-04): the reader tells the worker. Driven off subagent-steer-fixture.html, whose mocked RPC
 // answers are the router's own shape.
 //
 //   FRIZZ_SUBAGENT_DRAWER_HEADER_E2E_URL=http://127.0.0.1:<vite port> nub run test <this file>
@@ -60,10 +60,11 @@ test("the sub-agent drawer states its facts in the header and offers no stop", {
     assert.equal(phone.buttons, 0)
     assert.match(phone.text, /Last active \d+s ago/)
 
-    for (const [state, outcome, word] of [["settled", "completed", "Finished"], ["stopped", "killed", "Stopped"], ["failed", "failed", "Failed"]] as const) {
+    // A stop or a failure states itself at the far right; a clean finish, which the transcript's own last
+    // message already says, leaves it empty.
+    for (const [state, outcome] of [["stopped", "killed"], ["failed", "failed"], ["settled", null]] as const) {
       const settled = await header(await open(state))
-      assert.equal(settled.outcome, outcome)
-      assert.match(settled.text, new RegExp(word))
+      assert.equal(settled.outcome, outcome, `${state}: outcome readout`)
       assert.equal(settled.buttons, 0, `${state}: the outcome is a reading, not a control`)
     }
 
