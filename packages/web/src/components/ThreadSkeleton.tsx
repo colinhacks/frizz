@@ -1,10 +1,9 @@
-import { useLayoutEffect, useState, type CSSProperties } from "react"
+import type { CSSProperties } from "react"
 import { appPushedCurrentEntry } from "../lib/router.ts"
-import { loaderClockFor } from "../lib/loaderClock.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { PROMPT_BOX_CORNER } from "../lib/iconRhythm.ts"
 import { THREAD_HEADER_CLASS, THREAD_HEADER_CONTROLS_CLASS, THREAD_HEADER_TITLE_CLASS } from "../lib/threadHeaderLayout.ts"
-import { releaseBootMark, THREAD_LOADER_LABEL } from "./FrizzLoader.tsx"
+import { Bone, THREAD_LOADER_LABEL, useSkeletonReveal } from "./Skeleton.tsx"
 import { SheetClose } from "./ui/SheetHeader.tsx"
 
 // A THREAD THAT IS STILL ON ITS WAY DRAWS ITS OWN SHAPE (2026-12-04). Every wait a thread's column has — its
@@ -21,38 +20,6 @@ import { SheetClose } from "./ui/SheetHeader.tsx"
 // does); the phone's is MobileThreadHeader's 56px row; the conversation opens on a steer bubble 44px tall at
 // the column's right, a tool line and 23.8px lines of prose, 24px in from each side; the desktop prompt box
 // is 73px with its 12px of air, the phone's a 42px field between a round + and an action pill.
-
-/** Kept in step with styles.css § Placeholders: the delay before the bones fade in. */
-const SKELETON_DELAY_MS = 250
-
-/**
- * The style that starts a placeholder's fade where its wait has got to. Like the board's loader
- * (FrizzLoader.tsx), a thread's placeholders fade in only once a wait has gone on long enough to see, and
- * a mount that takes over from another (the route's, then the chunk's, then the transcript's) carries on
- * from that one rather than fading in from blank again: the bones already on screen stay there.
- */
-function useSkeletonReveal(label: string): CSSProperties {
-  const [clock] = useState(() => loaderClockFor(label))
-  const [elapsed] = useState(() => clock.elapsed(performance.now()))
-  useLayoutEffect(() => {
-    clock.enter(performance.now())
-    // On a phone's thread address the page drew these bones itself before any script ran (index.html);
-    // the first mount takes over from them in the same commit.
-    releaseBootMark()
-    return () => clock.leave(performance.now())
-  }, [clock])
-  return { animationDelay: `${SKELETON_DELAY_MS - elapsed}ms` }
-}
-
-/** Kept in step with styles.css § Placeholders: one breath of a bone. */
-const PULSE_MS = 1600
-
-/** One placeholder shape. Every bone breathes in step with every other, whenever it mounted: its phase is
- *  read off the page's own clock, so a part that arrives later never pulses against the ones beside it. */
-function Bone({ className, style }: { className: string; style?: CSSProperties }) {
-  const [phase] = useState(() => -(performance.now() % PULSE_MS))
-  return <div aria-hidden className={`skeleton-bone ${className}`} style={{ ...style, animationDelay: `${phase}ms` }} />
-}
 
 /** One line of prose, on the 23.8px line the transcript's 14px text stands on. */
 function Line({ width }: { width: string }) {

@@ -192,3 +192,16 @@ test("every thread surface draws the thread's placeholders while it loads, and n
     assert.doesNotMatch(sources.get(file)!, /<(?:FrizzLoader|SheetLoader)\b/, `${file} draws the thread's placeholders, not the Frizz mark`)
   }
 })
+
+// A BOARD'S LOADING STATE draws the board's own parts too (BoardSkeleton.tsx): the desktop's sidebar or a new
+// project's centered prompt box, and the phone's rows. Until 2026-12-04 each drew the Frizz mark, 96px in the
+// middle of the page and 64px between the phone's bars, and the add-project dialog drew it over its folders.
+test("the board draws its placeholders while it loads, and no Frizz mark", () => {
+  assert.match(sources.get("App.tsx")!, /<FirstTaskSkeleton \/>/, "App draws the first-task screen's placeholder")
+  assert.match(sources.get("App.tsx")!, /<SidebarSkeleton\b/, "App draws the sidebar's placeholder")
+  assert.match(sources.get("App.tsx")!, /<StatusListSkeleton\b/, "App draws a status list's placeholder")
+  assert.match(sources.get("components/MobileBoard.tsx")!, /<PhoneBoardSkeleton \/>/, "the phone board draws its rows' placeholder")
+  for (const file of ["App.tsx", "components/MobileBoard.tsx", "components/AddProjectDialog.tsx"]) {
+    assert.doesNotMatch(sources.get(file)!, /<FrizzLoader\b/, `${file} draws placeholders, not the Frizz mark`)
+  }
+})

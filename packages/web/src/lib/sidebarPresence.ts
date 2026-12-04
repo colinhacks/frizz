@@ -63,3 +63,35 @@ export function writeSidebarMirror(slug: string | undefined, seen: boolean): voi
     // storage unavailable — the next load starts from the fresh-workspace shell, as before
   }
 }
+
+/**
+ * The rail's height under the prompt box the last time this project's sidebar drew, so the placeholder a
+ * reload draws before the board (BoardSkeleton.tsx SidebarSkeleton) is as tall as the sidebar that replaces
+ * it. The pane centers the sidebar in the window (ThreadPane.tsx CENTRED_SIDEBAR), so a placeholder of any
+ * other height would put the prompt box somewhere else and move it by half the difference when the board
+ * lands. Keyed like the mirror above; null for a project this browser has not drawn a sidebar for.
+ */
+const RAIL_PREFIX = "frizz-sidebar-rail:"
+const railWritten = new Map<string, number>()
+
+export function readRailHeight(slug: string | undefined): number | null {
+  try {
+    const px = Number(localStorage.getItem(RAIL_PREFIX + (slug ?? "")))
+    return Number.isFinite(px) && px > 0 ? px : null
+  } catch {
+    return null
+  }
+}
+
+/** Written on every sidebar render, so it stores only a height that changed. */
+export function writeRailHeight(slug: string | undefined, px: number): void {
+  const key = RAIL_PREFIX + (slug ?? "")
+  const rounded = Math.round(px)
+  if (railWritten.get(key) === rounded) return
+  railWritten.set(key, rounded)
+  try {
+    localStorage.setItem(key, String(rounded))
+  } catch {
+    // storage unavailable — the next load's placeholder draws its default rows
+  }
+}

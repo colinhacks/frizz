@@ -8,12 +8,12 @@ import { pageHasScrollRange, pageScrollY } from "./lib/pageScrollLock.ts"
 import { useProjectsList } from "./lib/projectsQueries.ts"
 import { captureReaderPin, readerPinDrift } from "./lib/readerPin.ts"
 import { startRouter } from "./lib/router.ts"
-import { CONSOLE_MIRROR, nextSidebarPresence, readSidebarMirror, writeSidebarMirror, type SidebarPresence } from "./lib/sidebarPresence.ts"
+import { CONSOLE_MIRROR, nextSidebarPresence, readRailHeight, readSidebarMirror, writeSidebarMirror, type SidebarPresence } from "./lib/sidebarPresence.ts"
 import { consoleFeedPending } from "./api/consoleFeed.ts"
 import { CONSOLE_LABEL, isConsolePath, projectSlug } from "./lib/base-path.ts"
 import { BOARD_PAIR_CLASS, WORKPANE_WIDTH_CLASS } from "./lib/boardColumns.ts"
 import { CONSOLE_SIDEBAR_COLUMN_CLASS, ConsoleSidebar } from "./components/ConsoleSidebar.tsx"
-import { SIDEBAR_COLUMN_CLASS, Sidebar } from "./components/Sidebar.tsx"
+import { Sidebar } from "./components/Sidebar.tsx"
 import { MobileBoard } from "./components/MobileBoard.tsx"
 import { useIsMobile } from "./lib/mobile.ts"
 import { DrawerStack } from "./components/DrawerStack.tsx"
@@ -27,10 +27,10 @@ import { GithubPickerModal } from "./components/GithubPickerModal.tsx"
 import { useGithubStatus } from "./components/GithubTrigger.tsx"
 import { SettingsDrawer } from "./components/SettingsDrawer.tsx"
 import { CommandPalette } from "./components/CommandPalette.tsx"
-import { StatusListView } from "./components/StatusListView.tsx"
+import { StatusListSkeleton, StatusListView } from "./components/StatusListView.tsx"
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx"
 import { PageFrame } from "./components/PageFrame.tsx"
-import { FrizzLoader, FrizzLoaderExit, PROJECT_LOADER_LABEL } from "./components/FrizzLoader.tsx"
+import { FirstTaskSkeleton, SidebarSkeleton } from "./components/BoardSkeleton.tsx"
 import { ShortcutSheet } from "./components/ShortcutSheet.tsx"
 import { projectHref } from "./lib/base-path.ts"
 import { isAppWindow, useAppWindow } from "./lib/displayMode.ts"
@@ -268,7 +268,12 @@ export function App() {
     document.title = appWindow ? (projectLabel ?? "Frizz") : projectLabel ? `${projectLabel} — Frizz` : "Frizz"
   }, [projectLabel, appWindow])
 
-  const showPane = (board && snap.view === "todos" && hasBeenVisible) || threadLanding
+  // Before the first board, a board that had a sidebar last time is laid out as the pane will lay it out,
+  // with the sidebar's placeholder where the sidebar will stand (BoardSkeleton.tsx): the pane centers the
+  // column, and the board's own layout put it 10px further left and at the top until 2026-12-04.
+  const showPane = (board && snap.view === "todos" && hasBeenVisible) || threadLanding || (board === null && snap.view === "todos" && reserveSidebar)
+  // The sidebar's placeholder, as tall as this board's rail was last time (the Console's included).
+  const sidebarSkeleton = () => <SidebarSkeleton railHeight={readRailHeight(mirrorKey)} />
 
   // NOTE: there is deliberately NO "this repo has no .frizz/" branch here. Threads are session-first
   // (the registry in ui.db IS the board); `.frizz/` only holds thread scratch dirs, and dispatch
@@ -334,7 +339,7 @@ export function App() {
         <PaneLayout
           sidebar={board
             ? <ErrorBoundary label="the sidebar">{onConsole ? <ConsoleSidebar /> : <Sidebar />}</ErrorBoundary>
-            : <aside aria-hidden className="h-full w-full" data-sidebar-reserved />}
+            : sidebarSkeleton()}
         />
       ) : (
       <div className={`${BOARD_PAIR_CLASS} min-h-screen`}>
@@ -348,7 +353,9 @@ export function App() {
             {onConsole ? <ConsoleSidebar /> : <Sidebar />}
           </ErrorBoundary>
         )}
-        {reserveSidebar && <aside aria-hidden className={onConsole ? CONSOLE_SIDEBAR_COLUMN_CLASS : SIDEBAR_COLUMN_CLASS} data-sidebar-reserved />}
+        {/* Only a status list reaches here before the board with a column to hold: the Console's stays empty,
+            its sidebar being a column of its own shape (ConsoleSidebar.tsx). */}
+        {reserveSidebar && (onConsole ? <aside aria-hidden className={CONSOLE_SIDEBAR_COLUMN_CLASS} data-sidebar-reserved /> : sidebarSkeleton())}
         <main
           id="workpane"
           // min-h-screen where content is vertically CENTERED: the first-task prompt box (FirstTaskView's
@@ -361,8 +368,12 @@ export function App() {
             snap.view === "todos" ? "" : "rounded-lg border border-border bg-panel"
           }`}
         >
-          {/* Only board !== null renders real views: before it, the loader below — NEVER a view's empty
-              state, which would flash "Nothing pending" on every hard reload. */}
+          {/* Only board !== null renders real views: before it, a placeholder — NEVER a view's empty state,
+              which would flash "Nothing pending" on every hard reload. A project with no sidebar last time
+              (a brand-new one, or one this browser has not opened) draws the first-task screen's; a link to
+              a status list draws the list's. */}
+          {!board && snap.view === "todos" && <FirstTaskSkeleton />}
+          {!board && snap.view.startsWith("status:") && <StatusListSkeleton status={snap.view.slice(7)} />}
           {board && (
             <ErrorBoundary label="the workpane" resetKeys={[snap.view]}>
               {snap.view.startsWith("status:") && <StatusListView status={snap.view.slice(7)} />}
@@ -372,14 +383,6 @@ export function App() {
         </main>
       </div>
       )}
-      {/* Until the first board snapshot lands, the mark writing itself (FrizzLoader), centred on the
-          PAGE — the box beside the project rail, one window tall — not on the workpane. It sat in the
-          workpane until 2026-11-02, and a reload with the sidebar column reserved put it 269px right of
-          centre at 1440px (187px at 1000px), and 64px low where the pair stacks, under the reserved
-          column's top padding. */}
-      <FrizzLoaderExit show={!board && !threadLanding} className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
-        <FrizzLoader label={PROJECT_LOADER_LABEL} />
-      </FrizzLoaderExit>
         </>
       )}
 
