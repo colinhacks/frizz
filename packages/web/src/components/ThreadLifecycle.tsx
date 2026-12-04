@@ -7,6 +7,7 @@ import { threadLifecycleAvailability, completionArchivesImmediately, completionH
 import { markArchived, clearArchived } from "../lib/optimisticArchive.ts"
 import { isPinned, settleCompletion } from "../lib/completionPins.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
+import { useRecommendedAction } from "../lib/sendScope.tsx"
 import { CompletionHoldBody } from "./CompletionHoldBody.tsx"
 import { SnoozeMenu } from "./SnoozeMenu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
@@ -132,6 +133,7 @@ export function StateButton({
   iconClassName = "",
   iconSize = 12,
   iconOnly = false,
+  recommended = false,
 }: {
   thread: ThreadView
   onArchived?: () => void
@@ -156,6 +158,9 @@ export function StateButton({
   // immediate tooltip like every other header icon. 15px, one size up from the strip's 14: lucide's
   // Check paints only 16 of its 24 units across, so at 14 it read lighter than the clock beside it.
   iconOnly?: boolean
+  // THE DONE CARD'S COPY IS THE REST'S RECOMMENDATION: Enter in the empty prompt box presses it
+  // (lib/sendScope RecommendedActionHandle). The header's check is the same verb but no recommendation.
+  recommended?: boolean
 }) {
   const label = "Mark as done"
   // Disables the instant it's clicked. On success we DON'T reset it: the card is dissolving, so the
@@ -227,6 +232,7 @@ export function StateButton({
     setUnpinAskOpen(false)
     complete(false, canOptimistic)
   }
+  useRecommendedAction(start, recommended && !pending && !confirmOpen && !unpinAskOpen)
   const canSnooze = completionHoldCanSnooze(hold, thread)
   const snoozeUntilActivity = () => {
     setPending(true)

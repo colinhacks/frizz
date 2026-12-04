@@ -4,7 +4,8 @@ import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
 import { Check, CheckCheck, FileText, Inbox, Keyboard, Megaphone, Plus, Search, Settings } from "lucide-react"
 import { useNavigate } from "react-router"
-import { store, openThread, openNewThread, pushChangelogDrawer, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
+import { openThreadFocused } from "../lib/threadPane.ts"
+import { store, openNewThread, pushChangelogDrawer, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoard, useBoardThreads } from "../hooks.ts"
 import { sortThreads, displayTitle, isActivelyRunning, lastActiveLabelAt, queued } from "../groups.ts"
@@ -76,7 +77,7 @@ export function CommandPalette() {
   }
 
   function jump(slug: string) {
-    openThread(slug) // side drawer: chat, or the frizz doc for a never-spawned thread
+    openThreadFocused(slug) // side drawer: chat, or the frizz doc for a never-spawned thread
   }
 
   return (

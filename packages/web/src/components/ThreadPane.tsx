@@ -19,7 +19,7 @@ import { keyProject } from "../lib/threadKey.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
 import {
   advanceFrom, nextQueuedAfter, openFirstQueued, PANE_SIDEBAR_MAX_PX, PANE_THREAD_PX, paneAfterSend, paneProto, paneRailWanted, PaneSidebarContext, publishPaneQueue, reinstate,
-  setPaneFolded, setPaneRailShown, stepPane, takeComposerFocus, usePaneSplit, usePaneWide,
+  setPaneFolded, setPaneRailShown, stepPane, takeComposerFocus, focusPaneComposer, usePaneSplit, usePaneWide,
 } from "../lib/threadPane.ts"
 import { store } from "../store.ts"
 import { ErrorBoundary } from "./ErrorBoundary.tsx"
@@ -281,8 +281,7 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
 
   useEffect(() => {
     if (!takeComposerFocus()) return
-    const frame = requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-thread-chat-footer] textarea")?.focus({ preventScroll: true }))
-    return () => cancelAnimationFrame(frame)
+    return focusPaneComposer()
   }, [])
 
   // While the rail has room beside the thread a file opens beside it too, as it does on /full. Narrowing

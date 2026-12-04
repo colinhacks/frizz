@@ -5737,6 +5737,7 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
           onArchived={queueDismiss?.dismiss}
           onDismissCancel={queueDismiss?.cancel}
           onSnoozed={queueDismiss?.dismiss}
+          recommended
         />
       </CardActions>
     ) : null

@@ -4,7 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { useSnapshot } from "valtio"
 import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourglass, Loader2, Pin, PinOff, Radio, RotateCcw, Timer } from "lucide-react"
 import { boardQueuedThread, hasLiveSubAgents, type BoardSnapshot, type ThreadView } from "@frizz/shared"
-import { store, openThread, pushSubAgentDrawer, showToast } from "../store.ts"
+import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
 import { prefs } from "../lib/prefs.ts"
@@ -40,7 +40,7 @@ import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRail
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
-import { useInPaneSidebar } from "../lib/threadPane.ts"
+import { openThreadFocused, useInPaneSidebar } from "../lib/threadPane.ts"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { matchesShortcut } from "../lib/shortcuts.ts"
 import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
@@ -963,7 +963,7 @@ export const ThreadRow = memo(function ThreadRow({
       <RowBox
         editing={editing}
         // The board's pane shows it (store openThread → pushDrawer), queued or not.
-        onClick={() => openThread(t.id)}
+        onClick={() => openThreadFocused(t.id)}
         onDoubleClick={(e) => {
           if (!rename.canRename) return
           e.preventDefault()

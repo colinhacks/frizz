@@ -173,6 +173,7 @@ export function Composer({
   contextTokens,
   slashSuggest,
   onInterruptSubmit,
+  onEmptyEnter,
   send,
   phone,
   onUploadingChange,
@@ -234,6 +235,9 @@ export function Composer({
   // because it is a real send path with muscle memory behind it — only the picture was wrong. With the
   // box EMPTY the same chord presses that Send now (lib/sendNowKey), so ⌘⏎ always means "send now".
   onInterruptSubmit?: () => void
+  // A plain Enter in the box with NOTHING to send: the thread's recommended rest verb, Mark as done or
+  // Snooze (ThreadComposerBox, lib/sendScope RecommendedActionHandle). Set only while one is drawn.
+  onEmptyEnter?: () => void
   // See ComposerSendControl. Desktop layouts only; the phone bar keeps its own primary button.
   send?: ComposerSendControl
   // A phone layout (see PhoneComposerLayout). Absent everywhere above the phone breakpoint.
@@ -633,6 +637,14 @@ export function Composer({
       e.preventDefault()
       e.stopPropagation()
       sendAndNext(canSend, submit)
+      return
+    }
+    // An EMPTY box's Enter presses the recommendation, once per press: a held Enter's repeats would
+    // otherwise file the next thread too, and the one after it.
+    if (onEmptyEnter && !armed && !busy && !uploading && shouldSubmitComposerEnter(keyboardEvent, true)) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) onEmptyEnter()
       return
     }
     if (shouldSubmitComposerEnter(keyboardEvent, canSend)) {
