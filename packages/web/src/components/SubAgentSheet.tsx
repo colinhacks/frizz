@@ -63,9 +63,9 @@ import { PHONE_SHEET_BAR, PHONE_SHEET_TITLE, SheetClose } from "./ui/SheetHeader
 //
 // ONCE IT HAS ENDED, THE SLOT SPEAKS ONLY FOR AN ABNORMAL END. It said Finished / Stopped / Failed, as
 // a done thread's says Done, until 2026-12-04 — but a clean finish is what every settled child does,
-// the transcript's own last message says so, and the word took the phone title's room for a readout
-// nobody could click (maintainer: "I don't feel like it's useful and I can't click it so what's the
-// point?"). A stop or a failure is the exception the transcript does not announce, so those stay.
+// the transcript's own last message says so, and the word took about a third of the phone title's
+// width for a readout nobody could click. A stop or a failure is the exception the transcript does not
+// announce, so those stay.
 //
 // INSTANT OPEN: the frame + header + spinner mount and paint IMMEDIATELY; the heavy transcript body is
 // deferred one frame (bodyReady) so the click→sheet-visible latency isn't gated on parsing/rendering a
