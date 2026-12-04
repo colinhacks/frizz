@@ -32,7 +32,7 @@ function seed(storage: Storage, over: { id?: string; cron?: string; nextRunAtMs:
   storage.createSchedule({
     id, title: over.title ?? "Triage new issues", prompt: "Triage the issues opened since yesterday.", cron: over.cron ?? "0 * * * *",
     backend: null, model: null, effort: null, enabled: over.enabled ?? true, nextRunAtMs: over.nextRunAtMs,
-    ceilingBackend: null, ceilingMode: null, createdBy: null, createdAtMs: 1,
+    permissionCaps: null, createdBy: null, createdAtMs: 1,
   })
   return id
 }
@@ -49,7 +49,7 @@ test("a due run is claimed once: two runners on one database open ONE thread", a
     const row = a.getSchedule(id)!
     assert.equal(a.claimScheduleRun(id, row.next_run_at!, now + HOUR, now), true)
     assert.equal(b.claimScheduleRun(id, row.next_run_at!, now + HOUR, now), false)
-    a.updateSchedule(id, { title: row.title, prompt: row.prompt, cron: row.cron, backend: null, model: null, effort: null, enabled: true, nextRunAtMs: now - 1_000, ceilingBackend: null, ceilingMode: null }, now)
+    a.updateSchedule(id, { title: row.title, prompt: row.prompt, cron: row.cron, backend: null, model: null, effort: null, enabled: true, nextRunAtMs: now - 1_000, permissionCaps: null }, now)
 
     let dispatched = 0
     const dispatch = async () => {

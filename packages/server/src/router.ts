@@ -1365,36 +1365,42 @@ export function createRouter(ctx: AppContext) {
     return { backend: prefs.backend, ...(slot.model ? { model: slot.model } : {}), ...(chosen ? { effort: chosen } : {}) }
   }
 
-  /** The cap a schedule's runs start under (ThreadScheduleRow `ceiling_*`), after one write. A worker that
-   *  writes what a run does (its prompt or profile) caps it at what that worker runs as, as a `frizzctl
-   *  spawn-thread` of its own would be: on the same backend the tighter of the old cap and the writer's is
-   *  kept, and on another the writer's replaces it. The human's write leaves the cap as it was. */
-  function scheduleCeiling(
-    row: Pick<ThreadScheduleRow, "ceiling_backend" | "ceiling_mode"> | undefined,
-    writer: ThreadPermission | undefined,
-  ): { ceilingBackend: string | null; ceilingMode: string | null } {
-    const kept = { ceilingBackend: row?.ceiling_backend ?? null, ceilingMode: row?.ceiling_mode ?? null }
-    if (!writer) return kept
-    const keptMode = PermissionMode.safeParse(kept.ceilingMode)
-    if (kept.ceilingBackend === writer.backend && keptMode.success) {
-      const tighter = !writer.permissionMode || permissionIsTighter(keptMode.data, writer.permissionMode) ? keptMode.data : writer.permissionMode
-      return { ceilingBackend: writer.backend, ceilingMode: tighter }
+  /** A schedule's per-backend caps (ThreadScheduleRow `permission_caps`), unreadable entries dropped. */
+  function readScheduleCaps(raw: string | null): Partial<Record<string, PermissionMode>> {
+    if (!raw) return {}
+    let parsed: unknown
+    try { parsed = JSON.parse(raw) } catch { return {} }
+    if (!parsed || typeof parsed !== "object") return {}
+    const caps: Partial<Record<string, PermissionMode>> = {}
+    for (const [backend, mode] of Object.entries(parsed)) {
+      const ok = PermissionMode.safeParse(mode)
+      if (ok.success) caps[backend] = ok.data
     }
-    return { ceilingBackend: writer.backend, ceilingMode: writer.permissionMode ?? null }
+    return caps
+  }
+
+  /** The caps after a write. A worker that writes what a run does (its prompt or profile) caps runs on ITS
+   *  backend at what it runs as, keeping the tighter of that and any cap already there, as a `frizzctl
+   *  spawn-thread` of its own would be capped. A cap on another backend is never touched, so no worker's
+   *  write can loosen a run that some other worker's restriction holds. The human's write leaves them. */
+  function scheduleCaps(row: Pick<ThreadScheduleRow, "permission_caps"> | undefined, writer: ThreadPermission | undefined): { permissionCaps: string | null } {
+    const caps = readScheduleCaps(row?.permission_caps ?? null)
+    if (writer?.permissionMode) {
+      const kept = caps[writer.backend]
+      caps[writer.backend] = kept && permissionIsTighter(kept, writer.permissionMode) ? kept : writer.permissionMode
+    }
+    return { permissionCaps: Object.keys(caps).length ? JSON.stringify(caps) : null }
   }
 
   /** One run: a dispatch exactly as the prompt box's, audited as one, with the schedule named. A schedule a
-   *  worker wrote starts no looser than that worker (scheduleCeiling, dispatch.ts spawnedThreadPermission),
+   *  worker wrote starts no looser than that worker (scheduleCaps, dispatch.ts spawnedThreadPermission),
    *  a timed run and Run now alike; one only the human wrote takes the server's default, as every human
    *  dispatch does (workerDispatchPermission). */
   async function dispatchScheduled(row: ThreadScheduleRow): Promise<{ slug: string; sessionId: string }> {
     const profile = await scheduleRunProfile(row)
     const input = { title: row.title, prompt: row.prompt + scheduledThreadFooter(row), ...profile }
-    const capMode = PermissionMode.safeParse(row.ceiling_mode)
-    const ceiling: ThreadPermission | undefined = row.ceiling_backend
-      ? { backend: row.ceiling_backend as ThreadPermission["backend"], ...(capMode.success ? { permissionMode: capMode.data } : {}) }
-      : undefined
-    const permissionMode = ceiling ? spawnedThreadPermission(profile.backend, ceiling, ctx.getSettings()) : undefined
+    const cap = readScheduleCaps(row.permission_caps)[profile.backend]
+    const permissionMode = cap ? spawnedThreadPermission(profile.backend, { backend: profile.backend, permissionMode: cap }, ctx.getSettings()) : undefined
     return audit(
       "dispatch",
       {
@@ -3810,7 +3816,7 @@ export function createRouter(ctx: AppContext) {
           ctx.storage.createSchedule({
             id, title: input.title, prompt: input.prompt, cron, ...profile, enabled,
             nextRunAtMs: enabled ? nextScheduledRun(cron, nowMs) : null,
-            ...scheduleCeiling(undefined, writer ? threadPermissionOf(writer) : undefined),
+            ...scheduleCaps(undefined, writer ? threadPermissionOf(writer) : undefined),
             createdBy: input.from ?? null, createdAtMs: nowMs,
           })
           return scheduleView(ctx.storage.getSchedule(id)!)
@@ -3851,12 +3857,12 @@ export function createRouter(ctx: AppContext) {
             : cron !== row.cron || row.enabled !== 1 || row.next_run_at === null
               ? nextScheduledRun(cron, nowMs)
               : row.next_run_at
-          // A worker's write to what a run does caps it at that worker (scheduleCeiling); a pause, a resume,
+          // A worker's write to what a run does caps it at that worker (scheduleCaps); a pause, a resume,
           // a new title or cadence changes nothing a run is allowed to do.
           const writesRun = input.prompt !== undefined || profileTouched
-          const ceiling = scheduleCeiling(row, writer && writesRun ? threadPermissionOf(writer) : undefined)
+          const caps = scheduleCaps(row, writer && writesRun ? threadPermissionOf(writer) : undefined)
           ctx.storage.updateSchedule(row.id, {
-            title: input.title ?? row.title, prompt: input.prompt ?? row.prompt, cron, ...profile, enabled, nextRunAtMs, ...ceiling,
+            title: input.title ?? row.title, prompt: input.prompt ?? row.prompt, cron, ...profile, enabled, nextRunAtMs, ...caps,
           }, nowMs)
           return scheduleView(ctx.storage.getSchedule(row.id)!)
         },

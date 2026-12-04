@@ -57,16 +57,28 @@ function sandbox(t: { after: (fn: () => void) => void }) {
     getSettings: () => ({ permissionMode: "bypassPermissions" }),
   } as unknown as AppContext
   const router = createRouter(ctx)
-  const worker = (slug: string, permission_mode: string) => storage.upsertSession({
+  const worker = (slug: string, permission_mode: string, backend = "claude") => storage.upsertSession({
     slug, session_id: `sid-${slug}`, thread_name: `frizz-${slug}`, spawned_at: "2026-12-04T00:00:00.000Z",
     last_read_at: null, unread: 0, exited: 1, archived: 0, rested_at: null, title_auto: 0, title: slug,
-    state: "open", meta: null, seen_at: null, transcript_id: null, permission_mode, backend: "claude",
+    state: "open", meta: null, seen_at: null, transcript_id: null, permission_mode, backend,
   } as SessionRow)
   const runNow = async (id: string) => {
     await router.scheduleRunNow.handler({ input: { id } })
     return dispatched.at(-1)!.permissionMode
   }
-  return { storage, router, worker, runNow }
+  /** A run by the clock: the wake scheduler's pass (context.ts `scheduledThreads`) on a run that is due. */
+  const runByClock = async (id: string) => {
+    const row = storage.getSchedule(id)!
+    storage.updateSchedule(id, {
+      title: row.title, prompt: row.prompt, cron: row.cron, backend: row.backend, model: row.model, effort: row.effort,
+      enabled: true, nextRunAtMs: Date.now() - 1_000, permissionCaps: row.permission_caps,
+    }, Date.now())
+    const before = dispatched.length
+    await ctx.scheduledThreads!()
+    assert.equal(dispatched.length, before + 1, "the due run opened a thread")
+    return dispatched.at(-1)!.permissionMode
+  }
+  return { storage, router, worker, runNow, runByClock }
 }
 
 const schedule = { prompt: "Triage the new issues.", cron: "0 9 * * 1-5", backend: "claude" as const, model: "opus" }
@@ -100,4 +112,14 @@ test("a second worker's write keeps the tighter of the two caps", async (t) => {
   const made = await router.scheduleCreate.handler({ input: { ...schedule, title: "Triage", from: "careful" } })
   await router.scheduleUpdate.handler({ input: { id: made.id, prompt: "Triage everything.", from: "loose" } })
   assert.equal(await runNow(made.id), "acceptEdits")
+})
+
+test("a worker on another backend cannot loosen a cap by editing the profile", async (t) => {
+  const { router, worker, runNow, runByClock } = sandbox(t)
+  worker("careful", "acceptEdits")
+  worker("elsewhere", "bypassPermissions", "opencode")
+  const made = await router.scheduleCreate.handler({ input: { ...schedule, title: "Triage", from: "careful" } })
+  await router.scheduleUpdate.handler({ input: { id: made.id, model: "sonnet", from: "elsewhere" } })
+  assert.equal(await runNow(made.id), "acceptEdits")
+  assert.equal(await runByClock(made.id), "acceptEdits")
 })
