@@ -3,7 +3,7 @@ import { useSnapshot } from "valtio"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
 import { useBoardThreads } from "../hooks.ts"
-import { loadMoreDone, useDoneList, useDoneTotal } from "../lib/doneHistory.ts"
+import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
 import { isPinned } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
@@ -236,7 +236,7 @@ export function ConsoleSidebar() {
                     draws its own rule when a band stands above it, as on a project's board; neither has
                     queue cards, so neither row is ever the scroll marker. */}
                 <FoldedBand band="snoozed" label="Snoozed" rule={!nothingOpen} threads={snoozed} render={(t) => row(t, { square: true, waiting: false, dated: true })} />
-                <FoldedBand band="done" label="Done" rule={!nothingOpen || snoozed.length > 0} threads={done.rows} total={group === "status" ? doneTotal : 0} more={done.more} render={(t) => row(t, { square: true, waiting: false })} />
+                <FoldedBand band="done" label="Done" rule={!nothingOpen || snoozed.length > 0} threads={done.rows} total={group === "status" ? doneTotal : 0} more={done.more} paging={done} render={(t) => row(t, { square: true, waiting: false })} />
               </>
             ) : (
               blocks.map((block, i) => (
@@ -387,13 +387,19 @@ function ShowMoreButton({ less = false, leading, ...rest }: { less?: boolean; le
 // DONE IS NOT ALL ON THE BOARD: each project's board holds its newest Done threads (lib/doneHistory.ts).
 // `total` is the band's true size and `more` says older rows are still on the servers, so "Show more"
 // stays while they are, and reads the next page when the rows drawn reach the rows read.
-function FoldedBand({ band, label, rule, threads, total, more = false, render }: { band: ConsoleFoldedBand; label: string; rule: boolean; threads: readonly ThreadView[]; total?: number; more?: boolean; render: (t: ThreadView) => ReactNode }) {
+function FoldedBand({ band, label, rule, threads, total, more = false, paging, render }: { band: ConsoleFoldedBand; label: string; rule: boolean; threads: readonly ThreadView[]; total?: number; more?: boolean; paging?: Pick<DoneList, "loading" | "failed">; render: (t: ThreadView) => ReactNode }) {
   const shown = useBandShown(band)
   const count = total ?? threads.length
+  const loading = paging?.loading ?? false
+  const failed = paging?.failed ?? false
   // Rows drawn past the rows read: read more, and keep reading until the page is full or nothing is left.
+  // Re-asked as each page lands, not only when the rows grow: a page can hold nothing but children of a
+  // thread on an older page, which draws no row here (Pullfrog on #224, 4d552cf: one archived parent
+  // under 350 newer children stopped at "Show more" with the band's one row unread). A failed page is
+  // not re-asked on its own; "Show more" asks again.
   useEffect(() => {
-    if (more && shown > threads.length) loadMoreDone()
-  }, [more, shown, threads.length])
+    if (more && !loading && !failed && shown > threads.length) loadMoreDone()
+  }, [more, loading, failed, shown, threads.length])
   if (count === 0) return null
   return (
     <section aria-label={label} data-console-band={band}>
@@ -401,7 +407,7 @@ function FoldedBand({ band, label, rule, threads, total, more = false, render }:
       <SectionHeader label={label} count={count} collapsed={shown === 0} onToggle={() => toggleBand(band)} />
       {shown > 0 ? threads.slice(0, shown).map(render) : null}
       {shown > 0 && (threads.length > shown || more) ? (
-        <ShowMoreButton leading={<RowSquare project={undefined} />} data-console-band-more={band} onClick={() => showMoreOfBand(band)} />
+        <ShowMoreButton leading={<RowSquare project={undefined} />} data-console-band-more={band} onClick={() => { showMoreOfBand(band); if (failed) loadMoreDone() }} />
       ) : null}
     </section>
   )
