@@ -24,7 +24,9 @@ import { createListeners } from "./listeners.ts"
 // same holds for a thread drawer's prompt box under it, which the toaster clears on its own (bottomCovered).
 // Every ui/ModalSurface takes one while it is open, so a full-screen surface needs nothing of its own. A sheet
 // whose own buttons sit on the bottom edge takes none, and a toast keeps the lift that clears them: the
-// phone's answer sheet over a drawer and the GitHub picker's page (`holdsBottomEdge`), and every MobileBottomSheet.
+// phone's answer sheet over a drawer (`holdsBottomEdge`), and every MobileBottomSheet. A surface that can measure
+// its own bottom row publishes it instead (trackLayerEdge), and no cover hides that: the GitHub picker's page
+// can open over Settings (from its sign-in), whose cover would otherwise drop a toast onto Start.
 const heights = new Map<string, number>()
 const coverListeners = createListeners()
 const floats = new Set<string>()
@@ -53,7 +55,16 @@ export function trackQueueDock(slug: string, dock: HTMLElement): () => void {
 // A control that FLOATS above the window's bottom edge rather than docking on it: its band runs from its
 // top down to the edge, gap included. It is `fixed`, so only its own size and the window's move it.
 export function trackBottomFloat(key: string, el: HTMLElement): () => void {
-  floats.add(key)
+  return trackBand(key, el, true)
+}
+
+/** The bottom row of a surface drawn OVER the page — its own, so no cover hides it. Measured like a float. */
+export function trackLayerEdge(key: string, el: HTMLElement): () => void {
+  return trackBand(key, el, false)
+}
+
+function trackBand(key: string, el: HTMLElement, coverable: boolean): () => void {
+  if (coverable) floats.add(key)
   const measure = () => {
     heights.set(key, Math.max(0, document.documentElement.clientHeight - el.getBoundingClientRect().top))
     publish()

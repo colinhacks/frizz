@@ -19,13 +19,10 @@ import { ModalSurface, ModalSurfaceTitle } from "./ModalSurface.tsx"
 // The dialog's own heading names it: wrap it in `OverlayTitle`, so the layer adds no second, hidden one.
 // A press on the scrim closes it. Escape is the dialog's own: each stops the key at its panel, and the
 // app's chain (DrawerStack) takes it otherwise.
-// `holdsBottomEdge` is ModalSurface's: a dialog that is a full page on a phone with its buttons on the
-// bottom edge (the GitHub picker's Start) keeps a toast's lift clear of them.
-export function Overlay({ children, onClose, holdsBottomEdge }: { children: ReactNode; onClose: () => void; holdsBottomEdge?: boolean }) {
+export function Overlay({ children, onClose }: { children: ReactNode; onClose: () => void }) {
   return (
     <ModalSurface
       ownTitle
-      holdsBottomEdge={holdsBottomEdge}
       // `text-sm`: the app frame's type (App.tsx), which a portal to <body> leaves behind.
       className={`fixed inset-0 ${Z_DIALOG} flex items-center justify-center bg-scrim-30 text-sm backdrop-blur-md backdrop-saturate-150`}
       onMouseDown={(e) => {
