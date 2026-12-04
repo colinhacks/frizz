@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, BoardDiffer, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -3294,12 +3294,7 @@ export function createBoard(
   // a 470-thread board, per project. The differ already holds every thread's current view; all a resume
   // adds is a seq per thread and a tombstone per removal, so it reaches back the whole boot at the cost
   // of the threads that changed, and holds no superseded view at all.
-  const deltasSince = (seq: number): BoardDelta[] | null => {
-    const d = differ.since(seq)
-    if (!d) return null
-    if (d.upserts.length === 0 && d.removed.length === 0 && !d.meta) return []
-    return [{ type: "board-delta", seq: d.seq, from: seq, bootId, upserts: d.upserts, removed: d.removed, ...(d.meta ? { meta: d.meta } : {}) }]
-  }
+  const deltasSince = (seq: number): BoardDelta[] | null => catchUpDeltas(differ, seq, bootId)
 
   // FULL rebuild: recompute registered-file migration metadata, then assemble.
   async function rebuildOnce(): Promise<BoardSnapshot> {

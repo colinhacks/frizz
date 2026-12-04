@@ -1,5 +1,5 @@
-import type { BoardDonePage, BoardSnapshot, DoneCursor, ThreadView } from "@frizz/shared"
-import { compareDone, displayTitle, doneBandThread, doneCursorOf, windowableDone } from "@frizz/shared"
+import type { BoardDelta, BoardDonePage, BoardSnapshot, DoneCursor, ThreadView } from "@frizz/shared"
+import { compareDone, diffJson, displayTitle, doneBandThread, doneCursorOf, windowableDone } from "@frizz/shared"
 
 // THE BOARD A PAGE READS: every thread that can still move, and only the newest Done ones.
 //
@@ -132,4 +132,25 @@ export function threadsBySlug(board: BoardSnapshot, slugs: readonly string[]): T
     }
   }
   return [...out.values()]
+}
+
+/**
+ * A delta as a patching socket sends it (app-socket.ts, `?patch=1`): each changed thread as the edits that
+ * turn the view the page holds into the new one, when that is smaller, else whole. `heldView` is the
+ * thread as the newest delta carried it, which is what a page holds of any thread it holds at all. A
+ * thread whose held view is a windowable Done one goes whole: a page's board holds only the newest of them
+ * (`windowBoard`), so the view a patch would edit may be one the page was never sent, and a patch it
+ * cannot expand costs it a whole board read. Every other view is one the page holds: it was in the window
+ * its board read, or a later delta carried it. Null when nothing is worth patching.
+ */
+export function patchedBoardDelta(event: BoardDelta, heldView: (id: string) => ThreadView | undefined): BoardDelta | null {
+  const upserts: ThreadView[] = []
+  const patches: { id: string; ops: unknown[][] }[] = []
+  for (const thread of event.upserts) {
+    const held = heldView(thread.id)
+    const ops = held && !windowableDone(held) ? diffJson(held, thread) : null
+    if (!ops?.length || JSON.stringify(ops).length >= JSON.stringify(thread).length) upserts.push(thread)
+    else patches.push({ id: thread.id, ops })
+  }
+  return patches.length ? { ...event, upserts, patches } : null
 }
