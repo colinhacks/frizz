@@ -22,8 +22,8 @@ import { execFileOffThread, type OffThreadExecError } from "./off-thread-exec.ts
 //
 // IT USES THE PERSON'S OWN GIT SIGN-IN (SSH agent, credential helper), never Frizz's GitHub credential,
 // which stays read-only (github-credential.ts). It runs with no terminal, so a prompt for a password or a
-// passphrase fails at once instead of hanging the request. Only a request from this machine can push:
-// remote-gate.ts has `gitPush` as `deny`.
+// passphrase fails at once instead of hanging the request. A read-and-answer remote session cannot push
+// (remote-gate.ts has `gitPush` as `full`, like `dispatch`, which could start a thread that pushes anyway).
 
 const MAX_COMMITS = 50
 
@@ -132,7 +132,14 @@ export async function readPushState(root: string): Promise<GitPushState> {
  */
 async function pushTarget(root: string, branch: string) {
   const out = (await gitOut(["for-each-ref", "--format=%(push:short)%00%(push:remotename)%00%(push)%00%(upstream:short)", `refs/heads/${branch}`], root))?.trim() ?? ""
-  const [destination = "", remote = "", trackingRef = "", upstream = ""] = out.split("\0")
+  const [destination = "", named = "", trackingRef = "", upstream = ""] = out.split("\0")
+  // `%(push:remotename)` is empty for a branch with no upstream even where `git push` would fall back to
+  // `origin`, while `%(push)` still names the ref. So the remote is the configured one that ref sits under.
+  let remote = named
+  if (!remote && trackingRef) {
+    const remotes = ((await gitOut(["remote"], root)) ?? "").split("\n").map((r) => r.trim()).filter(Boolean)
+    remote = remotes.filter((r) => trackingRef.startsWith(`refs/remotes/${r}/`)).sort((a, b) => b.length - a.length)[0] ?? ""
+  }
   const prefix = `refs/remotes/${remote}/`
   return {
     destination: destination || null,

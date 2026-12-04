@@ -2,8 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUp } from "lucide-react"
 import { useState } from "react"
 import type { GitPushCommit, GitPushState } from "@frizz/shared"
-import { isRemoteSession } from "../api/signOut.ts"
-import { useSupervisorStatus } from "../api/supervisorStatus.ts"
+import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { isConsolePath } from "../lib/base-path.ts"
 import { scopedKey, useProjectScope, useRpc } from "../lib/projectScope.tsx"
@@ -19,8 +18,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 //  - the FOOT OF A REGISTERED WORKTREE'S Changes group on the thread rail, for branch-per-thread work.
 //
 // Frizz pushes only where a plain `git push` would, as a fast-forward, and never merges. A branch that is
-// behind its destination gets no push button: the panel offers a thread to merge and push instead. Only a
-// tab on this machine can push (remote-gate.ts `gitPush: "deny"`), so a remote one sees the panel without it.
+// behind its destination gets no push button: the panel offers a thread to merge and push instead. A
+// read-and-answer remote session sees the panel without either button (remote-gate.ts `gitPush: "full"`).
 
 const POLL_MS = 30_000
 
@@ -40,7 +39,7 @@ export function usePushState(root?: string) {
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
 
 /** The status row's chip: the project checkout's branch and what it has not pushed. Nothing when nothing is. */
-export function GitPushChip() {
+export function GitPushChip({ size = "row" }: { size?: "row" | "phone" } = {}) {
   const { data: state } = usePushState()
   const [open, setOpen] = useState(false)
   if (!state?.destination || state.ahead === 0) return null
@@ -52,7 +51,7 @@ export function GitPushChip() {
           data-git-push-chip=""
           title={`${plural(state.ahead, "commit")} not pushed to ${state.destination}`}
           aria-label={`${state.branch}: ${plural(state.ahead, "commit")} not pushed to ${state.destination}`}
-          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-border-strong px-2 text-[12px] leading-none text-fg/85 outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-border-strong data-[state=open]:bg-hover"
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full border border-border-strong leading-none ${size === "phone" ? "mr-1 h-8 px-3 text-[13.5px]" : "h-6 px-2 text-[12px]"} text-fg/85 outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-border-strong data-[state=open]:bg-hover`}
         >
           <span className="max-w-[9rem] truncate">{state.branch}</span>
           <AheadBehind state={state} />
@@ -67,7 +66,7 @@ export function GitPushChip() {
 
 function AheadBehind({ state }: { state: GitPushState }) {
   return (
-    <span className="flex items-center gap-1 font-semibold tabular-nums">
+    <span className="inline-flex items-center gap-1 font-semibold tabular-nums">
       {state.ahead > 0 && <span>↑{state.ahead}</span>}
       {state.behind > 0 && <span className="text-attention">↓{state.behind}</span>}
     </span>
@@ -114,7 +113,7 @@ export function PushPanel({ state, onPushed }: { state: GitPushState; onPushed: 
   const api = useRpc()
   const project = useProjectScope()
   const queryClient = useQueryClient()
-  const remote = isRemoteSession(useSupervisorStatus().data)
+  const readOnlyHost = useReadAndAnswerHost()
   const destination = state.destination ?? ""
   const push = useMutation({
     mutationFn: () => api.gitPush({ root: state.root, head: state.head ?? "", destination }),
@@ -157,7 +156,10 @@ export function PushPanel({ state, onPushed }: { state: GitPushState; onPushed: 
         </div>
       </div>
 
-      <div className="max-h-[min(24rem,55vh)] overflow-y-auto">
+      {/* No reserved gutter (styles.css reserves 7px on every vertical scroller so a bar never reflows text):
+          it cut the section hairlines 7px short of the panel's edge, and this list only reflows when a push
+          error appears under it. */}
+      <div className="max-h-[min(24rem,55vh)] overflow-y-auto [scrollbar-gutter:auto]!">
         {diverged && (
           <Section>
             <Callout tone="attention">
@@ -195,9 +197,9 @@ export function PushPanel({ state, onPushed }: { state: GitPushState; onPushed: 
 
       <div className="flex items-center gap-2 border-t border-border bg-panel-2 px-3.5 py-2.5">
         <span className="min-w-0 flex-1 text-[12px] text-muted">
-          {remote ? "Pushing works only on the computer running Frizz." : diverged ? "A thread reads what's arriving first." : "Fast-forward only. Never forces."}
+          {readOnlyHost ? `Pushing can only be done on ${readOnlyHost}.` : diverged ? null : state.publish ? "Creates the branch there. Never forces." : "Fast-forward only. Never forces."}
         </span>
-        {!remote && (diverged ? (
+        {!readOnlyHost && (diverged ? (
           <PanelButton busy={merge.isPending} onClick={() => merge.mutate()}>Ask a thread to merge and push</PanelButton>
         ) : (
           <PanelButton busy={push.isPending} onClick={() => push.mutate()}>

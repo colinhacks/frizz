@@ -1,3 +1,4 @@
+import { GitPushChip } from "./GitPush.tsx"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { PhoneNewThreadSheet } from "./PhoneNewThreadSheet.tsx"
@@ -1046,6 +1047,8 @@ export function MobileBoard() {
               </div>
             )}
           </div>
+          {/* The status row's push chip (GitPush.tsx): a phone has no status row, so it rides the header. */}
+          <GitPushChip size="phone" />
           <PhoneSettingsButton />
         </div>
       </div>
