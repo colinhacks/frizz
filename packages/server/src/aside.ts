@@ -110,6 +110,8 @@ async function drive(run: Run, options: StartAsideOptions): Promise<void> {
     if (run.view.status === "running") run.view = { ...run.view, status: "failed", error: "The aside took longer than 5 minutes and was stopped." }
     q.close()
   }, RUN_TIMEOUT_MS)
+  // The stream can carry one assistant message more than once as it grows, so a call is counted by its id.
+  const seenCalls = new Set<string>()
   try {
     for await (const message of q) {
       if (run.view.status !== "running") break
@@ -117,7 +119,12 @@ async function drive(run: Run, options: StartAsideOptions): Promise<void> {
         const content = (message.message as { content?: unknown }).content
         if (!Array.isArray(content)) continue
         const text = content.filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n\n").trim()
-        const steps = content.filter((b) => b?.type === "tool_use").map((b) => stepLine(String(b.name), b.input as Record<string, unknown> | undefined))
+        const steps = content
+          .filter((b) => b?.type === "tool_use" && !seenCalls.has(String(b.id)))
+          .map((b) => {
+            seenCalls.add(String(b.id))
+            return stepLine(String(b.name), b.input as Record<string, unknown> | undefined)
+          })
         run.view = {
           ...run.view,
           ...(text ? { answer: text } : {}),
