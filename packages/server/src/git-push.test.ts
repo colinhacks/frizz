@@ -255,3 +255,18 @@ test("a branch with several upstreams is refused, as git refuses it", async () =
     done()
   }
 })
+
+test("several upstreams do not matter where git ignores the upstream: push.default=current pushes", async () => {
+  const { remote, repo, done } = setup()
+  try {
+    git(repo, "config", "push.default", "current")
+    git(repo, "config", "--add", "branch.main.merge", "refs/heads/release")
+    const head = commit(repo, "b.txt", "second")
+    const state = await readPushState(repo)
+    assert.equal(state.destination, "origin/main")
+    await pushCheckout(repo, { head, destination: "origin/main" })
+    assert.equal(git(remote, "rev-parse", "refs/heads/main"), head)
+  } finally {
+    done()
+  }
+})

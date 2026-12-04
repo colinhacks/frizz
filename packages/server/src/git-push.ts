@@ -176,8 +176,13 @@ async function pushTarget(root: string, branch: string): Promise<PushTarget> {
   ])
   if (pushSpecs.length) return { reason: `\`${remote}\` has push refspecs of its own, so Frizz can't say what a push would send` }
   if (pushUrls.length !== 1 || pushUrls[0] !== url) return { reason: `\`${remote}\` pushes somewhere other than it fetches from, so Frizz can't tell what's already there` }
-  // Git refuses to push a branch with several upstreams to "its upstream"; so does Frizz, under every mode.
-  if (upstreamRefs.length > 1) return { reason: `\`${branch}\` has ${upstreamRefs.length} upstream branches, so a plain \`git push\` refuses it` }
+  // Git refuses a branch with several upstreams only where it reads the upstream to choose or check the
+  // destination: `upstream`, and `simple` to the upstream's own remote. `current` and `matching` ignore it.
+  const effectiveMode = mode || "simple"
+  const readsUpstream = effectiveMode === "upstream" || effectiveMode === "tracking" || (effectiveMode === "simple" && remote === upstreamRemote)
+  if (readsUpstream && upstreamRefs.length > 1) {
+    return { reason: `\`${branch}\` has ${upstreamRefs.length} upstream branches, so a plain \`git push\` refuses it` }
+  }
   const upstreamRef = upstreamRefs[0] ?? ""
   const own = `refs/heads/${branch}`
   const tracked = (await gitOut(["rev-parse", "--verify", "--quiet", `${trackingRef}^{commit}`], root)) !== undefined
