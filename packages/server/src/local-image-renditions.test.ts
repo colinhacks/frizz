@@ -84,6 +84,34 @@ test("a page that already holds a copy is answered by its tag, without the copy 
   assert.deepEqual(readdirSync(root), ["shot.png"], "no copy made to answer a 304")
 })
 
+test("an original served because the copy could not be written carries no tag, so the copy is fetched once the cache recovers", async (t) => {
+  const { root, cacheDir } = scratch(t)
+  const file = join(root, "shot.png")
+  writeFileSync(file, screenshot(1200, 600))
+  // A cache that cannot be written: a file where its directory should be.
+  writeFileSync(cacheDir, "")
+  const fallback = served(await resolveLocalImageRequest(file, null, "480", { cacheDir }))
+  assert.equal(fallback.file, file, "the original is served")
+  assert.equal(fallback.etag, undefined, "untagged: no copy's tag for a browser to hold it under")
+
+  // Recovered: the copy, under its tag.
+  rmSync(cacheDir)
+  const copy = served(await resolveLocalImageRequest(file, null, "480", { cacheDir }))
+  assert.notEqual(copy.file, file)
+  assert.match(copy.etag ?? "", /-w480\./)
+})
+
+test("an original that is the answer at a width keeps the tag even when its verdict cannot be kept", async (t) => {
+  const { root, cacheDir } = scratch(t)
+  const file = join(root, "narrow.png")
+  // Narrower than the width asked: the original IS the answer there, whether or not the cache can say so.
+  writeFileSync(file, screenshot(400, 300))
+  writeFileSync(cacheDir, "")
+  const verdict = served(await resolveLocalImageRequest(file, null, "480", { cacheDir }))
+  assert.equal(verdict.file, file)
+  assert.match(verdict.etag ?? "", /-w480\./)
+})
+
 test("concurrent asks for one copy make it once", async (t) => {
   const { root, cacheDir } = scratch(t)
   const file = join(root, "shot.png")

@@ -76,6 +76,10 @@ export async function resolveLocalImageRequest(
   // revalidating its tiles would otherwise remake every one that was.
   if (options.fresh?.(etag)) return { ...original, etag }
   const served = await pictureRendition(original, snapped, options.cacheDir ?? pictureRenditionDir())
+  // The original standing in for a copy that could not be made this time (a full or read-only cache, a file
+  // rewritten mid-read) is not what this tag names: tagged, a browser would hold it and be answered 304 by
+  // `fresh` for as long as the file stands, long after the cache recovered. Untagged, it asks again.
+  if (served === FAILED) return original
   return { ...served, etag }
 }
 
@@ -90,11 +94,20 @@ function pathKey(file: string): string {
   return createHash("sha256").update(file).digest("hex").slice(0, 16)
 }
 
-const making = new Map<string, Promise<string | undefined>>()
+/** A copy that could not be made this time, rather than an original that is the answer at this width. */
+const FAILED = Symbol("copy failed")
+
+/** What making a copy came to: the copy's file, the original as the verdict (`.orig`), or FAILED. */
+type Made = string | "original" | typeof FAILED
+
+const making = new Map<string, Promise<Made>>()
 let queue: Promise<unknown> = Promise.resolve()
 
-/** The copy of `original` at `width`, or `original` itself when no copy is the better answer. */
-async function pictureRendition(original: LocalImageFile, width: number, dir: string): Promise<LocalImageFile> {
+/**
+ * The copy of `original` at `width`; `original` itself when no copy is the better answer; FAILED when a copy
+ * could not be made this time, which the caller answers with the original, untagged.
+ */
+async function pictureRendition(original: LocalImageFile, width: number, dir: string): Promise<LocalImageFile | typeof FAILED> {
   const key = pathKey(original.file)
   // The file's identity is its path, size and mtime: a picture a worker retakes at the same path is a new
   // copy, and the stale one is dropped when that copy is written.
@@ -108,12 +121,14 @@ async function pictureRendition(original: LocalImageFile, width: number, dir: st
   if (!made) {
     const job = queue.then(() => makeRendition(original, width, dir, key, version, stem))
     queue = job.catch(() => undefined)
-    made = job.catch(() => undefined).finally(() => making.delete(stem))
+    made = job.catch((): Made => FAILED).finally(() => making.delete(stem))
     making.set(stem, made)
   }
   const file = await made
-  const size = file ? fileSize(file) : undefined
-  return file && size !== undefined ? asPng(original, file, size) : original
+  if (file === "original") return original
+  // Pruned between its write and this read: there is no copy to serve this time.
+  const size = file === FAILED ? undefined : fileSize(file)
+  return file !== FAILED && size !== undefined ? asPng(original, file, size) : FAILED
 }
 
 function asPng(original: LocalImageFile, file: string, size: number): LocalImageFile {
@@ -129,12 +144,12 @@ function fileSize(file: string): number | undefined {
   }
 }
 
-async function makeRendition(original: LocalImageFile, width: number, dir: string, key: string, version: string, stem: string): Promise<string | undefined> {
-  if (original.size > MAX_PICTURE_SOURCE_BYTES) return undefined
+async function makeRendition(original: LocalImageFile, width: number, dir: string, key: string, version: string, stem: string): Promise<Made> {
+  if (original.size > MAX_PICTURE_SOURCE_BYTES) return "original"
   const bytes = await readFile(original.file)
   // Rewritten between the stat and the read: answer with the original, and keep nothing under a name that
   // no longer describes the file.
-  if (bytes.length !== original.size) return undefined
+  if (bytes.length !== original.size) return FAILED
   const png = await shrink(bytes, width)
   try {
     mkdirSync(dir, { recursive: true })
@@ -146,10 +161,11 @@ async function makeRendition(original: LocalImageFile, width: number, dir: strin
     writeFileSync(partial, png ?? "")
     renameSync(partial, target)
     prune(dir)
-    return png ? target : undefined
+    return png ? target : "original"
   } catch {
-    // A read-only or full cache: the original is served, and the copy is tried again next time.
-    return undefined
+    // A read-only or full cache: the original is served, and the copy is tried again next time. A verdict
+    // for the original is still the answer at this width, kept or not.
+    return png ? FAILED : "original"
   }
 }
 
