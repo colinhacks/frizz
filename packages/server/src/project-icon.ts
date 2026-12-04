@@ -83,8 +83,12 @@ const ASSET_DIRECTORIES = [
   "public/images", "public/img", "public/icons", "public/assets", "public/static",
   "static/img", "static/images", "static/icons",
   "assets/images", "assets/img", "assets/icons",
+  // `public/assets/` is what Astro and Vite sites put their assets under, and Hey API's favicon is
+  // `web/public/assets/icons/favicon.svg`: the site's `<link rel="icon">` and its build both point there,
+  // and the scan offered only the 48px `favicon.ico` until 2026-12-04.
+  "public/assets/images", "public/assets/img", "public/assets/icons",
   "resources/icons", "src/app", "src/assets",
-  ...["", "public/", "static/", "assets/"].flatMap((parent) => BRAND_KIT_DIRECTORIES.map((kit) => parent + kit)),
+  ...["", "public/", "static/", "assets/", "public/assets/"].flatMap((parent) => BRAND_KIT_DIRECTORIES.map((kit) => parent + kit)),
 ]
 
 /** Places that are not "a host with assets" and so cannot come out of the cross product. */
@@ -226,6 +230,9 @@ const NAME_SCORES: [RegExp, number, string][] = [
   [/^logo-|^icon-|-logo$|-icon$/u, 6, "a logo file"],
   [/^favicon$/u, 6, "the favicon"],
 ]
+
+/** What a SCALABLE favicon's name is worth: the project logo's, since nothing about it is 16px. */
+const SCALABLE_FAVICON = 18
 
 /**
  * How far a colourless SVG falls.
@@ -701,8 +708,12 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     const home = iconHomes.has(directory)
     const segments = directory === root ? [] : relative(root, directory).split(sep)
     const generated = segments.some((segment) => GENERATED_DIRECTORIES.has(segment))
-    // A declared native icon is an app icon whatever it is called, so its name scores as one.
-    const nameValue = native ? NAME_SCORES[0]![1] : named?.score ?? 0
+    // A declared native icon is an app icon whatever it is called, so its name scores as one. An SVG
+    // favicon scores as the logo it is: `favicon` is low for the 16px raster browsers ask for, and a
+    // scalable one is the mark itself. Frizz's own `favicon.svg` lost to `icon-512.png`, a raster of it.
+    const nameValue = native
+      ? NAME_SCORES[0]![1]
+      : named && normalized === "favicon" && dimensions.scalable ? SCALABLE_FAVICON : named?.score ?? 0
     const score =
       sizeScore(dimensions)
       + (FORMAT_SCORES[extension] ?? 0)
@@ -758,9 +769,10 @@ export function detectProjectIcon(root: string): ProjectIconCandidate | undefine
 /** How many of the scan's candidates the icon picker offers. */
 export const ICON_CHOICE_LIMIT = 8
 
-/** One of the picker's choices, with the hash of its bytes: the tile's URL carries it as `v`. */
+/** One of the picker's choices, with the hash of its bytes (the tile's URL carries it as `v`) and their count. */
 export interface ProjectIconChoice extends ProjectIconCandidate {
   hash: string
+  bytes: number
 }
 
 /**
@@ -791,17 +803,18 @@ export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): Pro
   const seen = new Set<string>()
   const choices: ProjectIconChoice[] = []
   for (const candidate of projectIconCandidates(root)) {
-    let hash: string
+    let body: Buffer
     try {
-      hash = iconContentHash(readFileSync(candidate.path))
+      body = readFileSync(candidate.path)
     } catch {
       continue
     }
+    const hash = iconContentHash(body)
     const sized = join(dirname(candidate.path), basename(candidate.path, extname(candidate.path)).toLowerCase().replace(SIZE_SUFFIX, ""))
     if (seen.has(hash) || seen.has(sized)) continue
     seen.add(hash)
     seen.add(sized)
-    choices.push({ ...candidate, hash })
+    choices.push({ ...candidate, hash, bytes: body.length })
     if (choices.length >= limit) break
   }
   offered.set(root, { at: Date.now(), choices })

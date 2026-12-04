@@ -203,6 +203,29 @@ test("the reason names the size, the evidence and the place", (t) => {
   assert.match(projectIconCandidates(root)[1]!.reason, /^48×48, the favicon, in public$/u)
 })
 
+test("an SVG favicon is the mark itself and beats a raster cut of it (Frizz)", (t) => {
+  // Measured wrong: Frizz's `packages/web/public/` holds `favicon.svg` beside `icon-512.png`, a raster
+  // of the same mark, and the PNG won 75 to 62 because `favicon` scores as the 16px raster browsers ask
+  // for. Scalable, it is the logo, and it outranks the PNG on format as any SVG of equal standing does.
+  const root = project(t, "frizz", {
+    "packages/web/public/favicon.svg": svg(512),
+    "packages/web/public/favicon-32.png": png(32, 32),
+    "packages/web/public/icon-512.png": png(512, 512),
+    "packages/web/public/apple-touch-icon.png": png(180, 180),
+  })
+  assert.equal(picked(root), join("packages", "web", "public", "favicon.svg"))
+})
+
+test("a favicon under public/assets/icons is found (Hey API)", (t) => {
+  // Measured wrong: Hey API's site declares `web/public/assets/icons/favicon.svg` as its icon, and the
+  // scan never entered `public/assets/icons`, so the picker offered the 48px `favicon.ico` alone.
+  const root = project(t, "hey-api", {
+    "web/public/favicon.ico": png(48, 48),
+    "web/public/assets/icons/favicon.svg": svg(1024),
+  })
+  assert.equal(picked(root), join("web", "public", "assets", "icons", "favicon.svg"))
+})
+
 test("a malformed manifest and an unreadable image are skipped, not thrown", (t) => {
   const root = project(t, "app", {
     "public/manifest.json": "{ this is not json",

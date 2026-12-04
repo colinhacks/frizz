@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -63,6 +63,7 @@ test("the list offers each picture once, the scan's pick first and ticked", asyn
   assert.deepEqual(choices.map((choice) => choice.path), ["logo.png", join("site", "public", "icon-512.png")])
   assert.equal(current, "logo.png")
   assert.match(choices[0]!.reason, /^512×512, the project logo, in the project root$/u)
+  assert.equal(choices[0]!.bytes, statSync(join(dir, "logo.png")).size)
 })
 
 test("wearing a runner-up keeps it by its path, and wearing the first hands the icon back to the scan", async (t) => {
