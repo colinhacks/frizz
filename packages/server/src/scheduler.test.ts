@@ -4302,6 +4302,8 @@ test("restart resume: a snooze holds a lost resume, the same wake, rather than c
     const label = snoozeOutlastsRetry ? "the retry fell due inside the snooze" : "the snooze ended before the retry was due"
     assert.ok(h.resumes.length > 1, `${label}, and the retry goes once it ends`)
     assert.equal(h.resumes[1].deliveryId, h.resumes[0].deliveryId, `${label}: the same wake, not a replacement`)
+    const row = createWakeDeliveryStore(h.storage.scope, { quietWindowMs: 0 }).get(h.resumes[0].deliveryId!)!
+    assert.equal(row.attempts, h.resumes.length, `${label}: only a send spends an attempt, never the wait`)
     h.storage.close()
   }
 })
