@@ -1,4 +1,4 @@
-import { CLAIM_PROTOCOL_VERSION, normalizeClaimName, signClaim } from "@frizz/shared/claim";
+import { CLAIM_PROTOCOL_VERSION, type ClaimIdentity, normalizeClaimName, signClaim } from "@frizz/shared/claim";
 
 /**
  * The CLI half of claiming `<name>.frizz.sh`.
@@ -81,7 +81,7 @@ export class ClaimError extends Error {
 export interface ClaimOptions {
   name: string;
   port: number;
-  identity: CryptoKeyPair;
+  identity: ClaimIdentity;
   /**
    * A GitHub access token, on a FIRST claim of a custom name only — the user token of Frizz's own
    * GitHub sign-in (github-claim-identity.ts), never the `gh` CLI's, which the registrar refuses.

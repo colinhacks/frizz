@@ -28,8 +28,9 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket as WsClient, WebSocketServer } from "ws";
 import { exportClaimPublicKey, generateClaimIdentity } from "@frizz/shared";
-import { connectRelay } from "../src/relay-connection.ts";
+import { connectRelay, signRelayHandshake } from "../src/relay-connection.ts";
 import { launchHeadless } from "./lib/headless-browser.mjs";
+import { relayDevConfig } from "./lib/relay-dev-config.mjs";
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const DEV_PORT = Number(process.env.RELAY_PORT ?? 47461);
@@ -78,7 +79,9 @@ try {
   const seed = spawn(
     "nubx",
     ["-y", "wrangler", "kv", "key", "put", "claim:ada",
-     JSON.stringify({ pubkey, tunnelId: "", port: BOARD_PORT, claimedAt: Date.now(), renewedAt: Date.now() }),
+     // Bound to the identity's ML-DSA key, as every name is once its board has updated: the relay then takes
+     // only a hybrid handshake, checked by workerd's own ML-DSA (the compatibility flag in wrangler.toml).
+     JSON.stringify({ pubkey, pq: identity.pq.publicKey, tunnelId: "", port: BOARD_PORT, claimedAt: Date.now(), renewedAt: Date.now() }),
      "--binding", "CLAIMS", "--local", "--persist-to", state],
     { cwd: join(repo, "packages/relay"), stdio: ["ignore", "ignore", "pipe"] },
   );
@@ -92,30 +95,7 @@ try {
   // and the relay refuses it, correctly, for not being a board name. That reads as a broken relay and
   // is entirely an artefact of the config.
   const devConfig = join(state, "wrangler.dev.toml");
-  writeFileSync(
-    devConfig,
-    [
-      'name = "frizz-relay-dev"',
-      `main = "${join(repo, "packages/relay/src/worker.ts")}"`,
-      'compatibility_date = "2026-08-24"',
-      "",
-      "[vars]",
-      'FRIZZ_ZONE = "localhost"',
-      "",
-      "[[durable_objects.bindings]]",
-      'name = "BOARD"',
-      'class_name = "Board"',
-      "",
-      "[[migrations]]",
-      'tag = "v1"',
-      'new_sqlite_classes = ["Board"]',
-      "",
-      "[[kv_namespaces]]",
-      'binding = "CLAIMS"',
-      'id = "aa4a9c11473d4511a556e3e3a6857058"',
-      "",
-    ].join("\n"),
-  );
+  writeFileSync(devConfig, relayDevConfig());
 
   dev = spawn(
     "nubx",
@@ -320,6 +300,25 @@ try {
   check("a visitor reaches the board THROUGH the relay", true, `HTTP ${served.status}`);
   check("the body is the board's own", (await served.text()) === "BOARD-REACHED");
   check("the board's headers survive the hop", served.headers.get("x-board") === "yes");
+
+  // POST-QUANTUM, on workerd's own ML-DSA. The board above got in with both signatures; the same key's
+  // Ed25519 signature alone, which is what someone who forged it would hold, must not. Each is refused by
+  // the Worker before it reaches the Durable Object, so none of them disturbs the board's connection.
+  const connectStatus = (handshake) => new Promise((resolve) => {
+    const encoded = Buffer.from(JSON.stringify(handshake)).toString("base64url");
+    const ws = new WsClient(`ws://ada.localhost:${DEV_PORT}/_relay/connect?h=${encoded}`);
+    ws.on("unexpected-response", (_req, res) => { resolve(res.statusCode); ws.terminate(); });
+    ws.on("open", () => { resolve(101); ws.close(); });
+    ws.on("error", () => resolve(-1));
+  });
+  const full = await signRelayHandshake("ada", identity, Date.now());
+  const { hybridSig: _h, pqSig: _p, ...edOnly } = full;
+  check("an Ed25519-only handshake is refused for a name bound to an ML-DSA key", (await connectStatus(edOnly)) === 401);
+  const altered = `${full.pqSig.slice(0, 40)}${full.pqSig[40] === "A" ? "B" : "A"}${full.pqSig.slice(41)}`;
+  check("a handshake whose ML-DSA signature was altered is refused", (await connectStatus({ ...full, pqSig: altered })) === 401);
+  const impostor = { ...(await generateClaimIdentity()), privateKey: identity.privateKey, publicKey: identity.publicKey };
+  check("the same Ed25519 key with another ML-DSA key is refused", (await connectStatus(await signRelayHandshake("ada", impostor, Date.now()))) === 401);
+  check("the board's own connection survived all three", connection.connected && (await fetch(at("ada"))).status === 200);
   // The page left open above checks in the background, and reloads into the board once it answers.
   const opened = await page.waitForFunction(() => document.body.innerText.includes("BOARD-REACHED"), { timeout: 60_000 })
     .then(() => true, () => false);

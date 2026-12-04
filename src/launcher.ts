@@ -34,7 +34,7 @@ import {
 } from "@frizz/server/local-origin";
 import { BOOT_HARD_TIMEOUT_MS, BOOT_STALL_TIMEOUT_MS, bootIsDownloading, readBootProgress } from "@frizz/server/boot-progress";
 import { frizzPaths, launchHostDir, projectStateDir } from "@frizz/server/frizz-paths";
-import { claimIdentityPath } from "./identity.ts";
+import { claimIdentityPath, postQuantumSeedPath } from "./identity.ts";
 import {
   discoverProjectRoot,
   ensureProjectIdFile,
@@ -412,6 +412,8 @@ function shareCredentials(realHome: string, home: string, realEnv: NodeJS.Proces
   mkdirSync(dirname(realKey), { recursive: true });
   mkdirSync(dirname(sandboxKey), { recursive: true });
   link(realKey, sandboxKey);
+  // Its ML-DSA half the same way: a sandbox that minted its own would sign with a key the name refuses.
+  link(postQuantumSeedPath(realHome, realEnv), postQuantumSeedPath(home, sandboxEnv));
   // Frizz's own GitHub credential (github-credential.ts), for the GitHub cards and watchers — never the
   // operator's `gh` sign-in, which the server no longer reads. The DIRECTORY is linked, not the file:
   // an App token is renewed by writing a sibling and renaming it over the file, and a rename over a
