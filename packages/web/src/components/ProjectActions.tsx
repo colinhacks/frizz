@@ -1,5 +1,5 @@
-// WHAT CAN BE DONE TO A PROJECT — choose its icon, rename it, remove it — in ONE place, for every surface
-// that offers it.
+// WHAT CAN BE DONE TO A PROJECT — choose its icon, rename it, see its schedules, remove it — in ONE place,
+// for every surface that offers it.
 //
 // These lived inside the home grid's tile menu (ProjectGrid.tsx) until 2026-11-30, which made the grid the
 // only place on any device to rename or remove a project or change its icon: a phone, whose Projects list
@@ -29,6 +29,8 @@ import { PROJECT_PREFIX, projectSlug } from "../lib/base-path.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { IconChoiceList, NameChoiceList, folderName, useIconChoices } from "./ProjectChoices.tsx"
+import { SCHEDULES_ICON, SchedulesDialog, useSchedules } from "./SchedulesDialog.tsx"
+import { schedulesStatus } from "../lib/schedules.ts"
 import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
 import { useProjectIconChange } from "./ProjectRail.tsx"
@@ -42,11 +44,16 @@ import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
  * where the dropdown's and the phone's did.
  */
 export interface ProjectAction {
-  key: "icon" | "rename" | "remove"
+  key: "icon" | "rename" | "schedules" | "remove"
   /** As a desktop menu reads it. The phone's sheet drops the trailing "…" (MobileProjectActionsSheet). */
   label: string
   icon: LucideIcon
   danger?: true
+  /**
+   * What the action stands at, drawn at the row's end so it is read without opening it: `2 on`, `None`.
+   * Absent for an action with nothing to report, and while it loads or cannot be read.
+   */
+  status?: string
   run: () => void
 }
 
@@ -93,6 +100,10 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   const [renaming, setRenaming] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [choosingIcon, setChoosingIcon] = useState(false)
+  const [scheduling, setScheduling] = useState(false)
+  // How many schedules are on, read for the row (schedulesStatus). Not asked of a session that may not
+  // change projects, which is offered no row.
+  const schedules = useSchedules(project.slug, mayChange)
   const icon = useProjectIconChange(project)
   const location = useLocation()
   const navigate = useNavigate()
@@ -120,6 +131,10 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     // "Choose an icon…" and "Use the detected icon", and the second never said what it had detected.
     { key: "icon", label: "Change icon…", icon: ImagePlus, run: () => setChoosingIcon(true) },
     { key: "rename", label: "Rename…", icon: Pencil, run: () => setRenaming(true) },
+    // Prompts that open a new thread on a clock (SchedulesDialog.tsx). A project's, so here and not in
+    // Settings. Only for a session that may change projects: the server refuses every schedule write to a
+    // read-and-answer one, and a list it could not act on is not worth a row.
+    { key: "schedules", label: "Schedules…", icon: SCHEDULES_ICON, status: schedulesStatus(schedules.data?.schedules), run: () => setScheduling(true) },
     // REMOVE, NOT DELETE: what it does by default is take the project off Frizz's list, and its folder and
     // its threads stay where they are, so adding the folder again brings it all back. "Delete" beside a
     // path read as "delete that directory". Deleting is the dialog's opt-in, for the threads alone. A minus,
@@ -138,6 +153,7 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
         {icon.fileInput}
         {choosingIcon ? <IconDialog project={project} icon={icon} onClose={() => setChoosingIcon(false)} /> : null}
         {renaming ? <RenameProjectDialog project={project} home={home} onRenamed={onRenamed} onClose={() => setRenaming(false)} /> : null}
+        {scheduling ? <SchedulesDialog project={project} onClose={() => setScheduling(false)} /> : null}
         {removing ? <RemoveProjectDialog project={project} home={home} onRemoved={afterRemove} onClose={() => setRemoving(false)} /> : null}
       </>
     ),
@@ -167,11 +183,25 @@ export function ProjectMenuItems({ actions }: { actions: ProjectActions }) {
           {/* The project's own actions are set apart from its icon's. */}
           {item.key === "rename" && index > 0 ? <MenuSeparator /> : null}
           <MenuItem icon={<item.icon size={13} />} danger={item.danger} onSelect={item.run}>
-            {item.label}
+            {item.status === undefined ? item.label : (
+              <>
+                <span className="min-w-0 flex-1">{item.label}</span>
+                <ActionStatus item={item} />
+              </>
+            )}
           </MenuItem>
         </Fragment>
       ))}
     </>
+  )
+}
+
+/** An action's status at its menu row's end (ProjectAction.status), on the desktop's two menus alike. */
+export function ActionStatus({ item }: { item: ProjectAction }) {
+  return (
+    <span data-project-action-status={item.key} className="ml-4 shrink-0 tabular-nums text-muted-60">
+      {item.status}
+    </span>
   )
 }
 

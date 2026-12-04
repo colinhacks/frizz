@@ -253,7 +253,13 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
                   onClick={item.key === "rename" ? startRename : item.key === "remove" ? startRemove : () => dismiss(item.run)}
                 >
                   <item.icon size={19} className={item.danger ? "shrink-0" : "shrink-0 text-muted"} aria-hidden />
-                  {sheetLabel(item.label)}
+                  {item.status === undefined ? sheetLabel(item.label) : (
+                    // What it stands at, at the row's end as a phone's own settings rows carry a value.
+                    <>
+                      <span className="min-w-0 flex-1 text-left">{sheetLabel(item.label)}</span>
+                      <span data-mobile-project-status={item.key} className="shrink-0 tabular-nums text-muted">{item.status}</span>
+                    </>
+                  )}
                 </button>
               ),
             )}

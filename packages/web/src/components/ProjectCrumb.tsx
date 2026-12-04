@@ -10,7 +10,7 @@ import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
 import { AllProjectsFolder } from "./MobileProjectRows.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
-import { useCurrentProject, useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
+import { ActionStatus, useCurrentProject, useProjectActions, type ProjectActions } from "./ProjectActions.tsx"
 
 // THE BREADCRUMB'S LAST CRUMB — `<home> / <this>` at the head of the status row above the prompt box: the
 // page you are on, as a dropdown that switches to any other project (maintainer 2026-10-26: "instead make
@@ -176,7 +176,7 @@ function CrumbMenu({
             <>
               <RadixDropdown.Separator className="-mx-1.5 my-1.5 h-px bg-border" />
               {actions.items.map((item) => (
-                <ActionRow key={item.key} icon={<item.icon size={14} />} onSelect={item.run} data={item.key} danger={item.danger}>
+                <ActionRow key={item.key} icon={<item.icon size={14} />} onSelect={item.run} data={item.key} danger={item.danger} status={item.status === undefined ? undefined : <ActionStatus item={item} />}>
                   {item.label}
                 </ActionRow>
               ))}
@@ -189,7 +189,7 @@ function CrumbMenu({
 }
 
 /** An action on the project in view, in the GitHub row's shape: its glyph in the squares' 16px column. */
-function ActionRow({ icon, onSelect, data, danger, children }: { icon: ReactNode; onSelect: () => void; data: string; danger?: boolean; children: ReactNode }) {
+function ActionRow({ icon, onSelect, data, danger, status, children }: { icon: ReactNode; onSelect: () => void; data: string; danger?: boolean; status?: ReactNode; children: ReactNode }) {
   return (
     <RadixDropdown.Item onSelect={onSelect} data-project-crumb-action={data} className={`${ROW} ${danger ? "text-danger data-[highlighted]:text-danger-soft" : "text-muted data-[highlighted]:text-fg"}`}>
       {/* Lifted 0.2px onto the label's cap band. Beside 12.5px sans, these 14px glyphs read +0.42px low
@@ -197,6 +197,7 @@ function ActionRow({ icon, onSelect, data, danger, children }: { icon: ReactNode
           within 0.25px. CircleMinus, which took Trash2's place on 2026-12-01, reads the same as Pencil. */}
       <span className="flex w-4 shrink-0 -translate-y-[0.2px] justify-center">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{children}</span>
+      {status}
     </RadixDropdown.Item>
   )
 }
