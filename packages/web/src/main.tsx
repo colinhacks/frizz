@@ -31,7 +31,7 @@ import { warmTranscript } from "./hooks.ts"
 import { adoptBootMark } from "./components/FrizzLoader.tsx"
 import { store } from "./store.ts"
 import { stepOffStaleLayerEntries } from "./lib/backDismiss.ts"
-import { innerPath } from "./lib/base-path.ts"
+import { innerPath, isConsolePath, projectSlug } from "./lib/base-path.ts"
 import { projectScopedQueryKeyHash } from "./lib/queryKeyScope.ts"
 import { boundTranscriptCache } from "./lib/transcriptCacheBound.ts"
 import { parseStandaloneThreadPath, threadPageIsStandalone } from "./lib/standaloneThreadRoute.ts"
@@ -125,8 +125,11 @@ if (!settingsFixture) {
 // transcript is the slowest of a thread's parts and was the last one asked for, so a cold open waited for the
 // board, then for the transcript, one read after the other; its placeholders now stand only as long as the
 // slower of the two (ThreadSkeleton.tsx). The view's own query finds the read in the cache, or on its way.
-// A slug the board turns out not to have costs one read that nothing observes.
-if (!settingsFixture) {
+// A slug the board turns out not to have costs one read that nothing observes. Not on the launching
+// project's unprefixed address (`/?thread=x`, `/thread/x`): the router gives it its `/project/<slug>`
+// prefix once the board names it (lib/router.ts), and the view reads under that project's key, so a read
+// warmed under the unprefixed one was a second request (Pullfrog on colinhacks/frizz#235).
+if (!settingsFixture && (projectSlug() !== undefined || isConsolePath())) {
   const firstThread = standaloneThreadSlug ?? store.routeThreadSlug ?? store.paneSlug ?? threadParam(location.search)
   if (firstThread !== null) void warmTranscript(queryClient, firstThread)
 }

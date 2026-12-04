@@ -39,5 +39,5 @@ test("a thread's boot placeholders are ThreadSkeleton's turns, over the whole sc
   assert.ok(html.includes(`const turns = ${JSON.stringify(SKELETON_TURNS)}`), "index.html's turns are SKELETON_TURNS")
   assert.ok(html.includes(`mark.style.cssText = "position: fixed; inset: 0;`), "a thread's boot placeholders cover the screen")
   // MobileBoard's landing placeholder stands over the whole screen too, where the boot's did.
-  assert.match(mobileBoard, /className=\{`fixed inset-0 \$\{Z_CHROME\} flex flex-col bg-panel pt-\[env\(safe-area-inset-top\)\]`\}>\n\s*<ThreadSkeleton phone \/>/)
+  assert.match(mobileBoard, /className=\{`fixed inset-0 \$\{Z_CHROME\} flex flex-col bg-panel pt-\[env\(safe-area-inset-top\)\]`\}>\n\s*<ThreadSkeleton phone\b/)
 })

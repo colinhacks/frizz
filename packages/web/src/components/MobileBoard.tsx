@@ -1073,6 +1073,10 @@ export function MobileBoard() {
   // A page opened on a thread's address waits for the board under that thread's sheet, which covers the
   // screen once the board lands. Read once, so the loader keeps its place through its fade-out.
   const [landingOnThread] = useState(() => store.routeThreadSlug !== null)
+  // The thread the address names, parked until the board can place it (store.ts resolveRoutedThread): through
+  // the board's first read, an older thread's own lookup, or a Console project's first snapshot. Its sheet
+  // opens, or the page goes where the slug lives, in the commit that clears it.
+  const parkedThread = snap.routeThreadSlug
   const arriving = useBoardArrival(!!board)
 
   return (
@@ -1198,7 +1202,7 @@ export function MobileBoard() {
           48px as an empty list's line (EmptyBand), so the two sit at one height. Not on a thread's address,
           which draws the thread's placeholders over the whole board instead (below). */}
       <FrizzLoaderExit
-        show={boardLoading && !landingOnThread}
+        show={boardLoading && parkedThread === null}
         className="pointer-events-none fixed inset-x-0 flex items-center justify-center pb-24"
         style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
@@ -1241,10 +1245,13 @@ export function MobileBoard() {
       {/* A THREAD'S ADDRESS WAITS FOR ITS BOARD UNDER THE THREAD'S OWN PLACEHOLDERS (ThreadSkeleton.tsx), over the
           whole screen where the thread's sheet will stand once the board lands, rather than over a board this
           page is not going to show. Last in the page and on the chrome's layer, so it covers the header and the
-          bar drawn before it; it fades out under the sheet that covers it. */}
+          bar drawn before it; it fades out under the sheet that covers it. It stands while the thread is
+          parked, not while the board loads: a Queue the counts already call empty is drawn before the board,
+          and the thread is not placed until the board is. Its ← leaves the link for the board, since it covers
+          the board's own way out. */}
       {landingOnThread && (
-        <FrizzLoaderExit show={boardLoading} className={`fixed inset-0 ${Z_CHROME} flex flex-col bg-panel pt-[env(safe-area-inset-top)]`}>
-          <ThreadSkeleton phone />
+        <FrizzLoaderExit show={parkedThread !== null} className={`fixed inset-0 ${Z_CHROME} flex flex-col bg-panel pt-[env(safe-area-inset-top)]`}>
+          <ThreadSkeleton phone onClose={() => spaNavigate(queueDestination("/"), { replace: true })} />
         </FrizzLoaderExit>
       )}
       <SheetPresence>{attachSheet ? <PhoneNewThreadSheet onClose={() => setAttachSheet(false)} /> : null}</SheetPresence>
