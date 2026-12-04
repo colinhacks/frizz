@@ -605,8 +605,9 @@ export function Composer({
   }
 
   const hasContent = value.trim().length > 0
-  // Something to send: words in the box, or — on a thread composer — an answer staged on a card.
-  const armed = hasContent || (send?.staged ?? 0) > 0
+  // Something to send: words in the box, or — on a thread composer — an answer staged on a card, or on the
+  // phone bar a passage comment waiting under it. The button and the keys read the same one.
+  const armed = hasContent || (send?.staged ?? 0) > 0 || (phone?.layout === "bar" && Boolean(phone.armed))
   // Where each rail mark sits, and the padding every text row keeps clear of the absolutely-placed rail.
   const rail = composerRail({ lead: Boolean(railLead), mic: micShown, sendWidth: send && !phone ? (send.steerable === false ? SEND_SOLO_WIDTH : sendSplitWidth(send.mode)) : undefined })
   // On the footer row's inset, or centred on the one line of a box with no footer row.
@@ -838,8 +839,7 @@ export function Composer({
   useEffect(() => { if (!isPhone) setTray("closed") }, [isPhone])
 
   if (phone) {
-    const sendable = hasContent || (phone.layout === "bar" && Boolean(phone.armed))
-    const canSend = sendable && !busy && !uploading
+    const canSend = armed && !busy && !uploading
     // The textarea's type is 16px on a phone, not the mockup's 15.5: iOS Safari zooms the whole page
     // into any focused field set below 16px, and the desktop's 13px would do exactly that.
     const page = phone.layout === "page"
@@ -1058,7 +1058,7 @@ export function Composer({
       // Only one Send is drawn at a time (the open box's or the resting row's), so one menu state serves both.
       return hold ? <SendHoldMenu open={holdOpen} onOpenChange={setHoldOpen} actions={hold}>{button}</SendHoldMenu> : button
     }
-    const primary = (compact: boolean) => (sendable ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))
+    const primary = (compact: boolean) => (armed ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))
 
     return (
       <div ref={phoneRootRef} data-phone-composer="bar" data-phone-composer-open={expanded ? "" : undefined} className="relative bg-bg">

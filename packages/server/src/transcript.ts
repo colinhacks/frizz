@@ -1795,7 +1795,8 @@ const LAST_TURN_CHUNK_BYTES = 1024 * 1024
  * must not answer from half of it, and a fork must never cut a turn in half.
  *
  * Read backward a chunk at a time, however far back the turn is: a running turn's own tool output can run to
- * megabytes, and a tail of fixed size found no finished turn behind 8MB of it (colinhacks/frizz#216). What is held is one chunk and the line it cut, never the file.
+ * megabytes, and a tail of fixed size found no finished turn behind 8MB of it (colinhacks/frizz#216). Each
+ * byte is read and searched once, and what is held is the record being read, never the file.
  */
 export function claudeLastTurnEnd(project: Project, transcriptId: string): { uuid: string; at: string; rest: string } | undefined {
   let fd: number
@@ -1805,38 +1806,41 @@ export function claudeLastTurnEnd(project: Project, transcriptId: string): { uui
     return undefined
   }
   try {
-    // Bytes [0, end) are unread; `carry` is the start of the line the last chunk cut, which began before it.
+    // Bytes [0, end) are unread. `tail` holds, in file order, the chunks after them that a line started
+    // before `end` runs on into: they are searched once, and joined once, when that line's start is found.
     let end = fstatSync(fd).size
-    let carry = Buffer.alloc(0)
-    while (true) {
+    let tail: Buffer[] = []
+    const finished = (line: Buffer, at: number) => {
+      if (!line.includes('"end_turn"')) return undefined
+      let rec: Raw | undefined
+      try {
+        rec = JSON.parse(line.toString("utf8"))
+      } catch {
+        return undefined
+      }
+      if (rec?.type !== "assistant" || rec?.message?.stop_reason !== "end_turn" || typeof rec.uuid !== "string" || typeof rec.timestamp !== "string") return undefined
+      // The rest divider is named by its record's offset in the file.
+      return { uuid: rec.uuid as string, at: rec.timestamp as string, rest: `claude:${transcriptId}:${at}#rest` }
+    }
+    while (end > 0) {
       const start = Math.max(0, end - LAST_TURN_CHUNK_BYTES)
       const chunk = Buffer.alloc(end - start)
       readSync(fd, chunk, 0, chunk.length, start)
-      const buf = carry.length ? Buffer.concat([chunk, carry]) : chunk
-      // Newest line first. A line whose start is before this chunk waits for the next one.
-      let lineEnd = buf.length
-      while (true) {
-        const nl = lineEnd > 0 ? buf.lastIndexOf(10, lineEnd - 1) : -1
-        if (nl < 0 && start > 0) break
-        const line = buf.subarray(nl + 1, lineEnd)
-        if (line.includes('"end_turn"')) {
-          let rec: Raw | undefined
-          try {
-            rec = JSON.parse(line.toString("utf8"))
-          } catch {
-            rec = undefined
-          }
-          if (rec?.type === "assistant" && rec?.message?.stop_reason === "end_turn" && typeof rec.uuid === "string" && typeof rec.timestamp === "string") {
-            // The rest divider is named by its record's offset in the file.
-            return { uuid: rec.uuid, at: rec.timestamp, rest: `claude:${transcriptId}:${start + nl + 1}#rest` }
-          }
-        }
-        if (nl < 0) return undefined
+      // Newest line first; the newest one in this chunk runs on into `tail`.
+      let lineEnd = chunk.length
+      for (let nl = chunk.lastIndexOf(10, lineEnd - 1); nl >= 0; nl = lineEnd > 0 ? chunk.lastIndexOf(10, lineEnd - 1) : -1) {
+        const piece = chunk.subarray(nl + 1, lineEnd)
+        const found = finished(tail.length && lineEnd === chunk.length ? Buffer.concat([piece, ...tail]) : piece, start + nl + 1)
+        if (found) return found
+        if (lineEnd === chunk.length) tail = []
         lineEnd = nl
       }
-      carry = Buffer.from(buf.subarray(0, lineEnd))
+      // What is left of this chunk is the end of a line that starts before it.
+      if (lineEnd > 0) tail.unshift(chunk.subarray(0, lineEnd))
       end = start
     }
+    // The file's first line.
+    return tail.length ? finished(Buffer.concat(tail), 0) : undefined
   } finally {
     closeSync(fd)
   }
