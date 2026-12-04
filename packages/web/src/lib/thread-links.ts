@@ -41,9 +41,23 @@ function placeOnConsole(key: string): "held" | "ask" | "elsewhere" {
   return threadLookupState(key) === "pending" ? "ask" : "elsewhere"
 }
 
+// The answer is the CURRENT board's. A keyframe while the read is out outdates it, and requestThread drops
+// what an outdated read says, even a hit, so the place is asked again of the board now on screen until it is
+// settled. Following the link the moment the old read resolved left the Console while the current read was
+// still out (Pullfrog on #224). Each round is a new board read, so this ends; the cap only stops a source
+// whose keys disagree with its board from asking forever.
+async function settle(key: string): Promise<"held" | "elsewhere"> {
+  for (let round = 0; round < 5; round++) {
+    const place = placeOnConsole(key)
+    if (place !== "ask") return place
+    await requestThread(key)
+  }
+  return placeOnConsole(key) === "held" ? "held" : "elsewhere"
+}
+
 function openOrFollow(key: string, href: string): void {
-  void requestThread(key).then(() => {
-    if (store.board?.threads.some((t) => t.id === key)) openThread(key)
+  void settle(key).then((place) => {
+    if (place === "held") openThread(key)
     else navigate(href, { reason: "a thread link the Console's boards do not have" })
   })
 }

@@ -130,3 +130,110 @@ test("a Console click the windowed board cannot place yet asks first: a hit open
     }
   }
 })
+
+// A Console with one windowed project "nub", whose boardThreads answers each slug when the test says so.
+async function consoleHarness(run: (h: {
+  click: (href: string) => boolean
+  answer: (slug: string, hit: boolean) => void
+  asked: string[]
+  navigations: string[]
+  opened: () => string[]
+  keyframe: () => void
+  settle: () => Promise<void>
+}) => Promise<void>) {
+  const globals = globalThis as Record<string, unknown>
+  const saved = Object.fromEntries(["location", "window", "document", "Element"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]))
+  let handler: ((event: MouseEvent) => void) | null = null
+  const navigations: string[] = []
+  class FakeElement {
+    constructor(private readonly anchor: unknown) {}
+    closest(selector: string) {
+      return selector.startsWith("a[") ? this.anchor : null
+    }
+  }
+  const define = (key: string, value: unknown) => Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+  define("location", { pathname: "/console", search: "", hash: "", href: "http://127.0.0.1:1/console", origin: "http://127.0.0.1:1" })
+  define("window", {
+    location: globals.location,
+    frizzNavigate: (to: string | null) => (navigations.push(String(to)), true),
+    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+    setTimeout,
+    clearTimeout,
+    scrollY: 0,
+    scrollTo: () => {},
+  })
+  define("document", { addEventListener: (_: string, h: (event: MouseEvent) => void) => (handler = h), removeEventListener: () => {}, querySelector: () => null })
+  define("Element", FakeElement)
+  const { installThreadLinkInterceptor } = await import("./thread-links.ts")
+  const { store } = await import("../store.ts")
+  const { forgetDoneHistory, noteBoardKeyframe, setDoneSource } = await import("./doneHistory.ts")
+  const board = { projectDir: "", projectName: "All", projectLabel: "All", errors: [], warnings: [], threads: [{ id: "nub~recent", dependsOn: [], runtime: "claude" } as unknown as ThreadView] } as BoardSnapshot
+  store.board = board
+  store.drawers = []
+  store.paneSlug = null
+  const asked: string[] = []
+  const pending: { slug: string; resolve: (r: { threads: ThreadView[] }) => void }[] = []
+  setDoneSource("nub", {
+    boardDone: async () => ({ threads: [] }),
+    boardThreads: ({ slugs }) =>
+      new Promise((resolve) => {
+        asked.push(...slugs)
+        pending.push({ slug: slugs[0], resolve })
+      }),
+    hold: (threads) => store.board!.threads.push(...threads.map((t) => ({ ...t, id: `nub~${t.id}` }))),
+    key: (slug) => `nub~${slug}`,
+  })
+  const keyframe = () => noteBoardKeyframe("nub", { ...board, threads: [], olderDone: { before: { at: 1, id: "x" }, count: 3 } })
+  keyframe()
+  const uninstall = installThreadLinkInterceptor()
+  try {
+    await run({
+      click: (href) => {
+        let prevented = false
+        const anchor = { getAttribute: () => href, closest: () => null }
+        handler!({ button: 0, target: new FakeElement(anchor), preventDefault: () => (prevented = true), stopPropagation: () => {} } as unknown as MouseEvent)
+        return prevented
+      },
+      answer: (slug, hit) => {
+        const at = pending.findIndex((p) => p.slug === slug)
+        assert.notEqual(at, -1, `a read of ${slug} is out`)
+        const [p] = pending.splice(at, 1)
+        p.resolve({ threads: hit ? [{ id: slug, dependsOn: [], runtime: "claude" } as unknown as ThreadView] : [] })
+      },
+      asked,
+      navigations,
+      opened: () => [...store.drawers.filter((d) => !d.closing).map((d) => d.slug), ...(store.paneSlug ? [store.paneSlug] : [])],
+      keyframe,
+      settle: () => new Promise((resolve) => setTimeout(resolve, 0)),
+    })
+  } finally {
+    uninstall()
+    forgetDoneHistory()
+    store.drawers = []
+    store.paneSlug = null
+    store.board = null
+    for (const [key, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  }
+}
+
+// A KEYFRAME WHILE THE CLICK'S READ IS OUT. requestThread drops what a read of an outdated board says, even
+// a hit, so following the link the moment the old read resolved left the Console while the read of the
+// board now on screen was still out (Pullfrog on #224). The click asks the current board before it moves.
+test("a Console click whose read a keyframe outdates waits on the current board's answer", async () => {
+  await consoleHarness(async (h) => {
+    assert.equal(h.click("/project/nub/thread/older-hit"), true)
+    await h.settle()
+    h.keyframe()
+    h.answer("older-hit", true) // the outdated read's hit, which requestThread discards
+    await h.settle()
+    assert.deepEqual(h.navigations, [], "not followed while the current board's read is out")
+    assert.deepEqual(h.asked, ["older-hit", "older-hit"], "asked again of the current board")
+    h.answer("older-hit", true)
+    await h.settle()
+    assert.deepEqual(h.opened(), ["nub~older-hit"], "the current board's hit opens in place")
+    assert.deepEqual(h.navigations, [])
+  })
+})
