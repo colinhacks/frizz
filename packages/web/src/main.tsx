@@ -27,6 +27,7 @@ import { installDisclosureInterceptor } from "./lib/toggle-disclosure.ts"
 import { installThreadLinkInterceptor } from "./lib/thread-links.ts"
 import { primeRoute, threadParam } from "./lib/router.ts"
 import { loadThreadSurfaces } from "./components/lazySurfaces.tsx"
+import { warmTranscript } from "./hooks.ts"
 import { adoptBootMark } from "./components/FrizzLoader.tsx"
 import { store } from "./store.ts"
 import { stepOffStaleLayerEntries } from "./lib/backDismiss.ts"
@@ -117,6 +118,17 @@ if (!settingsFixture) {
   installCodeExpandInterceptor()
   installDisclosureInterceptor()
   installThreadLinkInterceptor()
+}
+
+// A PAGE WHOSE FIRST PAINT IS A THREAD asks for that thread's transcript now, beside the board read and the
+// thread-surfaces chunk, rather than once both have landed and the thread view has mounted on them. The
+// transcript is the slowest of a thread's parts and was the last one asked for, so a cold open waited for the
+// board, then for the transcript, one read after the other; its placeholders now stand only as long as the
+// slower of the two (ThreadSkeleton.tsx). The view's own query finds the read in the cache, or on its way.
+// A slug the board turns out not to have costs one read that nothing observes.
+if (!settingsFixture) {
+  const firstThread = standaloneThreadSlug ?? store.routeThreadSlug ?? store.paneSlug ?? threadParam(location.search)
+  if (firstThread !== null) void warmTranscript(queryClient, firstThread)
 }
 
 // No StrictMode: it double-mounts effects, which would open each live socket twice in dev.
