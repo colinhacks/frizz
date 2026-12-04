@@ -27,7 +27,12 @@ const baseUrl = process.env.FRIZZ_FIRST_PAINT_E2E_URL
 //
 // The CONTROL clears the board mirror and sets the rail's to hidden: the same sampler must then SEE the rail arrive late and the
 // pane's columns move, or the assertions above were passing on a sampler that could not observe a shift.
-type Sample = { t: number; font: string | undefined; mounted: boolean; rail: boolean; pane: boolean; sidebarLeft: number | null; workpaneLeft: number | null }
+//
+// THE RAIL HAS A STYLE since 2026-12-04 (Settings.projectRailStyle): 57px of squares or a 224px labeled column,
+// and the page's inset follows it (ProjectRail.tsx railInsetClass). The mirror holds the style, so a reload
+// draws the rail at its final width on the first frame too. Both styles are loaded, and a second control
+// hands the page a mirror whose style the server then contradicts: the sampler must see the rail's width move.
+type Sample = { t: number; font: string | undefined; mounted: boolean; rail: boolean; railWidth: number | null; inset: string | null; pane: boolean; sidebarLeft: number | null; workpaneLeft: number | null }
 
 test("a reload paints the font, the project rail and the pane's columns in their final state on the first frame", {
   skip: !baseUrl,
@@ -62,11 +67,13 @@ test("a reload paints the font, the project rail and the pane's columns in their
           font: document.documentElement.dataset.font,
           mounted: document.querySelector("#root > *") !== null,
           rail: document.querySelector('nav[aria-label="Projects"]') !== null,
+          railWidth: document.querySelector('nav[aria-label="Projects"]')?.getBoundingClientRect().width ?? null,
+          inset: (() => { const root = document.querySelector<HTMLElement>("[data-page-root]"); return root ? getComputedStyle(root).paddingLeft : null })(),
           pane: pane !== null,
           sidebarLeft: sidebar ? Math.round(sidebar.left) : null,
           workpaneLeft: wp ? Math.round(wp.left) : null,
         }
-        const key = JSON.stringify([s.font, s.mounted, s.rail, s.pane, s.sidebarLeft, s.workpaneLeft])
+        const key = JSON.stringify([s.font, s.mounted, s.rail, s.railWidth, s.inset, s.pane, s.sidebarLeft, s.workpaneLeft])
         if (key !== last) { last = key; log.push(s) }
         requestAnimationFrame(tick)
       }
@@ -81,23 +88,38 @@ test("a reload paints the font, the project rail and the pane's columns in their
     }
     const columns = (s: Sample) => `${s.sidebarLeft}|${s.workpaneLeft}`
 
-    // The first load in a fresh profile is allowed to shift: it is what writes the mirrors.
-    const first = await load()
-    assert.ok(first.some((s) => s.pane && s.workpaneLeft !== null && s.sidebarLeft !== null), "the board rendered the pane's sidebar and workpane")
-    const settled = columns(first.at(-1)!)
+    const width = { icons: { rail: 57, inset: "57px" }, labeled: { rail: 224, inset: "224px" } } as const
+    for (const style of ["icons", "labeled"] as const) {
+      await set({ projectRail: true, projectRailStyle: style })
+      // The first load after a change is allowed to shift: it is what writes the mirrors.
+      const first = await load()
+      assert.ok(first.some((s) => s.pane && s.workpaneLeft !== null && s.sidebarLeft !== null), `${style}: the board rendered the pane's sidebar and workpane`)
+      const settled = columns(first.at(-1)!)
 
-    // The reload is the case: every sample is the final answer.
-    const warm = await load()
-    const painted = warm.filter((s) => s.pane)
-    assert.ok(painted.length > 0, "the reload rendered the pane")
-    // `data-font` is pinned on the <html> tag since 2026-09-19 (the mono setting is gone), so it is
-    // sans on every frame by construction; sampled anyway so a regression that reintroduces a
-    // late-applied font shows up here.
-    assert.deepEqual(new Set(warm.map((s) => s.font)), new Set(["sans"]), `the font never left sans: ${JSON.stringify(warm)}`)
-    assert.deepEqual(new Set(painted.map(columns)), new Set([settled]), `the pane's columns never moved: ${JSON.stringify(warm)}`)
-    assert.equal(painted[0]!.rail, true, `the rail is on the pane's first frame: ${JSON.stringify(warm)}`)
-    // …and before it: the loader's frames stand beside it too.
-    assert.ok(warm.filter((s) => s.mounted).every((s) => s.rail), `the rail is on every frame React drew: ${JSON.stringify(warm)}`)
+      // The reload is the case: every sample is the final answer.
+      const warm = await load()
+      const painted = warm.filter((s) => s.pane)
+      assert.ok(painted.length > 0, `${style}: the reload rendered the pane`)
+      // `data-font` is pinned on the <html> tag since 2026-09-19 (the mono setting is gone), so it is
+      // sans on every frame by construction; sampled anyway so a regression that reintroduces a
+      // late-applied font shows up here.
+      assert.deepEqual(new Set(warm.map((s) => s.font)), new Set(["sans"]), `${style}: the font never left sans: ${JSON.stringify(warm)}`)
+      assert.deepEqual(new Set(painted.map(columns)), new Set([settled]), `${style}: the pane's columns never moved: ${JSON.stringify(warm)}`)
+      assert.equal(painted[0]!.rail, true, `${style}: the rail is on the pane's first frame: ${JSON.stringify(warm)}`)
+      // …and before it: the loader's frames stand beside it too, at the style's width, with the page inset by it.
+      const drawn = warm.filter((s) => s.mounted)
+      assert.ok(drawn.every((s) => s.rail), `${style}: the rail is on every frame React drew: ${JSON.stringify(warm)}`)
+      assert.deepEqual(new Set(drawn.map((s) => s.railWidth)), new Set([width[style].rail]), `${style}: the rail is ${width[style].rail}px wide on every frame: ${JSON.stringify(warm)}`)
+      assert.deepEqual(new Set(drawn.map((s) => s.inset)), new Set([width[style].inset]), `${style}: the page is inset by the rail on every frame: ${JSON.stringify(warm)}`)
+    }
+
+    // CONTROL for the style: the mirror says squares and the server says labeled (the setting just above), so
+    // the first frames draw 57px and the answer widens the rail and moves the columns.
+    await page.evaluate(() => localStorage.setItem("frizz-project-rail", "icons"))
+    const restyled = await load()
+    const restyledDrawn = restyled.filter((s) => s.mounted)
+    assert.equal(restyledDrawn[0]!.railWidth, 57, `the style control drew the mirror's squares first: ${JSON.stringify(restyled)}`)
+    assert.equal(restyledDrawn.at(-1)!.railWidth, 224, `and then the server's labeled rail: ${JSON.stringify(restyled)}`)
 
     // Old Mono settings and cache must not change the font. Clearing the board mirror, and a rail mirror
     // that says hidden, remain the negative control: the sampler must see the rail arrive and the pane's
