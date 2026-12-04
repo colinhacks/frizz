@@ -1223,7 +1223,9 @@ const SCHEDULE = {
     "OPEN A NEW THREAD ON A CLOCK. A schedule is a prompt and a cadence; each time it comes due, Frizz opens a " +
     "FRESH thread on this project with that prompt, exactly as the human's prompt box would (\"every weekday at " +
     "9, triage new issues\"). Each run is its own thread, with no memory of the last one, so write the prompt " +
-    "self-contained: it is the whole of what that thread starts with.\n\n" +
+    "self-contained: it is the whole of what that thread starts with. Asked to make a schedule from work done " +
+    "in THIS thread, distill it into that prompt: the steps that worked, the exact paths, commands and " +
+    "conventions you found, the traps you hit, and what the run should report.\n\n" +
     "IT IS NOT `goal` OR `timer`. A goal re-prompts THIS thread, on a clock or at every rest; a timer wakes " +
     "THIS thread once. A schedule never comes back to you: it starts someone new every time, and keeps " +
     "doing so after your own thread is done. Use it only for recurring work that belongs on the board in its " +

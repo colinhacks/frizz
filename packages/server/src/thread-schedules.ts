@@ -177,7 +177,7 @@ export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
 export function scheduledThreadFooter(row: Pick<ThreadScheduleRow, "title" | "cron">): string {
   const description = describeCron(row.cron)
   const when = description.charAt(0).toLowerCase() + description.slice(1)
-  return `\n\nFrizz opened this thread on the schedule "${row.title}" (${when}). The next run opens a new thread; this one is yours alone.`
+  return `\n\nFrizz opened this thread on the schedule "${row.title}" (${when}). Each run gets its own thread, so this one starts fresh.`
 }
 
 const isoOrNull = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())

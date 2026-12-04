@@ -178,7 +178,7 @@ test("a runner that was never started (FRIZZ_WAKERS_OFF) answers a kick with not
 test("the footer says where the thread came from and that the next run is someone else's", () => {
   assert.equal(
     scheduledThreadFooter({ title: "Triage new issues", cron: "0 9 * * 1-5" }),
-    '\n\nFrizz opened this thread on the schedule "Triage new issues" (every weekday at 09:00). The next run opens a new thread; this one is yours alone.',
+    '\n\nFrizz opened this thread on the schedule "Triage new issues" (every weekday at 09:00). Each run gets its own thread, so this one starts fresh.',
   )
   assert.match(scheduledThreadFooter({ title: "Odd", cron: "*/30 9-17 * * 1-5" }), /\(\*\/30 9-17 \* \* 1-5\)/)
 })

@@ -1763,7 +1763,9 @@ them when the human asks for a loop:
   withdraws one. Use it to come back to something at a specific time — never to poll something a
   background shell, a sub-agent or a monitor can wake you for.
 - \`frizzctl schedule add\` is for work that should open a NEW thread on a clock ("every weekday at 9, triage
-  new issues"): each run starts a fresh thread with its prompt and never comes back to this one.`,
+  new issues"): each run starts a fresh thread with its prompt and never comes back to this one. Asked to turn
+  what this thread did into a schedule, write the prompt from what you learned here (the steps that worked, the
+  paths, commands and conventions, and what to report), because the new thread starts with nothing else.`,
   // § Bounded native delegation describes the NATIVE `spawn_agent` surface, which frizz does not
   // configure at all. The only `-c` override frizz puts on a codex app-server is
   // `default_tools_approval_mode` (backend/codex-mcp.ts `codexAppServerArgv`, the single argv builder

@@ -159,7 +159,7 @@ function ScheduleList({ project, onClose, onNew, onEdit }: {
     >
       <div className={`flex flex-col gap-3 p-4 ${BODY}`}>
         <p className="m-0">
-          Each run opens a new thread with the schedule's prompt. Times are the local time of the computer Frizz runs on.
+          Each run starts a new thread with the schedule's prompt. Times follow the clock of the computer running Frizz.
         </p>
         {list.isPending ? (
           <p className="m-0 flex items-center gap-2"><Loader2 size={13} className="animate-spin" /> Loading schedules…</p>
@@ -173,7 +173,7 @@ function ScheduleList({ project, onClose, onNew, onEdit }: {
           <div data-schedule-empty="" className="flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-border px-4 py-6 text-center">
             <SCHEDULES_ICON size={18} className="text-muted-60" aria-hidden />
             <p className="m-0 text-fg/85">No schedules yet</p>
-            <p className="m-0 text-[11.5px] text-muted-80 phone:text-[13px]">For work that should start on a clock, like triaging new issues every weekday at 9.</p>
+            <p className="m-0 text-[11.5px] text-muted-80 phone:text-[13px]">Start a thread with the same prompt every hour, day or week.</p>
           </div>
         )}
       </div>
@@ -346,11 +346,11 @@ function ScheduleFormDialog({ project, schedule, onDone, onDelete }: {
             value={form.title}
             maxLength={SCHEDULE_TITLE_MAX_CHARS}
             onChange={(event) => set({ title: event.target.value })}
-            placeholder="Triage new issues"
+            placeholder="Name this schedule"
             autoComplete="off"
             className={`${FIELD} border-border-strong`}
           />
-          <Hint>Each thread it opens takes this name.</Hint>
+          <Hint>Each new thread starts with this name.</Hint>
         </Field>
         <Field label="Prompt" htmlFor="schedule-prompt">
           <textarea
@@ -358,7 +358,7 @@ function ScheduleFormDialog({ project, schedule, onDone, onDelete }: {
             value={form.prompt}
             maxLength={SCHEDULE_PROMPT_MAX_CHARS}
             onChange={(event) => set({ prompt: event.target.value })}
-            placeholder="Look through the issues opened since the last run and label each one."
+            placeholder="What should each run do?"
             rows={5}
             className={`${FIELD} min-h-[96px] resize-y border-border-strong leading-relaxed`}
           />
