@@ -1,7 +1,8 @@
 import { openThread, store, topThreadSlug } from "../store.ts"
 import { innerPath, isConsolePath, projectSlug } from "./base-path.ts"
 import { keyProject, threadKey } from "./threadKey.ts"
-import { threadLookupState } from "./doneHistory.ts"
+import { requestThread, threadLookupState } from "./doneHistory.ts"
+import { navigate } from "./navigation.ts"
 
 // A worker can emit a markdown link to another frizz thread — `[label](/thread/<slug>)` — e.g. after
 // spawning one via the frizzctl spawn-thread command. `/thread/<slug>` is a RESERVED SPA route
@@ -25,12 +26,26 @@ import { threadLookupState } from "./doneHistory.ts"
 // opens the thread alone; the in-place click opens the drawer, which is the board's `?thread=<slug>`.
 const THREAD_HREF = /^\/thread\/((?:[^/~]+~)?[a-z0-9][a-z0-9-]*)\/?$/
 
-// Is this key's thread one the Console can open in place? On its merged board, or an older Done thread its
-// project's board left out (lib/doneHistory.ts), which the drawer reads by its slug as it opens. Asked of
-// the board alone, a link to an older Done thread left the Console for that project's page (Pullfrog on
-// #224). A key the server has already said is not there is left to the browser.
-function onConsoleBoard(key: string): boolean {
-  return !!store.board?.threads.some((t) => t.id === key) || threadLookupState(key) === "pending"
+// Where a key's thread is, as far as the Console knows: on its merged board (`held`); possibly an older
+// Done thread its project's board left out (`ask`, lib/doneHistory.ts); or not this project's at all
+// (`elsewhere`), which the server has said, or which the Console has no board to ask.
+//
+// An `ask` is asked BEFORE anything opens. Asked of the board alone, a link to an older Done thread left
+// the Console for that project's page; opened in a drawer at once, a link a worker wrote to a thread that
+// lives in ANOTHER project dead-ended at the drawer's "Thread unavailable" when the answer came back
+// empty, and the link's own recovery (its project's full page, whose MissingThread asks which project has
+// the slug) never ran (Pullfrog on #224, both). So the click waits on the answer: a hit opens in place,
+// and a miss follows the link as the browser would have.
+function placeOnConsole(key: string): "held" | "ask" | "elsewhere" {
+  if (store.board?.threads.some((t) => t.id === key)) return "held"
+  return threadLookupState(key) === "pending" ? "ask" : "elsewhere"
+}
+
+function openOrFollow(key: string, href: string): void {
+  void requestThread(key).then(() => {
+    if (store.board?.threads.some((t) => t.id === key)) openThread(key)
+    else navigate(href, { reason: "a thread link the Console's boards do not have" })
+  })
 }
 
 export function installThreadLinkInterceptor(): () => void {
@@ -50,20 +65,22 @@ export function installThreadLinkInterceptor(): () => void {
     let target = match[1]
     const keyed = keyProject(target) !== undefined
     if (keyed && !onConsole) return // a key is the Console's name; no project page has it
+    let place: ReturnType<typeof placeOnConsole> = "held"
     if (keyed) {
-      if (!onConsoleBoard(target)) return // not on the Console — let the browser go
+      place = placeOnConsole(target)
     } else if (onConsole) {
       // A worker's `/thread/<slug>` names a thread of ITS project: the thread the link is drawn in.
       const from = linked ?? keyProject(anchor.closest("[data-thread-surface]")?.getAttribute("data-thread-surface") ?? topThreadSlug() ?? "")
       if (from) {
-        const key = threadKey(from, target)
-        if (!onConsoleBoard(key)) return // not on the Console — let the browser go
-        target = key
+        target = threadKey(from, target)
+        place = placeOnConsole(target)
       }
     }
+    if (place === "elsewhere") return // not on the Console — let the browser go
     event.preventDefault()
     event.stopPropagation()
-    openThread(target)
+    if (place === "ask") openOrFollow(target, href)
+    else openThread(target)
   }
   document.addEventListener("click", handler)
   return () => document.removeEventListener("click", handler)

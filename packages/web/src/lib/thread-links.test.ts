@@ -49,3 +49,84 @@ test("a Console click on a thread its project's board left out opens it in place
     }
   }
 })
+
+// A FIRST CLICK, WHILE THE SOURCE BOARD IS WINDOWED, ON A SLUG ANOTHER PROJECT OWNS. A worker's link names
+// a thread of its own project, so the Console cannot tell an older Done thread of that project from a
+// thread that lives somewhere else until it asks. Opened at once, the second dead-ended at the drawer's
+// "Thread unavailable" and the link's own recovery (its project's full page, whose MissingThread asks
+// which project has the slug) never ran (Pullfrog on #224). The click now waits on the answer: a hit opens
+// here, and a miss follows the link's own href.
+test("a Console click the windowed board cannot place yet asks first: a hit opens in place, a miss follows the href", async () => {
+  const globals = globalThis as Record<string, unknown>
+  const saved = Object.fromEntries(["location", "window", "document", "Element"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]))
+  let handler: ((event: MouseEvent) => void) | null = null
+  const navigations: string[] = []
+  class FakeElement {
+    constructor(private readonly anchor: unknown) {}
+    closest(selector: string) {
+      return selector.startsWith("a[") ? this.anchor : null
+    }
+  }
+  const define = (key: string, value: unknown) => Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+  define("location", { pathname: "/console", search: "", hash: "", origin: "http://127.0.0.1:1" })
+  define("window", {
+    location: globals.location,
+    frizzNavigate: (to: string | null) => (navigations.push(String(to)), true),
+    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+    setTimeout,
+    clearTimeout,
+    scrollY: 0,
+    scrollTo: () => {},
+  })
+  define("document", { addEventListener: (_: string, h: (event: MouseEvent) => void) => (handler = h), removeEventListener: () => {}, querySelector: () => null })
+  define("Element", FakeElement)
+  try {
+    const { installThreadLinkInterceptor } = await import("./thread-links.ts")
+    const { store } = await import("../store.ts")
+    const { forgetDoneHistory, noteBoardKeyframe, setDoneSource } = await import("./doneHistory.ts")
+    const board = { projectDir: "", projectName: "All", projectLabel: "All", errors: [], warnings: [], threads: [{ id: "nub~recent", dependsOn: [] } as unknown as ThreadView] } as BoardSnapshot
+    store.board = board
+    store.drawers = []
+    store.paneSlug = null
+    const asked: string[][] = []
+    setDoneSource("nub", {
+      boardDone: async () => ({ threads: [] }),
+      // The server holds `older-hit` past the window; `lives-elsewhere` belongs to another project.
+      boardThreads: async ({ slugs }) => {
+        asked.push(slugs)
+        return { threads: slugs.includes("older-hit") ? [{ id: "older-hit", dependsOn: [], runtime: "claude" } as unknown as ThreadView] : [] }
+      },
+      hold: (threads) => store.board!.threads.push(...threads.map((t) => ({ ...t, id: `nub~${t.id}` }))),
+      key: (slug) => `nub~${slug}`,
+    })
+    noteBoardKeyframe("nub", { ...board, threads: [], olderDone: { before: { at: 1, id: "x" }, count: 3 } })
+    installThreadLinkInterceptor()
+    const opened = () => [...store.drawers.map((d) => d.slug), ...(store.paneSlug ? [store.paneSlug] : [])]
+    const click = (href: string) => {
+      let prevented = false
+      const anchor = { getAttribute: () => href, closest: () => null }
+      handler!({ button: 0, target: new FakeElement(anchor), preventDefault: () => (prevented = true), stopPropagation: () => {} } as unknown as MouseEvent)
+      return prevented
+    }
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+    assert.equal(click("/project/nub/thread/lives-elsewhere"), true, "held while the board is asked")
+    assert.deepEqual(opened(), [], "nothing opens before the answer")
+    await settle()
+    assert.deepEqual(asked, [["lives-elsewhere"]])
+    assert.deepEqual(opened(), [], "no drawer for a thread this board does not have")
+    assert.deepEqual(navigations, ["/project/nub/thread/lives-elsewhere"], "the link's own href, whose page finds the owner")
+
+    assert.equal(click("/project/nub/thread/older-hit"), true)
+    await settle()
+    assert.deepEqual(opened(), ["nub~older-hit"], "an older Done thread of this project opens in place")
+    assert.deepEqual(navigations, ["/project/nub/thread/lives-elsewhere"], "and the page stays")
+    forgetDoneHistory()
+    store.drawers = []
+  } finally {
+    for (const [key, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  }
+})
