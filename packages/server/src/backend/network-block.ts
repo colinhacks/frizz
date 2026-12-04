@@ -117,21 +117,24 @@ export interface ProbeObservation {
 }
 
 export function cachedProbe(probe: () => Promise<boolean | undefined>, intervalMs = NETWORK_PROBE_INTERVAL_MS, now: () => number = Date.now) {
-  let last: ProbeObservation | undefined
-  let inFlight: { startedAt: number; result: Promise<ProbeObservation> } | undefined
+  // Newer is by request ORDER, not by clock: two requests can start in the same millisecond.
+  let requests = 0
+  let last: (ProbeObservation & { request: number }) | undefined
+  let inFlight: { startedAt: number; request: number; result: Promise<ProbeObservation> } | undefined
+  const view = (o: ProbeObservation): ProbeObservation => ({ value: o.value, startedAt: o.startedAt })
   const observe = async (freshAfterMs = 0): Promise<ProbeObservation> => {
-    if (last && last.startedAt > freshAfterMs && now() - last.startedAt < intervalMs) return last
+    if (last && last.startedAt > freshAfterMs && now() - last.startedAt < intervalMs) return view(last)
     if (inFlight && inFlight.startedAt > freshAfterMs) return inFlight.result
     const startedAt = now()
+    const request = ++requests
     const result = probe().then((value) => {
-      const observation = { value, startedAt }
-      if (!last || startedAt >= last.startedAt) last = observation
-      return last
-    }).finally(() => { if (inFlight?.startedAt === startedAt) inFlight = undefined })
-    inFlight = { startedAt, result }
+      if (!last || request > last.request) last = { value, startedAt, request }
+      return view(last)
+    }).finally(() => { if (inFlight?.request === request) inFlight = undefined })
+    inFlight = { startedAt, request, result }
     return result
   }
-  return Object.assign(async (freshAfterMs = 0) => (await observe(freshAfterMs)).value, { observe, latest: () => last })
+  return Object.assign(async (freshAfterMs = 0) => (await observe(freshAfterMs)).value, { observe, latest: () => last && view(last) })
 }
 
 // The one the server uses: shared by every project's scheduler.

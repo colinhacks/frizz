@@ -89,6 +89,19 @@ test("probe cache: an older probe that finishes last answers with the newer prob
   assert.deepEqual(probe.latest(), { value: false, startedAt: 2_000 })
 })
 
+test("probe cache: of two probes started in the same millisecond, the later request's reading stands", async () => {
+  const clock = 1_000
+  const pending: ((value: boolean) => void)[] = []
+  const probe = cachedProbe(() => new Promise<boolean>((resolve) => pending.push(resolve)), 20_000, () => clock)
+  const older = probe.observe(0)
+  const newer = probe.observe(clock)
+  pending[1]!(false)
+  await newer
+  pending[0]!(true)
+  assert.equal((await older).value, false)
+  assert.equal(probe.latest()?.value, false)
+})
+
 test("route: a proxy in the environment or in any Claude settings file the worker loads makes the probe's answer not the worker's", () => {
   const root = mkdtempSync(join(tmpdir(), "nb-route-"))
   const user = join(root, "user"), project = join(root, "project")
