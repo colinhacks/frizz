@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUpRight, ChevronRight } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import { CHANGELOG_REPO, type ChangelogEntry } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
@@ -13,6 +13,7 @@ import { PACKAGE_LABEL, releaseTitle, useChangelogNav, type ChangelogNav, type P
 import { mdToHtml } from "../lib/markdown.ts"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
+import { ExternalMark } from "./ui/ExternalMark.tsx"
 import { SheetLoader } from "./FrizzLoader.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 
@@ -189,11 +190,6 @@ function ReleaseRow({ entry, standing, onOpen }: { entry: ChangelogEntry; standi
   )
 }
 
-// The "opens elsewhere" arrow, as GithubPickerModal's repository link draws it: 1em, its ink (the middle 10 of
-// 24 units) centered on the label's capitals by the cap-band correction, and its 7-unit empty sides pulled in so
-// the gap-1 is the ink distance from the label and nothing pads the column's right edge.
-const EXTERNAL_MARK = "-mx-[0.29em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]"
-
 function ReleasePage({ entry, entries, standing, onOpen }: { entry: ChangelogEntry; entries: readonly ChangelogEntry[]; standing: ReleaseStanding; onOpen: (key: string) => void }) {
   // mdToHtml, not useMarkdownHtml: that hook prefetches a hover card for every PR and commit the HTML
   // links, and one release's notes link dozens. `githubRepo` only resolves a bare `#123` to the right
@@ -214,7 +210,7 @@ function ReleasePage({ entry, entries, standing, onOpen }: { entry: ChangelogEnt
           className="group relative ml-auto inline-flex shrink-0 items-baseline gap-1 text-muted outline-none hover:text-fg focus-visible:text-fg after:absolute after:-inset-x-2 after:-inset-y-2.5 after:content-[''] phone:active:text-fg"
         >
           <span className="underline-offset-2 group-hover:underline group-focus-visible:underline">View on GitHub</span>
-          <ArrowUpRight aria-hidden="true" className={EXTERNAL_MARK} />
+          <ExternalMark />
         </a>
       </div>
       {entry.body ? <div className="md-body" dangerouslySetInnerHTML={inner} /> : null}

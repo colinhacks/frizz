@@ -8,6 +8,7 @@ import { Overlay, OverlayTitle } from "./ui/Overlay.tsx"
 import { ProfileGridSelector } from "./ProfileGridSelector.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
+import { ExternalMark } from "./ui/ExternalMark.tsx"
 import { GithubPromptPopover } from "./GithubPromptPopover.tsx"
 import { SETTINGS_WRITE_KEY } from "../hooks/useSettingsAutosave.tsx"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
@@ -469,8 +470,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
 // keeps it from reading as part of the controls.
 //
 // Each glyph goes on the slug's cap band by the documented translate, half its box minus half the cap
-// height. The arrow's ink is centred in its box (7..17 of 24) and paints 10 of 24 units, 0.29em of dead
-// space a side, so `-mx-[0.29em]` collapses the box onto its ink: the `gap-1` is 4px of INK from the slug
+// height. The arrow is ExternalMark (ui/ExternalMark.tsx), whose box is pulled in onto its ink: the `gap-1` is 4px of INK from the slug
 // to the arrow, and the arrow's tip stands on the right edge the sort control and the list end on.
 function RepoLink({ nameWithOwner, compact }: { nameWithOwner: string; compact?: boolean }) {
   // The phone header's: the mark and the arrow, centred on the bar, named by its label, with a 44px press.
@@ -498,7 +498,7 @@ function RepoLink({ nameWithOwner, compact }: { nameWithOwner: string; compact?:
     >
       <Github aria-hidden="true" className="mr-0.5 size-[13px] shrink-0 self-baseline translate-y-[calc(6.5px_-_0.5cap)]" />
       <span className="truncate underline-offset-2 group-hover:underline group-focus-visible:underline">{nameWithOwner}</span>
-      <ArrowUpRight aria-hidden="true" className="-mx-[0.29em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]" />
+      <ExternalMark />
     </a>
   )
 }

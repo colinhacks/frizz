@@ -171,7 +171,7 @@ test("the GitHub picker carries the repo link in its header, one settings gear b
   const link = pickerSource.slice(pickerSource.indexOf("function RepoLink"), pickerSource.indexOf("function StateIcon"))
   assert.match(link, /href=\{`https:\/\/github\.com\/\$\{nameWithOwner\}`\}/)
   assert.match(link, /target="_blank"/)
-  assert.match(link, /<ArrowUpRight aria-hidden="true" className="-mx-\[0\.29em\] size-\[1em\] shrink-0 self-baseline translate-y-\[calc\(0\.5em_-_0\.5cap\)\]"/)
+  assert.match(link, /<ExternalMark \/>/)
   // Text in the fg tone with the GitHub mark, and no box: a chip stacked on the sort control is what
   // the maintainer rejected (2026-11-09).
   assert.match(link, /<Github aria-hidden="true" className="mr-0\.5 size-\[13px\] shrink-0 self-baseline translate-y-\[calc\(6\.5px_-_0\.5cap\)\]"/)
