@@ -833,12 +833,12 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   }
 
   // A tail frame from a window of `from` messages to this snapshot by `splice`, or null when it is not
-  // worth sending (most of the size of the window, which is then sent whole).
-  function tailFrame(slug: string, from: number, splice: WindowSplice, snapshot: TranscriptSnapshot): EncodedMessage | null {
+  // worth sending: past `share` of the whole window's bytes, which is then sent whole.
+  function tailFrame(slug: string, from: number, splice: WindowSplice, snapshot: TranscriptSnapshot, share: number): EncodedMessage | null {
     const added = snapshot.parts.slice(splice.keep)
     const text = `{"t":"transcript-tail","slug":${JSON.stringify(slug)},"from":${from},"drop":${splice.drop},"keep":${splice.keep},"messages":[${added.join(",")}]${snapshot.pageJson === undefined ? "" : `,"page":${snapshot.pageJson}`}}`
     const bytes = Buffer.byteLength(text)
-    return bytes < snapshot.frame.bytes / 2 ? { text, bytes } : null
+    return bytes < snapshot.frame.bytes * share ? { text, bytes } : null
   }
 
   // The frame this connection should get for this snapshot: the whole window, a tail, or null when it
@@ -851,8 +851,11 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
       if (!claim) return snapshot.frame
       // Always a frame, even when the client lacks nothing: an empty tail carries the page and tells
       // the client its window is current (it stamps the query, which the transcript watchdog reads).
+      // Any tail smaller than the window beats it here: this is one frame per subscription, not one per
+      // change, so the live path's reason to prefer a whole window (below) does not apply. A page that
+      // slept through half a thread's window is still sent only that half.
       const splice = heldWindowSplice(claim, snapshot.parts)
-      return (splice.keep > 0 ? tailFrame(slug, claim.length, splice, snapshot) : null) ?? snapshot.frame
+      return (splice.keep > 0 ? tailFrame(slug, claim.length, splice, snapshot, 1) : null) ?? snapshot.frame
     }
     if (held.parts === snapshot.parts && held.pageJson === snapshot.pageJson) return null
     snapshot.tails ??= new Map()
@@ -870,7 +873,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
       return null
     }
     // Only when it is worth it: a tail most of the size of the window is sent as the window.
-    if (splice.keep > 0) tail = tailFrame(slug, held.parts.length, splice, snapshot)
+    if (splice.keep > 0) tail = tailFrame(slug, held.parts.length, splice, snapshot, 1 / 2)
     snapshot.tails.set(held.parts, tail)
     return tail ?? snapshot.frame
   }

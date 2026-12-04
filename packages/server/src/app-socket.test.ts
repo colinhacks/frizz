@@ -1787,7 +1787,8 @@ test("held: a message the client holds in another shape ends the kept run; a pla
     const held = [msg("a"), { ...msg("b"), extra: true } as TranscriptMessage, msg("c"), msg("d")]
     patched.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: held.map((m) => transcriptMessageDigest(JSON.stringify(m))) }))
     const tail = await patched.next()
-    // Three of four messages is most of the window, so it goes whole; either way the client ends exact.
+    // A tail of the three messages after it (still smaller than the window), and the client ends exact.
+    assert.equal(tail.t, "transcript-tail")
     if (tail.t === "transcript-tail") {
       assert.equal(tail.keep, 1)
       assert.deepEqual(held.slice(tail.drop, tail.drop + tail.keep).concat(tail.messages), current)
