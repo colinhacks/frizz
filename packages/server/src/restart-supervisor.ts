@@ -33,9 +33,9 @@ import {
 } from "./local-origin.ts"
 import {
   ATTACHMENT_BAD_PAYLOAD,
-  ATTACHMENT_INVALID_JSON,
   ATTACHMENT_MAX_BODY_BYTES,
   attachmentAnswer,
+  attachmentRequestBody,
   intakeAttachment,
   type AttachmentRoute,
 } from "./attachment-intake.ts"
@@ -679,7 +679,7 @@ export class RestartSupervisorProxy {
     await Promise.all(closed)
   }
 
-  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; launcherGlobalInstall?: boolean; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean } {
+  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; launcherGlobalInstall?: boolean; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean; attachBinary: true } {
     const delegated = this.options.status?.()
     const updateVersion = this.options.updateVersion?.()
     const rejectedUpdate = this.options.rejectedUpdate?.()
@@ -729,6 +729,9 @@ export class RestartSupervisorProxy {
       // and an older client is unaffected. Absent therefore means "not a development build".
       ...(this.options.dev ? { dev: true } : {}),
       ...(this.options.prepareProgress ? { prepareProgress: true } : {}),
+      // The uploads this launcher answers (handleAttach) take a file's own bytes as well as base64 JSON. The
+      // page reads it before sending one that way: a launcher from before says nothing, and is sent JSON.
+      attachBinary: true,
     }
   }
 
@@ -999,13 +1002,9 @@ export class RestartSupervisorProxy {
     try {
       const raw = await readCappedBody(req, ATTACHMENT_MAX_BODY_BYTES)
       if (!raw) return responseJson(res, 400, { error: ATTACHMENT_BAD_PAYLOAD })
-      let body: unknown
-      try {
-        body = JSON.parse(raw.toString("utf8"))
-      } catch {
-        return responseJson(res, 400, { error: ATTACHMENT_INVALID_JSON })
-      }
-      const result = await intakeAttachment(stateDir, route, body)
+      const parsed = attachmentRequestBody(req.headers["content-type"], new URL(req.url ?? "/", "http://frizz.invalid").searchParams, raw)
+      if ("error" in parsed) return responseJson(res, 400, { error: parsed.error })
+      const result = await intakeAttachment(stateDir, route, parsed.body)
       // A file is written down once, when it lands: a piece is not a file yet.
       if (result.status === 200 && "path" in result && this.callerVia(req) !== "loopback") {
         this.auditSupervisorEvent(req, "attach", "ok", { path: result.path })

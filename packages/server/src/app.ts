@@ -6,7 +6,7 @@ import { Readable } from "node:stream"
 import { mountRouter } from "@frizz/rpc/server"
 import { DEFAULT_PORT, FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER, type ServerEvent, frizzRoute } from "@frizz/shared"
 import { createRouter } from "./router.ts"
-import { ATTACHMENT_INVALID_JSON, attachmentAnswer, intakeAttachment } from "./attachment-intake.ts"
+import { attachmentAnswer, attachmentRequestBody, intakeAttachment } from "./attachment-intake.ts"
 import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
 import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, missingOriginAllowed, VOUCHED_HEADER } from "./local-origin.ts"
@@ -352,13 +352,9 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // upload through a launcher older than that split.
   for (const [path, route] of [["/attach", "whole"], ["/attach/piece", "piece"], ["/attach/commit", "commit"]] as const) {
     app.post(frizzRoute(path), async (c) => {
-      let body: unknown
-      try {
-        body = await c.req.json()
-      } catch {
-        return c.json({ error: ATTACHMENT_INVALID_JSON }, 400)
-      }
-      const result = await intakeAttachment(ctx.project.stateDir, route, body)
+      const parsed = attachmentRequestBody(c.req.header("content-type"), new URL(c.req.url).searchParams, Buffer.from(await c.req.arrayBuffer()))
+      if ("error" in parsed) return c.json({ error: parsed.error }, 400)
+      const result = await intakeAttachment(ctx.project.stateDir, route, parsed.body)
       return c.json(attachmentAnswer(result), result.status)
     })
   }

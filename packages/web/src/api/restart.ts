@@ -41,6 +41,8 @@ export interface FrizzSupervisorStatus {
   version?: string
   /** The stable launcher package version, displayed as a diagnostic only when the launcher sends it. */
   launcherVersion?: string
+  /** The launcher's upload routes take a file's own bytes, not only base64 JSON (lib/attachmentUpload.ts takesBinaryUploads). */
+  attachBinary?: boolean
   /**
    * The target application-server version behind `updateAvailable`, once the launcher has actually
    * observed one. Absent while the registry has not answered, so the popover only ever names a version

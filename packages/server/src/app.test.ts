@@ -741,6 +741,51 @@ test("/_frizz/attach/piece and /commit join a file sent in pieces, in any order,
   assert.equal((await post("attach/commit", { upload, parts: 0, name: "a.png" })).json.error, "bad payload")
 })
 
+test("/_frizz/attach and /attach/piece take a file's own bytes, its name or place in the query, under the same gates", async () => {
+  const port = 49_239
+  const stateDir = mkdtempSync(join(tmpdir(), "frizz-attach-binary-"))
+  const app = originTestApp(port, undefined, {}, stateDir)
+  const put = async (route: string, bytes: Buffer) => {
+    const res = await app.request(`http://127.0.0.1:${port}/_frizz/${route}`, {
+      method: "POST",
+      headers: { host: `127.0.0.1:${port}`, "sec-fetch-site": "same-origin", "content-type": "application/octet-stream" },
+      body: new Uint8Array(bytes),
+    })
+    return { status: res.status, json: (await res.json()) as { path?: string; piece?: number; error?: string } }
+  }
+  const file = Buffer.alloc(ATTACHMENT_PIECE_BYTES * 2 + 1000)
+  for (let i = 0; i < file.length; i++) file[i] = (i * 7) % 251
+
+  // Whole: the bytes as sent, under the name as uploaded (a `#` and spaces survive the query).
+  const small = file.subarray(0, 5000)
+  const whole = await put(`attach?name=${encodeURIComponent("Screenshot #2 at 9.41.png")}`, small)
+  assert.equal(whole.status, 200, JSON.stringify(whole.json))
+  assert.equal(basename(whole.json.path ?? ""), "Screenshot #2 at 9.41.png")
+  assert.ok(readFileSync(whole.json.path ?? "").equals(small))
+  assert.equal((await put("attach?name=tool.exe", small)).json.error, "unsupported file type")
+  assert.equal((await put("attach", small)).json.error, "unsupported file type", "no name")
+
+  // Pieces: binary bodies, joined by the same JSON commit.
+  const upload = "0123456789abcdef0123456789abcdef"
+  for (const part of [2, 0, 1]) {
+    const piece = file.subarray(part * ATTACHMENT_PIECE_BYTES, (part + 1) * ATTACHMENT_PIECE_BYTES)
+    assert.deepEqual(await put(`attach/piece?upload=${upload}&part=${part}`, piece), { status: 200, json: { piece: part } })
+  }
+  const commit = await app.request(`http://127.0.0.1:${port}/_frizz/attach/commit`, {
+    method: "POST",
+    headers: { host: `127.0.0.1:${port}`, "sec-fetch-site": "same-origin", "content-type": "application/json" },
+    body: JSON.stringify({ upload, parts: 3, name: "IMG_7630.PNG" }),
+  })
+  const done = (await commit.json()) as { path?: string }
+  assert.ok(readFileSync(done.path ?? "").equals(file), "the joined file is not the file sent")
+
+  for (const query of [`upload=../../etc&part=0`, `upload=${upload}&part=-1`, `upload=${upload}&part=1.5`, `upload=${upload}&part=${ATTACHMENT_MAX_PIECES}`, `upload=${upload}`]) {
+    assert.deepEqual(await put(`attach/piece?${query}`, small), { status: 400, json: { error: "bad payload" } }, query)
+  }
+  assert.deepEqual(await put(`attach/piece?upload=${upload}&part=0`, Buffer.alloc(0)), { status: 400, json: { error: "bad payload" } }, "an empty piece")
+  assert.deepEqual(await put(`attach/piece?upload=${upload}&part=0`, Buffer.alloc(ATTACHMENT_PIECE_BYTES + 1)), { status: 400, json: { error: "bad payload" } }, "more than a piece")
+})
+
 // The /events board stream was the single reason a healthy Ctrl-C never finished: Hono wires
 // `c.req.raw.signal` → `stream.abort()` ONLY on old Bun, so on Node the sole way to end a streaming
 // handler is CANCELLING its response body. index.ts's pipeToApp therefore cancels the reader when the
