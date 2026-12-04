@@ -133,8 +133,6 @@ export const sharedAnthropicProbe = cachedProbe(() => probeAnthropicReachable())
 // managed file, each layered over the one before, as Claude Code layers them. A `NO_PROXY` covering the
 // API host sends Claude direct again, the probe's route. When the routes differ the probe answers for one
 // the worker does not take, so nothing is promised or sent on its word and Continue is the way back.
-const PROXY_KEY = /^(https?|all)_proxy$/i
-const NO_PROXY_KEY = /^no_proxy$/i
 const API_HOST = new URL(ANTHROPIC_PROBE_URL).hostname
 
 function settingsEnv(file: string): Record<string, string> {
@@ -154,12 +152,14 @@ export function managedSettingsPath(platform: NodeJS.Platform = process.platform
   return "/etc/claude-code/managed-settings.json"
 }
 
-/** Does a NO_PROXY list send `host` direct? Entries are hosts or domain suffixes (`.anthropic.com`,
- *  `anthropic.com`), `*` is everything, and a `:port` on an entry is ignored. */
-export function noProxyCovers(list: string, host: string): boolean {
+/** Does a NO_PROXY list send `host:port` direct? Entries are hosts or domain suffixes (`.anthropic.com`,
+ *  `anthropic.com`) and `*` is everything; an entry naming a port covers that port alone. */
+export function noProxyCovers(list: string, host: string, port = 443): boolean {
   return list.split(/[\s,]+/).some((raw) => {
-    const entry = raw.trim().toLowerCase().replace(/:\d+$/, "")
+    const m = /^(.*?)(?::(\d+))?$/.exec(raw.trim().toLowerCase())
+    const entry = m?.[1] ?? ""
     if (!entry) return false
+    if (m?.[2] !== undefined && Number(m[2]) !== port) return false
     if (entry === "*") return true
     const bare = entry.replace(/^\*?\./, "")
     return host === bare || host.endsWith(`.${bare}`)
@@ -175,15 +175,17 @@ export function claudeProxyConfigured(projectDir: string, env: NodeJS.ProcessEnv
     settingsEnv(join(projectDir, ".claude", "settings.local.json")),
     settingsEnv(managedFile),
   ]
-  // The effective value of each key, a later layer replacing an earlier one, matched case-insensitively.
-  const effective = (key: RegExp): string | undefined => {
+  // Each variable's effective value, by NAME (either case), a later layer replacing an earlier one; an
+  // empty value unsets it. Then the lookup an HTTPS request makes: HTTPS_PROXY, else HTTP_PROXY, else
+  // ALL_PROXY — so an empty HTTP_PROXY never hides a configured HTTPS_PROXY.
+  const effective = (name: string): string | undefined => {
     let value: string | undefined
-    for (const layer of layers) for (const [k, v] of Object.entries(layer)) if (key.test(k) && v !== undefined) value = v
+    for (const layer of layers) for (const [k, v] of Object.entries(layer)) if (k.toLowerCase() === name && v !== undefined) value = v
     return value?.trim() || undefined
   }
-  if (effective(PROXY_KEY) === undefined) return false
-  const noProxy = effective(NO_PROXY_KEY)
-  return !(noProxy && noProxyCovers(noProxy, API_HOST))
+  if (!["https_proxy", "http_proxy", "all_proxy"].some((name) => effective(name) !== undefined)) return false
+  const noProxy = effective("no_proxy")
+  return !(noProxy && noProxyCovers(noProxy, API_HOST, 443))
 }
 
 // Read on every board build and scheduler tick, so cached per project for a probe interval.

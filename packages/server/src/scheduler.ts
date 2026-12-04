@@ -523,8 +523,9 @@ function isLimitFenceId(fenceId: string): boolean {
 const NETWORK_FENCE_PREFIX = "network:"
 // A continue the operator's snooze or a proxied route cancelled before it went out has not answered its
 // block, so the block may be offered again once it is eligible: each retry is a new generation of the
-// same block (`network:<at>#2`, …), bounded so a cancel that keeps recurring cannot mint rows forever.
-const NETWORK_REQUEUE_MAX = 5
+// same block (`network:<at>#2`, …). Unbounded on purpose, so the card's promise and the scheduler never
+// part: a generation is only cancelled by the operator snoozing or re-routing Claude after it was queued,
+// and selection queues none while either holds, so no generation is minted without a human act.
 function networkFenceId(at: string, generation = 1): string {
   return generation === 1 ? `${NETWORK_FENCE_PREFIX}${at}` : `${NETWORK_FENCE_PREFIX}${at}#${generation}`
 }
@@ -1488,7 +1489,7 @@ export interface SchedulerDeps {
   probeNetwork?: (freshAfterMs: number) => Promise<boolean | undefined>
   // Is Claude set to use a proxy the probe cannot follow (backend/network-block.ts)? Then no continue is
   // queued or sent on the probe's word. Absent in tests that do not exercise it.
-  networkRouteUnverifiable?: () => boolean
+  networkRouteUnverifiable?: (fresh?: boolean) => boolean
   // The operator's account helper (account-helper.ts), when one is configured: the switch to another
   // account it made after a fault, and the background request for one. Absent in tests that do not
   // exercise it, and on a machine with no helper, where every limit waits out its window as before.
@@ -1752,8 +1753,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (!block || !isNetworkFenceFor(item.fenceId, block.at) || !networkBlockAutoResumes(block, now())) return "superseded"
       // The operator snoozed it after the continue was queued, or Claude has since been set to use a proxy
       // the probe cannot follow: the continue no longer holds. Selection offers the block again once it is
-      // eligible (NETWORK_REQUEUE_MAX), so a snooze with no prompt of its own cannot cancel recovery.
-      if (snoozedNow(row, now()) || deps.networkRouteUnverifiable?.() === true) return "superseded"
+      // eligible (networkFenceId's generations), so a snooze with no prompt of its own cannot cancel
+      // recovery. The route is read FRESH here: a proxy set while the probe was out must stop this send.
+      if (snoozedNow(row, now()) || deps.networkRouteUnverifiable?.(true) === true) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
@@ -2231,7 +2233,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       let fenceId = networkFenceId(block.at)
       let deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
       let prior = outbox.get(deliveryId)
-      while (prior?.state === "superseded" && prior.sentAt === null && generation < NETWORK_REQUEUE_MAX) {
+      while (prior?.state === "superseded" && prior.sentAt === null) {
         generation++
         fenceId = networkFenceId(block.at, generation)
         deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)

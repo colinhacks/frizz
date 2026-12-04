@@ -107,3 +107,15 @@ test("route: NO_PROXY covering the API host is the direct route again, and the m
   writeFileSync(managed, JSON.stringify({ env: { HTTPS_PROXY: "http://corp:8080" } }))
   assert.equal(claudeProxyConfigured(project, { CLAUDE_CONFIG_DIR: join(root, "empty") }, managed), true, "a proxy from managed settings alone")
 })
+
+test("route: each proxy variable keeps its own value, and a NO_PROXY port must be the probe's", () => {
+  const root = mkdtempSync(join(tmpdir(), "nb-route-"))
+  const user = join(root, "user"), project = join(root, "project")
+  mkdirSync(user, { recursive: true })
+  mkdirSync(join(project, ".claude"), { recursive: true })
+  writeFileSync(join(project, ".claude", "settings.json"), JSON.stringify({ env: { HTTP_PROXY: "" } }))
+  assert.equal(claudeProxyConfigured(project, { CLAUDE_CONFIG_DIR: user, HTTPS_PROXY: "http://proxy:3128" }, NO_MANAGED), true, "an empty HTTP_PROXY does not hide HTTPS_PROXY")
+  const proxied = { CLAUDE_CONFIG_DIR: user, HTTPS_PROXY: "http://proxy:3128" }
+  assert.equal(claudeProxyConfigured(project, { ...proxied, NO_PROXY: "api.anthropic.com:8443" }, NO_MANAGED), true, "a bypass for another port")
+  assert.equal(claudeProxyConfigured(project, { ...proxied, NO_PROXY: "api.anthropic.com:443" }, NO_MANAGED), false, "a bypass for the probe's port")
+})

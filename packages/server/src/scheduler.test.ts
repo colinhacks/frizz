@@ -4243,3 +4243,17 @@ test("network block: a route that turns proxied stops a queued continue, and non
   assert.equal(probes, before, "no probe while the probe cannot answer for the worker")
   h.storage.close()
 })
+
+test("network block: a proxy set while the probe is out stops the send, read fresh at delivery", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let proxiedNow = false
+  const s = h.make({
+    probeNetwork: async () => { proxiedNow = true; return true },
+    networkRouteUnverifiable: (fresh) => fresh ? proxiedNow : false,
+  })
+  await s.tick()
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})
