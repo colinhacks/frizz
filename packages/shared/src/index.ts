@@ -3,6 +3,7 @@ import { z } from "zod"
 import { InteractionLifecycle, InteractionOpaqueId, InteractionRevision, InteractionThreadSlug } from "./interactions.ts"
 import { LAUNCH_PREFIX_MAX_LENGTH } from "./launch-prefix.ts"
 import { ThreadSlug } from "./thread-slug.ts"
+import { SOCKET_HELD_MAX_MESSAGES } from "./wire-patch.ts"
 
 export * from "./attachments.ts"
 
@@ -147,9 +148,13 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>
 // GPT-5.5 alone while the browser's fallback included the current generation, so an older Codex app
 // rewriting the machine-wide cache made a model visible in one tab and unavailable in another.
 // Keep the order/defaults in step with the pinned runtime's catalogue when that runtime moves.
-// Re-read from codex-cli 0.173.0 on 2026-12-01: identical in every field to 0.172.0's of 2026-11-24,
-// 0.171.0's of 2026-11-19, 0.170.0's of 2026-11-18 and 0.169.1's, and all five builds compile in the same
-// bundled list (0.170.0 through 0.173.0 carry #62106 too).
+// Re-read from codex-cli 0.174.0 on 2026-12-03: the served catalogue now hides gpt-5.6-sol and
+// gpt-5.6-terra (visibility "hide", so the live picker drops them too), which is why the mirror no longer
+// lists them. The account is served that, not the build: 0.173.0 refreshed to the same list that day, and
+// 0.174.0 compiles in the same bundled list as 0.173.0. Every other row is as before.
+// 0.173.0's of 2026-12-01 was identical in every field to 0.172.0's of 2026-11-24, 0.171.0's of
+// 2026-11-19, 0.170.0's of 2026-11-18 and 0.169.1's, and all five builds compile in the same bundled list
+// (0.170.0 through 0.173.0 carry #62106 too).
 // 0.169.1's of 2026-11-17 (codex PR #62106) added gpt-6.2-sol at priority 1, now the default, and
 // gpt-6.2-astra at 2 (both default low, all six efforts), and reordered the rest: gpt-6.1-terra above
 // gpt-6.1-sol, then gpt-6-astra. Defaults and efforts of the older slugs did not move.
@@ -161,7 +166,7 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>
 // cache's display names are hyphenated except Terra's; the mirror keeps them all spaced); defaults vary
 // by model generation. gpt-5.5, hidden since 0.161.0 (visibility "hide", so the live picker dropped it
 // too), has been gone from the catalogue since 0.163.0, which is why the mirror does not list it.
-export const CODEX_MODELS_FALLBACK_VERSION = "0.173.0"
+export const CODEX_MODELS_FALLBACK_VERSION = "0.174.0"
 export const CODEX_MODELS_FALLBACK: CodexModel[] = [
   { slug: "gpt-6.2-sol", displayName: "GPT-6.2 Sol", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
   { slug: "gpt-6.2-astra", displayName: "GPT-6.2 Astra", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
@@ -170,8 +175,6 @@ export const CODEX_MODELS_FALLBACK: CodexModel[] = [
   { slug: "gpt-6-astra", displayName: "GPT-6 Astra", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
   { slug: "gpt-6-sol", displayName: "GPT-6 Sol", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
   { slug: "gpt-6-luna", displayName: "GPT-6 Luna", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { slug: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
-  { slug: "gpt-5.6-terra", displayName: "GPT-5.6 Terra", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
   { slug: "gpt-5.6-luna", displayName: "GPT-5.6 Luna", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"] },
 ]
 
@@ -8012,7 +8015,14 @@ const BoardDeltaEvent = z.object({
   upserts: z.array(ThreadView),
   removed: z.array(ThreadSlug),
   meta: BoardMeta.optional(),
-  // Only on a /ws connection that asked for patches (`?patch=1`, app-socket.ts), and never in the ring,
+  // Set only on a CATCH-UP (shared delta.ts BoardDiffer.since): one delta standing for every one published
+  // after the board held at `from`, with each thread that changed in between as it stands now. A resume
+  // answers with one, over the socket or from `boardDeltas`, so a client away for an hour is sent the
+  // threads that moved and not every delta that moved them. It applies to a board held at any seq from
+  // `from` up to `seq` (deltaAction); a client from before catch-ups (which ignores the field) sees a seq
+  // gap and reads the board whole, exactly as it did for a resume its ring could not cover.
+  from: z.number().int().min(0).optional(),
+  // Only on a /ws connection that asked for patches (`?patch=1`, app-socket.ts), and never on a catch-up,
   // over SSE or from `boardDeltas`: threads that CHANGED, each as the edits (wire-patch.ts diffJson)
   // that turn the view the client holds into the new one. A thread is in `upserts` or here, never both.
   // The client expands them back into upserts before applying the delta (web api/wirePatch.ts).
@@ -8063,10 +8073,11 @@ export type BoardDelta = Extract<ServerEvent, { type: "board-delta" }>
 
 // THE BOARD'S DELTAS OVER HTTP — the `boardDeltas` query. The Console's fallback when a project's /ws
 // never opens (web api/consoleFeed.ts): it cannot fall back to an EventSource per project, since those
-// hold one of the browser's ~six HTTP/1.1 connections to the host each, so it asks for the deltas after
-// the seq it holds, from the same ring a socket's resume replays (board.ts DeltaRing). `resync` says the
-// ring cannot answer — another boot, a seq older than the ring, or newer than anything published — and
-// the client reads the board whole, exactly as for a socket's board-resync.
+// hold one of the browser's ~six HTTP/1.1 connections to the host each, so it asks for what changed after
+// the seq it holds: the same catch-up a socket's resume sends (one delta with `from`, BoardDiffer.since),
+// or none when it is current. `resync` says no catch-up can be made — another boot, a seq from before the
+// oldest removal the board still remembers, or newer than anything published — and the client reads the
+// board whole, exactly as for a socket's board-resync.
 export const BoardDeltasInput = z.object({
   bootId: z.string().min(1).max(200),
   seq: z.number().int().min(0),
@@ -8556,6 +8567,12 @@ export const TranscriptPage = z.object({
 }).strict()
 export type TranscriptPage = z.infer<typeof TranscriptPage>
 
+// The latest page's file groups without its messages — the `threadFiles` query. A page whose transcript
+// the socket keeps current refreshes the Focus Rail's groups with it when it comes back to the front (a
+// file edited in a terminal moves no message), instead of reading the whole window again for them.
+export const ThreadFiles = TranscriptPage.pick({ editedFiles: true, worktreeChanges: true, scratch: true })
+export type ThreadFiles = z.infer<typeof ThreadFiles>
+
 export const TranscriptEarlierInput = z.object({
   slug: ThreadSlug,
   cursor: TranscriptPageCursor,
@@ -8579,7 +8596,17 @@ export const SocketTranscriptSlug = ThreadSlug
 // file the reader could not read is a file it cannot watch either.
 export const SocketFilePath = z.string().min(1).max(4096)
 const SocketTranscriptClientMsg = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("sub"), topic: z.literal("transcript"), slug: SocketTranscriptSlug }).strict(),
+  z.object({
+    t: z.literal("sub"),
+    topic: z.literal("transcript"),
+    slug: SocketTranscriptSlug,
+    // The window the client already holds, oldest first, one digest per message (wire-patch.ts
+    // transcriptMessageDigest): from an HTTP read, from a socket that dropped, or from a visit seconds
+    // ago. A server that said `transcriptHeld` in its hello answers a patch connection's subscription
+    // with a `transcript-tail` against it — only what the client lacks, or nothing but the page when
+    // it lacks nothing — instead of the whole window. Sent only to such a server.
+    held: z.array(z.string().min(1).max(16)).max(SOCKET_HELD_MAX_MESSAGES).optional(),
+  }).strict(),
   z.object({ t: z.literal("unsub"), topic: z.literal("transcript"), slug: SocketTranscriptSlug }).strict(),
 ])
 // The FILE topic: "tell me when this file changes on disk". The server answers with `file-changed`
@@ -8589,11 +8616,12 @@ const SocketFileClientMsg = z.discriminatedUnion("t", [
   z.object({ t: z.literal("sub"), topic: z.literal("file"), path: SocketFilePath }).strict(),
   z.object({ t: z.literal("unsub"), topic: z.literal("file"), path: SocketFilePath }).strict(),
 ])
-// THE BOARD TOPIC: "I hold the board as of (bootId, seq); send me every delta after it." The socket
+// THE BOARD TOPIC: "I hold the board as of (bootId, seq); send me what changed after it." The socket
 // never carries a whole board. A client reads the board over HTTP (the `boardState` query, gzipped, with
-// the seq and boot it reflects), then sends this; the server replays the deltas it published since from
-// a bounded ring and streams the rest live. When it cannot (another boot, a seq older than the ring, a
-// seq it never published) it answers `board-resync` and the client reads the board over HTTP again. Sent
+// the seq and boot it reflects), then sends this; the server answers with one catch-up delta (`from`,
+// every thread changed since, as it stands now) and streams the rest live. When it cannot (another boot,
+// a seq from before the oldest removal it remembers, a seq it never published) it answers
+// `board-resync` and the client reads the board over HTTP again. Sent
 // again after every reconnect and every resync, so one message both starts and resumes the stream.
 //
 // Why (2026-10-14): a page load used to download the board twice, once over HTTP and once as the socket's
@@ -8605,7 +8633,12 @@ const SocketBoardClientMsg = z.object({
   bootId: z.string().min(1).max(200),
   seq: z.number().int().min(0),
 }).strict()
-export const SocketClientMsg = z.union([SocketTranscriptClientMsg, SocketFileClientMsg, SocketBoardClientMsg])
+// "Are you there?" The server answers at once with a heartbeat (`hb`). A page coming back from the
+// background sends it when its socket still reads as open but nothing has arrived for a while, and
+// reconnects only if no answer comes (web api/socket.ts `wake`). Sent only to a server that said `ping`
+// in its hello.
+const SocketPingClientMsg = z.object({ t: z.literal("ping") }).strict()
+export const SocketClientMsg = z.union([SocketTranscriptClientMsg, SocketFileClientMsg, SocketBoardClientMsg, SocketPingClientMsg])
 export type SocketClientMsg = z.infer<typeof SocketClientMsg>
 /** Why the server could not resume a client's board from the seq it named. */
 export type BoardResyncReason = "boot" | "expired" | "ahead" | "oversized"
@@ -8635,7 +8668,10 @@ export type BoardResyncReason = "boot" | "expired" | "ahead" | "oversized"
 export type TranscriptPushPage = Omit<TranscriptPage, "messages" | "editedFiles" | "worktreeChanges" | "scratch">
 
 export type SocketServerMsg =
-  | { t: "hello"; bootId: string; seq: number }
+  // `transcriptHeld` and `ping`: this server takes a `sub` that names the window held, and answers a
+  // `ping`. A server from before either leaves them out, and the client sends neither (a strict server
+  // closes the socket on a field or a message it does not know).
+  | { t: "hello"; bootId: string; seq: number; transcriptHeld?: true; ping?: true }
   | { t: "board-resync"; reason: BoardResyncReason }
   | { t: "event"; event: ServerEvent }
   | { t: "transcript"; slug: ThreadSlug; messages: TranscriptMessage[]; page?: TranscriptPushPage }

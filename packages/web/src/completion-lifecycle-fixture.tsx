@@ -13,6 +13,8 @@ const mode = params.get("mode") === "executing" ? "executing" : "resting"
 const ops = params.get("ops")
 // `phone=1`: the phone thread bar's Done, whose dialog draws the same body at the phone's type size.
 const phone = params.get("phone") === "1"
+// `pinned=1`: a pinned thread, whose Done first asks whether to unpin it (UnpinAsk).
+const pinned = params.get("pinned") === "1"
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 const hold = ops === "one"
   ? { turnInFlight: false, unobservable: false, subAgents: [], subAgentCount: 0, bgShells: [{ label: "Watching main's CI run for the landing commit", state: "running", startedAt: ago(4) }], bgShellCount: 1 }
@@ -71,6 +73,7 @@ const thread: ThreadView = {
   subAgents: [],
   bgShells: [],
   watches: [], questions: [],
+  ...(pinned ? { pinnedAt: ago(60) } : {}),
 }
 
 function Fixture() {

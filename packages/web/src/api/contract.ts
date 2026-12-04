@@ -95,6 +95,7 @@ import type {
   SetThreadSnoozeInput,
   TranscriptMessage,
   TranscriptPage,
+  ThreadFiles,
   TranscriptEarlierInput,
   GithubStatus,
   GithubAccount,
@@ -224,6 +225,8 @@ export interface Api {
   boardDeltas(input: BoardDeltasInput): Promise<BoardDeltasResult>
   threadBody(input: { slug: string }): Promise<{ markdown: string }>
   threadTranscript(input: { slug: string }): Promise<TranscriptPage>
+  // The latest page's file groups alone: the Focus Rail's refresh when the socket keeps the messages current.
+  threadFiles(input: { slug: string }): Promise<ThreadFiles>
   threadTranscriptEarlier(input: TranscriptEarlierInput): Promise<TranscriptPage>
   // The thread's answered registered questions, which the transcript keeps drawing where they stood.
   threadSettledQuestions(input: { slug: string }): Promise<ThreadSettledQuestionsResult>
@@ -539,6 +542,7 @@ export const PROCEDURES = {
   boardDeltas: "query",
   threadBody: "query",
   threadTranscript: "query",
+  threadFiles: "query",
   threadSettledQuestions: "query",
   threadRegisteredDone: "query",
   threadTranscriptEarlier: "query",

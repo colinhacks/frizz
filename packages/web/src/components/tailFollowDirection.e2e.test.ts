@@ -69,14 +69,14 @@ async function append(page: Page) {
   await pause(700)
 }
 
-async function open() {
+async function open(query = "whole=1", phone = true) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   const page = await browser.newPage()
   const errors: string[] = []
   page.on("pageerror", (e) => errors.push(String(e)))
-  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
-  await page.goto(`${baseUrl}/transcript-scroll-back-fixture.html?whole=1`, { waitUntil: "networkidle0" })
+  await page.setViewport(phone ? { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { width: 1280, height: 900, deviceScaleFactor: 1 })
+  await page.goto(`${baseUrl}/transcript-scroll-back-fixture.html?${query}`, { waitUntil: "networkidle0" })
   await page.waitForSelector(`${SCROLLER} [data-transcript-row-key]`)
   await pause(1000)
   const { x, y } = await page.evaluate((sel) => {
@@ -149,6 +149,84 @@ test("a finger that wobbles back 2px as it lifts keeps the reader following", { 
     await append(page)
     const followed = await read(page)
     assert.ok(followed.distance <= 1 && !followed.jumpVisible, `the next message pins them to the bottom: ${Math.round(followed.distance)}px off it`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// A TURN STARTING UNDER A READER WHO NUDGED UP MOVES NOTHING. On a thread at rest the foot of the transcript is
+// the "Rested without a sign-off" card; a turn starting swaps it for the shorter "Thinking…" row, and a reader
+// who had nudged up less than the difference was clamped onto the new bottom, counted as following it, and
+// hauled down by the replies (163-237px, 2026-12-03). The box now holds its height under them until a reply
+// fills it (lib/virtualTranscript tailHold).
+const RESTED_BARE = "whole=1&rest=1&bare=1"
+const messageRows = (rows: Record<string, number>) => Object.fromEntries(Object.entries(rows).filter(([key]) => /^m\d+$/.test(key)))
+const startTurn = async (page: Page) => {
+  await page.evaluate(() => (window as unknown as { __scrollBack: { setRunning(running: boolean): void } }).__scrollBack.setRunning(true))
+  await pause(900)
+}
+// A thread at rest opens on its landing: the reader starts on the tail, by the app's own "Jump to latest".
+async function toTail(page: Page, phone: boolean) {
+  const at = await page.$eval("[data-jump-to-latest] button, [data-jump-to-latest]", (el) => {
+    const rect = el.getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  }).catch(() => null)
+  if (at) {
+    if (phone) await page.touchscreen.tap(at.x, at.y)
+    else await page.mouse.click(at.x, at.y)
+    await pause(1200)
+  }
+  const r = await read(page)
+  assert.ok(r.distance <= 1 && !r.jumpVisible, `on the tail before the nudge: ${r.distance}px`)
+  assert.ok(await page.$("[data-rested-card]"), "the rest card stands at the foot")
+}
+
+for (const phone of [true, false]) {
+  test(`${phone ? "a finger" : "a wheel notch"} nudged up, then a turn starts: nothing moves, and the replies land below`, { skip: !baseUrl, timeout: 120_000 }, async () => {
+    const { browser, page, errors, x, y } = await open(RESTED_BARE, phone)
+    try {
+      await toTail(page, phone)
+      if (phone) await drag(page, x, y - 150, "up", (r) => r.distance >= 10)
+      else {
+        await page.mouse.move(x, y)
+        await page.mouse.wheel({ deltaY: -40 })
+        await pause(GESTURE_WINDOW_MS)
+      }
+      const nudged = await read(page)
+      assert.ok(nudged.distance > TAIL_EPSILON && nudged.jumpVisible, `nudged up and detached: ${nudged.distance}px`)
+      await startTurn(page)
+      const started = await read(page)
+      assert.equal(await page.$("[data-rested-card]"), null, "the turn took the rest card away")
+      assert.deepEqual(messageRows(started.rows), messageRows(nudged.rows), "no message moved when the turn started")
+      assert.ok(Math.abs(started.distance - nudged.distance) <= 1 && started.jumpVisible, `still ${nudged.distance}px up and not following: ${started.distance}px, jump=${started.jumpVisible}`)
+      await append(page)
+      await append(page)
+      const after = await read(page)
+      const shared = Object.keys(messageRows(nudged.rows)).filter((key) => key in after.rows)
+      assert.ok(shared.length > 0, "some message was on screen before and after the replies")
+      for (const key of shared) assert.equal(after.rows[key], nudged.rows[key], `row ${key} stayed put under the reader`)
+      assert.ok(after.distance > nudged.distance + 100 && after.jumpVisible, `the replies went in below them: ${after.distance}px`)
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  })
+}
+
+test("a reader who scrolls down into the space a turn left them follows the reply", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { browser, page, errors, x, y } = await open(RESTED_BARE)
+  try {
+    await toTail(page, true)
+    await drag(page, x, y - 150, "up", (r) => r.distance >= 10)
+    await startTurn(page)
+    assert.ok((await read(page)).jumpVisible, "held, and not following")
+    await drag(page, x, y + 150, "down", (r) => r.distance <= 0)
+    const down = await read(page)
+    assert.ok(down.distance <= 1 && !down.jumpVisible, `down to the bottom of the held space: ${down.distance}px`)
+    await append(page)
+    const followed = await read(page)
+    assert.ok(followed.distance <= 1 && !followed.jumpVisible, `the reply pins them to the bottom: ${followed.distance}px`)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
