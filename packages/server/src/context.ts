@@ -1313,9 +1313,10 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     readQuota: () => readQuota({ claudeBin: opts.claudeBin, codexBin: opts.codexBin }),
     // The network-block resume (scheduler): one cached probe shared by every project, so a fleet blocked
     // across projects sends one request per interval, not one per project.
-    // A project whose Claude goes through a proxy the probe cannot follow gets no answer, so its blocks wait
-    // for Continue (workerRouteUnverifiable).
-    probeNetwork: async (freshAfterMs) => workerRouteUnverifiable(project.dir) ? undefined : sharedAnthropicProbe(freshAfterMs),
+    // A project whose Claude goes through a proxy the probe cannot follow sends nothing on its word, so its
+    // blocks wait for Continue (workerRouteUnverifiable).
+    probeNetwork: sharedAnthropicProbe,
+    networkRouteUnverifiable: () => workerRouteUnverifiable(project.dir),
     // The operator's account helper, shared by every project so one wall asks for one handover. With
     // none configured it answers nothing and asks nothing, and limits wait out their windows as before.
     accountHandover: accountHelper(home),

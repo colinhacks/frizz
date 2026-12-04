@@ -4187,3 +4187,59 @@ test("network block: a continue still queued when the operator snoozes the threa
   assert.equal(h.resumes.length, 0)
   h.storage.close()
 })
+
+test("network block: a continue a prompt-less snooze cancelled is offered again once the snooze ends, once", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  const s = h.make({
+    probeNetwork: async () => true,
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  fail = false
+  h.storage.upsertSession(row("a", { snoozed_until: iso(h.clock.ms + 600_000) }))
+  h.clock.ms += 120_000
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the snooze holds")
+  h.clock.ms += 600_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "the block is offered again after the snooze")
+  h.clock.ms += 120_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "and only once")
+  h.storage.close()
+})
+
+test("network block: a route that turns proxied stops a queued continue, and none is queued while it stays proxied", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  let proxied = false
+  let probes = 0
+  const s = h.make({
+    probeNetwork: async () => { probes++; return true },
+    networkRouteUnverifiable: () => proxied,
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  fail = false
+  proxied = true
+  const before = probes
+  for (let i = 0; i < 3; i++) {
+    h.clock.ms += 120_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0)
+  assert.equal(probes, before, "no probe while the probe cannot answer for the worker")
+  h.storage.close()
+})

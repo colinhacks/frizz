@@ -127,31 +127,63 @@ export function cachedProbe(probe: () => Promise<boolean | undefined>, intervalM
 export const sharedAnthropicProbe = cachedProbe(() => probeAnthropicReachable())
 
 // ---- Whose route the probe measures --------------------------------------------------------------
-// The probe goes out on the SERVER's route. A worker goes out on the same one unless Claude is told to
-// use a proxy: `HTTPS_PROXY` and friends in the environment it inherits (Node's fetch ignores them, so the
-// probe does not follow), or in the `env` of a Claude settings file the worker loads (user, project and
-// local; claude-agent-sdk.ts settingSources). Then the probe answers for a route the worker does not take,
-// so nothing is promised or sent on its word and Continue is the way back.
+// The probe goes out on the SERVER's direct route. A worker takes another one when Claude is told to use a
+// proxy for the API: `HTTPS_PROXY` and friends in the environment it inherits (Node's fetch ignores them,
+// so the probe does not follow), or in the `env` of a Claude settings file — user, project, local and the
+// managed file, each layered over the one before, as Claude Code layers them. A `NO_PROXY` covering the
+// API host sends Claude direct again, the probe's route. When the routes differ the probe answers for one
+// the worker does not take, so nothing is promised or sent on its word and Continue is the way back.
 const PROXY_KEY = /^(https?|all)_proxy$/i
+const NO_PROXY_KEY = /^no_proxy$/i
+const API_HOST = new URL(ANTHROPIC_PROBE_URL).hostname
 
-function settingsEnvHasProxy(file: string): boolean {
+function settingsEnv(file: string): Record<string, string> {
   try {
     const env = (JSON.parse(readFileSync(file, "utf8")) as { env?: unknown }).env
-    if (!env || typeof env !== "object") return false
-    return Object.entries(env as Record<string, unknown>).some(([k, v]) => PROXY_KEY.test(k) && typeof v === "string" && v.trim() !== "")
+    if (!env || typeof env !== "object") return {}
+    return Object.fromEntries(Object.entries(env as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"))
   } catch {
-    return false
+    return {}
   }
 }
 
-export function claudeProxyConfigured(projectDir: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (Object.entries(env).some(([k, v]) => PROXY_KEY.test(k) && v?.trim())) return true
+/** Claude Code's managed settings file, by platform: the operator's machine-wide policy. */
+export function managedSettingsPath(platform: NodeJS.Platform = process.platform): string {
+  if (platform === "darwin") return "/Library/Application Support/ClaudeCode/managed-settings.json"
+  if (platform === "win32") return "C:\\Program Files\\ClaudeCode\\managed-settings.json"
+  return "/etc/claude-code/managed-settings.json"
+}
+
+/** Does a NO_PROXY list send `host` direct? Entries are hosts or domain suffixes (`.anthropic.com`,
+ *  `anthropic.com`), `*` is everything, and a `:port` on an entry is ignored. */
+export function noProxyCovers(list: string, host: string): boolean {
+  return list.split(/[\s,]+/).some((raw) => {
+    const entry = raw.trim().toLowerCase().replace(/:\d+$/, "")
+    if (!entry) return false
+    if (entry === "*") return true
+    const bare = entry.replace(/^\*?\./, "")
+    return host === bare || host.endsWith(`.${bare}`)
+  })
+}
+
+export function claudeProxyConfigured(projectDir: string, env: NodeJS.ProcessEnv = process.env, managedFile = managedSettingsPath()): boolean {
   const userDir = env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude")
-  return [
-    join(userDir, "settings.json"),
-    join(projectDir, ".claude", "settings.json"),
-    join(projectDir, ".claude", "settings.local.json"),
-  ].some(settingsEnvHasProxy)
+  const layers = [
+    env as Record<string, string | undefined>,
+    settingsEnv(join(userDir, "settings.json")),
+    settingsEnv(join(projectDir, ".claude", "settings.json")),
+    settingsEnv(join(projectDir, ".claude", "settings.local.json")),
+    settingsEnv(managedFile),
+  ]
+  // The effective value of each key, a later layer replacing an earlier one, matched case-insensitively.
+  const effective = (key: RegExp): string | undefined => {
+    let value: string | undefined
+    for (const layer of layers) for (const [k, v] of Object.entries(layer)) if (key.test(k) && v !== undefined) value = v
+    return value?.trim() || undefined
+  }
+  if (effective(PROXY_KEY) === undefined) return false
+  const noProxy = effective(NO_PROXY_KEY)
+  return !(noProxy && noProxyCovers(noProxy, API_HOST))
 }
 
 // Read on every board build and scheduler tick, so cached per project for a probe interval.

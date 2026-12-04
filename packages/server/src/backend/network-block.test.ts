@@ -3,7 +3,9 @@ import assert from "node:assert/strict"
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { cachedProbe, isNetworkBlockRecord, NETWORK_BLOCK_MAX_BOUNCES, networkBlockAutoResumes, networkBlockIsStale, networkContinueNotBefore, probeAnthropicReachable, claudeProxyConfigured } from "./network-block.ts"
+import { cachedProbe, isNetworkBlockRecord, NETWORK_BLOCK_MAX_BOUNCES, networkBlockAutoResumes, networkBlockIsStale, networkContinueNotBefore, probeAnthropicReachable, claudeProxyConfigured, noProxyCovers } from "./network-block.ts"
+
+const NO_MANAGED = "/nonexistent/managed-settings.json"
 
 // The record Claude Code 2.1.330 wrote on 2026-12-04, verbatim.
 export const BLOCKED_TEXT = "API Error: Request blocked before it reached Anthropic's API (HTTP 403) · the network this request came from isn't allowed: usually an unsupported region, or a VPN, proxy or hosting network · signing in again won't change this · check your VPN or network and retry · supported regions: https://anthropic.com/supported-countries"
@@ -76,13 +78,32 @@ test("route: a proxy in the environment or in any Claude settings file the worke
   mkdirSync(user, { recursive: true })
   mkdirSync(join(project, ".claude"), { recursive: true })
   const env = { CLAUDE_CONFIG_DIR: user }
-  assert.equal(claudeProxyConfigured(project, env), false, "no proxy anywhere")
-  assert.equal(claudeProxyConfigured(project, { ...env, https_proxy: "http://127.0.0.1:7890" }), true, "the inherited environment")
+  assert.equal(claudeProxyConfigured(project, env, NO_MANAGED), false, "no proxy anywhere")
+  assert.equal(claudeProxyConfigured(project, { ...env, https_proxy: "http://127.0.0.1:7890" }, NO_MANAGED), true, "the inherited environment")
   writeFileSync(join(project, ".claude", "settings.local.json"), JSON.stringify({ env: { FOO: "bar" } }))
-  assert.equal(claudeProxyConfigured(project, env), false, "other settings are not a route")
+  assert.equal(claudeProxyConfigured(project, env, NO_MANAGED), false, "other settings are not a route")
   writeFileSync(join(user, "settings.json"), JSON.stringify({ env: { HTTPS_PROXY: "http://proxy:3128" } }))
-  assert.equal(claudeProxyConfigured(project, env), true, "user settings")
+  assert.equal(claudeProxyConfigured(project, env, NO_MANAGED), true, "user settings")
   writeFileSync(join(user, "settings.json"), "{}")
   writeFileSync(join(project, ".claude", "settings.json"), JSON.stringify({ env: { ALL_PROXY: "socks5://127.0.0.1:1080" } }))
-  assert.equal(claudeProxyConfigured(project, env), true, "project settings")
+  assert.equal(claudeProxyConfigured(project, env, NO_MANAGED), true, "project settings")
+})
+
+test("route: NO_PROXY covering the API host is the direct route again, and the managed settings file counts", () => {
+  const root = mkdtempSync(join(tmpdir(), "nb-route-"))
+  const user = join(root, "user"), project = join(root, "project"), managed = join(root, "managed-settings.json")
+  mkdirSync(user, { recursive: true })
+  mkdirSync(project, { recursive: true })
+  const proxied = { CLAUDE_CONFIG_DIR: user, HTTPS_PROXY: "http://proxy:3128" }
+  for (const list of ["api.anthropic.com", ".anthropic.com", "anthropic.com", "*", "localhost, api.anthropic.com:443"]) {
+    assert.equal(claudeProxyConfigured(project, { ...proxied, NO_PROXY: list }, NO_MANAGED), false, list)
+  }
+  assert.equal(claudeProxyConfigured(project, { ...proxied, no_proxy: "localhost,example.com" }, NO_MANAGED), true, "a bypass for other hosts")
+  assert.equal(noProxyCovers("notanthropic.com", "api.anthropic.com"), false)
+  writeFileSync(join(user, "settings.json"), JSON.stringify({ env: { NO_PROXY: "api.anthropic.com" } }))
+  assert.equal(claudeProxyConfigured(project, proxied, NO_MANAGED), false, "a bypass from settings over a proxy from the environment")
+  writeFileSync(managed, JSON.stringify({ env: { NO_PROXY: "" } }))
+  assert.equal(claudeProxyConfigured(project, proxied, managed), true, "the managed file has the last word")
+  writeFileSync(managed, JSON.stringify({ env: { HTTPS_PROXY: "http://corp:8080" } }))
+  assert.equal(claudeProxyConfigured(project, { CLAUDE_CONFIG_DIR: join(root, "empty") }, managed), true, "a proxy from managed settings alone")
 })

@@ -521,8 +521,16 @@ function isLimitFenceId(fenceId: string): boolean {
 // here is one per block. What decides WHEN is a probe of the API from this machine, so a network change
 // continues every blocked thread within a probe interval and nobody has to type "try again" into each one.
 const NETWORK_FENCE_PREFIX = "network:"
-function networkFenceId(at: string): string {
-  return `${NETWORK_FENCE_PREFIX}${at}`
+// A continue the operator's snooze or a proxied route cancelled before it went out has not answered its
+// block, so the block may be offered again once it is eligible: each retry is a new generation of the
+// same block (`network:<at>#2`, …), bounded so a cancel that keeps recurring cannot mint rows forever.
+const NETWORK_REQUEUE_MAX = 5
+function networkFenceId(at: string, generation = 1): string {
+  return generation === 1 ? `${NETWORK_FENCE_PREFIX}${at}` : `${NETWORK_FENCE_PREFIX}${at}#${generation}`
+}
+function isNetworkFenceFor(fenceId: string, at: string): boolean {
+  const base = networkFenceId(at)
+  return fenceId === base || fenceId.startsWith(`${base}#`)
 }
 function isNetworkFenceId(fenceId: string): boolean {
   return fenceId.startsWith(NETWORK_FENCE_PREFIX)
@@ -1478,6 +1486,9 @@ export interface SchedulerDeps {
   // stands blocked by the network, to decide when to continue it. `undefined` is "could not tell". Absent
   // in tests that do not exercise it, where a network block simply waits for the human.
   probeNetwork?: (freshAfterMs: number) => Promise<boolean | undefined>
+  // Is Claude set to use a proxy the probe cannot follow (backend/network-block.ts)? Then no continue is
+  // queued or sent on the probe's word. Absent in tests that do not exercise it.
+  networkRouteUnverifiable?: () => boolean
   // The operator's account helper (account-helper.ts), when one is configured: the switch to another
   // account it made after a fault, and the background request for one. Absent in tests that do not
   // exercise it, and on a machine with no helper, where every limit waits out its window as before.
@@ -1738,10 +1749,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // must not go out past the outage's cutoff when it comes back.
     if (isNetworkFenceId(item.fenceId)) {
       const block = tele.networkBlock
-      if (!block || networkFenceId(block.at) !== item.fenceId || !networkBlockAutoResumes(block, now())) return "superseded"
-      // The operator snoozed it after the continue was queued: their park holds, and its own wake picks
-      // the thread up.
-      if (snoozedNow(row, now())) return "superseded"
+      if (!block || !isNetworkFenceFor(item.fenceId, block.at) || !networkBlockAutoResumes(block, now())) return "superseded"
+      // The operator snoozed it after the continue was queued, or Claude has since been set to use a proxy
+      // the probe cannot follow: the continue no longer holds. Selection offers the block again once it is
+      // eligible (NETWORK_REQUEUE_MAX), so a snooze with no prompt of its own cannot cancel recovery.
+      if (snoozedNow(row, now()) || deps.networkRouteUnverifiable?.() === true) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
@@ -2198,6 +2210,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function evalNetworkBlocks(nowMs: number): Promise<void> {
     if (!deps.probeNetwork) return
+    if (deps.networkRouteUnverifiable?.() === true) return
     const blocked: { slug: string; sessionId: string; at: string; deliveryId: string; fenceId: string }[] = []
     let newestBlockMs = 0
     for (const row of deps.storage.allSessions()) {
@@ -2211,9 +2224,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (!networkBlockAutoResumes(block, nowMs) || nowMs < networkContinueNotBefore(block)) continue
       // The operator snoozed it: their park holds, and its own wake picks the thread up.
       if (snoozedNow(row, nowMs)) continue
-      const fenceId = networkFenceId(block.at)
-      const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
-      if (outbox.get(deliveryId)) continue // this block already has its one continue
+      // One live continue per block. A generation that was SUPERSEDED before it reached the worker (a
+      // snooze, a proxy) leaves the block standing, so the next generation may go; any other state means
+      // this block already has its continue.
+      let generation = 1
+      let fenceId = networkFenceId(block.at)
+      let deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+      let prior = outbox.get(deliveryId)
+      while (prior?.state === "superseded" && prior.sentAt === null && generation < NETWORK_REQUEUE_MAX) {
+        generation++
+        fenceId = networkFenceId(block.at, generation)
+        deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+        prior = outbox.get(deliveryId)
+      }
+      if (prior) continue
       blocked.push({ slug: row.slug, sessionId: row.session_id, at: block.at, deliveryId, fenceId })
       newestBlockMs = Math.max(newestBlockMs, Date.parse(block.at) || 0)
     }
