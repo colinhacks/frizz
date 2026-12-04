@@ -4257,3 +4257,25 @@ test("network block: a proxy set while the probe is out stops the send, read fre
   assert.equal(h.resumes.length, 0)
   h.storage.close()
 })
+
+test("network block: a fresh route read at delivery is what the next selection sees", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let cached = false
+  let actual = false
+  const s = h.make({
+    probeNetwork: async () => { actual = true; return true },
+    networkRouteUnverifiable: (fresh) => {
+      if (fresh) cached = actual
+      return cached
+    },
+  })
+  await s.tick()
+  for (let i = 0; i < 3; i++) {
+    h.clock.ms += 10_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})

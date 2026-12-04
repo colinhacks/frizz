@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -127,12 +127,17 @@ export function cachedProbe(probe: () => Promise<boolean | undefined>, intervalM
 export const sharedAnthropicProbe = cachedProbe(() => probeAnthropicReachable())
 
 // ---- Whose route the probe measures --------------------------------------------------------------
-// The probe goes out on the SERVER's direct route. A worker takes another one when Claude is told to use a
-// proxy for the API: `HTTPS_PROXY` and friends in the environment it inherits (Node's fetch ignores them,
-// so the probe does not follow), or in the `env` of a Claude settings file — user, project, local and the
-// managed file, each layered over the one before, as Claude Code layers them. A `NO_PROXY` covering the
-// API host sends Claude direct again, the probe's route. When the routes differ the probe answers for one
-// the worker does not take, so nothing is promised or sent on its word and Continue is the way back.
+// The probe goes out on the SERVER's direct route to the public API. A worker takes another route when
+// Claude is told to: a proxy (`HTTPS_PROXY`, `HTTP_PROXY`; Node's fetch ignores them, so the probe does
+// not follow) or a gateway (`ANTHROPIC_BASE_URL` on another host), from the environment it inherits or
+// the `env` of a Claude settings file — user, project, local, then the managed file and its
+// `managed-settings.d/` drop-ins, each layered over the one before. A `NO_PROXY` covering the API host
+// sends Claude direct again. When the routes differ the probe answers for one the worker does not take,
+// so nothing is promised or sent on its word and Continue is the way back.
+//
+// Policy Claude reads from elsewhere (server-managed settings, an MDM profile, the Windows registry) is
+// not read here. A route this misses costs at most NETWORK_BLOCK_MAX_BOUNCES refused continues, after
+// which the card stops promising one (networkBlockAutoResumes).
 const API_HOST = new URL(ANTHROPIC_PROBE_URL).hostname
 
 function settingsEnv(file: string): Record<string, string> {
@@ -145,11 +150,21 @@ function settingsEnv(file: string): Record<string, string> {
   }
 }
 
-/** Claude Code's managed settings file, by platform: the operator's machine-wide policy. */
-export function managedSettingsPath(platform: NodeJS.Platform = process.platform): string {
-  if (platform === "darwin") return "/Library/Application Support/ClaudeCode/managed-settings.json"
-  if (platform === "win32") return "C:\\Program Files\\ClaudeCode\\managed-settings.json"
-  return "/etc/claude-code/managed-settings.json"
+/** Claude Code's managed settings directory, by platform: the operator's machine-wide policy. */
+export function managedSettingsDir(platform: NodeJS.Platform = process.platform): string {
+  if (platform === "darwin") return "/Library/Application Support/ClaudeCode"
+  if (platform === "win32") return "C:\\Program Files\\ClaudeCode"
+  return "/etc/claude-code"
+}
+
+/** `managed-settings.json`, then each visible `*.json` in `managed-settings.d/` alphabetically, as Claude
+ *  Code merges them. */
+function managedSettingsFiles(dir: string): string[] {
+  let dropIns: string[] = []
+  try {
+    dropIns = readdirSync(join(dir, "managed-settings.d")).filter((f) => f.endsWith(".json") && !f.startsWith(".")).sort()
+  } catch {}
+  return [join(dir, "managed-settings.json"), ...dropIns.map((f) => join(dir, "managed-settings.d", f))]
 }
 
 /** Does a NO_PROXY list send `host:port` direct? Entries are hosts or domain suffixes (`.anthropic.com`,
@@ -166,34 +181,52 @@ export function noProxyCovers(list: string, host: string, port = 443): boolean {
   })
 }
 
-export function claudeProxyConfigured(projectDir: string, env: NodeJS.ProcessEnv = process.env, managedFile = managedSettingsPath()): boolean {
+/** Does Claude's route to the API differ from the probe's? */
+export function claudeRouteDiffers(projectDir: string, env: NodeJS.ProcessEnv = process.env, managedDir = managedSettingsDir()): boolean {
   const userDir = env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude")
   const layers = [
     env as Record<string, string | undefined>,
     settingsEnv(join(userDir, "settings.json")),
     settingsEnv(join(projectDir, ".claude", "settings.json")),
     settingsEnv(join(projectDir, ".claude", "settings.local.json")),
-    settingsEnv(managedFile),
+    ...managedSettingsFiles(managedDir).map(settingsEnv),
   ]
-  // Each variable's effective value, by NAME (either case), a later layer replacing an earlier one; an
-  // empty value unsets it. Then the lookup an HTTPS request makes: HTTPS_PROXY, else HTTP_PROXY, else
-  // ALL_PROXY — so an empty HTTP_PROXY never hides a configured HTTPS_PROXY.
-  const effective = (name: string): string | undefined => {
-    let value: string | undefined
-    for (const layer of layers) for (const [k, v] of Object.entries(layer)) if (k.toLowerCase() === name && v !== undefined) value = v
-    return value?.trim() || undefined
+  // Each variable by its exact NAME, a later layer replacing an earlier one, so `no_proxy` and `NO_PROXY`
+  // stay two variables. Then the lookup an HTTPS request makes, lowercase first and an empty value
+  // meaning none: https_proxy, HTTPS_PROXY, then http_proxy, HTTP_PROXY; no_proxy, then NO_PROXY.
+  const value = (name: string): string | undefined => {
+    let v: string | undefined
+    for (const layer of layers) if (layer[name] !== undefined) v = layer[name]
+    return v
   }
-  if (!["https_proxy", "http_proxy", "all_proxy"].some((name) => effective(name) !== undefined)) return false
-  const noProxy = effective("no_proxy")
+  const pick = (...names: string[]): string | undefined => {
+    for (const name of names) {
+      const v = value(name)
+      if (v !== undefined) return v.trim()
+    }
+    return undefined
+  }
+  const base = pick("ANTHROPIC_BASE_URL")
+  if (base) {
+    try {
+      if (new URL(base).hostname !== API_HOST) return true
+    } catch {
+      return true
+    }
+  }
+  const proxy = pick("https_proxy", "HTTPS_PROXY") ?? pick("http_proxy", "HTTP_PROXY")
+  if (!proxy) return false
+  const noProxy = pick("no_proxy", "NO_PROXY")
   return !(noProxy && noProxyCovers(noProxy, API_HOST, 443))
 }
 
-// Read on every board build and scheduler tick, so cached per project for a probe interval.
-const proxyVerdicts = new Map<string, { atMs: number; proxied: boolean }>()
-export function workerRouteUnverifiable(projectDir: string, nowMs = Date.now()): boolean {
-  const hit = proxyVerdicts.get(projectDir)
-  if (hit && nowMs - hit.atMs < NETWORK_PROBE_INTERVAL_MS) return hit.proxied
-  const proxied = claudeProxyConfigured(projectDir)
-  proxyVerdicts.set(projectDir, { atMs: nowMs, proxied })
-  return proxied
+// Read on every board build and scheduler tick, so cached per project for a probe interval. A `fresh` read
+// (the delivery check) skips the cache and replaces it, so the next selection sees what delivery saw.
+const routeVerdicts = new Map<string, { atMs: number; differs: boolean }>()
+export function workerRouteUnverifiable(projectDir: string, nowMs = Date.now(), fresh = false): boolean {
+  const hit = routeVerdicts.get(projectDir)
+  if (!fresh && hit && nowMs - hit.atMs < NETWORK_PROBE_INTERVAL_MS) return hit.differs
+  const differs = claudeRouteDiffers(projectDir)
+  routeVerdicts.set(projectDir, { atMs: nowMs, differs })
+  return differs
 }
