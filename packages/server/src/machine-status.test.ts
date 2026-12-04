@@ -66,6 +66,12 @@ test("Linux keeps the estimate when the rate is measured as current beside energ
   assert.deepEqual(parseSysBattery([sbs]), { share: 0.55, state: "discharging", minutesLeft: 150 })
 })
 
+test("Linux gives no estimate when a pack that is charging reports no rate", () => {
+  const pack = { capacity: "50", status: "Charging", charge_now: "2000000", charge_full: "4000000", current_now: "2000000" }
+  assert.deepEqual(parseSysBattery([pack, pack]), { share: 0.5, state: "charging", minutesLeft: 60 })
+  assert.deepEqual(parseSysBattery([pack, { ...pack, current_now: undefined }]), { share: 0.5, state: "charging" })
+})
+
 test("an Unknown Linux status is on power only when a supply says so", () => {
   const unknown = { capacity: "12", status: "Unknown" }
   assert.deepEqual(parseSysBattery([unknown], true), { share: 0.12, state: "plugged" })

@@ -179,7 +179,10 @@ export function parseSysBattery(packs: readonly SysPack[], mainsOnline?: boolean
   const counted = sets.filter(([n, f]) => valid.every((p) => Number.isFinite(num(p[n])) && Number.isFinite(num(p[f]))))
   const shareSet = counted[0]
   const share = shareSet && sum(shareSet[1]) > 0 ? sum(shareSet[0]) / sum(shareSet[1]) : valid.reduce((t, p) => t + num(p.capacity), 0) / valid.length / 100
-  const rateSet = counted.find(([, , r]) => sum(r) > 0)
+  // Every pack that is filling or draining must report its rate in that set: one missing rate would divide
+  // both packs' remaining charge by the other's rate alone.
+  const moving = valid.filter((p) => p.status === "Charging" || p.status === "Discharging")
+  const rateSet = counted.find(([, , r]) => sum(r) > 0 && moving.every((p) => Number.isFinite(num(p[r]))))
   const [now, full, rate] = rateSet ? [sum(rateSet[0]), sum(rateSet[1]), sum(rateSet[2])] : [NaN, NaN, NaN]
   const hours = !(rate > 0) ? NaN : state === "discharging" ? now / rate : state === "charging" ? (full - now) / rate : NaN
   const minutes = Number.isFinite(hours) && hours > 0 ? Math.round(hours * 60) : undefined
