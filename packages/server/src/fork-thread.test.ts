@@ -262,6 +262,8 @@ test("an aside lists only the reads it made, never a call to a tool it does not 
 test("an aside's answer drops the Frizz fences its copy picked up, and keeps every other code block", () => {
   const answer = "Line 8 waits.\n\n```ts\nawait sleep(100)\n```\n\n~~~question\nid: backoff\n~~~\n\n```awaiting\nstatus: working\n`````\n"
   assert.equal(asideAnswer(answer), "Line 8 waits.\n\n```ts\nawait sleep(100)\n```")
+  // An empty one is removed alone, and the prose and code block after it stay.
+  assert.equal(asideAnswer("```done\n```\n\nLine 8.\n\n```ts\nx\n```"), "Line 8.\n\n```ts\nx\n```")
   // One quoted inside another code block is an example, and stays.
   const example = "The card looks like this:\n\n````md\n```question\nid: backoff\n```\n````"
   assert.equal(asideAnswer(example), example)
