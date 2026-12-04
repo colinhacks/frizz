@@ -83,12 +83,16 @@ function notePushOutcome(state: GitPushState): GitPushState {
 const refetchInterval = (query: { state: { data?: GitPushState } }, every: number) =>
   query.state.data?.pushingSince ? RUNNING_POLL_MS : every
 
-export function usePushState(root?: string) {
+export function usePushState(root?: string): { data: GitPushState | undefined } {
   const project = useProjectScope()
   const api = useRpc()
-  // On All projects a project's own checkout is read by `useAllPushStates`, which writes each answer here.
+  // On All projects a project's own checkout (a By project header) is read straight off All projects' one
+  // read, which leaves out a project whose button is switched off. Its own copy of the answer, filled from
+  // that read, kept the last count after a Hide, and the header went on offering the push.
   const fedByAll = isConsolePath() && root === undefined
-  return useQuery({
+  const { bySlug } = useConsoleProjectList(fedByAll)
+  const id = project === undefined ? undefined : bySlug.get(project)?.id
+  const own = useQuery({
     queryKey: scopedKey(["gitPushState", root ?? ""], project),
     queryFn: () => api.gitPushState(root ? { root } : {}).then(notePushOutcome),
     enabled: project !== undefined && !fedByAll || !isConsolePath(),
@@ -96,6 +100,9 @@ export function usePushState(root?: string) {
     refetchInterval: (query) => refetchInterval(query, POLL_MS),
     refetchOnWindowFocus: true,
   })
+  // Only observes: All projects' status row chip runs the read (`useAllPushStates`).
+  const batched = useQuery({ queryKey: ["gitPushStates"], queryFn: readAllPushStates, enabled: false, select: (all) => (id ? all[id] : undefined) })
+  return { data: fedByAll ? batched.data : own.data }
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
@@ -228,28 +235,22 @@ function ProjectPushChip({ size }: { size: ChipSize }) {
  * uses, so a header chip and this one share one read. Polled half as often as a single project's: All
  * projects reads every project on the machine. A project with the button switched off is not read at all.
  */
+async function readAllPushStates(): Promise<Record<string, GitPushState>> {
+  const states = await rpc.gitPushStates()
+  for (const state of Object.values(states)) notePushOutcome(state)
+  return states
+}
+
 function useAllPushStates(): { project: ProjectCard; state: GitPushState }[] {
-  const queryClient = useQueryClient()
   const { projects: all } = useConsoleProjectList()
   const projects = all.filter((project) => !project.pushHidden)
   const { data } = useQuery({
     queryKey: ["gitPushStates"],
-    queryFn: async () => {
-      const states = await rpc.gitPushStates()
-      for (const state of Object.values(states)) notePushOutcome(state)
-      return states
-    },
+    queryFn: readAllPushStates,
     staleTime: 10_000,
     refetchInterval: (query) => (Object.values(query.state.data ?? {}).some((state) => state.pushingSince) ? RUNNING_POLL_MS : POLL_MS),
     refetchOnWindowFocus: true,
   })
-  // Each project's chip on a By project header reads its own key, which this answer fills.
-  useEffect(() => {
-    for (const project of projects) {
-      const state = data?.[project.id]
-      if (state) queryClient.setQueryData(scopedKey(["gitPushState", ""], project.slug), state)
-    }
-  }, [data, projects, queryClient])
   return projects.flatMap((project) => {
     const state = data?.[project.id]
     return state?.destination && state.ahead > 0 ? [{ project, state }] : []
@@ -270,16 +271,17 @@ function useTurnEndRefresh(enabled = true) {
     const before = last.current
     const now = Object.fromEntries(Object.entries(data).map(([id, counts]) => [id, counts.running]))
     last.current = now
-    if (before && Object.entries(before).some(([id, running]) => (now[id] ?? 0) < running)) refreshPushStates(queryClient)
+    if (before && Object.entries(before).some(([id, running]) => (now[id] ?? 0) < running)) refreshPushStates(queryClient, { share: true })
   }, [data, queryClient])
 }
 
 /** Every push-state read: a project's own and a worktree's (`gitPushState`, scoped), and All projects' one. */
-const refreshPushStates = (queryClient: ReturnType<typeof useQueryClient>) => {
-  // Several hooks see the same turn end: a read already in flight answers them all, rather than each
-  // cancelling it and starting another.
-  void queryClient.invalidateQueries({ queryKey: ["gitPushState"] }, { cancelRefetch: false })
-  void queryClient.invalidateQueries({ queryKey: ["gitPushStates"] }, { cancelRefetch: false })
+export const refreshPushStates = (queryClient: ReturnType<typeof useQueryClient>, { share = false } = {}) => {
+  // `share`: several hooks see the same turn end, and a read already in flight answers them all rather than
+  // each cancelling it and starting another. Never after a push or a Hide: a read that started before it
+  // would answer with the state it replaced.
+  void queryClient.invalidateQueries({ queryKey: ["gitPushState"] }, { cancelRefetch: !share })
+  void queryClient.invalidateQueries({ queryKey: ["gitPushStates"] }, { cancelRefetch: !share })
 }
 
 /** All projects' chip: the one project with something to push, or how many; its panel lists them. */

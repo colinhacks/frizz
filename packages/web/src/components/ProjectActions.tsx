@@ -34,6 +34,7 @@ import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
 import { useProjectIconChange } from "./ProjectRail.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
+import { refreshPushStates } from "./GitPush.tsx"
 
 /**
  * One thing that can be done to a project. Every door draws `ProjectActions.items` in its own shape and
@@ -117,7 +118,7 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     void rpc.projectPushHide({ id: project.id, hidden: false }).then((updated) => {
       queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.map((p) => (p.id === updated.id ? updated : p)))
       void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
-      void queryClient.invalidateQueries({ queryKey: ["gitPushState"] })
+      refreshPushStates(queryClient)
     }, (err: unknown) => showToast(err instanceof Error ? err.message : String(err)))
 
   if (!mayChange) return null
