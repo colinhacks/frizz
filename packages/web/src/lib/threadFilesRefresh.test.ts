@@ -1,8 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { QueryClient } from "@tanstack/react-query"
+import { QueryClient, focusManager, onlineManager } from "@tanstack/react-query"
 import type { ThreadFiles } from "@frizz/shared"
-import { DrawnRefreshGate, FILES_RETURN_STALE_MS, claimThreadFilesWrite, commitTranscriptPage, noteThreadFilesRead, refreshThreadFiles, refreshThreadFilesOnReturn, threadFilesTicket, ticketTranscriptPage } from "./threadFilesRefresh.ts"
+import { DrawnRefreshGate, FILES_RETURN_STALE_MS, claimThreadFilesWrite, commitTranscriptPage, noteThreadFilesRead, onReturnToApp, refreshThreadFiles, refreshThreadFilesOnReturn, threadFilesTicket, ticketTranscriptPage } from "./threadFilesRefresh.ts"
 
 // A return to the app on a thread the socket pushes skips the page's focus read (it would be the whole
 // window again), so the rail's file groups — which ride only that read — are refreshed by a read of their
@@ -180,4 +180,29 @@ test("a page read a refetch threw away does not drop a groups-only read sent bef
   assert.equal(await stale, false)
   assert.deepEqual(listed(), ["/repo/page.ts"])
   qc.clear()
+})
+
+// The network coming back skips the transcript's read too (hooks.ts refetchOnReconnect), so a checkout
+// changed while a foregrounded phone was offline is only seen if the rail reads its groups on that edge
+// as well (Pullfrog on #223, 7daf17a).
+test("a return to the app is the window regaining focus or the network coming back", () => {
+  let returns = 0
+  const off = onReturnToApp(() => returns++)
+  try {
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    assert.equal(returns, 1, "focus")
+    onlineManager.setOnline(false)
+    assert.equal(returns, 1, "going offline is no return")
+    onlineManager.setOnline(true)
+    assert.equal(returns, 2, "the network coming back")
+  } finally {
+    off()
+    focusManager.setFocused(undefined)
+    onlineManager.setOnline(true)
+  }
+  focusManager.setFocused(false)
+  focusManager.setFocused(true)
+  assert.equal(returns, 2, "nothing after the unsubscribe")
+  focusManager.setFocused(undefined)
 })

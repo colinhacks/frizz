@@ -1,4 +1,4 @@
-import { replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
+import { focusManager, onlineManager, replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
 import type { ThreadFiles } from "@frizz/shared"
 
 // THE RAIL'S FILE GROUPS ON A RETURN TO THE APP. The Focus Rail lists a thread's edited files, its
@@ -8,7 +8,8 @@ import type { ThreadFiles } from "@frizz/shared"
 // a terminal moves no message, so no other refresh sees it. The page's focus read is now skipped while
 // the socket pushes the thread (hooks.ts useTranscript, transcriptFedBySocket), because on a phone it was
 // the whole window a second time on every return. So the rail asks for the groups alone (`threadFiles`),
-// on the same terms the page read had: on focus, and no more than once per FILES_RETURN_STALE_MS.
+// on the same terms the page read had: on focus or the network coming back, and no more than once per
+// FILES_RETURN_STALE_MS.
 
 /** The page read's own staleness on focus (hooks.ts REVISIT_STALE_MS), so a return reads as often as before. */
 export const FILES_RETURN_STALE_MS = 15_000
@@ -173,4 +174,15 @@ export class DrawnRefreshGate {
   reset(): void {
     this.owed = false
   }
+}
+
+/**
+ * Call `fn` on each return to the app: the window regaining focus, or the network coming back. Both are
+ * edges the transcript's own read skips while the socket feeds it (hooks.ts useTranscript), and a checkout
+ * can change across either. Returns the unsubscribe.
+ */
+export function onReturnToApp(fn: () => void): () => void {
+  const offFocus = focusManager.subscribe((focused) => { if (focused) fn() })
+  const offOnline = onlineManager.subscribe((online) => { if (online) fn() })
+  return () => { offFocus(); offOnline() }
 }

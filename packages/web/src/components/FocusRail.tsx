@@ -1,6 +1,6 @@
 import { ExternalLink, File, FileDiff, FileMinus, FilePlus, FileText, Folder } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { focusManager, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { isDirectSubAgent, type EditedFile, type ScratchFiles, type ThreadLinkView, type ThreadView, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
 import { useChildThreads, useHomeDir, useProjectDir, useTranscript } from "../hooks.ts"
@@ -8,7 +8,7 @@ import { shellWatched, threadOps } from "../lib/threadOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { editedFileTree, flattenEditedFileTree } from "../lib/editedFileTree.ts"
 import { newestFileChangeKey } from "../lib/editedFilesRefresh.ts"
-import { DrawnRefreshGate, refreshThreadFiles, refreshThreadFilesOnReturn } from "../lib/threadFilesRefresh.ts"
+import { DrawnRefreshGate, onReturnToApp, refreshThreadFiles, refreshThreadFilesOnReturn } from "../lib/threadFilesRefresh.ts"
 import { transcriptFedBySocket } from "../api/transcript-live.ts"
 import { rpc } from "../api/rpc.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
@@ -312,11 +312,14 @@ function useEditedFilesRefresh(slug: string, loaded: boolean, changeKey: string 
 
 // On a return to the app, the file groups alone, while the socket keeps the messages current and the
 // transcript's own focus read is skipped (lib/threadFilesRefresh.ts). Mounted with the rail: the groups
-// are only read where something lists them, and only while it is drawn.
+// are only read where something lists them, and only while it is drawn. The network coming back is the
+// same return: the transcript's reconnect read is skipped on the same terms (hooks.ts), and a checkout
+// can change while the phone is offline in the foreground, so the groups are read on it too (Pullfrog
+// on #223, 7daf17a).
 function useFilesRefreshOnReturn(slug: string, gate: DrawnRefreshGate) {
   const client = useQueryClient()
-  useEffect(() => focusManager.subscribe((focused) => {
-    if (focused) gate.run(() => void refreshThreadFilesOnReturn(client, slug, { fedBySocket: transcriptFedBySocket, read: readThreadFiles }))
+  useEffect(() => onReturnToApp(() => {
+    gate.run(() => void refreshThreadFilesOnReturn(client, slug, { fedBySocket: transcriptFedBySocket, read: readThreadFiles }))
   }), [client, slug, gate])
 }
 
