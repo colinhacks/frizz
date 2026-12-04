@@ -13,6 +13,9 @@ declare global {
     __sheetPicks?: number[]
     __remountGalleries?: () => void
     __galleryHeightsAtMount?: number[]
+    __learnImageSizes?: typeof import("../lib/imageSizes.ts").learnImageSizes
+    __openLightbox?: typeof import("../store.ts").openLightbox
+    __knownImageSize?: typeof import("../lib/imageSizes.ts").knownImageSize
   }
 }
 
@@ -31,6 +34,9 @@ declare global {
 // byte ranges a <video> asks for, as the real route answers them (server/local-image.ts).
 const baseUrl = process.env.FRIZZ_LIGHTBOX_E2E_URL
 const CLIP = readFileSync(new URL("./lightbox-e2e-clip.webm", import.meta.url))
+// 0.6s at 320×180, then 0.6s at 160×320: a stream that changes its resolution mid-play (ffmpeg's concat
+// demuxer joining two VP9 encodes of `testsrc2`, stream-copied).
+const RESIZE_CLIP = readFileSync(new URL("./lightbox-e2e-resize.webm", import.meta.url))
 
 // A solid-colour RGB PNG of the given size — enough to give the gallery real shapes to lay out.
 function png(width: number, height: number): Buffer {
@@ -59,14 +65,22 @@ function png(width: number, height: number): Buffer {
 
 const DESKTOP = { width: 1000, height: 900, deviceScaleFactor: 1 }
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true }
-// Every gallery tile on the fixture page: 2 + 3 + 2 + 2 + 1 in the transcript's galleries (the missing
+// Every gallery tile on the fixture page: 2 + 3 + 2 + 2 + 1 + 3 in the transcript's galleries (the missing
 // file is listed, not tiled), 2 in the done card and 2 in the question option. One of them is a video.
-const TILES = 14
+const TILES = 17
 const VIDEO_TILES = 1
 
 // `served.missing` makes the deliberately missing picture load from then on, as a file the worker writes
-// after the message that names it does.
-async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served = { missing: false }) {
+// after the message that names it does. A path `served.hold` names is answered only once `release()` is
+// called, as a large file on a slow link would be.
+interface Served { missing: boolean; hold?: (path: string) => boolean; held?: (() => void)[] }
+// Answers what is held, once something is: the page may not have asked for the file yet.
+async function release(served: Served) {
+  for (let waited = 0; !served.held?.length && waited < 5000; waited += 20) await new Promise((r) => setTimeout(r, 20))
+  for (const answer of served.held?.splice(0) ?? []) answer()
+}
+
+async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served: Served = { missing: false }) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   const page = await browser.newPage()
@@ -80,22 +94,27 @@ async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served 
     const url = new URL(request.url())
     if (url.pathname !== "/_frizz/local-image") return void request.continue()
     const path = url.searchParams.get("path") ?? ""
+    if (served.hold?.(path)) return void (served.held ??= []).push(() => answer(request, path))
+    answer(request, path)
+  })
+  const answer = (request: { headers(): Record<string, string>; respond(response: { status: number; contentType?: string; headers?: Record<string, string>; body: string | Buffer }): Promise<void> }, path: string) => {
     if (path.endsWith(".webm")) {
+      const clip = path.includes("resize") ? RESIZE_CLIP : CLIP
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers().range ?? "")
-      if (!range) return void request.respond({ status: 200, contentType: "video/webm", headers: { "accept-ranges": "bytes" }, body: CLIP })
+      if (!range) return void request.respond({ status: 200, contentType: "video/webm", headers: { "accept-ranges": "bytes" }, body: clip })
       const start = Number(range[1])
-      const end = range[2] ? Math.min(Number(range[2]), CLIP.length - 1) : CLIP.length - 1
+      const end = range[2] ? Math.min(Number(range[2]), clip.length - 1) : clip.length - 1
       return void request.respond({
         status: 206,
         contentType: "video/webm",
-        headers: { "accept-ranges": "bytes", "content-range": `bytes ${start}-${end}/${CLIP.length}` },
-        body: CLIP.subarray(start, end + 1),
+        headers: { "accept-ranges": "bytes", "content-range": `bytes ${start}-${end}/${clip.length}` },
+        body: clip.subarray(start, end + 1),
       })
     }
     const size = /-(\d+)x(\d+)\.png$/.exec(path)
     if (!size || (path.includes("missing") && !served.missing)) return void request.respond({ status: 404, body: "404" })
     void request.respond({ status: 200, contentType: "image/png", body: png(Number(size[1]), Number(size[2])) })
-  })
+  }
   await page.goto(new URL("/lightbox-fixture.html", baseUrl).href, { waitUntil: "networkidle2" })
   // Every picture settled — decoded, or failed and dropped — every video's shape known, and the rows
   // re-justified on real shapes.
@@ -185,7 +204,7 @@ test("a lightbox fence lays its pictures out in justified rows at their real sha
         missing: [...gallery.querySelectorAll("[data-lightbox-missing]")].map((el) => el.textContent),
       }
     }))
-    assert.equal(galleries.length, 5)
+    assert.equal(galleries.length, 6)
     // The three widths of one page share ONE row, at one height, each at its own shape, edge to edge.
     const [widths] = galleries[1].rows
     assert.equal(galleries[1].rows.length, 1)
@@ -217,6 +236,73 @@ test("a lightbox fence lays its pictures out in justified rows at their real sha
   }
 })
 
+// A gallery whose rows would be thumbnails is a strip that scrolls sideways (Lightbox.tsx STRIP_BELOW):
+// on a phone a pair of desktop shots tiled as one row about 100px tall. Rows that stay readable are kept,
+// so on a desktop every gallery here is still rows.
+test("on a phone, a gallery whose rows would be thumbnails is a strip that scrolls sideways at one height", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  {
+    const { browser, page, errors } = await launch(DESKTOP)
+    try {
+      assert.equal(await page.$$eval("[data-fixture-message] [data-lightbox-strip]", (els) => els.length), 0, "a desktop gallery became a strip")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  }
+  const { browser, page, errors } = await launch(PHONE)
+  try {
+    const read = () => page.$eval("[data-fixture-message] [data-lightbox-gallery]", (gallery) => {
+      const strip = gallery.querySelector<HTMLElement>("[data-lightbox-strip] > div")
+      return {
+        rows: gallery.querySelectorAll("[data-lightbox-row]").length,
+        height: Math.round(gallery.getBoundingClientRect().height),
+        current: [...gallery.querySelectorAll("[data-lightbox-strip] button[aria-label^='Show picture']")].findIndex((dot) => dot.getAttribute("aria-current") === "true"),
+        dots: gallery.querySelectorAll("[data-lightbox-strip] button[aria-label^='Show picture']").length,
+        tiles: [...gallery.querySelectorAll("[data-lightbox-tile] img")].map((img) => {
+          const box = img.getBoundingClientRect()
+          return { w: box.width, h: box.height }
+        }),
+        scrolls: strip ? strip.scrollWidth > strip.clientWidth : false,
+        width: gallery.getBoundingClientRect().width,
+      }
+    })
+    const first = await read()
+    assert.equal(first.rows, 0)
+    assert.equal(first.dots, 2)
+    assert.equal(first.current, 0)
+    assert.ok(first.scrolls, "the strip does not scroll")
+    // Each picture at a readable size, never the whole width, so the next one shows at the edge.
+    for (const tile of first.tiles) {
+      assert.ok(tile.h >= 150, `a picture in the strip is ${tile.h}px tall`)
+      assert.ok(tile.w < first.width, "a picture fills the strip, hiding the next")
+    }
+    // The second dot brings the second picture in, and nothing about the transcript moves.
+    await page.click("[data-fixture-message] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']")
+    await page.waitForFunction(() => document.querySelector("[data-fixture-message] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']")?.getAttribute("aria-current") === "true", { timeout: 5000 })
+    const after = await read()
+    assert.equal(after.height, first.height)
+    // A strip whose narrow pictures come last: every dot reaches its own picture, at its own place.
+    const strips = await page.$$("[data-fixture-message] [data-lightbox-strip]")
+    const last = strips[strips.length - 1]
+    await last.evaluate((el) => el.scrollIntoView({ block: "center" }))
+    const stops: { current: number; left: number }[] = []
+    for (const n of [3, 2, 1]) {
+      await last.evaluate((el, n) => el.querySelector<HTMLElement>(`button[aria-label='Show picture ${n} of 3']`)!.click(), n)
+      // Settled: a smooth scroll names its picture before it stops moving.
+      await new Promise((r) => setTimeout(r, 800))
+      stops.push(await last.evaluate((el) => ({
+        current: [...el.querySelectorAll("button[aria-label^='Show picture']")].findIndex((dot) => dot.getAttribute("aria-current") === "true"),
+        left: Math.round(el.querySelector<HTMLElement>(":scope > div")!.scrollLeft),
+      })))
+    }
+    assert.deepEqual(stops.map((stop) => stop.current), [2, 1, 0])
+    assert.equal(new Set(stops.map((stop) => stop.left)).size, 3, `two dots scrolled to one place: ${JSON.stringify(stops)}`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
 // The transcript is virtualized: a message scrolled out of range unmounts, and mounts again on the way
 // back. A gallery that re-learned its width and its pictures' shapes on every mount was first drawn at
 // the wrong height, and the virtualizer, which does not compensate a re-measured row above the reader
@@ -228,13 +314,17 @@ test("a gallery that unmounts and mounts again is its settled height from its fi
     try {
       const heights = () => page.$$eval("[data-fixture-message] [data-lightbox-gallery]", (els) => els.map((el) => el.getBoundingClientRect().height))
       const settled = await heights()
-      assert.equal(settled.length, 5)
+      assert.equal(settled.length, 6)
       await page.evaluate(() => window.__remountGalleries!())
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
       const atMount = await page.evaluate(() => window.__galleryHeightsAtMount!)
       assert.equal(atMount.length, settled.length)
       atMount.forEach((height, i) => assert.ok(close(height, settled[i]), `gallery ${i} at ${viewport.width}px mounted at ${height}px, settles at ${settled[i]}px`))
       assert.deepEqual(await heights(), settled)
+      // Every shape is known by now, the 16:10 pictures (the default shape itself) included, so a gallery
+      // drawn again waits to be scrolled to.
+      const eager = await page.$$eval("[data-fixture-message] [data-lightbox-gallery] img", (imgs) => imgs.filter((img) => img.loading !== "lazy").map((img) => img.alt))
+      assert.deepEqual(eager, [])
       assert.deepEqual(errors, [])
     } finally {
       await browser.close()
@@ -709,6 +799,22 @@ test("on a phone's answer sheet, a picture in an option opens the viewer without
     assert.deepEqual(await page.evaluate(() => window.__sheetPicks), [], "looking at the gallery picked its option")
     await (await page.$("[data-lightbox] button[aria-label='Close']"))!.tap()
     await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+    // The sheet's gallery is a strip at this width, and its dots page through it without picking.
+    await (await page.$("[data-answer-sheet] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']"))!.tap()
+    await page.waitForFunction(() => document.querySelector("[data-answer-sheet] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']")?.getAttribute("aria-current") === "true")
+    assert.deepEqual(await page.evaluate(() => window.__sheetPicks), [], "paging the gallery picked its option")
+    // A tap that misses the dots, beside them on their own line, is a miss too: the strip is a pager.
+    const beside = await page.evaluate(() => {
+      const dot = document.querySelector("[data-answer-sheet] [data-lightbox-strip] button[aria-label='Show picture 1 of 2']")!.getBoundingClientRect()
+      const x = dot.left - 12
+      const y = dot.top + dot.height / 2
+      const hit = document.elementFromPoint(x, y)
+      return { x, y, inStrip: !!hit?.closest("[data-lightbox-strip]"), onButton: !!hit?.closest("button") }
+    })
+    assert.ok(beside.inStrip && !beside.onButton, `the point beside the dots is not the strip's own: ${JSON.stringify(beside)}`)
+    await page.touchscreen.tap(beside.x, beside.y)
+    await new Promise((r) => setTimeout(r, 200))
+    assert.deepEqual(await page.evaluate(() => window.__sheetPicks), [], "a tap beside the dots picked its option")
     await (await page.$("[data-answer-sheet] [data-answer-option] img[data-local-path]"))!.tap()
     await page.waitForSelector("[data-lightbox]")
     assert.deepEqual(await viewer(page), { counter: null, title: "sheet-one-col-1440x900.png", caption: "One column", picture: "/fixture/lightbox/sheet-one-col-1440x900.png" })
@@ -881,6 +987,100 @@ test("a video is a tile of its first frame with a play mark, and plays in the vi
     )
     await page.keyboard.press("Escape")
     await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// The viewer's element and its box on the frame it is first drawn, before its file has arrived.
+const viewerBox = (page: Page, tag: "img" | "video") => page.evaluate((tag) => new Promise<{ width: number; height: number; visible: boolean; loaded: boolean } | null>((resolve) => {
+  const read = () => {
+    const el = document.querySelector<HTMLImageElement | HTMLVideoElement>(`[data-lightbox] ${tag}`)
+    if (!el) return void requestAnimationFrame(read)
+    const box = el.getBoundingClientRect()
+    resolve({
+      width: box.width,
+      height: box.height,
+      visible: getComputedStyle(el).visibility === "visible",
+      loaded: el instanceof HTMLImageElement ? el.complete && el.naturalWidth > 0 : el.readyState > 0,
+    })
+  }
+  read()
+}), tag)
+
+test("the viewer opens a picture or a video at its settled box before its file arrives", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const served: Served = { missing: false }
+  const { browser, page, errors } = await launch(DESKTOP, served)
+  try {
+    // A picture whose size came with its message, never loaded on the page: the viewer reserves the box
+    // `object-contain` settles it into (1000px window less the stage's 64px sides; 1200×800 fits at 872px
+    // wide), and the file landing changes nothing.
+    const known = "/shots/held-known-1200x800.png"
+    served.hold = (path) => path.startsWith("/shots/held-")
+    await page.evaluate((path) => {
+      window.__learnImageSizes!({ [path]: [1200, 800] })
+      window.__openLightbox!([{ path, label: "held-known-1200x800.png", titled: false }], 0)
+    }, known)
+    const before = (await viewerBox(page, "img"))!
+    assert.equal(before.loaded, false, "the held file arrived early")
+    assert.ok(close(before.width, 872, 0.5) && close(before.height, 872 / 1.5, 0.5), `before the file: ${before.width}×${before.height}`)
+    await release(served)
+    await page.waitForFunction(() => document.querySelector<HTMLImageElement>("[data-lightbox] img")?.complete)
+    const after = (await viewerBox(page, "img"))!
+    assert.ok(close(after.width, before.width, 0.5) && close(after.height, before.height, 0.5), `after the file: ${after.width}×${after.height}`)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+
+    // Once a picture has loaded, its decoded size is the one it keeps: a message re-rendered with the
+    // server's older reading of the file writes that back into the shared cache, and the next render (a
+    // zoom) must not take it.
+    const stale = "/shots/held-stale-240x480.png"
+    await page.evaluate((path) => {
+      window.__learnImageSizes!({ [path]: [640, 320] })
+      window.__openLightbox!([{ path, label: "held-stale-240x480.png", titled: false }], 0)
+    }, stale)
+    await release(served)
+    await page.waitForFunction(() => document.querySelector<HTMLImageElement>("[data-lightbox] img")?.complete)
+    await page.evaluate((path) => window.__learnImageSizes!({ [path]: [640, 320] }), stale)
+    await page.keyboard.press("+")
+    const decoded = await page.$eval("[data-lightbox] img", (img) => (img as HTMLImageElement).offsetWidth / (img as HTMLImageElement).offsetHeight)
+    assert.ok(close(decoded, 0.5, 0.01), `the picture took the stale 2:1 shape back: ${decoded}`)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+
+    // A picture of no known size is laid out by its file, as before: nothing to reserve.
+    await page.evaluate(() => window.__openLightbox!([{ path: "/shots/held-unknown-1200x800.png", label: "held-unknown-1200x800.png", titled: false }], 0))
+    const unknown = (await viewerBox(page, "img"))!
+    assert.deepEqual([unknown.loaded, unknown.height], [false, 0], "an unsized picture reserved a box")
+    await release(served)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+
+    // A video opens at the size its tile read off its first frame (320×180, which fits the stage as it
+    // is), never the browser's 300×150 default box.
+    served.hold = (path) => path.endsWith(".webm")
+    await (await page.$("[data-fixture-message='3'] [data-lightbox-video]"))!.click()
+    const video = (await viewerBox(page, "video"))!
+    assert.equal(video.loaded, false, "the held video arrived early")
+    assert.ok(video.visible, "the sized video is hidden")
+    assert.ok(close(video.width, 320) && close(video.height, 180), `before the file: ${video.width}×${video.height}`)
+    await release(served)
+    served.hold = undefined
+    await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>("[data-lightbox] video")?.readyState ?? 0) > 0)
+    const played = (await viewerBox(page, "video"))!
+    assert.ok(close(played.width, video.width, 0.5) && close(played.height, video.height, 0.5), `after the file: ${played.width}×${played.height}`)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+
+    // A video whose resolution changes mid-play refits to the new frames (320×180, then 160×320).
+    await page.evaluate(() => window.__openLightbox!([{ path: "/shots/turn-resize.webm", label: "turn-resize.webm", titled: false }], 0))
+    await page.waitForFunction(() => document.querySelector<HTMLVideoElement>("[data-lightbox] video")?.videoWidth === 160, { timeout: 10_000 })
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const turned = (await viewerBox(page, "video"))!
+    assert.ok(close(turned.width, 160) && close(turned.height, 320), `after the resolution change: ${turned.width}×${turned.height}`)
+    // That was how this play went. The size the next open starts from is the file's first frame.
+    assert.deepEqual(await page.evaluate(() => window.__knownImageSize!("/shots/turn-resize.webm")), [320, 180], "a later resolution became the file's size")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

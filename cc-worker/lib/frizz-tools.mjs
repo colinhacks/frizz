@@ -1366,6 +1366,7 @@ function threadFacts(t, nowMs) {
   }
   for (const w of t.watches ?? []) facts.push(`watching ${w}`)
   if (t.limited) facts.push("stopped by a usage limit")
+  else if (t.networkBlocked) facts.push("blocked before reaching Anthropic")
   else if (t.crashed) facts.push("crashed mid-turn")
   else if (t.runtime === "exited" && t.band !== "done" && t.fence !== "done") facts.push("worker exited")
   if (t.fence === "done") facts.push("signed off done")

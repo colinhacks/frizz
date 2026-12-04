@@ -1,4 +1,5 @@
 import { createReadStream, realpathSync, statSync, type ReadStream } from "node:fs"
+import { etagMatches } from "./compression.ts"
 import { extname, isAbsolute } from "node:path"
 import { normalizeLocalPath } from "./local-path.ts"
 
@@ -38,6 +39,8 @@ export interface LocalImageFile {
   contentType: string
   file: string
   size: number
+  /** The file's modification time, which with its size names this version of it (localImageEtag). */
+  mtimeMs: number
   start: number
   end: number
 }
@@ -78,18 +81,20 @@ export function resolveLocalImage(rawPath: string | undefined, range?: string | 
   if (!CONTENT_TYPE[extname(real).toLowerCase()]) return { status: 400 }
 
   let size: number
+  let mtimeMs: number
   try {
     const stat = statSync(real)
     if (!stat.isFile()) return { status: 404 }
     size = stat.size
+    mtimeMs = stat.mtimeMs
   } catch {
     return { status: 404 }
   }
 
   const span = range ? byteRange(range, size) : null
   if (span === "unsatisfiable") return { status: 416, size }
-  if (span) return { status: 206, contentType, file: real, size, start: span.start, end: span.end }
-  return { status: 200, contentType, file: real, size, start: 0, end: size - 1 }
+  if (span) return { status: 206, contentType, file: real, size, mtimeMs, start: span.start, end: span.end }
+  return { status: 200, contentType, file: real, size, mtimeMs, start: 0, end: size - 1 }
 }
 
 /**
@@ -115,10 +120,26 @@ export function byteRange(header: string, size: number): { start: number; end: n
   return { start, end: last === "" ? size - 1 : Math.min(Number(last), size - 1) }
 }
 
+// A VALIDATOR, so a thread opened again downloads none of its pictures a second time. A screenshot is
+// megabytes, and with only `max-age=60` every open past the minute fetched every one of them again, which
+// is most of the wait on a phone reaching this Mac through a tunnel. The tag names the file's version (its
+// size and mtime), so a picture a worker retakes at the same path is a new tag and still comes back new. A
+// shrunken copy carries its own (local-image-renditions.ts): the file's version at that width.
+export function localImageEtag(result: LocalImageFile & { etag?: string }): string {
+  return result.etag ?? `W/"${result.size.toString(36)}-${Math.floor(result.mtimeMs).toString(36)}"`
+}
+
+/** True when the request's `If-None-Match` already names this version of the file: answer 304, no body. */
+export function localImageNotModified(result: LocalImageFile, ifNoneMatch: string | null | undefined): boolean {
+  if (!ifNoneMatch || result.status !== 200) return false
+  return etagMatches(ifNoneMatch, localImageEtag(result))
+}
+
 /** The headers every answer that carries bytes sends, from either HTTP caller. */
 export function localImageHeaders(result: LocalImageFile): Record<string, string> {
   return {
     "content-type": result.contentType,
+    etag: localImageEtag(result),
     "content-length": String(result.end - result.start + 1),
     "accept-ranges": "bytes",
     "x-content-type-options": "nosniff",

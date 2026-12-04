@@ -61,13 +61,13 @@ function sandbox(t: { after: (fn: () => void) => void }) {
 test("a child's rest that would have queued is its parent's; approvals, asks, secrets and limit stops stay with the human", () => {
   const base = {
     parentSlug: "parent", queuesForHuman: true, runtime: "turn-idle" as const, actionableInteraction: false,
-    pendingAsk: false, limitPause: false, secretStanding: false,
+    pendingAsk: false, faultStop: false, secretStanding: false,
   }
   assert.equal(deriveChildHandoff(base), true)
   assert.equal(deriveChildHandoff({ ...base, parentSlug: undefined }), false, "an orphan, or no child at all, queues as any thread does")
   assert.equal(deriveChildHandoff({ ...base, queuesForHuman: false }), false, "a quiet park tells nobody anything")
   for (const gate of [
-    { runtime: "perm-prompt" as const }, { actionableInteraction: true }, { pendingAsk: true }, { limitPause: true }, { secretStanding: true },
+    { runtime: "perm-prompt" as const }, { actionableInteraction: true }, { pendingAsk: true }, { faultStop: true }, { secretStanding: true },
   ]) assert.equal(deriveChildHandoff({ ...base, ...gate }), false, JSON.stringify(gate))
 })
 

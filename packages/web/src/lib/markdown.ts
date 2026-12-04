@@ -6,6 +6,7 @@ import { CODE_CLAMPED_CLASS, CODE_DIFF_CLASS, CODE_EXPAND_CLASS, CODE_FRAME_CLAS
 import { CODE_LINE_CLASS, CODE_LINE_MARKED_CLASS } from "./codeLines.ts"
 import { ANSI_STYLE_PATTERN } from "./ansi.ts"
 import { isLocalHtmlFile, isLocalMarkdownFile, localFileHref, localImageUrlForTarget, localMarkdownTarget, resolveRelativeLocalPath } from "./markdownTargets.ts"
+import { viewportPictureWidth } from "./pictureWidth.ts"
 import { prefixedAppRoute } from "./base-path.ts"
 import { githubRefFromUrl, linkifyGithubRefs, withGithubRepo } from "./githubAutolink.ts"
 import { restoreWindowsPathEscapes } from "./windowsPathEscapes.ts"
@@ -13,6 +14,7 @@ import { CALLOUT_CLASS, CALLOUT_TITLE_CLASS, calloutExtension, promoteCallouts }
 import { restoreDisclosure } from "./disclosure.ts"
 import { mintQuoteCopy, quoteSourceFor, renderBlockquote, withQuoteSources, type QuoteSources } from "./quoteCopy.ts"
 import { FRAMED_IMAGE, IMAGE_FRAME, IMAGE_FRAME_MAT } from "../components/ImageFrame.tsx"
+import { framedImageBox } from "./imageSizes.ts"
 
 // marked's GFM strikethrough opener is `~~?` — ONE tilde is enough. That misreads the tilde agents
 // actually type: `~` is the approximation sign ("takes ~2.7s", "around ~line 897") and the home
@@ -494,7 +496,8 @@ function walk(node: ParentNode, ctx: WalkContext) {
       if (inApp) el.setAttribute("href", inApp)
       const target = localMarkdownTarget(el.getAttribute("href"))
       if (target) {
-        const imageUrl = localImageUrlForTarget(target)
+        // A link opens the picture whole, so it names the original.
+        const imageUrl = localImageUrlForTarget(target, { project: ctx.project })
         if (imageUrl) {
           // The server resolves the path and admits only supported images behind its origin gate.
           // Keep the author's link label and normal Markdown link treatment; only the destination is
@@ -540,7 +543,9 @@ function walk(node: ParentNode, ctx: WalkContext) {
     }
     if (tag === "img") {
       const target = localMarkdownTarget(el.getAttribute("src"))
-      const imageUrl = target && localImageUrlForTarget(target)
+      // A shrunken copy no wider than the window (lib/pictureWidth.ts): the HTML is a string, so there is no
+      // frame to measure yet, and the window is the widest the picture can be drawn.
+      const imageUrl = target && localImageUrlForTarget(target, { project: ctx.project, width: viewportPictureWidth() })
       if (!imageUrl) {
         // Only local files use the server's image proxy. Remote/data/file-host images stay disallowed.
         el.remove()
@@ -576,7 +581,13 @@ function walk(node: ParentNode, ctx: WalkContext) {
     if (localPath !== undefined) {
       el.setAttribute("data-local-path", localPath)
       el.setAttribute("data-local-image", "true")
+      // The project the URL was built for, so the viewer asks for the file at the same one (lib/local-file-links.ts).
+      if (ctx.project) el.setAttribute("data-local-project", ctx.project)
     }
+    // Decoded off the main thread. Not `loading="lazy"`: the picture's box is its own size, so one that
+    // arrived as the reader scrolled up from a thread's bottom would grow its row under them (see
+    // LightboxGallery's `lazy`).
+    if (localPath !== undefined && tag === "img") el.setAttribute("decoding", "async")
     if (htmlPath !== undefined) el.setAttribute("data-local-path", htmlPath)
     // The frame around a picture is ours too, and its classes are set outright; `el` stays the image.
     // Block prose only — see sanitize's `block`. An `<img>` that reaches this line is a local one.
@@ -639,6 +650,9 @@ function frameImage(img: Element) {
   frame.append(mat)
   mat.append(img)
   img.setAttribute("class", FRAMED_IMAGE)
+  // The box the picture settles into, held before it loads (lib/imageSizes), as BlockImage holds it.
+  const box = framedImageBox(img.getAttribute("data-local-path"))
+  if (box) img.setAttribute("style", `width: ${box.width}; aspect-ratio: ${box.aspectRatio}`)
 }
 
 // Splice an element's children in where the element stood. They are sanitized BEFORE the splice: the
