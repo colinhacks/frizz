@@ -412,9 +412,10 @@ async function runPush(root: string, target: Target, timeoutMs: number): Promise
     // The branch was deleted on the remote (a merged PR's branch, say). Fetching it fails and leaves the old
     // tracking ref, so the panel would offer the same refused push forever. Only once the remote has said the
     // branch is not there, never on a network or sign-in failure, forget it, if it is still where the lease
-    // saw it: the next read then offers to publish the branch, where git would.
+    // saw it: the next read then offers to publish the branch, where git would. `--no-deref`: a tracking ref
+    // that is a symbolic ref (to `refs/heads/main`, say) is dropped itself, never the branch it points at.
     if (target.base && /couldn't find remote ref/i.test(fetched.output)) {
-      if ((await gitOut(["update-ref", "-d", target.trackingRef, target.base], root)) !== undefined) {
+      if ((await gitOut(["update-ref", "--no-deref", "-d", target.trackingRef, target.base], root)) !== undefined) {
         throw new Error(`${target.destination} was deleted on ${target.remote}. Review the commits and push again to publish it.\n\n${pushed.output}`)
       }
     }

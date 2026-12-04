@@ -501,3 +501,21 @@ test("a remote behind the last fetch takes no more than the panel listed: the pu
     done()
   }
 })
+
+test("dropping a deleted branch's tracking ref never follows it into a local branch", async () => {
+  const { remote, repo, done } = setup()
+  try {
+    const main = git(repo, "rev-parse", "refs/heads/main")
+    git(repo, "checkout", "-q", "-b", "feat/x")
+    commit(repo, "x.txt", "feature")
+    git(repo, "push", "-q", "-u", "origin", "feat/x")
+    git(remote, "update-ref", "-d", "refs/heads/feat/x")
+    // The tracking ref is an alias of the local main.
+    git(repo, "symbolic-ref", "refs/remotes/origin/feat/x", "refs/heads/main")
+    const head = commit(repo, "y.txt", "more")
+    await assert.rejects(pushCheckout(repo, seen(repo, head, "origin/feat/x")), /was deleted on origin/)
+    assert.equal(git(repo, "rev-parse", "refs/heads/main"), main, "the local main is untouched")
+  } finally {
+    done()
+  }
+})
