@@ -1384,7 +1384,10 @@ export function createRouter(ctx: AppContext) {
       log: { info: (m) => frizzLog.info("schedule", m), warn: (m) => frizzLog.warn("schedule", m) },
     })
     : undefined
-  scheduleRunner?.start()
+  // Its CLOCK is a waker, and FRIZZ_WAKERS_OFF holds it as it holds the wake scheduler (context.ts): a
+  // disposable stack, above all one on the real HOME, must not start threads on a project's schedules.
+  // A run asked for by hand (`scheduleRunNow`) still runs.
+  if (process.env.FRIZZ_WAKERS_OFF !== "1") scheduleRunner?.start()
   ctx.endWithContext?.(() => scheduleRunner?.stop())
 
   /** The cadence a schedule may have, or the refusal saying why not, in the parser's own sentence. */
