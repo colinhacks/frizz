@@ -72,19 +72,22 @@ test("a link in an option on the phone's answer sheet opens without picking the 
     })
     const question = () => page.$eval("[data-answer-question]", (el) => el.firstElementChild!.textContent)
     const asked = await question()
+    // Which link the tap reached, read in the page: a tap that landed on a neighbor opens a tab too, and the
+    // new tab's own URL arrives only once the network answers (github.com redirects an issue number that is
+    // a pull request).
+    await page.evaluate(() => document.addEventListener("click", (e) => {
+      (window as unknown as { tapped?: string }).tapped = (e.target as Element).closest("a")?.href
+    }, true))
     for (const href of ["https://example.com/sqlite", "https://github.com/colinhacks/frizz/issues/42", "https://example.com/json-format"]) {
       const link = (await page.$(`[data-answer-option] a[href="${href}"]`))!
       const box = (await link.boundingBox())!
-      // A real tap at the link's pixels, so the hit test decides what receives it. The tab must be THIS
-      // link's: a tap that landed on a neighbor opens a tab too. github.com redirects an issue number that
-      // is a pull request, so the reference's tab may arrive at /pull/42.
-      const destination = href.startsWith("https://github.com/")
-        ? (url: string) => /^https:\/\/github\.com\/colinhacks\/frizz\/(issues|pull)\/42(?:[/?#]|$)/.test(url)
-        : (url: string) => url === href
-      const opened = browser.waitForTarget((t) => t.opener() === page.target() && destination(t.url()), { timeout: 5_000 })
+      // A real tap at the link's pixels, so the hit test decides what receives it; the tab it opens is known
+      // by its opener, and the link that opened it by the click the page saw.
+      const opened = browser.waitForTarget((t) => t.opener() === page.target(), { timeout: 5_000 })
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
       const tab = await (await opened).page()
       await tab?.close()
+      assert.equal(await page.evaluate(() => (window as unknown as { tapped?: string }).tapped), href, `the tap aimed at ${href} reached another link`)
       assert.equal(await question(), asked, `the tap on ${href} moved the sheet on`)
       assert.equal(await page.$$eval("[data-answer-option][data-on]", (rows) => rows.length), 0, `the tap on ${href} picked an option`)
     }
