@@ -15,7 +15,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { UsageCard } from "./UsageCard.tsx"
-import { ProcessorRow, StorageRow, UptimeRow } from "./MachineRows.tsx"
+import { BatteryRow, ProcessorRow, StorageRow, UptimeRow } from "./MachineRows.tsx"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatBytes } from "../lib/machineReadings.ts"
 import { navigate } from "../lib/navigation.ts"
@@ -298,13 +298,17 @@ const SettingsPages = createContext<((page: SettingsPage) => void) | null>(null)
 function ComputerPage() {
   return (
     <div data-scroll-view="one" data-settings-computer className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(28px+env(safe-area-inset-bottom))]">
+      {/* Is the computer there, and has it been running all along (a reboot is the other thing that stops a
+          thread), then what it has left, each a ring: the battery first, since it is the one that runs out
+          soonest. (2026-12-04) */}
       <SettingsGroup label="Connection" phone>
         <ConnectionRow />
+        <UptimeRow phone />
       </SettingsGroup>
       <SettingsGroup label="Resources" phone>
+        <BatteryRow phone />
         <StorageRow phone />
         <ProcessorRow phone />
-        <UptimeRow phone />
       </SettingsGroup>
     </div>
   )
