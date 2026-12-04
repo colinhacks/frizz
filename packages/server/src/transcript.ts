@@ -1785,16 +1785,17 @@ function readRecordAt(file: string, offset: number): string | undefined {
   }
 }
 
-/** How far back from a transcript's end `claudeLastTurnEnd` looks: a turn's own tool output can run to
- *  megabytes, and an aside about a thread whose last finished turn is further back than this asks about
- *  something stale anyway. */
-const LAST_TURN_TAIL_BYTES = 8 * 1024 * 1024
+/** How much of a transcript `claudeLastTurnEnd` reads at a time, walking back from the end. */
+const LAST_TURN_CHUNK_BYTES = 1024 * 1024
 
 /**
  * The newest finished turn of a Claude thread: where an aside reads up to (aside.ts), and where a fork is
  * cut (router.ts forkThread), as the chain uuid the SDK takes as `resumeSessionAt`, its timestamp, and its
  * rest divider's sourceId. A RUNNING turn is left out, since its records are still being written: an aside
  * must not answer from half of it, and a fork must never cut a turn in half.
+ *
+ * Read backward a chunk at a time, however far back the turn is: a running turn's own tool output can run to
+ * megabytes, and a tail of fixed size found no finished turn behind 8MB of it (colinhacks/frizz#216). What is held is one chunk and the line it cut, never the file.
  */
 export function claudeLastTurnEnd(project: Project, transcriptId: string): { uuid: string; at: string; rest: string } | undefined {
   let fd: number
@@ -1804,33 +1805,38 @@ export function claudeLastTurnEnd(project: Project, transcriptId: string): { uui
     return undefined
   }
   try {
-    const size = fstatSync(fd).size
-    const start = Math.max(0, size - LAST_TURN_TAIL_BYTES)
-    const buf = Buffer.alloc(size - start)
-    readSync(fd, buf, 0, buf.length, start)
-    const lines = buf.toString("utf8").split("\n")
-    // Where each line starts in the file: the turn's rest divider is named by its record's offset.
-    const offsets: number[] = []
-    let at = start
-    for (const line of lines) {
-      offsets.push(at)
-      at += Buffer.byteLength(line) + 1
-    }
-    // A tail that starts mid-file starts mid-record: its first line is a fragment.
-    for (let i = lines.length - 1; i >= (start > 0 ? 1 : 0); i--) {
-      const line = lines[i]
-      if (!line.includes('"end_turn"')) continue
-      let rec: Raw
-      try {
-        rec = JSON.parse(line)
-      } catch {
-        continue
+    // Bytes [0, end) are unread; `carry` is the start of the line the last chunk cut, which began before it.
+    let end = fstatSync(fd).size
+    let carry = Buffer.alloc(0)
+    while (true) {
+      const start = Math.max(0, end - LAST_TURN_CHUNK_BYTES)
+      const chunk = Buffer.alloc(end - start)
+      readSync(fd, chunk, 0, chunk.length, start)
+      const buf = carry.length ? Buffer.concat([chunk, carry]) : chunk
+      // Newest line first. A line whose start is before this chunk waits for the next one.
+      let lineEnd = buf.length
+      while (true) {
+        const nl = lineEnd > 0 ? buf.lastIndexOf(10, lineEnd - 1) : -1
+        if (nl < 0 && start > 0) break
+        const line = buf.subarray(nl + 1, lineEnd)
+        if (line.includes('"end_turn"')) {
+          let rec: Raw | undefined
+          try {
+            rec = JSON.parse(line.toString("utf8"))
+          } catch {
+            rec = undefined
+          }
+          if (rec?.type === "assistant" && rec?.message?.stop_reason === "end_turn" && typeof rec.uuid === "string" && typeof rec.timestamp === "string") {
+            // The rest divider is named by its record's offset in the file.
+            return { uuid: rec.uuid, at: rec.timestamp, rest: `claude:${transcriptId}:${start + nl + 1}#rest` }
+          }
+        }
+        if (nl < 0) return undefined
+        lineEnd = nl
       }
-      if (rec?.type === "assistant" && rec?.message?.stop_reason === "end_turn" && typeof rec.uuid === "string" && typeof rec.timestamp === "string") {
-        return { uuid: rec.uuid, at: rec.timestamp, rest: `claude:${transcriptId}:${offsets[i]}#rest` }
-      }
+      carry = Buffer.from(buf.subarray(0, lineEnd))
+      end = start
     }
-    return undefined
   } finally {
     closeSync(fd)
   }

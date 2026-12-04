@@ -118,6 +118,27 @@ test("an aside and a fork read up to the last FINISHED turn, never into one stil
   } finally { h.cleanup() }
 })
 
+test("a fork finds the last finished turn behind megabytes of a running turn, on any chunk boundary", () => {
+  // A record bigger than the 1MB the lookup reads at a time, and enough of them that a fixed 8MB tail
+  // would have held none of the finished turn.
+  const output = (n: number) => ({ type: "user", uuid: `t${n}`, timestamp: "2026-12-04T10:02:10.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `c${n}`, content: "x".repeat(1_500_000 + n * 7_919) }] } })
+  for (const pad of [0, 1, 1024 * 1024 - 300]) {
+    const h = transcriptHarness([
+      { type: "user", uuid: "u0", timestamp: "2026-12-04T09:59:00.000Z", message: { role: "user", content: "p".repeat(pad) } },
+      { type: "assistant", uuid: "a1", timestamp: "2026-12-04T10:00:05.000Z", message: { id: "m1", stop_reason: "end_turn", content: [{ type: "text", text: "ALPHA end_turn" }] } },
+      { type: "user", uuid: "u2", timestamp: "2026-12-04T10:01:00.000Z", message: { role: "user", content: "next" } },
+      ...Array.from({ length: 7 }, (_, n) => output(n)),
+    ])
+    try {
+      assert.deepEqual(claudeLastTurnEnd(h.project, h.id), { uuid: "a1", at: "2026-12-04T10:00:05.000Z", rest: `claude:${h.id}:${h.offsetOf(1)}#rest` }, `pad ${pad}`)
+    } finally { h.cleanup() }
+  }
+  const none = transcriptHarness([{ type: "user", uuid: "u0", timestamp: "2026-12-04T09:59:00.000Z", message: { role: "user", content: "go" } }, output(1), output(2)])
+  try {
+    assert.equal(claudeLastTurnEnd(none.project, none.id), undefined, "a transcript with no finished turn reads to its start and finds none")
+  } finally { none.cleanup() }
+})
+
 test("a thread forked many times names each fork apart, and a fork of a fork joins the series", () => {
   assert.equal(forkTitle("Retry policy", []), "Retry policy (fork)")
   assert.equal(forkTitle("Retry policy", ["Retry policy", "Retry policy (fork)"]), "Retry policy (fork 2)")

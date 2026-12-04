@@ -487,6 +487,7 @@ function LocalThreadComposerBox({
                       : undefined,
                   override: phoneBarOverride,
                   holdActions,
+                  armed: pendingComments > 0,
                 }}
               />
             </div>

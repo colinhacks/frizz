@@ -114,6 +114,9 @@ export type PhoneComposerLayout =
       // fork, Ask aside, and Send now mid-turn, as the thread offers them. Without any, a long press is an
       // ordinary send.
       holdActions?: readonly SendAction[]
+      // Something to send besides the words: a passage comment waiting under the box. It arms Send as
+      // words do (the desktop box's `staged`), so a comment alone can be sent, or held for the menu above.
+      armed?: boolean
     }
   | { layout: "page"; tools?: ReactNode }
 
@@ -835,7 +838,8 @@ export function Composer({
   useEffect(() => { if (!isPhone) setTray("closed") }, [isPhone])
 
   if (phone) {
-    const canSend = hasContent && !busy && !uploading
+    const sendable = hasContent || (phone.layout === "bar" && Boolean(phone.armed))
+    const canSend = sendable && !busy && !uploading
     // The textarea's type is 16px on a phone, not the mockup's 15.5: iOS Safari zooms the whole page
     // into any focused field set below 16px, and the desktop's 13px would do exactly that.
     const page = phone.layout === "page"
@@ -1054,7 +1058,7 @@ export function Composer({
       // Only one Send is drawn at a time (the open box's or the resting row's), so one menu state serves both.
       return hold ? <SendHoldMenu open={holdOpen} onOpenChange={setHoldOpen} actions={hold}>{button}</SendHoldMenu> : button
     }
-    const primary = (compact: boolean) => (hasContent ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))
+    const primary = (compact: boolean) => (sendable ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))
 
     return (
       <div ref={phoneRootRef} data-phone-composer="bar" data-phone-composer-open={expanded ? "" : undefined} className="relative bg-bg">
