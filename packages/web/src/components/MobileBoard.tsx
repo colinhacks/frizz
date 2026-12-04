@@ -722,7 +722,12 @@ function DoneMore({ list }: { list: DoneList }) {
           // A row's shape (MobileThreadRow): its title's line and its summary's, at their sizes and
           // padding, and the rule a real row draws under it, so the placeholders keep the rows' pitch.
           <div key={i} data-done-placeholder className="flex h-[65px] flex-col gap-px pb-[11px] pl-[46px] pr-4 pt-[11px]">
-            <span className="text-[15.5px] leading-[21px]"><DonePlaceholderBar /></span>
+            {/* The title's line as MobileThreadRow sets it, baseline-aligned with the 12px rest time beside
+                it, which makes it a pixel taller than its own 21px and is where the summary line starts. */}
+            <span className="flex items-baseline gap-2.5">
+              <span className="flex-1 text-[15.5px] leading-[21px]"><DonePlaceholderBar /></span>
+              <span className="text-[12px] leading-[21px]">{"\u00a0"}</span>
+            </span>
             <span className="text-[13.5px] leading-[19px]"><DonePlaceholderBar width="40%" height={7} /></span>
           </div>
         ))
