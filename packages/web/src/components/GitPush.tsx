@@ -269,8 +269,9 @@ export function PushPanel({ state, project: card, onPushed }: { state: GitPushSt
 
       {/* No reserved gutter (styles.css reserves 7px on every vertical scroller so a bar never reflows text):
           it cut the section hairlines 7px short of the panel's edge, and this list only reflows when a push
-          error appears under it. */}
-      <div className="max-h-[min(24rem,55vh)] overflow-y-auto [scrollbar-gutter:auto]!">
+          error appears under it. Keyed on the checkout, so moving to another project's list on All projects
+          opens it at its top. */}
+      <div key={state.root} className="max-h-[min(24rem,55vh)] overflow-y-auto [scrollbar-gutter:auto]!">
         {diverged && (
           <Section>
             <Callout tone="attention">
