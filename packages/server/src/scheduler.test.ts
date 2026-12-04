@@ -4064,11 +4064,11 @@ test("network block: every blocked thread continues once the probe reaches the A
   const asked: number[] = []
   const s = h.make({ probeNetwork: async (fresh) => { asked.push(fresh); return reachable } })
   await s.tick()
-  assert.deepEqual(h.resumes, [], "still blocked")
+  assert.equal(h.resumes.length, 0, "still blocked")
   assert.equal(asked[0], Date.parse(BLOCK_AT), "the probe must postdate the block")
   reachable = undefined
   await s.tick()
-  assert.deepEqual(h.resumes, [], "could not tell: wait")
+  assert.equal(h.resumes.length, 0, "could not tell: wait")
   reachable = true
   await s.tick()
   assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["a", "b"])
