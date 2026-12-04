@@ -1,4 +1,4 @@
-import type { LimitPause, LimitWindow } from "@frizz/shared"
+import type { LimitPause, LimitWindow, NetworkBlock } from "@frizz/shared"
 import { limitResumeClock } from "./activityTime.ts"
 
 // WHY A STOPPED THREAD STOPPED, in one set of words for every surface that says it: the desktop rail's
@@ -32,6 +32,25 @@ export function limitWindowName(window: LimitWindow | undefined): string {
 export function limitResumeWhen(p: Pick<LimitPause, "autoResume" | "resumesAt"> | undefined): string | null {
   if (!p?.autoResume) return null
   return p.resumesAt ? `at ${limitResumeClock(p.resumesAt)}` : "once the window resets"
+}
+
+/** What stopped a thread whose request never reached the model (NetworkBlock). A refusal is true whether it
+ *  was Anthropic's own policy or a gateway on this network, which is why it names neither; offline is the
+ *  machine having no route at all. A block from an older server carries no cause, and was a refusal. */
+export function networkBlockLabel(b: Pick<NetworkBlock, "cause"> | undefined): string {
+  return b?.cause === "offline" ? "Couldn't reach Anthropic" : "Blocked before reaching Anthropic"
+}
+
+/** The phone row's shorter words for the same stop. */
+export function networkBlockShortLabel(b: Pick<NetworkBlock, "cause"> | undefined): string {
+  return b?.cause === "offline" ? "Connection lost" : "Network blocked"
+}
+
+/** When Frizz continues a network-blocked thread: once its probe reaches the API again, and null when it
+ *  will not (an outage over a day old, or continues the network kept refusing; NetworkBlock.autoResume),
+ *  where Retry is the way back. */
+export function networkResumeWhen(b: Pick<NetworkBlock, "autoResume"> | undefined): string | null {
+  return b?.autoResume ? "once reachable" : null
 }
 
 /** How a stalled thread's process went. The server's `crashed` bit (exited with a turn in flight or live
