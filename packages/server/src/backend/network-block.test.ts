@@ -1,6 +1,9 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { cachedProbe, isNetworkBlockRecord, NETWORK_BLOCK_MAX_BOUNCES, networkBlockAutoResumes, networkBlockIsStale, networkContinueNotBefore, probeAnthropicReachable } from "./network-block.ts"
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { cachedProbe, isNetworkBlockRecord, NETWORK_BLOCK_MAX_BOUNCES, networkBlockAutoResumes, networkBlockIsStale, networkContinueNotBefore, probeAnthropicReachable, claudeProxyConfigured } from "./network-block.ts"
 
 // The record Claude Code 2.1.330 wrote on 2026-12-04, verbatim.
 export const BLOCKED_TEXT = "API Error: Request blocked before it reached Anthropic's API (HTTP 403) · the network this request came from isn't allowed: usually an unsupported region, or a VPN, proxy or hosting network · signing in again won't change this · check your VPN or network and retry · supported regions: https://anthropic.com/supported-countries"
@@ -65,4 +68,21 @@ test("probe cache: reuses an answer inside the interval, but never one measured 
   value = true
   assert.equal(await probe(0), true, "past the interval")
   assert.equal(calls, 3)
+})
+
+test("route: a proxy in the environment or in any Claude settings file the worker loads makes the probe's answer not the worker's", () => {
+  const root = mkdtempSync(join(tmpdir(), "nb-route-"))
+  const user = join(root, "user"), project = join(root, "project")
+  mkdirSync(user, { recursive: true })
+  mkdirSync(join(project, ".claude"), { recursive: true })
+  const env = { CLAUDE_CONFIG_DIR: user }
+  assert.equal(claudeProxyConfigured(project, env), false, "no proxy anywhere")
+  assert.equal(claudeProxyConfigured(project, { ...env, https_proxy: "http://127.0.0.1:7890" }), true, "the inherited environment")
+  writeFileSync(join(project, ".claude", "settings.local.json"), JSON.stringify({ env: { FOO: "bar" } }))
+  assert.equal(claudeProxyConfigured(project, env), false, "other settings are not a route")
+  writeFileSync(join(user, "settings.json"), JSON.stringify({ env: { HTTPS_PROXY: "http://proxy:3128" } }))
+  assert.equal(claudeProxyConfigured(project, env), true, "user settings")
+  writeFileSync(join(user, "settings.json"), "{}")
+  writeFileSync(join(project, ".claude", "settings.json"), JSON.stringify({ env: { ALL_PROXY: "socks5://127.0.0.1:1080" } }))
+  assert.equal(claudeProxyConfigured(project, env), true, "project settings")
 })

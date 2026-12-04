@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
 import { Bus } from "./bus.ts"
 import type { CodexModel, ServerEvent } from "@frizz/shared"
-import { AwaitingHint, networkResumeSteer, QUESTION_FENCE_RETIRED_AT, shellDoneMessage, wakeDeliveryToken } from "@frizz/shared"
+import { AwaitingHint, mergedWakeMessage, networkResumeSteer, QUESTION_FENCE_RETIRED_AT, shellDoneMessage, wakeDeliveryToken } from "@frizz/shared"
 import { permMarkerPath, type Project } from "./project.ts"
 import { degradeIfAwaitingAnswer, deriveNeedsYou } from "./board.ts"
 import { frizzHookFailure, hookFailureLine, FRIZZ_HOOK_FILES, HOOK_FAILURE_REPORT_EVERY_MS, type HookFailure, parseLine, applyRecord, applyEvent, computeTurn, newTailState, createTailer, shellProbeTtlMs, defaultBrokerDaemonAlive, hasQuestionBlock, isClaudeAuthErrorText, isRealUserMessage, parseSignalFence, FENCE_BODY_MAX, markerDecision, pendingCallDeadline, unwrapShellCommand, FOREIGN_FRESH_MS, parseWindowsShellHolderReport, probeShellsAlive, probeShellVerdicts, findShellProcesses, shellForkWindow, shellForkWindowClosesAt, windowsShellHolderCommand, type ShellLaunch, type ShellVerdict } from "./tailer.ts"
@@ -6134,4 +6134,16 @@ test("networkBlock: an ordinary 400 never raises it", () => {
   const s = newTailState("t", "sid", "/x")
   applyRecord(s, error400("2026-07-01T00:00:01.000Z"))
   assert.equal(s.networkBlock, undefined)
+})
+
+test("networkBlock: Frizz's continue bundled with another wake is still its continue, so a refusal counts", () => {
+  const s = newTailState("t", "sid", "/x")
+  const bundled = `${mergedWakeMessage([
+    { reason: "timer fired", message: "Re-poll the rollout." },
+    { reason: "Anthropic's API is reachable again", message: networkResumeSteer() },
+  ], Date.parse("2026-12-04T09:05:00.000Z"))}\n\n${wakeDeliveryToken("abc123")}`
+  applyRecord(s, networkBlocked("2026-12-04T09:00:00.000Z"))
+  applyRecord(s, userSays("2026-12-04T09:05:00.000Z", bundled))
+  applyRecord(s, networkBlocked("2026-12-04T09:05:01.000Z"))
+  assert.equal(s.networkBlock?.bounces, 1)
 })

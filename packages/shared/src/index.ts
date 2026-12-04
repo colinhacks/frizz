@@ -2665,6 +2665,14 @@ export function isNetworkResumeWake(text: string): boolean {
   return text.trim() === networkResumeSteer()
 }
 
+/** Did this delivered user turn carry a network-resume wake, alone or as one part of a bundled delivery
+ *  (mergedWakeMessage)? The fold counts a block that answers one as a refused continue, and a continue
+ *  bundled with a timer is still Frizz's continue. The token and the clock may still be on the text. */
+export function carriesNetworkResumeWake(text: string): boolean {
+  if (isNetworkResumeWake(stripWakeTimeHeader(stripWakeDeliveryToken(text).trimEnd()))) return true
+  return parseMergedWake(text)?.some((part) => isNetworkResumeWake(part.body)) ?? false
+}
+
 // ---- THE PARK-INTEGRITY WAKES (scheduler SOURCE 12) ------------------------------------------------
 // THE RULE THIS FILE ALREADY STATES, applied to the three formatters that never made it here: a wake
 // frizz composes ITSELF is a hairline, because it is one line of news about something outside the turn,

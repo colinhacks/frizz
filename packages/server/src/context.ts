@@ -24,7 +24,7 @@ import type Database from "./sqlite.ts"
 import { getSettings, setSettings, resetSettings } from "./settings.ts"
 import { getDispatchPreferences, hasSavedDispatchPreferences, setDispatchPreference } from "./dispatch-preferences.ts"
 import { readQuota } from "./quota.ts"
-import { sharedAnthropicProbe } from "./backend/network-block.ts"
+import { sharedAnthropicProbe, workerRouteUnverifiable } from "./backend/network-block.ts"
 import { accountHelper, onAccountSwitch, type AccountHelper } from "./account-helper.ts"
 import { refreshClaudeQuotaInBackground } from "./backend/claude-quota.ts"
 import { createBoard, resolveSessionTitle, type BoardManager } from "./board.ts"
@@ -1313,7 +1313,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     readQuota: () => readQuota({ claudeBin: opts.claudeBin, codexBin: opts.codexBin }),
     // The network-block resume (scheduler): one cached probe shared by every project, so a fleet blocked
     // across projects sends one request per interval, not one per project.
-    probeNetwork: sharedAnthropicProbe,
+    // A project whose Claude goes through a proxy the probe cannot follow gets no answer, so its blocks wait
+    // for Continue (workerRouteUnverifiable).
+    probeNetwork: async (freshAfterMs) => workerRouteUnverifiable(project.dir) ? undefined : sharedAnthropicProbe(freshAfterMs),
     // The operator's account helper, shared by every project so one wall asks for one handover. With
     // none configured it answers nothing and asks nothing, and limits wait out their windows as before.
     accountHandover: accountHelper(home),

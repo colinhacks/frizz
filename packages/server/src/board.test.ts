@@ -2352,6 +2352,7 @@ test("resolveNetworkBlock: promises the continue only while the scheduler would 
   assert.equal(resolveNetworkBlock(tele({ networkBlock: { at, since: at, bounces: 0 } }), NOW)?.autoResume, true)
   assert.equal(resolveNetworkBlock(tele({ networkBlock: { at, since: new Date(NOW - 25 * 3_600_000).toISOString(), bounces: 1 } }), NOW)?.autoResume, false, "an outage over a day old")
   assert.equal(resolveNetworkBlock(tele({ networkBlock: { at, since: at, bounces: 4 } }), NOW)?.autoResume, false, "an outage that kept refusing Frizz's continues")
+  assert.equal(resolveNetworkBlock(tele({ networkBlock: { at: new Date(NOW - 60_000).toISOString(), since: new Date(NOW - 60_000).toISOString(), bounces: 0 } }), NOW, true)?.autoResume, false, "a proxied route promises nothing")
 })
 
 test("resolveLimitPause: Codex recovery preserves the provider error card rather than promising a timed reset", () => {

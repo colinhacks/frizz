@@ -589,6 +589,12 @@ interface ArmedSnooze {
 }
 // A row's CURRENT scheduled bump, if it has one. A snooze without a prompt is the historical reminder
 // (the board owns its expiry) and never reaches the waker.
+// Any wall-clock snooze still in the future, with or without a prompt: the operator parked the thread.
+function snoozedNow(row: Pick<SessionRow, "snoozed_until">, nowMs: number): boolean {
+  const untilMs = row.snoozed_until ? Date.parse(row.snoozed_until) : NaN
+  return Number.isFinite(untilMs) && untilMs > nowMs
+}
+
 function armedSnooze(row: Pick<SessionRow, "snoozed_until" | "snooze_prompt">): ArmedSnooze | undefined {
   const until = row.snoozed_until
   const prompt = row.snooze_prompt?.trim()
@@ -1733,6 +1739,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (isNetworkFenceId(item.fenceId)) {
       const block = tele.networkBlock
       if (!block || networkFenceId(block.at) !== item.fenceId || !networkBlockAutoResumes(block, now())) return "superseded"
+      // The operator snoozed it after the continue was queued: their park holds, and its own wake picks
+      // the thread up.
+      if (snoozedNow(row, now())) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
@@ -2200,6 +2209,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // (backend/network-block.ts), so neither the 24h cutoff nor the backoff resets on a restart, and a
       // continue refused again writes a new block without renewing either.
       if (!networkBlockAutoResumes(block, nowMs) || nowMs < networkContinueNotBefore(block)) continue
+      // The operator snoozed it: their park holds, and its own wake picks the thread up.
+      if (snoozedNow(row, nowMs)) continue
       const fenceId = networkFenceId(block.at)
       const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
       if (outbox.get(deliveryId)) continue // this block already has its one continue

@@ -4151,3 +4151,39 @@ test("network block: a continue queued before a day-long server outage is not se
   assert.equal(h.resumes.length, 0, "the queued continue is past the outage's cutoff")
   h.storage.close()
 })
+
+test("network block: the operator's snooze holds, and an ordinary blocked thread beside it still continues", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("parked", { snoozed_until: iso(h.clock.ms + 3_600_000) }))
+  h.tele.set("parked", blockedTele())
+  h.storage.upsertSession(row("open"))
+  h.tele.set("open", blockedTele())
+  const s = h.make({ probeNetwork: async () => true })
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["open"])
+  h.storage.close()
+})
+
+test("network block: a continue still queued when the operator snoozes the thread is never sent", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  const s = h.make({
+    probeNetwork: async () => true,
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the first send failed, so the continue is still queued")
+  fail = false
+  h.storage.upsertSession(row("a", { snoozed_until: iso(h.clock.ms + 3_600_000) }))
+  for (let i = 0; i < 3; i++) {
+    h.clock.ms += 120_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})

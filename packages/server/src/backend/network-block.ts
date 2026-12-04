@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+
 // ---- ANTHROPIC REFUSED THE NETWORK: the read side and the probe -----------------------------------
 // When the request leaves from a network Anthropic does not serve (an unsupported region, a hosting
 // network, a proxy or VPN it refuses), Claude Code writes ONE synthetic assistant record and stops.
@@ -121,3 +125,41 @@ export function cachedProbe(probe: () => Promise<boolean | undefined>, intervalM
 
 // The one the server uses: shared by every project's scheduler.
 export const sharedAnthropicProbe = cachedProbe(() => probeAnthropicReachable())
+
+// ---- Whose route the probe measures --------------------------------------------------------------
+// The probe goes out on the SERVER's route. A worker goes out on the same one unless Claude is told to
+// use a proxy: `HTTPS_PROXY` and friends in the environment it inherits (Node's fetch ignores them, so the
+// probe does not follow), or in the `env` of a Claude settings file the worker loads (user, project and
+// local; claude-agent-sdk.ts settingSources). Then the probe answers for a route the worker does not take,
+// so nothing is promised or sent on its word and Continue is the way back.
+const PROXY_KEY = /^(https?|all)_proxy$/i
+
+function settingsEnvHasProxy(file: string): boolean {
+  try {
+    const env = (JSON.parse(readFileSync(file, "utf8")) as { env?: unknown }).env
+    if (!env || typeof env !== "object") return false
+    return Object.entries(env as Record<string, unknown>).some(([k, v]) => PROXY_KEY.test(k) && typeof v === "string" && v.trim() !== "")
+  } catch {
+    return false
+  }
+}
+
+export function claudeProxyConfigured(projectDir: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (Object.entries(env).some(([k, v]) => PROXY_KEY.test(k) && v?.trim())) return true
+  const userDir = env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude")
+  return [
+    join(userDir, "settings.json"),
+    join(projectDir, ".claude", "settings.json"),
+    join(projectDir, ".claude", "settings.local.json"),
+  ].some(settingsEnvHasProxy)
+}
+
+// Read on every board build and scheduler tick, so cached per project for a probe interval.
+const proxyVerdicts = new Map<string, { atMs: number; proxied: boolean }>()
+export function workerRouteUnverifiable(projectDir: string, nowMs = Date.now()): boolean {
+  const hit = proxyVerdicts.get(projectDir)
+  if (hit && nowMs - hit.atMs < NETWORK_PROBE_INTERVAL_MS) return hit.proxied
+  const proxied = claudeProxyConfigured(projectDir)
+  proxyVerdicts.set(projectDir, { atMs: nowMs, proxied })
+  return proxied
+}

@@ -11,7 +11,7 @@ import { promisify } from "node:util"
 import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/shared"
-import { isNetworkResumeWake, stripWakeDeliveryToken } from "@frizz/shared"
+import { carriesNetworkResumeWake } from "@frizz/shared"
 import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
@@ -3267,7 +3267,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     // (with a NEW, later reset instant), so a re-fire can never tighten into a loop.
     state.limitFault = undefined
     state.networkBlock = undefined
-    if (state.networkOutage) state.networkOutage = { ...state.networkOutage, afterContinue: isNetworkResumeWake(stripWakeDeliveryToken(userText)) }
+    if (state.networkOutage) state.networkOutage = { ...state.networkOutage, afterContinue: carriesNetworkResumeWake(userText) }
     // `lastUserAt` is the ROW-ORDER key — bump it only for a turn the chat draws. A tool_result is agent
     // activity; a system record (peer/notification), an injected pulse and the runtime's own interrupt
     // receipt are machine motion the human didn't cause — none of them may jump the row to the top (the

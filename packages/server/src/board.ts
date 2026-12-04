@@ -35,7 +35,7 @@ import { ProducerStoppedError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
 import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
 import { limitPauseIsStale, textResetInstant } from "./backend/usage-limit.ts"
-import { networkBlockAutoResumes } from "./backend/network-block.ts"
+import { networkBlockAutoResumes, workerRouteUnverifiable } from "./backend/network-block.ts"
 import { getSettings } from "./settings.ts"
 
 // The read model is provenance-bound to the durable session registry. A session row exists only after
@@ -1929,10 +1929,12 @@ function faultStopped(limitPause: ThreadView["limitPause"], tele: Pick<SessionTe
 
 // The view of a network block (backend/network-block.ts). `autoResume` is the scheduler's own rule (the
 // outage's age and its refused continues), so the card never promises a continue the waker has written off.
-export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock"> | undefined, nowMs: number): ThreadView["networkBlock"] {
+// `routeUnverifiable`: Claude is set to use a proxy the probe does not follow (workerRouteUnverifiable),
+// so the scheduler sends nothing on its word either.
+export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock"> | undefined, nowMs: number, routeUnverifiable = false): ThreadView["networkBlock"] {
   const block = tele?.networkBlock
   if (!block) return undefined
-  return { backend: "claude", at: block.at, autoResume: networkBlockAutoResumes(block, nowMs) }
+  return { backend: "claude", at: block.at, autoResume: !routeUnverifiable && networkBlockAutoResumes(block, nowMs) }
 }
 
 // Project a fold-observed limit fault onto the wire view: which window blew, when, when it comes back,
@@ -2508,7 +2510,7 @@ function sessionThreadView(
     // Subscription window exhausted mid-turn — the credential is fine, so this is a WAIT, not a
     // sign-in. Drives the pause card and (while an auto-resume is promised) the queue excusal above.
     limitPause,
-    networkBlock: resolveNetworkBlock(tele, nowMs),
+    networkBlock: resolveNetworkBlock(tele, nowMs, tele?.networkBlock ? workerRouteUnverifiable(projectDir, nowMs) : false),
     providerError,
     kind: "session",
     foreign: false,
