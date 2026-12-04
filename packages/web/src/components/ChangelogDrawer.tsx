@@ -13,6 +13,8 @@ import { PACKAGE_LABEL, releaseTitle, useChangelogNav, type ChangelogNav, type P
 import { mdToHtml } from "../lib/markdown.ts"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
+import { ExternalMark } from "./ui/ExternalMark.tsx"
+import { SheetLoader } from "./FrizzLoader.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 
 /**
@@ -112,13 +114,13 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
           and Newer move within the step: Back from any of them is the list. */}
       {nav.release ? <BackStep enabled={phone} onBack={nav.back} /> : null}
       {changelog.isLoading ? (
-        <Notice>Loading…</Notice>
+        <SheetLoader label="Loading changelog" />
       ) : changelog.error ? (
         <Notice danger>Couldn’t load the changelog: {(changelog.error as Error).message}</Notice>
       ) : entries.length === 0 ? (
         <Notice>{changelog.data?.error ?? "No releases yet."}</Notice>
       ) : nav.release ? (
-        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <Notice>Loading…</Notice>
+        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <SheetLoader label="Loading changelog" />
       ) : (
         <div className="px-5 pb-5 pt-3 phone:px-4">
           {unpublished ? <p data-changelog-unpublished className="mb-3 text-[13px] text-muted">{`The notes for ${releaseTitle(unpublished)} aren’t published yet.`}</p> : null}
@@ -200,8 +202,15 @@ function ReleasePage({ entry, entries, standing, onOpen }: { entry: ChangelogEnt
       <div className="mb-3 flex items-baseline gap-2 text-[12px] text-muted phone:text-[13.5px]">
         <Standing standing={standing} />
         <ReleaseTime iso={entry.publishedAt} full className="tabular-nums" />
-        <a href={entry.url} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-muted underline-offset-2 hover:text-fg hover:underline">
-          View on GitHub
+        <a
+          href={entry.url}
+          target="_blank"
+          rel="noreferrer noopener"
+          data-release-github
+          className="group relative ml-auto inline-flex shrink-0 items-baseline gap-1 text-muted outline-none hover:text-fg focus-visible:text-fg after:absolute after:-inset-x-2 after:-inset-y-2.5 after:content-[''] phone:active:text-fg"
+        >
+          <span className="underline-offset-2 group-hover:underline group-focus-visible:underline">View on GitHub</span>
+          <ExternalMark />
         </a>
       </div>
       {entry.body ? <div className="md-body" dangerouslySetInnerHTML={inner} /> : null}
