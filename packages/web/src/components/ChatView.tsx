@@ -1959,10 +1959,13 @@ function VirtualizedThreadTranscript({
       // its measurement gives it: in the commit that mounts them the rows still sit at their estimated
       // offsets, and the measured ones can wait a while to be drawn. A row taken from that layout held the
       // pane 304px above the bottom once the measurements landed (Pullfrog on colinhacks/frizz#227).
+      // Measured means the drawn height is the size the virtualizer holds, rounded as the measuring pass
+      // rounds it, not that its size cache has the row: the library caches only a size that differs from
+      // the estimate, so a sign-off that measured exactly its 125px estimate never counted, and the clamp
+      // never settled (Pullfrog again).
       const drawnAsMeasured = (scroller: HTMLElement) => virtualizer.getVirtualItems().every((item) => {
-        if (!virtualizer.itemSizeCache.has(item.key)) return false
         const row = scroller.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(String(item.key))}"]`)
-        return row !== null && row.style.transform === `translateY(${item.start}px)`
+        return row !== null && Math.round(row.getBoundingClientRect().height) === item.size && row.style.transform === `translateY(${item.start}px)`
       })
       let painted: RowPlace | null = null
       // The scroll height the last frame clamped at, while it has not yet settled.

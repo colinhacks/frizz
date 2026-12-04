@@ -15,7 +15,8 @@
 //   • land-short      — queued, one short stretch that fits a pane whole.
 //   • land-unsigned   — at rest on a bare quiet park with no sign-off since the steer: nothing folds.
 //   • land-clamped    — snoozed, a long reply and then a one-line steer and a short sign-off: the landing's
-//                       target is below the last screenful, so it clamps against the bottom.
+//                       target is below the last screenful, so it clamps against the bottom. The sign-off
+//                       ends in a one-line code block, which measures exactly its row's estimate.
 //   • land-running    — mid-turn after a steer, a tool call still open (`--running`, which needs a stand-in
 //                       broker daemon and so leaves a `sleep` whose pid this prints).
 //
@@ -241,7 +242,7 @@ const begin = () => { clock = 0 }
     ...human(s, "Walk me through the whole retry loop before we change anything."),
     ...restOn(s, Array.from({ length: 12 }, (_, i) => `Retry loop, part ${i + 1}: the loop reads its attempt count, sleeps a fixed 100ms, and tries the upload again; a slow first connection fails all five tries inside half a second, which is what the staging trace shows on every slow run.`).join("\n\n")),
     ...human(s, STEER),
-    ...restOn(s, `**Needs you** — ${FIRST_SIGN_OFF}: backing it off needs your say on the cap.`),
+    ...restOn(s, `**Needs you** — ${FIRST_SIGN_OFF}: backing it off needs your say on the cap.\n\n\`\`\`ts\nawait sleep(2 ** attempt * 100)\n\`\`\``),
   ], { snoozedUntil: new Date(Date.now() + 12 * 60 * 60_000).toISOString() })
 }
 if (withRunning) {
