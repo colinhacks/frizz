@@ -874,3 +874,15 @@ test("a misspelled option key is still a key: refused as unknown, with the label
     "option 1: unknown key `Note:` — an option's keys are `label`, `description`, `recommended`, `detail`",
   ])
 })
+
+test("a text question's prefill is its answer box's starting text, and only a text question takes one", () => {
+  const block = readQuestionFence("id: contact\nkind: text\nquestion: Which contact?\nprefill: |\n  First and last name:\n  Contact email:\n---\nOnce, for the first build.")
+  assert.equal(block.form === "ask" && block.spec.prefill, "First and last name:\nContact email:")
+  assert.equal(block.form === "ask" && block.spec.context, "Once, for the first build.")
+  const line = readQuestionFence("id: url\nkind: text\nquestion: Which URL?\nprefill: https://")
+  assert.equal(line.form === "ask" && line.spec.prefill, "https://")
+  const choice = readQuestionFence("id: c\nkind: choice\nquestion: Q?\nprefill: x\noptions:\n  - a\n  - b")
+  assert.equal(choice.form, "invalid")
+  assert.match(choice.form === "invalid" ? choice.faults.join("\n") : "", /`prefill:` is the starting text of a `text` question/)
+  assert.ok(AskedQuestionSchema.safeParse(block.form === "ask" ? block.spec : null).success)
+})
