@@ -1,4 +1,5 @@
-import type { DiskUsage } from "@frizz/shared"
+import type { Battery, DiskUsage } from "@frizz/shared"
+import { formatElapsedMinutes } from "./durationLabels.ts"
 
 // THE MACHINE'S READINGS (components/MachineRows.tsx): how full the Frizz machine's disk is and how fast that
 // is changing, and how busy its processor is. The server answers each ask from the kernel's counters and
@@ -77,4 +78,25 @@ export function busyTone(share: number): "danger" | "accent" | undefined {
 /** "10 cores": what the processor ring's share is of. */
 export function coresLine(cpus: number): string {
   return `${cpus} ${cpus === 1 ? "core" : "cores"}`
+}
+
+/**
+ * The battery line: "On battery · 3h 57m left", "Charging · 1h 20m to full", "Plugged in, not charging" (macOS
+ * often holds the charge at 80% while plugged in, so on power is not the same as charging) or "Fully charged".
+ * The state alone while the system is still working out a time.
+ */
+export function batteryLine(b: Battery): string {
+  const time = b.minutesLeft ? formatElapsedMinutes(b.minutesLeft) : undefined
+  switch (b.state) {
+    case "discharging": return time ? `On battery · ${time} left` : "On battery"
+    case "charging": return time ? `Charging · ${time} to full` : "Charging"
+    case "plugged": return "Plugged in, not charging"
+    case "charged": return "Fully charged"
+  }
+}
+
+/** The battery ring's color, only while it drains: amber from a fifth left, red from a tenth. On power it is fine. */
+export function batteryTone(b: Battery): "danger" | "accent" | undefined {
+  if (b.state !== "discharging") return undefined
+  return b.share <= 0.1 ? "danger" : b.share <= 0.2 ? "accent" : undefined
 }

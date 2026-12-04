@@ -130,7 +130,7 @@ function Fixture() {
       <div className="md-body" data-case="card" dangerouslySetInnerHTML={{ __html: mdToHtml(sample) }} />
     </div>
     {/* An answer chip: translucent block chrome under the chip's stretched button. */}
-    <div data-question-option className="relative mt-6 max-w-md rounded-md bg-panel-2 p-3">
+    <div data-question-option data-option-row className="relative mt-6 max-w-md rounded-md bg-panel-2 p-3">
       <button type="button" data-chip-hit className="absolute inset-0" aria-label="Pick this option" />
       <div className="md-body" data-case="chip" dangerouslySetInnerHTML={{ __html: mdToHtml(sample) }} />
     </div>
